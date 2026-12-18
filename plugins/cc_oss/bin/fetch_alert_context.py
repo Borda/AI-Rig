@@ -45,6 +45,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
+#: Sibling import: bin/ is not a package. Putting it on the path resolves the shared executable lookup whether this
+#: file runs as a script, under ``python -I``, under the test conftest, or as a doctest module.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import program_command, run_bounded  # noqa: E402
+
 #: Alert link a code-scanning review comment carries; groups are owner, repo, alert number (ASCII digits only).
 #: Scheme, ``www.`` and host case vary in pasted links, so all of them match.
 _ALERT_URL: Final = re.compile(
@@ -110,17 +118,10 @@ def _gh(args: list[str]) -> tuple[int, str]:
         ``(returncode, stdout)``; the code is 1 and stdout empty when ``gh`` cannot run or times out.
     """
     try:
-        proc = subprocess.run(  # noqa: S603 - argv list, no shell; gh resolved via PATH on purpose
-            ["gh", *args],  # noqa: S607
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=_GH_TIMEOUT,
-            check=False,
-        )
+        proc = run_bounded(program_command("gh", args), timeout=_GH_TIMEOUT)
     except (OSError, subprocess.SubprocessError):
         return 1, ""
-    return proc.returncode, proc.stdout
+    return proc.returncode, proc.stdout.decode("utf-8", "replace")
 
 
 def pr_repo(pr_number: str) -> str:

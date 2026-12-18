@@ -7,12 +7,15 @@ point, its exit codes and its argparse surface are still proven end to end.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 from unittest import mock
 
+import _path_executable
 import check_output_within_root as cow
+import judge_tree_snapshot
 import pytest
 
 BIN = str(Path(__file__).resolve().parents[2] / "bin" / "check_output_within_root.py")
@@ -39,6 +42,42 @@ def sentinels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def _parse_out(arguments: str) -> int:
     """Run the in-process ``--parse-out`` mode for ``arguments`` against the sweep sentinel."""
     return cow.main([f"--parse-out={arguments}", "--sentinel", _SENTINEL])
+
+
+@mock.patch.object(subprocess, "run", autospec=True)
+@mock.patch.object(subprocess, "Popen", autospec=True)
+def test_research_ignores_checkout_git(
+    popen: mock.Mock, run: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Use only the installed Git for output containment and judge snapshots, even on older Windows Python."""
+    monkeypatch.chdir(tmp_path)
+    planted = tmp_path / "git.exe"
+    planted.touch()
+    git = tmp_path / "tools" / "git.exe"
+    git.parent.mkdir()
+    git.touch()
+    monkeypatch.setattr(_path_executable, "_WINDOWS", True)
+    monkeypatch.setattr(shutil, "which", lambda name: str(planted))
+    monkeypatch.setenv("PATHEXT", ".exe")
+    monkeypatch.setenv("PATH", str(git.parent))
+
+    popen.return_value.returncode = 0
+    popen.return_value.communicate.return_value = (str(tmp_path).encode() + b"\r\n", b"")
+    assert cow.project_root() == str(tmp_path)
+    assert popen.call_args.args[0] == [str(git), "rev-parse", "--show-toplevel"]
+    run.return_value = subprocess.CompletedProcess([], 0, stdout=b"clean")
+    assert judge_tree_snapshot._git(tmp_path, "status") == b"clean"
+    assert [call.args[0] for call in run.call_args_list] == [
+        [str(git), "--no-optional-locks", "-C", str(tmp_path), "status"],
+    ]
+
+    run.reset_mock()
+    popen.reset_mock()
+    monkeypatch.setenv("PATH", "")
+    assert cow.project_root() == os.getcwd()
+    assert judge_tree_snapshot.main([str(tmp_path), "before"]) == 1
+    run.assert_not_called()
+    popen.assert_not_called()
 
 
 class TestContainment:

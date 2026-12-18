@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import sys
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from decimal import Decimal
@@ -77,14 +78,14 @@ def _text(path: Path) -> str:
 
 def _failing_git(matches: Callable[[list[str]], bool], *, oserror: bool = False) -> Callable[..., object]:
     """Build a `subprocess.run` stand-in failing only Git calls selected by `matches`, passing the rest through."""
-    real_run = subprocess.run
+    real_run = sys.modules["_path_executable"].run_bounded
 
-    def run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    def run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
         """Fail the selected Git boundary while leaving the real checkout intact."""
-        if matches(args):
+        if matches([Path(args[0]).stem.lower(), *args[1:]]):
             if oserror:
                 raise OSError("simulated Git executable error")
-            return subprocess.CompletedProcess(args, 128, "", "simulated Git failure")
+            return subprocess.CompletedProcess(args, 128, b"", b"simulated Git failure")
         return real_run(args, **kwargs)
 
     return run
@@ -205,7 +206,7 @@ class TestGitFailuresFailClosed:
         repo, cases, run_py = _committed_version_repo(tmp_path)
         paths = _checkout_paths(runner, repo, cases, run_py)
         run = runner.CalibrationRun(paths=paths)
-        monkeypatch.setattr(runner.subprocess, "run", _failing_git(matches, oserror=oserror))
+        monkeypatch.setattr(runner, "run_bounded", _failing_git(matches, oserror=oserror))
 
         runner.check_behavioral_cases_version(run)
 
@@ -223,7 +224,7 @@ class TestGitFailuresFailClosed:
         repo, cases, run_py = _committed_version_repo(tmp_path)
         paths = _checkout_paths(runner, repo, cases, run_py)
         run = runner.CalibrationRun(paths=paths)
-        monkeypatch.setattr(runner.subprocess, "run", _failing_git(_is_head_read))
+        monkeypatch.setattr(runner, "run_bounded", _failing_git(_is_head_read))
 
         runner.check_behavioral_cases_version(run)
 
@@ -246,7 +247,7 @@ class TestGitFailuresFailClosed:
         cases.write_text('{"schema_version": 1, "cases": []}', encoding="utf-8")
         paths = _checkout_paths(runner, worktree, cases, cases.with_name("run.py"))
         run = runner.CalibrationRun(paths=paths)
-        monkeypatch.setattr(runner.subprocess, "run", _failing_git(_is_rev_parse))
+        monkeypatch.setattr(runner, "run_bounded", _failing_git(_is_rev_parse))
 
         runner.check_behavioral_cases_version(run)
 

@@ -13,10 +13,10 @@ Usage:
 Outputs:
     Forward command stdout, stderr and exit status without parsing metric values.
 Failure:
-    Invalid input or unavailable Bash exits 2. A timeout exits 124. POSIX timeout cleanup
-    kills the command process group; on Windows only the direct child can be killed.
+    Invalid input or unavailable Bash exits 2. A timeout exits 124 after attempting to stop
+    the process tree. Report unconfirmed cleanup on stderr.
 Used by:
-    research:fortify metric and guard execution in each variant working directory.
+    research:fortify metric and guard execution and docker_sandbox_run.py for streamed Docker output.
 """
 
 from __future__ import annotations
@@ -24,7 +24,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import signal
 import stat
 import subprocess
 import sys
@@ -35,7 +34,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
-from _path_executable import find_on_path  # noqa: E402
+from _path_executable import kill_tree, program_command  # noqa: E402
 
 MAX_STATE_BYTES = 64 * 1024 * 1024
 
@@ -76,28 +75,24 @@ def command_timeout(config: dict, kind: str) -> int:
     return value
 
 
-def execute(command: str, timeout: int) -> int:
-    """Run Bash in the inherited working directory and terminate timed-out command groups."""
-    bash = find_on_path("bash")
-    if bash is None:
-        raise OSError("bash not found on PATH")
-    process = subprocess.Popen(  # noqa: S603 - execute the reviewed program command through resolved Bash
-        [bash, "-c", command], start_new_session=os.name != "nt"
-    )
+def run_inherited(command: list[str] | str, *, timeout: float) -> int:
+    """Stream Bash or Docker output and stop descendants before returning control on interruption."""
+    # launch-ok: Inherit the caller's streams and keep the leader alive for kill_tree on timeout.
+    process = subprocess.Popen(command, start_new_session=os.name != "nt")  # noqa: S603 - resolved program, no shell
     try:
-        status = process.wait(timeout=timeout)
+        # launch-ok: The exception handler stops the entire process tree before propagating the timeout.
+        return process.wait(timeout=timeout)
+    except BaseException:
+        if not kill_tree(process):
+            print("run_config_command: process tree cleanup unconfirmed", file=sys.stderr)
+        raise
+
+
+def execute(command: str, timeout: int) -> int:
+    """Run Bash in the inherited working directory and report timeouts with the shell's exit status."""
+    try:
+        status = run_inherited(program_command("bash", ["-c", command]), timeout=timeout)
     except subprocess.TimeoutExpired:
-        if os.name != "nt":
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        else:
-            process.kill()
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            print("run_config_command: cleanup did not confirm termination within 5 seconds", file=sys.stderr)
         print(f"run_config_command: timed out after {timeout} seconds", file=sys.stderr)
         return 124
     return status if status >= 0 else 128 - status

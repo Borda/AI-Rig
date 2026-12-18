@@ -44,19 +44,19 @@ from __future__ import annotations
 import argparse
 import os
 import shlex
-import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
-from shutil import which
 
 # Isolated Python omits the script directory; restore it for sibling imports.
 _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import find_on_path, kill_tree, program_command  # noqa: E402
 from dev_run_dir import read_sentinel  # noqa: E402
 
 #: The only pytest launch commands this runner will execute, so an arbitrary command cannot be passed through it.
@@ -162,7 +162,7 @@ _MAX_OUTPUT_BYTES: int = 50 * 1024 * 1024
 
 
 def _resolve(cmd: str) -> str:
-    """Resolve ``cmd`` to an absolute path using ``shutil.which``.
+    """Require an installed runner before starting pytest.
 
     Args:
         cmd: Bare executable name (e.g. ``"pytest"``, ``"uv"``, ``"python"``).
@@ -173,7 +173,7 @@ def _resolve(cmd: str) -> str:
     Raises:
         FileNotFoundError: If ``cmd`` is not present on ``PATH``.
     """
-    resolved = which(cmd)
+    resolved = find_on_path(cmd)
     if resolved is None:
         raise FileNotFoundError(f"executable not found on PATH: {cmd}")
     return resolved
@@ -232,62 +232,47 @@ def _extract_named_flags(args: list[str]) -> tuple[list[str], str, str, str | No
 _TIMEOUT_SECONDS = 600
 
 
-def _stop_runner(proc: subprocess.Popen[str]) -> None:
-    """Stop the runner's process tree so inherited output pipes cannot delay the deadline."""
-    try:
-        if os.name == "nt" and hasattr(proc, "pid"):
-            subprocess.run(  # noqa: S603 - Windows native process-tree termination, fixed arguments
-                [_resolve("taskkill"), "/PID", str(proc.pid), "/T", "/F"],
-                capture_output=True,
-                timeout=5,
-                check=False,
-            )
-        elif hasattr(proc, "pid"):
-            os.killpg(proc.pid, signal.SIGKILL)
-    except (OSError, subprocess.SubprocessError) as exc:
-        print(f"run-pytest-short: process-tree cleanup unavailable: {exc}", file=sys.stderr)
-    proc.kill()
-
-
 def _capture(proc: subprocess.Popen[str]) -> tuple[int, str]:
-    """Drain capped output while enforcing the deadline even during a blocking read."""
-    expired = threading.Event()
-
-    def expire() -> None:
-        """Release a blocked read by stopping the expired runner."""
-        expired.set()
-        _stop_runner(proc)
-
-    timer = threading.Timer(_TIMEOUT_SECONDS, expire)
-    timer.daemon = True
-    timer.start()
+    """Drain merged, size-limited output without waiting for a descendant to close the pipe."""
+    if proc.stdout is None:
+        raise RuntimeError("proc.stdout must not be None")
+    stream = proc.stdout
     chunks: list[str] = []
-    total = 0
-    truncated = False
-    try:
-        if proc.stdout is None:
-            raise RuntimeError("proc.stdout must not be None")
-        # Keep draining after the cap so output backpressure cannot prevent exit.
-        with proc.stdout:
-            for chunk in iter(lambda: proc.stdout.read(64 * 1024), ""):
-                remaining = max(0, _MAX_OUTPUT_BYTES - total)
-                if remaining:
-                    chunks.append(chunk[:remaining])
-                total += min(len(chunk), remaining)
-                truncated = truncated or len(chunk) > remaining
+    errors: list[OSError] = []
+
+    def drain() -> None:
+        """Continue consuming after truncation so a chatty test cannot block the runner."""
+        remaining = _MAX_OUTPUT_BYTES
+        truncated = False
         try:
-            code = proc.wait(timeout=_TIMEOUT_SECONDS)
-        except subprocess.TimeoutExpired:
-            expire()
-            code = 124
-    finally:
-        timer.cancel()
-    output = "".join(chunks)
-    if truncated:
-        output += f"\n[run-pytest-short: output truncated at {_MAX_OUTPUT_BYTES} bytes]"
-    if expired.is_set():
-        output += "\n[run-pytest-short: runner deadline expired]"
-    return (124 if expired.is_set() else code), output
+            with stream:
+                for chunk in iter(lambda: stream.read(64 * 1024), ""):
+                    if remaining:
+                        chunks.append(chunk[:remaining])
+                    truncated = truncated or len(chunk) > remaining
+                    remaining = max(0, remaining - len(chunk))
+        except OSError as exc:
+            errors.append(exc)
+        if truncated:
+            chunks.append(f"\n[run-pytest-short: output truncated at {_MAX_OUTPUT_BYTES} bytes]")
+
+    # The reader owns the stream lock. Closing it here can block even after the launcher dies.
+    deadline = time.monotonic() + _TIMEOUT_SECONDS
+    reader = threading.Thread(target=drain, daemon=True)
+    reader.start()
+    reader.join(_TIMEOUT_SECONDS)
+    try:
+        if reader.is_alive():
+            raise subprocess.TimeoutExpired(proc.args, _TIMEOUT_SECONDS)
+        # launch-ok: kill_tree handles expiration after the pipe closes.
+        code = proc.wait(timeout=max(0.0, deadline - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        if not kill_tree(proc):
+            print("run-pytest-short: runner cleanup unconfirmed", file=sys.stderr)
+        return 124, "".join(chunks) + "\n[run-pytest-short: runner deadline expired]"
+    if errors:
+        raise errors[0]
+    return code, "".join(chunks)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -391,11 +376,14 @@ def _execute(
     # Capture combined stdout+stderr so we can tail it; mirrors `2>&1 | tail -N`.
     # Read incrementally with a byte cap so adversarial test output cannot exhaust memory
     # before tail_n truncation is applied.
+    # launch-ok: _capture drains capped output and calls kill_tree on timeout.
     proc = subprocess.Popen(  # noqa: S603 — allowlisted cmd + resolved binary, no shell.
-        [*parts, "--tb=short", *targets, "-v"],
+        program_command(parts[0], [*parts[1:], "--tb=short", *targets, "-v"]),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         start_new_session=os.name != "nt",
         env=environment,
     )

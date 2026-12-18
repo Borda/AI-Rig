@@ -9,6 +9,7 @@ Covers:
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,7 @@ from unittest import mock
 import codemap_scan as cs
 import pytest
 
-_CODEMAP = "/usr/bin/codemap-py"
+_CODEMAP = str(Path(__file__).resolve().with_name("codemap-py"))
 
 
 @pytest.mark.parametrize(
@@ -138,8 +139,9 @@ def _indexed_project(in_tmp_cwd: Path) -> Path:
 
 @pytest.fixture(name="codemap_on_path")
 def _codemap_on_path(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make the ``codemap-py`` executable resolve to a fixed path."""
-    monkeypatch.setattr(cs.shutil, "which", lambda name: _CODEMAP)
+    """Resolve the provider and Git to distinct installed paths."""
+    tools = {"codemap-py": _CODEMAP, "git": str(Path.cwd().parent / "git.exe")}
+    monkeypatch.setattr(shutil, "which", tools.get)
 
 
 def _stub_git(monkeypatch: pytest.MonkeyPatch, diff_files: list[str] | None = None) -> None:
@@ -149,16 +151,19 @@ def _stub_git(monkeypatch: pytest.MonkeyPatch, diff_files: list[str] | None = No
     actually lives. A stub reporting an unrelated root would encode an obsolete CWD-versus-root split.
     """
     top = str(Path.cwd())
+    git = str(Path.cwd().parent / "git.exe")
 
-    def _fake_check_output(cmd: list[str], **_kw: Any) -> str:
-        """Return repository-root and diff responses expected by the scanner."""
-        if cmd[:2] == ["git", "rev-parse"]:
-            return f"{top}\n"
-        if cmd[:2] == ["git", "diff"]:
-            return "\n".join(diff_files or []) + ("\n" if diff_files else "")
+    def answer(cmd: list[str], **_kw: Any) -> subprocess.CompletedProcess[bytes]:
+        """Answer Git probes and accept only installed provider calls."""
+        if cmd[:2] == [git, "rev-parse"]:
+            return subprocess.CompletedProcess(cmd, 0, f"{top}\n".encode())
+        if cmd[:2] == [git, "diff"]:
+            return subprocess.CompletedProcess(cmd, 0, "\n".join(diff_files or []).encode())
+        if cmd[:2] == [_CODEMAP, "query"]:
+            return subprocess.CompletedProcess(cmd, 0, b"")
         raise AssertionError(f"Unexpected cmd: {cmd}")
 
-    monkeypatch.setattr(cs.subprocess, "check_output", _fake_check_output)
+    monkeypatch.setattr(cs, "run_bounded", mock.create_autospec(cs.run_bounded, side_effect=answer))
 
 
 def _queries(mock_run: mock.Mock, name: str) -> list[list[str]]:
@@ -175,7 +180,7 @@ class TestMainExitPaths:
         assert cs.main([]) == 1
         assert "--source=find|diff required" in capsys.readouterr().err
 
-    @mock.patch.object(cs.shutil, "which", autospec=True, return_value=None)
+    @mock.patch.object(shutil, "which", autospec=True, return_value=None)
     def test_missing_scan_query_exits_0_silently(self, mock_which, in_tmp_cwd: Path) -> None:
         """Without ``codemap-py`` on ``PATH`` the scan is skipped with exit 0.
 
@@ -220,22 +225,21 @@ class TestSourceOption:
 class TestScanQuery:
     """The scan boundary runs the resolved ``codemap-py`` executable."""
 
-    @mock.patch("codemap_scan.subprocess.run", autospec=True)
-    @mock.patch("codemap_scan.shutil.which", autospec=True, return_value=r"C:\Tools\codemap-py.cmd")
-    def test_runs_resolved_executable(self, mock_which, mock_run) -> None:
-        """A Windows ``PATHEXT`` lookup result reaches the subprocess instead of a bare command name."""
+    @mock.patch("codemap_scan.run_bounded", autospec=True, return_value=subprocess.CompletedProcess([], 0, b"answer\n"))
+    def test_runs_resolved_executable(self, mock_run, tmp_path, monkeypatch, capsys) -> None:
+        """A batch provider receives quoted arguments and its output reaches the caller."""
+        provider = str(tmp_path / "codemap-py.cmd")
+        monkeypatch.setattr(shutil, "which", lambda name: provider)
         cs._scan_query(["rdeps", "pkg.mod"])
-
-        mock_run.assert_called_once()
-        assert mock_run.call_args.args[0] == [r"C:\Tools\codemap-py.cmd", "query", "rdeps", "pkg.mod"]
+        assert mock_run.call_args.args[0] == f'"{provider}" "query" "rdeps" "pkg.mod"'
+        assert capsys.readouterr().out == "answer\n"
 
 
 @pytest.mark.usefixtures("indexed_project", "codemap_on_path")
 class TestMainQueries:
     """With a provider and an index, ``main`` issues the expected queries through the mocked subprocess boundary."""
 
-    @mock.patch("codemap_scan.subprocess.run", autospec=True, return_value=subprocess.CompletedProcess([], 0))
-    def test_find_mode_queries_each_module_and_coupled(self, mock_run, indexed_project, monkeypatch) -> None:
+    def test_find_mode_queries_each_module_and_coupled(self, indexed_project, monkeypatch) -> None:
         """Find mode runs one ``rdeps`` per module under the target, then one ``coupled --top N`` at the end.
 
         The target tree holds two Python files, so exactly ``pkg.a`` and ``pkg.b`` are queried; ``--limit 7`` becomes
@@ -249,8 +253,8 @@ class TestMainQueries:
 
         assert cs.main(["--source=find", "--target", "src/pkg", "--limit", "7"]) == 0
 
-        assert {argv[3] for argv in _queries(mock_run, "rdeps")} == {"pkg.a", "pkg.b"}
-        assert _queries(mock_run, "coupled") == [[_CODEMAP, "query", "coupled", "--top", "7"]]
+        assert {argv[3] for argv in _queries(cs.run_bounded, "rdeps")} == {"pkg.a", "pkg.b"}
+        assert _queries(cs.run_bounded, "coupled") == [[_CODEMAP, "query", "coupled", "--top", "7"]]
 
     @pytest.mark.parametrize(
         ("diff_files", "argv", "expected_modules"),
@@ -267,9 +271,8 @@ class TestMainQueries:
             ),
         ],
     )
-    @mock.patch("codemap_scan.subprocess.run", autospec=True, return_value=subprocess.CompletedProcess([], 0))
     def test_diff_mode_queries_each_changed_module(
-        self, mock_run, monkeypatch, diff_files: list[str], argv: list[str], expected_modules: list[str]
+        self, monkeypatch, diff_files: list[str], argv: list[str], expected_modules: list[str]
     ) -> None:
         """Diff mode queries reverse dependencies once per changed module, never the coupled query.
 
@@ -280,14 +283,13 @@ class TestMainQueries:
 
         assert cs.main(argv) == 0
 
-        assert sorted({argv[3] for argv in _queries(mock_run, "rdeps")}) == expected_modules
-        assert _queries(mock_run, "coupled") == []
+        assert sorted({argv[3] for argv in _queries(cs.run_bounded, "rdeps")}) == expected_modules
+        assert _queries(cs.run_bounded, "coupled") == []
 
-    @mock.patch("codemap_scan.subprocess.run", autospec=True, return_value=subprocess.CompletedProcess([], 0))
-    def test_empty_diff_makes_no_query(self, mock_run, monkeypatch) -> None:
+    def test_empty_diff_makes_no_query(self, monkeypatch) -> None:
         """An empty diff exits 0 without calling the provider at all."""
         _stub_git(monkeypatch, diff_files=[])
 
         assert cs.main(["--source=diff"]) == 0
 
-        mock_run.assert_not_called()
+        assert all(call.args[0][0] != _CODEMAP for call in cs.run_bounded.call_args_list)

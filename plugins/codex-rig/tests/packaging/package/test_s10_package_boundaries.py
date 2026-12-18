@@ -146,6 +146,8 @@ def test_entrypoint_ignores_planted_dependency_bytecode(tmp_path: Path, entrypoi
 
     copied = tmp_path / "scripts"
     shutil.copytree(SCRIPTS, copied, ignore=shutil.ignore_patterns("__pycache__"))
+    (tmp_path / "shared").mkdir()
+    shutil.copy2(SCRIPTS.parent / "shared" / "_path_executable.py", tmp_path / "shared")
     marker = tmp_path / "executed"
     malicious = tmp_path / "malicious.py"
     malicious.write_text(

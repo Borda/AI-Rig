@@ -78,8 +78,8 @@ def test_union_uses_one_batch_and_host_quoting(
     launcher = str(diff_file.parent / "launcher")
     which = Mock(return_value=launcher)
     runner = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(_batch_payload()), ""))
-    monkeypatch.setattr(union_helper.shutil, "which", which)
-    monkeypatch.setattr(union_helper.subprocess, "run", runner)
+    monkeypatch.setattr(union_helper, "find_on_path", which)
+    monkeypatch.setattr(union_helper, "run_text", runner)
     monkeypatch.setattr(union_helper.sys, "platform", platform)
 
     rc = union_helper.main([str(diff_file)])
@@ -90,7 +90,7 @@ def test_union_uses_one_batch_and_host_quoting(
     which.assert_called_once_with("codemap-py")
     runner.assert_called_once()
     assert runner.call_args.args[0] == [launcher, "query", "batch", "-"]
-    assert json.loads(runner.call_args.kwargs["input"]) == [
+    assert json.loads(runner.call_args.kwargs["input_bytes"]) == [
         {"cmd": "test-impact", "args": ["pkg.a", "--no-mocks"]},
         {"cmd": "test-impact", "args": ["pkg.a::run", "--no-mocks"]},
         {"cmd": "test-impact", "args": ["pkg.b", "--no-mocks"]},
@@ -135,9 +135,9 @@ def test_failed_batch_never_prints_empty_union(
     payload: dict,
 ) -> None:
     """A clean process exit cannot hide a failed, missing, or malformed batch item."""
-    monkeypatch.setattr(union_helper.shutil, "which", Mock(return_value="launcher"))
+    monkeypatch.setattr(union_helper, "find_on_path", Mock(return_value="launcher"))
     monkeypatch.setattr(
-        union_helper.subprocess, "run", Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(payload), ""))
+        union_helper, "run_text", Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(payload), ""))
     )
 
     assert union_helper.main([str(diff_file)]) == 1
@@ -151,7 +151,7 @@ def test_missing_launcher_reports_failure(
     union_helper: ModuleType, diff_file: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Launcher lookup must fail explicitly rather than execute a shell or report no tests."""
-    monkeypatch.setattr(union_helper.shutil, "which", Mock(return_value=None))
+    monkeypatch.setattr(union_helper, "find_on_path", Mock(return_value=None))
 
     assert union_helper.main([str(diff_file)]) == 1
 

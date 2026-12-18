@@ -1,3 +1,5 @@
+<!-- file: ci-status.md — consumers: review/modes/preflight.md, review/modes/post-agent.md -->
+
 # Observe CI on the reviewed PR head
 
 Run this block once at the calling step. Step 0 keeps the initial observation for reviewers. Step 5 stores the final observation separately for the report. Continue the source review immediately after each observation. Only the user starts a rerun. Never wait for checks, poll, or ask the user to rerun them.
@@ -34,6 +36,7 @@ else
 fi
 CI_GATE=$HELD_GATE
 CI_OK=false
+_WRITE_RC=0
 if [ -n "$PR_HEAD_SHA" ] && [ -n "$CI_DIR" ] &&
    PR_URL=$(jq -ber '.url' "$SNAP_DIR/pr-meta.json") &&
    mkdir -p "$CI_DIR"; then
@@ -46,11 +49,16 @@ if [ -n "$PR_HEAD_SHA" ] && [ -n "$CI_DIR" ] &&
         for _CHECK_SET in checks checks-required; do
             _CHECK_FLAGS=(); [ "$_CHECK_SET" != "checks-required" ] || _CHECK_FLAGS=(--required)
             _CHECK_RC=0
-            gh pr checks "$PR_URL" "${_CHECK_FLAGS[@]}" --json name,bucket > "$CI_DIR/$_CHECK_SET.json" 2> "$CI_DIR/$_CHECK_SET.err" || _CHECK_RC=$?  # timeout: 15000
+            # gh can return usable results on 1 or 8. Reserve 1 for a failed publication, even if gh also failed.
+            ( set -o pipefail
+              ( gh pr checks "$PR_URL" "${_CHECK_FLAGS[@]}" --json name,bucket 2> "$CI_DIR/$_CHECK_SET.err" || case $? in 1|8) : ;; *) exit 2 ;; esac ) |
+                  ( python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$CI_DIR/$_CHECK_SET.json" - || exit 1 )
+            ) || _CHECK_RC=$?  # timeout: 15000
             case "$_CHECK_RC" in
-                0|1|8)
+                1) echo "! BLOCKED — cannot publish $_CHECK_SET.json"; _WRITE_RC=1; CI_OK=false; break ;;
+                0)
                     if [ ! -s "$CI_DIR/$_CHECK_SET.json" ] && grep -qE '^no (required )?checks reported on ' "$CI_DIR/$_CHECK_SET.err"; then
-                        printf '[]\n' > "$CI_DIR/$_CHECK_SET.json"
+                        python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$CI_DIR/$_CHECK_SET.json" '[]' || { _WRITE_RC=$?; echo "! BLOCKED — cannot publish empty $_CHECK_SET.json"; CI_OK=false; break; }
                     fi
                     jq -se 'length == 1 and (.[0] | type == "array" and all(.[]; (.name | type == "string") and (.bucket | IN("pass","fail","pending","skipping","cancel"))))' "$CI_DIR/$_CHECK_SET.json" >/dev/null || CI_OK=false ;;
                 *) CI_OK=false ;;
@@ -67,14 +75,25 @@ if [ -n "$PR_HEAD_SHA" ] && [ -n "$CI_DIR" ] &&
     else
         CI_OK=false
         # A stale or partial pass must never be credited by the QA reviewer.
-        printf 'null\n' > "$CI_DIR/checks.json"
-        printf 'null\n' > "$CI_DIR/checks-required.json"
+        for _CHECK_SET in checks checks-required; do
+            python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$CI_DIR/$_CHECK_SET.json" null || { _WRITE_RC=$?; echo "! BLOCKED — cannot invalidate $_CHECK_SET.json"; }
+        done
         if [ -n "$CI_HEAD" ] && [ "$CI_HEAD" != "$PR_HEAD_SHA" ]; then CI_STATUS="unavailable (PR head changed)"; fi
     fi
 else
     CI_STATUS="unavailable (check snapshot unavailable)"
 fi
-_WRITE_RC=0
+if [ "$_WRITE_RC" -ne 0 ]; then
+    # A failed publication must replace even a complete earlier PASS with a same-head block.
+    CI_GATE=BLOCK
+    if [ "$HELD_GATE" != BLOCK ] || [ -z "$HELD_OBSERVED" ]; then
+        HELD_GATE=BLOCK
+        HELD_STATUS="$CI_STATUS · observation not written"
+        HELD_HEAD=$PR_HEAD_SHA
+        HELD_OBSERVED=$CI_DIR
+    fi
+    HELD_NOTE="$HELD_NOTE · observation not written"
+fi
 if [ "$CI_OK" = true ]; then
     printf 'CI_GATE=%s\nCI_STATUS=%s\nCI_HEAD=%s\nCI_OBSERVED=%s\n' "$CI_GATE" "$CI_STATUS" "$CI_HEAD" "$CI_DIR" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$CI_GATE_FILE" - || { _WRITE_RC=$?; CI_STATUS="$CI_STATUS · gate record not written"; }
 else

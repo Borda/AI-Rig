@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.48.1
+
+- **Rename and reference search**: preflight sees `for`/`with` targets, definition defaults, class namespaces and pattern captures; decorated property and overload analysis follows `try` blocks and aliases; preflight confirms only bindings it can model and refuses ambiguous scope, execution-order, deferred, `global`/`nonlocal` and type-alias ones, and a decorated callable counts only when every reachable alternative agrees.
+- **Scan root**: `scan-codebase` rejects `--root ""`, `--root=…`, a malformed quote and a trailing fragment in `--root` instead of scanning the whole repository.
+- **Programs from `PATH` only**: `git` and `codemap-py` resolve from `PATH` alone in every helper, the plugin ships the shared lookup helper, and timed children stop with their whole process tree at the deadline, so a program of that name sitting in a scanned checkout is never run on native Windows.
+- **State writes**: `rename-refs` appends to its session lists through the sentinel writer, and it and other state writes replace a planted link instead of writing through it and refuse a linked session directory, while links at or above the temp root are accepted; very long checkout names and a `TMPDIR` of the form `link/..` no longer make writes fail or land elsewhere. On Windows a linked session directory is refused before the resolver writes its sentinel, and a standalone root-key load no longer needs the package's executable search path.
+- **Permissions**: allow entries that no skill step uses any more are removed.
+
 ## 0.48.0
 
 - `rename-refs` checks every caller against current source and narrows decorator searches to the selected method.

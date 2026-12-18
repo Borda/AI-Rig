@@ -76,16 +76,6 @@ def _lines(state: Path) -> list[str]:
     return (state / "skill-contract.md").read_text(encoding="utf-8").splitlines()
 
 
-def _bytes_or_none(path: Path) -> bytes | None:
-    """Return the bytes of ``path``, or None when it does not exist."""
-    return path.read_bytes() if path.exists() else None
-
-
-def _owner_session(path: Path) -> str | None:
-    """Return the session id of the owner stamp at ``path``, or None when no stamp exists."""
-    return json.loads(path.read_bytes())["session_id"] if path.exists() else None
-
-
 def _exit_code(argv: list[str]) -> object:
     """Return the status ``wsc.main`` ends with, whether it returns it or exits with it (``--help`` exits)."""
     try:
@@ -95,7 +85,7 @@ def _exit_code(argv: list[str]) -> object:
 
 
 def _reject_owner_unlink(monkeypatch: pytest.MonkeyPatch, state: Path) -> None:
-    """Make removing the owner stamp fail, so invalidation is rejected before any replacement can occur."""
+    """Reject removal of the prior stamp during an unowned write."""
     unlink = Path.unlink
 
     def checked_unlink(path: Path, missing_ok: bool = False) -> None:
@@ -301,34 +291,28 @@ class TestOwnerStamp:
         assert not (state / "skill-contract.owner").exists()
 
     @pytest.mark.parametrize(
-        ("error", "exit_code", "owner_session"),
+        ("error", "exit_code"),
         [
-            pytest.param(None, 0, "test-session", id="write-succeeds"),
-            pytest.param(OSError("contract unavailable"), 1, None, id="write-fails"),
+            pytest.param(None, 0, id="write-succeeds"),
+            pytest.param(OSError("contract unavailable"), 1, id="write-fails"),
         ],
     )
-    def test_stale_owner_removed_before_write(
+    def test_previous_owner_survives_until_contract_replacement(
         self,
         prior: Path,
         session: str,
         monkeypatch: pytest.MonkeyPatch,
         error: OSError | None,
         exit_code: int,
-        owner_session: str | None,
     ) -> None:
-        """A stale owner must already be absent when the contract write starts, including when the write fails.
-
-        The commit of the new contract is observed: at that moment the previous owner stamp must be gone, otherwise a
-        crash between the two writes would leave an old stamp vouching for new bytes. A failed write ends with no
-        stamp; a successful one ends with the new session's stamp.
-        """
+        """The old checkpoint stays verifiable until replacement and the final stamp matches the surviving bytes."""
         owner = prior / "skill-contract.owner"
         replace = wsc.os.replace
 
         def checked_replace(source: str | Path, destination: str | Path) -> None:
-            """Assert invalidation already happened at the contract commit, optionally rejecting that commit."""
+            """Observe the checkpoint immediately before the contract rename."""
             if Path(destination).name == "skill-contract.md":
-                assert not owner.exists()
+                assert owner.read_bytes() == _PREVIOUS_OWNER
                 if error is not None:
                     raise error
             replace(source, destination)
@@ -336,7 +320,9 @@ class TestOwnerStamp:
         monkeypatch.setattr(wsc.os, "replace", checked_replace)
         assert wsc.main(_ARGS) == exit_code
         assert not list(prior.glob(".*"))
-        assert _owner_session(owner) == owner_session
+        stamp = json.loads(owner.read_bytes())
+        assert stamp["session_id"] == session
+        assert stamp["sha256"] == hashlib.sha256((prior / "skill-contract.md").read_bytes()).hexdigest()
 
     def test_unset_session_removes_existing_owner(self, prior: Path) -> None:
         """An unstamped write cannot inherit the previous session's owner.
@@ -375,14 +361,14 @@ class TestOwnerStamp:
             pytest.param(["--help"], 0, id="help"),
         ],
     )
-    def test_validation_exit_invalidates_prior_owner(self, prior: Path, argv: list[str], expected: int) -> None:
-        """Every invocation invalidates earlier ownership, even when no new contract is written.
+    def test_validation_exit_preserves_prior_owner(self, prior: Path, argv: list[str], expected: int) -> None:
+        """A usage error or ``--help`` writes nothing, so the previous contract stays vouched for.
 
-        The stamp is removed before arguments are validated, so a usage error or ``--help`` leaves the previous contract
-        in place but no longer vouched for.
+        Removing the stamp on a rejected call would let a stray invocation strip another session's ownership.
         """
+        stamp = (prior / "skill-contract.owner").read_bytes()
         assert _exit_code(argv) == expected
-        assert not (prior / "skill-contract.owner").exists()
+        assert (prior / "skill-contract.owner").read_bytes() == stamp
         assert (prior / "skill-contract.md").read_bytes() == _PREVIOUS_CONTRACT
 
 
@@ -390,40 +376,34 @@ class TestAtomicWrite:
     """Failures while writing leave complete old bytes, no temporary files and no valid-looking owner."""
 
     @pytest.mark.parametrize(
-        ("inject", "owner_after"),
+        "inject",
         [
-            pytest.param(_reject_owner_unlink, _PREVIOUS_OWNER, id="owner-unlink-rejected"),
-            pytest.param(
-                functools.partial(_reject_replace, name="skill-contract.md"), None, id="contract-commit-rejected"
-            ),
-            pytest.param(_reject_temporary, None, id="temporary-file-rejected"),
+            pytest.param(functools.partial(_reject_replace, name="skill-contract.md"), id="contract-commit-rejected"),
+            pytest.param(_reject_temporary, id="temporary-file-rejected"),
         ],
     )
     def test_failure_keeps_previous_contract(
-        self, prior: Path, session: str, monkeypatch: pytest.MonkeyPatch, inject: Injector, owner_after: bytes | None
+        self, prior: Path, session: str, monkeypatch: pytest.MonkeyPatch, inject: Injector
     ) -> None:
-        """A failure before the new contract is committed exits 1 and keeps the previous contract bytes whole.
-
-        If the owner stamp cannot be removed, nothing else is touched and the old stamp stays beside the old contract.
-        Once invalidation succeeded, a rejected commit or temporary file leaves the old contract with no owner. Either
-        way no temporary file is left behind.
-        """
+        """Failure before contract publication preserves the complete prior checkpoint and its owner."""
         inject(monkeypatch, prior)
         assert wsc.main(_ARGS) == 1
         assert not list(prior.glob(".*"))
         assert (prior / "skill-contract.md").read_bytes() == _PREVIOUS_CONTRACT
-        assert _bytes_or_none(prior / "skill-contract.owner") == owner_after
+        assert (prior / "skill-contract.owner").read_bytes() == _PREVIOUS_OWNER
 
-    def test_stamp_failure_leaves_no_owner(self, prior: Path, session: str, monkeypatch: pytest.MonkeyPatch) -> None:
-        """If only the owner stamp cannot be committed, the new contract stands but nothing vouches for it.
-
-        The contract commit succeeded and the stamp commit was rejected, so the run reports failure and must not leave a
-        stamp, stale or partial, that could vouch for the new bytes.
-        """
-        _reject_replace(monkeypatch, prior, "skill-contract.owner")
+    @pytest.mark.parametrize("stamped", [True, False])
+    def test_failed_stamp_update_blocks_clear(
+        self, prior: Path, session: str, monkeypatch: pytest.MonkeyPatch, stamped: bool
+    ) -> None:
+        """A rejected stamp replacement or removal leaves a digest mismatch that blocks clearing."""
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session if stamped else "")
+        inject = functools.partial(_reject_replace, name="skill-contract.owner") if stamped else _reject_owner_unlink
+        inject(monkeypatch, prior)
         assert wsc.main(_ARGS) == 1
         assert not list(prior.glob(".*"))
-        assert not (prior / "skill-contract.owner").exists()
+        assert (prior / "skill-contract.owner").read_bytes() == _PREVIOUS_OWNER
+        assert wsc.main(["--clear"]) == 1
         assert (prior / "skill-contract.md").read_bytes().startswith(_NEW_CONTRACT_HEADER)
 
     def test_owner_hashes_intended_bytes_after_overwrite(
@@ -485,7 +465,7 @@ class TestAtomicWrite:
         monkeypatch.setattr(wsc.tempfile, "NamedTemporaryFile", interrupted_temporary)
         assert wsc.main(_ARGS) == 1
         assert (prior / "skill-contract.md").read_bytes() == _PREVIOUS_CONTRACT
-        assert not (prior / "skill-contract.owner").exists()
+        assert (prior / "skill-contract.owner").read_bytes() == _PREVIOUS_OWNER
         assert not list(prior.glob(".*"))
 
 

@@ -11,6 +11,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from codemap_py._process import checked_output
 from codemap_py.schema import SCAN_VERSION, EntityType
 
 from .docs_xrefs import _iter_config_files, _iter_doc_files, _raise_walk_error
@@ -158,14 +159,16 @@ _MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB per file — guard against auto
 def find_root() -> Path:
     """Return the git repository root, or cwd if not inside a git repo."""
     try:
-        root = subprocess.check_output(
-            ["git", "rev-parse", "--show-toplevel"],  # noqa: S607 - argv list, no shell; tool resolved via PATH on purpose
-            text=True,
-            stderr=subprocess.DEVNULL,
-            timeout=_GIT_TIMEOUT_S,
-        ).strip()
+        root = (
+            checked_output(
+                ["git", "rev-parse", "--show-toplevel"],
+                timeout=_GIT_TIMEOUT_S,
+            )
+            .decode("utf-8")
+            .strip()
+        )
         return Path(root)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.SubprocessError, UnicodeError):
         return Path.cwd()
 
 
@@ -176,14 +179,16 @@ def get_git_sha(root: Path) -> str | None:
         root: project root path used as cwd for the git command.
     """
     try:
-        return subprocess.check_output(
-            ["git", "rev-parse", "HEAD"],  # noqa: S607 - argv list, no shell; tool resolved via PATH on purpose
-            text=True,
-            stderr=subprocess.DEVNULL,
-            cwd=str(root),
-            timeout=_GIT_TIMEOUT_S,
-        ).strip()
-    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
+        return (
+            checked_output(
+                ["git", "rev-parse", "HEAD"],
+                cwd=str(root),
+                timeout=_GIT_TIMEOUT_S,
+            )
+            .decode("utf-8")
+            .strip()
+        )
+    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired, UnicodeError):
         return None
 
 
@@ -229,13 +234,15 @@ def _working_tree_file_hashes(
 
 def _git_file_hashes(root: Path, exclusions: Exclusions, recorded: dict[str, str] | None = None) -> dict[str, str]:
     """Return Git-compatible blob hashes of discovered working-tree source/doc bytes."""
-    algorithm = subprocess.check_output(
-        ["git", "rev-parse", "--show-object-format"],  # noqa: S607 - explicit argv, Git intentionally resolved via PATH
-        cwd=str(root),
-        stderr=subprocess.DEVNULL,
-        text=True,
-        timeout=_GIT_TIMEOUT_S,
-    ).strip()
+    algorithm = (
+        checked_output(
+            ["git", "rev-parse", "--show-object-format"],
+            cwd=str(root),
+            timeout=_GIT_TIMEOUT_S,
+        )
+        .decode("utf-8")
+        .strip()
+    )
     if algorithm not in {"sha1", "sha256"}:
         raise ValueError(f"Unsupported Git object format: {algorithm!r}")
     return _working_tree_file_hashes(root, exclusions, algorithm, git_blob=True, recorded=recorded)

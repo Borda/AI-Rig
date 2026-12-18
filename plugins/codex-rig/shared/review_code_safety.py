@@ -60,6 +60,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:
 
 import review_worktree_replay  # noqa: E402
 import untrusted_code_guard as guard  # noqa: E402
+from _path_executable import run_bounded  # noqa: E402
 from create_run import PR_URL_PATTERN, same_pr_url  # noqa: E402
 from review_workspace import (  # noqa: E402
     _check_path,
@@ -270,13 +271,7 @@ def decision(
             command.extend(["--codex-home", str(codex_home)])
         if parent_thread_id is not None:
             command.extend(["--parent-thread-id", parent_thread_id])
-        completed = subprocess.run(  # noqa: S603 - packaged completion validates the producer and both artifact contracts
-            command,
-            env=_git_environment(),
-            capture_output=True,
-            check=False,
-            timeout=300,
-        )
+        completed = run_bounded(command, env=_git_environment(), timeout=300)
         if completed.returncode or result.read_bytes() != raw:
             raise ValueError("review-completion-validation-failed")
         notes = (run / "review-notes.md").read_text(encoding="utf-8").splitlines()

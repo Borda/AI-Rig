@@ -171,16 +171,48 @@ class TestUp:
         assert len(harness.fake.commands("new")) == 1
         assert _intent_states(harness) == [state]
 
-    def test_5xx_with_new_endpoint_prints_candidate(self, harness: Harness) -> None:
-        """The endpoint that appeared during a failed allocation is printed with its stop command, never stopped."""
+    @pytest.mark.parametrize("other", ["airig-other-run-1-x012abc", "airig-demo-1-xaaaaaa"])
+    def test_capacity_retry_ignores_concurrent_allocation(self, harness: Harness, other: str) -> None:
+        """A different attempt appearing during a 503 leaves the refused attempt clean for a retry."""
+        harness.approve("--hw", "L4", "--wait-minutes", "2")
+        harness.tokens = ["xaaaaaa", "xbbbbbb", "xcccccc"]
+        harness.fake.assign("notebook")
+        harness.fake.new_outcomes = ["capacity", "capacity", "ok"]
+
+        def concurrent_allocation(name: str) -> None:
+            """Expose another assignment between the second attempt's two listings."""
+            if name == "airig-demo-2-xbbbbbb":
+                harness.fake.assign(other)
+
+        harness.fake.on_new = concurrent_allocation
+        outcome = harness.call("up")
+        assert (outcome.code, outcome.value("RUNTIME")) == (0, "airig-demo-3-xcccccc"), outcome.text
+        earlier, refused, active = harness.registry()
+        assert (earlier["name"], earlier["state"]) == ("airig-demo-1-xaaaaaa", "closed")
+        assert (refused["state"], refused["refused"], refused["candidates"]) == ("closed", True, [])
+        assert active["state"] == "active"
+        assert harness.clock.sleeps == [30, 60]
+        assert harness.fake.commands("stop") == []
+        assert harness.fake.endpoint_of(other) == "gpu-t4-s-ep2"
+
+    @pytest.mark.parametrize("name", ["?", "notebook", "airig-other-1-x12345g"])
+    def test_5xx_with_new_endpoint_prints_candidate(self, harness: Harness, name: str) -> None:
+        """Only another allocation name rules out a new endpoint after a failed allocation."""
         harness.approve()
-        harness.fake.new_outcomes = ["capacity-leak"]
+        harness.fake.new_outcomes = ["capacity"]
+        harness.fake.on_new = lambda _name: harness.fake.assign(name)
         outcome = harness.call("up")
         assert (
             outcome.value("CANDIDATE")
             == f"gpu-t4-s-ep1 ownership=unproven stop={colab_run.CLI_COMMAND} stop -s gpu-t4-s-ep1"
         )
+        assert (outcome.code, outcome.value("RELEASE")) == (colab_run.Exit.INFRA, "unverified")
         assert "gpu-t4-s-ep1" in harness.fake.assignments
+        assert "ownership of gpu-t4-s-ep1 is unproven" in outcome.text
+        assert "no allocation name of another run proves it is not this attempt's" in outcome.text
+        assert _intent_states(harness) == ["open"]
+        assert len(harness.fake.commands("new")) == 1
+        assert harness.fake.commands("stop") == []
 
     def test_quota_prints_guidance(self, harness: Harness) -> None:
         """A quota refusal exits 4 at once with the quota guidance and no waiting."""

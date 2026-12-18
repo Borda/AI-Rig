@@ -37,7 +37,6 @@ import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from shutil import which
 from typing import Any, Final, Literal, Protocol
 
 #: Sibling import: bin/ is not a package. Putting it on the path resolves the shared module (and the optional
@@ -65,6 +64,7 @@ from _evolution_common import (  # noqa: E402
     read_bounded_text,
     run_git,
 )
+from _path_executable import find_on_path  # noqa: E402
 
 # --------------------------------------------------------------------------------------------------------------------
 # Constants
@@ -1723,7 +1723,7 @@ def main(argv: list[str] | None = None) -> int:
             print(canonical_json(discover_changelog(args.repo)))
             return 0
         index = json.loads(read_bounded_text(args.index))
-        result = build_entries(args.repo, index, gh_available=not args.no_gh and which("gh") is not None)
+        result = build_entries(args.repo, index, gh_available=not args.no_gh and find_on_path("gh") is not None)
         atomic_write_json(args.out, result)
     except GitError as exc:
         print(f"Error: git failed: {exc}", file=sys.stderr)

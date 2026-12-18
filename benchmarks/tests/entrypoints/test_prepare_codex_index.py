@@ -454,13 +454,10 @@ PLUGIN_SRC = SCRIPT.parent.parent / "plugins" / "codemap-py" / "src"
 
 #: Stub scanner that records ``scan_root_key`` the way the real scanner does: ``"."`` root plus the helper's digest.
 _KEYED_SCANNER = """#!/usr/bin/env python3
-import importlib.util, json, pathlib, sys
-helper = pathlib.Path(__file__).resolve().parent.parent / 'src' / 'codemap_py' / 'index_paths.py'
-spec = importlib.util.spec_from_file_location('index_paths', helper)
-paths = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = paths
-spec.loader.exec_module(paths)
-root = pathlib.Path(sys.argv[sys.argv.index('--root') + 1]).resolve()
+import json, pathlib, sys
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / 'src'))
+from codemap_py import index_paths as paths
+root = paths.canonical_root(sys.argv[sys.argv.index('--root') + 1])
 path = root / '.cache/codemap' / f'{root.name}.json'
 path.parent.mkdir(parents=True)
 path.write_text(json.dumps({'scan_version': 13, 'scanned_at': 'fresh', 'project': root.name, 'scan_root': '.',
@@ -483,11 +480,11 @@ _QUERY_ROOT_CHECK = (
 def keyed_patch_bundle(tmp_path: Path, patch_bundle: PatchBundle) -> PatchBundle:
     """Swap the stub scanner for one inside a plugin layout that records a root key, as the real scanner does."""
     plugin = tmp_path / "plugin"
-    helper_dir = plugin / "src" / "codemap_py"
-    helper_dir.mkdir(parents=True)
-    shutil.copyfile(PLUGIN_SRC / "codemap_py" / "index_paths.py", helper_dir / "index_paths.py")
+    # Keep the launcher's import roots intact as the scanner gains new sibling dependencies.
+    ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
+    shutil.copytree(PLUGIN_SRC, plugin / "src", ignore=ignore)
+    shutil.copytree(PLUGIN_SRC.parent / "bin", plugin / "bin", ignore=ignore)
     scanner = plugin / "bin" / "scan-index"
-    scanner.parent.mkdir()
     scanner.write_text(_KEYED_SCANNER, encoding="utf-8")
     scanner.chmod(0o755)
     return replace(patch_bundle, scanner=scanner)
@@ -495,6 +492,15 @@ def keyed_patch_bundle(tmp_path: Path, patch_bundle: PatchBundle) -> PatchBundle
 
 class TestPatchIndexRootKey:
     """Relocating the scanner's ``scan_root_key`` so installed patch indexes are byte-stable and still query-valid."""
+
+    def test_root_key_without_installed_scanner_package(
+        self, keyed_patch_bundle: PatchBundle, script: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Relocation loads the checkout's digest helper even when the benchmark cannot import Codemap."""
+        monkeypatch.setitem(sys.modules, "codemap_py", None)
+        monkeypatch.setitem(sys.modules, "codemap_py._process", None)
+        key = script._scanner_root_key(keyed_patch_bundle.scanner, Path("project"))
+        assert key == hashlib.sha256(b"project").hexdigest()
 
     def test_installs_identical_bytes_on_every_run(self, keyed_patch_bundle: PatchBundle, script: ModuleType) -> None:
         """Two bundle runs install byte-identical indexes although each scans a fresh random temporary worktree.

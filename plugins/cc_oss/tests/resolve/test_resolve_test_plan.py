@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
@@ -54,14 +55,28 @@ def repo(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def no_codemap(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make ``codemap-py`` look uninstalled, so selection can only use heuristics."""
-    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    """Make ``codemap-py`` look uninstalled, so selection can only use heuristics; ``git`` stays the real one."""
+    monkeypatch.setattr(shutil, "which", _which_answering_codemap(None))
 
 
 @pytest.fixture
 def codemap_installed(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make ``codemap-py`` look installed; each test scripts what its query returns."""
-    monkeypatch.setattr(shutil, "which", lambda _name: "/fake/codemap-py")
+    """Make ``codemap-py`` look installed; each test scripts what its query returns.
+
+    ``git`` stays the real one.
+    """
+    monkeypatch.setattr(shutil, "which", _which_answering_codemap("/fake/codemap-py"))
+
+
+def _which_answering_codemap(answer: str | None) -> Callable[..., str | None]:
+    """Build a ``shutil.which`` that answers only for ``codemap-py`` and looks every other name up for real."""
+    real_which = shutil.which
+
+    def which(name: str, *args: object, **kwargs: object) -> str | None:
+        """Return the scripted answer for the provider, the real lookup for anything else."""
+        return answer if name == "codemap-py" else real_which(name, *args, **kwargs)  # type: ignore[arg-type]
+
+    return which
 
 
 class TestModuleName:

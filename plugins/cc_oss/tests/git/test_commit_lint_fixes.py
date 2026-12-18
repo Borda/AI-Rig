@@ -1,8 +1,9 @@
 """Tests for ``bin/commit_lint_fixes.py``.
 
-``subprocess.run`` and module-level ``which`` are replaced by a scripted fake git, except for one scratch-repository
-test that runs real git. Tests cover the no-op path (empty diff), the scoping of the commit to the files the branch
-changed, and failure forwarding without a traceback. The target-branch sentinel is written under an isolated ``TMPDIR``.
+``run_bounded`` and module-level ``find_on_path`` are replaced by a scripted fake git, except for the one test that runs
+real git in a scratch repository. Tests cover the no-op path (empty diff), the scoping of the commit to the files the
+branch changed, and failure forwarding without a traceback. The target-branch sentinel is written under an isolated
+``TMPDIR``.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from unittest import mock
 
 import commit_lint_fixes as clf
 import pytest
+import resolve_commit_hooks
 
 _GIT = "/fake/git"
 _MERGE_BASE = "abc123"
@@ -84,13 +86,14 @@ def base_ref_sentinel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture
 def install_git(monkeypatch: pytest.MonkeyPatch) -> Callable[..., _FakeGit]:
-    """Return a factory that builds a ``_FakeGit`` and routes the script's ``subprocess.run`` and ``which`` to it."""
+    """Return a factory that builds a ``_FakeGit`` and routes ``run_bounded`` and ``find_on_path`` to it."""
 
     def install(**config: Any) -> _FakeGit:
         """Create the scripted git from ``config`` and install it."""
         fake = _FakeGit(**config)
-        monkeypatch.setattr(clf.subprocess, "run", fake)
-        monkeypatch.setattr(clf, "which", lambda _: _GIT)
+        monkeypatch.setattr(clf, "run_bounded", fake)
+        monkeypatch.setattr(resolve_commit_hooks, "run_inherited", fake)
+        monkeypatch.setattr(clf, "find_on_path", lambda _: _GIT)
         return fake
 
     return install
@@ -103,13 +106,13 @@ class TestArgs:
     def test_help_exits_0_without_git(self, monkeypatch: pytest.MonkeyPatch, flag: str) -> None:
         """Help is printed and the process exits 0 without invoking Git or any other subprocess."""
         called: list[Any] = []
-        monkeypatch.setattr(clf.subprocess, "run", lambda *a, **k: called.append(a))
+        monkeypatch.setattr(clf, "run_bounded", lambda *a, **k: called.append(a))
         with pytest.raises(SystemExit) as exc:
             clf.main([flag])
         assert exc.value.code == 0
         assert called == []
 
-    @mock.patch.object(clf, "which", autospec=True, return_value=None)
+    @mock.patch.object(clf, "find_on_path", autospec=True, return_value=None)
     def test_git_missing_raises(self, mock_which) -> None:
         """A missing ``git`` binary raises ``FileNotFoundError`` naming git."""
         with pytest.raises(FileNotFoundError, match="git"):

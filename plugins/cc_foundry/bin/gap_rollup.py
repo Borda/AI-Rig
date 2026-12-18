@@ -65,6 +65,7 @@ from pathlib import Path
 from typing import Any
 
 import gap_ledger
+from _path_executable import program_command, run_bounded
 from _report_io import write_report
 
 #: Ledger file name every run writes.
@@ -242,14 +243,14 @@ def _checkout_report_roots(root: Path) -> list[Path]:
     if marker.is_symlink() or not marker.exists():
         return []
     try:
-        result = subprocess.run(
-            ["git", "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--absolute-git-dir"],  # noqa: S607
+        args = ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--absolute-git-dir"]
+        result = run_bounded(
+            program_command("git", args),
             cwd=root,
             env={key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")},
-            capture_output=True,
-            check=True,
             timeout=5,
         )
+        result.check_returncode()
         top, common, own = map(Path, os.fsdecode(result.stdout).splitlines())
     except (OSError, subprocess.SubprocessError, ValueError):
         return []
@@ -562,14 +563,13 @@ def _checkout_repo(checkout: Path) -> str | None:
     if marker.is_symlink() or not marker.exists():
         return None
     try:
-        result = subprocess.run(
-            ["git", "config", "--local", "--get", "remote.origin.url"],  # noqa: S607
+        result = run_bounded(
+            program_command("git", ["config", "--local", "--get", "remote.origin.url"]),
             cwd=checkout,
             env={key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")},
-            capture_output=True,
-            check=True,
             timeout=30,
         )
+        result.check_returncode()
     except (OSError, subprocess.SubprocessError):
         return None
     match = _REMOTE_REPO.search(os.fsdecode(result.stdout).strip())

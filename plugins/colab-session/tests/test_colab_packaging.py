@@ -57,7 +57,7 @@ def test_host_manifest_selects_only_own_skills(host: str, skills: str) -> None:
     manifest = _json(_PLUGIN / f".{host}-plugin" / "plugin.json")
     assert manifest["name"] == "colab-session"
     assert manifest["skills"] == f"./{skills}/"
-    assert {path.parent.name for path in (_PLUGIN / skills).glob("*/SKILL.md")} == {"run", "setup"}
+    assert {path.parent.name for path in (_PLUGIN / skills).glob("*/SKILL.md")} == {"run", "setup", "status"}
 
 
 @pytest.mark.installed_plugin

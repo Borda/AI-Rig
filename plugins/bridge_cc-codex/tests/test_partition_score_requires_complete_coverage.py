@@ -20,7 +20,7 @@ def split(tmp_path: Path) -> Path:
     """Copy the split entry point beside a child that reports a scored review without launching Codex."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for name in ("bridge_split.py", "bridge_task_path.py"):
+    for name in ("bridge_split.py", "bridge_task_path.py", "_path_executable.py"):
         shutil.copyfile(_PLUGIN / "bin" / name, bin_dir / name)
     shutil.copyfile(_PLUGIN / "bin" / "bridge_call.py", bin_dir / "bridge_call_runtime.py")
     envelope = {

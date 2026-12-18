@@ -130,6 +130,8 @@ class TestIsAlreadyTerminal:
                 id="requires-same-line",
             ),
             pytest.param('{"variant":"axb","status":"completed"}\n', "a.b", False, id="treats-name-literally"),
+            pytest.param('{"variant": "variant-alpha", "status": "completed"}\n', "alpha", True, id="spaced"),
+            pytest.param('{"variant":"alpha","info":{"status":"completed"}}\n', "alpha", False, id="nested-status"),
         ],
     )
     def test_terminal_only_on_own_line_with_terminal_status(
@@ -350,6 +352,7 @@ class TestMainResumeGuard:
         cursor = sentinels / "fortify-variant-idx-testsess"
         cursor.write_bytes(b"3\n")
         (sentinels / "fortify-variant-name-testsess").write_bytes(b"variant-beta\n")
+        (sentinels / "fortify-variant-run-testsess").write_bytes(f"{fortify.resolve().as_posix()}\n".encode())
         real_open = os.open
 
         def reserve_file(path: str, flags: int, *args: object, **kwargs: object) -> int:

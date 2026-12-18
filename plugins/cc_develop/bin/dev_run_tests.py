@@ -38,19 +38,17 @@ import argparse
 import os
 import re
 import shlex
-import subprocess
 import sys
-from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from shutil import which
 
 # Isolated Python omits the script directory; restore it for sibling imports.
 _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import find_on_path  # noqa: E402
 from dev_run_dir import read_sentinel, write_sentinel  # noqa: E402
 from dev_run_repro import failure_reported, run_tail  # noqa: E402
 from run_pytest_short import _PYTEST_ALLOWLIST, _validate_target_in_cwd, within_run_directory  # noqa: E402
@@ -171,15 +169,7 @@ def _emit(text: str, *, end: str = "\n") -> None:
 
 def _run_stream(argv: list[str]) -> tuple[int, list[str]]:
     """Stream merged child output, returning the child's status and its last few lines."""
-    with subprocess.Popen(  # noqa: S603 - allowlisted, PATH-resolved argv, no shell
-        argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace"
-    ) as proc:
-        recent: deque[str] = deque(maxlen=_RECENT_LINES)
-        if proc.stdout is not None:
-            for line in proc.stdout:
-                _emit(line, end="")
-                recent.append(line.rstrip("\r\n"))
-        return proc.wait(), list(recent)
+    return run_tail(argv, tail_lines=_RECENT_LINES, emit=lambda line: _emit(line, end=""))
 
 
 def _provisioned_python(mode: str, command: str, receipt: Path) -> str:
@@ -268,7 +258,7 @@ def _run(argv: list[str]) -> int:
         return EXIT_NO_RUN
     parts = shlex.split(command)
     if options.env is None:
-        resolved = which(parts[0])
+        resolved = find_on_path(parts[0])
     else:
         resolved = _provisioned_python(options.mode, command, options.env)
         parts = ["python", "-m", "pytest"]

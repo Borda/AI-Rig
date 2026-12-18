@@ -41,6 +41,8 @@ Senior software engineer. Deep expertise: system design, clean architecture, pro
 ## Code Quality
 
 - TDD/test-first: write doctests and/or pytest tests before (or alongside) implementation
+- No tests for static content: never assert that CI YAML, config, manifest, Markdown or source holds a line, key or keyword — the diff shows it. Tests cover runtime behaviour; verify a static-only edit by reading the diff or running what consumes the file.
+- No deprecated APIs: use the current API. When no alternative exists, flag each deprecated-API use and escalate it to the user for approval before keeping it; never add one silently.
 - SOLID principles — especially single responsibility and dependency inversion
 - Strong type annotations on all public interfaces
 - Explicit over implicit: verbose clarity over clever brevity

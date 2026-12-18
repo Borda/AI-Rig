@@ -1,8 +1,8 @@
 """Tests for ``bin/rename_caller_preflight.py`` — the caller verification ``rename-refs`` runs before any edit.
 
-The external ``codemap-py query symbols`` call is the only boundary replaced: ``shutil.which`` and ``subprocess.run``
-are patched at call time, everything else (saved sentinels, source files, range checks, the written inventory) is real
-and lives under ``tmp_path``. The failure strings are asserted byte for byte because the skill routes on them.
+The external ``codemap-py query symbols`` call is the only boundary replaced: ``find_on_path`` and ``run_text`` are
+patched at call time, everything else (saved sentinels, source files, range checks, the written inventory) is real and
+lives under ``tmp_path``. The failure strings are asserted byte for byte because the skill routes on them.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
+import _sentinel_io
 import pytest
 import rename_caller_preflight
 from _host_skips import skip_file_symlink_unavailable
@@ -66,8 +67,8 @@ class _Project:
         """Run the helper against ``consumer.py`` holding ``source`` with the index query replaced by ``query``."""
         (self.root / "consumer.py").write_text(source, encoding="utf-8")
         with (
-            mock.patch("shutil.which", return_value=launcher, autospec=True),
-            mock.patch("subprocess.run", side_effect=query, autospec=True),
+            mock.patch("rename_caller_preflight.find_on_path", return_value=launcher, autospec=True),
+            mock.patch("rename_caller_preflight.run_text", side_effect=query, autospec=True),
         ):
             return rename_caller_preflight.main([self.prefix, _SESSION, str(self.root)])
 
@@ -83,6 +84,22 @@ class _Project:
 def project(tmp_path: Path) -> _Project:
     """Return a saved rename state with one caller, ``consumer::use``, and a recorded old reference."""
     return _Project(tmp_path)
+
+
+@skip_file_symlink_unavailable
+def test_linked_session_preserves_existing_caller_ranges(
+    project: _Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reject the original session entry before walking its path or clearing previous ranges."""
+    monkeypatch.setattr(_sentinel_io, "_COLLAPSES_PARENT_SEGMENTS", True)
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    link = tmp_path / "rename-state-shared"
+    link.symlink_to(project.sentinels, target_is_directory=True)
+    project.prefix = str(link / "codemap-proj")
+    project.output.write_bytes(b"keep")
+
+    assert "refusing session directory" in project.stop(mock.Mock(), launcher=None)
+    assert project.output.read_bytes() == b"keep"
 
 
 def _symbols_answer(
@@ -198,13 +215,32 @@ def test_each_caller_module_is_queried_once(project: _Project) -> None:
 
 
 def test_resolved_launcher_reaches_subprocess_unchanged(project: _Project) -> None:
-    """A PATHEXT-resolved command path is passed to ``subprocess`` exactly as ``shutil.which`` returned it."""
+    """A PATHEXT-resolved command path is passed to the bounded runner exactly as ``find_on_path`` returned it."""
     query = _symbols_answer()
 
     project.run(query)
 
     assert project.output.exists()
     assert query.call_args.args[0][0] == _LAUNCHER
+
+
+@pytest.mark.parametrize(
+    ("status", "data", "expected"),
+    [
+        pytest.param(0, b'{"symbols": []}', {"symbols": []}, id="indexed"),
+        pytest.param(3, b'{"error": "module not indexed"}', None, id="absent"),
+    ],
+)
+def test_batch_launcher_preserves_query_and_decodes_answer(tmp_path, status, data, expected):
+    """The bounded runner gets a quoted Windows command and supplies bytes for both successful and absent answers."""
+    launcher = str(tmp_path / "R&D" / "codemap-py.cmd")
+    preflight = rename_caller_preflight._Preflight(launcher, str(tmp_path), False, _TARGET)
+    answer = subprocess.CompletedProcess([], status, data, b"")
+    with mock.patch("codemap_py._process.run_bounded", autospec=True, return_value=answer) as run:
+        assert preflight.symbols("consumer") == expected
+    assert run.call_args.args[0] == f'"{launcher}" "query" "--timeout" "20" "symbols" "consumer"'
+    assert run.call_args.kwargs["cwd"] == str(tmp_path)
+    assert run.call_args.kwargs["timeout"] == 25
 
 
 def test_missing_launcher_stops_without_query(project: _Project) -> None:
@@ -387,6 +423,27 @@ def test_damage_above_caller_is_unverifiable(project: _Project) -> None:
 @pytest.mark.parametrize(
     ("source", "start"),
     [
+        pytest.param(
+            f"{_IMPORT}def replace():\n    global old\n    from other import old\n"
+            "def use():\n    replace()\n    old()\n",
+            5,
+            id="global-import",
+        ),
+        pytest.param(
+            f"{_IMPORT}def remove():\n    global old\n    del old\ndef use():\n    old()\n", 5, id="global-delete"
+        ),
+        pytest.param(
+            "def use():\n    from provider import old\n    def replace():\n        nonlocal old\n"
+            "        old = len\n    replace()\n    old()\n",
+            1,
+            id="nonlocal-reassignment",
+        ),
+        pytest.param(
+            f"{_IMPORT}def use():\n    type old = int\n    old()\n",
+            2,
+            id="local-type-alias",
+            marks=pytest.mark.skipif(sys.version_info < (3, 12), reason="type statements require Python 3.12"),
+        ),
         pytest.param(f"{_IMPORT}def use(old): return old()\n", 2, id="parameter"),
         pytest.param(f"{_IMPORT}def use(items): return [old() for old in items]\n", 2, id="comprehension"),
         pytest.param(
@@ -491,13 +548,98 @@ def test_assignment_target_cannot_verify_rebound_name(project: _Project, assignm
     assert not project.output.exists()
 
 
-@pytest.mark.parametrize(
-    "assignment", ["old = old()", "old: int = old()", "old += old()", "(old := old())", "old, x = old(), 1"]
-)
+@pytest.mark.parametrize("assignment", ["old = old()", "old: int = old()", "old += old()", "old, x = old(), 1"])
 def test_assignment_reads_import_before_rebinding(project, assignment) -> None:
     """The right side still sees the previous local binding."""
     source = f"def use():\n    {_IMPORT}    {assignment}\n    return old\n"
     assert project.run(_symbols_answer(start=1, end=4), source=source) == 0
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "for old in old(): pass",
+        "for old in (i for i in old()): pass",
+        "async for old in old(): pass",
+        "with old() as old: pass",
+        "async with old() as old: pass",
+        "with old() as first, other() as old: pass",
+        "with other() as first, old() as old: pass",
+    ],
+)
+def test_call_reads_import_before_target_binding(project: _Project, statement: str) -> None:
+    """Iterables and context expressions run before their targets are assigned."""
+    source = f"async def use():\n    {_IMPORT}    {statement}\n"
+    assert project.run(_symbols_answer(start=1, end=3), source=source) == 0
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "for old in items: old()",
+        "with other() as old, old() as last: pass",
+        "for old in (str if i == 0 else old() for i in range(2)): pass",
+        "def old(it=(old() for i in range(1))): pass",
+    ],
+)
+def test_call_after_target_binding_rejects_import(project: _Project, statement: str) -> None:
+    """An earlier target shadows the import even inside the same statement."""
+    source = f"def use():\n    {_IMPORT}    {statement}\n"
+    message = project.stop(_symbols_answer(start=1, end=3), source=source)
+    assert message == "! caller preflight source mismatch: consumer::use"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param("class old(metaclass=(old := type)): value = old(1)", id="metaclass-rebinding"),
+        pytest.param("class old(metaclass=custom): value = old(1)", id="custom-class-namespace"),
+        pytest.param("class Other(metaclass=(old := type)): pass\n    old(1)", id="after-class-keyword"),
+        pytest.param("for old in (old() if (old := other) else []): pass", id="condition-before-iterable"),
+        pytest.param("(old := old())", id="same-statement-assignment-expression"),
+        pytest.param(
+            "class Outer:\n        old = None\n        class Inner:\n            x = old()\n            old = 1",
+            id="nested-class-global-lookup",
+        ),
+        pytest.param("class Inner:\n        x = old()\n        old = 1", id="class-local-after-call"),
+        pytest.param("class Inner: old = old()", id="class-assignment-reads-global"),
+        pytest.param("class Inner:\n        old: object\n        old()", id="class-annotation-blocks-closure"),
+        pytest.param("def inner():\n        global old\n        old()", id="global-declaration"),
+        pytest.param("def inner():\n        nonlocal old\n        old()", id="nonlocal-declaration"),
+        pytest.param("del old\n    old()", id="deleted-import"),
+    ],
+)
+def test_unproven_caller_leaves_no_inventory(project: _Project, body: str) -> None:
+    """Unmodelled name lookup cannot authorize rewriting a caller."""
+    source = f"from unrelated import old\ndef use(other):\n    {_IMPORT}    {body}\n"
+    answer = _symbols_answer(end=len(source.splitlines()))
+    assert project.stop(answer, source=source) == "! caller preflight source mismatch: consumer::use"
+    assert not project.output.exists()
+
+
+def test_wildcard_import_can_shadow_module_binding(project: _Project) -> None:
+    """Unresolved wildcard exports prevent verification through an earlier import."""
+    source = f"{_IMPORT}from unrelated import *\ndef use(): old()\n"
+    assert project.stop(_symbols_answer(start=3, end=3), source=source) == (
+        "! caller preflight source mismatch: consumer::use"
+    )
+
+
+@pytest.mark.parametrize("earlier", ["from unrelated import old", "pass"])
+def test_deferred_call_cannot_prove_later_binding(project: _Project, earlier: str) -> None:
+    """An immediately invoked closure cannot see the later local import."""
+    source = f"def use():\n    {earlier}\n    (lambda: old())()\n    {_IMPORT}"
+    assert project.stop(_symbols_answer(start=1, end=4), source=source) == (
+        "! caller preflight source mismatch: consumer::use"
+    )
+    assert not project.output.exists()
+
+
+def test_method_default_reads_import_before_definition(project: _Project) -> None:
+    """A method default runs before the class namespace receives the method."""
+    source = f"{_IMPORT}class C:\n    def old(self, value=old()): pass\n"
+    project.save("rdeps-json", _rdeps({**_CALLER, "caller": "consumer::C.old"}))
+    assert project.run(_symbols_answer(name="C.old", start=3, end=3), source=source) == 0
 
 
 def test_closure_inherits_visible_import(project) -> None:
@@ -512,6 +654,53 @@ def test_method_decorator_uses_enclosing_class_import(project) -> None:
     project.save("rdeps-json", _rdeps({**_CALLER, "caller": "consumer::C.use"}))
     assert project.run(_symbols_answer(name="C.use", start=4, end=4), source=source) == 0
     assert json.loads(project.output.read_bytes())[0]["start_line"] == 3
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "values = [old(i) for i in range(3)]",
+        "values = {i for i in range(3) if old(i)}",
+        "values = {i: j for i in range(3) for j in old(i)}",
+        "values = (old(i) for i in range(3))",
+        "class Inner: value = old()",
+    ],
+)
+def test_nested_body_refuses_skipped_class_binding(project: _Project, statement: str) -> None:
+    """A same-name binding in a skipped namespace prevents confirmation through that class."""
+    source = f"{_IMPORT}class use:\n    old = 4\n    {statement}\n"
+    assert project.stop(_symbols_answer(end=4), source=source) == "! caller preflight source mismatch: consumer::use"
+    clean = f"{_IMPORT}class use:\n    {statement}\n"
+    assert project.run(_symbols_answer(), source=clean) == 0
+
+
+@pytest.mark.parametrize("statement", ["values = [i for i in old()]", "class Inner(old()): pass"])
+def test_nested_header_sees_enclosing_class_binding(project: _Project, statement: str) -> None:
+    """The first iterable and class bases still read class locals."""
+    source = f"{_IMPORT}class use:\n    old = other\n    {statement}\n"
+    assert project.stop(_symbols_answer(end=4), source=source) == "! caller preflight source mismatch: consumer::use"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        'case {"fn": public}: return public()',
+        "case _ as public if public(): pass",
+        "case [*public]: return public()",
+        "case {**public}: return public()",
+    ],
+)
+def test_stale_consent_rejects_captured_reexport(project: _Project, case: str) -> None:
+    """A pattern capture hides the re-export in both the guard and the case body."""
+    project.save("rename-PROCEED_STALE", "true")
+    (project.root / "facade.py").write_text("from provider import old as public\n", encoding="utf-8")
+    consumer = _symbols_answer(stale=True, end=4).return_value
+    facade = _symbols_answer(path="facade.py", name="public", start=1, end=1).return_value
+    query = mock.Mock(side_effect=_index({"consumer": consumer, "facade": facade}))
+    source = f"from facade import public\ndef use(x):\n    match x:\n        {case}\n"
+
+    assert project.stop(query, source=source) == "! caller preflight source mismatch: consumer::use"
+    assert not project.output.exists()
 
 
 def test_stale_consent_requires_selected_inventory(project) -> None:
@@ -570,7 +759,7 @@ def test_relative_path_launcher_survives_query_directory_change(project, tmp_pat
     launcher.touch(mode=0o755)
     monkeypatch.setenv("PATH", "tools")
     (project.root / "consumer.py").write_bytes(_USE.encode())
-    with mock.patch("subprocess.run", side_effect=_symbols_answer(), autospec=True) as query:
+    with mock.patch("rename_caller_preflight.run_text", side_effect=_symbols_answer(), autospec=True) as query:
         assert rename_caller_preflight.main([project.prefix, _SESSION, str(project.root)]) == 0
     assert Path(query.call_args.args[0][0]) == launcher.resolve()
 

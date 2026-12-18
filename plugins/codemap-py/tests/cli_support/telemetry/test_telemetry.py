@@ -42,7 +42,7 @@ def test_log_path_for(session: str, filename: str) -> None:
     assert t.log_path_for(session, Path("/l")).name == filename
 
 
-@mock.patch("_telemetry.subprocess.check_output", autospec=True, side_effect=OSError("no git"))
+@mock.patch("_telemetry.checked_output", autospec=True, side_effect=OSError("no git"))
 def test_unseeded_session_logs_to_unsuffixed_file(mock_git: mock.Mock, logdir: Path) -> None:
     """With no seeded session the id is empty and the record lands in the unsuffixed ``cli.jsonl``.
 
@@ -55,7 +55,7 @@ def test_unseeded_session_logs_to_unsuffixed_file(mock_git: mock.Mock, logdir: P
     assert (logdir / "cli.jsonl").exists()
 
 
-@mock.patch("_telemetry.subprocess.check_output", autospec=True, side_effect=OSError("no git"))
+@mock.patch("_telemetry.checked_output", autospec=True, side_effect=OSError("no git"))
 def test_seeded_session_logs_per_session_file(mock_git: mock.Mock, logdir: Path, tmp_path: Path) -> None:
     """A seeded session gives a per-session filename and populates the record's session field.
 
@@ -85,7 +85,7 @@ def test_logging_disabled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     assert not logdir.exists()
 
 
-@mock.patch("_telemetry.subprocess.check_output", autospec=True, side_effect=OSError("no git"))
+@mock.patch("_telemetry.checked_output", autospec=True, side_effect=OSError("no git"))
 def test_source_tag_from_env(mock_git: mock.Mock, logdir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """CODEMAP_TELEMETRY_SOURCE stamps records so debrief can drop scripted load.
 
@@ -101,7 +101,7 @@ def test_source_tag_from_env(mock_git: mock.Mock, logdir: Path, monkeypatch: pyt
     assert record["v"] not in ("", "?")
 
 
-@mock.patch("_telemetry.subprocess.check_output", autospec=True, side_effect=OSError("no git"))
+@mock.patch("_telemetry.checked_output", autospec=True, side_effect=OSError("no git"))
 def test_no_source_tag_by_default(mock_git: mock.Mock, logdir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Untagged (organic) records carry no source field at all.
 

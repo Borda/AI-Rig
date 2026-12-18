@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from _research_marks import skip_no_symlink
 from _research_text import section
 
 _PLUGIN = Path(__file__).resolve().parents[2]
@@ -444,6 +445,55 @@ def test_report_sinks_mechanically_fence_external_text(
     assert fenced.count("end untrusted:") == 1
     assert (run / raw).read_text(encoding="utf-8") == injected
     assert (tmp_path / published).read_text(encoding="utf-8") == prefix + fenced
+
+
+@_requires_bash
+@pytest.mark.integration
+def test_strict_stop_preserves_contract_when_copy_fails(tmp_path: Path, shell_env: dict[str, str]) -> None:
+    """Without a staged report the stop branch leaves recovery available and announces no publication."""
+    contract = tmp_path / ".temp/state/skill-contract.md"
+    contract.parent.mkdir(parents=True)
+    contract.write_bytes(b"verify contract\n")
+
+    result = _run_block(tmp_path, shell_env, 'cp "$RUN_DIR/partial-report.md" "$OUT"')
+
+    assert result.returncode == 1
+    assert (tmp_path / "report.md").as_posix() not in result.stdout
+    assert contract.read_bytes() == b"verify contract\n"
+
+
+@_requires_bash
+@pytest.mark.integration
+def test_strict_stop_prints_report_path_then_clears_contract(tmp_path: Path, shell_env: dict[str, str]) -> None:
+    """The stop branch copies the staged partial report, prints the report path, then clears the contract."""
+    (tmp_path / "run directory/partial-report.md").write_text("passing claims\n", encoding="utf-8")
+    contract = tmp_path / ".temp/state/skill-contract.md"
+    contract.parent.mkdir(parents=True)
+    contract.write_text("verify contract\n", encoding="utf-8")
+
+    result = _run_block(tmp_path, shell_env, 'cp "$RUN_DIR/partial-report.md" "$OUT"')
+
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "report.md").read_text(encoding="utf-8") == "passing claims\n"
+    assert result.stdout.splitlines()[-1] == (tmp_path / "report.md").as_posix()
+    assert not contract.exists()
+
+
+@skip_no_symlink
+@_requires_bash
+@pytest.mark.integration
+def test_strict_continue_removes_staged_report_link_only(tmp_path: Path, shell_env: dict[str, str]) -> None:
+    """Discarding the staged partial report removes the entry at that name, never the file a link points at."""
+    outside = tmp_path / "outside.md"
+    outside.write_text("host file\n", encoding="utf-8")
+    staged = tmp_path / "run directory/partial-report.md"
+    staged.symlink_to(outside)
+
+    result = _run_block(tmp_path, shell_env, '--remove "$RUN_DIR/partial-report.md"')
+
+    assert result.returncode == 0, result.stderr
+    assert not staged.is_symlink()
+    assert outside.read_text(encoding="utf-8") == "host file\n"
 
 
 @_requires_bash

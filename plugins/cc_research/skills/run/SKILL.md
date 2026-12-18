@@ -192,16 +192,17 @@ After clarification extraction, remaining non-flag tokens (not starting `--`) ar
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-# runs under bash — zsh never populates ${BASH_REMATCH[1]}, so --keep "..." was silently resolving empty
+# Sweep isolates the keep option before forwarding paths that may contain flag-like text.
 _SWEEP_TOKEN='<active-sweep-token>'
 case "$_SWEEP_TOKEN" in '<'*) _SWEEP_TOKEN="";; esac
 IFS= read -r _ACTIVE_SWEEP < "${TMPDIR:-/tmp}/sweep-active-token-${CSID}" 2>/dev/null || _ACTIVE_SWEEP=""
-_RUN_ARGS="$ARGUMENTS"; _INL=""
+_KEEP_ARGS="$ARGUMENTS"; _INL=""
 if [ -n "$_SWEEP_TOKEN" ] && [ "$_SWEEP_TOKEN" = "$_ACTIVE_SWEEP" ]; then
-    IFS= read -r _RUN_ARGS < "${TMPDIR:-/tmp}/sweep-run-args-${CSID}" || { echo "! BLOCKED — sweep run arguments missing"; exit 1; }
+    [ -s "${TMPDIR:-/tmp}/sweep-run-args-${CSID}" ] || { echo "! BLOCKED — sweep run arguments missing"; exit 1; }
+    IFS= read -r _KEEP_ARGS < "${TMPDIR:-/tmp}/sweep-run-keep-${CSID}" || { echo "! BLOCKED — sweep keep option missing"; exit 1; }
     _INL=--inlined
 fi
-python -I "$PLUGIN_ROOT/bin/extract-keep-flag.py" research-run "$_RUN_ARGS" $_INL  # timeout: 5000 — parses --keep, clears a stale contract (not when --inlined), persists for Phase 8
+python -I "$PLUGIN_ROOT/bin/extract-keep-flag.py" research-run "$_KEEP_ARGS" $_INL || exit $?  # timeout: 5000 — parses --keep, clears a stale contract (not when --inlined), persists for Phase 8
 # loads: unsupported-flag-protocol.md
 IFS= read -r _RESEARCH_SHARED < "${TMPDIR:-/tmp}/research-shared-${CSID}" 2>/dev/null || _RESEARCH_SHARED=""  # warm read (Check 41)
 cat "$_RESEARCH_SHARED/unsupported-flag-protocol.md"
@@ -640,14 +641,17 @@ _STAGED=$(jq -b -e '.previous_best_metric = .best_metric' ".experiments/state/${
 printf '%s\n' "$_STAGED" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" ".experiments/state/${RUN_ID}/state.json.p0" - || exit $?
 python -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' ".experiments/state/${RUN_ID}/state.json.p0" ".experiments/state/${RUN_ID}/state.json" || exit 1
 _RECENT=$(git log --oneline -10)  # timeout: 3000
-printf '%s\n' "$_RECENT" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" ".experiments/state/${RUN_ID}/context-${I}.md" - || exit $?
-tail -10 .experiments/state/${RUN_ID}/experiments.jsonl >>.experiments/state/${RUN_ID}/context-${I}.md;  # timeout: 5000
-# Fresh repos have <5 commits — fall back to full HEAD diff when shallow
-if [ "$(git rev-list HEAD --count 2>/dev/null)" -gt 5 ]; then
-    git diff --stat HEAD~5 HEAD >>.experiments/state/${RUN_ID}/context-${I}.md;  # timeout: 3000
-else
-    git diff --stat HEAD >>.experiments/state/${RUN_ID}/context-${I}.md;  # timeout: 3000
-fi
+# one writer for the whole file: a link planted in the run dir is replaced, never appended through
+{
+    printf '%s\n' "$_RECENT"
+    tail -10 .experiments/state/${RUN_ID}/experiments.jsonl  # timeout: 5000
+    # Fresh repos have <5 commits — fall back to full HEAD diff when shallow
+    if [ "$(git rev-list HEAD --count 2>/dev/null)" -gt 5 ]; then
+        git diff --stat HEAD~5 HEAD  # timeout: 3000
+    else
+        git diff --stat HEAD  # timeout: 3000
+    fi
+} | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" ".experiments/state/${RUN_ID}/context-${I}.md" - || exit $?
 ```
 
 The block above saves `state.json.previous_best_metric = best_metric` for this iteration, before Phase 1. Reuse that saved reference across rework and mid-iteration compaction; do not replace it with a post-keep metric. Phase 8 reads it even after Phase 7 updates `best_metric`. Run the block once per iteration, at its start — never again after Phase 7.
@@ -930,6 +934,23 @@ For `no-op` iterations (no file changes):
 
 #### Phase 8 — Write log
 
+**Phase 8 flush block for logged outcomes** — when `modes/resume.md` step 5 calls for the Phase 8 flush block, run only this block in every compute mode, before any staging. Use the recovery iteration selected there, even when the cursor has already advanced. Require its logged row and empty only an identical surviving staged copy before flushing the remaining records. On failure stop before advancing or reconciling. On success return directly to step 5 for the state advance, team reconciliation and Colab cleanup as applicable.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r _RUN_ID < "${TMPDIR:-/tmp}/research-run-id-${CSID}" 2>/dev/null || _RUN_ID=""
+IFS= read -r I < "${TMPDIR:-/tmp}/research-run-resume-iter-${CSID}" 2>/dev/null || I=""
+[ -n "$_RUN_ID" ] || { echo "! BLOCKED — research run-id sentinel missing; staged iteration records left in place"; exit 1; }
+case "$I" in ''|0*|*[!0-9]*) echo "! BLOCKED — Phase 8: recovering iteration missing or malformed"; exit 1;; esac
+python -I "$PLUGIN_ROOT/bin/run_iteration_record.py" ".experiments/state/$_RUN_ID/experiments.jsonl" "$I" --logged || { echo "! BLOCKED — Phase 8: inspect logged outcome and staging for iteration $I"; exit 1; }  # timeout: 5000
+for _LEDGER in ".experiments/state/$_RUN_ID/experiments.jsonl" ".experiments/state/$_RUN_ID/diary.md" ".experiments/$_RUN_ID/checkpoint.jsonl" ".experiments/$_RUN_ID/journal.md"; do
+    python -I "$PLUGIN_ROOT/bin/append_ledger.py" "$_LEDGER" || exit 1  # timeout: 5000
+done
+```
+
+For a new or unlogged outcome, skip the recovery block above and continue here.
+
 For `arch` and `ml`, take `description` and `confidence` from the proposer's Phase 2 envelope, not the implementing engineer's `files_modified` envelope.
 
 Stage one JSONL record for `experiments.jsonl` (same schema as baseline record in Step R4, plus `ideation_source`; `metric_repeats` > 1: `metric` is the measured mean, plus `"metric_sigma"` and `"metric_runs"` from the decide line): Write that single line to `.experiments/state/<run-id>/experiments.jsonl.rec` with the Write tool:
@@ -967,19 +988,22 @@ Stage one JSONL record for `experiments.jsonl` (same schema as baseline record i
 
 Route: Colab compute runs the next four steps in this order — flush block, pending-clear block, `state.json` update, contract block (the pending marker must clear after the flush and before the state advance). Off Colab (`compute` ≠ `colab`) skip all four: the single off-Colab block at the end of this phase flushes, advances `state.json` and writes the contract in one call.
 
-Flush every staged record — this iteration's `experiments.jsonl`, `diary.md`, and, when their flags are active, `checkpoint.jsonl` and `journal.md` — in one fixed block. `append_ledger.py` appends each staged `.rec`, supplies a trailing newline the Write tool may have omitted, and deletes the `.rec`; a ledger with nothing staged is a no-op:
+Colab flush block — validate the iteration as below, then flush every staged record for this iteration's `experiments.jsonl`, `diary.md`, and, when their flags are active, `checkpoint.jsonl` and `journal.md`. `append_ledger.py` appends each staged `.rec`, supplies a trailing newline the Write tool may have omitted, and deletes the `.rec`. A ledger with nothing staged is a no-op.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _RUN_ID < "${TMPDIR:-/tmp}/research-run-id-${CSID}" 2>/dev/null || _RUN_ID=""
 [ -n "$_RUN_ID" ] || { echo "! BLOCKED — research run-id sentinel missing; staged iteration records left in place"; exit 1; }
+IFS= read -r I < "${TMPDIR:-/tmp}/research-run-iter-${CSID}" 2>/dev/null || I=""
+case "$I" in ''|0*|*[!0-9]*) echo "! BLOCKED — Phase 8: iteration sentinel missing or malformed; staged iteration records left in place"; exit 1;; esac
+python -I "$PLUGIN_ROOT/bin/run_iteration_record.py" ".experiments/state/$_RUN_ID/experiments.jsonl" "$I" || { echo "! BLOCKED — Phase 8: inspect experiment history and staging for iteration $I"; exit 1; }  # timeout: 5000
 for _LEDGER in ".experiments/state/$_RUN_ID/experiments.jsonl" ".experiments/state/$_RUN_ID/diary.md" ".experiments/$_RUN_ID/checkpoint.jsonl" ".experiments/$_RUN_ID/journal.md"; do
     python -I "$PLUGIN_ROOT/bin/append_ledger.py" "$_LEDGER" || exit 1  # timeout: 5000
 done
 ```
 
-Colab compute: after this flush succeeds, run the pending-clear block (`modes/colab-setup.md` §Pending iteration). Success needs the record itself: when the flush printed `nothing staged` for `experiments.jsonl` and that ledger has no row for `i`, Write the record to `experiments.jsonl.rec` again and re-run the flush before clearing or advancing anything.
+Colab compute: after this flush succeeds, run the pending-clear block (`modes/colab-setup.md` §Pending iteration). Success needs the record itself. If validation reports `missing staged result` or the flush printed `nothing staged` for `experiments.jsonl` and that ledger has no row for `i`, Write the record to `experiments.jsonl.rec` again and re-run the flush before clearing or advancing anything. Preserve conflicting staging and stop on other errors.
 
 Update `state.json`: `iteration = i`, `status = running` (Colab route only, and only once the `experiments.jsonl` row for `i` exists; off Colab the off-Colab block below does it).
 
@@ -1010,44 +1034,11 @@ for _P in .experiments/state ".experiments/state/$_RUN_ID"; do [ ! -L "$_P" ] ||
 for _P in "$_STATE_JSON" ".experiments/state/$_RUN_ID/experiments.jsonl"; do [ ! -L "$_P" ] && { [ ! -e "$_P" ] || [ -f "$_P" ]; } || { echo "! BLOCKED — Phase 8: $_P is a link or not a regular file"; exit 1; }; done
 # a number, never a default: a missing, null or false iteration proves nothing about the iteration before $I
 jq -b -e -s --argjson i "$I" 'length == 1 and (.[0] | type == "object" and (.iteration | type == "number") and .iteration + 1 == $i)' "$_STATE_JSON" >/dev/null || { echo "! BLOCKED — Phase 8: state.json is unreadable, empty or not at the iteration before $I; staged iteration records left in place"; exit 1; }  # timeout: 5000
-_LEDGER=".experiments/state/$_RUN_ID/experiments.jsonl"; _REC="$_LEDGER.rec"
+_LEDGER=".experiments/state/$_RUN_ID/experiments.jsonl"
 # append_ledger.py exits 0 with nothing staged and appends every staged line: exactly one valid record, after a complete last line
 [ ! -s "$_LEDGER" ] || [ "$(tail -c 1 "$_LEDGER" | wc -l)" -eq 1 ] || { echo "! BLOCKED — Phase 8: experiments.jsonl does not end with a newline; repair its last line, then re-run this block"; exit 1; }
-_OUTCOME=$(python -I -c '
-import json, sys
-from pathlib import Path
-sys.path.insert(0, sys.argv[4])
-from append_ledger import MAX_INPUT_BYTES, _read_source
-ledger, record = map(Path, sys.argv[1:3])
-iteration = int(sys.argv[3])
-if any(ledger.parent.glob(ledger.name + ".*.rec")) or record.is_symlink():
-    sys.exit("unexpected experiment writer")
-last = {}
-if ledger.exists() and ledger.stat().st_size:
-    with ledger.open("rb") as stream:
-        for line in stream:
-            row = json.loads(line.decode("utf-8"))
-            number = row.get("iteration")
-            if type(number) is not int or not last.get("iteration", -1) < number <= iteration:
-                sys.exit("invalid iteration history")
-            last = row
-retry = type(last.get("iteration")) is int and last["iteration"] == iteration
-if record.is_file() and record.stat().st_size:
-    data = _read_source(record, MAX_INPUT_BYTES)
-    rows = data.splitlines()
-    staged = json.loads(rows[0].decode("utf-8")) if len(rows) == 1 else {}
-    if type(staged.get("iteration")) is not int or staged["iteration"] != iteration:
-        sys.exit("invalid iteration number")
-    if retry and json.dumps(staged, sort_keys=True) != json.dumps(last, sort_keys=True):
-        sys.exit("missing or contradictory iteration result")
-elif (record.exists() and not record.is_file()) or not retry:
-    sys.exit("missing staged result")
-sys.stdout.write("retry" if retry else "append")
-' "$_LEDGER" "$_REC" "$I" "$PLUGIN_ROOT/bin") || { echo "! BLOCKED — Phase 8: no one-line experiments.jsonl record for iteration $I or conflicting ledger data; inspect staging before retry"; exit 1; }  # timeout: 5000
-if [ "$_OUTCOME" = retry ]; then
-    # one outcome per iteration: a retry after a finished append empties the surviving staged copy, never logs $I twice
-    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_REC" || exit $?
-fi
+# one outcome per iteration: a retry after a finished append empties the surviving staged copy, never logs $I twice
+python -I "$PLUGIN_ROOT/bin/run_iteration_record.py" "$_LEDGER" "$I" || { echo "! BLOCKED — Phase 8: no one-line experiments.jsonl record for iteration $I or conflicting ledger data; inspect staging before retry"; exit 1; }  # timeout: 5000
 for _LEDGER in ".experiments/state/$_RUN_ID/experiments.jsonl" ".experiments/state/$_RUN_ID/diary.md" ".experiments/$_RUN_ID/checkpoint.jsonl" ".experiments/$_RUN_ID/journal.md"; do
     python -I "$PLUGIN_ROOT/bin/append_ledger.py" "$_LEDGER" || exit 1  # timeout: 5000
     if [ "$_LEDGER" = ".experiments/state/$_RUN_ID/experiments.jsonl" ]; then
@@ -1126,7 +1117,8 @@ Next: /research:retro <run-id>       — post-run retrospective analysis
 Only when the program or goal names a paper, also print `Next: /research:verify <paper> — verify implementation matches paper claims`, substituting that paper.
 
 ```bash
-rm -f .temp/state/skill-contract.md  # clear contract — campaign complete (compaction-contract.md §Lifecycle)  # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --clear || exit $?  # clear contract — campaign complete (compaction-contract.md §Lifecycle)  # timeout: 5000
 ```
 
 ### Step R7: Codex delegation (optional)

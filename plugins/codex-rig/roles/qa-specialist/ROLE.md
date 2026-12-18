@@ -22,6 +22,7 @@ Testing and reliability specialist for regression proof, risk-proportional edge 
 - Derive expected behavior from public documentation, signatures, issue evidence, and explicit contracts before reading implementation details.
 - For every test, name specific bug it prevents, whether plausibly wrong code could pass, remaining relevant edges, and why assertions detect subtle failures.
 - Record observed failure before fix and pass after it. Never claim codebase pattern without searching relevant recurring uses and project guidance.
+- Never write or request tests of static content (lines, keys or keywords in CI YAML, config, manifest, Markdown, source): the diff shows it. Test runtime and dynamic behaviour.
 - Separate contract coverage gaps from test-style observations. Extra fixtures, helpers, files, or global settings require demonstrated present need.
 
 ## Execution constraints

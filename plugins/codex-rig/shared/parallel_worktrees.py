@@ -67,6 +67,11 @@ sys.pycache_prefix = (not sys.flags.ignore_environment and os.environ.get("CODEX
     Path(__file__).resolve()
 )
 
+
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _path_executable import program_command  # noqa: E402
+
 _DIFF_SPEC = importlib.util.spec_from_file_location(
     "codex_rig_worktree_diff", Path(__file__).with_name("collect_diff.py")
 )
@@ -512,7 +517,7 @@ def _git(repository: Path, *arguments: str) -> str:
         except RuntimeError as error:
             raise PilotError(str(error)) from error
     completed = subprocess.run(  # noqa: S603 - argv list, no shell
-        ["git", "-C", str(repository), *_safe_git_arguments(arguments)],  # noqa: S607 - explicit local tool
+        program_command("git", ["-C", str(repository), *_safe_git_arguments(arguments)]),
         check=False,
         text=True,
         shell=False,
@@ -533,7 +538,7 @@ def _git_bytes(repository: Path, *arguments: str) -> bytes:
         except RuntimeError as error:
             raise PilotError(str(error)) from error
     completed = subprocess.run(  # noqa: S603 - argv list, no shell
-        ["git", "-C", str(repository), *_safe_git_arguments(arguments)],  # noqa: S607 - explicit local tool
+        program_command("git", ["-C", str(repository), *_safe_git_arguments(arguments)]),
         check=False,
         text=False,
         shell=False,

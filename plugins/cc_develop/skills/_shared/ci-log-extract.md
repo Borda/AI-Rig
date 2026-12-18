@@ -56,14 +56,19 @@ IFS= read -r CI_ATTEMPT < "${TMPDIR:-/tmp}/dev-ci-attempt-${CSID}" 2>/dev/null |
 set -- "$CI_RUN_ID"
 [ -z "$CI_REPO" ] || set -- "$@" --repo "$CI_REPO"
 case "$CI_ATTEMPT" in '') ;; *[!0-9]*) echo "! invalid CI attempt"; exit 1;; *) set -- "$@" --attempt "$CI_ATTEMPT";; esac
-python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$CI_RAW" || exit $?
-gh run view "$@" --log-failed >> "$CI_RAW" 2>&1 || printf "⚠ gh run view exited %s — continuing with partial log\n" "$?"
-python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$CI_LOG" || exit $?
-grep -v '::set-output\|##\[group\]\|##\[endgroup\]' "$CI_RAW" >> "$CI_LOG"
-if ! grep -qE 'FAILED|ERROR|error:|Traceback' "$CI_LOG"; then
-  python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$CI_FALLBACK" || exit $?
-  gh run view "$@" --log 2>&1 | grep -A 40 'FAILED\|ERROR\|Traceback' >> "$CI_FALLBACK"
-  if [ -s "$CI_FALLBACK" ]; then python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$CI_LOG" || exit $?; cat "$CI_FALLBACK" >> "$CI_LOG"; fi
+set -o pipefail
+{ gh run view "$@" --log-failed 2>&1 || printf "⚠ gh run view exited %s — continuing with partial log\n" "$?" >&2; } |
+  python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$CI_RAW" - || exit $?
+# An empty match is valid. A failed filter or writer must stop publication.
+{ grep -v '::set-output\|##\[group\]\|##\[endgroup\]' "$CI_RAW" || [ "$?" -eq 1 ]; } |
+  python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$CI_LOG" - || exit $?
+if grep -qE 'FAILED|ERROR|error:|Traceback' "$CI_LOG"; then :
+else
+  [ "$?" -eq 1 ] || exit 1
+  { gh run view "$@" --log 2>&1 || printf "⚠ gh run view exited %s — continuing with partial log\n" "$?" >&2; } |
+    { grep -A 40 'FAILED\|ERROR\|Traceback' || [ "$?" -eq 1 ]; } |
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$CI_FALLBACK" - || exit $?
+  if [ -s "$CI_FALLBACK" ]; then python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$CI_LOG" - < "$CI_FALLBACK" || exit $?; fi
 fi
 [ -s "$CI_LOG" ] || echo "! CI log unavailable for run $CI_RUN_ID — fall back to local pytest if possible"
 wc -l "$CI_LOG"

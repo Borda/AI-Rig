@@ -142,7 +142,8 @@ Posting is separate and never done here. When the user then wants the reply and 
 End with `## Confidence` block per CLAUDE.md. Always last thing, regardless of `--reply`.
 
 ```bash
-rm -f .temp/state/skill-contract.md  # skill complete (compaction-contract.md §Lifecycle)  # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --clear || exit $?  # keep review snapshots and known foreign checkpoints, fail closed on unreadable or invalid stamps (compaction-contract.md §Lifecycle)  # timeout: 5000
 ```
 
 **Reply attempt output.** Before each spawn, pass `ROLE_CANONICAL` as the frozen handoff path and `ROLE_ATTEMPT` as the next dispatch number (1 for the first spawn). Substitute the printed path for `<REPLY_ATTEMPT_OUT>` and copy the printed watch row into the reply watch for that attempt. On a saved-report reply, keep `agent-watch-reply.tsv` and any `agent-watch-reply-attempt-<N>.tsv` beside the frozen handoff in its own `<REPLY_OUT>.watch` directory. Run `agent_watch.py --state-dir` there on wake-up. Use the highest dispatch attempt number, including when that row is pending or timed out. A notification from an earlier attempt leaves the current watch open.

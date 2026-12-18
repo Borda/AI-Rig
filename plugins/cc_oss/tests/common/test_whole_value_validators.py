@@ -18,8 +18,8 @@ def test_repo_url_rejects_trailing_line_break() -> None:
 
 
 @pytest.mark.parametrize("operation", ["commit", "tag"])
-@mock.patch.object(release_append_marker, "which", autospec=True, return_value="git")
-@mock.patch.object(release_append_marker.subprocess, "run", autospec=True, return_value=SimpleNamespace(returncode=0))
+@mock.patch.object(release_append_marker, "find_on_path", autospec=True, return_value="git")
+@mock.patch.object(release_append_marker, "run_bounded", autospec=True, return_value=SimpleNamespace(returncode=0))
 def test_marker_commit_rejects_trailing_line_break(run: mock.Mock, mock_which: mock.Mock, operation: str) -> None:
     """An invalid marker never reaches Git even when Git would otherwise answer positively."""
     result = (

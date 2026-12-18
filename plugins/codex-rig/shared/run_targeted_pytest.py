@@ -35,7 +35,13 @@ from __future__ import annotations
 import argparse
 import os
 import subprocess
+import sys
 from pathlib import Path
+
+# Isolated mode (`python -I`) leaves the script directory off the import path.
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _path_executable import program_command
 
 
 def protected_pytest_environment(environment: dict[str, str], output: Path, run_directory: Path) -> dict[str, str]:
@@ -70,7 +76,9 @@ def main() -> int:
     if os.path.dirname(executable) and not os.path.isabs(executable):
         args.command[0] = str(args.checkout.resolve() / executable)
     try:
-        result = subprocess.run(args.command, cwd=args.checkout, env=environment, check=False)  # noqa: S603 - caller-selected argv, no shell.
+        result = subprocess.run(  # noqa: S603 - argv from program_command, no shell, user-requested project pytest
+            program_command(args.command[0], args.command[1:]), cwd=args.checkout, env=environment, check=False
+        )
     except OSError as error:
         parser.exit(2, f"could not start project pytest command: {error}\n")
     return 128 - result.returncode if result.returncode < 0 else result.returncode

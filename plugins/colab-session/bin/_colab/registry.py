@@ -189,6 +189,39 @@ def _own_listed(entry: Entry, listing: Listing) -> Assignment | None:
     return named if recorded in (None, named.endpoint) else None
 
 
+def _other_attempt_endpoints(entry: Entry, listing: Listing) -> set[str]:
+    """Return endpoints a counting listing attributes to a different allocation attempt.
+
+    Only a different allocation name identifies another attempt, even within the same run. A missing CLI name or an
+    unrelated label cannot rule out an allocation the CLI failed to record.
+    """
+    if not listing.counted:
+        return set()
+    return {
+        item.endpoint
+        for item in listing.assignments
+        if item.name != entry.name and _ALLOCATION_NAME.fullmatch(item.name)
+    }
+
+
+def _observe_candidates(entry: Entry, listing: Listing, now: float) -> None:
+    """Reconcile candidates with a counting listing of the owning account."""
+    if not entry.candidates and entry.state != EntryState.OPEN.value:
+        return
+    # A name may arrive after the endpoint. Drop resolved ownership without calling the runtime gone, which
+    # would end the quiet period early when another attempt owns it.
+    attributed = _other_attempt_endpoints(entry, listing)
+    if entry.endpoint is not None:
+        attributed.add(entry.endpoint)
+    entry.candidates = [item for item in entry.candidates if item.state != "open" or item.endpoint not in attributed]
+    if entry.state != EntryState.OPEN.value:
+        return
+    known = attributed.union(entry.baseline, (item.endpoint for item in entry.candidates))
+    for item in listing.assignments:
+        if item.name != entry.name and item.endpoint not in known:
+            entry.candidates.append(Candidate(item.endpoint, "open", now))
+
+
 def _observe(entry: Entry, listing: Listing, now: float) -> None:
     """Apply one counting listing to an entry, the one rule for attempts and scans alike.
 
@@ -196,8 +229,8 @@ def _observe(entry: Entry, listing: Listing, now: float) -> None:
     endpoint listed under the entry's own name is recorded only when it can be this attempt's (``_own_listed``: absent
     from the listing taken before the attempt, and the endpoint the entry recorded if any). An allocation the listing
     shows neither by name nor by endpoint ended (``ended_at``, kept from the first such listing); one shown again is
-    held again. Only while the entry's allocation attempt is unresolved (state ``open``) does every new unnamed endpoint
-    outside its baseline become a candidate, whether or not the own name is listed: a runtime that appears after the
+    held again. Only while the entry's allocation attempt is unresolved (state ``open``) does every new endpoint without
+    an allocation name become a candidate, whether or not the own name is listed: a runtime that appears after the
     attempt resolved (a notebook opened in the browser) was never this attempt's, so it is never offered as one with a
     stop command.
 
@@ -231,12 +264,7 @@ def _observe(entry: Entry, listing: Listing, now: float) -> None:
         entry.ended_at = None
     elif proves_gone and entry.billed() and entry.ended_at is None:
         entry.ended_at = now
-    if entry.state != EntryState.OPEN.value:
-        return
-    known = {item.endpoint for item in entry.candidates} | {entry.endpoint}
-    for item in listing.assignments:
-        if item.name == "?" and item.endpoint not in entry.baseline and item.endpoint not in known:
-            entry.candidates.append(Candidate(item.endpoint, "open", now))
+    _observe_candidates(entry, listing, now)
 
 
 def _close_intent(entry: Entry, now: float) -> None:
@@ -339,6 +367,19 @@ def _uncounted_scan(ctx: Ctx, listing: Listing, what: str, recorded: Sequence[st
     return InfraFailure(failure.fail, failure.message, *recorded, *failure.lines[1:])
 
 
+def _candidate_lines(entry: Entry, auth: str, *, include_registry: bool) -> list[str]:
+    """Name each possible allocation and explain why it cannot be ruled out or stopped automatically."""
+    registry = f" registry={entry.name}" if include_registry else ""
+    lines = []
+    for item in entry.open_candidates():
+        lines.append(f"CANDIDATE={item.endpoint}{registry} ownership=unproven {_stop_field(item.endpoint, auth)}")
+        lines.append(
+            f"ownership of {item.endpoint} is unproven because no allocation name of another run proves it is not "
+            "this attempt's"
+        )
+    return lines
+
+
 def _report(entries: Sequence[Entry], live: str | None, auth: str) -> list[str]:
     """Name every endpoint, candidate and unresolved intent the registry still holds, commands signed in as ``auth``."""
     lines = []
@@ -347,12 +388,10 @@ def _report(entries: Sequence[Entry], live: str | None, auth: str) -> list[str]:
             lines.append(f"LIVE={entry.name} endpoint={entry.endpoint}")
         elif entry.endpoint:
             lines.append(f"ORPHAN={entry.name} endpoint={entry.endpoint} {_stop_field(entry.endpoint, auth)}")
-        lines.extend(
-            f"CANDIDATE={item.endpoint} registry={entry.name} ownership=unproven {_stop_field(item.endpoint, auth)}"
-            for item in entry.open_candidates()
-        )
+        lines.extend(_candidate_lines(entry, auth, include_registry=True))
         if not entry.endpoint and not entry.open_candidates():
             lines.append(f"PENDING={entry.name} check={_check_command(auth)}")
+            lines.append(f"allocation attempt {entry.name} is still pending because its outcome is unknown")
         if entry.account in UNOWNED and entry.name != live:
             # Only a listing that names the allocation and reads the account settles such a record, so it names its own
             # way out; only the user sees both accounts. Dismissing keeps its allocation time counted (``_dismissed``).

@@ -53,6 +53,7 @@ if _BIN not in sys.path:
     sys.path.insert(0, _BIN)
 
 from codemap_py import index_paths, rwgate  # noqa: E402  (needs the sys.path insert above)
+from codemap_py._process import checked_output  # noqa: E402
 from codemap_py.scanner.discovery import (  # noqa: E402
     _comparison_file_hashes,
     fingerprint_file_hashes,
@@ -145,13 +146,11 @@ def _git_blob_shas(root: Path) -> dict[str, str] | None:
         Mapping from POSIX relpath to 40-char blob SHA, or None on git failure.
     """
     try:
-        out = subprocess.check_output(
-            ["git", "ls-files", "-s", "-z", "--", "*.py"],  # noqa: S607 - git resolved via PATH on purpose
+        out = checked_output(
+            ["git", "ls-files", "-s", "-z", "--", "*.py"],
             cwd=str(root),
-            stderr=subprocess.DEVNULL,
-            text=True,
             timeout=_GIT_TIMEOUT,
-        )
+        ).decode("utf-8")
         result: dict[str, str] = {}
         for entry in out.split("\0"):
             entry = entry.strip()
@@ -221,12 +220,14 @@ def _git_toplevel() -> Path | None:
         Resolved Path or None.
     """
     try:
-        out = subprocess.check_output(
-            ["git", "rev-parse", "--show-toplevel"],  # noqa: S607 - git resolved via PATH on purpose
-            stderr=subprocess.DEVNULL,
-            text=True,
-            timeout=_GIT_TIMEOUT,
-        ).strip()
+        out = (
+            checked_output(
+                ["git", "rev-parse", "--show-toplevel"],
+                timeout=_GIT_TIMEOUT,
+            )
+            .decode("utf-8")
+            .strip()
+        )
         return Path(out).resolve() if out else None
     except Exception:
         return None
@@ -243,13 +244,13 @@ def _git_head(root: Path) -> str | None:
     """
     try:
         return (
-            subprocess.check_output(
-                ["git", "rev-parse", "HEAD"],  # noqa: S607 - git resolved via PATH on purpose
+            checked_output(
+                ["git", "rev-parse", "HEAD"],
                 cwd=str(root),
-                stderr=subprocess.DEVNULL,
-                text=True,
                 timeout=_GIT_TIMEOUT,
-            ).strip()
+            )
+            .decode("utf-8")
+            .strip()
             or None
         )
     except Exception:
@@ -266,13 +267,11 @@ def _git_dirty_py_count(root: Path) -> int:
         Number of dirty .py entries, or 0 on any git failure.
     """
     try:
-        out = subprocess.check_output(
-            ["git", "status", "--porcelain", "--", "*.py"],  # noqa: S607 - git resolved via PATH on purpose
+        out = checked_output(
+            ["git", "status", "--porcelain", "--", "*.py"],
             cwd=str(root),
-            stderr=subprocess.DEVNULL,
-            text=True,
             timeout=_GIT_TIMEOUT,
-        )
+        ).decode("utf-8")
         return sum(1 for line in out.splitlines() if line.strip())
     except Exception:
         return 0

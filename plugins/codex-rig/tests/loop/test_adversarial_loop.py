@@ -71,6 +71,17 @@ def _finding(
     }
 
 
+def _regressed(signature: str, tier: str = "medium", disposition: str = "open") -> dict[str, Any]:
+    """Build a finding whose evidence names a resolver edit as its source origin."""
+    closure = ["review evidence"] if disposition in {"rejected", "verified-fixed"} else []
+    return _finding(signature, tier, disposition, evidence=[*_FINDING_ENTRIES, "origin: resolver-edit", *closure])
+
+
+def _closed_round(index: int, earlier: dict[str, Any]) -> dict[str, Any]:
+    """Build a review that closes every finding of an earlier round as verified-fixed."""
+    return _round(index, [dict(finding, disposition="verified-fixed") for finding in earlier["findings"]])
+
+
 def _round(
     index: int, findings: list[dict[str, Any]], digest: str = _DIGEST_A, independent: bool = True
 ) -> dict[str, Any]:
@@ -448,17 +459,71 @@ class TestSummarizeLedger:
         assert summary["scores"] == [100, 50 + len(extra)]
         assert summary["reason"] == reading
 
-    def test_consecutive_slow_stops_like_plateau(self, loop: ModuleType) -> None:
-        """Stop gradual shrinkage and refuse any extension of the stopped ledger."""
+    def test_consecutive_slow_stops_like_plateau(self, loop: ModuleType, tmp_path: Path) -> None:
+        """Stop gradual shrinkage and refuse to append past the stop, while a history already past it stays valid.
+
+        A current-schema ledger recorded before this stop existed may hold a further clean review. Validation replays
+        it, so the archive stays readable and linkable, but the summary still ends at the stop and the append action
+        refuses the same round on a live ledger without touching its round log.
+        """
         ledger = _route_ledger(["a", "b", "c", "d"], ["a", "b", "c"], ["a", "b"])
         ledger["schema_version"] = 3
         summary = loop.summarize_ledger(ledger)
         assert summary["status"] == "stopped"
         assert summary["reason"] == "plateau"
         assert [row["decision"] for row in summary["rounds"]] == ["baseline", "slow", "slow"]
-        closed = [dict(item, disposition="verified-fixed") for item in ledger["rounds"][-1]["findings"]]
-        ledger["rounds"].append(_round(4, closed))
-        assert _REMAINING_FINDING_ERROR in loop.validate_ledger(ledger)
+        closed = _closed_round(4, ledger["rounds"][-1])
+        archive = {**ledger, "rounds": [*ledger["rounds"], closed]}
+        assert loop.validate_ledger(archive) == []
+        assert loop.summarize_ledger(archive) == summary
+        path = tmp_path / "loop-ledger.json"
+        write_json(path, {key: value for key, value in ledger.items() if key != "rounds"})
+        _seed_rounds(path, *ledger["rounds"])
+        before = path.with_name("loop-rounds.jsonl").read_bytes()
+        result = _append(path, closed)
+        assert result.returncode == 1
+        assert json.loads(result.stderr)["errors"] == [_REMAINING_FINDING_ERROR]
+        assert path.with_name("loop-rounds.jsonl").read_bytes() == before
+
+    @pytest.mark.parametrize(
+        ("history", "stop_round"),
+        [
+            pytest.param([[_regressed("carried"), _finding("other")]], 1, id="fresh-loop-baseline"),
+            pytest.param(
+                [
+                    [_finding("carried", "medium"), _finding("a"), _finding("b")],
+                    [
+                        _finding("carried", "medium", "verified-fixed"),
+                        _finding("a"),
+                        _finding("b", "high", "verified-fixed"),
+                    ],
+                    [
+                        _regressed("carried"),
+                        _finding("a", "high", "verified-fixed"),
+                        _finding("b", "high", "verified-fixed"),
+                    ],
+                ],
+                3,
+                id="closed-finding-reopens",
+            ),
+        ],
+    )
+    def test_resolver_regression_stops_when_not_held_open_before(
+        self, loop: ModuleType, history: list[list[dict[str, Any]]], stop_round: int
+    ) -> None:
+        """Stop on a resolver regression no earlier round held open, at a fresh loop's baseline or when one reopens.
+
+        Only a linked continuation has a round before its baseline (its prior's final findings), so an unlinked ledger's
+        baseline regression stops at once; a finding closed in the previous round that reopens with a resolver-edit
+        origin is a new regression even though its signature is known.
+        """
+        ledger = _ledger(*(_round(index, findings) for index, findings in enumerate(history, start=1)))
+        ledger["schema_version"] = 3
+
+        summary = loop.summarize_ledger(ledger)
+
+        assert (summary["status"], summary["reason"]) == ("stopped", "resolver-edit")
+        assert len(summary["scores"]) == stop_round
 
     def test_legacy_descent_can_be_read_without_bypassing_stop(self, loop: ModuleType, tmp_path: Path) -> None:
         """Read an older strictly decreasing history but never accept or extend it beyond the new stop."""
@@ -1284,6 +1349,61 @@ class TestAppendRound:
         assert expected_error in json.loads(rejected.stderr)["errors"]
         assert rounds_log.read_bytes() == before
         assert rounds_rec.is_file()
+
+    @pytest.mark.parametrize(
+        ("history", "reason"),
+        [
+            pytest.param(
+                [
+                    _round(1, [_finding(signature) for signature in "abcd"]),
+                    _round(
+                        2,
+                        [
+                            _finding("a"),
+                            *[_finding(signature, "high", "verified-fixed") for signature in "bcd"],
+                            _regressed("z", "low"),
+                        ],
+                    ),
+                ],
+                "resolver-edit",
+                id="resolver-regression",
+            ),
+            pytest.param(
+                [
+                    _round(1, [_finding(signature) for signature in "abcd"]),
+                    _round(
+                        2, [*[_finding(signature, "high", "verified-fixed") for signature in "abcd"], _finding("e")]
+                    ),
+                    _round(
+                        3,
+                        [
+                            *[_finding(signature, "high", "verified-fixed") for signature in "abcde"],
+                            _finding("f", "low"),
+                        ],
+                    ),
+                ],
+                "whack-a-mole",
+                id="consecutive-whack-a-mole",
+            ),
+        ],
+    )
+    def test_refuses_round_after_score_independent_stop(
+        self, loop: ModuleType, ledger_path: Path, rounds_log: Path, history: list[dict[str, Any]], reason: str
+    ) -> None:
+        """Refuse a clean review staged after a stop that fires while the score still falls, appending nothing.
+
+        Validation replays a history already past such a stop; the append action alone keeps a live loop from growing
+        past it.
+        """
+        _seed_rounds(ledger_path, *history)
+        before = rounds_log.read_bytes()
+        assert loop.summarize_ledger(loop.load_ledger(ledger_path))["reason"] == reason
+
+        rejected = _append(ledger_path, _closed_round(len(history) + 1, history[-1]))
+
+        assert rejected.returncode == 1
+        assert json.loads(rejected.stderr)["errors"] == [_REMAINING_FINDING_ERROR]
+        assert rounds_log.read_bytes() == before
 
     def test_baseline_round_needs_no_origin_entry(self, ledger_path: Path) -> None:
         """The baseline round names no origin class and draws no origin warning.

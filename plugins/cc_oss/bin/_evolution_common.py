@@ -36,8 +36,9 @@ import tempfile
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from shutil import which
 from typing import Any, Final
+
+from _path_executable import find_on_path, program_command, run_bounded
 
 #: Single schema version for every file in an evolution store.
 SCHEMA_VERSION: Final = 1
@@ -636,31 +637,27 @@ def run_git(
         GitTimeout: the command ran longer than ``timeout`` seconds.
         GitError: git is missing, could not start, or (with ``check``) exited non-zero.
     """
-    git = which("git")
+    git = find_on_path("git")
     if git is None:
         raise GitError("git executable not found on PATH")
     protocols = ["https", "ssh", "git"]
     if "GIT_ALLOW_PROTOCOL" in os.environ:
         protocols = [protocol for protocol in protocols if protocol in os.environ["GIT_ALLOW_PROTOCOL"].split(":")]
     try:
-        proc = subprocess.run(  # noqa: S603 - argv list, no shell
-            [git, "-C", str(repo), *args],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            check=False,
-            input=stdin,
+        proc = run_bounded(
+            program_command(git, ["-C", str(repo), *args]),
             env={**os.environ, "GIT_ALLOW_PROTOCOL": ":".join(protocols)},
+            input=stdin.encode("utf-8") if stdin is not None else None,
+            timeout=timeout,
         )
     except subprocess.TimeoutExpired as exc:
         raise GitTimeout(f"git {' '.join(args)} timed out after {timeout}s") from exc
     except OSError as exc:
         raise GitError(f"git {' '.join(args)} could not start: {exc}") from exc
     if check and proc.returncode != 0:
-        raise GitError(f"git {' '.join(args)} exited {proc.returncode}: {proc.stderr.strip()[:500]}")
-    return proc.stdout
+        error = proc.stderr.decode("utf-8", "replace").strip()[:500]
+        raise GitError(f"git {' '.join(args)} exited {proc.returncode}: {error}")
+    return proc.stdout.decode("utf-8", "replace")
 
 
 def first_parent(repo: Path, sha: str, timeout: float = GIT_TIMEOUT_S) -> str | None:

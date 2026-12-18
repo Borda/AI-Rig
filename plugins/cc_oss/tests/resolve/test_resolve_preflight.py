@@ -1,8 +1,8 @@
 """Tests for ``bin/resolve_preflight.py``.
 
-``subprocess.run`` and ``which`` are replaced — no real tool is invoked. The ``preflight_env`` fixture moves ``TMPDIR``,
-the working directory (where the script keeps its relative ``.temp/state/preflight/`` TTL cache) and the home directory
-under ``tmp_path``, so no run writes a sentinel or marker outside the test sandbox.
+``run_bounded`` and ``find_on_path`` are replaced — no real tool is invoked. The ``preflight_env`` fixture moves
+``TMPDIR``, the working directory (where the script keeps its relative ``.temp/state/preflight/`` TTL cache) and the
+home directory under ``tmp_path``, so no run writes a sentinel or marker outside the test sandbox.
 """
 
 from __future__ import annotations
@@ -39,11 +39,11 @@ def _dispatch(responses: dict[str, tuple[int, str]]) -> Any:
 
     def _fake_run(cmd: list[str], **_kwargs: Any) -> SimpleNamespace:
         """Dispatch a fake response by executable and first subcommand."""
-        key = f"{Path(cmd[0]).name} {cmd[1] if len(cmd) > 1 else ''}".strip()
+        key = f"{Path(cmd[0]).stem} {cmd[1] if len(cmd) > 1 else ''}".strip()
         for pattern, (rc, out) in responses.items():
             if pattern in key:
-                return SimpleNamespace(returncode=rc, stdout=out, stderr="")
-        return SimpleNamespace(returncode=0, stdout="", stderr="")
+                return SimpleNamespace(returncode=rc, stdout=out.encode(), stderr=b"")
+        return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
     return _fake_run
 
@@ -77,7 +77,7 @@ def preflight_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     home = tmp_path / "home"
     monkeypatch.setenv("TMPDIR", str(tmp_path))
-    monkeypatch.setattr(rp, "which", lambda cmd: "/fake/" + cmd)
+    monkeypatch.setattr(rp, "find_on_path", lambda cmd: f"C:/tools/{cmd}.EXE")
     monkeypatch.setattr(rp.Path, "home", classmethod(lambda _cls: home))
     monkeypatch.chdir(tmp_path)
     return home
@@ -85,11 +85,11 @@ def preflight_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
 
 @pytest.fixture
 def stub_tools(monkeypatch: pytest.MonkeyPatch) -> Callable[[dict[str, tuple[int, str]]], None]:
-    """Return an installer that replaces ``subprocess.run`` with a responses table (``_dispatch``)."""
+    """Return an installer that replaces ``run_bounded`` with a responses table (``_dispatch``)."""
 
     def install(responses: dict[str, tuple[int, str]]) -> None:
         """Install the fake runner for the given responses."""
-        monkeypatch.setattr(rp.subprocess, "run", _dispatch(responses))
+        monkeypatch.setattr(rp, "run_bounded", _dispatch(responses))
 
     return install
 
@@ -100,7 +100,7 @@ _EXTERNAL_OPERATION = AssertionError("no external operation may run on --help")
 class TestToolChecks:
     """``main`` — the gh presence and authentication gate."""
 
-    @mock.patch.object(rp, "which", lambda cmd: None if cmd == "gh" else "/fake/" + cmd)
+    @mock.patch.object(rp, "find_on_path", lambda cmd: None if cmd == "gh" else "/fake/" + cmd)
     def test_missing_gh_exits_1(self, preflight_env: Path, stub_tools: Callable, capsys: pytest.CaptureFixture) -> None:
         """No gh on PATH → exit 1 with 'gh not found' on stderr.
 
@@ -118,8 +118,8 @@ class TestToolChecks:
         assert rp.main([]) == 1
         assert "gh found but not authenticated" in capsys.readouterr().err
 
-    @mock.patch.object(rp.subprocess, "run", autospec=True, side_effect=_EXTERNAL_OPERATION)
-    @mock.patch.object(rp, "which", autospec=True, side_effect=_EXTERNAL_OPERATION)
+    @mock.patch.object(rp, "run_bounded", autospec=True, side_effect=_EXTERNAL_OPERATION)
+    @mock.patch.object(rp, "find_on_path", autospec=True, side_effect=_EXTERNAL_OPERATION)
     def test_help_exits_0_without_running_tools(
         self, mock_which: mock.MagicMock, mock_run: mock.MagicMock, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -213,10 +213,10 @@ class TestGhAuthCache:
 
         def _tracking_run(cmd: list[str], **_: Any) -> SimpleNamespace:
             """Record executable/subcommand pairs while returning success."""
-            calls.append(Path(cmd[0]).name + " " + (cmd[1] if len(cmd) > 1 else ""))
-            return SimpleNamespace(returncode=0, stdout="", stderr="")
+            calls.append(Path(cmd[0]).stem + " " + (cmd[1] if len(cmd) > 1 else ""))
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
-        monkeypatch.setattr(rp.subprocess, "run", _tracking_run)
+        monkeypatch.setattr(rp, "run_bounded", _tracking_run)
         rp._preflight_pass("gh")
         rp.main([])
         assert not any("gh auth" in c for c in calls)

@@ -188,15 +188,19 @@ def test_collect_diff_uses_only_git_argv(tmp_path: Path, monkeypatch: pytest.Mon
     monkeypatch.chdir(repository)
     module = _load_module(COLLECT_DIFF, "codex_rig_portable_collect_diff")
     calls: list[list[str]] = []
-    run = subprocess.run
+    git = sys.modules["_path_executable"].find_on_path("git")
+    assert git
+    assert Path(git).is_absolute()
+    spawn = subprocess.Popen
 
-    def _record_run(arguments: list[str], **kwargs: Any) -> Any:
+    def _record_spawn(arguments: list[str], **kwargs: Any) -> Any:
         """Record shell-free collection argv while executing the actual Git commands."""
         assert not kwargs.get("shell", False)
+        assert isinstance(arguments, list)
         calls.append(arguments)
-        return run(arguments, **kwargs)
+        return spawn(arguments, **kwargs)
 
-    monkeypatch.setattr(module.subprocess, "run", _record_run)
+    monkeypatch.setattr(subprocess, "Popen", _record_spawn)
 
     assert module.collect_diff("working-tree", "", tmp_path / "artifacts") == 0
     canonical_options = [
@@ -213,10 +217,10 @@ def test_collect_diff_uses_only_git_argv(tmp_path: Path, monkeypatch: pytest.Mon
         "--ignore-submodules=none",
     ]
     assert [call for call in calls if "--no-pager" not in call] == [
-        ["git", "-c", "core.fsmonitor=false", "--literal-pathspecs", "status", "--short"],
+        [git, "-c", "core.fsmonitor=false", "--literal-pathspecs", "status", "--short"],
         *[
             [
-                "git",
+                git,
                 "-c",
                 "core.fsmonitor=false",
                 "--literal-pathspecs",
@@ -230,7 +234,7 @@ def test_collect_diff_uses_only_git_argv(tmp_path: Path, monkeypatch: pytest.Mon
             for option in ("--binary", "--name-only", "--stat", "--numstat")
         ],
         [
-            "git",
+            git,
             "-c",
             "core.fsmonitor=false",
             "-C",
@@ -240,7 +244,7 @@ def test_collect_diff_uses_only_git_argv(tmp_path: Path, monkeypatch: pytest.Mon
             "--show-toplevel",
         ],
         [
-            "git",
+            git,
             "-c",
             "core.fsmonitor=false",
             "--literal-pathspecs",
@@ -301,6 +305,17 @@ def test_windows_gate_preserves_native_and_shell_status(command: str, expected: 
     assert completed.returncode == expected, completed.stderr
 
 
+def _record_taskkill(module, monkeypatch: pytest.MonkeyPatch, run) -> str:
+    """Capture the active runner's tree-kill transport without executing a native command."""
+    if hasattr(module, "run_bounded"):
+        executable = str(Path(sys.executable).with_name("taskkill.exe"))
+        monkeypatch.setattr(module, "system_program", lambda name: executable)
+        monkeypatch.setattr(module, "run_bounded", run)
+        return executable
+    monkeypatch.setattr(module.subprocess, "run", run)
+    return "taskkill"
+
+
 @pytest.mark.parametrize(
     "module_path",
     [
@@ -337,11 +352,11 @@ def test_terminate_process_uses_taskkill_for_simulated_windows_trees(
         calls.append(arguments)
         return type("Completed", (), {"returncode": 0})()
 
-    monkeypatch.setattr(module.subprocess, "run", _record_run)
+    executable = _record_taskkill(module, monkeypatch, _record_run)
 
     module.terminate_process(Process(), "win32")
 
-    assert calls == [["taskkill", "/PID", "42", "/T", "/F"]]
+    assert calls == [[executable, "/PID", "42", "/T", "/F"]]
 
 
 @pytest.mark.parametrize(
@@ -379,7 +394,7 @@ def test_windows_cleanup_failure_preserves_taskkill_diagnostics(
     module = load_module_scoped("codex_rig_cleanup_diagnostics", module_path, monkeypatch)
     process = mock.Mock(spec=subprocess.Popen, pid=42)
     run = mock.Mock(side_effect=[result])
-    monkeypatch.setattr(module.subprocess, "run", run)
+    _record_taskkill(module, monkeypatch, run)
     with pytest.raises(RuntimeError, match="windows-process-tree-cleanup-unproven") as caught:
         module.terminate_process(process, "win32")
     assert expected in str(caught.value)
@@ -387,8 +402,7 @@ def test_windows_cleanup_failure_preserves_taskkill_diagnostics(
     assert "x" * 257 not in str(caught.value)
     assert "y" * 257 not in str(caught.value)
     process.wait.assert_not_called()
-    assert run.call_args.kwargs["capture_output"] is True
-    assert run.call_args.kwargs["timeout"] == 2
+    assert run.call_args.kwargs["timeout"] == (30 if module_path == RUN_GATES else 2)
 
 
 @pytest.mark.parametrize(
@@ -417,7 +431,7 @@ def test_windows_cleanup_proves_a_tree_whose_member_exited_during_the_kill(
     process.poll.return_value = leader_exit
     first = subprocess.CompletedProcess([], 255, stdout=b"", stderr=b"There is no running instance of the task.")
     run = mock.Mock(side_effect=[first, subprocess.CompletedProcess([], retry_code, stdout=b"", stderr=b"")])
-    monkeypatch.setattr(module.subprocess, "run", run)
+    _record_taskkill(module, monkeypatch, run)
 
     if proven:
         module.terminate_process(process, "win32")

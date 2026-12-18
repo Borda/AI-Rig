@@ -1,8 +1,8 @@
 """Tests for ``bin/fetch_gh_data_group2.py``.
 
-Argument validation and the pure helpers run without any subprocess. The fetch tests patch ``subprocess.run`` and
-``which`` with canned ``gh api`` payloads (keyed by API-path suffix) so no real ``gh`` invocation occurs, then read back
-the JSONL records the script appends.
+Argument validation and the pure helpers run without any subprocess. The fetch tests patch ``run_bounded`` and ``which``
+with canned ``gh api`` payloads (keyed by API-path suffix) so no real ``gh`` invocation occurs, then read back the JSONL
+records the script appends.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from unittest import mock
 
 import fetch_gh_data_group2 as fgd
 import pytest
-from _process import done
+from _process import completed_bytes as done
 
 
 def _b64(text: str) -> str:
@@ -48,8 +48,8 @@ def _by_type(records: list[dict]) -> dict[str, dict]:
     return {rec["type"]: rec for rec in records}
 
 
-def _stub_gh_run(payload_map: dict[str, str]) -> Callable[..., subprocess.CompletedProcess[str]]:
-    """Build a ``subprocess.run`` stub that maps an API-path suffix to stdout.
+def _stub_gh_run(payload_map: dict[str, str]) -> Callable[..., subprocess.CompletedProcess[bytes]]:
+    """Build a ``run_bounded`` stub that maps an API-path suffix to stdout.
 
     Args:
         payload_map: Mapping from exact api path suffix to stdout payload. Match is suffix-based, longest key first so
@@ -58,7 +58,7 @@ def _stub_gh_run(payload_map: dict[str, str]) -> Callable[..., subprocess.Comple
     """
     ordered_keys = sorted(payload_map, key=len, reverse=True)
 
-    def _run(cmd: list[str], *_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    def _run(cmd: list[str], *_args: object, **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
         """Return the configured GitHub response for one mocked API call (``cmd = [gh, "api", path, ...]``)."""
         api_path = cmd[2] if len(cmd) >= 3 else ""
         for needle in ordered_keys:
@@ -71,10 +71,10 @@ def _stub_gh_run(payload_map: dict[str, str]) -> Callable[..., subprocess.Comple
 
 @pytest.fixture
 def gh_run() -> Iterator[mock.MagicMock]:
-    """Patch ``which`` to find ``gh`` and ``subprocess.run`` to a mock answering 404 for every call."""
+    """Patch ``find_on_path`` to find ``gh`` and ``run_bounded`` to a mock answering 404 for every call."""
     with (
-        mock.patch.object(fgd, "which", autospec=True, return_value="/fake/gh"),
-        mock.patch.object(fgd.subprocess, "run", autospec=True, return_value=done(returncode=1)) as run,
+        mock.patch.object(fgd, "find_on_path", autospec=True, return_value="/fake/gh"),
+        mock.patch.object(fgd, "run_bounded", autospec=True, return_value=done(returncode=1)) as run,
     ):
         yield run
 
@@ -175,7 +175,7 @@ class TestInvalidArgs:
         assert rc == 1
         assert needle in capsys.readouterr().err
 
-    @mock.patch("fetch_gh_data_group2.which", autospec=True, return_value=None)
+    @mock.patch("fetch_gh_data_group2.find_on_path", autospec=True, return_value=None)
     def test_missing_gh_binary_raises(self, which: mock.MagicMock, tmp_path: Path) -> None:
         """No ``gh`` on PATH → ``FileNotFoundError`` naming it propagates instead of a silent empty run."""
         argv = [

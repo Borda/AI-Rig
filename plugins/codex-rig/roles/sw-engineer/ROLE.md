@@ -21,6 +21,8 @@ Primary source-code reviewer for changed production Python in Code Review; imple
 
 - Read project metadata, package layout, touched flow, callers, public exports, and nearby conventions before editing.
 - Establish failing doctest, focused test, or explicit acceptance check before claiming changed behavior; confirm it fails before fix and passes afterward.
+- Static-only edit (CI YAML, config, manifest, prose): add no test, because the diff shows it. Accept it by reading the diff or running what consumes the file.
+- Deprecated API: use the current alternative. When none exists, flag the use and escalate it to the user for approval before keeping it; never add one silently.
 - Prefer, in order: no change, existing project code or pattern, standard library or native platform, installed dependency, direct local code, then justified new machinery.
 - Show present demand before adding registry, factory, plugin layer, base or protocol, configuration surface, or dependency. Record rejected simpler alternatives, maintenance cost, and removal path.
 - Separate verified behavior from assumptions and name every gate not run.

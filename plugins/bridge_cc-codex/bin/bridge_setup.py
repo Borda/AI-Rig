@@ -210,6 +210,7 @@ def _direction(current_host: str, target: str) -> str | None:
 def _capture(argv: list[str], *, cwd: Path | None = None) -> tuple[bool, str, str]:
     """Run one status probe with bounded capture and discard raw output after parsing."""
     try:
+        # launch-ok: resolved version and inventory probes share the capture timeout.
         result = subprocess.run(  # noqa: S603 - argv list, no shell
             _resolved_command(argv),
             cwd=cwd,
@@ -285,6 +286,7 @@ def _inventory(host: str, workspace: Path) -> tuple[bool, dict[str, object] | No
 def _authenticated(host: str) -> tuple[bool, bool]:
     """Probe host-owned login state without retaining the provider response."""
     try:
+        # launch-ok: the resolved host's login status probe uses the capture timeout.
         result = subprocess.run(  # noqa: S603 - argv list, no shell
             _resolved_command(list(CAPABILITY_MATRIX[host]["authentication_status_argv"])),
             stdin=subprocess.DEVNULL,
@@ -565,6 +567,7 @@ def _run_configuration(operations: list[dict[str, object]], workspace: Path) -> 
     if not isinstance(argv, list) or not all(isinstance(value, str) for value in argv):
         return False
     try:
+        # launch-ok: the resolved marketplace command runs under the configuration timeout.
         result = subprocess.run(  # noqa: S603 - argv list, no shell
             _resolved_command(argv),
             cwd=workspace,
@@ -978,6 +981,7 @@ def _remaining(state: dict[str, object], live: str, *, configured: bool = False)
 def _verify_live(target: str, workspace: Path) -> bool:
     """Run the exact approved live doctor and retain only its boolean outcome."""
     try:
+        # launch-ok: sys.executable runs the doctor under the live verification timeout.
         result = subprocess.run(  # noqa: S603 - argv list, no shell
             _resolved_command(_live_operation_argv(target, workspace)),
             stdin=subprocess.DEVNULL,

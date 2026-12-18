@@ -24,12 +24,18 @@ from __future__ import annotations
 import argparse
 import os
 import re
-import shutil
 import subprocess
 import sys
 from collections.abc import Iterable
 from enum import Enum
 from pathlib import Path
+
+# Isolated Python omits the script directory from the import path.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 
 # Matches a plain dotted Python identifier only — rejects anything a downstream CLI parser could
 # mistake for an option flag (e.g. a leading "--") or that contains whitespace/other shell-unsafe
@@ -182,13 +188,10 @@ def derive_modules_from_diff(diff_files: Iterable[str], limit: int) -> list[str]
 def _git_diff_files(timeout: int = 15) -> list[str]:
     """Return ``.py`` file paths from ``git diff HEAD --name-only`` (empty list on failure)."""
     try:
-        out = subprocess.check_output(
-            ["git", "diff", "HEAD", "--name-only"],  # noqa: S607 - git resolved via PATH on purpose
-            stderr=subprocess.DEVNULL,
-            text=True,
-            timeout=timeout,
-        )
-    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
+        result = run_bounded(program_command("git", ["diff", "HEAD", "--name-only"]), timeout=timeout)
+        result.check_returncode()
+        out = result.stdout.decode("utf-8")
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
         return []
     return [line for line in out.splitlines() if line]
 
@@ -200,15 +203,11 @@ def _git_root(timeout: int = 15) -> Path:
     a consumer that anchored on the process CWD reported a false ``no_index`` whenever a skill ran from a subdirectory.
     """
     try:
-        out = subprocess.check_output(
-            ["git", "rev-parse", "--show-toplevel"],  # noqa: S607 - git resolved via PATH on purpose
-            stderr=subprocess.DEVNULL,
-            text=True,
-            timeout=timeout,
-        ).strip()
-        if out:
-            return Path(out).resolve()
-    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
+        result = run_bounded(program_command("git", ["rev-parse", "--show-toplevel"]), timeout=timeout)
+        root = result.stdout.decode("utf-8").strip()
+        if result.returncode == 0 and root:
+            return Path(root).resolve()
+    except (OSError, subprocess.SubprocessError, ValueError):
         pass
     return Path.cwd().resolve()
 
@@ -270,20 +269,12 @@ def _find_py_files(target: str) -> list[str]:
 
 
 def _scan_query(args: list[str], timeout: int = 15) -> None:
-    """Invoke ``codemap-py query`` with given args; stream stdout; swallow non-zero exits."""
-    executable = shutil.which("codemap-py")
-    if executable is None:
-        return
+    """Print completed query output, skipping unavailable or timed-out providers."""
     try:
-        subprocess.run(  # noqa: S603 — resolved executable + validated caller-controlled args.
-            [executable, "query", *args],
-            check=False,
-            stderr=subprocess.DEVNULL,
-            timeout=timeout,
-        )
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        # codemap-py query missing or timed out — silent skip.
+        result = run_bounded(program_command("codemap-py", ["query", *args]), timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
         return
+    sys.stdout.write(result.stdout.decode("utf-8", errors="replace"))
 
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
@@ -325,7 +316,7 @@ def main(argv: list[str] | None = None) -> int:
     source = ScanSource(args.source)
 
     # codemap-py query missing → silent skip (caller decides whether to warn).
-    if shutil.which("codemap-py") is None:
+    if find_on_path("codemap-py") is None:
         return 0
 
     # Index file missing → silent exit 0.

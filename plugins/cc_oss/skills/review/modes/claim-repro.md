@@ -1,4 +1,4 @@
-<!-- file: claim-repro.md — consumers: plugins/cc_oss/skills/review/SKILL.md (Step 2 claim extraction, loaded by plugins/cc_oss/skills/review/modes/agent-launch.md; post-agent run before consolidation), plugins/cc_oss/skills/review/templates/agent-prompts.md (Agent 3 benchmark file) -->
+<!-- file: claim-repro.md — consumers: plugins/cc_oss/skills/review/SKILL.md (Step 2 claim extraction, loaded by plugins/cc_oss/skills/review/modes/agent-launch.md; loaded by plugins/cc_oss/skills/review/modes/post-agent.md before consolidation), plugins/cc_oss/skills/review/templates/agent-prompts.md (Agent 3 benchmark file) -->
 
 ## Author claims — reproduce base against head on this host
 
@@ -23,7 +23,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/null || SNAP_DIR=""
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 [ -n "$SNAP_DIR" ] && [ -n "$RUN_DIR" ] || { echo "claims: snapshot or run-dir sentinel missing — not extracted"; exit 0; }
-rm -f -- "$RUN_DIR/claims.json" "$RUN_DIR/claim-plan.json" "$RUN_DIR/claims-result.json" "$RUN_DIR/claim-plan-refusal.json" "$RUN_DIR/claims-result-refusal.json" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$RUN_DIR/claims.json" "$RUN_DIR/claim-plan.json" "$RUN_DIR/claims-result.json" "$RUN_DIR/claim-plan-refusal.json" "$RUN_DIR/claims-result-refusal.json" || exit $?
 _EXTRACT=$(python -I "$PLUGIN_ROOT/bin/review_claim_repro.py" extract --pr-meta "$SNAP_DIR/pr-meta.json" --comments-json "$SNAP_DIR/pr-comments.json" --records "$RUN_DIR/claim-extraction.json" --out "$RUN_DIR/claims.json") || { printf '%s\n' "$_EXTRACT" | jq -ber '.reason'; exit 1; }
 jq -r '"claims: \(.claims | length) · author code snippets: \(.author_snippets | length)"' "$RUN_DIR/claims.json"
 ```
@@ -57,11 +57,11 @@ _CR=$'\r'
 IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/null || SNAP_DIR=""
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 [ -n "$RUN_DIR" ] || { echo "claims: run-dir sentinel missing"; exit 1; }
-rm -f -- "$RUN_DIR/claim-plan.json" "$RUN_DIR/claims-result.json" "$RUN_DIR/claim-plan-refusal.json" "$RUN_DIR/claims-result-refusal.json" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$RUN_DIR/claim-plan.json" "$RUN_DIR/claims-result.json" "$RUN_DIR/claim-plan-refusal.json" "$RUN_DIR/claims-result-refusal.json" || exit $?
 jq -e '.claims | length > 0' "$RUN_DIR/claims.json" >/dev/null 2>&1 || { echo "claims: none to reproduce"; exit 0; }
 refuse_claim_plan() {
     printf '! BLOCKED — %s\n' "$1"
-    jq -bcn --arg reason "$1" '{verdict: "not-run", reason: $reason}' > "$RUN_DIR/claim-plan-refusal.json"
+    jq -bcn --arg reason "$1" '{verdict: "not-run", reason: $reason}' | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/claim-plan-refusal.json" -
     exit 1
 }
 PR_HEAD_SHA=$(jq -ber '.headRefOid | strings | select(length > 0)' "$SNAP_DIR/pr-meta.json") || refuse_claim_plan "frozen PR head unavailable; run record cannot be checked"
@@ -74,8 +74,8 @@ if [ -s "$RUN_DIR/claim-bench-claims.txt" ]; then
         [ -z "$_ID" ] || { _CLAIMS[_CLAIMS_N]=--claim; _CLAIMS_N=$((_CLAIMS_N+1)); _CLAIMS[_CLAIMS_N]=$_ID; _CLAIMS_N=$((_CLAIMS_N+1)); }
     done < "$RUN_DIR/claim-bench-claims.txt"
 fi
-python -I "$PLUGIN_ROOT/bin/review_claim_repro.py" plan --claims "$RUN_DIR/claims.json" --pr-meta "$SNAP_DIR/pr-meta.json" --comments-json "$SNAP_DIR/pr-comments.json" --env "$RUN_DIR/review-env.json" --repo . --base "$BASE_SHA" --head "$PR_HEAD_SHA" --work-dir "${TMPDIR:-/tmp}/oss-review-claims-${PR_HEAD_SHA:0:12}-${CSID}" "${_BENCH[@]}" "${_CLAIMS[@]}" --out "$RUN_DIR/claim-plan.json" > "$RUN_DIR/claim-plan-refusal.json" || exit $?  # timeout: 120000
-rm -f -- "$RUN_DIR/claim-plan-refusal.json" || exit $?
+( set -o pipefail; python -I "$PLUGIN_ROOT/bin/review_claim_repro.py" plan --claims "$RUN_DIR/claims.json" --pr-meta "$SNAP_DIR/pr-meta.json" --comments-json "$SNAP_DIR/pr-comments.json" --env "$RUN_DIR/review-env.json" --repo . --base "$BASE_SHA" --head "$PR_HEAD_SHA" --work-dir "${TMPDIR:-/tmp}/oss-review-claims-${PR_HEAD_SHA:0:12}-${CSID}" "${_BENCH[@]}" "${_CLAIMS[@]}" --out "$RUN_DIR/claim-plan.json" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/claim-plan-refusal.json" - ) || exit $?  # timeout: 120000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$RUN_DIR/claim-plan-refusal.json" || exit $?
 jq -r '"claim plan \(.plan_id): \(.status) \(.reason) · candidates \(.candidates | length) · " + ([.claims[] | "\(.id)=\(.hardware.decision)"] | join(" "))' "$RUN_DIR/claim-plan.json"
 ```
 
@@ -128,10 +128,10 @@ case "$_SANDBOX" in
     *) echo "claims: sandbox choice unknown — no approval"; exit 0 ;;
 esac
 grep -q -E '^PR code: run every command that loads or executes PR code only as python -I "[^"]+" run --approval-file "[^"]+" -- <command>' "$RUN_DIR/code-clause.txt" 2>/dev/null || { echo "claims: PR-code clause records no approval — benchmark not run"; exit 0; }
-jq -br '.bind_files[]' "$RUN_DIR/claim-plan.json" > "$RUN_DIR/claim-bind-files.txt" || exit 1
+( set -o pipefail; jq -br '.bind_files[]' "$RUN_DIR/claim-plan.json" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/claim-bind-files.txt" - ) || exit 1
 _BIND=(); _BIND_N=1
 while IFS= read -r _F; do _BIND[_BIND_N]=--bind-file; _BIND_N=$((_BIND_N+1)); _BIND[_BIND_N]=$_F; _BIND_N=$((_BIND_N+1)); done < "$RUN_DIR/claim-bind-files.txt"
-jq -bje '.argv[] + "\u0000"' "$RUN_DIR/claim-plan.json" > "$RUN_DIR/claim-argv.bin" || exit 1
+( set -o pipefail; jq -bje '.argv[] + "\u0000"' "$RUN_DIR/claim-plan.json" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/claim-argv.bin" - ) || exit 1
 _ARGV=(); _ARGV_N=1
 while IFS= read -r -d '' _A; do _ARGV[_ARGV_N]=$_A; _ARGV_N=$((_ARGV_N+1)); done < "$RUN_DIR/claim-argv.bin"
 PLAN_BASE=$(jq -ber '.base' "$RUN_DIR/claim-plan.json") || exit 1
@@ -139,8 +139,8 @@ for _SIDE in head base; do
     _TREE=$(jq -ber ".sides.$_SIDE.tree" "$RUN_DIR/claim-plan.json") || exit 1
     _SHA=$(jq -ber ".sides.$_SIDE.sha" "$RUN_DIR/claim-plan.json") || exit 1
     if [ "$_SIDE" = head ]; then _SCOPE_BASE="$PLAN_BASE"; else _SCOPE_BASE="$_SHA"; fi  # base side: only the bound files are contributed
-    python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" scan --repo "$_TREE" --head "$_SHA" --base "$_SCOPE_BASE" "${_BIND[@]}" --out "$RUN_DIR/claim-scan-$_SIDE.json" --text > "$RUN_DIR/claim-scan-$_SIDE.txt" || { echo "claims: $_SIDE scan failed — no approval"; continue; }  # timeout: 60000
-    python -I "$PLUGIN_ROOT/bin/code_safety_status.py" "$_MODE" --scan "$RUN_DIR/claim-scan-$_SIDE.json" --head "$_SHA" > "$RUN_DIR/claim-check-$_SIDE.txt" || { echo "claims: $_SIDE check failed — no approval"; continue; }
+    ( set -o pipefail; python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" scan --repo "$_TREE" --head "$_SHA" --base "$_SCOPE_BASE" "${_BIND[@]}" --out "$RUN_DIR/claim-scan-$_SIDE.json" --text | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/claim-scan-$_SIDE.txt" - ) || { echo "claims: $_SIDE scan failed — no approval"; continue; }  # timeout: 60000
+    ( set -o pipefail; python -I "$PLUGIN_ROOT/bin/code_safety_status.py" "$_MODE" --scan "$RUN_DIR/claim-scan-$_SIDE.json" --head "$_SHA" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/claim-check-$_SIDE.txt" - ) || { echo "claims: $_SIDE check failed — no approval"; continue; }
     IFS= read -r _CHECK < "$RUN_DIR/claim-check-$_SIDE.txt" 2>/dev/null || _CHECK=""
     _CHECK=${_CHECK%$_CR}
     [ "$_CHECK" = "$_WANT" ] || { echo "claims: $_SIDE scan check is ($_CHECK) — no approval, no new question"; continue; }
@@ -171,12 +171,12 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/null || SNAP_DIR=""
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 [ -n "$RUN_DIR" ] || { echo "claims: run-dir sentinel missing"; exit 1; }
-rm -f -- "$RUN_DIR/claims-result.json" "$RUN_DIR/claims-result-refusal.json" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$RUN_DIR/claims-result.json" "$RUN_DIR/claims-result-refusal.json" || exit $?
 [ -s "$RUN_DIR/claim-plan.json" ] || { echo "claims: no plan"; exit 0; }
 _PLAN_ID=$(jq -ber '.plan_id | strings | select(length > 0)' "$RUN_DIR/claim-plan.json") || exit $?
-python -I "$PLUGIN_ROOT/bin/review_claim_repro.py" run --plan "$RUN_DIR/claim-plan.json" --claims "$RUN_DIR/claims.json" --clause-file "$RUN_DIR/code-clause.txt" --pr-meta "$SNAP_DIR/pr-meta.json" --comments-json "$SNAP_DIR/pr-comments.json" --head-approval "$RUN_DIR/claim-approval-head.txt" --base-approval "$RUN_DIR/claim-approval-base.txt" --rounds 5 --timeout 45 --budget 540 --out "$RUN_DIR/claims-result.json" > "$RUN_DIR/claims-result-refusal.json" || exit $?  # timeout: 600000
-rm -f -- "$RUN_DIR/claims-result-refusal.json" || exit $?
-jq -ber --arg plan "$_PLAN_ID" --slurpfile current "$RUN_DIR/claim-plan.json" 'select(.plan_id == $plan and $current[0].plan_id == $plan) | .claims[] | "\(.id) \(.verdict) · \(.relative_delta // "-") · \(.reason)"' "$RUN_DIR/claims-result.json" || { rm -f -- "$RUN_DIR/claims-result.json"; exit 1; }
+( set -o pipefail; python -I "$PLUGIN_ROOT/bin/review_claim_repro.py" run --plan "$RUN_DIR/claim-plan.json" --claims "$RUN_DIR/claims.json" --clause-file "$RUN_DIR/code-clause.txt" --pr-meta "$SNAP_DIR/pr-meta.json" --comments-json "$SNAP_DIR/pr-comments.json" --head-approval "$RUN_DIR/claim-approval-head.txt" --base-approval "$RUN_DIR/claim-approval-base.txt" --rounds 5 --timeout 45 --budget 540 --out "$RUN_DIR/claims-result.json" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/claims-result-refusal.json" - ) || exit $?  # timeout: 600000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$RUN_DIR/claims-result-refusal.json" || exit $?
+jq -ber --arg plan "$_PLAN_ID" --slurpfile current "$RUN_DIR/claim-plan.json" 'select(.plan_id == $plan and $current[0].plan_id == $plan) | .claims[] | "\(.id) \(.verdict) · \(.relative_delta // "-") · \(.reason)"' "$RUN_DIR/claims-result.json" || { python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$RUN_DIR/claims-result.json"; exit 1; }
 ```
 
 Record the outcome after every run of the block above. A `claims-result` decision with `ran: true` confirms the result file's verdicts. If the helper refuses, record its reason with `ran: false`.

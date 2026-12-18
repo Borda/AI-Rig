@@ -100,6 +100,7 @@ from __future__ import annotations
 import argparse
 import ast
 import configparser
+import errno
 import hashlib
 import io
 import json
@@ -115,19 +116,18 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path, PurePosixPath
 from typing import cast
 
-# The shared declaration reader ships beside this file; ``python -I`` leaves the script directory off ``sys.path``.
+# The shared helpers ship beside this file; ``python -I`` leaves the script directory off ``sys.path``.
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import _env_plan as env_plan
+from _path_executable import find_on_path, kill_tree, program_command, run_bounded
 
 SCHEMA = 2
 #: A file larger than this is listed but not read; a changed code file left unread is itself a finding.
 MAX_FILE_BYTES = 512 * 1024
 #: Findings printed in one report; the digest covers all of them, the rest are counted in ``findings_truncated``.
 MAX_FINDINGS = 200
-#: Resolved once so every git call names one executable, not a name searched again through a caller-controlled PATH.
-_GIT = shutil.which("git") or "git"
 _GIT_TIMEOUT = 60
 #: Replace objects are ignored so a planted ``refs/replace`` entry cannot change which bytes the scan reads.
 _GIT_ENV = {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"}
@@ -274,13 +274,12 @@ class GuardError(Exception):
 def _git(repo: str, *args: str) -> bytes:
     """Run one read-only git plumbing call without external diff or textconv programs."""
     try:
-        done = subprocess.run(  # noqa: S603
-            [_GIT, "-C", repo, "-c", "core.fsmonitor=false", *args],
-            check=True,
-            capture_output=True,
+        done = run_bounded(
+            program_command("git", ["-C", repo, "-c", "core.fsmonitor=false", *args]),
             timeout=_GIT_TIMEOUT,
             env=_GIT_ENV,
         )
+        done.check_returncode()
     except (OSError, subprocess.SubprocessError) as exc:
         raise GuardError(f"git {' '.join(args[:2])} failed: {exc}") from exc
     return done.stdout
@@ -296,11 +295,9 @@ def _resolve(repo: str, ref: str) -> str:
 def _is_ancestor(repo: str, ancestor: str, descendant: str) -> bool:
     """Return whether ``ancestor`` is reachable from ``descendant``."""
     try:
-        done = subprocess.run(  # noqa: S603
-            [_GIT, "-C", repo, "merge-base", "--is-ancestor", ancestor, descendant],
-            capture_output=True,
+        done = run_bounded(
+            program_command("git", ["-C", repo, "merge-base", "--is-ancestor", ancestor, descendant]),
             timeout=_GIT_TIMEOUT,
-            check=False,
             env=_GIT_ENV,
         )
     except (OSError, subprocess.SubprocessError) as exc:
@@ -870,6 +867,12 @@ _NON_INSTALLER_TOOLS = frozenset(
         "vulture", "yapf",
     }
 )  # fmt: skip
+# Recognize only the known flat settings. An unexpected source table still needs routing review.
+_NON_INSTALLER_OPTIONS = {
+    "autoflake": {"check", "imports"},
+    "docformatter": {"recursive", "wrap-summaries", "wrap-descriptions"},
+    "phmdoctest": {"markdown_globs", "exclude_globs", "output_directory", "print"},
+}
 _NON_INSTALLER_SECTIONS = {"hatch": {"version", "build", "metadata", "publish"}, "pdm": {"version"}}
 
 
@@ -881,6 +884,17 @@ def _pyproject_routing(data: dict[str, object]) -> _RoutingMarks:
     marks = _uv_routing(tools.get("uv", {}), "[tool.uv]")
     for name, settings in tools.items():
         if name == "uv" or (name in _NON_INSTALLER_TOOLS and isinstance(settings, dict)):
+            continue
+        if (
+            name in _NON_INSTALLER_OPTIONS
+            and isinstance(settings, dict)
+            and settings.keys() <= _NON_INSTALLER_OPTIONS[name]
+            and all(
+                isinstance(value, (bool, int, str))
+                or (isinstance(value, list) and all(isinstance(item, str) for item in value))
+                for value in settings.values()
+            )
+        ):
             continue
         sections = _NON_INSTALLER_SECTIONS.get(name)
         if (
@@ -1126,19 +1140,68 @@ _ROUTING_PATTERN = (
 )
 
 
+def _python_negations(repo: str, sha: str, path: str) -> set[tuple[int, int]]:
+    """Locate leading minus signs on names in Python expressions, using only the scanned commit."""
+    try:
+        tree = ast.parse(_blob(repo, sha, path, present=True) or b"")
+    except (SyntaxError, ValueError, RecursionError, GuardError):
+        return set()
+    # A standalone "-requirements" can itself be installer input. Only accept nested expressions.
+    return {
+        (node.lineno, node.col_offset)
+        for parent in ast.walk(tree)
+        if isinstance(parent, ast.expr)
+        for node in ast.iter_child_nodes(parent)
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub) and isinstance(node.operand, ast.Name)
+    }
+
+
 def project_routing_scan(repo: str, sha: str, modeled: set[str]) -> set[str]:
     """Flag installer directives outside files whose routing has already been checked."""
     try:
         out = _git(
-            repo, "grep", "--name-only", "-I", "-i", "-E", "-z", "--no-textconv", "-e", _ROUTING_PATTERN, sha, "--"
+            repo,
+            "grep",
+            "--no-color",
+            "--no-column",
+            "-n",
+            "-o",
+            "-I",
+            "-i",
+            "-E",
+            "-z",
+            "--no-textconv",
+            "-e",
+            _ROUTING_PATTERN,
+            sha,
+            "--",
         )
     except GuardError as error:
         cause = error.__cause__
         if isinstance(cause, subprocess.CalledProcessError) and cause.returncode == 1:
             return set()
         return {"project routing scan failed"}
-    paths = {entry.partition(b":")[2].decode("utf-8", "surrogateescape") for entry in out.split(b"\0") if entry}
-    return {f"{path}: installer routing outside modeled declarations" for path in paths - modeled}
+    # Git emits path NUL line NUL match LF. Check each hit separately so a real directive on the
+    # same line as a negation still blocks the plan. Never include matching text in diagnostics.
+    paths: set[str] = set()
+    negations: dict[str, set[tuple[int, int]]] = {}
+    record = re.compile(rb"([^\0]+)\0([0-9]+)\0([^\n]*)\n")
+    offset = 0
+    while offset < len(out):
+        hit = record.match(out, offset)
+        if not hit:
+            return {"project routing scan failed"}
+        offset = hit.end()
+        path = hit[1].partition(b":")[2].decode("utf-8", "surrogateescape")
+        if path in modeled or path in paths:
+            continue
+        if path.endswith(".py") and re.fullmatch(rb"[ \t]*-[ifrc][a-z]", hit[3], re.I):
+            if path not in negations:
+                negations[path] = _python_negations(repo, sha, path)
+            if (int(hit[2]), hit[3].index(b"-")) in negations[path]:
+                continue
+        paths.add(path)
+    return {f"{path}: installer routing outside modeled declarations" for path in paths}
 
 
 def _dependency_ecosystem(path: str) -> str:
@@ -1764,14 +1827,14 @@ def _tree_git(repo: str, tree: Path, args: Sequence[str], stdin: bytes) -> bytes
     """
     git_dir = _git(repo, "rev-parse", "--absolute-git-dir").decode("utf-8", "surrogateescape").strip()
     try:
-        done = subprocess.run(  # noqa: S603
-            [_GIT, f"--git-dir={git_dir}", f"--work-tree={tree}", "-C", str(tree), "-c", "core.fsmonitor=false", *args],
+        command = [f"--git-dir={git_dir}", f"--work-tree={tree}", "-C", str(tree), "-c", "core.fsmonitor=false"]
+        done = run_bounded(
+            program_command("git", [*command, *args]),
             input=stdin,
-            check=True,
-            capture_output=True,
             timeout=_CONVERSION_TIMEOUT,
             env=_GIT_ENV,
         )
+        done.check_returncode()
     except (OSError, subprocess.SubprocessError) as exc:
         raise GuardError(f"git {args[0]} could not compare the working tree with the approved head: {exc}", 3) from exc
     return done.stdout
@@ -2012,10 +2075,12 @@ def _bwrap_prefix(snapshot: str, tmp: str, repo: str, roots: Sequence[str]) -> l
 def _probe(prefix: Sequence[str], workdir: str) -> bool:
     """Prove a containment prefix starts a trivial process; the probe runs isolated, with an empty environment."""
     try:
-        done = subprocess.run(  # noqa: S603
-            [*prefix, sys.executable, "-I", "-S", "-c", "pass"],
-            capture_output=True, timeout=_PROBE_TIMEOUT, check=False, env={}, cwd=workdir,
-        )  # fmt: skip
+        done = run_bounded(
+            program_command(prefix[0], [*prefix[1:], sys.executable, "-I", "-S", "-c", "pass"]),
+            timeout=_PROBE_TIMEOUT,
+            env={},
+            cwd=workdir,
+        )
     except (OSError, subprocess.SubprocessError):
         return False
     return done.returncode == 0
@@ -2032,7 +2097,7 @@ def choose_isolation(
     mechanism = ""
     roots = _readable_roots(repo)
     if requested != "env-only":
-        sandbox_exec, bwrap = shutil.which("sandbox-exec"), shutil.which("bwrap")
+        sandbox_exec, bwrap = find_on_path("sandbox-exec"), find_on_path("bwrap")
         if sys.platform == "darwin" and sandbox_exec:
             profile = Path(tmp) / "guard.sb"
             profile.write_text(_macos_profile(snapshot, tmp, repo, real_home, roots, loopback), encoding="utf-8")
@@ -2063,35 +2128,37 @@ def isolation_line(tier: str, mechanism: str, env_keys: int, loopback: bool) -> 
     )
 
 
-def _resolve_program(cmd: Sequence[str], env: dict[str, str], windows: bool = os.name == "nt") -> list[str]:
+def _resolve_program(cmd: Sequence[str], env: dict[str, str], windows: bool = os.name == "nt") -> list[str] | str:
     """Return the command with a bare program name resolved through the child's own ``PATH`` on Windows.
 
     Windows ``CreateProcess`` searches the system directory before ``PATH``, so a bare ``bash`` starts the WSL launcher
     (exit 1 without a distribution) instead of the Bash the caller's ``PATH`` names; POSIX already follows ``env``.
     """
     argv = list(cmd)
-    if windows and argv and not os.path.dirname(argv[0]):
-        argv[0] = shutil.which(argv[0], path=env.get("PATH")) or argv[0]
-    return argv
+    if not windows or not argv:
+        return argv
+    if not os.path.dirname(argv[0]):
+        executable = find_on_path(argv[0], path=env.get("PATH", ""))
+        if executable is None:
+            raise FileNotFoundError(errno.ENOENT, "program not found on PATH", argv[0])
+        argv[0] = executable
+    return program_command(argv[0], argv[1:])
 
 
 def execute(cmd: Sequence[str], env: dict[str, str], cwd: str, timeout: int) -> int:
     """Run the command in its own process group and kill the whole group on timeout."""
     kwargs: dict[str, object] = {"start_new_session": True} if os.name != "nt" else {"creationflags": 0x200}
     try:
+        # launch-ok: inherited streams need a dedicated group and kill_tree on expiry.
         proc = subprocess.Popen(_resolve_program(cmd, env), env=env, cwd=cwd, **kwargs)  # noqa: S603
     except OSError as exc:
         print(f"untrusted-guard: cannot start command: {exc}", file=sys.stderr)
         return 127
     try:
-        return proc.wait(timeout=timeout)
+        return proc.wait(timeout=timeout)  # launch-ok: kill_tree bounds cleanup below.
     except subprocess.TimeoutExpired:
-        if os.name != "nt":
-            os.killpg(proc.pid, 9)
-        else:
-            proc.kill()
-        proc.wait()
-        print(f"untrusted-guard: command exceeded {timeout}s and was killed", file=sys.stderr)
+        cleanup = "was killed" if kill_tree(proc) else "tree cleanup is unconfirmed"
+        print(f"untrusted-guard: command exceeded {timeout}s and {cleanup}", file=sys.stderr)
         return 124
 
 

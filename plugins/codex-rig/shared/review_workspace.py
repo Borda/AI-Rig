@@ -51,6 +51,7 @@ sys.pycache_prefix = (not sys.flags.ignore_environment and os.environ.get("CODEX
 )
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _path_executable import program_command, run_bounded  # noqa: E402
 from create_run import PR_URL_PATTERN  # noqa: E402
 
 
@@ -319,14 +320,8 @@ def _git_environment() -> dict[str, str]:
 
 def _git(directory: Path, *args: str, env: dict[str, str]) -> str:
     """Run a bounded local Git command with no shell and retain its output only upon success."""
-    result = subprocess.run(  # noqa: S603 - fixed Git operations and positional argv, never a shell
-        ["git", *args],  # noqa: S607 - use the host Git executable
-        cwd=directory,
-        env=env,
-        capture_output=True,
-        check=True,
-        timeout=30,
-    )
+    result = run_bounded(program_command("git", [*args]), cwd=directory, env=env, timeout=30)
+    result.check_returncode()
     return os.fsdecode(result.stdout).rstrip("\r\n")
 
 
@@ -371,12 +366,9 @@ def caller_fetch_url(caller: Path, target: str) -> str:
     if not PR_URL_PATTERN.fullmatch(target):
         raise ValueError("expected a canonical GitHub PR URL")
     selector = Path(__file__).with_name("select-git-remote.py")
-    match = subprocess.run(  # noqa: S603 - installed sibling script and validated canonical target
+    match = run_bounded(
         [sys.executable, "-B", str(selector), "--expected-url", target, "--cwd", str(caller)],
         env=_git_environment(),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        check=False,
         timeout=30,
     )
     if match.returncode:

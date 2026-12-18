@@ -356,6 +356,56 @@ def test_capability_ab_loads_only_for_local_runs_with_proposals() -> None:
         assert any(line.startswith(step) for line in body)
 
 
+def _load_capability_ab(tmp_path: Path, body: str) -> subprocess.CompletedProcess[bytes]:
+    """Run Phase 4 with a local source override and the installed resolver."""
+    state = tmp_path / "audit-state-test"
+    state.mkdir()
+    (state / "local-mode").write_bytes(b"true\n")
+    plugin = tmp_path / "plugins/cc_foundry"
+    (plugin / ".claude-plugin").mkdir(parents=True)
+    (plugin / ".claude-plugin/plugin.json").write_bytes(b'{"name":"foundry"}')
+    (tmp_path / ".claude-plugin").mkdir()
+    (tmp_path / ".claude-plugin/marketplace.json").write_bytes(b'{"name":"borda-ai-rig"}')
+    modes = plugin / "skills/audit/modes"
+    modes.mkdir(parents=True)
+    (modes / "upgrade-capability-ab.md").write_text(body, encoding="utf-8")
+    block = _bash_block("modes/upgrade.md", "upgrade-capability-ab.md")
+    return subprocess.run(
+        ["bash"],
+        input=(_REAL_PYTHON + block).encode(),
+        cwd=tmp_path,
+        env=_payload_env(tmp_path),
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+
+
+@_BASH
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "body",
+    ["", pytest.param(_span("modes/upgrade-capability-ab.md", "<!-- file:", "**Step d"), id="missing-decision-rules")],
+)
+def test_capability_ab_rejects_incomplete_local_procedure(tmp_path: Path, body: str) -> None:
+    """An empty or truncated local load must reject pending proposals before any edits."""
+    result = _load_capability_ab(tmp_path, body)
+    assert result.returncode != 0
+    assert b"reject" in result.stderr
+    assert not result.stdout
+
+
+@_BASH
+@pytest.mark.integration
+def test_capability_ab_prints_complete_local_procedure(tmp_path: Path) -> None:
+    """A complete local load still delivers both arms and the decision."""
+    result = _load_capability_ab(tmp_path, "\n".join(_lines("modes/upgrade-capability-ab.md")))
+    assert result.returncode == 0, result.stderr
+    assert b"recall_before" in result.stdout
+    assert b"recall_after" in result.stdout
+    assert b"**Step d" in result.stdout
+
+
 def test_upgrade_config_validation_uses_a_recoverable_target_snapshot() -> None:
     """A missing unrelated settings file or jq cannot cause a spurious rollback."""
     lines = _lines("modes/upgrade.md")

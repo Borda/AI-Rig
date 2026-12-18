@@ -13,7 +13,8 @@ import pytest
 import run_audit_checks
 from _review_repo_builder import commit, git, init_repo
 
-_REAL_RUN = subprocess.run
+_REAL_RUN = run_audit_checks.run_bounded
+_GIT_TOOLS = {"git": "C:/tools/git.EXE", "gh": "C:/tools/gh.EXE"}
 
 
 @pytest.mark.parametrize(
@@ -24,12 +25,11 @@ _REAL_RUN = subprocess.run
         pytest.param(("git", "status"), "timeout", "repo-state", "timed out", id="status-timeout"),
         pytest.param(("git", "diff"), "launch", "docs-alignment", "process failed", id="diff-launch"),
         pytest.param(("gh", "auth"), "timeout", "gh-auth", "timed out", id="auth-timeout"),
-        pytest.param(("gh", "repo", "view"), "exit", "open-issues-prs", "gh repo view failed", id="trunk-exit"),
+        pytest.param(("gh", "repo", "view"), "exit", "open-issues-prs", "gh.EXE repo view failed", id="trunk-exit"),
     ],
 )
-@mock.patch("run_audit_checks.which", side_effect={"git": "git", "gh": "gh"}.get, autospec=True)
+@mock.patch("run_audit_checks.find_on_path", new=_GIT_TOOLS.get)
 def test_readiness_read_failure_retains_later_checks(
-    which: mock.MagicMock,
     workdir: Path,
     capsys: pytest.CaptureFixture[str],
     command: tuple[str, ...],
@@ -41,6 +41,7 @@ def test_readiness_read_failure_retains_later_checks(
 
     def run(cmd: list[str], *, timeout: int, **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
         """Return controlled CLI data for every call and fail the selected read."""
+        cmd = [Path(cmd[0]).stem, *cmd[1:]]
         if tuple(cmd[: len(command)]) == command:
             if response == "timeout":
                 raise subprocess.TimeoutExpired(cmd, timeout)
@@ -53,7 +54,7 @@ def test_readiness_read_failure_retains_later_checks(
         stdout = outputs.get(cmd[1], "[]" if cmd[0] == "gh" else "")
         return subprocess.CompletedProcess(cmd, 0, stdout=stdout.encode("utf-8"), stderr=b"")
 
-    with mock.patch("run_audit_checks.subprocess.run", side_effect=run, autospec=True):
+    with mock.patch("run_audit_checks.run_bounded", side_effect=run, autospec=True):
         run_audit_checks.main(["--range", "v1.0.0..HEAD"])
 
     out = capsys.readouterr().out
@@ -73,9 +74,8 @@ def test_readiness_read_failure_retains_later_checks(
         ),
     ],
 )
-@mock.patch("run_audit_checks.which", side_effect={"git": "git", "gh": "gh"}.get, autospec=True)
+@mock.patch("run_audit_checks.find_on_path", new=_GIT_TOOLS.get)
 def test_expected_repository_shape_leaves_checks_complete(
-    which: mock.MagicMock,
     workdir: Path,
     capsys: pytest.CaptureFixture[str],
     command: tuple[str, str],
@@ -86,6 +86,7 @@ def test_expected_repository_shape_leaves_checks_complete(
 
     def run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
         """Return controlled CLI data and reject the selected read with its usual message."""
+        cmd = [Path(cmd[0]).stem, *cmd[1:]]
         if tuple(cmd[:2]) == command:
             return subprocess.CompletedProcess(cmd, 1, stdout=b"", stderr=stderr.encode("utf-8"))
         if cmd[1:] == ["rev-parse", "--show-toplevel"]:
@@ -94,7 +95,7 @@ def test_expected_repository_shape_leaves_checks_complete(
         stdout = outputs.get(cmd[1], "[]" if cmd[0] == "gh" else "")
         return subprocess.CompletedProcess(cmd, 0, stdout=stdout.encode("utf-8"), stderr=b"")
 
-    with mock.patch("run_audit_checks.subprocess.run", side_effect=run, autospec=True):
+    with mock.patch("run_audit_checks.run_bounded", side_effect=run, autospec=True):
         run_audit_checks.main(["--range", "v1.0.0..HEAD"])
 
     lines = capsys.readouterr().out.splitlines()
@@ -105,7 +106,8 @@ def test_expected_repository_shape_leaves_checks_complete(
 
 
 #: Real git, no other tool: the readiness check must finish without ``gh``.
-_only_git_installed = mock.patch.object(run_audit_checks, "which", {"git": shutil.which("git")}.get)
+_ONLY_GIT = {"git": shutil.which("git")}.get
+_only_git_installed = mock.patch.multiple(run_audit_checks, find_on_path=_ONLY_GIT)
 
 
 @pytest.mark.integration
@@ -188,7 +190,8 @@ def test_dependency_scan_shares_deadline_and_retains_readiness_output(
     """Time spent reading manifests, exporting, scanning and diffing reduces the shared deadline."""
     (workdir / "pyproject.toml").write_text('[project]\nname = "demo"\nversion = "1"\n', encoding="utf-8")
     (workdir / "uv.lock").touch()
-    monkeypatch.setattr(run_audit_checks, "which", {name: name for name in ("git", "gh", "uv", "pip-audit")}.get)
+    installed = {**_GIT_TOOLS, "uv": "C:/tools/uv.EXE", "pip-audit": "C:/tools/pip-audit.EXE"}.get
+    monkeypatch.setattr(run_audit_checks, "find_on_path", installed)
     elapsed = 0.0
     deadlines: list[tuple[str, float]] = []
     monkeypatch.setattr(run_audit_checks, "monotonic", lambda: elapsed)
@@ -197,7 +200,8 @@ def test_dependency_scan_shares_deadline_and_retains_readiness_output(
     def run(cmd: list[str], *, timeout: float, **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
         """Model successful three-second calls unless the remaining budget cuts one short."""
         nonlocal elapsed
-        name = cmd[0]
+        name = cmd[0] if cmd[0] == sys.executable else Path(cmd[0]).stem
+        cmd = [name, *cmd[1:]]
         stdout = b""
         if name == "uv":
             Path(cmd[-1]).write_text('[[packages]]\nname = "requests"\nversion = "2.19.0"\n', encoding="utf-8")
@@ -229,7 +233,7 @@ def test_dependency_scan_shares_deadline_and_retains_readiness_output(
                 raise subprocess.TimeoutExpired(cmd, timeout)
         return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr=b"")
 
-    with mock.patch("run_audit_checks.subprocess.run", side_effect=run, autospec=True):
+    with mock.patch("run_audit_checks.run_bounded", side_effect=run, autospec=True):
         code = run_audit_checks.main(["--range", "v1.0.0..HEAD"])
 
     out = capsys.readouterr().out
@@ -253,7 +257,7 @@ def test_capped_file_scan_reads_partial(workdir: Path, capsys: pytest.CaptureFix
     assert lines == [f"scan-partial: {run_audit_checks.SCAN_TRUNCATED_SIGNAL}"]
 
 
-@mock.patch.object(run_audit_checks, "which", {"git": "git", "pip-audit": "pip-audit"}.get)
+@mock.patch.object(run_audit_checks, "find_on_path", {"git": "/fake/git", "pip-audit": "/fake/pip-audit"}.get)
 @mock.patch.object(run_audit_checks, "_DEPENDENCY_SCAN_SECONDS", 0.3)
 def test_stalled_manifest_read_preserves_readiness_output(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """The dependency deadline stops a stalled manifest reader and still emits the audit end marker."""
@@ -269,7 +273,7 @@ def test_stalled_manifest_read_preserves_readiness_output(workdir: Path, capsys:
         return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr=b"")
 
     start = monotonic()
-    with mock.patch("run_audit_checks.subprocess.run", side_effect=run, autospec=True):
+    with mock.patch("run_audit_checks.run_bounded", side_effect=run, autospec=True):
         assert run_audit_checks.main(["--range", "HEAD..HEAD"]) == 0
 
     out = capsys.readouterr().out
@@ -282,9 +286,8 @@ def test_stalled_manifest_read_preserves_readiness_output(workdir: Path, capsys:
 @mock.patch(
     "run_audit_checks._run_pip_audit", return_value=(None, "pip-audit timed out after 120s", None), autospec=True
 )
-@mock.patch("run_audit_checks.which", return_value="pip-audit", autospec=True)
+@mock.patch("run_audit_checks.find_on_path", new={"pip-audit": "/fake/pip-audit"}.get)
 def test_unrun_dependency_scan_stays_informational(
-    which: mock.MagicMock,
     scan: mock.MagicMock,
     workdir: Path,
     capsys: pytest.CaptureFixture[str],
@@ -292,7 +295,7 @@ def test_unrun_dependency_scan_stays_informational(
     """A dependency scan that could not run is reported skipped, not as an incomplete readiness read."""
     done = subprocess.CompletedProcess([], 0, stdout=b"", stderr=b"")
 
-    with mock.patch("run_audit_checks.subprocess.run", return_value=done, autospec=True):
+    with mock.patch("run_audit_checks.run_bounded", return_value=done, autospec=True):
         run_audit_checks._check_code_signals("git", "v1.0.0..HEAD")
 
     lines = capsys.readouterr().out.splitlines()

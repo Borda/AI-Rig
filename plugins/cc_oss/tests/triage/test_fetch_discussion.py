@@ -26,9 +26,9 @@ def _discussion(comments: dict) -> dict:
     return {"data": {"repository": {"discussion": {"title": "Question", "body": "Text", "comments": comments}}}}
 
 
-def _page(payload: dict, returncode: int = 0) -> subprocess.CompletedProcess[str]:
+def _page(payload: dict, returncode: int = 0) -> subprocess.CompletedProcess[bytes]:
     """Encode one mocked subprocess response at the external boundary."""
-    return subprocess.CompletedProcess([], returncode, json.dumps(payload), "private upstream error")
+    return subprocess.CompletedProcess([], returncode, json.dumps(payload).encode(), b"private upstream error")
 
 
 def _run(tmp_path: Path) -> tuple[int, dict]:
@@ -38,7 +38,7 @@ def _run(tmp_path: Path) -> tuple[int, dict]:
     return result, json.loads(output.read_text(encoding="utf-8"))
 
 
-@patch("fetch_discussion.subprocess.run", autospec=True)
+@patch("fetch_discussion.run_bounded", autospec=True)
 def test_merges_comment_and_reply_pages_with_separate_cursors(run: Mock, tmp_path: Path) -> None:
     """Top-level and per-parent cursors fetch every page and duplicate ids appear once."""
     run.side_effect = [
@@ -59,7 +59,7 @@ def test_merges_comment_and_reply_pages_with_separate_cursors(run: Mock, tmp_pat
     assert run.call_args_list[0].kwargs.get("shell", False) is False
 
 
-@patch("fetch_discussion.subprocess.run", autospec=True)
+@patch("fetch_discussion.run_bounded", autospec=True)
 def test_initial_nested_pages_share_one_reply_budget(run: Mock, tmp_path: Path) -> None:
     """Initial reply pages count toward the same 200-reply budget as additional pages."""
     comments = [_comment(f"c{i}", _connection([{"id": f"r{i}-{j}"} for j in range(50)])) for i in range(5)]
@@ -72,7 +72,7 @@ def test_initial_nested_pages_share_one_reply_budget(run: Mock, tmp_path: Path) 
     assert run.call_count == 1
 
 
-@patch("fetch_discussion.subprocess.run", autospec=True)
+@patch("fetch_discussion.run_bounded", autospec=True)
 def test_extra_reply_pages_stop_at_shared_budget(run: Mock, tmp_path: Path) -> None:
     """Additional pages cannot push replies beyond the shared limit or hide unseen content."""
     replies = [{"id": f"r{i}"} for i in range(150)]
@@ -88,7 +88,7 @@ def test_extra_reply_pages_stop_at_shared_budget(run: Mock, tmp_path: Path) -> N
 
 
 @pytest.mark.parametrize("more", [False, True])
-@patch("fetch_discussion.subprocess.run", autospec=True)
+@patch("fetch_discussion.run_bounded", autospec=True)
 def test_exact_comment_cap_is_complete_only_without_more_pages(run: Mock, more: bool, tmp_path: Path) -> None:
     """Exactly 200 comments are valid only when the API confirms the connection is exhausted."""
     run.return_value = _page(_discussion(_connection([_comment(f"c{i}") for i in range(200)], more, "next")))
@@ -100,7 +100,7 @@ def test_exact_comment_cap_is_complete_only_without_more_pages(run: Mock, more: 
 
 
 @pytest.mark.parametrize("cursor", [None, ""])
-@patch("fetch_discussion.subprocess.run", autospec=True)
+@patch("fetch_discussion.run_bounded", autospec=True)
 def test_missing_comment_cursor_is_incomplete(run: Mock, cursor: str | None, tmp_path: Path) -> None:
     """A claimed next comment page without its cursor must never become a complete cache entry."""
     run.return_value = _page(_discussion(_connection([_comment("c1")], True, cursor)))
@@ -111,7 +111,7 @@ def test_missing_comment_cursor_is_incomplete(run: Mock, cursor: str | None, tmp
     assert run.call_count == 1
 
 
-@patch("fetch_discussion.subprocess.run", autospec=True)
+@patch("fetch_discussion.run_bounded", autospec=True)
 def test_repeated_reply_cursor_preserves_partial_replies(run: Mock, tmp_path: Path) -> None:
     """A cyclic nested cursor stops after preserving available replies rather than looping."""
     run.side_effect = [
@@ -126,7 +126,7 @@ def test_repeated_reply_cursor_preserves_partial_replies(run: Mock, tmp_path: Pa
 
 
 @pytest.mark.parametrize("nested", [False, True])
-@patch("fetch_discussion.subprocess.run", autospec=True)
+@patch("fetch_discussion.run_bounded", autospec=True)
 def test_failed_followup_page_persists_partial_item(run: Mock, nested: bool, tmp_path: Path) -> None:
     """Failures in either pagination layer keep fetched evidence and return an incomplete status."""
     comment = _comment("c1", _connection([{"id": "r1"}], nested, "reply"))
@@ -149,7 +149,7 @@ def test_failed_followup_page_persists_partial_item(run: Mock, nested: bool, tmp
         pytest.param({"errors": [{"message": "private error"}]}, id="graphql-error"),
     ],
 )
-@patch("fetch_discussion.subprocess.run", autospec=True)
+@patch("fetch_discussion.run_bounded", autospec=True)
 def test_missing_api_evidence_never_reports_complete(run: Mock, payload: dict, tmp_path: Path) -> None:
     """Null records and malformed connections are incomplete evidence rather than empty conversations."""
     run.return_value = _page(payload)
@@ -166,7 +166,7 @@ def test_missing_api_evidence_never_reports_complete(run: Mock, payload: dict, t
         pytest.param(subprocess.TimeoutExpired("gh", 15), id="timeout"),
     ],
 )
-@patch("fetch_discussion.subprocess.run", autospec=True)
+@patch("fetch_discussion.run_bounded", autospec=True)
 def test_subprocess_failure_writes_incomplete_object(run: Mock, failure: Exception, tmp_path: Path) -> None:
     """Unavailable subprocesses still replace stale outputs with explicitly incomplete evidence."""
     (tmp_path / "discussion.json").write_text('{"stale": true}', encoding="utf-8")
@@ -177,7 +177,7 @@ def test_subprocess_failure_writes_incomplete_object(run: Mock, failure: Excepti
     assert item["_fetch"]["status"] == "incomplete"
 
 
-@patch("fetch_discussion.subprocess.run", autospec=True)
+@patch("fetch_discussion.run_bounded", autospec=True)
 def test_stdout_contains_only_bounded_summary(run: Mock, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """Bodies and upstream stderr stay out of stdout, which contains one bounded status record."""
     run.return_value = _page(_discussion(_connection([_comment("c1")])))
@@ -190,7 +190,7 @@ def test_stdout_contains_only_bounded_summary(run: Mock, tmp_path: Path, capsys:
 
 
 @pytest.mark.parametrize("more", [False, True])
-@patch("fetch_discussion.subprocess.run", autospec=True)
+@patch("fetch_discussion.run_bounded", autospec=True)
 def test_exact_reply_cap_requires_no_unseen_pages(run: Mock, more: bool, tmp_path: Path) -> None:
     """Reaching 200 replies is complete only when no reply page remains unseen."""
     replies = _connection([{"id": f"r{i}"} for i in range(200)], more, "next")
@@ -201,7 +201,7 @@ def test_exact_reply_cap_requires_no_unseen_pages(run: Mock, more: bool, tmp_pat
     assert run.call_count == 1
 
 
-@patch("fetch_discussion.subprocess.run", autospec=True)
+@patch("fetch_discussion.run_bounded", autospec=True)
 def test_multiple_reply_parents_keep_their_own_cursors(run: Mock, tmp_path: Path) -> None:
     """Each nested connection uses its own parent id and cursor, including successive nested pages."""
     run.side_effect = [
@@ -230,7 +230,7 @@ def test_multiple_reply_parents_keep_their_own_cursors(run: Mock, tmp_path: Path
     assert "after=third" in run.call_args_list[3].args[0]
 
 
-@patch("fetch_discussion.subprocess.run", autospec=True)
+@patch("fetch_discussion.run_bounded", autospec=True)
 def test_graphql_errors_preserve_available_data_as_incomplete(run: Mock, tmp_path: Path) -> None:
     """A GraphQL response containing both errors and useful data persists that data without claiming completion."""
     payload = _discussion(_connection([_comment("c1")])) | {"errors": [{"message": "upstream private error"}]}
@@ -243,7 +243,7 @@ def test_graphql_errors_preserve_available_data_as_incomplete(run: Mock, tmp_pat
     assert "upstream private error" not in " ".join(item["_fetch"]["errors"])
 
 
-@patch("fetch_discussion.subprocess.run", autospec=True)
+@patch("fetch_discussion.run_bounded", autospec=True)
 def test_comment_cap_trims_terminal_page_even_without_next_cursor(run: Mock, tmp_path: Path) -> None:
     """A terminal API page larger than the remaining comment budget is still explicitly incomplete."""
     run.return_value = _page(_discussion(_connection([_comment(f"c{i}") for i in range(201)])))
@@ -253,7 +253,7 @@ def test_comment_cap_trims_terminal_page_even_without_next_cursor(run: Mock, tmp
     assert item["comments"]["pageInfo"]["hasNextPage"] is True
 
 
-@patch("fetch_discussion.subprocess.run", autospec=True)
+@patch("fetch_discussion.run_bounded", autospec=True)
 def test_mismatched_reply_parent_is_incomplete(run: Mock, tmp_path: Path) -> None:
     """A reply page for another parent never contaminates the requested comment's replies."""
     run.side_effect = [

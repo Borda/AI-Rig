@@ -58,6 +58,7 @@ if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
 from codemap_py import scanner  # noqa: E402  (resolve from the installed plugin)
+from codemap_py._process import checked_output, program_command, run_text  # noqa: E402
 from codemap_py.index_paths import root_key  # noqa: E402
 from codemap_py.scanner.discovery import (  # noqa: E402
     _comparison_file_hashes,
@@ -135,17 +136,8 @@ def within_ttl(flag: Path, ttl_ms: int = SESSION_TTL_MS) -> bool:
 def git_output(args: list[str], cwd: Path) -> str:
     """Return a bounded git command result, or an empty string when unavailable."""
     try:
-        return subprocess.run(  # noqa: S603 - argv list, no shell; tool resolved via PATH on purpose
-            ["git", *args],  # noqa: S607 - argv list, no shell; tool resolved via PATH on purpose
-            cwd=cwd,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=3,
-            check=True,
-        ).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
+        return run_text(["git", *args], cwd=cwd, timeout=3, check=True).stdout.strip()
+    except (OSError, subprocess.SubprocessError, UnicodeError):
         return ""
 
 
@@ -369,17 +361,11 @@ def changed_file_count(root: Path, git_sha: str, current: dict[str, str] | None 
     if not _HEX_OBJECT_RE.fullmatch(git_sha or ""):
         return None
     try:
-        tree = subprocess.run(  # noqa: S603 - explicit argv, validated revision
-            ["git", "ls-tree", "-r", "-z", git_sha],  # noqa: S607 - Git intentionally resolved via PATH
+        tree = checked_output(
+            ["git", "ls-tree", "-r", "-z", git_sha],
             cwd=root,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             timeout=3,
-            check=True,
-        ).stdout
+        ).decode("utf-8", errors="replace")
         exclusions = scanner._load_exclusions(root)
         if current is None:
             current = scanner.get_file_hashes(root, exclusions)
@@ -541,7 +527,9 @@ def spawn_refresh(
     else:
         kwargs["start_new_session"] = True
     try:
-        process = subprocess.Popen(command, **kwargs)  # noqa: S603 - argv list, no shell; tool resolved via PATH on purpose
+        argv = program_command(command[0], command[1:])
+        # launch-ok: detached background refresh inherits no streams and has its own refresh deadline
+        process = subprocess.Popen(argv, **kwargs)  # noqa: S603 - argv list, no shell; tool resolved via PATH on purpose
     except OSError:
         return False
     # The scan outlives this call by design, so its handle must not be dropped here: a discarded Popen whose child

@@ -1,6 +1,6 @@
 # opencode-rig
 
-Current version: `0.21.0`
+Current version: `0.21.1`
 
 Evidence-first delivery workflows for [OpenCode](https://opencode.ai): frozen plans, recorded gates, independent review, adversarial convergence, and Git guardrails that keep publication human-owned.
 
@@ -95,6 +95,8 @@ Freeze the threat model and allowed components and defect classes before review.
 
 Every round reports repeated findings (OLD), regressions (INDUCED) and coverage gaps (MISSED) against the previous open count. A resolver regression or consecutive all-new reassessments require a structural alternative even when the score halves. See the [convergence rules](src/resources/references/convergence.md) for evidence, share limits, generation limits and approved continuations.
 
+> **Resuming a loop started before 0.21.0.** Since 0.21.0 an `evidence` line that starts with `generation:` and a number of 2 or more is read as a fix-generation marker, so quoted output such as `kubectl get -o yaml` can make `rig_loop` reject an older run with `generation-limit` or `generation-downgrade`. Do not edit `loop.jsonl`. Start a new run and record the still-open findings in its baseline; indent quoted output or put it under a `probe:` line.
+
 ![rig-challenge execution architecture: baseline, challenger, fix, re-assessment and convergence loop (animated)](assets/images/challenge-arch.svg)
 
 A review verdict is a source judgment on one five-level scale: `APPROVE`, `MINOR_EDITS`, `MAJOR_REVISION`, `INSUFFICIENT_BUT_PROMISING` or `REJECT`, or `null` when no defensible judgment exists. An unmet required check or unavailable reviewer lowers confidence instead of producing a rejection. `investigated` and `blocked` report diagnostic and blocked runs.
@@ -124,6 +126,8 @@ The opening Verdict cell names the reason and decisive evidence for a rejection,
 `rig-research` covers docs, state-of-the-art comparisons, papers, experiment methodology, and paper-versus-code fidelity, and maps the recommendation onto the current code without editing it. `rig-distill` reads exact preselected run artifacts, instruction files, or an inventory record inside the project; external source identifiers, digests, and access limits are recorded as decisions and limits. It proposes new or extended assets and quoted instruction consolidation or pruning, but never installs, edits, or deletes anything. `rig-health` offers stale-run cleanup only in a separate workflow after explicit confirmation. `rig-optimize` only uses a benchmark that is already a configured gate, so a performance claim always has a reproducible command behind it. It refreshes each edited candidate's scope before measurement and preserves the baseline receipts.
 
 `rig-implement` accepts a structured mini-plan for a trivial change: `{goal, owned_paths, acceptance_check, feasibility}` with at most two files. A free-text, directory-valued, VCS-internal, or scope-widening plan is rejected; paths are normalized, the run is scoped to its owned files, and a declared new file may not exist yet. The run reports the change it measured as a line-hash diff from its own start bytes, and a change above the 50-line or 2-file guideline is recorded as a limit that points later work at `rig-plan`; it is not a failure. The measurement is independent of Git's index, attributes, filters and config. A recorded output must stay inside the declared paths: `rig_evidence` refuses an undeclared one. An edit outside the recorded evidence is outside the run's certificate, and the handoff says so. Larger, ambiguous, or high-risk work requires a completed independently reviewed `rig-plan` run. An implementation-to-review handoff supplies the implementation run ID, recorded output paths and digests, its bound plan, and acceptance criteria. Review scope uses those outputs instead of unrelated working-tree changes. PR review inspects the verified head commit only; earlier commits are an explicit coverage gap, and a merge head requires separate parent-range review before starting.
+
+For a user-visible change in a repository with a changelog, include the changelog in the plan. `rig-implement` records a `- TODO:` entry when the plan is known, switches it to `- WIP:` before the first edit and finalizes it after the gates pass. The builder and verifier use diff review for static text and reserve tests for runtime behavior.
 
 **Implementation architecture** — animated diagram of the plan or mini-plan route, depth-first leaves fanned to bounded subagents, gates, the final challenge and its convergence loop.
 

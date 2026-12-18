@@ -182,14 +182,18 @@ For a single-target result, prepend `Scope: covers <qname> only; N other changed
 
 ```bash
 # timeout: 15000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || basename "$PWD")
-python -I - "$_CM_PROJ" <<'PY'
+python -I - "$_CM_PROJ" "$PLUGIN_ROOT/src" <<'PY'
 import os
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, sys.argv[2])
+from codemap_py._process import run_text
 
 qname = "<unrecorded>"
 try:
@@ -197,7 +201,7 @@ try:
     base = os.environ.get("TMPDIR") or (tempfile.gettempdir() if os.name == "nt" else "/tmp")
     state = Path(base) / f"codemap-{sys.argv[1]}-ti-qname-{os.environ['CSID']}"
     qname = state.read_text(encoding="utf-8").strip()
-    diff = subprocess.run(["git", "diff", "--name-only", "HEAD", "--", "*.py"], capture_output=True, text=True, timeout=10)
+    diff = run_text(["git", "diff", "--name-only", "HEAD", "--", "*.py"], timeout=10)
     if diff.returncode or not qname:
         raise ValueError("change count unavailable")
     paths = diff.stdout.splitlines()

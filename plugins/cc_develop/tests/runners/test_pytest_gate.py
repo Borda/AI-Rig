@@ -1,14 +1,13 @@
 """Tests for ``bin/pytest_gate.py``.
 
 The script validates ``PYTEST_CMD`` against an allowlist (``pytest``, ``uv run pytest``, ``python -m pytest``), then
-execs pytest with ``--tb=short -v``. ``subprocess.run`` is mocked so no real test runs; ``which`` is mocked so
+execs pytest with ``--tb=short -v``. ``subprocess.Popen`` is mocked so no real test runs; ``which`` is mocked so
 ``_resolve`` succeeds without the binary present.
 """
 
 from __future__ import annotations
 
 import re
-import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 from unittest import mock
@@ -37,13 +36,13 @@ def _runner_detection_pytest_cmds() -> list[str]:
 
 @pytest.fixture
 def pytest_run() -> Iterator[mock.MagicMock]:
-    """Mock executable lookup and ``subprocess.run`` inside the script; the fake pytest exits 0 unless told
+    """Mock executable lookup and ``subprocess.Popen`` inside the script; the fake pytest exits 0 unless told
     otherwise."""
     with (
-        mock.patch("pytest_gate.which", autospec=True, side_effect=lambda name: f"/fake/bin/{name}"),
-        mock.patch("pytest_gate.subprocess.run", autospec=True) as run,
+        mock.patch("_path_executable.find_on_path", autospec=True, side_effect=lambda name: f"/fake/bin/{name}"),
+        mock.patch("pytest_gate.subprocess.Popen", autospec=True) as run,
     ):
-        run.return_value = subprocess.CompletedProcess(args=[], returncode=0)
+        run.return_value.wait.return_value = 0
         yield run
 
 
@@ -125,7 +124,7 @@ class TestAllowlistedCommand:
 
         The fix flow keys its reproduction verdicts on these exact codes, so the gate must not remap them.
         """
-        pytest_run.return_value = subprocess.CompletedProcess(args=[], returncode=returncode)
+        pytest_run.return_value.wait.return_value = returncode
         assert pytest_gate.main(argv) == returncode
 
     def test_output_streams_are_inherited(self, pytest_run: mock.MagicMock) -> None:

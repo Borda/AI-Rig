@@ -3,13 +3,15 @@
 A shell redirect into a predictable ``${TMPDIR:-/tmp}/…-${CSID}`` name follows a planted link, truncates a hard-linked
 file, blocks on a FIFO, or fails on a read-only leftover while a later command hides the failure and the stale value
 survives. The writer replaces whatever sits at the name, so these tests pin the mechanism: no redirect writes a session
-path (directly or through a variable holding one), and every block calling the writer resolves ``PLUGIN_ROOT`` first.
-The Markdown is parsed line by line; heredoc bodies are code of another language and are skipped.
+path, directly or through a variable holding one. This includes appending to a ledger. The Markdown is parsed line by
+line; heredoc bodies are code of another language and are skipped.
 """
 
 from __future__ import annotations
 
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -18,9 +20,37 @@ _SKILLS = Path(__file__).resolve().parents[2] / "claude-skills"
 _FENCE = re.compile(r"^\s*(`{3,}|~{3,})\s*([A-Za-z0-9_+-]*)")
 _HEREDOC = re.compile(r"<<-?\s*'?\"?(\w+)'?\"?")
 _ASSIGN = re.compile(r"^\s*(?:export\s+)?(\w+)=(.*)$")
-_SESSION_PATH = re.compile(r"TMPDIR|CSID")
-_RESOLVER = re.compile(r"PLUGIN_ROOT=\$\(python .*resolve_plugin_root\.py")
+_SESSION_PATH = re.compile(r"TMPDIR|CSID|(?:^|[\"'=])/tmp/[^/]+$")
 _WRITER = "write_sentinel.py"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("project_length", "field", "args", "expected"),
+    [
+        pytest.param(190, "ti-diff", ["-"], b'{"changed_modules":[]}\n', id="test-impact-diff"),
+        pytest.param(183, "rename-PROCEED_STALE", ["false"], b"false\n", id="rename-stale-decision"),
+        pytest.param(183, "processed-import-files", [], b"", id="rename-reset"),
+    ],
+)
+def test_long_project_sentinel_publishes_under_full_name(
+    tmp_path: Path, project_length: int, field: str, args: list[str], expected: bytes
+) -> None:
+    """A valid session filename near the component limit must leave room for private staging."""
+    session = "12345678-1234-1234-1234-123456789abc"
+    target = tmp_path / f"codemap-{'p' * project_length}-{field}-{session}"
+    target.write_bytes(b"old\n")
+
+    result = subprocess.run(
+        [sys.executable, "-I", str(_SKILLS.parent / "bin" / _WRITER), str(target), *args],
+        input=expected if args == ["-"] else b"ignored",
+        capture_output=True,
+        timeout=30,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert target.read_bytes() == expected
+    assert list(tmp_path.iterdir()) == [target]
 
 
 def _bash_blocks(text: str) -> list[list[str]]:
@@ -53,7 +83,7 @@ def _bash_blocks(text: str) -> list[list[str]]:
 
 
 def _unquoted_redirect_targets(line: str) -> list[str]:
-    """Return the target word of each ``>`` write redirect outside quotes (``>>``, ``>&`` and ``2>&1`` excluded)."""
+    """Return the target word of each overwrite or append outside quotes, excluding descriptor duplication."""
     targets: list[str] = []
     quote = ""
     index = 0
@@ -65,10 +95,9 @@ def _unquoted_redirect_targets(line: str) -> list[str]:
             quote = char
         elif char == "#" and (index == 0 or line[index - 1].isspace()):
             break
-        elif (
-            char == ">" and line[index - 1 : index] not in (">", "<") and line[index + 1 : index + 2] not in (">", "&")
-        ):
-            word = re.match(r"\s*(\"[^\"]*\"|'[^']*'|[^\s;|&)]+)", line[index + 1 :])
+        elif char == ">" and line[index - 1 : index] != "<" and line[index + 1 : index + 2] != "&":
+            index += line.startswith(">>", index)
+            word = re.match(r"""\s*((?:"[^"]*"|'[^']*'|[^\s"'<>;|&)])+)""", line[index + 1 :])
             targets.append(word.group(1) if word else "")
         index += 1
     return targets
@@ -93,7 +122,7 @@ def session_redirects(block: list[str]) -> list[str]:
             else:
                 session_vars.discard(name)
         for target in _unquoted_redirect_targets(line):
-            if "/dev/null" in target:
+            if target.strip("'\"") == "/dev/null":
                 continue
             if _SESSION_PATH.search(target) or any(re.search(rf"\$\{{?{var}\b", target) for var in session_vars):
                 offending.append(line.strip())
@@ -113,36 +142,22 @@ def test_no_redirect_writes_session_path(path: Path) -> None:
     assert offending == []
 
 
-@pytest.mark.parametrize("path", _owned_markdown(), ids=lambda path: str(path.relative_to(_SKILLS)))
-def test_writer_blocks_resolve_plugin_root_first(path: Path) -> None:
-    """Every block calling the writer resolves ``PLUGIN_ROOT`` on an earlier line of the same block."""
-    for block in _bash_blocks(path.read_text(encoding="utf-8")):
-        writer_lines = [number for number, line in enumerate(block) if _WRITER in line]
-        resolver_lines = [number for number, line in enumerate(block) if _RESOLVER.search(line)]
-        if writer_lines:
-            assert resolver_lines, block
-            assert resolver_lines[0] < writer_lines[0], block
-
-
-def test_converted_skills_use_writer() -> None:
-    """The skills that keep session state call the writer, so a scan finding nothing is not an empty parse."""
-    using = {path.relative_to(_SKILLS).as_posix() for path in _owned_markdown() if _WRITER in path.read_text("utf-8")}
-
-    assert {"rename-refs/SKILL.md", "rename-refs/modes/symbol.md", "test-impact/SKILL.md"} <= using
-
-
 @pytest.mark.parametrize(
     ("block", "flagged"),
     [
         pytest.param(["printf 'false\\n' > \"${TMPDIR:-/tmp}/p-x-${CSID}\""], True, id="literal-session-path"),
         pytest.param(['F="${TMPDIR:-/tmp}/p-x-${CSID}"', 'cmd > "$F" || exit 1'], True, id="through-variable"),
         pytest.param(['G="${TMPDIR:-/tmp}/p"', 'cmd >"${G}-x-${CSID}"'], True, id="no-space-redirect"),
-        pytest.param(['echo x >> "${TMPDIR:-/tmp}/ledger-${CSID}"'], False, id="append-ledger"),
+        pytest.param(['echo x >> "${TMPDIR:-/tmp}/ledger-${CSID}"'], True, id="append-ledger"),
+        pytest.param(['F="${TMPDIR:-/tmp}/ledger"', 'cmd 2>>"$F"'], True, id="append-variable"),
+        pytest.param(["cmd >> /tmp/ledger"], True, id="append-flat-temp"),
+        pytest.param(['cmd >> "${X}"/ledger-${CSID}'], True, id="append-mixed-quoting"),
+        pytest.param(["cmd >> local.log"], False, id="append-local"),
         pytest.param(["cmd >/dev/null 2>&1"], False, id="discard-output"),
         pytest.param(['E=$(mktemp "${TMPDIR:-/tmp}/e-XXXXXX")', 'cmd 2>"$E"'], False, id="mktemp-file"),
         pytest.param(["case \"$X\" in *'<'*'>'*) exit 1 ;; esac"], False, id="quoted-angle"),
     ],
 )
 def test_scanner_flags_only_session_redirects(block: list[str], flagged: bool) -> None:
-    """The scan catches a reverted write in each spelling and leaves appends, discards and private files alone."""
+    """The scan catches a reverted write in each spelling and leaves local logs, discards and private files alone."""
     assert bool(session_redirects(block)) is flagged

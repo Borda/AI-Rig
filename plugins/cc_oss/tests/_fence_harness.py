@@ -152,7 +152,7 @@ class FenceHarness:
         self.root = tmp_path / "plugin"
         (self.root / "bin").mkdir(parents=True)
         shutil.copy2(RECORD_SCRIPT, self.root / "bin" / "run_record.py")
-        for shipped in ("write_sentinel.py", "_sentinel_io.py"):
+        for shipped in ("write_sentinel.py", "_sentinel_io.py", "resolve_branch_mutex.py", "_path_executable.py"):
             shutil.copy2(RECORD_SCRIPT.parent / shipped, self.root / "bin" / shipped)
         (self.root / "bin" / "resolve_plugin_root.py").write_text(_RESOLVER, encoding="utf-8", newline="\n")
         self.tmpdir = tmp_path / "tmpdir"

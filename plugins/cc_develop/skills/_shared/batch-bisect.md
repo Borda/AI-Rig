@@ -48,10 +48,15 @@ _TARGETS="${TMPDIR:-/tmp}/dev-batch-failures-${BATCH_ID}-${CSID}"
 [ -s "$_TARGETS" ] || { echo "! bisect: freeze full-batch failures before any trial"; exit 1; }
 run_prefix() {
     _LIMIT="$1"
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_REVERTED" || return 2
     for N in $(seq "$_BATCH_EDITS" -1 "$((_LIMIT + 1))"); do
         if [ -s "${TMPDIR:-/tmp}/dev-batch-patch-${BATCH_ID}-${N}-${CSID}.diff" ]; then
             git apply -R < "${TMPDIR:-/tmp}/dev-batch-patch-${BATCH_ID}-${N}-${CSID}.diff" || { echo "! bisect: revert failed for edit $N; inspect $_REVERTED"; return 2; }
-            printf '%s\n' "$N" >> "$_REVERTED"
+            if ! printf '%s\n' "$N" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --append "$_REVERTED" -; then
+                echo "! bisect: cannot record edit $N; inspect $_REVERTED for earlier removals"
+                git apply < "${TMPDIR:-/tmp}/dev-batch-patch-${BATCH_ID}-${N}-${CSID}.diff" || echo "! bisect: restore unrecorded edit $N manually"
+                return 2
+            fi
         fi
     done
     _HALF_DIR="${DEV_DIR:-.developments}/bisect-${BATCH_ID}-${_LIMIT}"
@@ -77,16 +82,18 @@ if [ "$_LOW" -lt "$_HIGH" ]; then
     _MID=$(((_LOW + _HIGH) / 2))
     run_prefix "$_MID"
     _HALF_EXIT=$?
-    case "$_HALF_EXIT" in 0) _LOW=$((_MID + 1));; 1) _HIGH="$_MID";; *) exit 1;; esac
+    case "$_HALF_EXIT" in 0) _LOW=$((_MID + 1));; 1) _HIGH="$_MID";; *) exit 2;; esac
 fi
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-batch-low-${BATCH_ID}-${CSID}" "$_LOW" || exit $?
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-batch-high-${BATCH_ID}-${CSID}" "$_HIGH" || exit $?
 if [ "$_LOW" -eq "$_HIGH" ]; then
     run_prefix "$_LOW"
     _RED_EXIT=$?
+    [ "$_RED_EXIT" -ne 2 ] || exit 2
     [ "$_RED_EXIT" -eq 1 ] || { echo "! bisect: candidate prefix did not reproduce red"; exit 1; }
     run_prefix "$((_LOW - 1))"
     _GREEN_EXIT=$?
+    [ "$_GREEN_EXIT" -ne 2 ] || exit 2
     [ "$_GREEN_EXIT" -eq 0 ] || { echo "! bisect: preceding prefix did not establish green"; exit 1; }
     echo "culprit candidate: $_LOW"
 fi
@@ -164,7 +171,7 @@ python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-batch-edits-
 echo "Restarted isolation: $_NEXT_BATCH; $N fresh snapshots"
 ```
 
-7. Only after all patches are restored and the complete repaired batch passes, write the batch size and clear identity — the only place either happens on a failure branch, mirroring Batch run's success gate. Two fences, never one: a fence containing `rm -f` is flagged `is_dangerous` and declined whole before any manifest lookup, so the write and the clear stay split exactly as in Batch run above. Run the clear fence only if the verification/write fence succeeds. The size sentinel reads `_SKILL` the same way — never a literal `<skill>` placeholder:
+7. Only after all patches are restored and the complete repaired batch passes, write the batch size and clear identity — the only place either happens on a failure branch, mirroring Batch run's success gate. Two fences, never one: the write and the clear stay split exactly as in Batch run above. Run the clear fence only if the verification/write fence succeeds. The size sentinel reads `_SKILL` the same way — never a literal `<skill>` placeholder:
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
@@ -182,10 +189,10 @@ python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-${_SKILL}-ba
 ```
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r BATCH_ID < "${TMPDIR:-/tmp}/dev-batch-id-${CSID}" 2>/dev/null || BATCH_ID=""
-rm -f "${TMPDIR:-/tmp}/dev-batch-id-${CSID}" "${TMPDIR:-/tmp}/dev-batch-n-${CSID}" "${TMPDIR:-/tmp}/dev-batch-edits-${BATCH_ID}-${CSID}"
-rm -f "${TMPDIR:-/tmp}/dev-batch-low-${BATCH_ID}-${CSID}" "${TMPDIR:-/tmp}/dev-batch-high-${BATCH_ID}-${CSID}" "${TMPDIR:-/tmp}/dev-batch-reverted-${BATCH_ID}-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "${TMPDIR:-/tmp}/dev-batch-id-${CSID}" "${TMPDIR:-/tmp}/dev-batch-n-${CSID}" "${TMPDIR:-/tmp}/dev-batch-edits-${BATCH_ID}-${CSID}" "${TMPDIR:-/tmp}/dev-batch-low-${BATCH_ID}-${CSID}" "${TMPDIR:-/tmp}/dev-batch-high-${BATCH_ID}-${CSID}" "${TMPDIR:-/tmp}/dev-batch-reverted-${BATCH_ID}-${CSID}"
 ```
 
 Bisect reverts happen in-loop, no confirmation prompt — distinct in scope from `foundry--quality-stack.md` §Recovery, which fires only after the full quality stack has already reported failure and stays confirm-first, unchanged.

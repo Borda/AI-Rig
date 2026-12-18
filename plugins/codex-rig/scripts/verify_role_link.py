@@ -42,6 +42,7 @@ import json
 import os
 import re
 import selectors
+import signal
 import stat
 import subprocess
 import sys
@@ -209,8 +210,9 @@ def executable_is_unchanged(path: Path, original_fd: int, expected_digest: str) 
 
 def run_bounded(command: list[str], timeout: float = 10.0) -> tuple[int, bytes, bytes]:
     """Run a child while enforcing stdout and stderr limits during capture."""
+    # launch-ok: the verifier must cap live output before any package sibling can be trusted.
     process = subprocess.Popen(  # noqa: S603 - argv list, no shell
-        command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True
     )
     if process.stdout is None:
         raise RuntimeError("process.stdout must not be None")
@@ -238,13 +240,17 @@ def run_bounded(command: list[str], timeout: float = 10.0) -> tuple[int, bytes, 
                 if len(streams[key.fd]) > MAX_CLI_OUTPUT_BYTES:
                     raise RoleUnavailable("active-package-oracle-oversized")
         return (
+            # launch-ok: the descriptor-based bootstrap owns a POSIX session and bounds its reap below.
             process.wait(timeout=max(0.0, deadline - time.monotonic())),
             bytes(streams[process.stdout.fileno()]),
             bytes(streams[process.stderr.fileno()]),
         )
     except Exception:
-        process.kill()
-        process.wait()
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except OSError:
+            process.kill()
+        process.wait(timeout=5)  # launch-ok: final bounded reap of the isolated session leader.
         raise
     finally:
         selector.close()

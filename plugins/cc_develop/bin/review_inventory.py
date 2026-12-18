@@ -24,15 +24,21 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Isolated Python omits the script directory from the import path.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import program_command, run_bounded  # noqa: E402
+
 
 def _listing(*args: str) -> list[str]:
     """Read Git's NUL-delimited paths, keeping whitespace and undecodable names visible in the JSON."""
-    result = subprocess.run(  # noqa: S603 - fixed Git arguments
-        ["git", *args, "-z", "--", ".", ":(exclude,literal).temp"],  # noqa: S607
-        capture_output=True,
-        check=True,
+    result = run_bounded(
+        program_command("git", [*args, "-z", "--", ".", ":(exclude,literal).temp"]),
         timeout=30,
     )
+    result.check_returncode()
     return result.stdout.decode("utf-8", "surrogateescape").split("\0")[:-1]
 
 

@@ -70,7 +70,7 @@ SCAN_ARGS=(); _N=1
 while IFS= read -r -d '' _arg; do
   SCAN_ARGS[_N]=$_arg; _N=$((_N+1))
 done < "$_ARGS_FILE"
-rm -f "$_ARGS_FILE"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$_ARGS_FILE"
 # dispatcher, not deprecated scan-index alias (removed ≥1.0.0): alias leases in-engine too (graph.main wraps build+publish in rwgate.write_index) but skips interpreter probe (exit 127, no eligible CPython)
 # SCAN_BIN stays setup_scan_env.py's existence preflight — dispatcher needs same binary
 # PATH-literal first token — expansion-bearing form matches no bare-name allow prefix; absolute launcher = interactive fallback
@@ -80,8 +80,8 @@ codemap-py index --timeout 360 "${SCAN_ARGS[@]}"
 _SCAN_RC=$?
 if [ "$_SCAN_RC" -ne 0 ]; then
     printf "! codemap-py index failed (exit %d) — index may be stale or incomplete\n" "$_SCAN_RC"
-    # rm sentinel on failure — stale one misleads the next run's report
-    rm -f "${_SCAN_TMP}/codemap-incremental-noop-${PROJ_SLUG}-${CSID}"
+    # drop sentinel on failure — stale one misleads the next run's report
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "${_SCAN_TMP}/codemap-incremental-noop-${PROJ_SLUG}-${CSID}"
     exit 1
 fi
 [ -n "$PROJ_NAME" ] || PROJ_NAME=$(basename "$_GIT_ROOT")
@@ -99,7 +99,7 @@ if [ -f "${_IDX}/${PROJ_NAME}.json" ]; then
     # --incremental noop check — sentinel set by Step 1 on fallback to full scan
     if [ -f "${_SCAN_TMP}/codemap-incremental-noop-${PROJ_SLUG}-${CSID}" ]; then
         echo "[codemap] Note: --incremental had no prior index — full scan ran instead"
-        rm -f "${_SCAN_TMP}/codemap-incremental-noop-${PROJ_SLUG}-${CSID}"
+        python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "${_SCAN_TMP}/codemap-incremental-noop-${PROJ_SLUG}-${CSID}"
     fi
     [ "$_STATS_RC" -eq 0 ] || { printf "! scan-stats.py failed (exit %d) — index written by Step 1, stats not reported\n" "$_STATS_RC"; exit 1; }
 else

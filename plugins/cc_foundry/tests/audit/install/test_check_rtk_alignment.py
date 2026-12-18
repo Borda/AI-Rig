@@ -12,6 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
+import _path_executable
 import check_rtk_alignment as cra
 import pytest
 
@@ -129,7 +130,7 @@ class TestInvalidPrefixes:
 class TestCli:
     """Covers the command-line skip and failure paths."""
 
-    @mock.patch.object(cra.shutil, "which", autospec=True, return_value=None)
+    @mock.patch.object(cra, "find_on_path", autospec=True, return_value=None)
     def test_rtk_absent_skips(self, mock_which: mock.MagicMock, run_cli, capsys: pytest.CaptureFixture[str]) -> None:
         """No rtk binary means skip with exit 0.
 
@@ -138,7 +139,7 @@ class TestCli:
         assert run_cli() == 0
         assert "rtk not installed" in capsys.readouterr().out
 
-    @mock.patch.object(cra.shutil, "which", autospec=True, return_value=_RTK_PATH)
+    @mock.patch.object(cra, "find_on_path", autospec=True, return_value=_RTK_PATH)
     def test_hook_absent_skips(
         self, mock_which: mock.MagicMock, tmp_path: Path, run_cli, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -149,7 +150,7 @@ class TestCli:
         assert run_cli("--hook", str(tmp_path / "absent.js")) == 0
         assert "not found" in capsys.readouterr().out
 
-    @mock.patch.object(cra.shutil, "which", autospec=True, return_value=_RTK_PATH)
+    @mock.patch.object(cra, "find_on_path", autospec=True, return_value=_RTK_PATH)
     def test_unparseable_prefix_arrays_skip(
         self, mock_which: mock.MagicMock, hook_file: Callable[[str], Path], run_cli, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -160,10 +161,8 @@ class TestCli:
         assert run_cli("--hook", str(hook_file("// nothing here\n"))) == 0
         assert "could not parse SAFE_PREFIXES or GUARDED_PREFIXES" in capsys.readouterr().out
 
-    @mock.patch.object(
-        cra.subprocess, "run", autospec=True, side_effect=subprocess.TimeoutExpired(cmd="rtk", timeout=1.0)
-    )
-    @mock.patch.object(cra.shutil, "which", autospec=True, return_value=_RTK_PATH)
+    @mock.patch.object(cra, "run_bounded", autospec=True, side_effect=subprocess.TimeoutExpired(cmd="rtk", timeout=1.0))
+    @mock.patch.object(cra, "find_on_path", autospec=True, return_value=_RTK_PATH)
     def test_rtk_help_timeout_skips(
         self,
         mock_which: mock.MagicMock,
@@ -182,12 +181,14 @@ class TestCli:
         assert "⚠ SKIPPED: Check 10 — `rtk --help` failed or timed out" in capsys.readouterr().out
 
     @mock.patch.object(
-        cra.subprocess,
-        "run",
+        cra,
+        "run_bounded",
         autospec=True,
-        return_value=subprocess.CompletedProcess(args=["rtk", "--help"], returncode=0, stdout=_HELP, stderr=""),
+        return_value=subprocess.CompletedProcess(
+            args=["rtk", "--help"], returncode=0, stdout=_HELP.encode(), stderr=b""
+        ),
     )
-    @mock.patch.object(cra.shutil, "which", autospec=True, return_value=_RTK_PATH)
+    @mock.patch.object(cra, "find_on_path", autospec=True, return_value=_RTK_PATH)
     def test_invalid_prefix_reported(
         self,
         mock_which: mock.MagicMock,
@@ -205,12 +206,14 @@ class TestCli:
         assert "! INVALID hook prefix: 'bogus'" in capsys.readouterr().out
 
     @mock.patch.object(
-        cra.subprocess,
-        "run",
+        cra,
+        "run_bounded",
         autospec=True,
-        return_value=subprocess.CompletedProcess(args=["rtk", "--help"], returncode=0, stdout=_HELP, stderr=""),
+        return_value=subprocess.CompletedProcess(
+            args=["rtk", "--help"], returncode=0, stdout=_HELP.encode(), stderr=b""
+        ),
     )
-    @mock.patch.object(cra.shutil, "which", autospec=True, return_value=_RTK_PATH)
+    @mock.patch.object(cra, "find_on_path", autospec=True, return_value=_RTK_PATH)
     def test_unrouted_rtk_subcommands_are_not_findings(
         self,
         mock_which: mock.MagicMock,
@@ -231,12 +234,12 @@ class TestCli:
         assert "MISSING" not in out
 
     @mock.patch.object(
-        cra.subprocess,
-        "run",
+        cra,
+        "run_bounded",
         autospec=True,
-        return_value=subprocess.CompletedProcess(args=[], returncode=0, stdout=_HELP, stderr=""),
+        return_value=subprocess.CompletedProcess(args=[], returncode=0, stdout=_HELP.encode(), stderr=b""),
     )
-    @mock.patch.object(cra.shutil, "which", autospec=True, return_value=_RTK_PATH)
+    @mock.patch.object(cra, "find_on_path", autospec=True, return_value=_RTK_PATH)
     def test_help_runs_the_absolute_resolved_executable(
         self,
         mock_which: mock.Mock,
@@ -251,12 +254,12 @@ class TestCli:
         assert mock_run.call_args.args[0] == [str(Path(_RTK_PATH).resolve()), "--help"]
 
     @mock.patch.object(
-        cra.subprocess,
-        "run",
+        cra,
+        "run_bounded",
         autospec=True,
-        return_value=subprocess.CompletedProcess(args=[], returncode=0, stdout=_HELP, stderr=""),
+        return_value=subprocess.CompletedProcess(args=[], returncode=0, stdout=_HELP.encode(), stderr=b""),
     )
-    @mock.patch.object(cra.shutil, "which", autospec=True, return_value=_RTK_PATH)
+    @mock.patch.object(cra, "find_on_path", autospec=True, return_value=_RTK_PATH)
     def test_default_hook_is_the_plugin_hook(
         self, mock_which: mock.Mock, mock_run: mock.Mock, run_cli, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -273,31 +276,22 @@ class TestCli:
 class TestExecutableResolution:
     """Executable lookup excludes the audited checkout before consulting the platform finder."""
 
-    @mock.patch.object(cra.shutil, "which", autospec=True)
-    def test_windows_lookup_checks_pathext_candidates(
-        self, mock_which: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Python finders that require an exact filename can locate external Windows executables."""
+    def test_windows_lookup_checks_pathext_candidates(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A Windows finder preferring the checkout still selects the external PATH executable."""
         checkout = tmp_path / "checkout"
         checkout.mkdir()
         external = tmp_path / "tools"
         external.mkdir()
         executable = external / "rtk.EXE"
+        executable.touch()
         monkeypatch.chdir(checkout)
-        monkeypatch.setattr(cra.sys, "platform", "win32")
-        monkeypatch.setattr(cra.os, "pathsep", ";")
-        monkeypatch.setattr(cra.os, "get_exec_path", lambda: [str(checkout), str(external)])
+        monkeypatch.setattr(_path_executable, "_WINDOWS", True)
+        monkeypatch.setenv("PATH", str(external))
         monkeypatch.setenv("PATHEXT", ".COM;.EXE;.BAT")
-        mock_which.side_effect = lambda candidate: candidate if candidate == str(executable) else None
+        monkeypatch.setattr(_path_executable.shutil, "which", lambda name, **kwargs: str(checkout / "rtk.EXE"))
+        assert Path(cra.resolve_rtk()).samefile(executable)
 
-        assert cra.resolve_rtk() == str(executable)
-        assert mock_which.call_args_list == [
-            mock.call(str(external / "rtk")),
-            mock.call(str(external / "rtk.COM")),
-            mock.call(str(executable)),
-        ]
-
-    @mock.patch.object(cra.shutil, "which", autospec=True)
+    @mock.patch.object(cra, "find_on_path", autospec=True)
     def test_cwd_path_entries_are_never_searched(self, mock_which: mock.Mock, tmp_path: Path, monkeypatch) -> None:
         """Even a Windows finder that prepends cwd receives only an explicit external candidate path."""
         checkout = tmp_path / "checkout"
@@ -310,9 +304,9 @@ class TestExecutableResolution:
         mock_which.return_value = str(executable)
 
         assert cra.resolve_rtk() == str(executable)
-        mock_which.assert_called_once_with(str(external / "rtk"))
+        mock_which.assert_called_once_with("rtk", path=str(external.resolve()))
 
-    @mock.patch.object(cra.shutil, "which", autospec=True)
+    @mock.patch.object(cra, "find_on_path", autospec=True)
     def test_resolved_executable_inside_checkout_is_rejected(
         self, mock_which: mock.Mock, tmp_path: Path, monkeypatch
     ) -> None:

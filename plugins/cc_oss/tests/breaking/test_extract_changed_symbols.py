@@ -1,13 +1,12 @@
 """Tests for ``bin/extract_changed_symbols.py``.
 
-``subprocess.run`` and ``which`` are replaced by autospecced fakes, so no real ``git`` call is made. A ``tmp_path``
+``run_bounded`` and ``find_on_path`` are replaced by autospecced fakes, so no real ``git`` call is made. A ``tmp_path``
 working directory controls which ``__init__.py`` files ``_find_init_files`` sees. Cases cover ref validation, empty
 diffs, symbol extraction, deduplication and the default range.
 """
 
 from __future__ import annotations
 
-import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -26,15 +25,15 @@ def _patch_git(
     """Fake ``git`` by subcommand (ref validation vs diff) and return the list of recorded commands."""
     calls: list[list[str]] = []
 
-    def _fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+    def _fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[bytes]:
         """Record the command, then return the configured ref-validation result or diff payload."""
         calls.append(list(cmd))
         if "rev-parse" in cmd:
-            return subprocess.CompletedProcess(cmd, rev_parse_rc, stdout="")
-        return subprocess.CompletedProcess(cmd, 0, stdout=diff_stdout)
+            return subprocess.CompletedProcess(cmd, rev_parse_rc, stdout=b"")
+        return subprocess.CompletedProcess(cmd, 0, stdout=diff_stdout.encode())
 
-    monkeypatch.setattr(ecs.subprocess, "run", mock.create_autospec(subprocess.run, side_effect=_fake_run))
-    monkeypatch.setattr(ecs, "which", mock.create_autospec(shutil.which, return_value="/fake/git"))
+    monkeypatch.setattr(ecs, "run_bounded", mock.create_autospec(ecs.run_bounded, side_effect=_fake_run))
+    monkeypatch.setattr(ecs, "find_on_path", mock.create_autospec(ecs.find_on_path, return_value="/fake/git"))
     return calls
 
 

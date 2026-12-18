@@ -81,7 +81,9 @@ def live_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Path
         """Fail if CLI validation reaches an external command."""
         pytest.fail("model validation must precede subprocess execution")
 
-    monkeypatch.setattr(runner.subprocess, "run", reject_subprocess)
+    monkeypatch.setattr(runner, "run_bounded", reject_subprocess)
+    monkeypatch.setattr(runner.subprocess, "Popen", reject_subprocess)
+    monkeypatch.setattr(sys.modules["_path_executable"].shutil, "which", lambda name: sys.executable)
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
@@ -105,6 +107,7 @@ def windows_host(live_cli: tuple[Any, Path, Path], monkeypatch: pytest.MonkeyPat
     """Simulate a Windows host without POSIX process-group attributes, whatever platform runs the tests."""
     runner, _, output = live_cli
     monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(runner, "system_program", lambda name: str(output / name))
     monkeypatch.delattr(runner.os, "killpg", raising=False)
     monkeypatch.delattr(runner.signal, "SIGKILL", raising=False)
     return runner, output
@@ -117,7 +120,7 @@ def windows_timeout_capture(windows_host: tuple[Any, Path], monkeypatch: pytest.
     process = streaming_timeout_process(runner, monkeypatch, 321, CAPTURED_EVENTS, "detail")
     process.communicate.return_value = (None, None)
     monkeypatch.setattr(runner.subprocess, "Popen", Mock(return_value=process))
-    monkeypatch.setattr(runner.subprocess, "run", Mock(return_value=subprocess.CompletedProcess("taskkill", 0)))
+    monkeypatch.setattr(runner, "run_bounded", Mock(return_value=subprocess.CompletedProcess("taskkill", 0)))
     return runner, output
 
 
@@ -171,26 +174,19 @@ def test_live_timeout_cleans_windows_tree_without_posix_apis(
     A timed-out child is killed with `taskkill /T /F`, the pipes are drained, and exit 124 carries the partial output
     even though `os.killpg` and `signal.SIGKILL` do not exist on the simulated host.
     """
-    runner, _ = windows_host
+    runner, output = windows_host
     process = streaming_timeout_process(runner, monkeypatch, 123, "partial output", "detail")
     process.communicate.return_value = (None, None)
     kill_tree = Mock(return_value=subprocess.CompletedProcess("taskkill", 0))
     monkeypatch.setattr(runner.subprocess, "Popen", Mock(return_value=process))
-    monkeypatch.setattr(runner.subprocess, "run", kill_tree)
+    monkeypatch.setattr(runner, "run_bounded", kill_tree)
 
     result = runner._run_bounded_process(["example"], None, 7)
 
     assert result.exit_code == 124
     assert result.stdout == "partial output"
     assert result.stderr == "detail\ntimeout after 7 seconds\n"
-    kill_tree.assert_called_once_with(
-        ["taskkill", "/PID", "123", "/T", "/F"],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        timeout=2,
-        check=False,
-    )
+    kill_tree.assert_called_once_with([str(output / "taskkill.exe"), "/PID", "123", "/T", "/F"], timeout=30)
     assert [call.kwargs["timeout"] for call in process.communicate.call_args_list] == [2]
     process.kill.assert_not_called()
 
@@ -220,7 +216,7 @@ def test_live_timeout_reports_failed_windows_tree_cleanup_and_bounds_drain(
     ]
     kill_tree = Mock(**tree_kill)
     monkeypatch.setattr(runner.subprocess, "Popen", Mock(return_value=process))
-    monkeypatch.setattr(runner.subprocess, "run", kill_tree)
+    monkeypatch.setattr(runner, "run_bounded", kill_tree)
 
     result = runner._run_bounded_process(["example"], None, 7)
 
@@ -233,7 +229,7 @@ def test_live_timeout_reports_failed_windows_tree_cleanup_and_bounds_drain(
     process.kill.assert_called_once_with()
     assert stdout_pipe.closed
     assert stderr_pipe.closed
-    assert kill_tree.call_args.kwargs["timeout"] == 2
+    assert kill_tree.call_args.kwargs["timeout"] == 30
 
 
 @pytest.mark.parametrize(

@@ -1,6 +1,6 @@
 """Tests for ``bin/check_oss_pr_signals.py``.
 
-Subprocess and ``shutil.which`` are replaced throughout — no real ``gh`` or ``git`` invocation. Tests cover argv
+Subprocess and ``find_on_path`` are replaced throughout — no real ``gh`` or ``git`` invocation. Tests cover argv
 validation, the four signal checks, the ``--diff-file`` snapshot mode, and JSON output routing (stdout vs ``--output-
 file``).
 """
@@ -24,7 +24,7 @@ import pytest
 
 @pytest.fixture(name="fake_subprocess")
 def _fake_subprocess(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    """Patch ``which`` + ``subprocess.run`` with a scripted ``gh``/``git``.
+    """Patch ``find_on_path`` + ``run_bounded`` with a scripted ``gh``/``git``.
 
     Returns a dict with:
         - ``responses``: ``dict[str, str]`` mapping command-key prefix → stdout.
@@ -40,7 +40,7 @@ def _fake_subprocess(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         """Return a stable fake executable path for any requested command."""
         return f"/fake/{cmd}"
 
-    def _fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+    def _fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[bytes]:
         """Record a command and return the longest configured response prefix."""
         state["calls"].append(list(cmd))
         basename = Path(cmd[0]).name
@@ -48,11 +48,11 @@ def _fake_subprocess(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         for take in range(min(4, len(non_flag)), 0, -1):
             key = ":".join([basename, *non_flag[:take]])
             if key in state["responses"]:
-                return subprocess.CompletedProcess(cmd, 0, stdout=state["responses"][key])
-        return subprocess.CompletedProcess(cmd, 0, stdout="")
+                return subprocess.CompletedProcess(cmd, 0, stdout=state["responses"][key].encode())
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"")
 
-    monkeypatch.setattr(cops, "which", _fake_which)
-    monkeypatch.setattr(cops.subprocess, "run", _fake_run)
+    monkeypatch.setattr(cops, "find_on_path", _fake_which)
+    monkeypatch.setattr(cops, "run_bounded", _fake_run)
     return state
 
 
@@ -114,11 +114,11 @@ class TestMainArgValidation:
         assert rc == 1
         assert "numeric PR number" in capsys.readouterr().err
 
-    @mock.patch.object(cops, "which", lambda cmd: None if cmd == "gh" else "/fake/git")
+    @mock.patch.object(cops, "find_on_path", lambda cmd: None if cmd == "gh" else "/fake/git")
     def test_gh_missing_exits_2(self, capsys: pytest.CaptureFixture[str]) -> None:
         """The missing-tool exit code 2 is returned when the GitHub CLI is unavailable.
 
-        ``which`` finds ``git`` but not ``gh``; the error message must name the absent binary.
+        ``find_on_path`` finds ``git`` but not ``gh``; the error message must name the absent binary.
         """
         rc = cops.main(["--clean-args", "42"])
         assert rc == 2
@@ -315,7 +315,7 @@ class TestTimeoutResilience:
     """Failures remain distinct from successful empty reads."""
 
     @mock.patch(
-        "check_oss_pr_signals.subprocess.run",
+        "check_oss_pr_signals.run_bounded",
         autospec=True,
         side_effect=subprocess.TimeoutExpired(cmd=["fake"], timeout=1),
     )
@@ -339,11 +339,11 @@ class TestTimeoutResilience:
     ) -> None:
         """A failed read is explicit and successful empty slices retain their own status."""
 
-        def run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        def run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[bytes]:
             """Fail just the selected diff slice without returning credential-bearing output."""
-            return subprocess.CompletedProcess(cmd, int(failed_slice in cmd), stdout="")
+            return subprocess.CompletedProcess(cmd, int(failed_slice in cmd), stdout=b"")
 
-        monkeypatch.setattr(cops.subprocess, "run", run)
+        monkeypatch.setattr(cops, "run_bounded", run)
         signals = _collect("v1")
 
         assert signals.check_status[status_key] == "failed"
@@ -351,15 +351,15 @@ class TestTimeoutResilience:
         assert list(signals.check_status.values()).count("failed") == 1
         assert list(signals.check_status.values()).count("ok") == 3
 
-    @mock.patch("check_oss_pr_signals.subprocess.run", autospec=True)
+    @mock.patch("check_oss_pr_signals.run_bounded", autospec=True)
     def test_failed_release_read_never_marks_removal_clean(self, mock_run: mock.MagicMock) -> None:
         """A failed Git show cannot classify an export as absent from the release."""
-        mock_run.return_value = subprocess.CompletedProcess([], 1, "partial output", "error")
+        mock_run.return_value = subprocess.CompletedProcess([], 1, b"partial output", b"error")
 
         assert cops._check_deprecations("git", "v1", ["Export"], timeout=5) == ["DEPRECATION_CHECK=failed"]
 
     @mock.patch(
-        "check_oss_pr_signals.subprocess.run",
+        "check_oss_pr_signals.run_bounded",
         autospec=True,
         side_effect=subprocess.TimeoutExpired(cmd=["fake"], timeout=1),
     )
@@ -372,14 +372,14 @@ class TestTimeoutResilience:
         assert signals.deprecation_findings == ["DEPRECATION_CHECK=failed"]
 
 
-@mock.patch("check_oss_pr_signals.subprocess.run", autospec=True)
+@mock.patch("check_oss_pr_signals.run_bounded", autospec=True)
 def test_failed_secret_read_has_no_matches(run: mock.Mock) -> None:
     """A failed Python diff read reports only its check status, preserving match-list meaning."""
     run.side_effect = [
-        subprocess.CompletedProcess([], 0, stdout=""),
-        subprocess.CompletedProcess([], 1, stdout=""),
-        subprocess.CompletedProcess([], 0, stdout=""),
-        subprocess.CompletedProcess([], 0, stdout=""),
+        subprocess.CompletedProcess([], 0, stdout=b""),
+        subprocess.CompletedProcess([], 1, stdout=b""),
+        subprocess.CompletedProcess([], 0, stdout=b""),
+        subprocess.CompletedProcess([], 0, stdout=b""),
     ]
     signals = _collect("v1")
     assert signals.secret_matches == []
@@ -391,7 +391,7 @@ def test_failed_secret_read_has_no_matches(run: mock.Mock) -> None:
     }
 
 
-@mock.patch("check_oss_pr_signals.subprocess.run", autospec=True)
+@mock.patch("check_oss_pr_signals.run_bounded", autospec=True)
 @pytest.mark.parametrize(
     ("code", "tags", "expected"),
     [
@@ -403,11 +403,11 @@ def test_failed_secret_read_has_no_matches(run: mock.Mock) -> None:
 def test_describe_failure_checks_tag_inventory(run: mock.Mock, code: int, tags: str, expected: str | None) -> None:
     """Only a successful empty tag inventory establishes that there is no release tag."""
     run.side_effect = [
-        subprocess.CompletedProcess([], 128, stdout=""),
-        subprocess.CompletedProcess([], code, stdout=tags),
+        subprocess.CompletedProcess([], 128, stdout=b""),
+        subprocess.CompletedProcess([], code, stdout=tags.encode()),
     ]
-    assert cops._resolve_latest_tag("git", timeout=5) == expected
-    assert run.call_args.args[0] == ["git", "tag", "--list"]
+    assert cops._resolve_latest_tag("/fake/git", timeout=5) == expected
+    assert run.call_args.args[0] == ["/fake/git", "tag", "--list"]
 
 
 _SNAPSHOT_DIFF = (

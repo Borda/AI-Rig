@@ -63,7 +63,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
-from _path_executable import find_on_path, launch_command  # noqa: E402
+from _path_executable import find_on_path, launch_command, run_bounded  # noqa: E402
 
 #: Path segments marking a module as a leaf: code users look at, not code the product runs on.
 LEAF_SEGMENTS = frozenset(
@@ -336,13 +336,8 @@ def run_fn_blast(qname: str, index_args: tuple[str, ...] = ()) -> dict | None:
     if command is None:
         return None
     try:
-        proc = subprocess.run(  # noqa: S603 - no shell, arguments kept literal by launch_command
-            command,
-            capture_output=True,
-            env=env,
-            timeout=30,
-            check=False,
-        )
+        # Bounded for the whole process tree: a .cmd launcher's grandchild may keep stdout open after the kill.
+        proc = run_bounded(command, env=env, timeout=30)
         if proc.returncode != 0:
             return None
         # Decoded here, not by `encoding=`: on Windows the pipes are read by threads, where an undecodable stream is

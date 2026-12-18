@@ -31,6 +31,6 @@ def test_remediation_remote_name_is_an_operand(monkeypatch: pytest.MonkeyPatch) 
         answer = answers.get(tuple(argv[1:]))
         return subprocess.CompletedProcess(argv, 2 if answer is None else 0, (answer or "").encode(), b"")
 
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(module, "run_bounded", run)
     module._destination("child", "main", "example/project", "https://github.com/example/project/pull/7", 7)
-    assert calls[-1] == ["git", "remote", "get-url", "--all", "--", "--fork"]
+    assert calls[-1][1:] == ["remote", "get-url", "--all", "--", "--fork"]

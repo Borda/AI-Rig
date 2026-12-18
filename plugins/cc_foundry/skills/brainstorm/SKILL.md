@@ -381,7 +381,8 @@ On (b): return to Step 3 with existing tree state — add requested branches or 
 On approval, suggest: `/foundry:brainstorm breakdown .plans/blueprint/<file>` to distill tree into spec.
 
 ```bash
-rm -f .temp/state/skill-contract.md  # clear contract — skill complete (compaction-contract.md §Lifecycle)  # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --clear  # clear contract — skill complete (compaction-contract.md §Lifecycle)  # timeout: 5000
 ```
 
 > Tree file is durable record of exploration. Share with teammates or use as context for future `/foundry:brainstorm` sessions on related ideas.

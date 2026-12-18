@@ -28,8 +28,8 @@ def test_integration_git_ignores_fsmonitor_and_pager(collected_source, monkeypat
     """Every Git probe disables fsmonitor and paging, and the parent lookup disables text conversion."""
     pr, source = collected_source
     pre, target, post = "a" * 40, "b" * 40, "c" * 40
-    execute = Mock(return_value=SimpleNamespace(returncode=0, stdout=f"{pre} {target}"))
-    monkeypatch.setattr(VALIDATOR.subprocess, "run", execute)
+    execute = Mock(return_value=SimpleNamespace(returncode=0, stdout=f"{pre} {target}".encode()))
+    monkeypatch.setattr(VALIDATOR, "run_bounded", execute)
     VALIDATOR._validate_code_remediate_target_integration(
         pr,
         {"target_oid": target, "pre_merge_head": pre, "post_merge_head": post, "status": "completed"},
@@ -37,7 +37,7 @@ def test_integration_git_ignores_fsmonitor_and_pager(collected_source, monkeypat
     )
     assert execute.call_count == 3
     assert all(
-        call.args[0][:6] == ["git", "--no-pager", "-c", "core.fsmonitor=false", "-C", source]
+        call.args[0][1:6] == ["--no-pager", "-c", "core.fsmonitor=false", "-C", source]
         for call in execute.call_args_list
     )
     assert execute.call_args.args[0][6:] == ["show", "--no-textconv", "-s", "--format=%P", post]
@@ -48,7 +48,7 @@ def test_integration_rejects_another_repository(collected_source, monkeypatch):
     pr, source = collected_source
     (pr / "local-checkout.json").write_text(json.dumps({"worktree": source + "-hostile"}), encoding="utf-8")
     execute = Mock()
-    monkeypatch.setattr(VALIDATOR.subprocess, "run", execute)
+    monkeypatch.setattr(VALIDATOR, "run_bounded", execute)
     with pytest.raises(SystemExit, match="target-integration-source-mismatch"):
         VALIDATOR._validate_code_remediate_target_integration(
             pr,
@@ -75,7 +75,7 @@ def test_integration_rejects_missing_or_contradictory_coordinates(collected_sour
     document = json.dumps(receipt).replace('"collected"', json.dumps(source))
     (pr.parent / "gates.json").write_text(document, encoding="utf-8")
     execute = Mock()
-    monkeypatch.setattr(VALIDATOR.subprocess, "run", execute)
+    monkeypatch.setattr(VALIDATOR, "run_bounded", execute)
     with pytest.raises(SystemExit, match="target-integration-source-mismatch"):
         VALIDATOR._validate_code_remediate_target_integration(
             pr,

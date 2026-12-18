@@ -27,6 +27,7 @@ from _oss_shell_plugin import render_shell
 from _skill_source import read_skill_source
 
 _PLUGIN = Path(__file__).resolve().parents[2]
+_CYGPATH = r"C:\Program Files\Git\usr\bin\cygpath.EXE"
 _SKILL = _PLUGIN / "skills/release/SKILL.md"
 _SETUP_ANCHOR = "Extracted to `bin/release_setup.py`"
 _STABLE_KEYS = ("SKILL_DIR", "REPO_ROOT", "BRANCH", "BRANCH_REF", "BRANCH_KEY", "DATE", "LAST_TAG")
@@ -77,22 +78,22 @@ def git_sequence(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list[list[str
     """
 
     def install(*outcomes: tuple[int, str]) -> list[list[str]]:
-        """Replace ``subprocess.run`` and ``which`` inside ``release_setup`` with the sequential fake."""
+        """Replace ``run_bounded`` and ``find_on_path`` inside ``release_setup`` with the sequential fake."""
         recorded: list[list[str]] = []
-        real_run = subprocess.run
+        real_run = rs.run_bounded
 
-        def fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        def fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[bytes]:
             """Return the next configured outcome for the recorded git command."""
-            if cmd[0] == "cygpath":
+            if Path(cmd[0]).stem == "cygpath":
                 # Native Windows converts published paths through cygpath; only git answers come from the sequence.
                 return real_run(cmd, **_kwargs)
             idx = len(recorded)
             recorded.append(list(cmd))
             returncode, stdout = outcomes[idx] if idx < len(outcomes) else (0, "")
-            return subprocess.CompletedProcess(cmd, returncode, stdout=stdout)
+            return subprocess.CompletedProcess(cmd, returncode, stdout=stdout.encode())
 
-        monkeypatch.setattr(rs.subprocess, "run", fake_run)
-        monkeypatch.setattr(rs, "which", lambda _: "/fake/git")
+        monkeypatch.setattr(rs, "run_bounded", fake_run)
+        monkeypatch.setattr(rs, "find_on_path", lambda _: "/fake/git")
         return recorded
 
     return install
@@ -118,7 +119,8 @@ def run_stable(git_sequence: Callable[..., list[list[str]]], monkeypatch: pytest
 class TestGitBashPaths:
     """Native Windows Python and Git Bash must agree on where sentinel paths point."""
 
-    @mock.patch("release_setup.subprocess.run", autospec=True)
+    @mock.patch("release_setup.run_bounded", autospec=True)
+    @mock.patch("_path_executable.find_on_path", new={"cygpath": _CYGPATH}.get)
     @mock.patch.object(sys, "platform", "win32")
     def test_temp_dir_converts_posix_tmpdir(self, mock_run: mock.Mock, monkeypatch: pytest.MonkeyPatch) -> None:
         """A Git Bash ``TMPDIR`` is converted to a native drive path through ``cygpath -w``.
@@ -127,30 +129,27 @@ class TestGitBashPaths:
         sentinels where Git Bash never reads them.
         """
         monkeypatch.setenv("TMPDIR", "/c/Users/test/AppData/Local/Temp")
-        mock_run.return_value = subprocess.CompletedProcess([], 0, stdout="C:\\Users\\test\\AppData\\Local\\Temp\n")
+        mock_run.return_value = subprocess.CompletedProcess([], 0, stdout=b"C:\\Users\\test\\AppData\\Local\\Temp\n")
 
         resolved = rs._native_temp_dir()
 
         assert str(resolved) == "C:\\Users\\test\\AppData\\Local\\Temp"
-        mock_run.assert_called_once_with(
-            ["cygpath", "-w", "/c/Users/test/AppData/Local/Temp"], capture_output=True, text=True, check=True, timeout=5
-        )
+        mock_run.assert_called_once_with([_CYGPATH, "-w", "/c/Users/test/AppData/Local/Temp"], timeout=5)
 
-    @mock.patch("release_setup.subprocess.run", autospec=True)
+    @mock.patch("release_setup.run_bounded", autospec=True)
+    @mock.patch("_path_executable.find_on_path", new={"cygpath": _CYGPATH}.get)
     @mock.patch.object(sys, "platform", "win32")
     def test_shell_path_converts_drive_path(self, mock_run: mock.Mock) -> None:
         """A native drive path is emitted in Git Bash syntax through ``cygpath -u``.
 
         The setup output is read back by Bash, so a path written by native Python must be readable there.
         """
-        mock_run.return_value = subprocess.CompletedProcess([], 0, stdout="/c/Users/test/plugin\n")
+        mock_run.return_value = subprocess.CompletedProcess([], 0, stdout=b"/c/Users/test/plugin\n")
 
         converted = rs._shell_path("C:\\Users\\test\\plugin")
 
         assert converted == "/c/Users/test/plugin"
-        mock_run.assert_called_once_with(
-            ["cygpath", "-u", "C:\\Users\\test\\plugin"], capture_output=True, text=True, check=True, timeout=5
-        )
+        mock_run.assert_called_once_with([_CYGPATH, "-u", "C:\\Users\\test\\plugin"], timeout=5)
 
 
 class TestStableBranch:
@@ -504,7 +503,7 @@ def test_real_git_first_release_publishes_initial_sha(
 class TestEntryPoint:
     """Argument handling and the failure exits of ``main``."""
 
-    @mock.patch("release_setup.which", autospec=True, return_value=None)
+    @mock.patch("release_setup.find_on_path", autospec=True, return_value=None)
     def test_missing_git_raises(self, mock_which: mock.Mock) -> None:
         """A host without ``git`` on PATH raises ``FileNotFoundError`` naming git.
 
@@ -515,7 +514,7 @@ class TestEntryPoint:
 
         mock_which.assert_called_once_with("git")
 
-    @mock.patch("release_setup.which", autospec=True)
+    @mock.patch("release_setup.find_on_path", autospec=True)
     def test_help_exits_zero_before_resolving_git(
         self, mock_which: mock.Mock, capsys: pytest.CaptureFixture[str]
     ) -> None:

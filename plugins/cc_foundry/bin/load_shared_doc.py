@@ -56,6 +56,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from load_mode import validate_file_name
 from render_plugin_root import render_file
+from resolve_plugin_root import _calibration_root
 from resolve_shared_path import _validate_plugin, _validate_subdir
 from resolve_shared_path import resolve as resolve_shared
 
@@ -64,7 +65,7 @@ _NOT_FOUND_TIER = -1
 
 
 def locate(plugin: str, subdir: str) -> Path | None:
-    """Resolve ``<plugin>/<subdir>`` through the shared-path cascade.
+    """Use only the bound source directory during calibration and the shared-path cascade otherwise.
 
     Args:
         plugin: Plugin short-name (already validated).
@@ -77,6 +78,10 @@ def locate(plugin: str, subdir: str) -> Path | None:
         >>> locate("__nonexistent__", "skills/_shared") is None
         True
     """
+    calibration = _calibration_root(plugin)
+    if calibration is not None:
+        directory = calibration / subdir
+        return directory if directory.is_dir() and directory.resolve().is_relative_to(calibration) else None
     path, tier = resolve_shared(plugin, subdir)
     return None if tier == _NOT_FOUND_TIER else Path(path)
 
@@ -127,7 +132,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"load_shared_doc: {exc}", file=sys.stderr)
         return 2
 
-    resolved = locate(args.plugin, args.subdir)
+    try:
+        resolved = locate(args.plugin, args.subdir)
+    except ValueError as exc:
+        print(f"load_shared_doc: {exc}", file=sys.stderr)
+        return 1
     if resolved is None:
         if args.optional:
             print(f"⚠ WARNING: {args.plugin}/{args.subdir} not found — skipping {args.file}")

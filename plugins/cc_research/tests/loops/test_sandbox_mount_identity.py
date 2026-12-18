@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import csv
-import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
@@ -100,7 +99,8 @@ class TestUserMapping:
         assert "--user" not in argv
 
     @mock.patch("docker_sandbox_run.os.access", autospec=True, return_value=False)
-    @mock.patch("docker_sandbox_run.subprocess.run", autospec=True)
+    @pytest.mark.usefixtures("docker_on_path")
+    @mock.patch("run_config_command.run_inherited", autospec=True)
     def test_verify_warns_on_unwritable_experiments_dir(
         self,
         mock_run: mock.MagicMock,
@@ -115,7 +115,7 @@ class TestUserMapping:
         ``.experiments``; the container would then fail its writes with no hint about the cause. The Docker call is
         stubbed because only the warning, not the container run, is under test.
         """
-        mock_run.return_value = subprocess.CompletedProcess([], 0)
+        mock_run.return_value = 0
 
         ds.main(["--mode", "verify", "pytest -q"], env={}, cwd=str(tmp_path))
 

@@ -531,6 +531,49 @@ class TestKeepStateOutFile:
         assert psf.main(["--flags", "reply", "--keep-state", "s", "--out-file", out_file, "42"]) == 2
         assert (state_session / "s-reply-sess1").read_text(encoding="utf-8") == "false\n"
 
+    @_skip_no_symlink
+    def test_linked_state_directory_returns_one(self, state_session: Path, tmp_path: Path) -> None:
+        """A per-session state directory planted as a link is refused (exit 1) and nothing lands in its target.
+
+        Scenario: another local user linked ``distill-state-sess1`` in the shared temp dir to a directory they control.
+        """
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        (state_session / "distill-state-sess1").symlink_to(elsewhere, target_is_directory=True)
+        target = state_session / "distill-state-sess1" / "keep-items"
+        argv = ["--flags", "eager", "--keep-state", "distill-state", "--out-file", str(target), '--keep "k"']
+        assert psf.main(argv) == 1
+        assert list(elsewhere.iterdir()) == []
+
+    def test_concurrent_foreign_session_stops_nested_creation(
+        self, state_session: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """If another user wins the mkdir race, no subdirectory or keep file is created under their directory."""
+        session = state_session / "distill-state-sess1"
+        target = session / "sub" / "keep-items"
+        mkdir = Path.mkdir
+
+        def concurrent_mkdir(path: Path, **kwargs: object) -> None:
+            """Model a concurrent creator taking the session name before our mkdir."""
+            if path == session:
+                mkdir(session)
+                other_uid = session.stat().st_uid + 1
+                monkeypatch.setattr(os, "getuid", lambda: other_uid, raising=False)
+            mkdir(path, **kwargs)
+
+        monkeypatch.setattr(Path, "mkdir", concurrent_mkdir)
+        argv = ["--flags", "eager", "--keep-state", "distill-state", "--out-file", str(target), '--keep "k"']
+        assert psf.main(argv) == 1
+        assert list(session.iterdir()) == []
+
+    def test_existing_own_state_directory_is_reused(self, state_session: Path) -> None:
+        """A state directory an earlier step of the same session made is written into, not refused."""
+        (state_session / "distill-state-sess1").mkdir()
+        target = state_session / "distill-state-sess1" / "keep-items"
+        argv = ["--flags", "eager", "--keep-state", "distill-state", "--out-file", str(target), '--keep "k"']
+        assert psf.main(argv) == 0
+        assert target.read_text(encoding="utf-8") == "k\n"
+
 
 class TestKeepStateWriteSafety:
     """Sentinels sit at predictable names in a shared temp dir: never write through a planted entry."""

@@ -14,7 +14,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
+from types import ModuleType
 from typing import Any, NamedTuple
 from unittest import mock
 
@@ -63,7 +63,7 @@ def _load_validator(name: str) -> ModuleType:
     return load_module(name, _VALIDATOR_PATH)
 
 
-def _in_process_intake_commands(finder: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+def _in_process_intake_commands(finder: ModuleType, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
     """Run both unchanged validator CLI entry points without spawning an interpreter per proof mutation.
 
     Ordinary intake still selects commands, checks exit diagnostics, and protects result bytes. Its subprocess transport
@@ -75,6 +75,7 @@ def _in_process_intake_commands(finder: ModuleType, monkeypatch: pytest.MonkeyPa
         shared_path: load_module_registered("proof_intake_shared_validator", shared_path),
     }
     source_validator = validators[_VALIDATOR_PATH]
+    executed: list[Path] = []
     real_source = source_validator.validate_local_gate_source
     verified: dict[tuple[Path, Path], dict[str, Any]] = {}
 
@@ -87,24 +88,27 @@ def _in_process_intake_commands(finder: ModuleType, monkeypatch: pytest.MonkeyPa
 
     monkeypatch.setattr(source_validator, "validate_local_gate_source", unchanged_source)
 
-    def run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    def run(args: list[str], *, timeout: float) -> subprocess.CompletedProcess[bytes]:
         """Preserve CLI arguments, stdout, stderr and SystemExit diagnostics through the real entry point."""
         stdout, stderr = io.StringIO(), io.StringIO()
+        script = Path(args[1])
+        executed.append(script)
         with (
             mock.patch.object(sys, "argv", args[1:]),
             contextlib.redirect_stdout(stdout),
             contextlib.redirect_stderr(stderr),
         ):
             try:
-                code = validators[Path(args[1])].main()
+                code = validators[script].main()
             except SystemExit as error:
                 code = error.code
                 if not isinstance(code, int):
                     print(code, file=stderr)
                     code = 1
-        return subprocess.CompletedProcess(args, code, stdout.getvalue(), stderr.getvalue())
+        return subprocess.CompletedProcess(args, code, stdout.getvalue().encode(), stderr.getvalue().encode())
 
-    monkeypatch.setattr(finder, "subprocess", SimpleNamespace(run=run))
+    monkeypatch.setattr(finder, "run_bounded", run)
+    return executed
 
 
 def test_heavy_tests_carry_a_timeout_above_the_global_cap(request: pytest.FixtureRequest) -> None:
@@ -3880,8 +3884,9 @@ def test_local_source_gate_evidence_reaches_ordinary_confidence_intake(
     )
     (run / "gates.json").write_bytes(gates_bytes)
     finder = load_module_registered("local_gate_finder", preparation.PLUGIN_ROOT / "shared/find-review-report.py")
-    _in_process_intake_commands(finder, monkeypatch)
+    executed = _in_process_intake_commands(finder, monkeypatch)
     assert finder.require_assessed_review_result(path, codex_home=home, parent_thread_id="parent") == path
+    assert executed == [_VALIDATOR_PATH, preparation.PLUGIN_ROOT / "shared/validate-artifacts.py"]
     sidecar_path = run / _IMPORTS_SIDECAR
     sidecar_bytes = sidecar_path.read_bytes()
 

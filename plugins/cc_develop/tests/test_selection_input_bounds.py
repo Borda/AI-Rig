@@ -45,8 +45,8 @@ def test_import_match_does_not_cross_source_lines(tmp_path: Path) -> None:
     assert dtt.heuristic_tests("pkg/mod.py", corpus) == []
 
 
-@mock.patch("dev_test_targets.shutil.which", autospec=True, return_value="codemap-py")
-@mock.patch("dev_test_targets.subprocess.run", autospec=True)
+@mock.patch("dev_test_targets.find_on_path", autospec=True, return_value="codemap-py")
+@mock.patch("dev_test_targets.run_bounded", autospec=True)
 def test_option_shaped_module_never_reaches_provider(
     mock_run: mock.Mock, mock_which: mock.Mock, tmp_path: Path
 ) -> None:

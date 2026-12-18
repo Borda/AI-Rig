@@ -46,7 +46,7 @@ def test_windows_path_lookup_expands_extensions_outside_current_directory(
     monkeypatch.setattr(command_module.os, "get_exec_path", lambda: ["", str(current), str(trusted)])
     # Before Python 3.12, which does not expand PATHEXT when its argument contains a directory.
     which = Mock(side_effect=lambda candidate: str(launcher) if Path(candidate) == launcher else None)
-    monkeypatch.setattr(command_module.shutil, "which", which)
+    monkeypatch.setattr(command_module, "find_on_path", which)
 
     assert command_module._windows_path_executable("codex") == str(launcher)
     assert which.call_args_list[0].args == (str(trusted / "codex"),)
@@ -62,7 +62,7 @@ def test_windows_path_lookup_rejects_launcher_redirected_to_current_directory(
     trusted.mkdir()
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(command_module.os, "get_exec_path", lambda: [str(trusted)])
-    monkeypatch.setattr(command_module.shutil, "which", Mock(return_value=str(tmp_path / "codex.CMD")))
+    monkeypatch.setattr(command_module, "find_on_path", Mock(return_value=str(tmp_path / "codex.CMD")))
 
     assert command_module._windows_path_executable("codex") is None
 

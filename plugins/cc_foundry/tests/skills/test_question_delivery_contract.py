@@ -368,7 +368,7 @@ _DISTILL_ZERO_RESULTS = [
 _ASK_REGIONS = [
     *((param.values[0], param.values[1], param.values[2]) for param in _DISTILL_GATES),
     *((param.values[0], param.values[1], "\n") for param in _DISTILL_ZERO_RESULTS),
-    ("distill/modes/default.md", "## Step 5: Report", "rm -f .temp/state/skill-contract.md"),
+    ("distill/modes/default.md", "## Step 5: Report", 'bin/write_skill_contract.py" --clear'),
 ]
 
 

@@ -62,10 +62,16 @@ from __future__ import annotations
 
 import argparse
 import json
-import shutil
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
+
+# Make trusted bin siblings available when the entry point runs under python -I.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import program_command, run_bounded  # noqa: E402
 
 #: Incident fault that disables the peer for the rest of a run.
 QUOTA_FAULT = "quota-exhausted"
@@ -115,16 +121,11 @@ def incident_path(reply: dict) -> PurePosixPath | None:
 
 def _git_root() -> Path | None:
     """Return the resolved Git repository root of the current directory, or None outside a repository."""
-    git = shutil.which("git")
-    if git is None:
-        return None
     try:
-        result = subprocess.run(  # noqa: S603 - fixed argv, no shell; git resolved through shutil.which
-            [git, "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False, timeout=10
-        )
+        result = run_bounded(program_command("git", ["rev-parse", "--show-toplevel"]), timeout=10)
     except (OSError, subprocess.SubprocessError):
         return None
-    top = result.stdout.strip()
+    top = result.stdout.decode("utf-8").strip()
     return Path(top).resolve() if result.returncode == 0 and top else None
 
 

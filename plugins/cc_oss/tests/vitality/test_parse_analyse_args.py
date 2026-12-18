@@ -1,8 +1,8 @@
 """Tests for ``bin/parse_analyse_args.py``.
 
-Pure classification and slug parsing run without subprocesses; the repository-resolution paths patch ``subprocess.run``
-so no real ``gh`` or ``git`` invocation occurs. Sentinel assertions read back the files the script writes under an
-isolated ``TMPDIR`` with a pinned session token.
+Pure classification and slug parsing run without subprocesses; the repository-resolution paths patch ``run_bounded`` so
+no real ``gh`` or ``git`` invocation occurs. Sentinel assertions read back the files the script writes under an isolated
+``TMPDIR`` with a pinned session token.
 """
 
 from __future__ import annotations
@@ -14,16 +14,22 @@ from unittest import mock
 
 import parse_analyse_args as paa
 import pytest
-from _process import done
+from _process import completed_bytes as done
 from _text_io import read_shared_sentinel
 
 
-def _by_executable(
-    responses: dict[str, subprocess.CompletedProcess[str]],
-) -> Callable[..., subprocess.CompletedProcess[str]]:
-    """Build a ``subprocess.run`` stub answering by executable name; unknown executables fail with exit 1."""
+@pytest.fixture(autouse=True)
+def _bare_program_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep ``gh``/``git`` as bare names, so the stubs answer by name on any host; the lookup is tested elsewhere."""
+    monkeypatch.setattr(paa, "program_command", lambda program, arguments: [program, *arguments])
 
-    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+
+def _by_executable(
+    responses: dict[str, subprocess.CompletedProcess[bytes]],
+) -> Callable[..., subprocess.CompletedProcess[bytes]]:
+    """Build a ``run_bounded`` stub answering by executable name; unknown executables fail with exit 1."""
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
         """Return the canned result for ``cmd[0]``."""
         return responses.get(cmd[0], done(returncode=1))
 
@@ -126,21 +132,21 @@ class TestRepoFromContext:
     """repo_from_context: infer the repository from the working directory when no argument names one."""
 
     @mock.patch(
-        "parse_analyse_args.subprocess.run",
+        "parse_analyse_args.run_bounded",
         new=_by_executable({"gh": done(stdout='{"nameWithOwner":"owner/repo","url":"https://github.com/owner/repo"}')}),
     )
     def test_prefers_gh(self) -> None:
         """``gh repo view`` answers first when it is available."""
         assert paa.repo_from_context(5) == "owner/repo"
 
-    @mock.patch("parse_analyse_args.subprocess.run", autospec=True)
+    @mock.patch("parse_analyse_args.run_bounded", autospec=True)
     def test_rejects_enterprise_context(self, run: mock.MagicMock) -> None:
         """A slug returned by a non-public GitHub host never becomes a public repository target."""
         run.return_value = done(stdout='{"nameWithOwner":"owner/repo","url":"https://github.example/owner/repo"}')
         with pytest.raises(paa._Abort, match="GitHub"):
             paa.repo_from_context(5)
 
-    @mock.patch("parse_analyse_args.subprocess.run", autospec=True)
+    @mock.patch("parse_analyse_args.run_bounded", autospec=True)
     def test_rejects_github_substring_remote(self, run: mock.MagicMock) -> None:
         """A hostname containing github.com is not treated as the public host."""
         run.side_effect = _by_executable(
@@ -156,7 +162,7 @@ class TestRepoFromContext:
             pytest.param("https://github.com/owner/repo.git", "owner/repo", id="https"),
         ],
     )
-    @mock.patch("parse_analyse_args.subprocess.run", autospec=True)
+    @mock.patch("parse_analyse_args.run_bounded", autospec=True)
     def test_falls_back_to_origin_remote(self, run: mock.MagicMock, remote: str, expected: str) -> None:
         """With gh unavailable, the origin remote URL is parsed instead."""
         run.side_effect = _by_executable({"gh": done(returncode=1), "git": done(stdout=remote)})
@@ -173,9 +179,9 @@ class TestRepoFromContext:
             pytest.param(done(returncode=1), "No GitHub repository detected", id="no-remote-at-all"),
         ],
     )
-    @mock.patch("parse_analyse_args.subprocess.run", autospec=True)
+    @mock.patch("parse_analyse_args.run_bounded", autospec=True)
     def test_stops_without_a_github_remote(
-        self, run: mock.MagicMock, git_result: subprocess.CompletedProcess[str], message: str
+        self, run: mock.MagicMock, git_result: subprocess.CompletedProcess[bytes], message: str
     ) -> None:
         """A non-GitHub origin stops the run rather than guessing a slug; no remote at all asks for an explicit URL."""
         run.side_effect = _by_executable({"gh": done(returncode=1), "git": git_result})

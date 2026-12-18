@@ -21,10 +21,10 @@ def test_remote_name_is_separated_from_get_url_options(monkeypatch: pytest.Monke
             subprocess.CompletedProcess([], 0, b"https://host/a/b\n"),
         ],
     )
-    monkeypatch.setattr(SELECTOR.subprocess, "run", runner)
+    monkeypatch.setattr(SELECTOR, "run_bounded", runner)
 
     assert SELECTOR.read_remotes(tmp_path) == {"--push": ["https://host/a/b"]}
-    assert runner.call_args.args[0] == ["git", "remote", "get-url", "--all", "--", "--push"]
+    assert runner.call_args.args[0][1:] == ["remote", "get-url", "--all", "--", "--push"]
 
 
 @pytest.mark.parametrize("port", [pytest.param(443, id="explicit-default-port"), pytest.param(8443, id="other-port")])

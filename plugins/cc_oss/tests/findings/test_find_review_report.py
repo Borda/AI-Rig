@@ -1,7 +1,7 @@
 """Tests for ``bin/find_review_report.py``.
 
 Report discovery and gate parsing run against real files under ``tmp_path``; the head-SHA lookup replaces
-``subprocess.run`` with an autospecced fake so no real ``gh`` invocation occurs.
+``run_bounded`` with an autospecced fake so no real ``gh`` invocation occurs.
 """
 
 from __future__ import annotations
@@ -110,9 +110,9 @@ def _write_legacy_report(root: Path, run_id: str, pr: str, mtime: int | None = N
 def _fake_head_sha(monkeypatch: pytest.MonkeyPatch, sha: str, returncode: int = 0) -> None:
     """Answer the ``gh pr view`` head-SHA lookup with a canned value."""
     fake_run = mock.create_autospec(
-        subprocess.run, return_value=subprocess.CompletedProcess([], returncode, stdout=sha)
+        frr.run_bounded, return_value=subprocess.CompletedProcess([], returncode, stdout=sha.encode())
     )
-    monkeypatch.setattr(frr.subprocess, "run", fake_run)
+    monkeypatch.setattr(frr, "run_bounded", fake_run)
 
 
 def test_finding_row_problem_refuses_list_merged_into() -> None:

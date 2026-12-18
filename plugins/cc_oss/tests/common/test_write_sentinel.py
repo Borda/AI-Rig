@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from _fence_harness import BASH
 from _process import requires_symlinks
+from _text_io import bash_path
 
 BIN = Path(__file__).resolve().parents[2] / "bin"
 SCRIPT = BIN / "write_sentinel.py"
@@ -60,6 +61,85 @@ def test_missing_value_resets_to_empty_file(tmp_path: Path) -> None:
     target.write_text("old\n", encoding="utf-8")
     assert _run(str(target)).returncode == 0
     assert target.read_bytes() == b""
+
+
+def test_append_joins_words_and_preserves_binary_input(tmp_path: Path) -> None:
+    """Create on first append, then concatenate piped bytes without inserting a line ending."""
+    target = tmp_path / "list"
+    first = _run("--append", str(target), "two", "words")
+    assert first.returncode == 0, first.stderr
+    assert target.read_bytes() == b"two words"
+    data = b"\xff\r\nnext\n\x00"
+    result = subprocess.run(
+        [sys.executable, "-I", str(SCRIPT), "--append", str(target), "-"],
+        input=data,
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert target.read_bytes() == b"two words" + data
+    assert write_sentinel.main(["--append", str(target)]) == 0
+    assert target.read_bytes() == b"two words" + data
+
+
+def test_append_uses_physical_parent_without_nofollow(
+    lexical_state: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Read and publish at the same physical path when Windows collapses parent segments and lacks O_NOFOLLOW."""
+    spelling, physical = lexical_state
+    monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
+    monkeypatch.delattr(os, "getuid", raising=False)
+    target = physical / "list"
+    target.write_bytes(b"old\r\n")
+    assert write_sentinel.main(["--append", str(spelling / "list"), "next"]) == 0
+    assert target.read_bytes() == b"old\r\nnext"
+
+
+def test_append_rejects_substituted_file_without_nofollow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A different file opened after inspection never supplies bytes, even without the POSIX open flag."""
+    target = tmp_path / "list"
+    target.write_bytes(b"old")
+    other = tmp_path / "other"
+    other.write_bytes(b"private")
+    real_open = os.open
+
+    def substitute(path, flags, *args, **kwargs):
+        """Return the descriptor of another file for the read only."""
+        return real_open(other if Path(path) == target.resolve() else path, flags, *args, **kwargs)
+
+    monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
+    monkeypatch.delattr(os, "getuid", raising=False)
+    monkeypatch.setattr(os, "open", substitute)
+    assert write_sentinel.main(["--append", str(target), "next"]) == 1
+    assert target.read_bytes() == b"old"
+    assert other.read_bytes() == b"private"
+
+
+def test_append_refuses_foreign_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Block a foreign-owned regular file without reading its contents into a new sentinel."""
+    target = tmp_path / "list"
+    target.write_bytes(b"old\n")
+    other_uid = target.stat().st_uid + 1
+    monkeypatch.setattr(os, "getuid", lambda: other_uid, raising=False)
+    assert write_sentinel.main(["--append", str(target), "next"]) == 1
+    assert "! BLOCKED" in capsys.readouterr().err
+    assert target.read_bytes() == b"old\n"
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [pytest.param([], b"-\n", id="replace"), pytest.param(["--append"], b"old\n-", id="append")],
+)
+def test_dash_after_separator_is_literal(tmp_path: Path, options: list[str], expected: bytes) -> None:
+    """A dash after the value separator stays literal even when stdin has data."""
+    target = tmp_path / "state"
+    target.write_bytes(b"old\n")
+    result = _run(*options, str(target), "--", "-", stdin="piped")
+    assert result.returncode == 0, result.stderr
+    assert target.read_bytes() == expected
 
 
 def test_dash_copies_standard_input_unchanged(tmp_path: Path) -> None:
@@ -219,6 +299,23 @@ def test_failed_publication_leaves_no_entry_and_no_temporary_file(tmp_path: Path
     monkeypatch.setattr(_sentinel_io.os, "replace", refuse)
     assert write_sentinel.main([str(target), "new"]) == 1
     assert sorted(entry.name for entry in tmp_path.iterdir()) == []
+
+
+def test_failed_append_preserves_earlier_records(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed append must leave the partial edit summary intact and discard only its staging file."""
+    target = tmp_path / "list"
+    target.write_bytes(b"first\n")
+
+    def refuse(src: str, dst: Path) -> None:
+        """Check the staged bytes before reporting a failed publication."""
+        assert Path(src).read_bytes() == b"first\nnext\n"
+        assert dst.samefile(target)
+        raise OSError(errno.ENOSPC, "full")
+
+    monkeypatch.setattr(os, "replace", refuse)
+    assert write_sentinel.main(["--append", str(target), "next\n"]) == 1
+    assert list(tmp_path.iterdir()) == [target]
+    assert target.read_bytes() == b"first\n"
 
 
 def test_existing_value_stays_in_place_until_atomic_replace(tmp_path: Path, monkeypatch) -> None:
@@ -429,6 +526,24 @@ def test_lexical_host_reads_keep_items_from_producer_directory(
     assert write_skill_contract._sentinel_path("analyse-keep-items") == lexical.resolve() / "analyse-keep-items-test"
 
 
+@needs_symlink
+def test_lexical_host_refuses_linked_session_directory(
+    tmp_path: Path, lexical_state: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With ``TMPDIR`` spelled ``link/../state`` on a host that collapses ``..`` as text, a session link is refused.
+
+    The session directory is looked up below the physical temp root, never at the collapsed spelling, which names a
+    different directory on native Windows.
+    """
+    spelling, physical = lexical_state
+    monkeypatch.setenv("TMPDIR", str(spelling))
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (physical / "audit-state-s1").symlink_to(outside, target_is_directory=True)
+    assert write_sentinel.main([str(spelling / "audit-state-s1" / "run-dir"), "value"]) == 1
+    assert list(outside.iterdir()) == []
+
+
 def test_lexical_host_writes_through_link_with_hidden_parent(
     tmp_path: Path, lexical_state: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -596,3 +711,120 @@ def test_denied_staging_create_stops_after_bounded_attempts(
     assert len(set(attempts)) == expected_attempts, "every retry must use a fresh name"
     assert not target.exists(), "a failed write leaves no stale value behind"
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "planted",
+    [
+        pytest.param("symlink", id="symlink", marks=needs_symlink),
+        pytest.param("hardlink", id="hard-link", marks=pytest.mark.skipif(not hasattr(os, "link"), reason="links")),
+        pytest.param("fifo", id="named-pipe", marks=needs_fifo),
+    ],
+)
+@pytest.mark.parametrize("options", [pytest.param([], id="replace"), pytest.param(["--append"], id="append")])
+def test_command_output_never_written_through_planted_entry(tmp_path: Path, planted: str, options: list[str]) -> None:
+    """``cmd | write_sentinel.py FILE -`` stores a command's output in place of a planted link, hard link or pipe.
+
+    A shell redirect would write through the link, truncate the other name of the hard link, or block on the pipe.
+    """
+    victim = tmp_path / "victim.txt"
+    victim.write_bytes(b"keep\n")
+    target = tmp_path / "pr.diff"
+    if planted == "symlink":
+        target.symlink_to(victim)
+    elif planted == "hardlink":
+        os.link(victim, target)
+    else:
+        os.mkfifo(target)
+    output = b"diff --git a/x b/x\n+line\n"
+    result = subprocess.run(
+        [sys.executable, "-I", str(SCRIPT), *options, str(target), "-"],
+        input=output,
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    prior = b"keep\n" if planted == "hardlink" and options == ["--append"] else b""
+    assert target.read_bytes() == prior + output
+    assert not target.is_symlink()
+    assert victim.read_bytes() == b"keep\n"
+
+
+@pytest.mark.skipif(BASH is None, reason="the documented recipe runs in Bash")
+@pytest.mark.parametrize(
+    ("producer_status", "expected_status"),
+    [pytest.param(0, 0, id="producer-succeeds"), pytest.param(3, 3, id="producer-failure-kept")],
+)
+def test_pipefail_recipe_keeps_producer_status(tmp_path: Path, producer_status: int, expected_status: int) -> None:
+    """The documented ``( set -o pipefail; cmd | write_sentinel.py FILE - )`` form reports the producer's own exit.
+
+    A bare pipe would report only the writer's status, so a failed command would pass for a successful one.
+    """
+    block = '( set -o pipefail; { printf "partial\\n"; exit "$STATUS"; } | "$PY" -I "$WRITER" out.log - )'
+    env = {**os.environ, "PY": bash_path(sys.executable), "WRITER": bash_path(SCRIPT), "STATUS": str(producer_status)}
+    result = subprocess.run([BASH, "-c", block], cwd=tmp_path, env=env, capture_output=True, check=False, timeout=60)
+    assert result.returncode == expected_status, result.stderr
+    assert (tmp_path / "out.log").read_bytes() == b"partial\n"
+
+
+def test_remove_deletes_every_named_entry(tmp_path: Path) -> None:
+    """``--remove`` takes several paths and, like ``rm -f``, treats an absent one as already removed."""
+    first, second = tmp_path / "state-1", tmp_path / "state-2"
+    first.write_text("a\n", encoding="utf-8")
+    second.write_text("b\n", encoding="utf-8")
+    result = _run("--remove", str(first), str(tmp_path / "absent"), str(second))
+    assert result.returncode == 0, result.stderr
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_remove_reports_blocked_entry_and_removes_the_rest(tmp_path: Path) -> None:
+    """A directory at one name blocks that name only: the block exits 1 and every other entry is still removed."""
+    blocked, removable = tmp_path / "state-1", tmp_path / "state-2"
+    blocked.mkdir()
+    removable.write_text("b\n", encoding="utf-8")
+    result = _run("--remove", str(blocked), str(removable))
+    assert result.returncode == 1
+    assert "! BLOCKED" in result.stderr
+    assert blocked.is_dir()
+    assert not removable.exists()
+
+
+@needs_symlink
+def test_remove_never_deletes_link_target(tmp_path: Path) -> None:
+    """Removing a sentinel that is a link deletes the link, never the file it names."""
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep\n", encoding="utf-8")
+    target = tmp_path / "state-1"
+    target.symlink_to(victim)
+    assert _run("--remove", str(target)).returncode == 0
+    assert not os.path.lexists(target)
+    assert victim.read_text(encoding="utf-8") == "keep\n"
+
+
+def test_remove_without_path_is_usage_error(tmp_path: Path) -> None:
+    """``--remove`` alone names nothing to remove: it exits 2 and never writes a file named ``--remove``."""
+    result = subprocess.run(
+        [sys.executable, "-I", str(SCRIPT), "--remove"], cwd=tmp_path, capture_output=True, check=False, timeout=30
+    )
+    assert result.returncode == 2
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("path", [pytest.param("", id="empty"), pytest.param("   ", id="blank")])
+def test_remove_refuses_empty_path(tmp_path: Path, path: str) -> None:
+    """A path that expanded to nothing is a usage error, and the other named entry is left alone."""
+    keep = tmp_path / "state-1"
+    keep.write_text("a\n", encoding="utf-8")
+    assert _run("--remove", str(keep), path).returncode == 2
+    assert keep.read_text(encoding="utf-8") == "a\n"
+
+
+def test_double_dash_before_remove_keeps_it_data(tmp_path: Path) -> None:
+    """``-- --remove VALUE`` writes VALUE to a file named ``--remove``: a leading ``--`` still makes every operand
+    data."""
+    result = subprocess.run(
+        [sys.executable, "-I", str(SCRIPT), "--", "--remove", "x"], cwd=tmp_path, capture_output=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "--remove").read_bytes() == b"x\n"

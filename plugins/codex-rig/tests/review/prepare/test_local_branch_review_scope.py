@@ -200,14 +200,14 @@ def test_unanswered_git_probe_stops(
     """Stop on a probe Git cannot answer; exit 1 means "none" only for ``merge-base`` and ``config --get``."""
     collector = modules[2]
     source, _ = branch_source
-    original = subprocess.run
+    original = collector.run_bounded
 
     def fail_probe(argv, *args, **kwargs):
         if command in argv:
             return subprocess.CompletedProcess(argv, returncode, b"", b"")
         return original(argv, *args, **kwargs)
 
-    monkeypatch.setattr(collector.subprocess, "run", fail_probe)
+    monkeypatch.setattr(collector, "run_bounded", fail_probe)
     with pytest.raises(RuntimeError, match=f"default-branch-probe-failed:{command}"):
         collector.default_branch_comparison(source)
 

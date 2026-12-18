@@ -275,8 +275,11 @@ def test_doctest_failure_never_authorizes_retry(shell: str, session: dict[str, s
 @pytest.mark.integration
 @pytest.mark.parametrize("shell", _SHELLS)
 def test_real_pytest_failure_survives_separate_retry_calls(shell: str, session: dict[str, str]) -> None:
-    """Real pytest output must carry a transient failure through isolated and directory retries."""
+    """Real pytest output must carry a transient failure through isolated and directory retries without iconv."""
     root = Path(session["TMPDIR"])
+    # Simulate a missing converter even on hosts that ship it, keeping the other PATH tools available.
+    (root / "iconv").write_bytes(b"#!/bin/bash\nexit 127\n")
+    (root / "iconv").chmod(0o755)
     session["PYTEST_ADDOPTS"] = "-p no:xdist"
     (root / "python").write_text(f'#!/bin/bash\nexec {shlex.quote(sys.executable)} "$@"\n', encoding="utf-8")
     tests = root / "tests"
@@ -346,4 +349,5 @@ def test_retry_preserves_non_utf8_node_bytes(shell: str, session: dict[str, str]
         [shell, "-c", retry + _fence("# Retry A: exactly")], env=session, cwd=root, capture_output=True, timeout=30
     )
     assert result.returncode == 0, result.stderr
+    assert (root / "quality-stack-failed-ids-execution").read_bytes() == b"test_caf\xe9.py::case\n"
     assert (root / "node").read_bytes() == b"test_caf\xe9.py::case"

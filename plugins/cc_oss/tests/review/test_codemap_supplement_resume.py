@@ -30,7 +30,11 @@ print('{"batch":[{"result":{"ok":true}},{"result":{"ok":true}}]}')
 @needs_shell_tools
 @pytest.mark.parametrize(
     ("family", "heading"),
-    [pytest.param("qa", "QA", id="qa-lineup"), pytest.param("docs", "Docs", id="documentation-lineup")],
+    [
+        pytest.param("qa", "QA", id="qa-lineup"),
+        pytest.param("docs", "Docs", id="documentation-lineup"),
+        pytest.param("both", "QA", id="combined-lineup"),
+    ],
 )
 def test_resume_copies_required_supplement_before_recording(tmp_path: Path, family: str, heading: str) -> None:
     """Follow the shipped recovery order with an initial copy and a missing lineup supplement."""
@@ -68,7 +72,8 @@ def test_resume_copies_required_supplement_before_recording(tmp_path: Path, fami
     mode = REVIEW_MODES / "codemap-context.md"
     copy = fence_containing(REVIEW_MODES / "agent-launch.md", 'cp "$CODEMAP_CONTEXT_STAGE"')
     resume = fence_containing(mode, 'run_record.py" check')
-    supplement = fence_containing(mode, f'codemap_batch.py" supplement {family} ')
+    families = ("qa", "docs") if family == "both" else (family,)
+    supplement = "".join(fence_containing(mode, f'codemap_batch.py" supplement {name} ') for name in families)
     checkpoint = fence_containing(mode, "--decision codemap-context")
     copied = run / "codemap-context.md"
     marker = f"### {heading} queries: pkg.feature"
@@ -90,13 +95,14 @@ def test_resume_copies_required_supplement_before_recording(tmp_path: Path, fami
     harness.env["PATH"] = path_with(tmp_path / "launcher", harness.env["PATH"])
     assert harness.run(supplement).returncode == 0
     supplemented = stage.read_bytes()
-    assert stage.read_text(encoding="utf-8").count('{"ok": true}') == 2
+    assert stage.read_text(encoding="utf-8").count('{"ok": true}') == 2 * len(families)
     assert harness.run(supplement).returncode == 0
     assert stage.read_bytes() == supplemented
     assert harness.run(copy).returncode == 0
     assert marker in copied.read_text(encoding="utf-8")
     assert harness.run(checkpoint).returncode == 0
-    assert record(run)["decisions"]["codemap-context"]["value"][f"supplement_{family}"] is True
+    value = record(run)["decisions"]["codemap-context"]["value"]
+    assert {name for name in ("qa", "docs") if value[f"supplement_{name}"] is True} == set(families)
 
     (snap / "pr-meta.json").write_text(json.dumps({"headRefOid": OTHER_HEAD}), encoding="utf-8")
     refusal = harness.run(resume)

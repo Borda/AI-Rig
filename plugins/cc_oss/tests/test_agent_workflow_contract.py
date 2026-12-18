@@ -88,11 +88,11 @@ def shell_env(tmp_path: Path) -> dict[str, str]:
     }
 
 
-def _sentinels(tmp_path: Path, data_file: Path) -> None:
+def _sentinels(tmp_path: Path, data_file: Path, repo: str = "project") -> None:
     """Write the three caller-owned values consumed by the scraper setup fence."""
     for name, value in (
         ("analyse-gh-owner", "example"),
-        ("analyse-gh-repo", "project"),
+        ("analyse-gh-repo", repo),
         ("vitality-data-file", data_file.as_posix()),
     ):
         (tmp_path / f"{name}-{_SESSION}").write_text(f"{value}\n", encoding="utf-8", newline="\n")
@@ -145,17 +145,18 @@ def controlled_git(tmp_path: Path, shell_env: dict[str, str]) -> dict[str, str]:
 
 
 @_SHELL_AVAILABLE
-def test_scraper_initializes_from_caller_sentinels(tmp_path: Path, shell_env: dict[str, str]) -> None:
+@pytest.mark.parametrize("repo", ["project", "-"])
+def test_scraper_initializes_from_caller_sentinels(tmp_path: Path, shell_env: dict[str, str], repo: str) -> None:
     """A fresh shell loads the actual repository and output path before truncating or persisting anything."""
     data_file = tmp_path / "raw data.jsonl"
     data_file.write_text("old snapshot\n", encoding="utf-8")
-    _sentinels(tmp_path, data_file)
-    result = _run(_bash_block("gh-scraper", "## Step 1 — Setup"), tmp_path, shell_env, _GH_STUB)
+    _sentinels(tmp_path, data_file, repo)
+    result = _run(_bash_block("gh-scraper", "## Step 1 — Setup"), tmp_path, shell_env, _GH_STUB + "\nexec </dev/null")
     assert result.returncode == 0, result.stderr
     assert "WARN:" not in result.stdout + result.stderr
     assert data_file.read_text(encoding="utf-8") == ""
     assert (tmp_path / f"gh-scraper-owner-{_SESSION}").read_text(encoding="utf-8") == "example\n"
-    assert (tmp_path / f"gh-scraper-repo-{_SESSION}").read_text(encoding="utf-8") == "project\n"
+    assert (tmp_path / f"gh-scraper-repo-{_SESSION}").read_bytes() == f"{repo}\n".encode()
     assert (tmp_path / f"gh-scraper-data-file-{_SESSION}").read_text(encoding="utf-8") == f"{data_file.as_posix()}\n"
 
 

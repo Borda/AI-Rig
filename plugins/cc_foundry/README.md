@@ -395,6 +395,8 @@ Outputs structured report. With fix level: delegates fixes to sub-agents (never 
 
 Benchmarks agents and skills against synthetic problems with defined ground truth. Primary signal = calibration bias — gap between self-reported confidence and actual recall. Well-calibrated agent reports 0.9 when finds ~90% of issues.
 
+`/foundry:calibrate --local` runs source agent and skill files with their own plugin’s helpers and documents from the same checkout.
+
 Problems are checked before they count.
 
 - A deterministic validator rejects any problem whose answer key the input does not support.
@@ -1165,7 +1167,7 @@ For per-hook detail see the header comment of each script in `hooks/`; the repos
 
 `bin/` holds Python helpers (Python 3.10+, no shell scripts) that skills and hooks call; they are workflow support, not additional slash-command skills. Invoke them through the owning skill or with the installed plugin root. Main groups:
 
-- **Audit and document checks** — the deterministic Layer-1 checks behind `/foundry:audit` (cross-reference, layout, fence/tag symmetry, plugin version sync, README drift via `check_readme_drift.py`, orphaned helpers via `check_orphaned_bin.py`, efficiency signals).
+- **Audit and document checks** — the deterministic Layer-1 checks behind `/foundry:audit` (cross-reference, layout, fence/tag symmetry, plugin version sync, README drift via `check_readme_drift.py`, orphaned helpers via `check_orphaned_bin.py`, bare program launches and unbounded timed children via `check_program_launch.py`, efficiency signals).
 - **Session, install and state** — path and plugin-root resolvers, config-home project state resolver (`project_state_dir.py`), settings merge (`settings_json.py`), run-directory creation, append-only ledgers, review-loop recording, compaction gate, spawned-agent deadline reporting (`agent_watch.py`), stale lock and worktree cleanup, session status evidence, symlink guard.
 - **Ledger confinement** — without `--run-root`, `append_ledger.py` authorizes only `.reports/`, `.temp/`, `.notes/`, `.experiments/` and `.developments/` directly under the ledger's nearest `.git` ancestor, falling back to cwd. Optional `--run-root` replaces those defaults with an existing run directory; `--history-root` adds ledger destinations and `--source-root` adds read-only sources. Linked paths, parent traversal and combined inputs above 64 MiB are refused before appending or deleting staged records.
 - **Reporting, sync and transforms** — profile analyzers (`timing_analyzer.py`, `cost_analyzer.py`), blueprint manifest builder, cross-plugin shared-file propagation (`propagate_shared.py`), code-block extraction, flag parsing.
@@ -1279,6 +1281,8 @@ foundry = part of Borda-AI-Rig repository. Suggest improvement or report bug:
 New agent or skill: use `/foundry:manage create` — handles scaffolding and README sync automatically.
 
 Review and evidence expectations in the shipped `rules/quality-gates.md`:
+
+- For user-visible changes in a repository with a changelog, the lead records the intent as a `- TODO:` entry when the plan is known, switches it to `- WIP:` when implementation starts and finalizes it after verification. Review static content in the diff or run its consumer. Do not add tests or hooks that only check for literal text or keys visible in the diff.
 
 - Before `bridge:implement`, provide the exact finding, target paths, evidence, reuse inventory, permitted edits, result, stop condition and proof command.
 

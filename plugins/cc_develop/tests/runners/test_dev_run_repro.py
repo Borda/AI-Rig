@@ -31,7 +31,7 @@ def _session_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("TMPDIR", str(base))
     monkeypatch.setenv("CSID", "repro-test")
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(dev_run_repro, "which", lambda name: f"/fake/{name}")
+    monkeypatch.setattr(dev_run_repro, "find_on_path", lambda name: f"/fake/{name}")
     return base
 
 
@@ -206,7 +206,7 @@ class TestRefusals:
         assert exc.value.code == 64
         mock_run_tail.assert_not_called()
 
-    @mock.patch("dev_run_repro.which", autospec=True, return_value=None)
+    @mock.patch("dev_run_repro.find_on_path", autospec=True, return_value=None)
     def test_runner_missing_from_path_exits_2(
         self, mock_which: mock.MagicMock, session: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:

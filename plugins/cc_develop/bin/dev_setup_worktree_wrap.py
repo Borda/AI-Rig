@@ -36,6 +36,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import program_command, run_bounded  # noqa: E402
 from dev_run_dir import write_atomic  # noqa: E402  # sibling bin/ script; atomic, link-safe sentinel writes
 
 #: Per-skill run-dir sentinel basename that later team-mode blocks read back.
@@ -63,14 +64,12 @@ def _csid() -> str:
 def _run_setup(bin_dir: Path) -> str:
     """Run setup_worktree.py and return its stdout with trailing newlines stripped.
 
-    stderr is inherited and the exit code is deliberately ignored — the shell original checked only whether a timestamp
-    came back.
+    Forward diagnostics and keep the original timestamp check independent of the exit code.
     """
-    cmd = [sys.executable, str(bin_dir / "setup_worktree.py")]
     try:
-        proc = subprocess.run(  # noqa: S603 - argv list, no shell
-            cmd, stdout=subprocess.PIPE, check=False, timeout=_SETUP_TIMEOUT_S
-        )
+        cmd = program_command(sys.executable, [str(bin_dir / "setup_worktree.py")])
+        proc = run_bounded(cmd, timeout=_SETUP_TIMEOUT_S)
+        sys.stderr.write(proc.stderr.decode("utf-8", errors="replace"))
         # setup_worktree.py configures its output as UTF-8 and LF on every OS.
         output = proc.stdout.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
     except OSError as exc:

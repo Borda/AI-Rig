@@ -318,7 +318,10 @@ def cmd_status(args: argparse.Namespace) -> int:
 def _last_status_by_variant(fortify_dir: Path) -> dict[str, str]:
     """Return the last recorded ``status`` per bare variant name in ``results.jsonl``."""
     statuses: dict[str, str] = {}
-    for record in _read_jsonl(fortify_dir / "results.jsonl"):
+    ledger = fortify_dir / "results.jsonl"
+    if ledger.is_symlink():
+        return statuses
+    for record in _read_jsonl(ledger):
         statuses[bare_variant(str(record.get("variant", "")))] = str(record.get("status", ""))
     return statuses
 

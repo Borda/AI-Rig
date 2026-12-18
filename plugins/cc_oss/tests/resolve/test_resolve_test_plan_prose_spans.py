@@ -48,8 +48,17 @@ def test_parametrization_advice_is_never_the_runner(
     assert (found["command"], found["runner"]) == (expected_command, expected_runner)
 
 
+#: The real lookup, kept for every name but ``codemap-py`` while ``shutil.which`` is faked.
+_REAL_WHICH = shutil.which
+
+
 @requires_git
-@mock.patch.object(shutil, "which", autospec=True, return_value=None)
+@mock.patch.object(
+    shutil,
+    "which",
+    autospec=True,
+    side_effect=lambda name, *args, **kwargs: None if name == "codemap-py" else _REAL_WHICH(name, *args, **kwargs),
+)
 def test_targeted_command_starts_with_the_runner(
     mock_which: mock.MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

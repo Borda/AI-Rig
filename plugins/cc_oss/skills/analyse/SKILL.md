@@ -381,7 +381,8 @@ python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel analyse-kee
 End response with `## Confidence` block per CLAUDE.md output standards.
 
 ```bash
-rm -f .temp/state/skill-contract.md  # skill complete (compaction-contract.md §Lifecycle)  # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --clear || exit $?  # keep review snapshots and known foreign checkpoints, fail closed on unreadable or invalid stamps (compaction-contract.md §Lifecycle)  # timeout: 5000
 ```
 
 ## Step 7: Draft contributor reply (only when --reply, thread mode only)
@@ -419,7 +420,8 @@ python -I "$PLUGIN_ROOT/bin/agent_watch.py" --state-dir "${TMPDIR:-/tmp}/oss-ana
 End response with `## Confidence` block per CLAUDE.md — always **absolute last thing**.
 
 ```bash
-rm -f .temp/state/skill-contract.md  # skill complete (compaction-contract.md §Lifecycle)  # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --clear || exit $?  # keep review snapshots and known foreign checkpoints, fail closed on unreadable or invalid stamps (compaction-contract.md §Lifecycle)  # timeout: 5000
 ```
 
 </workflow>

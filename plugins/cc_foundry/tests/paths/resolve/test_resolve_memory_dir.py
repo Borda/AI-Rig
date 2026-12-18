@@ -14,12 +14,12 @@ from unittest import mock
 import pytest
 import resolve_memory_dir
 
-_RUN = "resolve_memory_dir.subprocess.run"
+_RUN = "resolve_memory_dir.run_bounded"
 
 
-def _completed(stdout: str = "", returncode: int = 0, stderr: str = "") -> subprocess.CompletedProcess[str]:
+def _completed(stdout: str = "", returncode: int = 0, stderr: str = "") -> subprocess.CompletedProcess[bytes]:
     """Build the ``git rev-parse`` result the resolver's subprocess call would return."""
-    return subprocess.CompletedProcess(args=["git"], returncode=returncode, stdout=stdout, stderr=stderr)
+    return subprocess.CompletedProcess(["git"], returncode, stdout.encode(), stderr.encode())
 
 
 @pytest.fixture(name="set_home")
@@ -168,7 +168,7 @@ class TestResolveMemoryDir:
     )
     @mock.patch(_RUN, autospec=True)
     def test_unresolvable_git_root_returns_none(
-        self, mock_run: mock.Mock, result: subprocess.CompletedProcess[str] | None, error: Exception | None
+        self, mock_run: mock.Mock, result: subprocess.CompletedProcess[bytes] | None, error: Exception | None
     ) -> None:
         """A failing or missing git yields ``None`` instead of raising.
 

@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -41,6 +40,7 @@ _SRC = Path(__file__).resolve().parent.parent / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
+from codemap_py._process import find_on_path, run_text  # noqa: E402
 from codemap_py.query.output import _collectible_test, _pytest_command  # noqa: E402
 
 
@@ -82,15 +82,13 @@ def run_batch(targets: list[str]) -> dict:
         subprocess.TimeoutExpired: When the batch exceeds its bounded query time.
         ValueError: When the query fails or produces no JSON object.
     """
-    launcher = shutil.which("codemap-py")
+    launcher = find_on_path("codemap-py")
     if launcher is None:
         raise FileNotFoundError("codemap-py not on PATH — install the codemap-py plugin")
     request = [{"cmd": "test-impact", "args": [target, "--no-mocks"]} for target in targets]
-    result = subprocess.run(
+    result = run_text(
         [launcher, "query", "batch", "-"],
-        input=json.dumps(request),
-        capture_output=True,
-        text=True,
+        input_bytes=json.dumps(request).encode("utf-8"),
         timeout=110,
     )
     payload = extract_payload(result.stdout)

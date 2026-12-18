@@ -16,23 +16,27 @@ from _process import requires_symlinks
 
 
 @pytest.mark.parametrize("marker", ["--all", "HEAD", "a" * 40 + "\n"])
-@mock.patch("release_append_publish.subprocess.run", autospec=True)
+@mock.patch("release_append_publish.run_bounded", autospec=True)
 def test_begin_refuses_non_sha_marker(run: mock.Mock, tmp_path: Path, marker: str) -> None:
     """A range endpoint must be a bare hexadecimal SHA before reaching merge-base."""
-    run.return_value = subprocess.CompletedProcess([], 0, stdout="a" * 40)
+    run.return_value = subprocess.CompletedProcess([], 0, stdout=b"a" * 40)
 
     with pytest.raises(ValueError, match="marker SHA"):
         publisher.begin(tmp_path, "main", "CHANGELOG.md", marker_sha=marker, range_start="HEAD")
 
 
-@mock.patch("release_append_publish.subprocess.run", autospec=True)
+@mock.patch("release_append_publish.run_bounded", autospec=True)
 def test_begin_terminates_merge_base_options(run: mock.Mock, tmp_path: Path) -> None:
     """A valid endpoint is passed after Git's explicit option terminator."""
     marker = "b" * 40
     head = "a" * 40
-    run.side_effect = [subprocess.CompletedProcess([], 0, stdout=head), subprocess.CompletedProcess([], 1)]
+    run.side_effect = [subprocess.CompletedProcess([], 0, stdout=head.encode()), subprocess.CompletedProcess([], 1)]
 
-    with pytest.raises(ValueError, match="not on gathered HEAD"):
+    # the PATH lookup keeps the bare name here, so the argv assertion holds on any host
+    with (
+        mock.patch.object(publisher, "program_command", lambda program, arguments: [program, *arguments]),
+        pytest.raises(ValueError, match="not on gathered HEAD"),
+    ):
         publisher.begin(tmp_path, "main", "CHANGELOG.md", marker_sha=marker, range_start="HEAD")
 
     assert run.call_args.args[0] == ["git", "merge-base", "--is-ancestor", "--end-of-options", marker, head]

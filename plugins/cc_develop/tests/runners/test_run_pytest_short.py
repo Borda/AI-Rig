@@ -53,7 +53,7 @@ def fake_popen(monkeypatch: pytest.MonkeyPatch) -> Callable[..., mock.MagicMock]
         popen = mock.create_autospec(subprocess.Popen, side_effect=lambda *_, **__: _FakePopen(returncode, stdout))
         monkeypatch.setattr(run_pytest_short.subprocess, "Popen", popen)
         monkeypatch.setattr(
-            run_pytest_short, "which", mock.create_autospec(which, side_effect=lambda name: f"/fake/{name}")
+            run_pytest_short, "find_on_path", mock.create_autospec(which, side_effect=lambda name: f"/fake/{name}")
         )
         return popen
 
@@ -132,7 +132,7 @@ def test_passes_through_exit_code(fake_popen: Callable[..., mock.MagicMock]) -> 
     ("output_cap", "returncode"),
     [pytest.param(100, 0, id="complete-output"), pytest.param(2, 4, id="truncated-output")],
 )
-@mock.patch.object(run_pytest_short, "which", autospec=True, return_value=sys.executable)
+@mock.patch.object(run_pytest_short, "find_on_path", autospec=True, return_value=sys.executable)
 def test_closes_real_child_output_pipe(
     mock_which: mock.MagicMock, monkeypatch: pytest.MonkeyPatch, output_cap: int, returncode: int
 ) -> None:
@@ -346,7 +346,7 @@ class TestLogFile:
         assert log.read_text(encoding="utf-8") == "line-1"
 
 
-@mock.patch.object(run_pytest_short, "which", autospec=True, return_value=None)
+@mock.patch.object(run_pytest_short, "find_on_path", autospec=True, return_value=None)
 def test_missing_runner_has_distinct_exit(mock_which: mock.MagicMock) -> None:
     """A missing allowlisted executable is a runner error rather than a red test."""
     assert run_pytest_short.main(["pytest"]) == 127
@@ -358,7 +358,7 @@ def test_timeout_has_distinct_exit(
 ) -> None:
     """An expired subprocess wait cannot be reported as pytest failure."""
     fake_popen()
-    monkeypatch.setattr(_FakePopen, "kill", lambda self: None, raising=False)
+    monkeypatch.setattr(run_pytest_short, "kill_tree", mock.Mock(return_value=True))
     assert run_pytest_short.main(["pytest"]) == 124
 
 

@@ -45,7 +45,6 @@ import argparse
 import json
 import os
 import re
-import shutil
 import stat
 import sys
 import tempfile
@@ -57,8 +56,10 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import find_on_path  # noqa: E402
 from _sentinel_io import sentinel_dir  # noqa: E402
 from resolve_skill_subdir import resolve as resolve_subdir  # noqa: E402
+from write_skill_contract import main as write_skill_contract  # noqa: E402
 
 #: How long a successful tool probe stays valid, in seconds.
 PREFLIGHT_TTL = 4 * 60 * 60
@@ -163,7 +164,7 @@ def probe_tool(name: str, *, state_dir: Path) -> bool:
             return True
     except (OSError, ValueError):
         pass
-    if shutil.which(name) is None:
+    if find_on_path(name) is None:
         return False
     try:
         state_dir.mkdir(parents=True, exist_ok=True)
@@ -313,7 +314,8 @@ def main() -> int:
         print("! BREAKING: audit/templates not found — reinstall the foundry plugin")
         return 1
 
-    Path(".temp/state/skill-contract.md").unlink(missing_ok=True)
+    # The helper reports refused clears. Audit can still prepare its independent session state.
+    write_skill_contract(["--clear"])
     try:
         write_state(
             {

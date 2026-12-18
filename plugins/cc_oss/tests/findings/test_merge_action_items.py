@@ -20,6 +20,7 @@ import pytest
 
 _TAXONOMY = Path(__file__).parents[2] / "skills" / "_shared" / "review-section-taxonomy.md"
 _HEAD = "abc1234" + "d" * 33
+_CYGPATH = r"C:\Program Files\Git\usr\bin\cygpath.EXE"
 
 
 def _write_jsonl(path: Path, records: list[dict]) -> Path:
@@ -736,7 +737,8 @@ class TestRecheckVerdicts:
             pytest.param({}, None, id="verifier-missing"),
         ],
     )
-    @mock.patch("merge_action_items.subprocess.run", autospec=True)
+    @mock.patch("merge_action_items.run_bounded", autospec=True)
+    @mock.patch("_path_executable.find_on_path", new={"cygpath": _CYGPATH}.get)
     @mock.patch.object(mai.sys, "platform", "win32")
     def test_resolves_git_bash_verifier_path_on_windows(
         self, mock_run: mock.MagicMock, tmp_path: Path, review_dir: Path, files: dict[str, str], verdict: str | None
@@ -749,22 +751,22 @@ class TestRecheckVerdicts:
         _write_files(tmp_path, files)
         pointer = "/c/review dir/verify $(touch injected) `payload`.md"
         items = _write_jsonl(tmp_path / "action-items.jsonl", [_gh(1, verify_verdict="CONFIRMED", verify_file=pointer)])
-        mock_run.return_value = subprocess.CompletedProcess([], 0, stdout=str(review_dir / "verify result.md") + "\n")
+        output = f"{review_dir / 'verify result.md'}\n".encode()
+        mock_run.return_value = subprocess.CompletedProcess([], 0, stdout=output)
 
         assert mai.main(_recheck_argv(items, review_dir, _HEAD)) == 0
 
         row = mfi.read_jsonl(items)[0]
         assert (row.get("verify_verdict"), row["verify_file"]) == (verdict, pointer)
-        mock_run.assert_called_once_with(
-            ["cygpath", "-w", pointer], capture_output=True, text=True, check=True, timeout=5
-        )
+        mock_run.assert_called_once_with([_CYGPATH, "-w", pointer], timeout=5)
         assert not (tmp_path / "injected").exists()
 
     @mock.patch(
-        "merge_action_items.subprocess.run",
+        "merge_action_items.run_bounded",
         autospec=True,
-        side_effect=subprocess.CalledProcessError(1, ["cygpath", "-w", "/c/review/verify.md"]),
+        return_value=subprocess.CompletedProcess([], 1),
     )
+    @mock.patch("_path_executable.find_on_path", new={"cygpath": _CYGPATH}.get)
     @mock.patch.object(mai.sys, "platform", "win32")
     def test_blocks_on_verifier_path_conversion_failure(
         self, mock_run: mock.MagicMock, tmp_path: Path, review_dir: Path

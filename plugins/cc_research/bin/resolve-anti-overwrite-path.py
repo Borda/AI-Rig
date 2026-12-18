@@ -30,7 +30,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
-from _path_executable import find_on_path  # noqa: E402
+from _path_executable import program_command, run_bounded  # noqa: E402
 
 _PROG = "resolve-anti-overwrite-path"
 _DEFAULT_BRANCH = "main"
@@ -54,23 +54,14 @@ def _today() -> datetime.date:
 
 def _branch_slug() -> str:
     """Return the current git branch with ``/`` replaced by ``-``; ``main`` when it cannot be determined."""
-    # Never a git.exe that merely sits in the current directory: native Windows would run it before the installed one.
-    git = find_on_path("git")
-    if git is None:
-        return _DEFAULT_BRANCH
     try:
-        result = subprocess.run(  # noqa: S603 - fixed argv, git resolved via find_on_path
-            [git, "branch", "--show-current"],
-            capture_output=True,
-            encoding="utf-8",
-            errors="surrogateescape",
-            check=False,
-            timeout=_GIT_TIMEOUT_SECONDS,
-        )
+        result = run_bounded(program_command("git", ["branch", "--show-current"]), timeout=_GIT_TIMEOUT_SECONDS)
     except (OSError, subprocess.TimeoutExpired):
         return _DEFAULT_BRANCH
+    if result.returncode:
+        return _DEFAULT_BRANCH
     # Only git's line terminator goes: strip() would also drop Unicode whitespace, which a branch name may end in.
-    branch = result.stdout.rstrip("\n").replace("/", "-") if result.returncode == 0 else ""
+    branch = result.stdout.decode("utf-8", "surrogateescape").rstrip("\r\n").replace("/", "-")
     return branch or _DEFAULT_BRANCH
 
 

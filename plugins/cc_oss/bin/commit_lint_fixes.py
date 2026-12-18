@@ -26,13 +26,13 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from shutil import which
 
 # Make trusted bin siblings available when the entry point runs under python -I.
 _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 from _sentinel_io import sentinel_dir  # noqa: E402
 from resolve_commit_hooks import commit_with_hooks  # noqa: E402
 
@@ -57,7 +57,7 @@ class _CommitAbort(RuntimeError):
 
 
 def _resolve(cmd: str) -> str:
-    """Resolve a CLI tool to its absolute path.
+    """Resolve a CLI tool to its absolute path, never to a same-named file that merely sits in the current directory.
 
     Args:
         cmd: Bare executable name (e.g. ``"git"``).
@@ -69,11 +69,10 @@ def _resolve(cmd: str) -> str:
         FileNotFoundError: If ``cmd`` is not present on ``PATH``.
 
     Examples:
-        >>> import shutil
-        >>> _resolve("git") == shutil.which("git")
+        >>> _resolve("git") == find_on_path("git")
         True
     """
-    p = which(cmd)
+    p = find_on_path(cmd)
     if p is None:
         raise FileNotFoundError(f"executable not found on PATH: {cmd}")
     return p
@@ -115,9 +114,7 @@ def _git_output(git: str, *args: str) -> bytes:
     """
     name = next((a for a in args if not a.startswith("--")), "git")
     try:
-        proc = subprocess.run(  # noqa: S603 - argv list, no shell
-            [git, *args], capture_output=True, check=False, timeout=_PLUMBING_TIMEOUT
-        )
+        proc = run_bounded(program_command(git, args), timeout=_PLUMBING_TIMEOUT)
     except (OSError, subprocess.SubprocessError) as exc:
         raise _CommitAbort(f"git {name} could not run: {exc}") from exc
     if proc.returncode != 0:

@@ -12,9 +12,12 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 import sys
 from pathlib import Path
+
+import pytest
 
 #: Body shared by every fake executable; its file stem names the tool it plays.
 _FAKE_TOOL = """\
@@ -47,7 +50,7 @@ def fake_bin(directory: Path, *tools: str, output: str = "", exit_code: int = 0)
     """Create fake executables named ``tools`` in ``directory`` and return the directory.
 
     Args:
-        directory: Directory to create and fill; put it first on ``PATH`` to shadow the real tools.
+        directory: Directory to create and fill. Select it with ``use_fake_installers`` for gate plans.
         tools: Executable names, such as ``uv`` and ``pre-commit``.
         output: Diagnostic every call other than ``uv venv`` writes to standard error.
         exit_code: Status every call other than ``uv venv`` exits with.
@@ -61,12 +64,22 @@ def fake_bin(directory: Path, *tools: str, output: str = "", exit_code: int = 0)
         script = directory / f"{name}.py"
         script.write_text(_FAKE_TOOL, encoding="utf-8")
         if os.name == "nt":
-            (directory / f"{name}.cmd").write_text(f'@"{sys.executable}" "{script}" %*\r\n', encoding="utf-8")
+            (directory / f"{name}.cmd").write_text(f'@"{sys.executable}" "{script}" %*\n', encoding="utf-8")
         else:
             launcher = directory / name
             launcher.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")
             launcher.chmod(launcher.stat().st_mode | stat.S_IXUSR)
     return directory
+
+
+def use_fake_installers(monkeypatch: pytest.MonkeyPatch, directory: Path) -> None:
+    """Use only the fixture installers while keeping Git available for source reads."""
+    # Windows prefers a native executable anywhere on PATH over a .cmd shim, even one in the first directory.
+    which = shutil.which
+    git = which("git")
+    assert git
+    monkeypatch.setenv("PATH", str(directory))
+    monkeypatch.setattr(shutil, "which", lambda name, **kwargs: git if name == "git" else which(name, **kwargs))
 
 
 def tool_calls(directory: Path) -> list[dict]:

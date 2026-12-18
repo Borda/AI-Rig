@@ -7,6 +7,8 @@ functions and through its real command line for ``--append``. The reading rules 
 - an evidence origin naming another prior ledger is refused before anything past the header is read;
 - the prior link is a relative path whose every component resolves the same way on POSIX and Windows hosts;
 - a link target must be a bounded regular file, never a symlink, a directory or a FIFO, and link chains are bounded;
+- a continuation links a prior that kept reviewing past a stop introduced later, carries an open resolver regression
+  from it without stopping again, and still stops on a resolver regression the prior never held open;
 - a round log with CRLF line ends loads, and the identity digest of every schema keeps its exact framing;
 - a new loop records at schema 3: the first round of a schema-2 header is refused, an existing schema-2 loop grows.
 """
@@ -24,6 +26,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+from _final_handoff_support import load_shared_validator
 from _modules import load_module
 from _platform import DIRECTORY_SYMLINKS_AVAILABLE
 
@@ -202,6 +205,315 @@ class TestOriginComparedFirst:
 
         with pytest.raises(ValueError, match=r"^prior-ledger-digest-conflict$"):
             loop.resolve_prior(ledger, origin_digest="f" * 64)
+
+
+def _closed(finding: dict[str, Any]) -> dict[str, Any]:
+    """Return the same finding recorded as verified-fixed."""
+    return dict(finding, disposition="verified-fixed")
+
+
+#: An open finding whose evidence says a resolver edit introduced it.
+_REGRESSED = dict(_finding("regressed"), evidence=[*_ENTRIES, "origin: resolver-edit"])
+
+
+def _regression_prior(tmp_path: Path) -> list[dict[str, Any]]:
+    """Write a prior ledger that stopped on the resolver regression ``regressed``; return its final findings."""
+    first = _round(1, [_finding(name) for name in ("kept", "b", "c", "d")])
+    second = _round(2, [_finding("kept"), *[_closed(_finding(name)) for name in "bcd"], _REGRESSED])
+    prior = _write(tmp_path / "prior-run", [first, second])
+    assert json.loads(_cli(prior).stdout)["reason"] == "resolver-edit"
+    return second["findings"]
+
+
+def _continuation(tmp_path: Path, loop: ModuleType, rounds: list[dict[str, Any]]) -> Path:
+    """Write a continuation run ledger linked to the prior beside it, with the given rounds."""
+    prior = tmp_path / "prior-run" / "loop-ledger.json"
+    return _write(tmp_path / "run", rounds, link=("../prior-run/loop-ledger.json", loop.ledger_digest(prior)))
+
+
+class TestContinuationOfStoppedPrior:
+    """An approved continuation links the stopped prior it resumes and starts its own score series from there."""
+
+    @pytest.mark.parametrize("flag", ["--require-clean", "--early-stop"])
+    def test_direct_prior_self_closure_stays_unresolved(self, tmp_path: Path, loop: ModuleType, flag: str) -> None:
+        """Closing one signature independently cannot hide another closed only by the prior author."""
+        guard, other = _finding("guard"), _finding("other")
+        terminal = _round(2, [_closed(guard), other])
+        terminal["reviewer"] = {"identity": "implementation-author", "independent": False}
+        _write(tmp_path / "prior-run", [_round(1, [guard, other]), terminal])
+        ledger = _continuation(tmp_path, loop, [_round(1, [_closed(other)])])
+
+        refused = _cli(ledger, flag)
+
+        assert refused.returncode == 1, refused
+        assert json.loads(refused.stderr)["errors"] == ["prior-signature-unresolved:guard"]
+        assert not refused.stdout
+
+    @pytest.mark.parametrize(
+        ("disposition", "exit_code"),
+        [pytest.param("verified-fixed", 0, id="unchanged"), pytest.param("rejected", 1, id="replaced")],
+    )
+    def test_direct_prior_preserves_only_unchanged_independent_closure(
+        self, tmp_path: Path, loop: ModuleType, disposition: str, exit_code: int
+    ) -> None:
+        """A terminal self-review may repeat an independent verdict but cannot replace it."""
+        guard, other = _finding("guard"), _finding("other")
+        reviewed = [_closed(guard), other]
+        terminal = _round(3, [dict(guard, disposition=disposition), other])
+        terminal["reviewer"]["independent"] = False
+        _write(tmp_path / "prior-run", [_round(1, [guard, other]), _round(2, reviewed), terminal])
+        ledger = _continuation(tmp_path, loop, [_round(1, [_closed(other)])])
+
+        result = _cli(ledger, "--require-clean")
+
+        assert result.returncode == exit_code, result
+        assert ("prior-signature-unresolved:guard" in result.stderr) == bool(exit_code)
+
+    @pytest.mark.parametrize("flag", ["--require-clean", "--early-stop"])
+    def test_missing_prior_regression_replays_but_cannot_pass_acceptance(
+        self, tmp_path: Path, loop: ModuleType, flag: str
+    ) -> None:
+        """Replay a recorded omission while refusing to accept it as a new verdict."""
+        _write(tmp_path / "prior-run", [_round(1, [_REGRESSED])])
+        ledger = _continuation(tmp_path, loop, [_round(1, [])])
+
+        replay = _cli(ledger)
+        result = _cli(ledger, flag)
+
+        assert replay.returncode == 0, replay.stderr
+        assert json.loads(replay.stdout)["reason"] == "clean"
+        assert result.returncode == 1, result
+        assert json.loads(result.stderr)["errors"] == ["prior-signature-unresolved:regressed"]
+        assert not result.stdout
+
+    @pytest.mark.parametrize(
+        "findings",
+        [
+            pytest.param([], id="omitted"),
+            pytest.param([dict(_closed(_REGRESSED), tier="low")], id="downgraded-closure"),
+            pytest.param([dict(_REGRESSED, structural=True)], id="changed-structure"),
+        ],
+    )
+    def test_invalid_prior_carry_keeps_staged_record_and_log_intact(
+        self, tmp_path: Path, loop: ModuleType, findings: list[dict[str, Any]]
+    ) -> None:
+        """Append refuses to drop or reclassify a pending prior finding before writing any bytes."""
+        pending = dict(_REGRESSED, disposition="fixed-pending-verification")
+        _write(tmp_path / "prior-run", [_round(1, [pending])])
+        ledger = _continuation(tmp_path, loop, [])
+        log = loop.rounds_path(ledger)
+        staged = log.with_name(f"{log.name}.rec")
+        record = json.dumps(_round(1, findings)).encode()
+        staged.write_bytes(record)
+
+        result = _cli(ledger, "--append")
+
+        assert result.returncode == 1, result
+        assert json.loads(result.stderr)["errors"] == ["prior-signature-unresolved:regressed"]
+        assert staged.read_bytes() == record
+        assert not log.exists()
+
+    def test_prior_high_cannot_disappear_behind_eligible_low(self, tmp_path: Path, loop: ModuleType) -> None:
+        """A low finding alone cannot justify early stop when the linked high finding is missing."""
+        ledger = _linked(tmp_path, loop, [_round(1, [dict(_finding("minor"), tier="low")])], prior_schema=2)
+        loaded = loop.read_ledger(ledger)
+
+        assert loop.early_stop_eligibility(loaded.payload, loaded.prior) == (
+            False,
+            "prior-signature-unresolved:carried",
+        )
+
+    @pytest.mark.parametrize("disposition", ["verified-fixed", "rejected"])
+    def test_prior_closure_requires_independent_verdict(
+        self, tmp_path: Path, loop: ModuleType, disposition: str
+    ) -> None:
+        """Only an independent review can close the linked prior finding with evidence."""
+        ledger = _linked(tmp_path, loop, [])
+        closed = dict(_finding("carried"), disposition=disposition, evidence=[*_ENTRIES, "Guard verified at line 3"])
+        record = _round(1, [closed])
+        staged = ledger.with_name("loop-rounds.jsonl.rec")
+        record["reviewer"]["independent"] = False
+        staged.write_text(json.dumps(record), encoding="utf-8")
+        refused = _cli(ledger, "--append")
+        assert refused.returncode == 1, refused
+        assert json.loads(refused.stderr)["errors"] == ["prior-signature-unresolved:carried"]
+
+        record["reviewer"]["independent"] = True
+        staged.write_text(json.dumps(record), encoding="utf-8")
+        accepted = _cli(ledger, "--append", "--require-clean")
+        assert accepted.returncode == 0, accepted.stderr
+        assert json.loads(accepted.stdout)["reason"] == "clean"
+
+    def test_parent_round_retains_independent_closure(self, tmp_path: Path, loop: ModuleType) -> None:
+        """A terminal parent review can repeat an independent verdict without claiming independent coverage."""
+        findings = [_closed(_finding("carried")), _finding("other")]
+        ledger = _linked(tmp_path, loop, [_round(1, findings)])
+        record = _round(2, findings)
+        record["reviewer"] = {"identity": "implementation-author", "independent": False}
+        ledger.with_name("loop-rounds.jsonl.rec").write_bytes(json.dumps(record).encode())
+
+        appended = _cli(ledger, "--append")
+
+        assert appended.returncode == 0, appended.stderr
+        assert json.loads(appended.stdout)["reason"] == "independence-unavailable"
+        assert loop.load_ledger(ledger)["rounds"][-1] == record
+
+    def test_parent_cannot_replace_independent_closure(self, tmp_path: Path, loop: ModuleType) -> None:
+        """A different verdict requires its own independent review."""
+        closed = _closed(_finding("carried"))
+        ledger = _linked(tmp_path, loop, [_round(1, [closed, _finding("other")])])
+        record = _round(2, [dict(closed, disposition="rejected"), _finding("other")])
+        record["reviewer"]["independent"] = False
+        ledger.with_name("loop-rounds.jsonl.rec").write_bytes(json.dumps(record).encode())
+
+        assert loop.append_round(ledger) == ["prior-signature-unresolved:carried"]
+
+    @pytest.mark.parametrize(
+        ("findings", "independent"),
+        [
+            pytest.param([], True, id="omitted"),
+            pytest.param([dict(_closed(_finding("carried")), tier="low")], True, id="downgraded"),
+            pytest.param([_closed(_finding("carried"))], False, id="self-closed"),
+        ],
+    )
+    def test_ancestor_survives_invalid_intermediate_verdict(
+        self, tmp_path: Path, loop: ModuleType, findings: list[dict[str, Any]], independent: bool
+    ) -> None:
+        """A replayable intermediate ledger cannot discharge a prior high finding without a matching review."""
+        record = _round(1, findings)
+        record["reviewer"]["independent"] = independent
+        middle = _linked(tmp_path, loop, [record])
+        link = ("../run/loop-ledger.json", loop.ledger_digest(middle))
+        ledger = _write(tmp_path / "current", [], link=link)
+        assert _cli(middle).returncode == 0
+        ledger.with_name("loop-rounds.jsonl.rec").write_bytes(json.dumps(_round(1, [])).encode())
+        assert loop.append_round(ledger) == ["prior-signature-unresolved:carried"]
+
+        _write(ledger.parent, [_round(1, [])], link=link)
+        refused = _cli(ledger, "--require-clean")
+        assert refused.returncode == 1
+        assert json.loads(refused.stderr)["errors"] == ["prior-signature-unresolved:carried"]
+
+        _write(ledger.parent, [_round(1, [_closed(_finding("carried"))])], link=link)
+        accepted = _cli(ledger, "--require-clean")
+        assert accepted.returncode == 0, accepted.stderr
+
+    def test_independent_intermediate_closure_releases_ancestor(self, tmp_path: Path, loop: ModuleType) -> None:
+        """A later continuation need not close an ancestor twice."""
+        middle = _linked(tmp_path, loop, [_round(1, [_closed(_finding("carried"))])])
+        link = ("../run/loop-ledger.json", loop.ledger_digest(middle))
+        ledger = _write(tmp_path / "current", [_round(1, [])], link=link)
+
+        accepted = _cli(ledger, "--require-clean")
+        assert accepted.returncode == 0, accepted.stderr
+
+    @pytest.fixture
+    def past_stop(self, tmp_path: Path) -> Path:
+        """Write a current-schema prior that kept reviewing past a stop introduced later.
+
+        The prior closes one of four medium findings per review and then all of them (16, 12, 8, 0); the second slow
+        decrease stops a loop today, but the archive was valid when written, so its findings must stay reachable.
+        """
+        signatures = ["a", "b", "c", "d"]
+        rounds = [
+            _round(index, [dict(_finding(name), tier="medium") for name in signatures[:remaining]])
+            for index, remaining in enumerate((4, 3, 2, 0), start=1)
+        ]
+        for record in rounds:
+            open_names = {item["signature"] for item in record["findings"]}
+            closed = [_closed(dict(_finding(name), tier="medium")) for name in signatures if name not in open_names]
+            record["findings"].extend(closed)
+        return _write(tmp_path / "prior-run", rounds)
+
+    def test_links_prior_recorded_past_newer_stop(self, tmp_path: Path, loop: ModuleType, past_stop: Path) -> None:
+        """Historical rounds remain linkable even when today's score stops earlier."""
+        ledger = _write(tmp_path / "run", [], link=("../prior-run/loop-ledger.json", loop.ledger_digest(past_stop)))
+
+        loaded = loop.read_ledger(ledger)
+        archived = _cli(past_stop)
+
+        assert sorted(loaded.prior) == ["a", "b", "c", "d"]
+        assert archived.returncode == 0, archived.stderr
+        assert json.loads(archived.stdout)["scores"] == [16, 12, 8]
+
+    def test_archive_replays_clean_score_past_newer_stop(self, past_stop: Path) -> None:
+        """Only an archive can use the exact four-round score recorded before the slow stop."""
+        validator = load_shared_validator()
+        review = sys.modules[validator._validate_adversarial_loop.__module__]
+        loaded = review._read_adversarial_loop_ledger(past_stop, None)
+        current = review.summarize_ledger(loaded.payload, loaded.prior)
+        assert current["scores"] == [16, 12, 8]
+        counts = dict.fromkeys(current["rounds"][0]["counts"], 0)
+        final = {"index": 4, "score": 0, "counts": counts, "decision": "clean"}
+        recorded = {**current, "reason": "clean", "scores": [16, 12, 8, 0], "rounds": [*current["rounds"], final]}
+
+        assert review._verified_loop_summary(loaded, recorded, archived=True) == recorded
+        with pytest.raises(SystemExit, match=r"^adversarial-loop-summary-mismatch$"):
+            review._verified_loop_summary(loaded, recorded)
+        with pytest.raises(SystemExit, match=r"^adversarial-loop-summary-mismatch$"):
+            review._verified_loop_summary(loaded, {**recorded, "scores": [16, 8, 4, 0]}, archived=True)
+
+    def test_carried_resolver_regression_leaves_continuation_active(self, tmp_path: Path, loop: ModuleType) -> None:
+        """A continuation's baseline and next review keep a prior resolver regression without stopping again.
+
+        The prior stopped because a resolver edit introduced ``regressed``. The continuation carries that finding
+        unchanged into its baseline, and the next independent review still finds it open while closing the other one.
+        """
+        final = _regression_prior(tmp_path)
+        ledger = _continuation(tmp_path, loop, [_round(1, final)])
+        baseline = _cli(ledger)
+        log = loop.rounds_path(ledger)
+        verification = _round(2, [_closed(_finding("kept")), *[_closed(_finding(name)) for name in "bcd"], _REGRESSED])
+        log.with_name(f"{log.name}.rec").write_text(json.dumps(verification), encoding="utf-8")
+
+        appended = _cli(ledger, "--append", "--progress")
+
+        assert baseline.returncode == 0, baseline.stderr
+        assert (json.loads(baseline.stdout)["status"], json.loads(baseline.stdout)["reason"]) == ("active", "baseline")
+        assert appended.returncode == 0, appended.stderr
+        assert (json.loads(appended.stdout)["status"], json.loads(appended.stdout)["reason"]) == (
+            "active",
+            "converging",
+        )
+        assert "resolver-edit regression" not in appended.stderr
+
+    @pytest.mark.parametrize(
+        "change",
+        [pytest.param({"tier": "low"}, id="lower-tier"), pytest.param({"structural": True}, id="structural-change")],
+    )
+    def test_reclassified_resolver_regression_stops_continuation(
+        self, tmp_path: Path, loop: ModuleType, change: dict[str, Any]
+    ) -> None:
+        """A matching signature alone cannot exempt a reclassified regression at the linked baseline."""
+        *others, regression = _regression_prior(tmp_path)
+        ledger = _continuation(tmp_path, loop, [_round(1, [*others, {**regression, **change}])])
+
+        result = _cli(ledger)
+
+        assert result.returncode == 0, result.stderr
+        summary = json.loads(result.stdout)
+        assert (summary["status"], summary["reason"]) == ("stopped", "resolver-edit")
+
+    @pytest.mark.parametrize("stop_round", [pytest.param(1, id="at-baseline"), pytest.param(2, id="after-baseline")])
+    def test_new_resolver_regression_stops_continuation(
+        self, tmp_path: Path, loop: ModuleType, stop_round: int
+    ) -> None:
+        """A resolver regression the prior never held open stops the continuation, at its baseline or later.
+
+        Only the prior's own open regression is carried without a stop; ``fresh`` is a different finding with a
+        resolver-edit origin, first reported in the continuation.
+        """
+        final = _regression_prior(tmp_path)
+        fresh = dict(_finding("fresh"), tier="low", evidence=[*_ENTRIES, "origin: resolver-edit"])
+        later = [_closed(_finding("kept")), *[_closed(_finding(name)) for name in "bcd"], _REGRESSED, fresh]
+        rounds = [_round(1, [*final, fresh])] if stop_round == 1 else [_round(1, final), _round(2, later)]
+        ledger = _continuation(tmp_path, loop, rounds)
+
+        result = _cli(ledger)
+
+        summary = json.loads(result.stdout)
+        assert (summary["status"], summary["reason"]) == ("stopped", "resolver-edit")
+        assert len(summary["scores"]) == stop_round
 
 
 def _origin(prior: Path, loop: ModuleType) -> dict[str, str]:

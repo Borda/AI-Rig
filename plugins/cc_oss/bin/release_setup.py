@@ -37,12 +37,10 @@ from __future__ import annotations
 import argparse
 import os
 import re
-import subprocess
 import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
-from shutil import which
 from urllib.parse import quote
 
 # Make trusted bin siblings available when the entry point runs under python -I.
@@ -50,6 +48,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 from release_append_marker import branch_state_key  # noqa: E402
 from resolve_shared_path import resolve as resolve_plugin_dir  # noqa: E402
 
@@ -71,7 +70,7 @@ def _validate_baseline(ref: str) -> None:
 
 
 def _resolve(cmd: str) -> str:
-    """Resolve a CLI tool to its absolute path.
+    """Resolve a CLI tool to its absolute path, never to a same-named file that merely sits in the current directory.
 
     Args:
         cmd: Bare executable name (e.g. ``"git"``).
@@ -83,11 +82,10 @@ def _resolve(cmd: str) -> str:
         FileNotFoundError: If ``cmd`` is not present on ``PATH``.
 
     Examples:
-        >>> import shutil
-        >>> _resolve("git") == shutil.which("git")
+        >>> _resolve("git") == find_on_path("git")
         True
     """
-    p = which(cmd)
+    p = find_on_path(cmd)
     if p is None:
         raise FileNotFoundError(f"executable not found on PATH: {cmd}")
     return p
@@ -106,14 +104,8 @@ def _git(git_path: str, *args: str) -> str:
     Examples:
         No doctest — subprocess-dependent; covered by pytest.
     """
-    result = subprocess.run(  # noqa: S603
-        [git_path, *args],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=5,
-    )
-    return result.stdout.strip() if result.returncode == 0 else ""
+    result = run_bounded(program_command(git_path, args), timeout=5)
+    return result.stdout.decode("utf-8").strip() if result.returncode == 0 else ""
 
 
 def _git_ok(git_path: str, *args: str) -> bool:
@@ -129,13 +121,7 @@ def _git_ok(git_path: str, *args: str) -> bool:
     Examples:
         No doctest — subprocess-dependent; covered by pytest.
     """
-    result = subprocess.run(  # noqa: S603
-        [git_path, *args],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=5,
-    )
+    result = run_bounded(program_command(git_path, args), timeout=5)
     return result.returncode == 0
 
 
@@ -195,16 +181,18 @@ def _native_temp_dir() -> Path:
         return Path(tempfile.gettempdir() if sys.platform == "win32" else "/tmp")  # noqa: S108 - shell default
     if sys.platform != "win32" or PureWindowsPath(configured).is_absolute():
         return Path(configured)
-    converted = subprocess.run(["cygpath", "-w", configured], capture_output=True, text=True, check=True, timeout=5)  # noqa: S603, S607 - argv list, no shell; cygpath resolved via PATH on purpose
-    return Path(converted.stdout.strip())
+    converted = run_bounded(program_command("cygpath", ["-w", configured]), timeout=5)
+    converted.check_returncode()
+    return Path(converted.stdout.decode("utf-8").strip())
 
 
 def _shell_path(path: str) -> str:
     """Emit paths in Git Bash syntax when native Python is called from that shell."""
     if sys.platform != "win32" or not PureWindowsPath(path).is_absolute():
         return path
-    converted = subprocess.run(["cygpath", "-u", path], capture_output=True, text=True, check=True, timeout=5)  # noqa: S603, S607 - argv list, no shell; cygpath resolved via PATH on purpose
-    return converted.stdout.strip()
+    converted = run_bounded(program_command("cygpath", ["-u", path]), timeout=5)
+    converted.check_returncode()
+    return converted.stdout.decode("utf-8").strip()
 
 
 def _resolve_skill_dir() -> str:

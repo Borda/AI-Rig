@@ -34,7 +34,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
-from _path_executable import find_on_path, launch_command  # noqa: E402
+from _path_executable import find_on_path, launch_command, run_bounded  # noqa: E402
 
 DEFAULT_GIT_TIMEOUT_S = 5
 # Keep the millisecond timeout representable by poll's signed 32-bit argument.
@@ -92,13 +92,7 @@ def _git(repo_root: str, args: list[str], timeout: float) -> str | None:
         command = launch_command(str(Path(git).absolute()), ["-C", repo_root, *args])
         if command is None:
             return None
-        completed = subprocess.run(  # noqa: S603 - launch_command protects batch arguments
-            command,
-            capture_output=True,
-            stdin=subprocess.DEVNULL,
-            timeout=timeout,
-            check=False,
-        )
+        completed = run_bounded(command, timeout=timeout)
     except (OSError, OverflowError, UnicodeError, subprocess.SubprocessError):
         return None
     return completed.stdout.decode("utf-8", errors="replace").strip() if completed.returncode == 0 else None

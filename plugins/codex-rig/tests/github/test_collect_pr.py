@@ -6,7 +6,7 @@ import json
 import subprocess
 import sys
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from threading import Event
 from types import ModuleType
 from typing import Any
@@ -21,6 +21,7 @@ BASE_OID = "a" * 40
 HEAD_OID = "b" * 40
 CONNECTION_RESET = b"connection reset by peer"
 PR_17_URL = "https://github.com/Borda/AI-Rig/pull/17"
+REVIEW_ALLOCATION = "2026-01-02T03-05-05-123456Z-pr-17-child"
 
 
 def _review_worktree_add(output: Path) -> list[str]:
@@ -428,7 +429,7 @@ def _fixture_which(command: str) -> str:
 
 def _stub_which(monkeypatch: pytest.MonkeyPatch, module: ModuleType) -> None:
     """Make command discovery deterministic so tests never depend on the host's installed tools."""
-    monkeypatch.setattr(module.shutil, "which", _fixture_which)
+    monkeypatch.setattr(module, "find_on_path", _fixture_which)
 
 
 def _configure_collector(monkeypatch: pytest.MonkeyPatch, module: ModuleType, runner: Callable[..., Any]) -> None:
@@ -1167,6 +1168,63 @@ def test_collect_pr_fetches_fork_head_before_creating_review_worktree(
     assert head["local_head"] == head["expected_head_oid"] == HEAD_OID
     assert head["head_matches_pr_metadata"] is True
     assert not any("--force" in argv or argv[:2] == ["git", "pull"] for argv in calls)
+
+
+@pytest.mark.parametrize(
+    ("reports", "destination"),
+    [
+        pytest.param(".reports/codex", "pr", id="direct"),
+        pytest.param(".reports/codex", "artifacts/pr", id="nested"),
+        pytest.param(".git/codex-rig/reports", "pr", id="managed"),
+    ],
+)
+def test_nested_review_collection_requires_run_root(
+    reports: str, destination: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Prevent promotion from moving a registered worktree inside the review run."""
+    module = _load_collector()
+    runner = FakeRunner(current_head_oid=HEAD_OID, cross_repository=True)
+    _configure_collector(monkeypatch, module, runner)
+    run = tmp_path / reports / "code-review" / REVIEW_ALLOCATION
+    run.mkdir(parents=True)
+    entry = {"schema_version": 1, "allocated_as": run.name, "pr_url": PR_17_URL}
+    (run / "review-entry.json").write_text(json.dumps(entry), encoding="utf-8")
+
+    assert module.collect_pr(target="17", output=run / destination, checkout=True, timeout_seconds=5) == 2
+    refusal = capsys.readouterr().err
+    assert f"--out set to {run.resolve()}" in refusal
+    assert not runner.calls
+    assert not (run / destination).exists()
+    assert module.collect_pr(target="17", output=run, checkout=True, timeout_seconds=5) == 0
+    assert json.loads((run / "local-checkout.json").read_text())["command"] == " ".join(_review_worktree_add(run))
+
+
+def test_promoted_windows_review_detects_only_nested_outputs() -> None:
+    """Keep the original promoted directory as the retry target with Windows separators."""
+    module = _load_collector()
+    run = PureWindowsPath("C:/project/.reports/codex/code-review/pr-17/run-001")
+    assert module._enclosing_review_run(run / "artifacts/pr") == run
+    assert module._enclosing_review_run(run) is None
+    assert module._enclosing_review_run(run / ".reports/codex/code-remediate/pr") is None
+
+
+@pytest.mark.parametrize(
+    "ancestor", [".", ".reports/codex", ".reports/codex/code-review", ".reports/codex/code-review/misc"]
+)
+def test_review_checkout_ignores_unrelated_markers(
+    ancestor: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unrelated files above or inside the report tree cannot redirect collection."""
+    module = _load_collector()
+    runner = FakeRunner(current_head_oid=HEAD_OID, cross_repository=True)
+    _configure_collector(monkeypatch, module, runner)
+    marker = tmp_path / ancestor / "review-entry.json"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(json.dumps({"pr_url": PR_17_URL}), encoding="utf-8")
+    output = tmp_path / ".reports/codex/code-review" / ("misc/pr" if ancestor.endswith("misc") else REVIEW_ALLOCATION)
+
+    assert module.collect_pr(target="17", output=output, checkout=True, timeout_seconds=5) == 0
+    assert json.loads((output / "local-checkout.json").read_text())["command"] == " ".join(_review_worktree_add(output))
 
 
 def test_collect_pr_isolates_review_even_when_main_is_already_at_pr_head(

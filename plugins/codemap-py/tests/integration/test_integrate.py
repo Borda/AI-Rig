@@ -1497,18 +1497,17 @@ class TestWindowsQuoting:
     def test_resolve_builds_quoted_line_for_safe_argv(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         """A safe argv on a Windows batch launcher resolves to one quoted shell command line.
 
-        The launcher path is quoted and the clean arguments follow, and the caller is told to use a shell.
+        The launcher path and every argument are quoted individually.
         """
         fake_cmd = tmp_path / "claude.cmd"
         _seed(fake_cmd, "@echo off\n")
         monkeypatch.setattr(integration.shutil, "which", lambda name: str(fake_cmd))
 
-        resolved, shell = integration._resolve_native_command(
+        resolved = integration._resolve_native_command(
             ["claude", "plugin", "install", "oss@borda-ai-rig"], windows=True
         )
 
-        assert shell is True
-        assert resolved == f'"{fake_cmd}" plugin install oss@borda-ai-rig'
+        assert resolved == f'"{fake_cmd}" "plugin" "install" "oss@borda-ai-rig"'
 
 
 class TestDemo:

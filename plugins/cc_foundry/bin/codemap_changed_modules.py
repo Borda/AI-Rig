@@ -31,20 +31,18 @@ would otherwise quote or that contains a comma still resolves.
 from __future__ import annotations
 
 import argparse
+import codecs
 import json
 import os
-import re
-import shutil
 import subprocess
 import sys
-import tempfile
+import unicodedata
 from collections.abc import Mapping, Sequence
-from contextlib import suppress
 from pathlib import Path
-from typing import BinaryIO
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from _path_executable import find_on_path, program_command, run_bounded
 from resolve_centrality import build_maps, ordered_modules
 
 #: Fallback comparison ref when the remote does not advertise a default branch.
@@ -54,15 +52,44 @@ DEFAULT_CAP = 10
 #: Upper bounds for the child processes, so a stuck git or index query never holds an agent's pre-flight.
 _GIT_TIMEOUT_S = 30
 _CODEMAP_TIMEOUT_S = 60
-#: Executable suffixes Windows tries when ``PATHEXT`` is unset, as ``shutil.which`` does.
-_DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD"
 _BATCH_SUFFIXES = (".bat", ".cmd")
-_BATCH_SAFE_ARGUMENT = re.compile(r"[A-Za-z0-9_.:/\\@+~ -]*")
+_BATCH_PUNCTUATION = "_.:/\\@+~ -"
+#: Unicode categories of ordinary letters and decimal digits.
+_PLAIN_CATEGORIES = frozenset({"Lu", "Ll", "Lt", "Lo", "Nd"})  # codespell:ignore nd
+# Check the system defaults (CP_ACP and CP_OEMCP) and legacy Windows mappings regardless of locale.
+_ANSI_PAGES = (0, 874, 932, 936, 949, 950, 1361, *range(1250, 1259))
+_OEM_PAGES = (1, 437, 720, 737, 775, 850, 852, 855, 857, 858, 860, 861, 862, 863, 864, 865, 866, 869)
 
 
-def launcher_accepts(launcher: str, arguments: Sequence[str]) -> bool:
-    """Allow batch launchers only plain ASCII arguments that cmd.exe treats as data."""
-    return not launcher.lower().endswith(_BATCH_SUFFIXES) or all(map(_BATCH_SAFE_ARGUMENT.fullmatch, arguments))
+def _plain_batch_text(text: str) -> bool:
+    """Allow path punctuation, decimal digits and letters except modifiers such as the circumflex accent."""
+    return all(char in _BATCH_PUNCTUATION or unicodedata.category(char) in _PLAIN_CATEGORIES for char in text)
+
+
+def _safe_batch_path(path: str) -> bool:
+    """Check Windows best-fit conversions without changing the path passed to the launcher."""
+    if os.name != "nt":
+        return True
+    # Windows' replace mode enables best-fit substitutions. Check decoded characters, since a
+    # multibyte trail byte can look like a pipe. Only the probe may contain replacement '?'.
+    try:
+        for page in (*_ANSI_PAGES, *_OEM_PAGES):
+            data, _ = codecs.code_page_encode(page, path, "replace")
+            projected, _ = codecs.code_page_decode(page, data, "strict", True)
+            if not _plain_batch_text(projected.replace("?", "")):
+                return False
+    except (OSError, UnicodeError):
+        return False
+    return True
+
+
+def launcher_accepts(launcher: str, arguments: Sequence[str], *, unicode_paths: bool = False) -> bool:
+    """Allow plain ASCII batch arguments and opt in to checked Unicode for paths only."""
+    if not launcher.lower().endswith(_BATCH_SUFFIXES):
+        return True
+    return all(
+        _plain_batch_text(arg) and (arg.isascii() or (unicode_paths and _safe_batch_path(arg))) for arg in arguments
+    )
 
 
 def find_executable(name: str, environ: Mapping[str, str] | None = None) -> str | None:
@@ -70,7 +97,7 @@ def find_executable(name: str, environ: Mapping[str, str] | None = None) -> str 
 
     Args:
         name: Program name without a directory or suffix.
-        environ: Environment supplying ``PATH`` and ``PATHEXT``; defaults to ``os.environ``.
+        environ: Environment supplying the search path. Windows suffixes come from the process environment.
 
     Returns:
         The executable's path, or ``None`` when no ``PATH`` directory holds it.
@@ -79,75 +106,33 @@ def find_executable(name: str, environ: Mapping[str, str] | None = None) -> str 
         >>> find_executable("no-such-program-anywhere", {"PATH": ""}) is None
         True
     """
-    environ = os.environ if environ is None else environ
-    search = environ.get("PATH", "")
-    if sys.platform != "win32":
-        return shutil.which(name, path=search)
-    suffixes = [suffix for suffix in (environ.get("PATHEXT") or _DEFAULT_PATHEXT).split(os.pathsep) if suffix]
-    for directory in filter(None, search.split(os.pathsep)):
-        for suffix in suffixes:
-            candidate = Path(directory, name + suffix)
-            if candidate.is_file():
-                return str(candidate)
-    return None
+    found = find_on_path(name, path=None if environ is None else environ.get("PATH", ""))
+    # A relative PATH entry must not be interpreted again against run_capture's child cwd.
+    return os.path.abspath(found) if found else None
 
 
 class CleanupError(RuntimeError):
     """A timed-out launcher may still have descendants, so no further queries may start."""
 
 
-def _run_batch(command: Sequence[str], output: BinaryIO, timeout: float, cwd: Path | None) -> int:
-    """Keep the Windows launcher alive until taskkill can identify the entire timed-out tree."""
-    taskkill = find_executable("taskkill")
-    if taskkill is None:
-        raise FileNotFoundError("taskkill unavailable for batch timeout handling")
-    process = subprocess.Popen(  # noqa: S603 - resolved launcher and validated batch arguments
-        command, stdout=output, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, cwd=cwd
-    )
-    try:
-        return process.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        kill = [taskkill, "/PID", str(process.pid), "/T", "/F"]
-        try:
-            status = subprocess.run(kill, capture_output=True, timeout=30, check=False).returncode  # noqa: S603
-            if status == 255 and process.poll() is not None:
-                # A child may have exited during termination. Confirm the tree is gone.
-                retry = subprocess.run(kill, capture_output=True, timeout=30, check=False)  # noqa: S603
-                status = 0 if retry.returncode == 128 else retry.returncode
-            if status:
-                raise OSError(f"taskkill exited {status}")
-            process.wait(timeout=30)
-        except (OSError, subprocess.TimeoutExpired) as error:
-            # A failed launcher kill must never mask the fatal tree cleanup error.
-            with suppress(OSError, subprocess.TimeoutExpired):
-                process.kill()
-                process.wait(timeout=30)
-            raise CleanupError(f"cannot confirm query tree termination: {error}") from error
-        raise
-
-
 def run_capture(command: Sequence[str], timeout: float, cwd: Path | None = None) -> tuple[int, str]:
-    """Capture query output without waiting for descendants to close inherited pipes after a launcher timeout."""
-    # Windows subprocess.run drains pipes after killing a timed-out launcher. A regular file needs no EOF signal.
-    with tempfile.TemporaryFile() as output:
-        if sys.platform == "win32" and command[0].lower().endswith(_BATCH_SUFFIXES):
-            status = _run_batch(command, output, timeout, cwd)
-        else:
-            status = subprocess.run(  # noqa: S603 - resolved argv, no shell
-                command,
-                stdout=output,
-                stderr=subprocess.DEVNULL,
-                stdin=subprocess.DEVNULL,
-                cwd=cwd,
-                timeout=timeout,
-                check=False,
-            ).returncode
-        output.seek(0)
-        data = output.read()
-        # Git path bytes must survive both newline handling and non-UTF-8 POSIX names.
-        git_paths = len(command) > 1 and command[1] in {"diff", "rev-parse"}
-        text = os.fsdecode(data) if os.name == "posix" and git_paths else data.decode("utf-8", "replace")
-        return (128 - status if status < 0 else status), text
+    """Capture a resolved query without waiting indefinitely for descendants holding its pipes."""
+    argv = program_command(command[0], command[1:])
+    # A resolved POSIX script with a batch suffix still needs a native argument vector.
+    if isinstance(argv, str) and sys.platform != "win32":
+        argv = list(command)
+    try:
+        done = run_bounded(argv, timeout=timeout, cwd=cwd)
+    except subprocess.TimeoutExpired as error:
+        # Older runners supply no confirmation. Never start another batch query on ambiguous cleanup.
+        if isinstance(argv, str) and getattr(error, "cleanup_confirmed", False) is not True:
+            raise CleanupError("cannot confirm query tree termination after batch timeout") from error
+        raise
+    # Git path bytes must survive both newline handling and non-UTF-8 POSIX names.
+    git_paths = len(command) > 1 and command[1] in {"diff", "rev-parse"}
+    text = os.fsdecode(done.stdout) if os.name == "posix" and git_paths else done.stdout.decode("utf-8", "replace")
+    status = done.returncode
+    return (128 - status if status < 0 else status), text
 
 
 def _run(command: list[str], timeout: float) -> str | None:

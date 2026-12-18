@@ -99,7 +99,7 @@ class TestResolveRoot:
         assert "Symbols: 2" in out
         assert "external" in out
 
-    @mock.patch("subprocess.check_output", autospec=True, return_value=b"/some/git/root")
+    @mock.patch.object(_mod, "checked_output", autospec=True, return_value=b"/some/git/root")
     def test_falls_back_to_git_toplevel(self, mock_git: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         """Without ``--root`` in SCAN_ARGS, the root is ``git rev-parse --show-toplevel``.
 
@@ -112,7 +112,7 @@ class TestResolveRoot:
         assert result == "/some/git/root"
         mock_git.assert_called_once()
 
-    @mock.patch("subprocess.check_output", autospec=True, side_effect=Exception("no git"))
+    @mock.patch.object(_mod, "checked_output", autospec=True, side_effect=Exception("no git"))
     def test_falls_back_to_cwd_when_git_unavailable(
         self, mock_git: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
@@ -333,7 +333,7 @@ class TestArgparse:
         assert exc_info.value.code == 0
         assert "scan-stats.py" in capsys.readouterr().out
 
-    @mock.patch("subprocess.check_output", autospec=True)
+    @mock.patch.object(_mod, "checked_output", autospec=True)
     def test_golden_call_site_scan_args_env(
         self,
         mock_git: mock.Mock,

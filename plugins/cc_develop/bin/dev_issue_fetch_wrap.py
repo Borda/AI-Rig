@@ -42,6 +42,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import program_command, run_bounded  # noqa: E402
 from _sentinel_io import sentinel_dir  # noqa: E402
 from dev_run_dir import write_atomic  # noqa: E402  # sibling bin/ script; atomic, link-safe sentinel writes
 from issue_fetch import is_valid_repo  # noqa: E402  # sibling bin/ script; one definition of the --repo shape
@@ -99,13 +100,11 @@ def _fetch(bin_dir: Path, args: str, repo_name: str) -> tuple[str, int]:
     stderr is discarded, matching the shell original's `2>/dev/null` — including the interpreter-missing case, whose
     message that redirect also swallowed (exit 127).
     """
-    cmd = [sys.executable, str(bin_dir / "issue_fetch.py"), args]
+    cmd = [str(bin_dir / "issue_fetch.py"), args]
     if repo_name:
         cmd += ["--repo", repo_name]
     try:
-        proc = subprocess.run(  # noqa: S603 - argv list, no shell; sibling script path
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False, timeout=_FETCH_TIMEOUT_S
-        )
+        proc = run_bounded(program_command(sys.executable, cmd), timeout=_FETCH_TIMEOUT_S)
         # issue_fetch.py emits UTF-8 independently of the wrapper's locale.
         body = proc.stdout.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
     except OSError:

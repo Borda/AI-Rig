@@ -13,6 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
+import _path_executable
 import codemap_changed_modules as ccm
 import pytest
 
@@ -309,5 +310,7 @@ def test_windows_lookup_ignores_current_directory_program(tmp_path: Path, monkey
     """On native Windows only a directory that ``PATH`` names is searched, never the working directory."""
     (tmp_path / "codemap-py.EXE").write_text("", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(ccm.sys, "platform", "win32")
+    monkeypatch.setattr(_path_executable, "_WINDOWS", True)
+    monkeypatch.setattr(shutil, "which", lambda name, **kwargs: str(tmp_path / "codemap-py.EXE"))
+    monkeypatch.setenv("PATHEXT", ".EXE")
     assert ccm.find_executable("codemap-py", {"PATH": str(tmp_path / "empty"), "PATHEXT": ".EXE"}) is None

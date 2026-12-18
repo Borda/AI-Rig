@@ -26,11 +26,18 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import os
 import shlex
 import subprocess
 import sys
 from pathlib import Path
-from shutil import which
+
+# Isolated Python omits the script directory.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+import _path_executable  # noqa: E402
 
 #: The only pytest launch commands this gate will run, so an arbitrary command cannot be passed through it.
 _PYTEST_ALLOWLIST: frozenset[str] = frozenset(
@@ -77,24 +84,6 @@ def _validate_target_in_cwd(target: str) -> None:
         sys.exit(1)
 
 
-def _resolve(cmd: str) -> str:
-    """Resolve ``cmd`` to an absolute path using ``shutil.which``.
-
-    Args:
-        cmd: Bare executable name (e.g. ``"pytest"``, ``"uv"``, ``"python"``).
-
-    Returns:
-        Absolute path to the executable.
-
-    Raises:
-        FileNotFoundError: If ``cmd`` is not present on ``PATH``.
-    """
-    resolved = which(cmd)
-    if resolved is None:
-        raise FileNotFoundError(f"executable not found on PATH: {cmd}")
-    return resolved
-
-
 def main(argv: list[str] | None = None) -> int:
     """Entry point — mirrors ``pytest-gate.sh`` behaviour.
 
@@ -131,14 +120,16 @@ def main(argv: list[str] | None = None) -> int:
     _validate_target_in_cwd(target)
 
     parts = shlex.split(pytest_cmd)
-    parts[0] = _resolve(parts[0])
-    # stdout/stderr inherited from caller — full output streams as bash version did.
-    result = subprocess.run(  # noqa: S603 — allowlisted cmd + resolved binary, no shell.
-        [*parts, "--tb=short", target, "-v"],
-        check=False,
-        timeout=120,  # 2-min cap; pytest_gate is the inner-loop fast-iteration variant
-    )
-    return result.returncode
+    command = _path_executable.program_command(parts[0], [*parts[1:], "--tb=short", target, "-v"])
+    # launch-ok: inherit terminal streams and stop the tree with kill_tree on timeout.
+    child = subprocess.Popen(command, start_new_session=os.name != "nt")  # noqa: S603 - validated arguments
+    try:
+        # launch-ok: kill_tree also bounds the final wait for the leader.
+        return child.wait(timeout=120)
+    except BaseException:
+        if not _path_executable.kill_tree(child):
+            print("pytest_gate: runner cleanup unconfirmed", file=sys.stderr)
+        raise
 
 
 if __name__ == "__main__":

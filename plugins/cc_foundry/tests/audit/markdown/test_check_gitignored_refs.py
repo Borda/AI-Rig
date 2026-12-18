@@ -216,7 +216,7 @@ class TestScanFile:
 class TestIsIgnored:
     """Covers the ``git check-ignore`` boundary of is_ignored()."""
 
-    @mock.patch("check_gitignored_refs.subprocess.run", autospec=True)
+    @mock.patch("check_gitignored_refs.run_bounded", autospec=True)
     def test_git_error_fails_closed(self, mock_run: mock.Mock, tmp_path: Path) -> None:
         """A git execution error must not be treated as a clean non-ignored path.
 
@@ -229,7 +229,7 @@ class TestIsIgnored:
         with pytest.raises(RuntimeError, match="git check-ignore failed"):
             cgr.is_ignored(tmp_path / ".plans" / "active" / "plan_secret-design.md", tmp_path)
 
-    @mock.patch("check_gitignored_refs.subprocess.run", autospec=True)
+    @mock.patch("check_gitignored_refs.run_bounded", autospec=True)
     def test_git_call_is_time_bounded(self, mock_run: mock.Mock, tmp_path: Path) -> None:
         """The ``git check-ignore`` call carries the module timeout so a hung git cannot stall the hook."""
         mock_run.return_value = subprocess.CompletedProcess([], 1)

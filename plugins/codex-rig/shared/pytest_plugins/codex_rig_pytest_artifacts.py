@@ -38,6 +38,7 @@ import functools
 import inspect
 import json
 import os
+import runpy
 import shlex
 import shutil
 import subprocess
@@ -48,6 +49,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+
+# Loading the trusted source directly keeps the shared directory off the project's module path.
+find_on_path = runpy.run_path(str(Path(__file__).resolve().parents[1] / "_path_executable.py"))["find_on_path"]
 
 if TYPE_CHECKING:
     from execnet import XSpec
@@ -113,7 +117,7 @@ def _protect_pytest_children(config: pytest.Config, root: Path) -> None:
                 executable = directory / program
             else:
                 search = os.get_exec_path(None if os.name == "nt" else environment)
-                found = shutil.which(str(program), path=os.pathsep.join(str(directory / entry) for entry in search))
+                found = find_on_path(str(program), path=os.pathsep.join(str(directory / entry) for entry in search))
                 executable = Path(found) if found else None
             # The same installed console can be reached through a symlink or a noncanonical PATH entry.
             if executable is None or not any(

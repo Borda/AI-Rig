@@ -34,12 +34,12 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from shutil import which
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import check_bridge
 import get_plugin_install_path
+from _path_executable import find_on_path, program_command, run_bounded
 from _sentinel_io import write_private_text
 
 _PREFLIGHT_TTL = 14400  # 4 hours in seconds
@@ -136,20 +136,14 @@ def _check_gh() -> int | None:
         ``1`` when ``gh`` is missing or unauthenticated (error already printed);
         ``None`` on success.
     """
-    gh = which("gh")
+    gh = find_on_path("gh")
     if _preflight_ok("gh"):
         print("gh: ok (cached)", file=sys.stderr)
     elif gh:
-        auth_proc = subprocess.run(  # noqa: S603
-            [gh, "auth", "status"],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=10,
-        )
+        auth_proc = run_bounded(program_command(gh, ["auth", "status"]), timeout=10)
         if auth_proc.returncode == 0:
             _preflight_pass("gh")
-            all_output = auth_proc.stdout + auth_proc.stderr
+            all_output = auth_proc.stdout.decode("utf-8") + auth_proc.stderr.decode("utf-8")
             auth_line = next((ln.strip() for ln in all_output.splitlines() if "Logged in" in ln), "")
             print(f"gh: ok ({auth_line})", file=sys.stderr)
         else:
@@ -169,31 +163,20 @@ def _sync_git_state(git: str) -> int | None:
 
     Args:
         git: Absolute path to the git binary (must be non-empty — caller only invokes
-            this when ``which("git")`` resolved).
+            this when ``find_on_path("git")`` resolved).
 
     Returns:
         ``1`` when fetching origin failed (error already printed); ``None`` otherwise.
     """
-    remote_proc = subprocess.run(  # noqa: S603
-        [git, "remote", "-v"],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=3,
-    )
+    remote_proc = run_bounded(program_command(git, ["remote", "-v"]), timeout=3)
     if remote_proc.stdout:
-        print(remote_proc.stdout, file=sys.stderr, end="")
+        print(remote_proc.stdout.decode("utf-8"), file=sys.stderr, end="")
 
     # Always fetch origin so origin/$BASE_REF is current before Step 5 merges it.
     # Conditional fetch (gated on current branch having @{u}) left origin/$BASE_REF stale
     # when invoked from a branch with no upstream tracking ref.
     try:
-        fetch_proc = subprocess.run(  # noqa: S603
-            [git, "fetch", "origin"],
-            capture_output=True,
-            check=False,
-            timeout=30,
-        )
+        fetch_proc = run_bounded(program_command(git, ["fetch", "origin"]), timeout=30)
     except (OSError, subprocess.SubprocessError) as exc:
         print(f"Pre-flight failed: cannot fetch origin — {exc}", file=sys.stderr)
         return 1
@@ -251,7 +234,7 @@ def main(argv: list[str] | None = None) -> int:
     if rc is not None:
         return rc
 
-    git = which("git")
+    git = find_on_path("git")
     if git:
         rc = _sync_git_state(git)
         if rc is not None:

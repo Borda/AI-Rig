@@ -104,17 +104,28 @@ class _Scan:
     failures: list[tuple[str, str]] = field(default_factory=list)
 
     def walk_error(self, error: OSError) -> None:
-        """Record a directory ``os.walk`` could not list."""
+        """Record a directory or entry that the inventory could not inspect."""
         self.failures.append((str(error.filename), error.strerror or type(error).__name__))
 
     def entries(self, root: Path) -> list[str]:
         """Return every non-directory entry below ``root`` as a POSIX path that starts with ``root``; links included."""
         found = []
-        for dirpath, dirnames, filenames in os.walk(root, onerror=self.walk_error, followlinks=False):
-            base = Path(dirpath).as_posix()
-            found.extend(f"{base}/{name}" for name in filenames)
-            # walk classifies a link by its destination even when it never descends into it.
-            found.extend(f"{base}/{name}" for name in dirnames if os.path.islink(os.path.join(dirpath, name)))
+        # Keep directory depth off the Python stack on versions with recursive os.walk.
+        pending = [os.fspath(root)]
+        while pending:
+            try:
+                directory = pending.pop()
+                base = Path(directory).as_posix()
+                with os.scandir(directory) as entries:
+                    for entry in entries:
+                        # walk classifies a link by its destination even when it never descends into it.
+                        # Classify the entry itself so directory links stay in the inventory as leaves.
+                        if entry.is_dir(follow_symlinks=False):
+                            pending.append(entry.path)
+                        else:
+                            found.append(f"{base}/{entry.name}")
+            except OSError as error:
+                self.walk_error(error)
         return found
 
     def regular(self, path: str) -> bool:

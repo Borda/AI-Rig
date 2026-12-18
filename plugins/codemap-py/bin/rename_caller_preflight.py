@@ -54,12 +54,12 @@ import ast
 import hashlib
 import json
 import os
-import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 import tokenize
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
@@ -74,11 +74,16 @@ _SRC = Path(__file__).resolve().parent.parent / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from _sentinel_io import sentinel_dir, write_private_text  # noqa: E402
+from _sentinel_io import check_session_directory, sentinel_dir, write_private_text  # noqa: E402
 from codemap_py import scanner  # noqa: E402  (needs the sys.path insert above)
+from codemap_py._process import find_on_path, run_text  # noqa: E402
 from codemap_py.scanner.calls import resolve_call, resolve_call_chain  # noqa: E402
-from codemap_py.scanner.imports import _statement_bound_names, _unpacked_target_names  # noqa: E402
-from codemap_py.scanner.receivers import _own_nodes, _self_name, extract_receiver_facts  # noqa: E402
+from codemap_py.scanner.imports import (  # noqa: E402
+    _COMPREHENSION_SCOPES,
+    _statement_bound_names,
+    _unpacked_target_names,
+)
+from codemap_py.scanner.receivers import _opaque_names, _own_nodes, _self_name, extract_receiver_facts  # noqa: E402
 from codemap_py.schema import VALID_CALL_RESOLUTIONS  # noqa: E402
 from find_decorated_refs import _reachable_tree, _scope_statements  # noqa: E402
 
@@ -265,6 +270,33 @@ def first_line(tree: ast.Module, lines: list[str], start: int, end: int) -> int:
     return found
 
 
+def _declared_names(node: ast.AST) -> set[str] | None:
+    """Return the names a declaration-like node binds or rebinds, or ``None`` for any other node."""
+    if isinstance(node, getattr(ast, "TypeAlias", ())):
+        return {node.name.id}
+    if isinstance(node, (ast.Global, ast.Nonlocal)):
+        return set(node.names)
+    if isinstance(node, ast.NamedExpr):
+        return {node.target.id}
+    return None
+
+
+def _binding_names(node: ast.AST, sites: dict[str, list[ast.AST]]) -> set[str]:
+    """Identify names introduced or invalidated at one binding site."""
+    declared = _declared_names(node)
+    if declared is not None:
+        return declared
+    if isinstance(node, (*_DEFINITIONS, ast.pattern, ast.Delete)):
+        return set(_opaque_names(node))
+    if isinstance(node, ast.AnnAssign) and node.value is None:
+        # A bare annotation declares a local, but does not replace an existing value.
+        return _unpacked_target_names(node.target) - sites.keys()
+    if isinstance(node, ast.ImportFrom) and node.names[0].name == "*":
+        # Unknown exports can replace any earlier module binding.
+        return set(sites)
+    return _statement_bound_names(node, _unpacked_target_names)
+
+
 def _bindings(scope: ast.AST) -> dict[str, list[ast.AST]]:
     """Collect binding sites in one namespace, keeping nested function bodies separate."""
     sites: dict[str, list[ast.AST]] = {}
@@ -274,33 +306,65 @@ def _bindings(scope: ast.AST) -> dict[str, list[ast.AST]]:
                 sites[arg.arg] = [arg]
     body = [ast.Expr(scope.body)] if isinstance(scope, ast.Lambda) else scope.body
     for node in _own_nodes(body):
-        if isinstance(node, _DEFINITIONS):
-            names = {node.name}
-        elif isinstance(node, ast.NamedExpr):
-            names = {node.target.id}
-        elif isinstance(node, ast.AnnAssign) and node.value is None:
+        if isinstance(node, (ast.With, ast.AsyncWith)):
+            # Each context expression runs before its own target and after the preceding targets.
             continue
+        if isinstance(node, ast.withitem) and node.optional_vars is not None:
+            node = node.optional_vars
+            names = _unpacked_target_names(node)
         else:
-            names = _statement_bound_names(node, _unpacked_target_names)
+            names = _binding_names(node, sites)
+        if isinstance(node, ast.ClassDef):
+            # The scanner visits bases and decorators but omits keyword values, which also run in this scope.
+            for expr in _own_nodes([ast.Expr(keyword.value) for keyword in node.keywords]):
+                if isinstance(expr, ast.NamedExpr):
+                    sites.setdefault(expr.target.id, []).append(expr)
         for name in names:
             sites.setdefault(name, []).append(node)
     return sites
 
 
-def _comprehension_shadows(scope: ast.AST, child: ast.AST, name: str) -> bool:
-    """Check for a comprehension target shadowing a name outside the first iterable."""
-    if not isinstance(scope, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
-        return False
-    if child is scope.generators[0].iter:
-        return False
-    return any(name in _unpacked_target_names(gen.target) for gen in scope.generators)
+def _scope_bindings(tree: ast.Module, parents: dict[ast.AST, ast.AST]) -> dict[ast.AST, dict[str, list[ast.AST]]]:
+    """Mark names reachable by nested writers even when the invocation order is unknown."""
+    scopes = {tree: _bindings(tree)}
+    for node in parents:
+        if isinstance(node, (*_DEFINITIONS, ast.Lambda)):
+            scopes[node] = _bindings(node)
+    for node in parents:
+        if isinstance(node, ast.Global):
+            for name in node.names:
+                scopes[tree].setdefault(name, []).append(node)
+        elif isinstance(node, ast.Nonlocal):
+            # Skip the declaring scope and classes. Only the nearest enclosing binding supplies each cell.
+            outer = parents[node]
+            while outer not in scopes:
+                outer = parents[outer]
+            unresolved = set(node.names)
+            while unresolved and outer is not tree:
+                outer = parents[outer]
+                if isinstance(outer, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    for name in scopes[outer].keys() & unresolved:
+                        scopes[outer][name].append(node)
+                        unresolved.remove(name)
+    return scopes
 
 
-def _binding_precedes(site: ast.AST, call: ast.Call) -> bool:
+def _binding_precedes(site: ast.AST, call: ast.Call, parents: dict[ast.AST, ast.AST]) -> bool:
     """Keep an earlier binding only when the call provably precedes the new binding."""
+    if isinstance(site, ast.NamedExpr):
+        # A condition can execute before a lexically earlier call in the same expression.
+        statement = site
+        while not isinstance(statement, (ast.stmt, ast.Lambda)):
+            statement = parents[statement]
+        return (site.lineno, site.col_offset) <= (call.lineno, call.col_offset) or call in ast.walk(statement)
     if (call.lineno, call.col_offset) < (site.lineno, site.col_offset):
         return False
-    if isinstance(site, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr)):
+    if isinstance(site, (ast.For, ast.AsyncFor)):
+        return call not in ast.walk(site.iter)
+    if isinstance(site, _DEFINITIONS):
+        # Deferred bodies bypass this check. Eager expressions run before the definition binds its name.
+        return call not in ast.walk(site)
+    if isinstance(site, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and site.value is not None:
         # Only the value runs before all stores. A target may already see another target's store.
         return call not in ast.walk(site.value)
     return True
@@ -323,31 +387,62 @@ def _definite_import(site: ast.AST, scope: ast.AST, call: ast.Call, parents: dic
     return True
 
 
-def _visible_binding(
+def _lookup_scopes(
     call: ast.Call, name: str, parents: dict[ast.AST, ast.AST], scopes: dict[ast.AST, dict[str, list[ast.AST]]]
-) -> ast.AST | None:
-    """Look up a call root in execution order, skipping class namespaces across closure boundaries."""
+) -> Iterator[tuple[ast.AST, list[ast.AST], bool]]:
+    """Yield candidate namespaces from the call outward, tracking whether a generator may delay the lookup."""
     child = call
-    deferred = False
+    skip_classes = False
+    generator_body = False
     while child in parents:
         scope = parents[child]
         if isinstance(scope, ast.comprehension):
             scope = parents[scope]
-        if _comprehension_shadows(scope, child, name):
-            return None
+        if isinstance(scope, _COMPREHENSION_SCOPES) and child is not scope.generators[0].iter:
+            # Check for a comprehension target shadowing a name outside the first iterable.
+            if any(name in _unpacked_target_names(gen.target) for gen in scope.generators):
+                return
+            skip_classes = True
+            generator_body = generator_body or isinstance(scope, ast.GeneratorExp)
         # Decorators, annotations and defaults run outside the definition's body.
+        if isinstance(scope, ast.ClassDef) and scope.keywords and not skip_classes:
+            # A metaclass can prepare its own namespace before the class body runs.
+            return
         if scope in scopes and (child is scope.body or isinstance(child, ast.stmt)):
-            sites = [] if deferred and isinstance(scope, ast.ClassDef) else scopes[scope].get(name, [])
-            for site in reversed(sites):
-                if deferred or _binding_precedes(site, call):
-                    if isinstance(site, _IMPORTS) and not _definite_import(site, scope, call, parents):
-                        return None
-                    return site
-            if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-                if sites:
-                    return None  # A later local assignment still prevents a global lookup.
-                deferred = True
+            sites = scopes[scope].get(name, [])
+            if any(isinstance(site, (ast.Global, ast.Nonlocal)) for site in sites):
+                return
+            if isinstance(scope, ast.ClassDef) and sites and skip_classes:
+                return
+            yield scope, sites, generator_body
+            skip_classes = True
         child = scope
+
+
+def _visible_binding(
+    call: ast.Call, name: str, parents: dict[ast.AST, ast.AST], scopes: dict[ast.AST, dict[str, list[ast.AST]]]
+) -> ast.AST | None:
+    """Look up a call root in execution order, skipping class namespaces across closure boundaries."""
+    deferred = False
+    for scope, sites, generator_body in _lookup_scopes(call, name, parents, scopes):
+        # A closure may run before or after a rebind. Source order cannot select one of several sites.
+        if deferred and len(sites) > 1:
+            return None
+        for site in reversed(sites):
+            if (deferred and isinstance(site, _DEFINITIONS)) or _binding_precedes(site, call, parents):
+                if isinstance(site, _IMPORTS) and not _definite_import(site, scope, call, parents):
+                    return None
+                return site
+            if deferred or generator_body:
+                # A closure or generator can run before a later import or outlive a rebind.
+                return None
+        # A later local prevents global lookup. A nested class store can bypass an enclosing function's binding.
+        function_scope = isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda))
+        if sites:
+            nested_class = isinstance(scope, ast.ClassDef) and not isinstance(parents[scope], ast.Module)
+            if function_scope or nested_class:
+                return None
+        deferred = deferred or function_scope
     return None
 
 
@@ -451,10 +546,7 @@ class _ModuleSource:
                 *(n for n in scope.body if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))),
             ]
         parents = {child: node for node in ast.walk(self.tree) for child in ast.iter_child_nodes(node)}
-        scopes = {self.tree: _bindings(self.tree)}
-        for node in parents:
-            if isinstance(node, (*_DEFINITIONS, ast.Lambda)):
-                scopes[node] = _bindings(node)
+        scopes = _scope_bindings(self.tree, parents)
         # A closure may capture this parameter, but a nested method has its own receiver.
         owner = qualified.rpartition(".")[0] if isinstance(parents[scope], ast.ClassDef) else ""
         receiver = None
@@ -521,11 +613,9 @@ class _Preflight:
         """
         if module not in self.modules:
             try:
-                answer = subprocess.run(  # noqa: S603 - argv list, no shell; launcher resolved via PATH on purpose
+                answer = run_text(
                     [self.launcher, "query", "--timeout", str(_QUERY_TIMEOUT_S), "symbols", module],
                     cwd=self.root,
-                    capture_output=True,
-                    encoding="utf-8",
                     timeout=_SUBPROCESS_TIMEOUT_S,
                     check=True,
                 )
@@ -663,10 +753,6 @@ class _Preflight:
 
 def _launcher() -> str | None:
     """Resolve explicit PATH directories before changing cwd, including Windows launcher extensions."""
-    # Older Windows versions of shutil.which prepend cwd for bare names and skip PATHEXT for paths.
-    suffixes = [""]
-    if os.name == "nt":
-        suffixes = (os.environ.get("PATHEXT") or ".COM;.EXE;.BAT;.CMD").split(";")
     here = Path.cwd()
     for entry in os.get_exec_path():
         # Probe the literal path before changing cwd. Normalization can erase an impassable component.
@@ -679,10 +765,9 @@ def _launcher() -> str | None:
                 continue
         except OSError:
             continue
-        for suffix in suffixes:
-            found = shutil.which(str(directory / ("codemap-py" + suffix)))
-            if found:
-                return found
+        found = find_on_path("codemap-py", path=str(directory))
+        if found:
+            return found
     return None
 
 
@@ -726,6 +811,8 @@ def main(argv: list[str] | None = None) -> int:
     identity = "caller-ranges"
     try:
         prefix = Path(args.prefix)
+        # Inspect the original entry before Windows follows links and before clearing stale ranges.
+        check_session_directory(prefix.parent, missing_ok=False)
         prefix = sentinel_dir(prefix.parent) / prefix.name
         output = Path(f"{prefix}-caller-ranges-{session}")
         decision = Path(f"{prefix}-rename-PROCEED_STALE-{session}")

@@ -1735,6 +1735,30 @@ def test_dispatched_codex_pass_reloads_without_bridge(tmp_path: Path, suffix: st
     assert f"ADVERSARIAL_AUDIT_FILE={audit}" in completed.stdout.splitlines()
 
 
+@_skip_shell_unavailable
+def test_reloaded_continuation_names_next_runner_from_run_directory(tmp_path: Path) -> None:
+    """A second continuation follows the reloaded filename template and survives another compaction."""
+    state = tmp_path / "state"
+    run = ".temp/release-codex-main-run"
+    _sentinel(state, "release-setup-overlap/SKILL_DIR", bash_path(_RELEASE))
+    _sentinel(state, "release-codex-run-overlap", run)
+    watch = "release-setup-overlap/agent-watch-codex-audit.tsv"
+    _sentinel(state, watch, f"codex-audit-waves-11\t{run}/codex-audit-11.md\t7200")
+    reload_block = _block("modes/audit.md", "run-dir-lost")
+    first = _run(reload_block, tmp_path, state)
+    assert first.returncode == 0, first.stderr
+    instruction = next(line for line in first.stdout.splitlines() if line.startswith("- `more-waves`"))
+    assert "`codex-audit-<next_wave>.md`" in instruction
+    assert "`<PARTITION_FILE>`" in instruction
+    template = next(part for part in instruction.split("`") if part.endswith(".md"))
+    partition = next(line.split("=", 1)[1] for line in first.stdout.splitlines() if line.startswith("PARTITION_FILE="))
+    audit = Path(partition).with_name(template.replace("<next_wave>", "21")).as_posix()
+    _sentinel(state, watch, f"codex-audit-waves-21\t{audit}\t7200")
+    second = _run(reload_block, tmp_path, state)
+    assert second.returncode == 0, second.stdout
+    assert f"ADVERSARIAL_AUDIT_FILE={run}/codex-audit-21.md" in second.stdout.splitlines()
+
+
 #: Test boundary: the bridge reports itself installed, so only the run's provider-stop record can skip the call.
 _BRIDGE_AVAILABLE = 'python() { case "$*" in *check_bridge.py*) echo available ;; *) command python "$@" ;; esac; }\n'
 

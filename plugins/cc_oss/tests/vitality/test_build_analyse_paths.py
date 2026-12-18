@@ -1,6 +1,6 @@
 """Tests for ``bin/build_analyse_paths.py``.
 
-Path construction and slug sanitisation are pure; the repository lookup mocks ``subprocess.run`` so no real ``gh``
+Path construction and slug sanitisation are pure; the repository lookup mocks ``run_bounded`` so no real ``gh``
 invocation occurs. Sentinel assertions read back the files the script writes under an isolated ``TMPDIR``.
 """
 
@@ -20,9 +20,9 @@ _THREAD_REPORT = ".reports/analyse/thread/output-analyse-thread-owner-repo-42-20
 _THREAD_MODE = Path(__file__).resolve().parents[2] / "skills/analyse/modes/thread.md"
 
 
-def _gh_result(stdout: str, returncode: int = 0) -> subprocess.CompletedProcess[str]:
+def _gh_result(stdout: str, returncode: int = 0) -> subprocess.CompletedProcess[bytes]:
     """Build the result ``gh repo view`` would return."""
-    return subprocess.CompletedProcess(args=["gh"], returncode=returncode, stdout=stdout)
+    return subprocess.CompletedProcess(args=["gh"], returncode=returncode, stdout=stdout.encode())
 
 
 def _bash_blocks(markdown: str) -> list[str]:
@@ -43,7 +43,7 @@ def _bash_blocks(markdown: str) -> list[str]:
 @pytest.fixture
 def gh() -> Iterator[mock.Mock]:
     """Make every subprocess call answer as ``gh repo view`` for ``owner/repo``; tests may reset ``return_value``."""
-    with mock.patch("build_analyse_paths.subprocess.run", autospec=True, return_value=_gh_result("owner/repo")) as run:
+    with mock.patch("build_analyse_paths.run_bounded", autospec=True, return_value=_gh_result("owner/repo")) as run:
         yield run
 
 

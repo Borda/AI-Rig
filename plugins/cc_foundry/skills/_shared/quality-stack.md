@@ -234,9 +234,10 @@ if [ $SUITE_EXIT -ne 0 ]; then
         exit 1
     fi
 
-    # Map bytes one-to-one through Latin-1 so a non-UTF-8 node ID survives the text sentinel.
+    # Preserve bytes one-to-one so a non-UTF-8 node ID survives the sentinel. The writer copies stdin
+    # verbatim, so neither this pipe nor Retry A needs a Latin-1 conversion or an external converter.
     set -o pipefail
-    printf '%s\n' "$FAILED_IDS" | iconv -f ISO-8859-1 -t UTF-8 | python -I "${CLAUDE_PLUGIN_ROOT}/bin/write_sentinel.py" "${TMPDIR:-/tmp}/quality-stack-failed-ids-${CSID}" - || exit $?
+    printf '%s\n' "$FAILED_IDS" | python -I "${CLAUDE_PLUGIN_ROOT}/bin/write_sentinel.py" "${TMPDIR:-/tmp}/quality-stack-failed-ids-${CSID}" - || exit $?
 fi
 python -I "${CLAUDE_PLUGIN_ROOT}/bin/write_sentinel.py" "${TMPDIR:-/tmp}/quality-stack-suite-exit-${CSID}" "$SUITE_EXIT" || exit $?
 ```
@@ -262,7 +263,6 @@ python -I "${CLAUDE_PLUGIN_ROOT}/bin/write_sentinel.py" "${TMPDIR:-/tmp}/quality
 RETRY=()
 n=1
 while IFS= read -r _id; do
-    _id=$(printf '%s' "$_id" | iconv -f UTF-8 -t ISO-8859-1) || exit $?
     [ -n "$_id" ] && RETRY[n]=$_id && n=$((n+1))
 done < "${TMPDIR:-/tmp}/quality-stack-failed-ids-${CSID}"
 "${R[@]}" pytest --tb=short -v "${RETRY[@]}"  # timeout: 600000
@@ -316,7 +316,7 @@ Deviation from the plan's stated `--junitxml` mechanism, noted explicitly: `--ju
 
 `FLAKY_DETECTED` is reachable only when run 1 was serial — a genuinely flaky test under `-n auto` takes the `PARALLEL_FAIL_SERIAL_PASS` branch above and halts as a suspected isolation bug instead, per the plan's stated design; no serial-re-run offer before that halt in this revision.
 
-Read `${TMPDIR:-/tmp}/quality-stack-flaky-detected-${CSID}` after Retry B; only `true` authorizes the flaky prompt below. Missing or `false` never means flaky. Decode `${TMPDIR:-/tmp}/quality-stack-failed-ids-${CSID}` with `iconv -f UTF-8 -t ISO-8859-1` as in Retry A to name the failing tests. A failed or interrupted call halts the sequence; never proceed to cleanup or reporting from an incomplete call.
+Read `${TMPDIR:-/tmp}/quality-stack-flaky-detected-${CSID}` after Retry B; only `true` authorizes the flaky prompt below. Missing or `false` never means flaky. To name the failing tests, read the original node IDs directly from `${TMPDIR:-/tmp}/quality-stack-failed-ids-${CSID}`, one per line as in Retry A. A failed or interrupted call halts the sequence; never proceed to cleanup or reporting from an incomplete call.
 
 `FLAKY_DETECTED=true` (failed run 1, passed isolated re-run, passed full-dir serial re-run, run 1 was already serial — not `-n` — and no doctest id was among the failures):
 

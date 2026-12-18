@@ -187,14 +187,14 @@ class TestIndexAtHead:
         self, reviewed_head: dict, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """When the clean-tree probe itself fails, the record never claims the expected head's tree."""
-        real_run = subprocess.run
+        real_run = structural_context.run_bounded
 
         def failing_status(argv: Sequence[str], *args: object, **kwargs: object) -> object:
             if "status" in argv:
-                return subprocess.CompletedProcess(argv, 128, "", "fatal: index file corrupt")
+                return subprocess.CompletedProcess(argv, 128, b"", b"fatal: index file corrupt")
             return real_run(argv, *args, **kwargs)
 
-        monkeypatch.setattr(structural_context.subprocess, "run", failing_status)
+        monkeypatch.setattr(structural_context, "run_bounded", failing_status)
         record = structural_context.resolve_context(_request(reviewed_head))
 
         assert (record["status"], record["cause"]) == (

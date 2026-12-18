@@ -37,6 +37,10 @@ from pathlib import Path
 #: Directory of the check scripts, resolved from this file so registry script names map to real paths.
 BIN = Path(__file__).resolve().parent
 
+sys.path.insert(0, str(BIN))
+
+from _path_executable import run_bounded  # noqa: E402
+
 #: Registry of deterministic checks. `script` is a bin/ filename; `kind` selects
 #: how the scope is passed. `globs` (files kind) are patterns relative to scope.
 CHECKS: list[dict[str, object]] = [
@@ -141,9 +145,7 @@ def run_checks(scope: Path) -> list[dict[str, object]]:
             continue
         env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
         try:
-            proc = subprocess.run(  # noqa: S603 - argv list, no shell; fixed checker commands
-                argv, capture_output=True, text=True, timeout=120, env=env
-            )
+            proc = run_bounded(argv, timeout=120, env=env)
         except subprocess.TimeoutExpired:
             # A runaway checker must not crash the whole audit (breaks the 0/1/2
             # exit contract) — record it as an errored row and keep going.
@@ -158,11 +160,12 @@ def run_checks(scope: Path) -> list[dict[str, object]]:
             continue
         # Findings come from stdout only; a passing check has none by definition
         # (stderr carries benign runtime warnings, not audit findings).
-        lines = _findings(proc.stdout) if proc.returncode != 0 else []
+        lines = _findings(proc.stdout.decode("utf-8", "replace")) if proc.returncode != 0 else []
         if proc.returncode != 0 and not lines:
             # Non-zero exit with no finding lines is a checker that could not run (usage error, bad scope), not a
             # clean FAIL with zero findings — surface it as an error carrying its first stderr line.
-            reason = next((ln for ln in proc.stderr.splitlines() if ln.strip()), f"exit {proc.returncode}")
+            errors = proc.stderr.decode("utf-8", "replace").splitlines()
+            reason = next((ln for ln in errors if ln.strip()), f"exit {proc.returncode}")
             results.append({"check": check["id"], "status": "error", "findings": 0, "lines": [reason]})
             continue
         status = "pass" if proc.returncode == 0 else "fail"

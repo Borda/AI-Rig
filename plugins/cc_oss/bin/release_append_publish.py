@@ -19,13 +19,13 @@ directory fsync, so crash durability there is not guaranteed.
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import os
 import re
 import shutil
 import stat
-import subprocess
 import sys
 import tempfile
 from pathlib import Path, PureWindowsPath
@@ -36,6 +36,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 from release_append_marker import refuse_legacy, state_relative, unique_root_commit  # noqa: E402
 
 #: Release artifact files, in order, that are published together with the changelog.
@@ -122,21 +123,17 @@ def _candidate_marker_sha(metadata: dict[str, object]) -> str:
 
 def _checked_range_start(root: Path, start: str, endpoint: str) -> str:
     """Resolve the selected start and require it to precede the marker endpoint."""
-    resolved = subprocess.run(  # noqa: S603 - argv list, no shell
-        ["git", "rev-parse", "--verify", "--end-of-options", f"{start}^{{commit}}"],  # noqa: S607 - git resolved via PATH on purpose
+    resolved = run_bounded(
+        program_command("git", ["rev-parse", "--verify", "--end-of-options", f"{start}^{{commit}}"]),
         cwd=root,
-        capture_output=True,
-        check=False,
         timeout=5,
     )
     if resolved.returncode != 0:
         raise ValueError("completed range start is unresolved")
     start_sha = resolved.stdout.decode().strip()
-    ancestor = subprocess.run(  # noqa: S603 - argv list, no shell
-        ["git", "merge-base", "--is-ancestor", "--end-of-options", start_sha, endpoint],  # noqa: S607 - git resolved via PATH on purpose
+    ancestor = run_bounded(
+        program_command("git", ["merge-base", "--is-ancestor", "--end-of-options", start_sha, endpoint]),
         cwd=root,
-        capture_output=True,
-        check=False,
         timeout=5,
     )
     if ancestor.returncode != 0:
@@ -161,7 +158,7 @@ def _current_marker_baseline(root: Path, branch_ref: str, head: str, endpoint: s
             pass
         else:
             baseline = tag_sha
-    baseline = baseline or tag_sha or unique_root_commit(root, "git")
+    baseline = baseline or tag_sha or unique_root_commit(root, _installed_git())
     if baseline is not None:
         _checked_range_start(root, baseline, endpoint)
     return baseline
@@ -205,43 +202,40 @@ def _digest(path: Path) -> str | None:
         return None
 
 
+def _installed_git() -> str:
+    """Return the absolute path of the installed ``git``, never a same-named file found only in the current directory.
+
+    Raises:
+        FileNotFoundError: ``PATH`` offers no ``git``; the error ``subprocess.run`` raises for a missing program.
+    """
+    found = find_on_path("git")
+    if found is None:
+        raise FileNotFoundError(errno.ENOENT, "git not found on PATH", "git")
+    # Absolute: a relative PATH entry must not be re-read against the ``cwd=`` of the command that starts it.
+    return os.path.abspath(found)
+
+
 def _head_sha(root: Path) -> str:
     """Read the exact commit whose release claims may be published."""
-    result = subprocess.run(
-        ["git", "rev-parse", "--verify", "HEAD^{commit}"],  # noqa: S607 - git resolved via PATH on purpose
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=5,
-    )
+    result = run_bounded(program_command("git", ["rev-parse", "--verify", "HEAD^{commit}"]), cwd=root, timeout=5)
     if result.returncode != 0 or not result.stdout.strip():
         raise ValueError("cannot resolve release HEAD")
-    return result.stdout.strip()
+    return result.stdout.decode("utf-8").strip()
 
 
 def _branch_ref(root: Path) -> str:
     """Read the active branch without substituting a name for detached HEAD."""
-    result = subprocess.run(
-        ["git", "symbolic-ref", "--quiet", "--short", "HEAD"],  # noqa: S607 - git resolved via PATH on purpose
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=5,
-    )
+    result = run_bounded(program_command("git", ["symbolic-ref", "--quiet", "--short", "HEAD"]), cwd=root, timeout=5)
     if result.returncode != 0 or not result.stdout.strip():
         raise ValueError("cannot resolve release branch")
-    return result.stdout.strip()
+    return result.stdout.decode("utf-8").strip()
 
 
 def _tag_state(root: Path) -> bytes:
     """Read exact local tag refs so a new or retargeted tag invalidates the baseline."""
-    result = subprocess.run(
-        ["git", "for-each-ref", "--sort=refname", "--format=%(refname) %(objectname)", "refs/tags"],  # noqa: S607 - git resolved via PATH on purpose
+    result = run_bounded(
+        program_command("git", ["for-each-ref", "--sort=refname", "--format=%(refname) %(objectname)", "refs/tags"]),
         cwd=root,
-        capture_output=True,
-        check=False,
         timeout=5,
     )
     if result.returncode != 0:
@@ -277,8 +271,9 @@ def _shell_path(path: Path) -> str:
     """Print a candidate path that Git Bash can pass between release blocks."""
     if sys.platform != "win32":
         return str(path)
-    converted = subprocess.run(["cygpath", "-u", str(path)], capture_output=True, text=True, check=True, timeout=5)  # noqa: S603, S607 - argv list, no shell; cygpath resolved via PATH on purpose
-    return converted.stdout.strip()
+    converted = run_bounded(program_command("cygpath", ["-u", str(path)]), timeout=5)
+    converted.check_returncode()
+    return converted.stdout.decode("utf-8").strip()
 
 
 def _sync_directories(paths: set[Path]) -> None:
@@ -351,11 +346,9 @@ def begin(
     if marker_sha is not None:
         if not _SHA_RE.fullmatch(marker_sha):
             raise ValueError("invalid marker SHA")
-        marker_commit = subprocess.run(  # noqa: S603 - argv list, no shell
-            ["git", "merge-base", "--is-ancestor", "--end-of-options", marker_sha, head_sha],  # noqa: S607 - git resolved via PATH on purpose
+        marker_commit = run_bounded(
+            program_command("git", ["merge-base", "--is-ancestor", "--end-of-options", marker_sha, head_sha]),
             cwd=root,
-            capture_output=True,
-            check=False,
             timeout=5,
         )
         if marker_commit.returncode != 0:
@@ -373,11 +366,9 @@ def begin(
         marker = _checked_path(root, state_relative(branch_ref, "marker"))
         if marker.read_text(encoding="utf-8").strip() != expected_start:
             raise ValueError("saved marker changed after release gather")
-        marker_continuity = subprocess.run(  # noqa: S603 - argv list, no shell
-            ["git", "merge-base", "--is-ancestor", expected_start, marker_sha or head_sha],  # noqa: S607 - git resolved via PATH on purpose
+        marker_continuity = run_bounded(
+            program_command("git", ["merge-base", "--is-ancestor", expected_start, marker_sha or head_sha]),
             cwd=root,
-            capture_output=True,
-            check=False,
             timeout=5,
         )
         if marker_continuity.returncode != 0:

@@ -249,7 +249,8 @@ _HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Co", "Cs", "Zl", "Zp"})
 
 _SESSION_LINE = re.compile(
     rf"^\[(?P<name>[^\r\n]*?)\] (?P<endpoint>{ENDPOINT_PATTERN}) \| Hardware: (?P<hw>[A-Za-z0-9]+)"
-    r"(?: \|.*)?$"
+    r"(?: \| Shape: (?P<shape>[A-Za-z0-9][A-Za-z0-9._ -]*))?"
+    r"(?: \| Variant: (?P<variant>[A-Za-z0-9][A-Za-z0-9._ -]*))?$"
 )
 
 

@@ -34,6 +34,7 @@ _QUESTION_ASSETS = (
     "shared/user_questions_mcp.py",
     ".codex-mcp.json",
 )
+_CANDIDATE_ASSETS = (*_QUESTION_ASSETS, "bin/_path_executable.py", "src/codemap_py/_process.py")
 _EXPECTED_SKILLS = ("scan-codebase", "query-code", "test-impact", "rename-refs", "integration", "debrief-coding")
 
 _TEXT_LAUNCHERS = (
@@ -69,7 +70,7 @@ def _tracked_exec_modes() -> dict[str, bool]:
 def _run_builder(*args: str) -> subprocess.CompletedProcess[str]:
     """Build the declared candidate using tracked modes plus explicit new data assets."""
     modes = builder._git_exec_modes(_PLUGIN_ROOT)
-    for relative in _QUESTION_ASSETS:
+    for relative in _CANDIDATE_ASSETS:
         modes.setdefault(relative, False)
     with tempfile.TemporaryDirectory() as directory:
         mode_map = Path(directory) / "candidate-modes.json"
@@ -115,7 +116,7 @@ def _question_package(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Build the candidate from a foreign working directory with modes taken directly from git; read-only afterwards."""
     base = tmp_path_factory.mktemp("candidate")
     modes = _tracked_exec_modes()
-    for relative in _QUESTION_ASSETS:
+    for relative in _CANDIDATE_ASSETS:
         modes.setdefault(relative, False)
     mode_map = base / "candidate-modes.json"
     mode_map.write_text(json.dumps(modes), encoding="utf-8")

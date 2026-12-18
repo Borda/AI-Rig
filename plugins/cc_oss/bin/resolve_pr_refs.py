@@ -45,6 +45,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import program_command, run_bounded  # noqa: E402
 from _sentinel_io import write_private_text  # noqa: E402
 
 #: Comma-separated JSON fields requested from ``gh pr view`` to resolve a PR's head and base refs.
@@ -116,17 +117,17 @@ def _run(cmd: list[str], timeout: int) -> str:
     """Run ``cmd`` and return its stripped stdout, or an empty string on any failure.
 
     Args:
-        cmd: Argument vector to execute.
+        cmd: Argument vector to execute; a bare program name is looked up on ``PATH`` alone, never in the checkout.
         timeout: Maximum wait in seconds.
 
     Returns:
         Stripped stdout on success, otherwise an empty string.
     """
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)  # noqa: S603 - argv list, no shell
+        proc = run_bounded(program_command(cmd[0], cmd[1:]), timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return ""
-    return proc.stdout.strip() if proc.returncode == 0 else ""
+    return proc.stdout.decode("utf-8").strip() if proc.returncode == 0 else ""
 
 
 def _git_answer(cmd: list[str], timeout: int) -> str | None:
@@ -135,10 +136,10 @@ def _git_answer(cmd: list[str], timeout: int) -> str | None:
     Unlike :func:`_run`, an empty answer from a successful command stays distinguishable from a failure.
     """
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)  # noqa: S603 - argv list, no shell
+        proc = run_bounded(program_command(cmd[0], cmd[1:]), timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return None
-    return proc.stdout.strip() if proc.returncode == 0 else None
+    return proc.stdout.decode("utf-8").strip() if proc.returncode == 0 else None
 
 
 def _git_text(cmd: list[str], timeout: int) -> str | None:
@@ -148,27 +149,21 @@ def _git_text(cmd: list[str], timeout: int) -> str | None:
     reach the caller exactly as git printed it.
     """
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)  # noqa: S603 - argv list, no shell
+        proc = run_bounded(program_command(cmd[0], cmd[1:]), timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return None
-    return proc.stdout.removesuffix("\n") if proc.returncode == 0 else None
+    return proc.stdout.decode("utf-8").replace("\r\n", "\n").removesuffix("\n") if proc.returncode == 0 else None
 
 
 def _branch_merge_refs(branch: str, timeout: int) -> list[str] | None:
     """Return the ``branch.<name>.merge`` values of a branch, an empty list when unset, ``None`` when git failed."""
     try:
-        proc = subprocess.run(  # noqa: S603 - argv list, no shell
-            ["git", "config", "--get-all", f"branch.{branch}.merge"],  # noqa: S607
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
+        proc = run_bounded(program_command("git", ["config", "--get-all", f"branch.{branch}.merge"]), timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return None
     if proc.returncode == 1:  # git config exits 1 when the key is unset
         return []
-    return proc.stdout.splitlines() if proc.returncode == 0 else None
+    return proc.stdout.decode("utf-8").splitlines() if proc.returncode == 0 else None
 
 
 def checkout_is_own_code(timeout: int) -> bool:

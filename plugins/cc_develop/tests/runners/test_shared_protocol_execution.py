@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 from _develop_shell_plugin import render_shell
+from _develop_symlinks import requires_symlinks
 from _develop_text import bash_fences
 
 _PLUGIN = Path(__file__).resolve().parents[2]
@@ -27,9 +28,13 @@ def _block(name: str, marker: str) -> str:
 
 def _run(block: str, cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
     """Run a recipe in a fresh shell so persistence depends on its sentinels."""
+    script = cwd / "recipe.sh"
+    root = Path(env.get("CLAUDE_PLUGIN_ROOT", str(_PLUGIN)))
+    script.write_text(render_shell(block, root, "develop"), encoding="utf-8", newline="\n")
     return subprocess.run(
-        [_BASH, "-c", render_shell(block, Path(env.get("CLAUDE_PLUGIN_ROOT", str(_PLUGIN))), "develop")],
+        [_BASH, script.name],
         cwd=cwd,
+        timeout=30,
         env=env,
         capture_output=True,
         text=True,
@@ -73,6 +78,85 @@ def shell_env(tmp_path: Path) -> dict[str, str]:
         f"import subprocess\nraise SystemExit(subprocess.call([{sys.executable!r}, *sys.argv[1:]]))\n",
     )
     return env
+
+
+@_NEEDS_BASH
+@pytest.mark.integration
+@pytest.mark.parametrize("status", [0, 1])
+def test_batch_run_counts_only_success_and_retains_identity(
+    tmp_path: Path, shell_env: dict[str, str], status: int
+) -> None:
+    """Accounting excludes the closing snapshot and leaves identity available until explicit cleanup."""
+    shell_env["TEST_EXIT"] = str(status)
+    _sentinel(shell_env, "dev-pytest-cmd", "python -m pytest\n")
+    identity = _sentinel(shell_env, "dev-batch-id", "active\n")
+    count = _sentinel(shell_env, "dev-batch-n", "5\n")
+    result = _run(_block("batch-mode.md", "BATCH_RUN_EXIT="), tmp_path, shell_env)
+    assert result.returncode == status, result.stderr
+    assert identity.read_bytes() == b"active\n"
+    assert count.read_bytes() == b"5\n"
+    size = tmp_path / "dev-feature-batch-size-protocol-test"
+    assert (size.read_bytes() if size.exists() else None) == (b"4\n" if status == 0 else None)
+    assert f"BATCH_RUN_EXIT={status}" in result.stdout.splitlines()
+
+
+@_NEEDS_BASH
+def test_failed_accounting_withholds_clear_signal(tmp_path: Path, shell_env: dict[str, str]) -> None:
+    """A green run whose size cannot be saved must keep the batch recoverable."""
+    shell_env["TEST_EXIT"] = "0"
+    _sentinel(shell_env, "dev-pytest-cmd", "python -m pytest\n")
+    _sentinel(shell_env, "dev-batch-n", "3\n")
+    (tmp_path / "dev-feature-batch-size-protocol-test").mkdir()
+    result = _run(_block("batch-mode.md", "BATCH_RUN_EXIT="), tmp_path, shell_env)
+    assert result.returncode != 0
+    assert "BATCH_RUN_EXIT=0" not in result.stdout
+
+
+@_NEEDS_BASH
+def test_cleanup_reports_early_removal_failure(tmp_path: Path, shell_env: dict[str, str]) -> None:
+    """A blocked counter removal survives successful cleanup of the remaining sentinels."""
+    _sentinel(shell_env, "dev-batch-id", "batch\n")
+    (tmp_path / "dev-batch-n-protocol-test").mkdir()
+    low = _sentinel(shell_env, "dev-batch-low-batch", "1\n")
+    result = _run(_block("batch-bisect.md", "--remove"), tmp_path, shell_env)
+    assert result.returncode != 0
+    assert not low.exists()
+
+
+@pytest.fixture(params=[False, pytest.param(True, marks=requires_symlinks, id="linked-count")])
+def batch_count(request: pytest.FixtureRequest, tmp_path: Path) -> Path:
+    """Provide either a regular count or a link to the accounting file that must survive cleanup."""
+    count = tmp_path / "dev-batch-n-protocol-test"
+    if request.param:
+        count.symlink_to(tmp_path / "dev-feature-batch-size-protocol-test")
+    else:
+        count.write_bytes(b"5\n")
+    return count
+
+
+@_NEEDS_BASH
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("name", "extra"),
+    [
+        pytest.param("batch-mode.md", (), id="successful-run"),
+        pytest.param("batch-bisect.md", ("edits", "low", "high", "reverted"), id="repaired-batch"),
+    ],
+)
+def test_batch_cleanup_removes_only_current_state(
+    tmp_path: Path, shell_env: dict[str, str], name: str, extra: tuple[str, ...], batch_count: Path
+) -> None:
+    """The fence after accounting removes session state without changing the saved count or a link target."""
+    identity = _sentinel(shell_env, "dev-batch-id", "active\n")
+    size = _sentinel(shell_env, "dev-feature-batch-size", "4\n")
+    state = [_sentinel(shell_env, f"dev-batch-{key}-active", "1\n") for key in extra]
+    blocks = iter(bash_fences((_SHARED / name).read_text(encoding="utf-8")))
+    next(block for block in blocks if "batch-size-" in block)
+    # Discard any inherited or harness-supplied root so the cleanup must resolve its own.
+    result = _run("unset PLUGIN_ROOT\n" + next(blocks), tmp_path, shell_env)
+    assert result.returncode == 0, result.stderr
+    assert not [path for path in (identity, batch_count, *state) if path.exists() or path.is_symlink()]
+    assert size.read_bytes() == b"4\n"
 
 
 @_NEEDS_BASH
@@ -139,6 +223,26 @@ def test_foundry_probe_uses_active_install_record(tmp_path: Path, shell_env: dic
     assert (result.returncode == 0) is registered, result.stderr
 
 
+@_NEEDS_BASH
+@pytest.mark.integration
+def test_codemap_context_binds_provider_root(tmp_path: Path, shell_env: dict[str, str]) -> None:
+    """A nested document must resolve its own installed helper directory on delivery."""
+    provider = tmp_path / ".claude/plugins/cache/borda-ai-rig/codemap-py/1.0.0"
+    (provider / ".claude-plugin").mkdir(parents=True)
+    (provider / ".claude-plugin/plugin.json").write_text('{"name":"codemap-py"}', encoding="utf-8")
+    shared = provider / "claude-skills/_shared"
+    shared.mkdir(parents=True)
+    (shared / "codemap-context.md").write_text("${CLAUDE_PLUGIN_ROOT}/bin/helper.py\n", encoding="utf-8")
+    _executable(tmp_path / "commands/codemap-py", "raise SystemExit(0)")
+    shell_env.update(HOME=str(tmp_path), USERPROFILE=str(tmp_path), CLAUDE_PLUGIN_ROOT=_PLUGIN.as_posix())
+    block = _block("codemap-context.md", "resolve_shared_path.py")
+    result = subprocess.run(
+        [_BASH, "-c", block], cwd=_PLUGIN, env=shell_env, capture_output=True, encoding="utf-8", timeout=30
+    )
+    assert result.returncode == 0, result.stderr
+    assert Path(result.stdout.strip()).resolve() == (provider / "bin/helper.py").resolve()
+
+
 @pytest.fixture
 def ci_env(shell_env: dict[str, str]) -> dict[str, str]:
     """Capture gh arguments while returning contributor-controlled CI output."""
@@ -150,6 +254,32 @@ def ci_env(shell_env: dict[str, str]) -> dict[str, str]:
         "print(os.environ.get('CI_PAYLOAD', 'ERROR failure'))\n",
     )
     return shell_env
+
+
+@_NEEDS_BASH
+def test_raw_log_write_failure_stops_publication(tmp_path: Path, ci_env: dict[str, str]) -> None:
+    """A failed log write must not be interpreted as a partial GitHub response."""
+    _sentinel(ci_env, "dev-ci-run-number", "42\n")
+    _executable(
+        tmp_path / "commands/python",
+        "import subprocess, sys\n"
+        "if sys.argv[-1] == '-' and 'dev-ci-log-raw-' in sys.argv[-2]:\n"
+        "    raise SystemExit(3)\n"
+        f"raise SystemExit(subprocess.call([{sys.executable!r}, *sys.argv[1:]]))\n",
+    )
+    result = _run(_block("ci-log-extract.md", "CI_RAW="), tmp_path, ci_env)
+    assert result.returncode == 3
+    assert not (tmp_path / "dev-ci-log-protocol-test").exists()
+
+
+@_NEEDS_BASH
+def test_ci_filter_error_stops_publication(tmp_path: Path, ci_env: dict[str, str]) -> None:
+    """A filter failure cannot publish incomplete evidence as a successful fetch."""
+    _sentinel(ci_env, "dev-ci-run-number", "42\n")
+    _executable(tmp_path / "commands" / "grep", "raise SystemExit(2)\n")
+    result = _run(_block("ci-log-extract.md", "CI_RAW="), tmp_path, ci_env)
+    assert result.returncode != 0
+    assert "<!-- end untrusted:" not in result.stdout
 
 
 @_NEEDS_BASH
@@ -306,7 +436,7 @@ def test_red_confirmation_does_not_enter_batch_failure_path(
     assert result.returncode == expected, result.stderr
     assert identity.read_text() == "active\n"
     assert not (tmp_path / "dev-feature-batch-size-protocol-test").exists()
-    assert "batch-bisect" not in red
+    assert not list(tmp_path.glob("dev-batch-patch-*"))
     assert "BATCH_RUN_EXIT=" not in result.stdout
 
 
@@ -375,6 +505,7 @@ def bisect_env(shell_env: dict[str, str]) -> dict[str, str]:
     _executable(
         commands / "python",
         "import json, os, sys\nfrom pathlib import Path\n"
+        "if '--append' in sys.argv and os.environ.get('FAIL_APPEND'): raise SystemExit(1)\n"
         "if sys.argv[1:2] == ['-I'] and sys.argv[2].endswith('dev_test_targets.py') and '--check-record' not in sys.argv:\n"
         "    applied = sorted(p.name for p in Path.cwd().glob('edit*'))\n"
         "    tests = ['tests/test_example.py::test_behavior'] if 'edit4' in applied else ['tests/test_other.py::test_other']\n"
@@ -408,6 +539,24 @@ def _prepare_edits(tmp_path: Path, env: dict[str, str]) -> None:
         _sentinel(env, f"dev-batch-patch-batch-{number}", str(number)).rename(
             tmp_path / f"dev-batch-patch-batch-{number}-protocol-test.diff"
         )
+
+
+@_NEEDS_BASH
+@requires_symlinks
+def test_bisect_append_failure_restores_edit_without_following_link(tmp_path: Path, bisect_env: dict[str, str]) -> None:
+    """A failed append restores the unrecorded edit and never writes through the planted journal."""
+    _prepare_edits(tmp_path, bisect_env)
+    victim = tmp_path / "victim"
+    victim.touch()
+    journal = tmp_path / "dev-batch-reverted-batch-protocol-test"
+    journal.symlink_to(victim)
+    bisect_env["FAIL_APPEND"] = "1"
+    result = _run(_block("batch-bisect.md", "_HALF_EXIT="), tmp_path, bisect_env)
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert not journal.is_symlink()
+    assert victim.read_bytes() == journal.read_bytes() == b""
+    assert not (tmp_path / "trial-count").exists()
+    assert [p.read_text() for p in sorted(tmp_path.glob("edit*"))] == ["1", "2", "3", "4"]
 
 
 @pytest.fixture

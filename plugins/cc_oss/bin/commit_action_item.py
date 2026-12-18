@@ -45,14 +45,14 @@ import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from shutil import which
 
 # Make trusted bin siblings available when the entry point runs under python -I.
 _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
-from resolve_commit_hooks import commit_with_hooks  # noqa: E402
+from _path_executable import find_on_path, program_command  # noqa: E402
+from resolve_commit_hooks import commit_with_hooks, run_inherited  # noqa: E402
 
 #: Matches ASCII control characters, including newlines, that must not reach a commit message.
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
@@ -552,6 +552,9 @@ def _stage_and_commit(git: str, msg_file: str, files: list[str]) -> int:
     """
     try:
         return _stage_and_commit_calls(git, msg_file, files)
+    except FileNotFoundError as exc:
+        print(f"commit_action_item: {exc} — no commit created", file=sys.stderr)
+        return 1
     except subprocess.TimeoutExpired as exc:
         print(f"commit_action_item: git timed out after {exc.timeout} s — no commit created", file=sys.stderr)
         return 1
@@ -571,8 +574,9 @@ def _stage_and_commit_calls(git: str, msg_file: str, files: list[str]) -> int:
     Raises:
         subprocess.TimeoutExpired: If a git call exceeds its timeout.
     """
-    add_proc = subprocess.run(  # noqa: S603
-        [git, "--literal-pathspecs", "add", "--", *files], check=False, timeout=_PLUMBING_TIMEOUT
+    add_proc = run_inherited(
+        program_command(git, ["--literal-pathspecs", "add", "--", *files]),
+        timeout=_PLUMBING_TIMEOUT,
     )
     if add_proc.returncode != 0:
         print(f"commit_action_item: git add failed (exit {add_proc.returncode})", file=sys.stderr)
@@ -583,9 +587,8 @@ def _stage_and_commit_calls(git: str, msg_file: str, files: list[str]) -> int:
     # OTHER path is staged in the index, which a caller collapsing multiple groups into one staged
     # diff via a combined reset does deliberately; scoping is what lets this group's own emptiness
     # be told apart from "some unrelated group's diff happens to still be staged".
-    cached_proc = subprocess.run(  # noqa: S603
-        [git, "--literal-pathspecs", "diff", "--cached", "--quiet", "--", *files],
-        check=False,
+    cached_proc = run_inherited(
+        program_command(git, ["--literal-pathspecs", "diff", "--cached", "--quiet", "--", *files]),
         timeout=_PLUMBING_TIMEOUT,
     )
     if cached_proc.returncode == 0:
@@ -647,7 +650,7 @@ def main(argv: list[str] | None = None) -> int:
         print("commit_action_item: --files requires at least one path", file=sys.stderr)
         return 1
 
-    git = which("git")
+    git = find_on_path("git")
     if git is None:
         raise FileNotFoundError("executable not found on PATH: git")
 

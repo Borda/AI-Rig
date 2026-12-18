@@ -733,20 +733,12 @@ class TestRobustness:
 class TestGh:
     """The thin ``gh`` wrapper and the PR-repository lookup."""
 
-    @mock.patch("fetch_alert_context.subprocess.run", autospec=True)
+    @mock.patch("fetch_alert_context.run_bounded", autospec=True)
     def test_output_is_decoded_as_utf8_not_the_locale(self, mock_run: mock.MagicMock) -> None:
-        """A locale codec that cannot decode an alert's bytes would raise; the helper pins UTF-8 with replacement.
+        """Decode UTF-8 alert text and replace malformed bytes in the calling thread."""
+        mock_run.return_value = subprocess.CompletedProcess([], 0, stdout=b"\xc3\xa9\xff")
 
-        The contract is the ``encoding``/``errors`` pair passed to ``subprocess.run``, since a real decode failure
-        depends on the host locale.
-        """
-        mock_run.return_value = subprocess.CompletedProcess([], 0, stdout="ok")
-
-        result = fac._gh(["pr", "view"])
-
-        assert result == (0, "ok")
-        assert mock_run.call_args.kwargs["encoding"] == "utf-8"
-        assert mock_run.call_args.kwargs["errors"] == "replace"
+        assert fac._gh(["pr", "view"]) == (0, "é�")
 
     @pytest.mark.parametrize("pr_number", [pytest.param("", id="empty"), pytest.param(_ARABIC_17, id="non-ascii")])
     @mock.patch("fetch_alert_context._gh", autospec=True)

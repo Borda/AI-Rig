@@ -283,7 +283,7 @@ class TestCaptureSourceSnapshot:
         capture is caught only when one of the two listings lands on the other commit.
         """
         module = _load_collector()
-        real_run = subprocess.run
+        real_run = module.run_bounded
         subcommands: list[str] = []
 
         def record_run(argv: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess[bytes]:
@@ -291,7 +291,7 @@ class TestCaptureSourceSnapshot:
             subcommands.append(argv[argv.index("--literal-pathspecs") + 1])
             return real_run(argv, *args, **kwargs)
 
-        monkeypatch.setattr(module.subprocess, "run", record_run)
+        monkeypatch.setattr(module, "run_bounded", record_run)
 
         module.capture_source_snapshot(committed_source_repository, ["source.py"])
 

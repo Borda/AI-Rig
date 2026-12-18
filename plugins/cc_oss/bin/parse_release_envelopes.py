@@ -32,7 +32,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
-from _sentinel_io import sentinel_dir, write_private_text  # noqa: E402
+from _sentinel_io import remove_sentinel, sentinel_dir, write_private_text  # noqa: E402
 
 
 def _within_root(path: Path, root: Path) -> bool:
@@ -239,7 +239,7 @@ def _resolve_changelog_sentinel(envelope_a: dict | None, root: Path) -> str:
     if _DRY_RUN:
         print("[dry-run] would remove release-changelog-file")
     else:
-        _sentinel_path("release-changelog-file").unlink(missing_ok=True)
+        remove_sentinel(_sentinel_path("release-changelog-file"))
     if changelog_file:
         print(
             f"[release] ⚠ changelog_file rejected (outside {root} or not a CHANGELOG file): "

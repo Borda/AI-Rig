@@ -23,11 +23,11 @@ ci:
     - gitlint # commit-msg stage, never run by the bot
     - blueprint-manifest-update # ~16 s: re-filters every shell block of every plugin; regenerate and commit it locally
     - check-orphaned-bin # ~8 s: walks every plugin bin/ script and its references
+    - check-program-launch # bridge_cc-codex and colab-session launch sites are not converted yet; the workflow still runs it
     - check-plugin-version-sync # ~5 s: checks every plugin version against git HEAD continuity; needs full repo history
     - check-cli-flag-drift # ~2 s: AST-parses every bin/ script to compare argparse flags with SKILL.md and docstrings
     - check-plugin-module-docs # ~1 s: scans every shipped Python module for documentation
     - check-bash-persistence # ~1 s: scans every skill for shell variables used across Bash blocks
-  # submodules: true
 
 # Never lint/format the MkDocs build output — generated, gitignored, not source.
 exclude: ^site/
@@ -285,6 +285,14 @@ repos:
         entry: python3 plugins/cc_foundry/bin/check_orphaned_bin.py
         pass_filenames: false
         always_run: true
+
+      - id: check-program-launch
+        name: "Check plugin program launches and timeouts"
+        language: system
+        entry: python3 plugins/cc_foundry/bin/check_program_launch.py
+        files: ^plugins/.*\.py$
+        exclude: ^plugins/(?:.*/)?tests/
+        pass_filenames: true
 
       - id: check-cli-flag-drift
         name: "🚩 SKILL.md flag drift vs argparse"

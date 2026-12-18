@@ -806,14 +806,77 @@ def test_contract_clear_requires_worktree_exit(tmp_path: Path, run_dir: Path, sh
     contract = tmp_path / ".temp" / "state" / "skill-contract.md"
     contract.parent.mkdir(parents=True, exist_ok=True)
     contract.touch()
-    refused = _run("rm -f .temp/state/skill-contract.md", tmp_path, shell=shell, RUN_DIR=run_dir.as_posix())
+    refused = _run('write_skill_contract.py" --clear', tmp_path, shell=shell, RUN_DIR=run_dir.as_posix())
     assert refused.returncode != 0
     assert b"run-record-worktree-exit-incomplete" in refused.stderr
     assert contract.exists()
     _decision(tmp_path, run_dir, shell, "worktree-exit", {"status": "complete", "branch": "review/example"})
-    allowed = _run("rm -f .temp/state/skill-contract.md", tmp_path, shell=shell, RUN_DIR=run_dir.as_posix())
+    allowed = _run('write_skill_contract.py" --clear', tmp_path, shell=shell, RUN_DIR=run_dir.as_posix())
     assert allowed.returncode == 0, allowed.stderr
     assert not contract.exists()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("termination", "status"),
+    [
+        pytest.param(b"exit 17", 17, id="ordinary-failure"),
+        pytest.param(
+            b"kill -TERM $$",
+            143,
+            id="terminated",
+            marks=pytest.mark.skipif(os.name == "nt", reason="POSIX shell signal status"),
+        ),
+    ],
+)
+def test_review_path_conversion_preserves_converter_status(tmp_path: Path, termination: bytes, status: int) -> None:
+    """Forward the mixed path request and propagate a failing converter's exit code."""
+    converter = tmp_path / ("cygpath.cmd" if os.name == "nt" else "cygpath")
+    windows = b"@echo off\r\necho %~1 %~2 %~3\r\nexit /b 17\r\n"
+    posix = b'#!/bin/sh\nprintf "%s %s %s\\n" "$1" "$2" "$3"\n' + termination + b"\n"
+    converter.write_bytes(windows if os.name == "nt" else posix)
+    converter.chmod(0o755)
+    result = subprocess.run(
+        [sys.executable, "-I", _PLUGIN / "bin" / "review_run_path.py"],
+        input=b"/c/Review Runs/one",
+        env={**os.environ, "PATH": str(tmp_path)},
+        capture_output=True,
+        timeout=30,
+    )
+    assert result.returncode == status, result.stderr
+    assert result.stdout.splitlines() == [b"-m -- /c/Review Runs/one"]
+
+
+@_NEEDS_SHELL
+@_SHELLS
+def test_intake_freezes_unavailable_head_and_preserves_reason(tmp_path: Path, shell: str) -> None:
+    """Only the record's frozen head uses the zero hash for a non-Git directory."""
+    reason = "unavailable (non-Git directory or unborn HEAD)"
+    (tmp_path / "dev-review-classification-review-record").write_bytes(b"FIX\n")
+    assert _run("REVIEWED_COMMIT_SHA=$(git", tmp_path, shell=shell).returncode == 0
+    (tmp_path / "dev-review-commit-sha-review-record").write_bytes(reason.encode() + b"\n")
+    scope = tmp_path / "dev-review-admitted-scope-review-record"
+    scope.write_bytes(b'{"paths":["example.py"],"target_modules":[]}')
+    result = _run("# Review record intake", tmp_path, shell=shell)
+    assert result.returncode == 0, result.stderr
+    record = json.loads(next(tmp_path.glob(".developments/review/*/run-record.json")).read_bytes())
+    assert record["frozen_head"] == "0" * 40
+    assert record["scope"]["reviewed_commit_sha"] == reason
+
+
+@_NEEDS_SHELL
+@_SHELLS
+def test_intake_rejects_empty_module_before_creating_record(tmp_path: Path, shell: str) -> None:
+    """An empty module invalidates the entire scope and leaves staging intact."""
+    (tmp_path / "dev-review-classification-review-record").write_bytes(b"FIX\n")
+    assert _run("REVIEWED_COMMIT_SHA=$(git", tmp_path, shell=shell).returncode == 0
+    scope = tmp_path / "dev-review-admitted-scope-review-record"
+    scope.write_bytes(b'{"paths":["example.py"],"target_modules":[""]}')
+    result = _run("# Review record intake", tmp_path, shell=shell)
+    assert result.returncode == 1
+    assert b"run-record-admitted-scope-missing" in result.stderr
+    assert scope.exists()
+    assert not (tmp_path / ".developments").exists()
 
 
 @_NEEDS_SHELL

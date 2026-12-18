@@ -73,7 +73,6 @@ import json
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 import time
@@ -86,6 +85,7 @@ if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
 import run_pytest_short  # noqa: E402  # sibling bin/ script; its allowlist and path fence also guard plan mode
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 from dev_run_dir import read_sentinel  # noqa: E402  # sibling bin/ script; session-scoped sentinel reads
 
 #: Loop skills whose ``dev-<skill>-dev-dir`` sentinel names the run directory ``--skill`` records into.
@@ -139,12 +139,10 @@ def _run(args: list[str], cwd: Path, timeout: int = 60) -> tuple[int, str]:
         ``(returncode, stdout)``; the code is 1 and stdout empty when the command cannot run at all.
     """
     try:
-        proc = subprocess.run(  # noqa: S603 - argv list, no shell
-            args, cwd=cwd, capture_output=True, timeout=timeout, check=False
-        )
-    except (OSError, subprocess.SubprocessError):
+        proc = run_bounded(program_command(args[0], args[1:]), cwd=cwd, timeout=timeout)
+        output = os.fsdecode(proc.stdout) if "-z" in args else proc.stdout.decode("utf-8")
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
         return 1, ""
-    output = os.fsdecode(proc.stdout) if "-z" in args else proc.stdout.decode("utf-8")
     return proc.returncode, output
 
 
@@ -260,7 +258,7 @@ def codemap_tests(module: str, repo: Path) -> CodemapAnswer | None:
     """
     if module.startswith("-"):
         return None
-    executable = shutil.which("codemap-py")
+    executable = find_on_path("codemap-py")
     if executable is None:
         return None
     # Windows may execute batch files through cmd.exe even without shell=True.
@@ -336,7 +334,7 @@ def _select_for_source(path: str, repo: Path, corpus: SuiteFiles, plan: TargetPl
             plan.codemap_used += 1
             return
         plan.codemap_partial += 1
-    elif codemap_enabled and shutil.which("codemap-py") is not None:
+    elif codemap_enabled and find_on_path("codemap-py") is not None:
         plan.codemap_fell_back += 1
     for test in heuristic_tests(path, corpus):
         plan.sources.setdefault(test, "heuristic")

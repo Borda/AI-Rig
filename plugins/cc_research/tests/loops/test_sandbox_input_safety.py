@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 from unittest import mock
 
@@ -11,11 +10,12 @@ import pytest
 from _research_marks import skip_no_dir_symlink
 
 
+@pytest.mark.usefixtures("docker_on_path")
 @pytest.mark.parametrize("raw", ["inf", "1e999", "86401", "1e300"])
-@mock.patch("docker_sandbox_run.subprocess.run", autospec=True)
+@mock.patch("run_config_command.run_inherited", autospec=True)
 def test_timeout_override_keeps_a_bounded_deadline(mock_run: mock.MagicMock, tmp_path: Path, raw: str) -> None:
     """Infinite or excessive overrides fall back to the existing ten-minute deadline."""
-    mock_run.return_value = subprocess.CompletedProcess([], 0)
+    mock_run.return_value = 0
 
     assert ds.main(["--mode", "explore", "metric.py"], env={"SANDBOX_TIMEOUT_SEC": raw}, cwd=str(tmp_path)) == 0
 
@@ -28,10 +28,11 @@ def test_timeout_accepts_the_maximum_finite_deadline() -> None:
 
 
 @skip_no_dir_symlink
-@mock.patch("docker_sandbox_run.subprocess.run", autospec=True)
+@pytest.mark.usefixtures("docker_on_path")
+@mock.patch("run_config_command.run_inherited", autospec=True)
 def test_verify_mounts_the_resolved_experiments_directory(mock_run: mock.MagicMock, tmp_path: Path) -> None:
     """A supported experiments symlink binds its resolved directory as the writable mount."""
-    mock_run.return_value = subprocess.CompletedProcess([], 0)
+    mock_run.return_value = 0
     target = tmp_path / "outside"
     target.mkdir()
     project = tmp_path / "project"
@@ -42,7 +43,7 @@ def test_verify_mounts_the_resolved_experiments_directory(mock_run: mock.MagicMo
     assert ds.bind_mount(target.resolve(), "/workspace/.experiments", readonly=False) in mock_run.call_args.args[0]
 
 
-@mock.patch("docker_sandbox_run.subprocess.run", autospec=True)
+@mock.patch("run_config_command.run_inherited", autospec=True)
 def test_verify_rejects_a_regular_file_experiments_mount(
     mock_run: mock.MagicMock, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -65,13 +66,14 @@ def test_verify_builder_rejects_a_symlinked_experiments_mount(tmp_path: Path) ->
         ds.build_verify_command("pytest -q", "none", str(tmp_path))
 
 
+@pytest.mark.usefixtures("docker_on_path")
 @pytest.mark.parametrize("mode", ["explore", "verify"])
-@mock.patch("docker_sandbox_run.subprocess.run", autospec=True)
+@mock.patch("run_config_command.run_inherited", autospec=True)
 def test_bridge_network_warns_about_readable_project_secrets(
     mock_run: mock.MagicMock, tmp_path: Path, capsys: pytest.CaptureFixture[str], mode: str
 ) -> None:
     """Bridge opt-in names outbound access and the secret-bearing project files the container can read."""
-    mock_run.return_value = subprocess.CompletedProcess([], 0)
+    mock_run.return_value = 0
 
     assert ds.main(["--mode", mode, "metric.py"], env={"SANDBOX_NETWORK": "bridge"}, cwd=str(tmp_path)) == 0
 
@@ -84,7 +86,7 @@ def test_bridge_network_warns_about_readable_project_secrets(
 
 
 @pytest.mark.parametrize("command", ["'r''m' -rf data", '"r"m -rf data', "/bin/'r''m' -rf data"])
-@mock.patch("docker_sandbox_run.subprocess.run", autospec=True)
+@mock.patch("run_config_command.run_inherited", autospec=True)
 def test_verify_rejects_shell_concatenated_destructive_commands(
     mock_run: mock.MagicMock, tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str
 ) -> None:
@@ -95,7 +97,7 @@ def test_verify_rejects_shell_concatenated_destructive_commands(
     assert "destructive binaries" in capsys.readouterr().err
 
 
-@mock.patch("docker_sandbox_run.subprocess.run", autospec=True)
+@mock.patch("run_config_command.run_inherited", autospec=True)
 def test_verify_rejects_unterminated_shell_quoting(
     mock_run: mock.MagicMock, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

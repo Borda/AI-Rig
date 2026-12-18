@@ -14,6 +14,7 @@ from unittest import mock
 import _sentinel_io
 import audit_preflight as ap
 import pytest
+import write_skill_contract
 from _hook_env import _symlinks_supported
 
 _skip_no_posix_symlinks = pytest.mark.skipif(ap.os.name != "posix", reason="creating symlinks needs POSIX permissions")
@@ -24,7 +25,7 @@ _needs_symlinks = pytest.mark.skipif(not _symlinks_supported(), reason="director
 def cli(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> Callable[..., tuple[int, str]]:
-    """Return a runner that calls ``main()`` in a scratch tree and yields ``(exit_code, stdout)``.
+    """Return a runner that calls ``main()`` in a scratch tree and yields the exit code and combined output.
 
     The tree has a ``templates`` directory that resolves, every tool probes present, ``TMPDIR`` is the scratch root and
     the session token is ``sess``, so the sentinels land in ``tmp_path / "audit-state-sess"``.
@@ -39,7 +40,9 @@ def cli(
 
     def run(*args: str) -> tuple[int, str]:
         monkeypatch.setattr("sys.argv", ["audit_preflight.py", *args])
-        return ap.main(), capsys.readouterr().out
+        code = ap.main()
+        captured = capsys.readouterr()
+        return code, captured.out + captured.err
 
     return run
 
@@ -192,7 +195,7 @@ class TestParseArguments:
 class TestProbeTool:
     """The four-hour tool probe memo: PATH lookup, timestamp marker, and the cases that bypass or ignore the marker."""
 
-    @mock.patch("audit_preflight.shutil.which", autospec=True, return_value=None)
+    @mock.patch("audit_preflight.find_on_path", autospec=True, return_value=None)
     def test_missing_tool_probes_false(self, which: mock.Mock, tmp_path: Path) -> None:
         """A tool not on PATH probes false.
 
@@ -201,7 +204,7 @@ class TestProbeTool:
         assert ap.probe_tool("nope", state_dir=tmp_path) is False
         which.assert_called_once_with("nope")
 
-    @mock.patch("audit_preflight.shutil.which", autospec=True, return_value="/usr/bin/jq")
+    @mock.patch("audit_preflight.find_on_path", autospec=True, return_value="/usr/bin/jq")
     def test_present_tool_writes_marker(self, which: mock.Mock, tmp_path: Path) -> None:
         """A tool on PATH probes true and leaves a timestamp marker.
 
@@ -210,7 +213,7 @@ class TestProbeTool:
         assert (ap.probe_tool("jq", state_dir=tmp_path), (tmp_path / "jq.ok").is_file()) == (True, True)
         which.assert_called_once_with("jq")
 
-    @mock.patch("audit_preflight.shutil.which", autospec=True)
+    @mock.patch("audit_preflight.find_on_path", autospec=True)
     def test_fresh_marker_skips_path_lookup(self, which: mock.Mock, tmp_path: Path) -> None:
         """A recent marker returns true without consulting PATH.
 
@@ -227,7 +230,7 @@ class TestProbeTool:
             pytest.param("not-a-number", id="corrupt-content"),
         ],
     )
-    @mock.patch("audit_preflight.shutil.which", autospec=True, return_value=None)
+    @mock.patch("audit_preflight.find_on_path", autospec=True, return_value=None)
     def test_unusable_marker_falls_through_to_path_lookup(self, which: mock.Mock, marker: str, tmp_path: Path) -> None:
         """A marker older than the TTL, or one that is not a timestamp, is ignored and PATH is consulted again.
 
@@ -354,7 +357,7 @@ class TestWriteState:
     def test_probe_marker_symlink_is_replaced_not_written_through(self, tmp_path: Path) -> None:
         """A tool-probe marker pre-planted as a symlink does not redirect the timestamp into another file.
 
-        The probe runs real ``shutil.which`` for ``python``, so the marker write is the only thing under test.
+        The probe runs real ``find_on_path`` for ``python``, so the marker write is the only thing under test.
         """
         target = tmp_path / "AGENTS.md"
         target.write_text("instructions\n", encoding="utf-8")
@@ -394,6 +397,49 @@ class TestBindArguments:
 
 class TestCli:
     """The command-line contract: exit codes, output lines and the sentinels a successful run writes."""
+
+    @_needs_symlinks
+    def test_external_checkpoint_survives_preflight(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cli: Callable[..., tuple[int, str]]
+    ) -> None:
+        """Report an unsafe clear while continuing the rest of preflight."""
+        tree = tmp_path / "tree"
+        (tree / ".temp").mkdir(parents=True)
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        checkpoint = outside / "skill-contract.md"
+        checkpoint.write_bytes(b"keep")
+        (tree / ".temp/state").symlink_to(outside, target_is_directory=True)
+        monkeypatch.chdir(tree)
+
+        code, out = cli("--arguments", "--local rules")
+        assert checkpoint.read_bytes() == b"keep"
+        assert code == 0
+        assert "scope=rules" in out
+        assert "cannot clear" in out
+        assert "outside the tree" in out
+
+    @pytest.mark.parametrize(
+        ("session", "kept"),
+        [pytest.param("owner", False, id="own"), pytest.param("other", True, id="foreign")],
+    )
+    def test_checkpoint_clear_respects_session(
+        self, session: str, kept: bool, monkeypatch: pytest.MonkeyPatch, cli: Callable[..., tuple[int, str]]
+    ) -> None:
+        """Clear checkpoint and stamp together only for the session that wrote them."""
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "owner")
+        assert write_skill_contract.main(["audit", "start", "run", "scope", "check"]) == 0
+        state = Path(".temp/state")
+        checkpoint = state / "skill-contract.md"
+        stamp = state / "skill-contract.owner"
+        before = {checkpoint: checkpoint.read_bytes(), stamp: stamp.read_bytes()}
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
+
+        code, out = cli("--arguments", "--local rules")
+        assert code == 0
+        assert "scope=rules" in out
+        assert {p: p.read_bytes() for p in before if p.exists()} == (before if kept else {})
+        assert ("kept another session's checkpoint" in out) is kept
 
     @pytest.mark.parametrize("other", ["--efficiency", "--adversarial", "--challenge"])
     def test_mutually_exclusive_flags_exit_one(self, other: str, cli: Callable[..., tuple[int, str]]) -> None:

@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import functools
 import math
 import os
 import secrets
-import shutil
-import signal
 import subprocess
 import sys
 import time
@@ -16,6 +15,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from ._path_executable import find_on_path, kill_tree, program_command
 
 
 @dataclass(frozen=True)
@@ -80,36 +81,33 @@ def _decode(data: bytes | None) -> str:
     return data.decode("utf-8", errors="replace") if data else ""
 
 
+def _host_command(argv: Sequence[str], env: Mapping[str, str]) -> list[str] | str:
+    """Resolve bare names on the child's search path before quoting any Windows batch arguments."""
+    program = argv[0]
+    if not os.path.dirname(program):
+        found = find_on_path(program, path=env.get("PATH", os.defpath))
+        if found is None:
+            raise FileNotFoundError(errno.ENOENT, f"{program} not found on PATH", program)
+        program = found
+    return program_command(program, argv[1:])
+
+
 def _kill_group(proc: subprocess.Popen[bytes]) -> None:
     """Kill a child's whole process group (POSIX) or process tree (Windows)."""
-    killpg = getattr(os, "killpg", None)
-    sigkill = getattr(signal, "SIGKILL", None)
-    if killpg is not None and sigkill is not None:
-        with contextlib.suppress(OSError):
-            killpg(proc.pid, sigkill)
-    else:
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
-            subprocess.run(  # noqa: S603 - fixed argv, no shell
-                ["taskkill", "/T", "/F", "/PID", str(proc.pid)],  # noqa: S607 - system tool resolved via PATH
-                capture_output=True,
-                timeout=30,
-                check=False,
-            )
-    with contextlib.suppress(OSError):
-        proc.kill()
+    kill_tree(proc)
 
 
 def _drain(proc: subprocess.Popen[bytes]) -> tuple[bytes, bytes]:
     """Collect what a killed child wrote, giving up when an escaped grandchild still holds the pipes."""
     try:
-        return proc.communicate(timeout=10)
+        return proc.communicate(timeout=10)  # launch-ok: limit the drain of pipes held by surviving descendants.
     except subprocess.TimeoutExpired:
         for stream in (proc.stdout, proc.stderr):
             if stream is not None:
                 with contextlib.suppress(OSError):
                     stream.close()
         with contextlib.suppress(subprocess.TimeoutExpired):
-            proc.wait(timeout=10)
+            proc.wait(timeout=10)  # launch-ok: bounded reap after closing the killed child's pipes.
         return b"", b""
 
 
@@ -134,8 +132,9 @@ def spawn(argv: Sequence[str], timeout: float, env: Mapping[str, str]) -> CliRes
         else {"start_new_session": True}
     )
     try:
-        proc = subprocess.Popen(  # noqa: S603 - argv list, no shell
-            list(argv),
+        # launch-ok: communicate(timeout=timeout) below triggers _kill_group on expiry.
+        proc = subprocess.Popen(  # noqa: S603 - resolved program, no shell
+            _host_command(argv, env),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -145,7 +144,7 @@ def spawn(argv: Sequence[str], timeout: float, env: Mapping[str, str]) -> CliRes
     except OSError as error:
         return CliResult(127, "", f"cannot start {argv[0]}: {error}")
     try:
-        out, err = proc.communicate(timeout=timeout)
+        out, err = proc.communicate(timeout=timeout)  # launch-ok: _kill_group handles deadline expiry.
     except subprocess.TimeoutExpired:
         _kill_group(proc)
         out, err = _drain(proc)
@@ -182,7 +181,7 @@ def default_host() -> Host:
         sleep=time.sleep,
         environ=environ,
         home=Path.home(),
-        which=functools.partial(shutil.which, path=environ.get("PATH")),
+        which=functools.partial(find_on_path, path=environ.get("PATH", os.defpath)),
         runner_script=Path(__file__).resolve().parents[1] / "colab_vm_runner.py",
         write=_print_line,
     )

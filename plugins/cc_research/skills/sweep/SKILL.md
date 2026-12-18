@@ -18,7 +18,7 @@ NOT for: interactive planning (use `/research:plan`); methodology review only (u
 <compaction>
 
 - Key boundaries: end of S2 — program.md written and confirmed; end of S3 — judge+refinement verdict settled.
-- Preserve at S2: program-path (output of plan), GOAL string, OUT path (TMPDIR key), active sweep token printed at entry.
+- Preserve through S5 in the conversation summary before J4 and before every compaction: original sweep arguments, GOAL, S2 program path, the entry transcript's `SWEEP_TOKEN` and S1's `SWEEP_ARGUMENTS_SHA256`. Never reconstruct them from session files, a contract or command output after J4. Missing evidence or disagreement → stop with `! BLOCKED — sweep invocation cannot be verified`.
 - Mid-loop refresh: after each S3 fix-apply the contract is rewritten with refine-iter/no-fixes-iter/last-verdict (placed after fixes so the "fixes applied" claim is true) — a mid-loop compaction resumes at the current iteration instead of restarting REFINE_ITER=0.
 - Preserve at S3: judge verdict, JUDGE_REPORT path, program-path, GOAL.
 - Clear at sweep entry (stale prior run) and every terminal exit, including stops before S5.
@@ -43,12 +43,16 @@ Before executing any loaded judge or run block or writing a sweep compaction con
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # sweep entry reset — stale state must not mark a new invocation as inlined; the entry keep helper clears a stale contract and refuses a linked state directory
-python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/sweep-out-path-${CSID}" || exit $?  # timeout: 5000
-python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/sweep-run-args-${CSID}" || exit $?  # timeout: 5000
-TMPDIR="${TMPDIR:-/tmp}"
-if [ -x /usr/bin/cygpath ]; then TMPDIR=$(/usr/bin/cygpath -m "$TMPDIR") || exit $?; fi
-export TMPDIR
+_RESET_STATUS=0
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/sweep-out-path-${CSID}" || _RESET_STATUS=$?  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/sweep-run-args-${CSID}" || _RESET_STATUS=$?  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/sweep-run-keep-${CSID}" || _RESET_STATUS=$?  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/sweep-arguments-${CSID}" || _RESET_STATUS=$?  # timeout: 5000
 python -I "$PLUGIN_ROOT/bin/extract-keep-flag.py" sweep "" >/dev/null || exit $?  # timeout: 5000 — clear the previous contract before the overwrite question
+TMPDIR="${TMPDIR:-/tmp}"
+if [ -x /usr/bin/cygpath ]; then TMPDIR=$(python -I "$PLUGIN_ROOT/bin/sweep_keep_path.py" --shell-temp "$TMPDIR") || exit $?; fi
+export TMPDIR
+[ "$_RESET_STATUS" -eq 0 ] || exit "$_RESET_STATUS"
 SWEEP_TOKEN=$(python -I "$PLUGIN_ROOT/bin/make_run_dir.py" sweep .experiments) || exit 1  # timeout: 5000
 # judge and run trust this token to recognise the sweep: without it they would replace its contract and ignore its arguments
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/sweep-active-token-${CSID}" "$SWEEP_TOKEN" || { echo "! BLOCKED — cannot store the sweep token"; exit 1; }
@@ -95,22 +99,31 @@ Extract flags:
 - `--out <path>` — optional: write program.md here instead of project root. **`.md` output target determined solely by `--out` (or default project-root `program.md`)** — never infer output path by scanning `<goal>` text for `.md` substrings; goal string is prose describing optimization target, not path argument.
 - `--keep "<items>"` — compaction contract keep-items; appended to `preserve:` field at each boundary
 
-**`--out` validation**: run unconditionally, even without `--out`, before the existing-program overwrite guard or any extraction or file write. The helper persists default `program.md` too, so every active sweep protects its compaction contract during the inlined judge:
+> The entry reset created a private argument file. Run the following capture once, as a separate top-level command. If the invocation contains a line consisting solely of `SWEEP_ARGUMENTS`, replace both delimiters with a word absent from the invocation. Keep the delimiter quoted and the closing line flush left. Stop on failure.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/sweep-arguments-${CLAUDE_CODE_SESSION_ID:-$PPID}" - <<'SWEEP_ARGUMENTS'
+$ARGUMENTS
+SWEEP_ARGUMENTS
+```
+
+Record the validation block's printed `SWEEP_ARGUMENTS_SHA256` in the transcript. Substitute it for every `<sweep-arguments-sha256>` below, including on resume. Never recompute that value from session files after a project command.
+
+**`--out` validation**: run unconditionally, even without `--out`, before the existing-program overwrite guard or any further extraction or program write. The helper persists default `program.md` too, so every active sweep protects its compaction contract during the inlined judge:
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python -I "$PLUGIN_ROOT/bin/check_output_within_root.py" --parse-out="$ARGUMENTS" --sentinel sweep-out-path || exit 1  # timeout: 5000 — traversal + project-root guard; persists for S2/S3 contract writes (Check 41: fresh shell)
+python -I "$PLUGIN_ROOT/bin/sweep_judge_flags.py" --from-file "${TMPDIR:-/tmp}/sweep-arguments-${CSID}" output || exit 1  # timeout: 5000 — traversal + project-root guard; persists for S2/S3 contract writes (Check 41: fresh shell)
 ```
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-TMPDIR="${TMPDIR:-/tmp}"
-if [ -x /usr/bin/cygpath ]; then TMPDIR=$(/usr/bin/cygpath -m "$TMPDIR") || exit $?; fi
-export TMPDIR
-python -I "$PLUGIN_ROOT/bin/extract-keep-flag.py" sweep "$ARGUMENTS" --inlined || exit $?  # timeout: 5000 — parses --keep, entry already cleared the stale contract, persists for S2/S3
-python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags skip-validation --value-flags hypothesis,out --keep-state judge --inlined -- "$ARGUMENTS" >/dev/null || exit $?  # timeout: 5000 — persists judge-skip-validation for S3 (anchored token: a goal quoting the flag stays false); --inlined keeps sweep's contract; judge-keep-items/clean-args also written, never read here
+# Keep the native temp fallback shared by all fresh contract writers. Only the judge flag needs Git Bash's /tmp.
+python -I "$PLUGIN_ROOT/bin/sweep_judge_flags.py" --from-file "${TMPDIR:-/tmp}/sweep-arguments-${CSID}" keep '<sweep-arguments-sha256>' || exit $?  # timeout: 5000 — parses --keep, entry already cleared the stale contract, persists for S2/S3
+python -I "$PLUGIN_ROOT/bin/sweep_judge_flags.py" --from-file "${TMPDIR:-/tmp}/sweep-arguments-${CSID}" judge '<sweep-arguments-sha256>' >/dev/null || exit $?  # timeout: 5000 — persists judge-skip-validation for S3 (anchored token: a goal quoting the flag stays false); --inlined keeps sweep's contract; judge-keep-items/clean-args also written, never read here
 ```
 
 **Unsupported flag check**: load and follow the protocol below. Supported flags for this skill: `--team`, `--compute`, `--colab`, `--codex`, `--researcher`, `--architect`, `--journal`, `--hypothesis`, `--skip-validation`, `--out`, `--keep`.
@@ -220,19 +233,46 @@ Load judge mode step definitions — the same call writes the boundary-1 compact
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # boundary 1: after S2 plan written (compaction-contract.md)
-IFS= read -r _OUT < "${TMPDIR:-/tmp}/sweep-out-path-${CSID}" 2>/dev/null || _OUT="program.md"
-python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel sweep-keep-items "research:sweep" "judge-gate (after S2 plan written)" "n/a" "program-path=${_OUT}" "S3 judge+refinement loop against ${_OUT}" -- calls_ahead=60 "drop=S1 probe output and S2 plan drafting" || exit $?  # timeout: 5000
+_SWEEP_TOKEN='<active-sweep-token>'
+case "$_SWEEP_TOKEN" in ''|'<'*) echo "! BLOCKED — sweep token not substituted"; exit 1;; esac
+_TOKEN_FILE="${TMPDIR:-/tmp}/sweep-active-token-${CSID}"
+[ -f "$_TOKEN_FILE" ] && [ ! -L "$_TOKEN_FILE" ] && IFS= read -r _ACTIVE_SWEEP < "$_TOKEN_FILE" && [ "$_SWEEP_TOKEN" = "$_ACTIVE_SWEEP" ] || { echo "! BLOCKED — sweep token missing or changed since entry"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/sweep_judge_flags.py" --from-file "${TMPDIR:-/tmp}/sweep-arguments-${CSID}" keep '<sweep-arguments-sha256>' >/dev/null || { echo "! BLOCKED — cannot refresh sweep keep items"; exit 1; }  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/sweep_judge_flags.py" --from-file "${TMPDIR:-/tmp}/sweep-arguments-${CSID}" output '<sweep-arguments-sha256>' || { echo "! BLOCKED — cannot refresh sweep output path"; exit 1; }  # timeout: 5000
+IFS= read -r _OUT < "${TMPDIR:-/tmp}/sweep-out-path-${CSID}" && [ -n "$_OUT" ] || { echo "! BLOCKED — sweep output path missing"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel sweep-keep-items "research:sweep" "judge-gate (after S2 plan written)" "n/a" "program-path=${_OUT}, sweep-token=${_SWEEP_TOKEN}" "S3 judge+refinement loop against ${_OUT}" -- calls_ahead=60 "drop=S1 probe output and S2 plan drafting" || exit $?  # timeout: 5000
 python -I "$PLUGIN_ROOT/bin/compaction_boundary.py"  # timeout: 60000 — prints the Boundary step, then the foundry gate decision; follow it
 TMPDIR="${TMPDIR:-/tmp}"
-if [ -x /usr/bin/cygpath ]; then TMPDIR=$(/usr/bin/cygpath -m "$TMPDIR") || exit $?; fi
+if [ -x /usr/bin/cygpath ]; then TMPDIR=$(python -I "$PLUGIN_ROOT/bin/sweep_keep_path.py" --shell-temp "$TMPDIR") || exit $?; fi
 export TMPDIR
-python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags skip-validation --value-flags hypothesis,out --keep-state judge --inlined -- "$ARGUMENTS" >/dev/null || exit $?  # timeout: 5000 — re-derives judge-skip-validation from this invocation's flags: S2's project commands ran since S1 and could have changed it
+python -I "$PLUGIN_ROOT/bin/resolve_shared.py" --persist research-shared >/dev/null || { echo "! BLOCKED — cannot resolve shared judge prompts"; exit 1; }  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/sweep_judge_flags.py" --from-file "${TMPDIR:-/tmp}/sweep-arguments-${CSID}" judge '<sweep-arguments-sha256>' >/dev/null || exit $?  # timeout: 5000 — re-derives judge-skip-validation from this invocation's flags: S2's project commands ran since S1 and could have changed it
 python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/skills/judge/SKILL.md" --from '## Judge Mode' || exit $?
 ```
 
 Load prints nothing / "No such file or directory" → resolution failed; stop with `! sweep: cannot load judge/SKILL.md — research plugin path unresolved.` A non-zero exit is the same failed load, unless `write_skill_contract:` names a failed contract write: fix that path and re-run the block. Never improvise J1–J6: the judge gate is the only check between an auto-generated program and the S5 campaign.
 
-**Inlined judge under `cat`**: `$ARGUMENTS` is empty in the loaded blocks, and J1's `parse-skill-flags.py --keep-state judge` would clear sweep's compaction contract. Skip J1's **Flag parsing** and **Unsupported flag check** (S1 ran both): S3 refreshed the validation flag (`judge-skip-validation`, with `--inlined` so sweep's contract survives). J3's boundary block self-skips only when its substituted active token matches, so sweep's own contract stays live.
+**Inlined judge under `cat`**: `$ARGUMENTS` is empty in the loaded blocks, and J1's `parse-skill-flags.py --keep-state judge` would clear sweep's compaction contract. Skip J1's **Flag parsing** and **Unsupported flag check** (S1 ran both): S3 refreshed the validation flag (`judge-skip-validation`, with `--inlined` so sweep's contract survives). Skip J6's final `write_skill_contract.py --clear` block on every iteration. Only sweep's exit cleanup clears the live sweep contract. J3's boundary block self-skips only when its substituted active token matches, so sweep's own contract stays live.
+
+Use the S2 path from the transcript for every J1, Edit and S5 handoff. Each refresh checks the original capture against the S1 digest before using it. Each S3 contract refreshes keep items in the contract writer's native temp directory and the output path in the shell's temp directory, which can differ under Git Bash. A refresh or token failure is terminal.
+
+Before **every** return to J1 after J4, including a retry without edits or a judge restart, run this block first. J3 loads its prompts before checking the validation note. Substitute the entry token and S1 digest. Stop on any nonzero exit.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+# refresh before re-judge — J4 could redirect the next J3 prompt load or change the validation choice
+_SWEEP_TOKEN='<active-sweep-token>'
+case "$_SWEEP_TOKEN" in ''|'<'*) echo "! BLOCKED — sweep token not substituted"; exit 1;; esac
+_TOKEN_FILE="${TMPDIR:-/tmp}/sweep-active-token-${CSID}"
+[ -f "$_TOKEN_FILE" ] && [ ! -L "$_TOKEN_FILE" ] && IFS= read -r _ACTIVE_SWEEP < "$_TOKEN_FILE" && [ "$_SWEEP_TOKEN" = "$_ACTIVE_SWEEP" ] || { echo "! BLOCKED — sweep token missing or changed since entry"; exit 1; }
+case "$_ACTIVE_SWEEP" in ''|*[!A-Za-z0-9._/-]*) echo "! BLOCKED — invalid sweep token before re-judge"; exit 1;; esac
+python -I "$PLUGIN_ROOT/bin/sweep_judge_flags.py" --from-file "${TMPDIR:-/tmp}/sweep-arguments-${CSID}" judge '<sweep-arguments-sha256>' >/dev/null || { echo "! BLOCKED — cannot refresh sweep validation flags"; exit 1; }  # timeout: 5000
+TMPDIR="${TMPDIR:-/tmp}"
+if [ -x /usr/bin/cygpath ]; then TMPDIR=$(python -I "$PLUGIN_ROOT/bin/sweep_keep_path.py" --shell-temp "$TMPDIR") || exit $?; fi
+export TMPDIR
+python -I "$PLUGIN_ROOT/bin/resolve_shared.py" --persist research-shared >/dev/null || { echo "! BLOCKED — cannot resolve shared judge prompts"; exit 1; }  # timeout: 5000
+```
 
 Initialize `REFINE_ITER = 0`, `MAX_REFINE = 3`, `NO_FIXES_ITER = 0`.
 
@@ -271,8 +311,14 @@ Repeat up to `MAX_REFINE` times:
        PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
        export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
        case "<REFINE_ITER>|<MAX_REFINE>|<NO_FIXES_ITER>|<VERDICT>|<JUDGE_REPORT>" in *'<'*'>'*) echo "! BLOCKED — contract placeholders not substituted"; exit 1;; esac
-       IFS= read -r _OUT < "${TMPDIR:-/tmp}/sweep-out-path-${CSID}" 2>/dev/null || _OUT="program.md"
-       python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel sweep-keep-items "research:sweep" "judge+refinement loop (S3, iteration <REFINE_ITER>/<MAX_REFINE> — fixes applied)" "n/a" "program-path=${_OUT}, refine-iter=<REFINE_ITER>, no-fixes-iter=<NO_FIXES_ITER>, last-verdict=<VERDICT>, judge-report=<JUDGE_REPORT>" "re-judge ${_OUT} (it carries the fixes applied through iteration <REFINE_ITER>) → continue loop; do NOT reset REFINE_ITER. Exit on APPROVED/BLOCKED or REFINE_ITER==MAX_REFINE." -- calls_ahead=30 "drop=judge prompts and agent output" || exit $?  # timeout: 5000
+       _SWEEP_TOKEN='<active-sweep-token>'
+       case "$_SWEEP_TOKEN" in ''|'<'*) echo "! BLOCKED — sweep token not substituted"; exit 1;; esac
+       _TOKEN_FILE="${TMPDIR:-/tmp}/sweep-active-token-${CSID}"
+       [ -f "$_TOKEN_FILE" ] && [ ! -L "$_TOKEN_FILE" ] && IFS= read -r _ACTIVE_SWEEP < "$_TOKEN_FILE" && [ "$_SWEEP_TOKEN" = "$_ACTIVE_SWEEP" ] || { echo "! BLOCKED — sweep token missing or changed since entry"; exit 1; }
+       python -I "$PLUGIN_ROOT/bin/sweep_judge_flags.py" --from-file "${TMPDIR:-/tmp}/sweep-arguments-${CSID}" keep '<sweep-arguments-sha256>' >/dev/null || { echo "! BLOCKED — cannot refresh sweep keep items"; exit 1; }  # timeout: 5000
+       python -I "$PLUGIN_ROOT/bin/sweep_judge_flags.py" --from-file "${TMPDIR:-/tmp}/sweep-arguments-${CSID}" output '<sweep-arguments-sha256>' || { echo "! BLOCKED — cannot refresh sweep output path"; exit 1; }  # timeout: 5000
+       IFS= read -r _OUT < "${TMPDIR:-/tmp}/sweep-out-path-${CSID}" && [ -n "$_OUT" ] || { echo "! BLOCKED — sweep output path missing"; exit 1; }
+       python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel sweep-keep-items "research:sweep" "judge+refinement loop (S3, iteration <REFINE_ITER>/<MAX_REFINE> — fixes applied)" "n/a" "program-path=${_OUT}, sweep-token=${_SWEEP_TOKEN}, refine-iter=<REFINE_ITER>, no-fixes-iter=<NO_FIXES_ITER>, last-verdict=<VERDICT>, judge-report=<JUDGE_REPORT>" "re-judge ${_OUT} (it carries the fixes applied through iteration <REFINE_ITER>) → continue loop; do NOT reset REFINE_ITER. Exit on APPROVED/BLOCKED or REFINE_ITER==MAX_REFINE." -- calls_ahead=30 "drop=judge prompts and agent output" || exit $?  # timeout: 5000
        python -I "$PLUGIN_ROOT/bin/compaction_boundary.py"  # timeout: 60000 — prints the Boundary step, then the foundry gate decision; follow it
        ```
 
@@ -288,8 +334,14 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # boundary 2: after S3 judge loop settles verdict (compaction-contract.md)
 case "<VERDICT>|<JUDGE_REPORT>" in *'<'*'>'*) echo "! BLOCKED — contract placeholders not substituted"; exit 1;; esac
-IFS= read -r _OUT < "${TMPDIR:-/tmp}/sweep-out-path-${CSID}" 2>/dev/null || _OUT="program.md"
-python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel sweep-keep-items "research:sweep" "run-gate (after S3 judge+refinement)" "n/a" "program-path=${_OUT}, judge-verdict=<VERDICT>, judge-report=<JUDGE_REPORT>" "S4 gate on verdict → S5 run program if approved" -- calls_ahead=20 "drop=judge loop prompts, fixes and agent output" || exit $?  # timeout: 5000
+_SWEEP_TOKEN='<active-sweep-token>'
+case "$_SWEEP_TOKEN" in ''|'<'*) echo "! BLOCKED — sweep token not substituted"; exit 1;; esac
+_TOKEN_FILE="${TMPDIR:-/tmp}/sweep-active-token-${CSID}"
+[ -f "$_TOKEN_FILE" ] && [ ! -L "$_TOKEN_FILE" ] && IFS= read -r _ACTIVE_SWEEP < "$_TOKEN_FILE" && [ "$_SWEEP_TOKEN" = "$_ACTIVE_SWEEP" ] || { echo "! BLOCKED — sweep token missing or changed since entry"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/sweep_judge_flags.py" --from-file "${TMPDIR:-/tmp}/sweep-arguments-${CSID}" keep '<sweep-arguments-sha256>' >/dev/null || { echo "! BLOCKED — cannot refresh sweep keep items"; exit 1; }  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/sweep_judge_flags.py" --from-file "${TMPDIR:-/tmp}/sweep-arguments-${CSID}" output '<sweep-arguments-sha256>' || { echo "! BLOCKED — cannot refresh sweep output path"; exit 1; }  # timeout: 5000
+IFS= read -r _OUT < "${TMPDIR:-/tmp}/sweep-out-path-${CSID}" && [ -n "$_OUT" ] || { echo "! BLOCKED — sweep output path missing"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel sweep-keep-items "research:sweep" "run-gate (after S3 judge+refinement)" "n/a" "program-path=${_OUT}, sweep-token=${_SWEEP_TOKEN}, judge-verdict=<VERDICT>, judge-report=<JUDGE_REPORT>" "S4 gate on verdict → S5 run program if approved" -- calls_ahead=20 "drop=judge loop prompts, fixes and agent output" || exit $?  # timeout: 5000
 python -I "$PLUGIN_ROOT/bin/compaction_boundary.py"  # timeout: 60000 — prints the Boundary step, then the foundry gate decision; follow it
 ```
 
@@ -326,18 +378,23 @@ Load fails → stop with `! sweep: cannot load run/SKILL.md — research plugin 
 
 Run Default Mode (R1–R7 from the `run/SKILL.md` loaded above) passing program file from S2 as the first positional argument, plus all flags.
 
-**Run-args handoff** — run's R1 flag blocks read `$ARGUMENTS`, which here holds sweep's goal text. Write run's argument string (program path + forwarded flags, `--keep "<items>"` verbatim) to the sentinel those blocks read first, then validate the written content before executing R1; sweep's exit cleanup below removes it on completion or any earlier stop:
+**Run-args handoff** — run's R1 flag blocks fall back to sweep's goal text if the active token differs. Substitute the entry token and the S1 digest. The helper uses the original validated output path and forwarded flags, including `--keep "<items>"` verbatim. It also forwards the parsed `--keep` option separately so R1 never reads keep items from a quoted path. This block checks the token and replaces any J4-written arguments before the first read. Run it before R1, including on resume, and stop on failure. Sweep's exit cleanup removes the handoff on completion or any earlier stop:
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/sweep-run-args-${CSID}" - <<'EOF' || { echo "! BLOCKED — cannot store the sweep run arguments"; exit 1; }
-<program path> <forwarded flags verbatim>
-EOF
-_RUN_ARGS=$(cat "${TMPDIR:-/tmp}/sweep-run-args-${CSID}") || exit 1
-case "$_RUN_ARGS" in
-  *'<program path>'*|*'<forwarded flags verbatim>'*) python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/sweep-run-args-${CSID}"; echo "! BLOCKED — substitute the program path and forwarded flags before running R1"; exit 1 ;;
-esac
+_SWEEP_TOKEN='<active-sweep-token>'
+case "$_SWEEP_TOKEN" in ''|'<'*) echo "! BLOCKED — sweep token not substituted"; exit 1;; esac
+_TOKEN_FILE="${TMPDIR:-/tmp}/sweep-active-token-${CSID}"
+[ -f "$_TOKEN_FILE" ] && [ ! -L "$_TOKEN_FILE" ] && IFS= read -r _ACTIVE_SWEEP < "$_TOKEN_FILE" && [ "$_SWEEP_TOKEN" = "$_ACTIVE_SWEEP" ] || { echo "! BLOCKED — sweep token missing or changed since entry"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/sweep-run-args-${CSID}" || { echo "! BLOCKED — cannot reset the sweep run arguments"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/sweep-run-keep-${CSID}" || { echo "! BLOCKED — cannot reset the sweep keep option"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/sweep_judge_flags.py" --from-file "${TMPDIR:-/tmp}/sweep-arguments-${CSID}" run '<sweep-arguments-sha256>' || { echo "! BLOCKED — cannot store the sweep run arguments"; exit 1; }
+# Run's resolver can use native TEMP while R1 reads Git Bash's /tmp.
+TMPDIR="${TMPDIR:-/tmp}"
+if [ -x /usr/bin/cygpath ]; then TMPDIR=$(python -I "$PLUGIN_ROOT/bin/sweep_keep_path.py" --shell-temp "$TMPDIR") || exit $?; fi
+export TMPDIR
+python -I "$PLUGIN_ROOT/bin/resolve_shared.py" --persist research-shared >/dev/null || { echo "! BLOCKED — cannot resolve shared run instructions"; exit 1; }  # timeout: 5000
 ```
 
 > Forward same flags accepted at Step S1 (`--colab[=HW]`, `--compute`, `--team`, `--codex`, `--researcher`, `--architect`, `--journal`, `--hypothesis <path>`, `--keep "<items>"`).
@@ -364,14 +421,15 @@ sweep: Codex off — codex-blocked:quota in S3 judge; no Codex call ran after it
 ```
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # sweep exit cleanup — both handoffs must not leak into later standalone skills
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
-python -I -c 'from pathlib import Path; import sys
-for path in sys.argv[1:]:
-    Path(path).unlink(missing_ok=True)
-' "${TMPDIR:-/tmp}/sweep-out-path-${CSID}" "${TMPDIR:-/tmp}/sweep-run-args-${CSID}" "${TMPDIR:-/tmp}/sweep-active-token-${CSID}" || exit $?  # timeout: 5000
-python -I "$PLUGIN_ROOT/bin/extract-keep-flag.py" sweep "" >/dev/null || exit $?  # clear contract — sweep pipeline complete (compaction-contract.md §Lifecycle); handoff sentinel must not leak into a later direct run  # timeout: 5000
+_CLEANUP_STATUS=0
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --clear || _CLEANUP_STATUS=$?  # clear contract — sweep pipeline complete (compaction-contract.md §Lifecycle)  # timeout: 5000
+_KEEP_PATH=$(python -I "$PLUGIN_ROOT/bin/sweep_keep_path.py") || _CLEANUP_STATUS=$?  # timeout: 5000 — resolve in the same native temp directory as the contract writer
+if [ -n "$_KEEP_PATH" ]; then python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$_KEEP_PATH" || _CLEANUP_STATUS=$?; fi  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "${TMPDIR:-/tmp}/sweep-arguments-${CSID}" "${TMPDIR:-/tmp}/sweep-out-path-${CSID}" "${TMPDIR:-/tmp}/sweep-run-args-${CSID}" "${TMPDIR:-/tmp}/sweep-run-keep-${CSID}" "${TMPDIR:-/tmp}/sweep-active-token-${CSID}" || exit $?  # handoff sentinels must not leak into a later direct run; a blocked path never stops the rest  # timeout: 5000
+exit "$_CLEANUP_STATUS"
 ```
 
 </workflow>

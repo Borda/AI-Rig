@@ -41,9 +41,12 @@ import json
 import os
 import re
 import stat
-import subprocess
 import sys
 from pathlib import Path
+
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _path_executable import program_command, run_bounded
 
 _SHARED = Path(__file__).resolve().parent
 _SANDBOX = Path("/usr/bin/sandbox-exec")
@@ -212,14 +215,10 @@ def _probe(profile: str) -> bool:
     """Distinguish known nested sandbox unavailability from unexpected native launch or policy failures."""
     # A nested Seatbelt may forbid sandbox_apply. Probe only Apple's true, never the contributed command.
     try:
-        probe = subprocess.run(  # noqa: S603
-            [str(_SANDBOX), "-p", profile, "/usr/bin/true"],
+        probe = run_bounded(
+            program_command(str(_SANDBOX), ["-p", profile, "/usr/bin/true"]),
             cwd="/",
             env={},
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            check=False,
             timeout=5,
         )
     except OSError as error:

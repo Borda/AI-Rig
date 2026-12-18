@@ -48,7 +48,9 @@ initialises the skill's per-session state, which absorbs ``extract-keep-flag.py`
   ``<prefix>-keep-items-<CSID>`` — or the ``--out-file`` path for the keep value.
 
 Sentinels are written atomically (sibling ``mkstemp`` file, then ``os.replace``), so a
-symlink planted at a predictable name in a shared temp dir is replaced, never followed.
+symlink planted at a predictable name in a shared temp dir is replaced, never followed. The
+``--out-file`` state directory directly below the temp dir must be a real directory owned by the current
+user where UIDs are available. An unsafe entry is refused with exit 1 (``_sentinel_io.check_session_directory``).
 ``CSID`` (or ``CLAUDE_CODE_SESSION_ID``) must be exported by the caller: this process's
 parent is the calling shell, not Claude Code, so deriving a token here would name a
 different sentinel than the caller reads.
@@ -88,6 +90,13 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Final
+
+#: Sibling import: bin/ is not a package, and ``python -I`` leaves the script directory off the path.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _sentinel_io import check_session_directory  # noqa: E402
 
 #: Valid flag name: lowercase letters and digits in hyphen-separated groups, as listed in --flags.
 _FLAG_NAME_RE: Final = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -375,17 +384,24 @@ def _make_private_dirs(path: Path) -> None:
     listable by other users. Existing directories keep their mode: the temp dir itself (``/tmp`` on Linux) belongs to
     root. The ``chmod`` is best-effort, since native Windows ignores POSIX mode bits.
 
+    The per-session directory directly below the temp dir has a predictable name, so another local user may have
+    planted it as a link or created a directory they control. Check before descending into a directory another
+    process may have just created, and again before writing the file.
+
     Raises:
+        PermissionError: When the session entry is unsafe.
         OSError: When a missing directory cannot be created, or a non-directory sits in the way.
     """
     missing = [directory for directory in (path, *path.parents) if not directory.exists()]
     for directory in reversed(missing):
+        check_session_directory(path)
         try:
             directory.mkdir(mode=0o700)
         except FileExistsError:
             continue  # created concurrently by someone else; not this call's to re-mode
         with contextlib.suppress(OSError):
             os.chmod(directory, 0o700)  # mkdir's mode is masked by the umask; restate it exactly
+    check_session_directory(path, missing_ok=False)
     if not path.is_dir():
         raise NotADirectoryError(errno.ENOTDIR, "expected a directory", str(path))
 

@@ -1,6 +1,6 @@
 <!-- oss:resolve Step 8 prelude — executed via: cat $_OSS_RESOLVE/modes/dispatch-prelude.md; execute -->
 
-<!-- fragment — no <workflow> wrapper; executed inline by SKILL.md -->
+<!-- fragment — no <workflow> wrapper; executed inline by SKILL.md, loaded by resolve/modes/dispatch-closeout.md -->
 
 <!-- Input: SELECTED_ITEMS (from Step 3d or 3e), COMMIT_MODE + GROUP_STRATEGY (from Step 3d), CODEX_AVAILABLE + agent-override sentinel (from Step 1), PR_REF (from Step 4 or local report mode), $_OSS_RESOLVE -->
 
@@ -42,10 +42,26 @@ if [ "$_HD" = stale ]; then echo "hooks=disabled-for-run"; elif [ -s "$IMPL_DIR/
 - `hooks=disabled-for-run`: skip steps 1 to 4 and ask nothing; hooks stay disabled. Continue with **Record the hook decision** below, which records `disabled`.
 - `hooks=ask-kept`: skip steps 1 and 2 and continue at step 3 with the saved `$IMPL_DIR/hooks-inspection.json`; when `$IMPL_DIR/hooks-inspection-note.txt` is not empty, the question quotes its line (the saved digest predates the base merge).
 - `hooks=decide`:
-  1. Run `python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_commit_hooks.py" --decide --base "origin/$BASE_REF" --approved-file "$IMPL_DIR/approved-hooks.txt"` from the checkout root and capture its complete JSON output. Extract the decision with `jq -b -er '.decision // empty'`. Publish the JSON and the decision with `python -I "$PLUGIN_ROOT/bin/write_sentinel.py"` in stdin mode to `$IMPL_DIR/hooks-inspection.json` and `$IMPL_DIR/hooks-decision.txt` respectively, so a later merge-commit refresh knows a `run` was the helper's own. Stop on any failure.
+  1. Run **Inspect hooks** below from the checkout root. It saves the complete inspection and decision so a later merge-commit refresh knows a `run` was the helper's own. Stop on any failure.
   2. `decision` is `none` (no hook installed), `run` (installed hooks and the PR leaves every hook input identical to base, or a saved per-repository approval matches those exact hooks) or `disabled` (saved never-run policy): the helper already wrote the approval file. Ask nothing; print one line with the `reason`.
   3. `ask`: show the user the exact hook commands, file contents and configuration from `inspection`, naming the PR-changed inputs in `changed` (or the `reason` when the base could not be compared). The parent calls `AskUserQuestion` with **Run these hooks** / **Keep hooks disabled**, plus **Run and remember for this repo** and **Never run hooks in this repo**; approving commits or tests alone never approves PR-supplied hooks.
   4. **Run these hooks** and **Run and remember for this repo** permit the Write tool to save the displayed `sha256` as the sole line of `$IMPL_DIR/approved-hooks.txt`, ending in a newline; the remember choice also runs `resolve_commit_hooks.py --remember approved --sha <the displayed sha256>`, which binds the choice to the exact hook bytes the user was shown. **Never run hooks in this repo** runs `resolve_commit_hooks.py --remember never`. Every other answer writes an empty file. `resolve_commit_hooks.py --forget` removes a saved choice.
+
+**Inspect hooks** (step 1 only, `hooks=decide`)
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
+[ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing"; exit 1; }
+IFS= read -r BASE_REF < "${TMPDIR:-/tmp}/resolve-base-ref-${CSID}" 2>/dev/null || BASE_REF=""
+[ -n "$BASE_REF" ] || { echo "! BLOCKED — base ref sentinel missing; hooks cannot be compared with the PR base"; exit 1; }
+_INSPECTION=$(python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --decide --base "origin/$BASE_REF" --approved-file "$IMPL_DIR/approved-hooks.txt") || exit $?  # timeout: 30000
+_DECISION=$(jq -b -er '.decision // empty' <<< "$_INSPECTION") || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/hooks-inspection.json" - <<< "$_INSPECTION" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/hooks-decision.txt" - <<< "$_DECISION" || exit $?
+printf '%s\n' "$_INSPECTION"
+```
 
 Further hook rules:
 
@@ -172,54 +188,7 @@ RESOLVE_LOCK="$_GITDIR/oss-resolve-${_BRANCH_KEY}.lock"  # shared across worktre
 _CLAIM=$(mktemp "$_GITDIR/oss-resolve-claim-XXXXXX") || exit $?
 trap 'python -I -c "from pathlib import Path; import sys; Path(sys.argv[1]).unlink(missing_ok=True)" "$_CLAIM"' EXIT
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_CLAIM" -- "$PPID $(date -u +%FT%TZ) $CSID" || exit $?;  # PPID not $$ — $$ is a fresh shell per Bash call, dead before the next one reads it; CSID is the session stamp the re-acquire check above compares; the healer reads only the first token  # timeout: 3000
-python -I - "$PLUGIN_ROOT/bin/heal_git_artifacts.py" "$RESOLVE_LOCK" "$_CLAIM" "$_BRANCH" <<'PY' || exit $?  # timeout: 30000
-import os
-from pathlib import Path
-import subprocess
-import sys
-
-sys.stdout.reconfigure(encoding="utf-8", newline="\n")
-healer, target, source, branch = sys.argv[1:]
-lock, claim = Path(target), Path(source)
-# Healer sweeps every branch. Serialize sweep through publication across worktrees, even if old parent exits.
-with (lock.parent / "oss-resolve.acquire").open("a+b") as guard:
-    try:
-        if os.name == "nt":
-            import msvcrt
-            guard.seek(0)
-            msvcrt.locking(guard.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError as exc:
-        print(f"! BLOCKED — cannot reserve branch mutex sweep ({exc}); retry acquisition")
-        sys.exit(1)
-    subprocess.run([sys.executable, "-I", healer, "locks", "--pattern", "oss-resolve-*.lock", "--apply"], check=True)
-    if lock.is_file() and not lock.is_symlink():
-        with lock.open("rb") as held:
-            holder = held.readline(4096).split()
-        pid, _, session = claim.read_bytes().split()
-        # same session = this orchestrator's own earlier run (BLOCKED exit, retry, resume):
-        # one session never runs two resolves at once, so its PID being alive proves nothing
-        if len(holder) != 3 or holder[2] != session:
-            print(f"! BLOCKED — another oss:resolve is active on branch '{branch}' (lock: {lock}) — aborting.")
-            print("  Healer kept it: the lock is under the age cap and the holder may still be active. "
-                  "Wait, or delete it if you know that run died.")
-            sys.exit(1)
-        if holder[0] == pid:
-            os.utime(lock)
-        else:
-            # Transfer liveness to resumed parent without opening an unlocked interval.
-            os.replace(claim, lock)
-        print(f"→ lock on '{branch}' was left by this session's earlier run — re-acquiring")
-    else:
-        # Link a complete record exclusively so a concurrent claimant can neither replace it nor see a partial PID.
-        try:
-            os.link(claim, lock)
-        except OSError as exc:
-            print(f"! BLOCKED — cannot claim branch mutex on '{branch}' ({exc})")
-            sys.exit(1)
-PY
+python -I "$PLUGIN_ROOT/bin/resolve_branch_mutex.py" -- "$RESOLVE_LOCK" "$_CLAIM" "$_BRANCH" || exit $?  # timeout: 30000
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; cannot record the QA base"; exit 1; }
 _HEAD=$(git rev-parse HEAD) || exit $?  # timeout: 3000
@@ -439,7 +408,7 @@ python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/c1-head-${_BATCH_TAG}.
 printf '%s\n' \
     "Review this action item and implement it if valid." \
     "Do not stage or commit changes; the caller checks actual Git paths before handling them." \
-    "" > "$_BRIEF"
+    "" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_BRIEF" - || { echo "! BLOCKED — cannot initialize the C1 brief"; exit 1; }
 cat "$_C1_APPROVAL" >> "$_BRIEF" || { echo "! BLOCKED — recorded user approval unreadable"; exit 1; }
 # helper writes the item line (comment fenced untrusted); child has no network, so it also fetches any linked CodeQL alert here (free read)
 IFS= read -r _PR_NUMBER < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" 2>/dev/null || _PR_NUMBER=""
@@ -507,7 +476,8 @@ _FAULT=$(python -I "$PLUGIN_ROOT/bin/bridge_quota_check.py" "$_C1_REPLY") || _FA
 [ "$_FAULT" != unresolved ] || { echo "C1_QUOTA=unresolved — recheck the original reply and incident from the launch directory before any paid retry"; exit 0; }
 [ "$_FAULT" = quota-exhausted ] || { echo "C1_QUOTA=none (item $_QUOTA_TAG) — parse the reply as usual"; exit 0; }
 # marker before the Git checks: a stop below must still keep every later C1 call off
-printf 'codex-blocked:quota item=%s\n' "$_QUOTA_TAG" > "$IMPL_DIR/c1-quota-blocked.txt"
+_QUOTA_RC=0
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/c1-quota-blocked.txt" "codex-blocked:quota item=$_QUOTA_TAG" || { _QUOTA_RC=$?; echo "! BLOCKED — cannot record the C1 quota stop"; }
 echo "C1_QUOTA=codex-blocked:quota (item $_QUOTA_TAG) — Codex quota exhausted: no further C1 call this run; this and later C1 candidates route through Phase 1+2"
 # empty incident delta never proves no edit landed: ask Git
 _C1_AFTER=$(git status --porcelain=v1 --untracked-files=all) || { echo "! BLOCKED — C1 cannot inspect Git status"; exit 1; }
@@ -515,6 +485,7 @@ _C1_AFTER=$(git status --porcelain=v1 --untracked-files=all) || { echo "! BLOCKE
 IFS= read -r _C1_HEAD < "$IMPL_DIR/c1-head-${_QUOTA_TAG}.txt" 2>/dev/null || _C1_HEAD=""
 _C1_NOW_HEAD=$(git rev-parse HEAD) || _C1_NOW_HEAD=""
 [ -n "$_C1_HEAD" ] && [ "$_C1_NOW_HEAD" = "$_C1_HEAD" ] || { echo "! BLOCKED — C1 changed HEAD before the quota stop; inspect the bridge commit"; exit 1; }
+[ "$_QUOTA_RC" -eq 0 ] || exit "$_QUOTA_RC"
 ```
 
 **Partial-edit handoff — only after `C1 quota stop left changes`.** The tree was clean at the brief, so every change since is the stopped call's partial work on this item.
@@ -530,6 +501,7 @@ _C1_NOW_HEAD=$(git rev-parse HEAD) || _C1_NOW_HEAD=""
 - Any failing step leaves the tree exactly as it is and stops with the `! BLOCKED — C1 quota stop left changes` line plus the patch path, if one was written.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -f "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" ] && IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; prelude never ran"; exit 1; }
@@ -543,7 +515,7 @@ _C1_NOW_HEAD=$(git -C "$_TOP" rev-parse HEAD) || _C1_NOW_HEAD=""
 _PARTIAL="$IMPL_DIR/c1-quota-partial-${_PARTIAL_ID}.patch"
 _HANDOFF_STOP="! BLOCKED — C1 quota stop left changes; tree left as is, patch (if written): $_PARTIAL"
 # 1. write: tracked diff vs HEAD, then one new-file diff per untracked file; index untouched
-git -C "$_TOP" diff --binary HEAD > "$_PARTIAL" || { echo "$_HANDOFF_STOP — cannot write the tracked diff"; exit 1; }
+( set -o pipefail; git -C "$_TOP" diff --binary HEAD | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_PARTIAL" - ) || { echo "$_HANDOFF_STOP — cannot write the tracked diff"; exit 1; }
 while IFS= read -r _NEW; do
     git -C "$_TOP" diff --no-index --binary -- /dev/null "$_NEW" >> "$_PARTIAL"; [ $? -le 1 ] || { echo "$_HANDOFF_STOP — cannot add untracked $_NEW"; exit 1; }
 done < <(git -C "$_TOP" ls-files --others --exclude-standard -z | tr '\0' '\n')

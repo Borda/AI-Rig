@@ -37,7 +37,6 @@ from __future__ import annotations
 import argparse
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -49,6 +48,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import program_command, run_bounded  # noqa: E402
 from _sentinel_io import sentinel_dir  # noqa: E402
 from resolve_commit_hooks import CallBudget  # noqa: E402
 
@@ -102,16 +102,16 @@ class Leftover:
 
 
 def _git(args: list[str], budget: CallBudget, cwd: Path | None) -> subprocess.CompletedProcess[str]:
-    """Run one read-only git command and capture its text output (undecodable bytes kept as surrogates)."""
-    return subprocess.run(  # noqa: S603 - argv list, no shell
-        [shutil.which("git") or "git", *args],
-        capture_output=True,
-        text=True,
-        timeout=budget.cap(_GIT_TIMEOUT),
-        check=False,
-        encoding="utf-8",
-        errors="surrogateescape",
-        cwd=cwd,
+    """Run one read-only git command and capture its text output (undecodable bytes kept as surrogates).
+
+    ``git`` is looked up on ``PATH`` alone, never in the current directory; none there raises ``FileNotFoundError``.
+    """
+    proc = run_bounded(program_command("git", args), cwd=cwd, timeout=budget.cap(_GIT_TIMEOUT))
+    return subprocess.CompletedProcess(
+        proc.args,
+        proc.returncode,
+        proc.stdout.decode("utf-8", "surrogateescape"),
+        proc.stderr.decode("utf-8", "surrogateescape"),
     )
 
 

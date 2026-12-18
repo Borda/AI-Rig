@@ -96,6 +96,8 @@ def blocking_pipe_close(reader: ModuleType, monkeypatch: pytest.MonkeyPatch) -> 
     stream.read.side_effect = read_output
     stream.close.side_effect = close_output
     process = mock.MagicMock(spec=subprocess.Popen)
+    process.pid = 42
+    monkeypatch.setattr(reader, "kill_tree", mock.Mock(return_value=True))
     process.stdout = stream
     process.stderr = io.BytesIO()
     process.stdin = None
@@ -120,7 +122,7 @@ def test_bounded_command_timeout_does_not_wait_for_pipe_close(
     release, close_finished = blocking_pipe_close
     started = time.monotonic()
     with pytest.raises(subprocess.TimeoutExpired):
-        reader.run_bounded_command(["child"], timeout=0.1, max_output_bytes=1024)
+        reader.run_bounded_command([sys.executable], timeout=0.1, max_output_bytes=1024)
     assert time.monotonic() - started < 0.8
     assert not release.is_set()
     assert not close_finished.is_set()

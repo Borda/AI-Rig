@@ -9,6 +9,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -25,19 +26,24 @@ _SHELLS = [
 ]
 
 
-def _block(marker: str) -> str:
-    """Read the executable Bash block containing a distinctive instruction."""
+def _bash_blocks(lines: list[str]) -> Iterator[str]:
+    """Yield every executable block in a skill or section in execution order."""
     current: list[str] | None = None
-    for line in _SKILL.read_text(encoding="utf-8").splitlines():
+    for line in lines:
         if line == "```bash":
             current = []
         elif line == "```" and current is not None:
-            body = "\n".join(current)
-            if marker in body:
-                return body
+            yield "\n".join(current)
             current = None
         elif current is not None:
             current.append(line)
+
+
+def _block(marker: str) -> str:
+    """Read the executable Bash block containing a distinctive instruction."""
+    for body in _bash_blocks(_SKILL.read_text(encoding="utf-8").splitlines()):
+        if marker in body:
+            return body
     raise AssertionError(f"No Bash block containing {marker!r}")
 
 
@@ -109,6 +115,7 @@ def campaign(tmp_path: Path, campaign_history: tuple[Path, str, str]) -> tuple[P
         "orig-dir": origin.as_posix(),
         "dir": ".experiments/fortify-test",
         "variant-name": variant.name,
+        "variant-run": run.resolve().as_posix(),
         "run-id": "source",
         "runs": "1",
         "metric-cmd": "cat m.txt",
@@ -321,6 +328,24 @@ def test_revert_commits_are_found_from_variant_cwd(
 
 @_requires_bash
 @pytest.mark.integration
+def test_truncated_later_variant_preserves_selected_commits(campaign: tuple[Path, Path, dict[str, str]]) -> None:
+    """Malformed JSON on another line cannot turn a valid ablation into a terminal skip."""
+    _, run, env = campaign
+    variants = run / "variants.jsonl"
+    selected = json.loads(variants.read_bytes())["revert_commits"]
+    with variants.open("ab") as stream:
+        stream.write(b'{"variant_name":"later","revert_commits":[')
+
+    result = _run("REVERT_COMMITS_RAW=", run / "worktrees/variant-no-component", env)
+
+    assert result.returncode == 0, result.stderr
+    assert "FORTIFY_SKIP_VARIANT" not in result.stdout
+    assert (Path(env["TMPDIR"]) / "fortify-revert-sorted-test").read_text(encoding="utf-8").split() == selected[::-1]
+    assert not (run / "results.jsonl").exists()
+
+
+@_requires_bash
+@pytest.mark.integration
 def test_revert_commits_are_found_after_git_bash_argument_parsing(campaign: tuple[Path, Path, dict[str, str]]) -> None:
     r"""The revert-setup block keeps its commit filter under the older Windows launcher.
 
@@ -368,23 +393,71 @@ def test_variant_name_with_backslash_is_refused_after_git_bash_argument_parsing(
     assert sorted(path.name for path in (run / "worktrees").iterdir()) == worktrees
 
 
+def _ambiguous_prefix(origin: Path, env: dict[str, str], commit: str) -> str:
+    """Write two blobs whose object IDs share four digits under the repository's hash algorithm."""
+    first, second = (b"0145", b"0587") if len(commit) == 40 else (b"0006", b"0550")
+    (origin / "first").write_bytes(first)
+    (origin / "second").write_bytes(second)
+    left, right = _git(origin, env, "hash-object", "-w", "--no-filters", "first", "second").splitlines()
+    assert left != right
+    assert left[:4] == right[:4]
+    return left[:4]
+
+
 @_requires_bash
 @pytest.mark.integration
-def test_missing_revert_is_recorded_from_variant_cwd(campaign: tuple[Path, Path, dict[str, str]]) -> None:
-    """A genuinely empty component writes its skip record to the original run directory."""
-    _origin, run, env = campaign
+@pytest.mark.parametrize("kind", ["blob", "tree", "ambiguous", "duplicate", "tag"])
+def test_invalid_revert_set_skips_before_applying_subset(
+    campaign: tuple[Path, Path, dict[str, str]], kind: str
+) -> None:
+    """Permanent input errors must skip the whole variant without publishing a partial revert list."""
+    origin, run, env = campaign
+    commit = _git(origin, env, "rev-parse", "HEAD")
+    _git(origin, env, "tag", "-a", "candidate", "-m", "annotated")
+    invalid = {
+        "blob": _git(origin, env, "rev-parse", "HEAD:m.txt"),
+        "tree": _git(origin, env, "rev-parse", "HEAD^{tree}"),
+        "ambiguous": _ambiguous_prefix(origin, env, commit),
+        "duplicate": commit[:12],
+        "tag": _git(origin, env, "rev-parse", "refs/tags/candidate"),
+    }
+    row = {"variant_name": "no-component", "revert_commits": [commit, invalid[kind]]}
+    (run / "variants.jsonl").write_bytes(json.dumps(row).encode() + b"\n")
+    result = _run("REVERT_COMMITS_RAW=", run / "worktrees/variant-no-component", env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "FORTIFY_SKIP_VARIANT=1" in result.stdout
+    assert (Path(env["TMPDIR"]) / "fortify-revert-sorted-test").read_bytes() == b""
+
+
+@_requires_bash
+@pytest.mark.integration
+@pytest.mark.parametrize("commits", [pytest.param([], id="empty"), pytest.param(["deadbeef"], id="missing")])
+def test_missing_revert_waits_for_validated_append(
+    campaign: tuple[Path, Path, dict[str, str]], commits: list[str]
+) -> None:
+    """Skip detection preserves incomplete history and only the validated record step can append."""
+    origin, run, env = campaign
     (run / "variants.jsonl").write_text(
-        '{"variant_name":"no-component","revert_commits":[]}\n', encoding="utf-8", newline="\n"
+        json.dumps({"variant_name": "no-component", "revert_commits": commits}) + "\n", encoding="utf-8", newline="\n"
     )
+    ledger = run / "results.jsonl"
+    prior = b'{"variant":"full","status":"completed"}'
+    ledger.write_bytes(prior)
 
     result = _run("REVERT_COMMITS_RAW=", run / "worktrees/variant-no-component", env)
 
     assert result.returncode == 0, result.stderr
     assert "FORTIFY_SKIP_VARIANT=1" in result.stdout
-    assert json.loads((run / "results.jsonl").read_text(encoding="utf-8")) == {
-        "variant": "variant-no-component",
-        "status": "revert-missing",
-    }
+    assert ledger.read_bytes() == prior
+    skip = _RESULT_RECORD.replace("completed", "revert-missing").encode()
+    (run / "results.jsonl.rec").write_bytes(skip)
+    assert _run(_APPEND_AND_ADVANCE, origin, env).returncode == 1
+    assert ledger.read_bytes() == prior
+    ledger.write_bytes(prior + b"\n")
+    appended = _run(_APPEND_AND_ADVANCE, origin, env)
+    assert appended.returncode == 0, appended.stdout + appended.stderr
+    assert ledger.read_bytes() == prior + b"\n" + skip
+    assert _cursor(env).read_bytes() == b"2\n"
 
 
 @_requires_bash
@@ -735,7 +808,7 @@ def test_cursor_requires_durable_uncontested_result(campaign: tuple[Path, Path, 
     ledger = _RESULT_RECORD.replace("completed", "revert-missing") if skipped else ""
     _write_files(run, {"results.jsonl": ledger, "results.jsonl.rec": _RESULT_RECORD})
     _cursor(env).write_bytes(b"1\n")
-    race = 'python() { case "$*" in *"/append_ledger.py "*) mv "$_REC" "$_REC.lost";; esac; "$TEST_PYTHON" "$@"; }\n'
+    race = 'python() { case "$*" in *"/append_ledger.py "*) mv "$_LEDGER.rec" "$_LEDGER.rec.lost";; esac; "$TEST_PYTHON" "$@"; }\n'
     result = _run(_APPEND_AND_ADVANCE, origin, env, setup="" if skipped else race)
     assert result.returncode != 0
     assert (run / "results.jsonl").read_bytes() == ledger.encode()
@@ -751,6 +824,72 @@ def _write_files(directory: Path, files: dict[str, str]) -> None:
 def _cursor(env: dict[str, str]) -> Path:
     """Path of the variant-cursor sentinel the 4g block advances."""
     return Path(env["TMPDIR"]) / "fortify-variant-idx-test"
+
+
+@skip_no_symlink
+@pytest.mark.integration
+def test_result_helper_rechecks_ledger_path_after_append(campaign: tuple[Path, Path, dict[str, str]]) -> None:
+    """Even byte-identical content cannot authorize a switched ledger path between validation and advancement."""
+    origin, run, env = campaign
+    env["CSID"] = "test"
+    record = run / "results.jsonl.rec"
+    record.write_bytes(_RESULT_RECORD.rstrip().encode())
+    _cursor(env).write_bytes(b"1\n")
+    helper = [sys.executable, "-I", str(_PLUGIN / "bin/fortify_result.py")]
+    selection = ["--", str(run), "variant-no-component"]
+    prepared = subprocess.run([*helper, *selection], cwd=origin, env=env, capture_output=True, timeout=30)
+    digest = hashlib.sha256(_RESULT_RECORD.encode()).hexdigest()
+    assert prepared.returncode == 0, prepared.stderr
+    assert prepared.stdout == f"append:{digest}".encode()
+
+    record.write_bytes(_RESULT_RECORD.encode())
+    stored = record.rename(run / "stored.jsonl")
+    (run / "results.jsonl").symlink_to(stored)
+    retry = subprocess.run([*helper, *selection], cwd=origin, env=env, capture_output=True, timeout=30)
+    assert retry.returncode == 2
+    assert b"refusing symlinked path" in retry.stderr
+    advanced = subprocess.run(
+        [*helper, "--advance", "1", digest, *selection], cwd=origin, env=env, capture_output=True, timeout=30
+    )
+    assert advanced.returncode != 0
+    assert b"refusing symlinked path" in advanced.stderr
+    assert _cursor(env).read_bytes() == b"1\n"
+
+
+@_requires_bash
+@pytest.mark.integration
+@pytest.mark.parametrize("operation", ["rev-list", "cat-file"])
+def test_failed_git_resolution_preserves_variant(campaign: tuple[Path, Path, dict[str, str]], operation: str) -> None:
+    """A failed object probe or initial revision listing cannot turn a valid component into a skip."""
+    _, run, env = campaign
+    _cursor(env).write_bytes(b"1\n")
+    setup = f'git() {{ [ "$1" != "{operation}" ] || return 128; command git "$@"; }}\n'
+    result = _run("REVERT_COMMITS_RAW=", run / "worktrees/variant-no-component", env, setup=setup, msys=True)
+    assert result.returncode == 1
+    assert "! BLOCKED — Git history traversal failed" in result.stdout
+    assert "FORTIFY_SKIP_VARIANT" not in result.stdout
+    assert not (run / "results.jsonl").exists()
+    assert not (run / "results.jsonl.rec").exists()
+    assert _cursor(env).read_bytes() == b"1\n"
+
+
+@_requires_bash
+@pytest.mark.integration
+@pytest.mark.parametrize("status", ["completed", "metric-failed"])
+def test_interrupted_append_never_duplicates_terminal_result(
+    campaign: tuple[Path, Path, dict[str, str]], status: str
+) -> None:
+    """A leftover record is consumed only if identical to the already appended terminal row."""
+    origin, run, env = campaign
+    staged = _RESULT_RECORD.replace("completed", status)
+    _write_files(run, {"results.jsonl": _RESULT_RECORD, "results.jsonl.rec": staged})
+    _cursor(env).write_bytes(b"1\n")
+    result = _run(_APPEND_AND_ADVANCE, origin, env)
+    identical = status == "completed"
+    assert result.returncode == (0 if identical else 1)
+    assert (run / "results.jsonl").read_bytes() == _RESULT_RECORD.encode()
+    assert (run / "results.jsonl.rec").exists() is not identical
+    assert _cursor(env).read_bytes() == (b"2\n" if identical else b"1\n")
 
 
 @_requires_bash
@@ -777,7 +916,7 @@ def test_record_block_without_staged_record_only_advances(
 ) -> None:
     """A variant the ledger already finished stages nothing: the ledger is untouched and the cursor moves.
 
-    The revert setup writes ``revert-missing`` itself, and a retry after a finished append finds its own record.
+    A retry after a finished append finds its own record, including a recorded skip.
     """
     origin, run, env = campaign
     recorded = _RESULT_RECORD.replace("completed", status)
@@ -844,6 +983,7 @@ def test_lost_result_never_advances_cursor(
 
     assert result.returncode == 1, result.stdout + result.stderr
     assert "no one-line result with a valid status for variant-no-component" in result.stdout
+    assert "! BLOCKED" not in result.stderr
     assert (run / "results.jsonl").read_text(encoding="utf-8") == logged
     assert _cursor(env).read_text(encoding="utf-8") == "1\n"
 
@@ -968,6 +1108,36 @@ def test_linked_sentinel_never_writes_through_to_source_file(
 
 @pytest.mark.integration
 @pytest.mark.parametrize("shell", _SHELLS)
+def test_missing_ancestor_blocks_walk_without_terminal_skip(
+    campaign: tuple[Path, Path, dict[str, str]], shell: str
+) -> None:
+    """Unreachable history beyond the selected commits must leave the component retryable."""
+    origin, run, env = campaign
+    variant = run / "worktrees/variant-no-component"
+    commits = json.loads((run / "variants.jsonl").read_bytes())["revert_commits"]
+    ancestor = _git(origin, env, "rev-parse", "HEAD^^")
+    obj = origin / ".git/objects" / ancestor[:2] / ancestor[2:]
+    hidden = obj.rename(origin / "missing-ancestor")
+    _cursor(env).write_bytes(b"2\n")
+    assert set(_git(variant, env, "rev-list", "--no-walk", *commits).split()) == set(commits)
+
+    result = _run("REVERT_COMMITS_RAW=", variant, env, shell)
+
+    assert result.returncode != 0, result.stdout
+    assert "! BLOCKED — Git history traversal failed" in result.stdout
+    assert "FORTIFY_SKIP_VARIANT" not in result.stdout
+    assert not (run / "results.jsonl").exists()
+    assert _cursor(env).read_bytes() == b"2\n"
+    ordered = Path(env["TMPDIR"]) / "fortify-revert-sorted-test"
+    assert ordered.read_bytes() == b""
+    hidden.rename(obj)
+    resumed = _run("REVERT_COMMITS_RAW=", variant, env, shell)
+    assert resumed.returncode == 0, resumed.stderr
+    assert ordered.read_text(encoding="utf-8").split() == commits[::-1]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("shell", _SHELLS)
 def test_same_second_commits_revert_child_before_parent(
     campaign: tuple[Path, Path, dict[str, str]], shell: str
 ) -> None:
@@ -1064,6 +1234,20 @@ def test_record_block_refuses_cursor_moved_off_recorded_variant(campaign: tuple[
     assert not (run / "results.jsonl").exists()
     assert _cursor(env).read_text(encoding="utf-8") == "2\n"
 
+    # Follow the failure route through every cleanup call, stopping at the contract write before compaction.
+    lines = _SKILL.read_text(encoding="utf-8").splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("**4g-advance**"))
+    end = lines.index("**Post-loop delta computation**:")
+    sweep = "\n".join(_bash_blocks(lines[start:end]))
+    (origin / ".temp").write_bytes(b"not a directory")
+    script = origin.parent / "sweep.sh"
+    script.write_text(
+        render_shell('python() { "$TEST_PYTHON" "$@"; }\n' + sweep, _PLUGIN, "research"), encoding="utf-8", newline="\n"
+    )
+    cleanup = subprocess.run([_BASH, script.as_posix()], cwd=origin, env=env, capture_output=True, timeout=30)
+    assert b"write_skill_contract: cannot write" in cleanup.stderr
+    assert _cursor(env).read_bytes() == b"2\n"
+
 
 @_requires_bash
 @pytest.mark.integration
@@ -1104,7 +1288,7 @@ def test_invalid_revert_entry_skips_whole_component(campaign: tuple[Path, Path, 
     assert result.returncode == 0, result.stderr
     assert "FORTIFY_SKIP_VARIANT=1" in result.stdout
     assert (Path(env["TMPDIR"]) / "fortify-revert-sorted-test").read_text(encoding="utf-8") == ""
-    assert json.loads((run / "results.jsonl").read_text(encoding="utf-8"))["status"] == "revert-missing"
+    assert not (run / "results.jsonl").exists()
 
 
 @_requires_bash

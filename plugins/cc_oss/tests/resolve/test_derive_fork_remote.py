@@ -1,7 +1,7 @@
 """Tests for ``bin/derive_fork_remote.py``.
 
-URL derivation is pure; every git interaction mocks ``subprocess.run`` and inspects the commands issued, so the remote-
-add and upstream-tracking behaviour is asserted without touching a real repository.
+URL derivation is pure; every git interaction mocks ``run_bounded`` and inspects the commands issued, so the remote- add
+and upstream-tracking behaviour is asserted without touching a real repository.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from unittest import mock
 
 import derive_fork_remote as dfr
 import pytest
-from _process import completed_git
+from _process import completed_bytes
 
 _FORK_ARGS = ["--fork-remote", "contrib", "--head-ref", "feature", "--base-ref", "main"]
 
@@ -24,10 +24,16 @@ def _commands(git: mock.Mock) -> list[list[str]]:
 
 @pytest.fixture
 def git() -> Iterator[mock.Mock]:
-    """Mock ``subprocess.run`` so every git command fails until a test sets ``side_effect``."""
-    with mock.patch(
-        "derive_fork_remote.subprocess.run", autospec=True, return_value=completed_git(returncode=1)
-    ) as run:
+    """Mock ``run_bounded`` so every git command fails until a test sets ``side_effect``."""
+    # The lookup is not under test here: keep the bare name so the fake can match on it.
+    with (
+        mock.patch(
+            "derive_fork_remote.program_command",
+            autospec=True,
+            side_effect=lambda program, arguments: [program, *arguments],
+        ),
+        mock.patch("derive_fork_remote.run_bounded", autospec=True, return_value=completed_bytes(returncode=1)) as run,
+    ):
         yield run
 
 
@@ -77,7 +83,7 @@ class TestEnsureForkRemote:
 
         ``git remote get-url`` succeeds for the fork remote, so no ``add`` command may be issued.
         """
-        git.side_effect = lambda *_a, **_k: completed_git(stdout="git@github.com:contrib/repo.git")
+        git.side_effect = lambda *_a, **_k: completed_bytes(stdout="git@github.com:contrib/repo.git")
         dfr.ensure_fork_remote("contrib", 5)
         assert not any("add" in cmd for cmd in _commands(git))
 
@@ -87,13 +93,13 @@ class TestEnsureForkRemote:
         The fork remote lookup fails while origin resolves to an SSH URL, so the new remote must be SSH as well.
         """
 
-        def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
             """Fail the fork remote lookup, answer origin's, and accept everything else."""
             if cmd[:3] == ["git", "remote", "get-url"] and cmd[3] == "contrib":
-                return completed_git(returncode=1)
+                return completed_bytes(returncode=1)
             if cmd[:3] == ["git", "remote", "get-url"]:
-                return completed_git(stdout="git@github.com:upstream/repo.git")
-            return completed_git()
+                return completed_bytes(stdout="git@github.com:upstream/repo.git")
+            return completed_bytes()
 
         git.side_effect = fake_run
         dfr.ensure_fork_remote("contrib", 5)
@@ -109,11 +115,11 @@ class TestPushScope:
         The fork branch resolves, so the commit count and diffstat come from that range.
         """
 
-        def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
             """Report 3 commits for the count and a one-file diffstat for everything else."""
             if "rev-list" in cmd:
-                return completed_git(stdout="3")
-            return completed_git(stdout=" file.py | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)")
+                return completed_bytes(stdout="3")
+            return completed_bytes(stdout=" file.py | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)")
 
         git.side_effect = fake_run
         count, stat = dfr.push_scope("contrib", "feature", "main", 5)
@@ -126,13 +132,13 @@ class TestPushScope:
         The ``contrib/feature..HEAD`` range fails, so the scope must be computed from ``origin/main..HEAD``.
         """
 
-        def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
             """Fail the fork range, count 5 commits, and report a two-file diffstat."""
             if "contrib/feature..HEAD" in cmd:
-                return completed_git(returncode=1)
+                return completed_bytes(returncode=1)
             if "rev-list" in cmd:
-                return completed_git(stdout="5")
-            return completed_git(stdout=" 2 files changed, 9 insertions(+)")
+                return completed_bytes(stdout="5")
+            return completed_bytes(stdout=" 2 files changed, 9 insertions(+)")
 
         git.side_effect = fake_run
         count, stat = dfr.push_scope("contrib", "feature", "main", 5)
@@ -196,15 +202,15 @@ class TestMain:
         Git reports 2 commits, a diffstat and a last subject; the line combines them with the remote and branch.
         """
 
-        def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
             """Answer the commit count, diffstat and last-commit lookups, and accept everything else."""
             if "rev-list" in cmd:
-                return completed_git(stdout="2")
+                return completed_bytes(stdout="2")
             if "diff" in cmd:
-                return completed_git(stdout=" 3 files changed, 47 insertions(+), 12 deletions(-)")
+                return completed_bytes(stdout=" 3 files changed, 47 insertions(+), 12 deletions(-)")
             if "log" in cmd:
-                return completed_git(stdout="fix(core): guard empty input")
-            return completed_git()
+                return completed_bytes(stdout="fix(core): guard empty input")
+            return completed_bytes()
 
         git.side_effect = fake_run
         assert dfr.main(_FORK_ARGS) == 0

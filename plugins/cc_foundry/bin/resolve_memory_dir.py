@@ -36,6 +36,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Isolated Python omits the script directory from the import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from _path_executable import program_command, run_bounded
+
 #: Matches each single character outside ``A-Za-z0-9``; Claude Code replaces every one with its own hyphen.
 _NON_ALNUM_RE = re.compile(r"[^A-Za-z0-9]")
 
@@ -114,18 +119,15 @@ def slugify(project_path: str) -> str:
 def _git_toplevel(timeout: int = 5) -> str | None:
     """Return ``git rev-parse --show-toplevel`` of cwd, or None if not in a repo."""
     try:
-        result = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"],  # noqa: S607 - git resolved via PATH on purpose
-            capture_output=True,
-            text=True,
-            check=False,
+        result = run_bounded(
+            program_command("git", ["rev-parse", "--show-toplevel"]),
             timeout=timeout,
         )
     except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
         return None
     if result.returncode != 0:
         return None
-    top = result.stdout.strip()
+    top = result.stdout.decode("utf-8", "surrogateescape").strip()
     return top or None
 
 

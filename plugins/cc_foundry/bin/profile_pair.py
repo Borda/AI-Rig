@@ -47,6 +47,11 @@ from math import isclose, isfinite
 from pathlib import Path
 from typing import Any
 
+# Isolated Python omits the script directory from the import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from _path_executable import program_command, run_bounded
+
 #: Schema family of the pair ledger.
 SCHEMA = "profile-pair"
 #: Current pair-ledger schema version; a new family starts at 1.
@@ -213,16 +218,13 @@ def parse_report(text: str) -> dict[str, Any]:
 def _revision() -> str | None:
     """Return the working directory's commit id, or ``None`` outside a Git checkout."""
     try:
-        result = subprocess.run(
-            ["git", "rev-parse", "HEAD"],  # noqa: S607 - git resolved via PATH on purpose
-            capture_output=True,
-            encoding="utf-8",
-            check=False,
+        result = run_bounded(
+            program_command("git", ["rev-parse", "HEAD"]),
             timeout=10,
         )
     except (OSError, subprocess.SubprocessError):
         return None
-    revision = result.stdout.strip()
+    revision = result.stdout.decode("utf-8", "replace").strip()
     return revision if result.returncode == 0 and re.fullmatch(r"[0-9a-f]{7,64}", revision) else None
 
 

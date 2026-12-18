@@ -76,6 +76,10 @@ from enum import Enum
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import NamedTuple
 
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _path_executable import program_command, run_bounded
+
 #: Git object name of a SHA-1 (40 hex digits) or SHA-256 (64 hex digits) repository.
 _REVISION_PATTERN = re.compile(rb"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 
@@ -233,16 +237,10 @@ def reject_executable_filters(repository: Path, *, environment: dict[str, str] |
         os.fspath(repository),
     ]
     try:
-        completed = subprocess.run(  # noqa: S603 - argv list, no shell
-            [
-                *prefix,
-                "config",
-                "--null",
-                "--get-regexp",
-                r"^filter\..*\.(clean|process|smudge)$",
-            ],
-            capture_output=True,
-            check=False,
+        completed = run_bounded(
+            program_command(
+                prefix[0], [*prefix[1:], "config", "--null", "--get-regexp", r"^filter\..*\.(clean|process|smudge)$"]
+            ),
             timeout=GIT_TIMEOUT_SECONDS,
             env=environment,
         )
@@ -258,26 +256,20 @@ def reject_executable_filters(repository: Path, *, environment: dict[str, str] |
     if not executable:
         return
     try:
-        inventory = subprocess.run(  # noqa: S603 - fixed Git argv, shell disabled
-            [*prefix, "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-            capture_output=True,
-            check=False,
+        inventory = run_bounded(
+            program_command(prefix[0], [*prefix[1:], "ls-files", "--cached", "--others", "--exclude-standard", "-z"]),
             timeout=GIT_TIMEOUT_SECONDS,
             env=environment,
         )
-        attributes = subprocess.run(  # noqa: S603 - fixed Git argv, paths passed on stdin
-            [*prefix, "check-attr", "--stdin", "-z", "filter"],
+        attributes = run_bounded(
+            program_command(prefix[0], [*prefix[1:], "check-attr", "--stdin", "-z", "filter"]),
             input=inventory.stdout,
-            capture_output=True,
-            check=False,
             timeout=GIT_TIMEOUT_SECONDS,
             env=environment,
         )
-        cached_attributes = subprocess.run(  # noqa: S603 - fixed Git argv, paths passed on stdin
-            [*prefix, "check-attr", "--cached", "--stdin", "-z", "filter"],
+        cached_attributes = run_bounded(
+            program_command(prefix[0], [*prefix[1:], "check-attr", "--cached", "--stdin", "-z", "filter"]),
             input=inventory.stdout,
-            capture_output=True,
-            check=False,
             timeout=GIT_TIMEOUT_SECONDS,
             env=environment,
         )
@@ -299,10 +291,8 @@ def _head_filter_attributes(prefix: list[str], environment: dict[str, str] | Non
     HEAD into a temporary index preserves the source index and avoids a newer check-attr --source prerequisite.
     """
     try:
-        head = subprocess.run(  # noqa: S603 - fixed Git argv
-            [*prefix, "rev-parse", "--verify", "--quiet", "HEAD"],
-            capture_output=True,
-            check=False,
+        head = run_bounded(
+            program_command(prefix[0], [*prefix[1:], "rev-parse", "--verify", "--quiet", "HEAD"]),
             timeout=GIT_TIMEOUT_SECONDS,
             env=environment,
         )
@@ -310,28 +300,22 @@ def _head_filter_attributes(prefix: list[str], environment: dict[str, str] | Non
             return b""
         if head.returncode:
             raise RuntimeError("git-filter-config-read-failed")
-        inventory = subprocess.run(  # noqa: S603 - fixed Git argv
-            [*prefix, "ls-tree", "-r", "--name-only", "-z", "HEAD"],
-            capture_output=True,
-            check=False,
+        inventory = run_bounded(
+            program_command(prefix[0], [*prefix[1:], "ls-tree", "-r", "--name-only", "-z", "HEAD"]),
             timeout=GIT_TIMEOUT_SECONDS,
             env=environment,
         )
         with tempfile.TemporaryDirectory(prefix="codex-rig-filter-index-") as scratch:
             isolated = dict(os.environ if environment is None else environment)
             isolated["GIT_INDEX_FILE"] = os.fspath(Path(scratch) / "index")
-            index = subprocess.run(  # noqa: S603 - only the temporary index is written
-                [*prefix, "read-tree", "HEAD"],
-                capture_output=True,
-                check=False,
+            index = run_bounded(
+                program_command(prefix[0], [*prefix[1:], "read-tree", "HEAD"]),
                 timeout=GIT_TIMEOUT_SECONDS,
                 env=isolated,
             )
-            attributes = subprocess.run(  # noqa: S603 - paths passed on stdin
-                [*prefix, "check-attr", "--cached", "--stdin", "-z", "filter"],
+            attributes = run_bounded(
+                program_command(prefix[0], [*prefix[1:], "check-attr", "--cached", "--stdin", "-z", "filter"]),
                 input=inventory.stdout,
-                capture_output=True,
-                check=False,
                 timeout=GIT_TIMEOUT_SECONDS,
                 env=isolated,
             )
@@ -346,13 +330,14 @@ def run_git(arguments: tuple[str, ...], output: Path) -> int:
     """Run one Git argv vector and write its stdout bytes unchanged."""
     with output.open("wb") as stream:
         try:
-            completed = subprocess.run(  # noqa: S603 - argv list, no shell
-                ["git", "-c", "core.fsmonitor=false", "--literal-pathspecs", *arguments],  # noqa: S607 - tool resolved via PATH on purpose
-                stdout=stream,
-                check=False,
+            completed = run_bounded(
+                program_command("git", ["-c", "core.fsmonitor=false", "--literal-pathspecs", *arguments]),
                 timeout=GIT_TIMEOUT_SECONDS,
                 env=canonical_diff_environment() if arguments[:3] == ("-c", "core.quotePath=true", "diff") else None,
             )
+            stream.write(completed.stdout)
+            if completed.stderr:
+                sys.stderr.buffer.write(completed.stderr)
         except subprocess.TimeoutExpired:
             print("Git command timed out", file=sys.stderr)
             return 124
@@ -437,10 +422,10 @@ def collect_diff(scope: str, target: str, output: Path) -> int:
 def _git_output(repository: Path, arguments: tuple[str, ...]) -> bytes:
     """Return stdout from one successful read-only Git invocation."""
     try:
-        completed = subprocess.run(  # noqa: S603 - argv list, no shell
-            ["git", "-c", "core.fsmonitor=false", "-C", os.fspath(repository), "--literal-pathspecs", *arguments],  # noqa: S607 - argv list, no shell; tool resolved via PATH on purpose
-            capture_output=True,
-            check=False,
+        completed = run_bounded(
+            program_command(
+                "git", ["-c", "core.fsmonitor=false", "-C", os.fspath(repository), "--literal-pathspecs", *arguments]
+            ),
             timeout=GIT_TIMEOUT_SECONDS,
             env=canonical_diff_environment() if arguments[:3] == ("-c", "core.quotePath=true", "diff") else None,
         )
@@ -534,10 +519,8 @@ def _git_probe(repository: Path, arguments: tuple[str, ...], *, exit_one_is_none
     because guessing a default branch or a comparison base could silently hide reviewed commits.
     """
     try:
-        completed = subprocess.run(  # noqa: S603 - argv list, no shell
-            ["git", "-c", "core.fsmonitor=false", "-C", os.fspath(repository), *arguments],  # noqa: S607 - tool resolved via PATH on purpose
-            capture_output=True,
-            check=False,
+        completed = run_bounded(
+            program_command("git", ["-c", "core.fsmonitor=false", "-C", os.fspath(repository), *arguments]),
             timeout=GIT_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired as error:
@@ -1009,21 +992,21 @@ def capture_source_snapshot(repository: Path, scope_paths: list[str]) -> dict[st
 def _output_is_ignored(repository: Path, relative_path: str) -> bool:
     """Return whether Git excludes a prospective snapshot output path."""
     try:
-        completed = subprocess.run(  # noqa: S603 - argv list, no shell
-            [  # noqa: S607 - argv list, no shell; tool resolved via PATH on purpose
+        completed = run_bounded(
+            program_command(
                 "git",
-                "-c",
-                "core.fsmonitor=false",
-                "-C",
-                os.fspath(repository),
-                "check-ignore",
-                "-q",
-                "--no-index",
-                "--",
-                relative_path,
-            ],
-            capture_output=True,
-            check=False,
+                [
+                    "-c",
+                    "core.fsmonitor=false",
+                    "-C",
+                    os.fspath(repository),
+                    "check-ignore",
+                    "-q",
+                    "--no-index",
+                    "--",
+                    relative_path,
+                ],
+            ),
             timeout=GIT_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired as error:
@@ -1154,21 +1137,21 @@ def collect_review_worktree(
         raise RuntimeError("Repository changed while preparing local review worktree")
 
     try:
-        completed = subprocess.run(  # noqa: S603 - argv list, no shell
-            [  # noqa: S607 - argv list, no shell; tool resolved via PATH on purpose
+        completed = run_bounded(
+            program_command(
                 "git",
-                "-c",
-                "core.fsmonitor=false",
-                "-C",
-                os.fspath(root),
-                "worktree",
-                "add",
-                "--detach",
-                os.fspath(review),
-                str(snapshot["revision"]),
-            ],
-            capture_output=True,
-            check=False,
+                [
+                    "-c",
+                    "core.fsmonitor=false",
+                    "-C",
+                    os.fspath(root),
+                    "worktree",
+                    "add",
+                    "--detach",
+                    os.fspath(review),
+                    str(snapshot["revision"]),
+                ],
+            ),
             timeout=GIT_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired as error:
@@ -1179,21 +1162,21 @@ def collect_review_worktree(
     if patch:
         # New patch paths must be visible to the mirror's later Git diff without staging their contents.
         try:
-            completed = subprocess.run(  # noqa: S603 - argv list, no shell
-                [  # noqa: S607 - argv list, no shell; tool resolved via PATH on purpose
+            completed = run_bounded(
+                program_command(
                     "git",
-                    "-c",
-                    "core.fsmonitor=false",
-                    "-C",
-                    os.fspath(review),
-                    "apply",
-                    "--binary",
-                    "--intent-to-add",
-                    "--",
-                ],
+                    [
+                        "-c",
+                        "core.fsmonitor=false",
+                        "-C",
+                        os.fspath(review),
+                        "apply",
+                        "--binary",
+                        "--intent-to-add",
+                        "--",
+                    ],
+                ),
                 input=patch,
-                capture_output=True,
-                check=False,
                 timeout=GIT_TIMEOUT_SECONDS,
             )
         except subprocess.TimeoutExpired as error:

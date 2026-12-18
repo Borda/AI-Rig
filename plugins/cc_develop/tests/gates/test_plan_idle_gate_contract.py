@@ -18,6 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from _develop_shell_plugin import render_shell
 from _develop_text import bash_fences, flat
 
 _PLUGIN = Path(__file__).resolve().parents[2]
@@ -111,14 +112,31 @@ def test_hint_text_names_the_saved_state() -> None:
     assert "`` Long wait? `/compact` now — plan state saved at <STATE>, resume lossless. ``" in flat(_text())
 
 
-def test_contract_is_cleared_at_start_and_end() -> None:
-    """A stale contract is cleared owner-safely at Flag parsing; plan's own contract is removed when the skill ends.
-
-    The end-of-skill removal has to come after the final-output step, or a late compaction would resume a finished run.
-    """
-    text = _text()
-    assert 'bin/extract-keep-flag.py" dev-plan "$ARGUMENT_BLOB"' in text
-    assert text.index("rm -f .temp/state/skill-contract.md") > text.index("## Step 5: Final output")
+@_skip_no_bash
+@pytest.mark.integration
+@pytest.mark.parametrize("heading", ["## Flag parsing", "## Step 5: Final output"])
+def test_plan_boundary_clears_contract(tmp_path: Path, heading: str) -> None:
+    """Starting a plan clears stale state and completing the handoff clears the last idle checkpoint."""
+    lines = _text().splitlines()
+    start = lines.index(heading) + 1
+    end = next(index for index in range(start, len(lines)) if lines[index].startswith("## "))
+    block = bash_fences("\n".join(lines[start:end]))[0]
+    contract = tmp_path / ".temp" / "state" / "skill-contract.md"
+    contract.parent.mkdir(parents=True)
+    contract.write_bytes(b"unfinished")
+    (tmp_path / f"dev-plan-arguments-{_CSID}.txt").write_bytes(b"add retry")
+    script = tmp_path / "boundary.sh"
+    script.write_text(render_shell(block, _PLUGIN, "develop"), encoding="utf-8", newline="\n")
+    env = dict(
+        os.environ,
+        TMPDIR=tmp_path.as_posix(),
+        CLAUDE_CODE_SESSION_ID=_CSID,
+        CLAUDE_PLUGIN_ROOT=_PLUGIN.as_posix(),
+        PATH=str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", ""),
+    )
+    result = subprocess.run([_BASH, script.name], cwd=tmp_path, env=env, capture_output=True, timeout=30, check=False)
+    assert result.returncode == 0, result.stderr
+    assert not contract.exists()
 
 
 @_skip_no_bash

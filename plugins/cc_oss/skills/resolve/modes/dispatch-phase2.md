@@ -1,6 +1,6 @@
 <!-- oss:resolve Step 8 phase2 — executed via: cat $_OSS_RESOLVE/modes/dispatch-phase2.md; execute -->
 
-<!-- fragment — no <workflow> wrapper; executed inline by SKILL.md -->
+<!-- fragment — no <workflow> wrapper; executed inline by SKILL.md, loaded by resolve/modes/dispatch-closeout.md -->
 
 <!-- Input: SURVIVING_ITEMS, prelude state, codemap maps; loaded after the Step 7b join, C1 and the Phase 1 late wave -->
 
@@ -173,6 +173,7 @@ Which base each link gets:
 - Link k≥2 → the previous link's recorded tip. `$IMPL_DIR/chain-<group_tag>.tsv` (one `<link>\t<tip>` row per finished link, appended by the ledger fence below) is durable, so a resumed run continues the same lineage; a recorded `end` stops it, and a tag whose every listed link is recorded spawns nothing.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -f "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" ] && IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; prelude never ran"; exit 1; }
@@ -183,7 +184,7 @@ awk -F'\t' '{sub(/\r$/, "")} NF != 3 || $1 !~ /^[a-z0-9-]+$/ || $2 !~ /^[1-9][0-
 _GROUPS_ERR=$(awk -F'\t' '{sub(/\r$/, "")} seen[$1 FS $2]++ {e = "group " $1 " link " $2 " is listed twice"; exit} {n[$1]++; if ($2 + 0 > m[$1]) m[$1] = $2 + 0; c = split($3, ids, " "); for (i = 1; i <= c; i++) if (item[ids[i]]++) {e = "item " ids[i] " sits in two rows"; exit}} END {if (e == "") for (t in n) if (n[t] != m[t]) {e = "group " t " skips a link number (want links 1.." m[t] ", each once)"; break}; if (e != "") print e}' "$_GROUPS")
 [ -z "$_GROUPS_ERR" ] || { echo "! BLOCKED — $_GROUPS: $_GROUPS_ERR; rewrite it with the Write tool before any spawn — one row per (tag, link), links 1..K per tag, each item in one row"; exit 1; }
 # first run only: HEAD after C1 each-commits, before any Phase 2 work; later waves + resumes reuse it
-[ -s "$IMPL_DIR/phase2-base-sha" ] || git rev-parse HEAD > "$IMPL_DIR/phase2-base-sha" 2>/dev/null;  # timeout: 3000
+[ -s "$IMPL_DIR/phase2-base-sha" ] || git rev-parse HEAD 2>/dev/null | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/phase2-base-sha" -;  # timeout: 3000
 IFS= read -r _BASE_SHA < "$IMPL_DIR/phase2-base-sha" 2>/dev/null || _BASE_SHA=""
 case "$_BASE_SHA" in ''|*[!0-9a-f]*) echo "! BLOCKED — phase2-base-sha missing or invalid; Phase 2 worktrees cannot be pinned"; exit 1 ;; esac
 _SPAWN_NOW="$IMPL_DIR/phase2-spawn-now.txt"
@@ -218,7 +219,7 @@ for _TAG in $(printf '%s\n' "$_GROUP_TAGS"); do
         elif cat "$IMPL_DIR/agent-watch-impl.tsv" "$_WATCH" 2>/dev/null | awk -F'\t' -v a="$_AGENT" '{sub(/\r$/, "")} $1 == a {f = 1} END {exit !f}'; then
             echo "⏳ $_TAG link $_LINK: spawned, no envelope persisted yet — run agent_watch.py: pending → wait for its notification, timed_out → mark it ⏱; spawn nothing"
         else
-            printf '%s\t%s\t0\n' "$_AGENT" "$_ENVELOPE" > "$_WATCH";  # timeout: 3000
+            printf '%s\t%s\t0\n' "$_AGENT" "$_ENVELOPE" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_WATCH" - || { echo "! BLOCKED — cannot record the timed-out watch row"; exit 1; }  # timeout: 3000
             echo "⚠ $_TAG link $_LINK: recorded but no watch row — never launched (compaction before its Agent call) or its wave's watch file was rewritten; armed as timed out in $_WATCH — mark it ⏱ and do not wait: its items stay pending for the Step 8 straggler gate; spawn nothing"
         fi
     else

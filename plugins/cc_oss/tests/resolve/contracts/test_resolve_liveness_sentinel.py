@@ -25,8 +25,8 @@ def _step_1_parse_block(skill: str) -> str:
 
 
 def _completion_block(skill: str, *, first: bool) -> str:
-    """Read the Bash block holding a completion path's ``rm -f`` of the compaction contract."""
-    marker = "rm -f .temp/state/skill-contract.md"
+    """Read the Bash block holding a completion path's clear of the compaction contract."""
+    marker = 'write_skill_contract.py" --clear'
     anchor = "The post-PR sentinel needs no cleanup"
     pos = skill.index(marker, skill.index(anchor)) if first else skill.rindex(marker)
     start = skill.rindex("```bash", 0, pos) + len("```bash\n")
@@ -100,7 +100,11 @@ def test_completion_clears_liveness_sentinel(tmp_path: Path, first: bool) -> Non
     sentinel = tmp_path / f"oss-resolve-active-{session}"
     sentinel.write_text("1542\n", encoding="utf-8", newline="\n")
     block = _completion_block(read_resolve_source(_SKILL), first=first)
-    env = os.environ | {"CLAUDE_CODE_SESSION_ID": session, "TMPDIR": str(tmp_path)}
+    env = os.environ | {
+        "CLAUDE_CODE_SESSION_ID": session,
+        "TMPDIR": str(tmp_path),
+        "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}",
+    }
     result = _run_bash(block, tmp_path, env)
     assert result.returncode == 0, result.stderr
     assert not sentinel.exists()

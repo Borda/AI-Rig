@@ -37,8 +37,14 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from shutil import which
 from urllib.parse import quote
+
+# Make trusted bin siblings available when the entry point runs under python -I.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 
 #: Enforce safe owner/repo/branch shapes to defuse URL-path injection (A03:2021).
 _NAME_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
@@ -85,7 +91,7 @@ class FetchContext:
 
 
 def _resolve(cmd: str) -> str:
-    """Resolve a CLI tool to its absolute path.
+    """Resolve a CLI tool to its absolute path, never to a same-named file that merely sits in the current directory.
 
     Args:
         cmd: Bare executable name (e.g. ``"gh"``).
@@ -97,11 +103,10 @@ def _resolve(cmd: str) -> str:
         FileNotFoundError: If ``cmd`` is not present on ``PATH``.
 
     Examples:
-        >>> import shutil
-        >>> _resolve("gh") == shutil.which("gh") or shutil.which("gh") is None
+        >>> _resolve("gh") == find_on_path("gh") or find_on_path("gh") is None
         True
     """
-    p = which(cmd)
+    p = find_on_path(cmd)
     if p is None:
         raise FileNotFoundError(f"executable not found on PATH: {cmd}")
     return p
@@ -156,16 +161,10 @@ def _gh_call(gh: str, api_path: str, jq: str | None, timeout: int) -> tuple[int,
     if jq is not None:
         cmd += ["--jq", jq]
     try:
-        result = subprocess.run(  # noqa: S603
-            cmd,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=timeout,
-        )
+        result = run_bounded(program_command(cmd[0], cmd[1:]), timeout=timeout)
     except subprocess.TimeoutExpired:
         return 124, ""
-    return result.returncode, result.stdout.strip()
+    return result.returncode, result.stdout.decode("utf-8").strip()
 
 
 def _append_record(data_file: Path, record: dict[str, object]) -> None:

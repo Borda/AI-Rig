@@ -121,6 +121,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:
 
 import _env_plan as env_plan
 import untrusted_code_guard as guard
+from _path_executable import find_on_path, program_command, run_bounded
 
 try:
     from packaging.requirements import InvalidRequirement
@@ -153,7 +154,6 @@ MAX_BLOB_BYTES = 1024 * 1024
 MAX_TEST_FILES = 3000
 #: Includes followed from one requirements file before the rest is reported as unparsed.
 MAX_INCLUDE_DEPTH = 8
-_GIT = shutil.which("git") or "git"
 _GIT_TIMEOUT = 60
 _PROBE_TIMEOUT = 60
 
@@ -439,13 +439,17 @@ def evaluate_marker(marker: str, env: dict[str, str]) -> bool | None:
 
 
 def _git(repo: Path, *args: str, stdin: bytes | None = None) -> bytes:
-    """Run one read-only git command in ``repo`` and return stdout; raise ``ProvisionError`` on failure."""
+    """Run one read-only git command in ``repo`` and return stdout; raise ``ProvisionError`` on failure.
+
+    ``git`` is looked up on ``PATH`` alone at each call, never in the current directory.
+    """
     try:
-        done = subprocess.run(  # noqa: S603 - argv list, no shell
-            [_GIT, "-C", str(repo), *args],
-            input=stdin, capture_output=True, timeout=_GIT_TIMEOUT, check=False,
+        done = run_bounded(
+            program_command("git", ["-C", str(repo), *args]),
             env={**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"},
-        )  # fmt: skip
+            input=stdin,
+            timeout=_GIT_TIMEOUT,
+        )
     except (OSError, subprocess.SubprocessError) as exc:
         raise ProvisionError(f"git {args[0]} failed: {exc}") from exc
     if done.returncode != 0:
@@ -1014,10 +1018,13 @@ def user_config_files(env: dict[str, str], home: Path, system: str, python_prefi
 
 def _pip_config_files(python: str, prefix: Path, env: dict[str, str], checkout: Path) -> list[Path]:
     """Ask the selected interpreter's pip for config locations without loading its site hooks."""
-    result = subprocess.run(  # noqa: S603 - explicitly selected interpreter in isolated mode
-        [python, "-I", "-S", "-c", env_plan.PIP_CONFIG_PROBE, str(prefix), str(checkout)],
-        cwd=Path(__file__).resolve().parent, env=env, capture_output=True, check=True, timeout=_PROBE_TIMEOUT,
-    )  # fmt: skip
+    result = run_bounded(
+        program_command(python, ["-I", "-S", "-c", env_plan.PIP_CONFIG_PROBE, str(prefix), str(checkout)]),
+        cwd=Path(__file__).resolve().parent,
+        env=env,
+        timeout=_PROBE_TIMEOUT,
+    )
+    result.check_returncode()
     return env_plan.pip_config_paths(result.stdout.decode("utf-8"))
 
 
@@ -1306,19 +1313,17 @@ def gate_verdict(repo: Path, base: str, head: str) -> tuple[dict[str, set[str]],
 
 def _command_text(argv: Sequence[str], timeout: int = 10) -> str | None:
     """Return a probe command's stripped stdout, or ``None`` when it is absent or fails."""
-    exe = shutil.which(argv[0]) or (argv[0] if os.path.isabs(argv[0]) and os.path.exists(argv[0]) else None)
-    if exe is None:
-        return None
     try:
-        done = subprocess.run([exe, *argv[1:]], capture_output=True, text=True, timeout=timeout, check=False)  # noqa: S603
+        command = program_command(argv[0], argv[1:])
+        done = run_bounded(command, timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return None
-    return done.stdout.strip() if done.returncode == 0 else None
+    return done.stdout.decode("utf-8").strip() if done.returncode == 0 else None
 
 
 def _sysctl(key: str) -> str | None:
     """Read one macOS ``sysctl`` value."""
-    return _command_text([shutil.which("sysctl") or "/usr/sbin/sysctl", "-n", key])
+    return _command_text([find_on_path("sysctl") or "/usr/sbin/sysctl", "-n", key])
 
 
 def _proc_field(path: str, key: str) -> str | None:
@@ -1372,14 +1377,14 @@ def _accelerators(system: str, cpu_model: str | None) -> tuple[list[dict[str, st
     if cuda:
         present += [{"kind": "cuda", "name": ln.strip(), "evidence": "nvidia-smi -L"} for ln in cuda.splitlines()]
     else:
-        reason = "nvidia-smi not on PATH" if shutil.which("nvidia-smi") is None else "nvidia-smi -L failed"
+        reason = "nvidia-smi not on PATH" if find_on_path("nvidia-smi") is None else "nvidia-smi -L failed"
         absent["cuda"] = reason
         absent["tensorrt"] = f"needs CUDA: {reason}"
     rocm = _command_text(["rocm-smi", "--showproductname"])
     if rocm:
         present.append({"kind": "rocm", "name": rocm.splitlines()[0][:120], "evidence": "rocm-smi"})
     else:
-        absent["rocm"] = "rocm-smi not on PATH" if shutil.which("rocm-smi") is None else "rocm-smi failed"
+        absent["rocm"] = "rocm-smi not on PATH" if find_on_path("rocm-smi") is None else "rocm-smi failed"
     if system == "Darwin" and cpu_model and cpu_model.startswith("Apple"):
         present.append({"kind": "mps", "name": f"{cpu_model} integrated GPU",
                         "evidence": "sysctl machdep.cpu.brand_string (Apple silicon SoC)"})  # fmt: skip
@@ -1557,22 +1562,14 @@ class RunResult:
 def run_process(argv: Sequence[str], env: dict[str, str], cwd: Path, timeout: int) -> RunResult:
     """Run one process with a bounded time; output is stdout and stderr joined."""
     try:
-        done = subprocess.run(  # noqa: S603 - argv list, no shell
-            list(argv),
-            env=env,
-            cwd=str(cwd),
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=timeout,
-            check=False,
-        )  # undecodable installer output must never cost the JSON document
+        done = run_bounded(program_command(argv[0], argv[1:]), cwd=cwd, env=env, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         text = (exc.stdout or "") if isinstance(exc.stdout, str) else ""
         return RunResult(124, text + f"\ntimed out after {timeout}s", timed_out=True)
     except OSError as exc:
         return RunResult(127, f"cannot start {argv[0]}: {exc}")
-    return RunResult(done.returncode, (done.stdout or "") + "\n" + (done.stderr or ""))
+    output = done.stdout.decode("utf-8", "replace") + "\n" + done.stderr.decode("utf-8", "replace")
+    return RunResult(done.returncode, output)
 
 
 _CAUSE_PATTERNS: tuple[tuple[Cause, re.Pattern[str]], ...] = (
@@ -1684,7 +1681,7 @@ class Installer:
 
 def find_installer() -> Installer:
     """Prefer ``uv``; fall back to the standard library ``venv`` and the environment's own ``pip``."""
-    uv = shutil.which("uv")
+    uv = find_on_path("uv")
     return Installer("uv", uv) if uv else Installer("pip")
 
 
@@ -2349,7 +2346,7 @@ def _find_python(python: str, installer: Installer, toplevel: Path) -> str | Non
     if requested.name != python:
         return str(requested.absolute())
     if not installer.uv:
-        return shutil.which(python)
+        return find_on_path(python)
     env = minimal_env()
     search = (Path(entry) for entry in env.get("PATH", os.defpath).split(os.pathsep))
     env["PATH"] = os.pathsep.join(

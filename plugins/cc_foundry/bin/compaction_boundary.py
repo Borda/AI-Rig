@@ -37,6 +37,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import run_bounded  # noqa: E402
+
 #: Name of the contract file every plugin ships in its own ``skills/_shared``.
 _CONTRACT_NAME = "compaction-contract.md"
 #: Heading that opens the section to print, and the heading that closes it (excluded from the output).
@@ -115,26 +121,18 @@ def provider_gate() -> Path | None:
     if not _RESOLVER.is_file():
         return None
     try:
-        resolved = subprocess.run(  # noqa: S603 - argv list, no shell; fixed sibling resolver
-            [sys.executable, str(_RESOLVER), "foundry", "bin"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=_RESOLVE_TIMEOUT_S,
-            check=False,
-            stdin=subprocess.DEVNULL,
-        )
-    except (OSError, subprocess.TimeoutExpired):
+        resolved = run_bounded([sys.executable, str(_RESOLVER), "foundry", "bin"], timeout=_RESOLVE_TIMEOUT_S)
+        directory = resolved.stdout.decode("utf-8").rstrip("\r\n")
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
         return None
-    directory = resolved.stdout.rstrip("\r\n")
-    if resolved.returncode != 0 or not directory or "using source-tree fallback" in resolved.stderr:
+    if resolved.returncode != 0 or not directory or b"using source-tree fallback" in resolved.stderr:
         return None
     gate = Path(directory) / "compact_gate.py"
     return gate if gate.is_file() else None
 
 
 def run_gate() -> bool:
-    """Run the provider's gate with inherited streams, so its decision line and any crash stay visible.
+    """Relay the provider's decision and diagnostics while bounding execution and pipe cleanup.
 
     Returns:
         True when the gate ran and exited 0; False when the provider is unavailable, the gate timed out, or it failed.
@@ -144,9 +142,9 @@ def run_gate() -> bool:
         return False
     sys.stdout.flush()
     try:
-        completed = subprocess.run(  # noqa: S603 - argv list, no shell; gate path resolved through the install record
-            [sys.executable, str(gate)], check=False, timeout=_GATE_TIMEOUT_S
-        )
+        completed = run_bounded([sys.executable, str(gate)], timeout=_GATE_TIMEOUT_S)
+        sys.stdout.write(completed.stdout.decode("utf-8", "replace"))
+        sys.stderr.write(completed.stderr.decode("utf-8", "replace"))
     except (OSError, subprocess.TimeoutExpired):
         return False
     return completed.returncode == 0

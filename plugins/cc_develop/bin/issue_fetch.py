@@ -30,7 +30,14 @@ import os
 import re
 import subprocess
 import sys
-from shutil import which
+from pathlib import Path
+
+# Isolated Python omits the script directory.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+import _path_executable  # noqa: E402
 
 #: One ``--repo`` path segment: a leading ``-`` is excluded so no segment can read as a flag.
 _REPO_SEGMENT = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_.-]*")
@@ -55,24 +62,6 @@ def is_valid_repo(repo: str) -> bool:
     if len(parts) == 3 and parts[0].lower() not in {"github.com", os.environ.get("GH_HOST", "").lower()}:
         return False
     return 2 <= len(parts) <= 3 and all(_REPO_SEGMENT.fullmatch(part) and part.strip(".") for part in parts)
-
-
-def _resolve(cmd: str) -> str:
-    """Resolve ``cmd`` to an absolute path using ``shutil.which``.
-
-    Args:
-        cmd: Bare executable name (e.g. ``"gh"``).
-
-    Returns:
-        Absolute path to the executable.
-
-    Raises:
-        FileNotFoundError: If ``cmd`` is not present on ``PATH``.
-    """
-    resolved = which(cmd)
-    if resolved is None:
-        raise FileNotFoundError(f"executable not found on PATH: {cmd}")
-    return resolved
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -123,13 +112,19 @@ def main(argv: list[str] | None = None) -> int:
     if repo and not is_valid_repo(repo):
         print(f"issue-fetch: invalid --repo (expected [HOST/]OWNER/REPO): {repo!r}", file=sys.stderr)
         return 1
-    gh = _resolve("gh")
-    cmd = [gh, "issue", "view", issue_num, "--comments"]
+    arguments = ["issue", "view", issue_num, "--comments"]
     if repo:
-        cmd += ["--repo", repo]
-    # stdout/stderr inherited from caller — caller sees combined output as in bash `2>&1`.
-    result = subprocess.run(cmd, check=False, timeout=30)  # noqa: S603 — resolved binary + fixed argv, no shell.
-    return result.returncode
+        arguments += ["--repo", repo]
+    command = _path_executable.program_command("gh", arguments)
+    # launch-ok: inherit terminal streams and stop the tree with kill_tree on timeout.
+    child = subprocess.Popen(command, start_new_session=os.name != "nt")  # noqa: S603 - validated arguments
+    try:
+        # launch-ok: kill_tree also bounds the final wait for the leader.
+        return child.wait(timeout=30)
+    except BaseException:
+        if not _path_executable.kill_tree(child):
+            print("issue_fetch: runner cleanup unconfirmed", file=sys.stderr)
+        raise
 
 
 if __name__ == "__main__":

@@ -788,6 +788,8 @@ Progress tables come only from the ledger helper and include reconciliation of p
 
 `rules/quality-gates.md` requires confidence blocks on analysis output, defines report-file and terminal-header formatting, and requires independent review/fix cycles to follow its local adversarial-loop procedure. With Foundry installed, each loop round uses `foundry:challenger --codex-full`. With Bridge alone, permitted independent passes use `bridge:review`. When a challenger round reports `"codex_blocked": "quota"`, the rest of that loop runs without Codex. Confidence describes the correctness of the delivered result and how it was checked. Completion and gate status are reported separately.
 
+For user-visible changes in a repository with a changelog, the lead records the intent as a `- TODO:` entry when the plan is known, switches it to `- WIP:` when implementation starts and finalizes it after verification. Review static content in the diff or run its consumer. Do not add tests or hooks that only check for literal text or keys visible in the diff.
+
 `/research:setup` installs one variant at `research-quality-gates.md`:
 
 - When a foundry-owned `foundry-quality-gates.md` carrying the loop trigger and Codex quota stop is already delivered, it links `rules/quality-gates-delta.md` — this plugin's scope and output-routing sections only.

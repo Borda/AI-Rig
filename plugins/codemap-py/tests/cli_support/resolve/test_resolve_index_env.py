@@ -28,6 +28,7 @@ import tempfile
 from pathlib import Path
 from unittest import mock
 
+import _sentinel_io
 import pytest
 from _host_skips import skip_file_symlink_unavailable
 
@@ -270,7 +271,7 @@ class TestMain:
             pytest.param("proj with space", "/data/tricky idx.json", id="spaces-written-unquoted"),
         ],
     )
-    @mock.patch.object(_mod.subprocess, "run", autospec=True)
+    @mock.patch.object(_mod, "run_text", autospec=True)
     def test_writes_raw_newline_terminated_values(
         self, mock_run: mock.Mock, private_tmpdir: Path, proj: str, index: str
     ) -> None:
@@ -287,7 +288,7 @@ class TestMain:
         assert _resolve_file_path(private_tmpdir, "proj").read_bytes() == f"{proj}\n".encode()
         assert _resolve_file_path(private_tmpdir, "index").read_bytes() == f"{index}\n".encode()
 
-    @mock.patch.object(_mod.subprocess, "run", autospec=True)
+    @mock.patch.object(_mod, "run_text", autospec=True)
     def test_check_exists_with_present_index_exits_0(self, mock_run: mock.Mock, private_tmpdir: Path) -> None:
         """``--check-exists`` writes the temp files and succeeds when the index file exists."""
         index = private_tmpdir / "with-index.json"
@@ -300,7 +301,7 @@ class TestMain:
         assert _read_resolve_file(private_tmpdir, "proj") == "with-index"
         assert _read_resolve_file(private_tmpdir, "index") == str(index)
 
-    @mock.patch.object(_mod.subprocess, "run", autospec=True)
+    @mock.patch.object(_mod, "run_text", autospec=True)
     def test_check_exists_with_missing_index_exits_1_but_writes_files(
         self, mock_run: mock.Mock, private_tmpdir: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -320,7 +321,7 @@ class TestMain:
     @pytest.mark.parametrize(
         "argv", [pytest.param([], id="no-flags"), pytest.param(["--check-exists"], id="check-exists-does-not-mask")]
     )
-    @mock.patch.object(_mod.subprocess, "run", autospec=True, return_value=_EMPTY_OUTPUT)
+    @mock.patch.object(_mod, "run_text", autospec=True, return_value=_EMPTY_OUTPUT)
     def test_empty_resolver_output_exits_1(
         self, mock_run: mock.Mock, private_tmpdir: Path, capsys: pytest.CaptureFixture[str], argv: list[str]
     ) -> None:
@@ -345,9 +346,7 @@ class TestMain:
         assert "unknown flag" in captured.err
         assert "--no-such-flag" in captured.err
 
-    @mock.patch.object(
-        _mod.subprocess, "run", autospec=True, return_value=_resolver_output("old-proj", "/tmp/old.json")
-    )
+    @mock.patch.object(_mod, "run_text", autospec=True, return_value=_resolver_output("old-proj", "/tmp/old.json"))
     def test_validation_failure_after_success_empties_sentinels(
         self, mock_run: mock.Mock, private_tmpdir: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -439,6 +438,23 @@ class TestSentinelSymlinkSafety:
 
         assert victim.read_text(encoding="utf-8") == "IMPORTANT ORIGINAL CONTENT\n"
 
+    @skip_file_symlink_unavailable
+    @pytest.mark.parametrize("collapse_parents", [True] if os.name == "nt" else [False, True])
+    def test_linked_session_directory_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, collapse_parents: bool
+    ) -> None:
+        """Writing below a linked session directory raises instead of publishing inside the link target."""
+        monkeypatch.setattr(_sentinel_io, "_COLLAPSES_PARENT_SEGMENTS", collapse_parents)
+        monkeypatch.setenv("TMPDIR", str(tmp_path))
+        victim = tmp_path.parent / f"{tmp_path.name}-victim"
+        victim.mkdir()
+        (tmp_path / "rename-state-shared").symlink_to(victim, target_is_directory=True)
+
+        with pytest.raises(PermissionError, match=r"refusing session directory"):
+            _write_sentinel_file(tmp_path / "rename-state-shared" / "value", "PWNED\n")
+
+        assert not (victim / "value").exists()
+
     @_skip_private_mode_unavailable
     def test_written_file_is_mode_0600(self, tmp_path: Path) -> None:
         """A freshly written sentinel is owner-only readable/writable regardless of umask."""
@@ -474,6 +490,73 @@ class TestUnsetPluginRootUsesOwnRoot:
         _mod._run_resolver(_mod._resolve_plugin_root())
 
         assert not marker.exists()
+
+
+@skip_file_symlink_unavailable
+def test_link_before_parent_stages_and_publishes_in_physical_tmpdir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Resolving link/..
+
+    must replace both values beside the link target and leave no staging directories.
+    """
+    work = tmp_path / "work"
+    child = work / "sub"
+    child.mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(child, target_is_directory=True)
+    monkeypatch.setenv("TMPDIR", str(link / ".."))
+    project = _resolve_file_path(work, "proj")
+    index = _resolve_file_path(work, "index")
+    project.write_bytes(b"old\n")
+
+    _mod._write_temp_vars("new", "index.json")
+
+    assert project.read_bytes() == b"new\n"
+    assert index.read_bytes() == b"index.json\n"
+    assert set(work.iterdir()) == {child, project, index}
+    assert set(tmp_path.iterdir()) == {work, link}
+
+
+@skip_file_symlink_unavailable
+@pytest.mark.parametrize("collapse_parents", [True] if os.name == "nt" else [False, True])
+def test_failed_staging_cleans_original_physical_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, collapse_parents: bool
+) -> None:
+    """Retargeting a link during staging cannot redirect cleanup away from the original directory."""
+    monkeypatch.setattr(_sentinel_io, "_COLLAPSES_PARENT_SEGMENTS", collapse_parents)
+    work = tmp_path / "work"
+    child = work / "child"
+    child.mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(child, target_is_directory=True)
+    monkeypatch.setenv("TMPDIR", str(link / ".."))
+    original = _resolve_file_path(work, "proj")
+    original.write_bytes(b"stale")
+    other = _resolve_file_path(tmp_path, "proj")
+    other.write_bytes(b"keep")
+
+    def redirect_then_fail(*_args: object, **_kwargs: object) -> None:
+        """Move the directory link after the writer selects its staging location."""
+        link.unlink()
+        link.symlink_to(work, target_is_directory=True)
+        raise OSError("staging failed")
+
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", redirect_then_fail)
+    with pytest.raises(OSError, match="staging failed"):
+        _mod._write_temp_vars("new", "index.json")
+    assert not original.exists()
+    assert other.read_bytes() == b"keep"
+
+
+def test_missing_temp_directory_stops_before_publication(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows path walking must reject a missing parent before a lexical collapse can redirect a write."""
+    monkeypatch.setattr(_sentinel_io, "_COLLAPSES_PARENT_SEGMENTS", True)
+    monkeypatch.delattr(os, "getuid", raising=False)
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "missing" / ".."))
+    with pytest.raises(FileNotFoundError):
+        _mod._write_temp_vars("new", "index.json")
+    assert not list(tmp_path.iterdir())
 
 
 def test_long_project_name_preserves_index_sentinel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -512,6 +595,32 @@ def test_failed_staging_leaves_no_previous_project_value(tmp_path: Path, monkeyp
     with pytest.raises(OSError, match="No space"):
         _mod._write_temp_vars("new-project", "index.json")
     assert not target.exists()
+
+
+@pytest.mark.parametrize(
+    "previous", [pytest.param(b"old-project\n", id="replacing-old-value"), pytest.param(None, id="absent-at-start")]
+)
+def test_failed_staging_keeps_value_published_concurrently(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, previous: bytes | None
+) -> None:
+    """A failed write drops only the value it meant to replace, never one another writer published meanwhile."""
+    session = "12345678-1234-1234-1234-123456789abc"
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setenv("CSID", session)
+    target = tmp_path / f"codemap-resolve-proj-{session}"
+    if previous is not None:
+        target.write_bytes(previous)
+    published = tmp_path / "published-by-other-writer"
+
+    def other_writer_publishes_then_disk_full(*_args: object, **_kwargs: object) -> None:
+        published.write_bytes(b"other-session-project\n")
+        os.replace(published, target)
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(_mod.tempfile, "TemporaryDirectory", other_writer_publishes_then_disk_full)
+    with pytest.raises(OSError, match="No space"):
+        _mod._write_temp_vars("new-project", "index.json")
+    assert target.read_bytes() == b"other-session-project\n"
 
 
 def test_failed_staging_keeps_existing_file_of_generic_writer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

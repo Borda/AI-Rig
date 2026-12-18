@@ -60,9 +60,13 @@ Examples:
 from __future__ import annotations
 
 import re
-import subprocess
 import sys
 from pathlib import Path
+
+# Isolated Python omits the script directory from the import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from _path_executable import program_command, run_bounded
 
 #: Directories holding private evidence only — never legitimate runtime-output
 #: conventions — extend this tuple to widen the check.
@@ -94,13 +98,12 @@ SELF_PATH = Path(__file__).resolve()
 
 def repo_root() -> Path:
     """Return the git repository root for the current working directory."""
-    output = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"],  # noqa: S607 - git resolved via PATH on purpose
-        check=True,
-        capture_output=True,
-        text=True,
+    result = run_bounded(
+        program_command("git", ["rev-parse", "--show-toplevel"]),
         timeout=GIT_TIMEOUT_SECONDS,
-    ).stdout.strip()
+    )
+    result.check_returncode()
+    output = result.stdout.decode("utf-8", "surrogateescape").strip()
     return Path(output)
 
 
@@ -129,10 +132,9 @@ def resolve_existing_file(token: str, root: Path, source_dir: Path) -> Path | No
 
 def is_ignored(path: Path, root: Path) -> bool:
     """Return True when git ignores ``path`` in this checkout."""
-    result = subprocess.run(  # noqa: S603 - argv list, no shell
-        ["git", "check-ignore", "-q", "--", str(path)],  # noqa: S607 - git resolved via PATH on purpose
-        check=False,
-        capture_output=True,
+    args = ["check-ignore", "-q", "--", str(path)]
+    result = run_bounded(
+        program_command("git", args),
         cwd=root,
         timeout=GIT_TIMEOUT_SECONDS,
     )

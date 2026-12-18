@@ -1,20 +1,23 @@
 """Tests for ``bin/commit_action_item.py``.
 
-``subprocess.run`` and ``which`` are replaced — no real git invocation, except the one scratch-repository test that pins
-literal-pathspec staging. Tests cover argument validation, the early return for an empty stage, the commit paths
-(message file, ``--build``, ``--build-group``), and the pure message builders.
+``run_inherited`` and ``find_on_path`` are replaced — no real git invocation, except the one scratch-repository test
+that pins literal-pathspec staging. Tests cover argument validation, the early return for an empty stage, the commit
+paths (message file, ``--build``, ``--build-group``), and the pure message builders.
 """
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
+import _path_executable
 import commit_action_item as cai
 import pytest
+import resolve_commit_hooks
 
 _CLAUDE_TRAILER = "Co-authored-by: claude[bot] <209825114+claude[bot]@users.noreply.github.com>"
 _BUILD_ARGV = [
@@ -68,7 +71,7 @@ def install_git(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list[list[str]
     """
 
     def install(*, empty_stage: bool = False, commit_rc: int = 0) -> list[list[str]]:
-        """Patch ``which`` and ``subprocess.run`` for the commit script."""
+        """Patch ``find_on_path`` and ``run_inherited`` for the commit script."""
         calls: list[list[str]] = []
         codes = {"diff": 0 if empty_stage else 1, "commit": commit_rc}
 
@@ -78,8 +81,9 @@ def install_git(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list[list[str]
             calls.append(list(cmd))
             return subprocess.CompletedProcess(cmd, codes.get(_subcommand(cmd), 0), stdout="")
 
-        monkeypatch.setattr(cai, "which", lambda _: "/fake/git")
-        monkeypatch.setattr(cai.subprocess, "run", fake_run)
+        monkeypatch.setattr(cai, "find_on_path", lambda _: "/fake/git")
+        monkeypatch.setattr(cai, "run_inherited", fake_run)
+        monkeypatch.setattr(resolve_commit_hooks, "run_inherited", fake_run)
         return calls
 
     return install
@@ -92,7 +96,7 @@ class TestArgs:
     def test_help_exits_0_without_git(self, monkeypatch: pytest.MonkeyPatch, flag: str) -> None:
         """Help is printed and the process exits 0 without invoking Git or any other subprocess."""
         called: list[Any] = []
-        monkeypatch.setattr(cai.subprocess, "run", lambda *a, **k: called.append(a))
+        monkeypatch.setattr(cai, "run_inherited", lambda *a, **k: called.append(a))
         with pytest.raises(SystemExit) as exc:
             cai.main([flag])
         assert exc.value.code == 0
@@ -136,11 +140,29 @@ class TestArgs:
         assert rc == 1
         assert "--files requires" in capsys.readouterr().err
 
-    @mock.patch.object(cai, "which", autospec=True, return_value=None)
+    @mock.patch.object(cai, "find_on_path", autospec=True, return_value=None)
     def test_git_missing_raises(self, mock_which, msg_file: Path, tmp_path: Path) -> None:
         """A missing ``git`` binary raises ``FileNotFoundError`` naming git."""
         with pytest.raises(FileNotFoundError, match="git"):
             cai.main(["--message-file", str(msg_file), "--files", str(tmp_path / "f.py")])
+
+
+@mock.patch.object(cai, "run_inherited", autospec=True, return_value=subprocess.CompletedProcess([], 0))
+def test_batch_git_quotes_path_separators(run: mock.Mock, msg_file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep an ampersand in a reviewed file name literal during both staging and the staged diff."""
+    git = msg_file.parent / "tools" / "git.cmd"
+    git.parent.mkdir()
+    git.touch()
+    monkeypatch.setattr(_path_executable, "_WINDOWS", True)
+    monkeypatch.setattr(shutil, "which", lambda name: str(git))
+    monkeypatch.setenv("PATH", str(git.parent))
+    monkeypatch.setenv("PATHEXT", ".cmd")
+
+    assert cai.main(["--message-file", str(msg_file), "--files", "R&D.py"]) == 3
+    assert [call.args[0] for call in run.call_args_list] == [
+        f'"{git}" "--literal-pathspecs" "add" "--" "R&D.py"',
+        f'"{git}" "--literal-pathspecs" "diff" "--cached" "--quiet" "--" "R&D.py"',
+    ]
 
 
 def _time_out_on_commit(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
@@ -268,8 +290,9 @@ class TestCommit:
         assert len(commit_calls) == 1
         assert "-F" in commit_calls[0]
 
-    @mock.patch.object(cai.subprocess, "run", autospec=True, side_effect=_time_out_on_commit)
-    @mock.patch.object(cai, "which", autospec=True, return_value="/fake/git")
+    @mock.patch.object(resolve_commit_hooks, "run_inherited", new=_time_out_on_commit)
+    @mock.patch.object(cai, "run_inherited", autospec=True, side_effect=_time_out_on_commit)
+    @mock.patch.object(cai, "find_on_path", autospec=True, return_value="/fake/git")
     def test_git_timeout_exits_1_without_traceback(
         self, mock_which: mock.Mock, mock_run: mock.Mock, msg_file: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:

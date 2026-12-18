@@ -72,6 +72,9 @@ def _run_package_safe_selection(installed_root: Path, shard: int) -> subprocess.
                 "-u",
                 "-m",
                 "pytest",
+                # Child pytest loads its own plugins. Reruns open a loopback listener even with no retries requested.
+                "-p",
+                "no:rerunfailures",
                 "-q",
                 "-n",
                 "2",

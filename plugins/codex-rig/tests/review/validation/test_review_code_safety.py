@@ -279,7 +279,7 @@ def test_admitted_producer_coordinates_reach_completion(
     codex_home.mkdir()
     digest = _promote(run, "safe", codex_home=codex_home)
     safety = load_module("review_code_safety", SHARED / "review_code_safety.py")
-    run_process = subprocess.run
+    run_process = safety.run_bounded
     completions = []
 
     def capture(command: list[str], **kwargs) -> subprocess.CompletedProcess:
@@ -288,7 +288,7 @@ def test_admitted_producer_coordinates_reach_completion(
             completions.append(command)
         return run_process(command, **kwargs)
 
-    monkeypatch.setattr(safety.subprocess, "run", capture)
+    monkeypatch.setattr(safety, "run_bounded", capture)
     options = {"expect": digest, "sandbox": False, "codex_home": codex_home}
     assert safety.decision(run, URL, head, base, checkout, parent_thread_id="thread", **options)["route"] == "ordinary"
     assert completions[0][completions[0].index("--codex-home") + 1] == str(codex_home)

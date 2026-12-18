@@ -409,6 +409,31 @@ class TestEvidenceFingerprint:
 class TestCommandLine:
     """The ``evidence`` subcommand."""
 
+    @pytest.mark.parametrize(
+        ("option", "value"),
+        [
+            *(
+                pytest.param(option, value, id=f"{option}={value}")
+                for option in ("--timeout", "--budget-s")
+                for value in ("nan", "inf", "-inf", "-1")
+            ),
+            pytest.param("--timeout", "0", id="--timeout=0"),
+        ],
+    )
+    def test_invalid_time_limit_rejected_at_parse_time(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], option: str, value: str
+    ) -> None:
+        """Reject invalid seconds before opening the evidence output."""
+        entries = tmp_path / "entries.json"
+        entries.write_bytes(b"[]")
+        out = tmp_path / "evidence.jsonl"
+        args = ["evidence", "--repo", str(tmp_path), "--entries", str(entries), "--out", str(out)]
+        with pytest.raises(SystemExit) as exc:
+            main([*args, f"{option}={value}"])
+        assert exc.value.code == 2
+        assert option in capsys.readouterr().err
+        assert not out.exists()
+
     def test_writes_one_record_per_entry(self, evo_repo: RepoBuilder, tmp_path: Path) -> None:
         """A ``build_entries`` result with two fixes produces two JSONL records and exit code 0.
 

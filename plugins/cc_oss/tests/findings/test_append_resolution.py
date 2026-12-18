@@ -1,8 +1,8 @@
 """Tests for ``bin/append_resolution.py`` — resolve reporting outcomes back to the review directory.
 
 Run records live under ``tmp_path``. The commit lookup (``commit_for``, a ``git log`` search) is the only boundary
-replaced, so no real git history is needed; one test keeps the real lookup and replaces only ``subprocess.run`` to pin
-the revision range it asks for.
+replaced, so no real git history is needed; one test keeps the real lookup and replaces only ``run_bounded`` to pin the
+revision range it asks for.
 """
 
 from __future__ import annotations
@@ -323,19 +323,19 @@ class TestCommitFor:
         assert result == 1
         assert not (review / "resolution.jsonl").exists()
 
-    @mock.patch("append_resolution.subprocess.run", autospec=True)
+    @mock.patch("append_resolution.run_bounded", autospec=True)
     def test_option_shaped_base_is_rejected(self, mock_run: mock.Mock, tmp_path: Path) -> None:
         """An option-shaped base never reaches the Git command line."""
         assert ar.commit_for(3, tmp_path, "--output=unexpected") == ""
         mock_run.assert_not_called()
 
-    @mock.patch("append_resolution.subprocess.run", autospec=True)
+    @mock.patch("append_resolution.run_bounded", autospec=True)
     def test_lookup_is_scoped_to_this_run(self, mock_run: mock.Mock, tmp_path: Path) -> None:
         """Item ids restart every run, so the tag search starts at the run's base head when it is known.
 
         With base ``base123`` the ``git log`` revision range must be ``base123..HEAD``, never the whole history.
         """
-        mock_run.return_value = subprocess.CompletedProcess([], 0, "", "")
+        mock_run.return_value = subprocess.CompletedProcess([], 0, b"", b"")
 
         ar.commit_for(3, tmp_path, "base123")
 

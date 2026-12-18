@@ -42,6 +42,7 @@ from __future__ import annotations
 import argparse
 import glob
 import os
+import stat
 import sys
 import tempfile
 from pathlib import Path
@@ -155,6 +156,8 @@ def _validate_paths(
         if not root.is_dir():
             raise OSError(f"authorization root is not an existing directory: {root}")
     _refuse_linked_path(ledger)
+    if ledger.exists() and not ledger.is_file():
+        raise OSError(f"ledger is not a regular file: {ledger}")
     run_roots = explicit_run_roots if run_root is not None else _default_artifact_roots(ledger)
     target = ledger.resolve()
     if not any(target.is_relative_to(root.resolve()) for root in [*run_roots, *history_roots]):
@@ -195,9 +198,32 @@ def main(argv: list[str] | None = None) -> int:
             chunk = _read_source(path, remaining)
             remaining -= len(chunk)
             chunks.append(terminated(chunk))
-        fd = os.open(ledger, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
-        with os.fdopen(fd, "ab") as handle:
-            handle.write(b"".join(chunks))
+        # A FIFO could replace the validated path before open. Never wait for a reader.
+        flags = (
+            os.O_RDWR
+            | os.O_APPEND
+            | os.O_CREAT
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0)
+            | getattr(os, "O_BINARY", 0)
+        )
+        fd = os.open(ledger, flags, 0o600)
+        with os.fdopen(fd, "a+b") as handle:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise OSError(f"ledger is not a regular file: {ledger}")
+            if info.st_nlink != 1:
+                raise OSError(f"ledger must have exactly one hard link: {ledger}")
+            getuid = getattr(os, "getuid", None)
+            if getuid is not None and info.st_uid != getuid():
+                raise OSError(f"ledger is owned by another user: {ledger}")
+            data = b"".join(chunks)
+            # A record that opens with its own line break already stands apart from an unterminated last line.
+            if info.st_size and data and not data.startswith((b"\n", b"\r\n")):
+                handle.seek(-1, os.SEEK_END)
+                if handle.read(1) != b"\n":
+                    data = b"\n" + data
+            handle.write(data)
         for path in staged:
             path.unlink()
     except OSError as error:

@@ -35,13 +35,13 @@ def git_stdout(repo: Path, *args: str) -> str:
 
 
 def done(returncode: int = 0, stdout: str = "") -> subprocess.CompletedProcess[str]:
-    """Build the result of one finished command, as a mocked ``subprocess.run`` returns it."""
+    """Build the result of one finished command, with already decoded text."""
     return subprocess.CompletedProcess([], returncode, stdout=stdout)
 
 
-def completed_git(returncode: int = 0, stdout: str = "") -> subprocess.CompletedProcess[str]:
-    """Build the result of one git command, as a mocked ``subprocess.run`` returns it."""
-    return subprocess.CompletedProcess(args=["git"], returncode=returncode, stdout=stdout)
+def completed_bytes(returncode: int = 0, stdout: str = "") -> subprocess.CompletedProcess[bytes]:
+    """Build the captured bytes returned by a bounded command."""
+    return subprocess.CompletedProcess([], returncode, stdout=stdout.encode(), stderr=b"")
 
 
 def run_shell_script(shell: str, script: str, *args: str, **kwargs: Any) -> subprocess.CompletedProcess[Any]:

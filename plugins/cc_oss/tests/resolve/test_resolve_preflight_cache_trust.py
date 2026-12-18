@@ -87,9 +87,9 @@ class TestPreflightDir:
 class TestFailedPreflightWritesNoSentinel:
     """A failed gh check must leave no GH_OK sentinel behind for the caller's default to mask."""
 
-    @mock.patch.object(rp, "which", autospec=True, side_effect=lambda cmd: "/fake/" + cmd)
+    @mock.patch.object(rp, "find_on_path", autospec=True, side_effect=lambda cmd: "/fake/" + cmd)
     @mock.patch.object(
-        rp.subprocess, "run", autospec=True, return_value=SimpleNamespace(returncode=1, stdout="", stderr="")
+        rp, "run_bounded", autospec=True, return_value=SimpleNamespace(returncode=1, stdout=b"", stderr=b"")
     )
     def test_unauthenticated_gh_writes_no_gh_ok(
         self, mock_run: mock.MagicMock, mock_which: mock.MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

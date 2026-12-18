@@ -88,6 +88,9 @@ class Assignment:
     name: str
     endpoint: str
     hardware: str
+    # Optional display metadata must not change how release compares two observations.
+    shape: str | None = dataclasses.field(default=None, compare=False)
+    variant: str | None = dataclasses.field(default=None, compare=False)
 
 
 def parse_sessions(text: str) -> tuple[Assignment, ...] | None:
@@ -100,8 +103,13 @@ def parse_sessions(text: str) -> tuple[Assignment, ...] | None:
     Examples:
         >>> parse_sessions("[colab] No active sessions found on server.")
         ()
-        >>> parse_sessions("[airig-r-1] gpu-t4-s-x | Hardware: T4 | Shape: Standard | Variant: GPU")[0].endpoint
-        'gpu-t4-s-x'
+        >>> row = "[airig-r-1] gpu-t4-s-x | Hardware: T4"
+        >>> basic = parse_sessions(row)[0]
+        >>> basic.endpoint, basic.shape, basic.variant
+        ('gpu-t4-s-x', None, None)
+        >>> full = parse_sessions(row + " | Shape: Standard | Variant: GPU")[0]
+        >>> full.shape, full.variant, full == basic
+        ('Standard', 'GPU', True)
         >>> parse_sessions("") is None, parse_sessions("[x] bad endpoint! | Hardware: T4") is None
         (True, True)
     """
@@ -111,7 +119,7 @@ def parse_sessions(text: str) -> tuple[Assignment, ...] | None:
         line = raw.rstrip()
         match = _SESSION_LINE.match(line)
         if match is not None:
-            found.append(Assignment(match["name"], match["endpoint"], match["hw"]))
+            found.append(Assignment(match["name"], match["endpoint"], match["hw"], match["shape"], match["variant"]))
         elif line == _NO_SESSIONS:
             empty = True
         elif line.startswith("[") and not line.startswith("[colab] "):

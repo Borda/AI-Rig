@@ -137,6 +137,37 @@ def _state(**fields: object) -> str:
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(
+    ("other_goal", "status", "last_line"),
+    [
+        pytest.param("čas", 0, "⚠ neither run records program_sha256 — program identity unverified", id="legacy"),
+        pytest.param(
+            "cost",
+            1,
+            "! BLOCKED — Cannot compare runs of different programs (goal): 'čas' vs 'cost'",
+            id="goal-mismatch",
+        ),
+    ],
+)
+def test_retro_identity_cli_reports_fields_in_order(
+    tmp_path: Path, other_goal: str, status: int, last_line: str
+) -> None:
+    """Keep warnings before the first difference and stop before checking later fields on mismatch."""
+    (tmp_path / "left.json").write_text(_state(goal="čas"), encoding="utf-8")
+    (tmp_path / "right.json").write_text(_state(goal=other_goal), encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, "-I", str(_PLUGIN / "bin/retro_identity.py"), "left.json", "right.json"],
+        cwd=tmp_path,
+        capture_output=True,
+        timeout=30,
+    )
+    assert result.returncode == status, result.stderr
+    assert result.stdout.decode("utf-8") == (
+        f"⚠ neither run records program_file — program identity unverified\n{last_line}\n"
+    )
+
+
+@pytest.mark.integration
 @pytest.mark.skipif(not _BASH, reason="The merged statistics block requires Bash")
 @pytest.mark.parametrize(
     ("compare_metric", "states"),

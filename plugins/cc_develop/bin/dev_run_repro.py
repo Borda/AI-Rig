@@ -33,6 +33,7 @@ Exit codes:
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
 import subprocess
@@ -40,9 +41,8 @@ import sys
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from pathlib import Path
-from shutil import which
-from typing import IO
 
 # Isolated Python omits the script directory; restore it for sibling imports.
 _BIN_DIR = str(Path(__file__).resolve().parent)
@@ -50,6 +50,7 @@ if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
 
+from _path_executable import find_on_path, kill_tree, program_command  # noqa: E402
 from dev_run_dir import read_sentinel, write_sentinel  # noqa: E402
 from run_pytest_short import _PYTEST_ALLOWLIST, _validate_target_in_cwd  # noqa: E402
 
@@ -132,20 +133,19 @@ def failure_reported(lines: list[str]) -> bool:
     return any(_FAILURE_EVIDENCE.search(_ANSI_ESCAPE.sub("", line)) for line in lines)
 
 
-def run_tail(argv: list[str], tail_lines: int = _TAIL_LINES) -> tuple[int, list[str]]:
+def run_tail(
+    argv: list[str], tail_lines: int = _TAIL_LINES, *, emit: Callable[[str], None] | None = None
+) -> tuple[int, list[str]]:
     """Run a command with merged output, returning its exit code and last ``tail_lines`` lines.
 
     Output is consumed line by line into a bounded buffer, so a test run that floods stdout cannot exhaust memory.
-    The output is read on a helper thread so the ``_RUN_TIMEOUT_S`` deadline covers the whole run: at the deadline
-    the direct child is killed and this call raises, even when a grandchild that inherited stdout keeps the pipe open.
-    Only the direct child is killed; such a grandchild (a test worker, say) runs on until it exits by itself. Killing
-    the whole process group would need a new session for the child, which would stop the caller's own interrupt or
-    timeout from reaching the tests. The helper thread closes the output pipe once it reaches the end of the output,
-    so a pipe a grandchild still holds open is closed when that grandchild exits.
+    The reader owns the pipe so the deadline covers both reading and waiting for the runner. On timeout the
+    caller stops the process tree even when a descendant holds stdout open.
 
     Args:
         argv: Command and arguments, executed without a shell.
         tail_lines: How many trailing lines to keep.
+        emit: Optional live consumer of each line including its line ending.
 
     Returns:
         ``(returncode, lines)`` with line endings stripped.
@@ -158,37 +158,49 @@ def run_tail(argv: list[str], tail_lines: int = _TAIL_LINES) -> tuple[int, list[
         >>> (code, lines)
         (3, ['b'])
     """
+    # launch-ok: live output and bounded tail share the deadline and kill_tree below.
     proc = subprocess.Popen(  # noqa: S603 - argv list, no shell; the runner is allowlisted by the caller
-        argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace"
+        program_command(argv[0], argv[1:]),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        start_new_session=os.name != "nt",
     )
     deadline = time.monotonic() + _RUN_TIMEOUT_S
     tail: deque[str] = deque(maxlen=tail_lines)
-    reader = threading.Thread(target=_drain, args=(proc.stdout, tail), daemon=True)
-    reader.start()
-    reader.join(_RUN_TIMEOUT_S)
+    errors: list[Exception] = []
+
+    def drain() -> None:
+        """Close the pipe in its reader thread and propagate output failures to the supervising caller."""
+        try:
+            if proc.stdout is not None:
+                with proc.stdout:
+                    for line in proc.stdout:
+                        if emit is not None:
+                            emit(line)
+                        tail.append(line.rstrip("\r\n"))
+        except Exception as exc:
+            errors.append(exc)
+
+    reader = threading.Thread(target=drain, daemon=True)
     try:
+        reader.start()
+        reader.join(_RUN_TIMEOUT_S)
         if reader.is_alive():
             raise subprocess.TimeoutExpired(argv, _RUN_TIMEOUT_S)
+        if errors:
+            raise errors[0]
+        # launch-ok: kill_tree bounds cleanup when the runner closes stdout before exiting.
         code = proc.wait(timeout=max(0.0, deadline - time.monotonic()))
-    except subprocess.TimeoutExpired:
+    except BaseException:
         # Never close stdout here: the reader thread may still be blocked in a read holding the stream's lock, so the
-        # close would block here instead. The reader closes it at the end of the output (see ``_drain``).
-        proc.kill()
-        proc.wait()
+        # close would block here instead. The reader closes it at the end of the output.
+        if not kill_tree(proc):
+            print("dev_run_repro: runner cleanup unconfirmed", file=sys.stderr)
         raise
     return code, list(tail)
-
-
-def _drain(stream: IO[str] | None, tail: deque[str]) -> None:
-    """Read ``stream`` to its end, keeping the last lines in ``tail`` with line endings stripped, then close it.
-
-    Closing here rather than in the caller keeps the stream from leaking when the caller gives up at the deadline: the
-    caller cannot close it while this thread still reads, and this thread reaches the end as soon as the killed child,
-    or a grandchild that inherited its stdout, lets go of the pipe.
-    """
-    if stream is not None:
-        with stream:
-            tail.extend(line.rstrip("\r\n") for line in stream)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -216,7 +228,7 @@ def main(argv: list[str] | None = None) -> int:
     if test_path:
         _validate_target_in_cwd(test_path)
     parts = shlex.split(pytest_cmd)
-    resolved = which(parts[0])
+    resolved = find_on_path(parts[0])
     if resolved is None:
         print(f"dev_run_repro: executable not found on PATH: {parts[0]}", file=sys.stderr)
         return 2

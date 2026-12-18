@@ -50,7 +50,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
-from _path_executable import find_on_path  # noqa: E402
+from _path_executable import program_command, run_bounded  # noqa: E402
 
 #: Run-artifact dirs the loop writes itself; never part of an iteration's change set.
 _EXCLUDED_PREFIXES = (".experiments/", ".temp/", ".reports/")
@@ -185,20 +185,15 @@ def changed_paths(root: Path) -> tuple[list[str], list[str]]:
     Raises:
         subprocess.CalledProcessError: git failed.
     """
-    git = find_on_path("git")
-    if git is None:
-        raise OSError("git not found on PATH")
-    out = subprocess.run(  # noqa: S603 - fixed argv, git resolved via find_on_path
-        [git, "status", "--porcelain", "-z", "--untracked-files=all"],
+    result = run_bounded(
+        program_command("git", ["status", "--porcelain", "-z", "--untracked-files=all"]),
         cwd=root,
-        capture_output=True,
-        text=True,
-        check=True,
         timeout=60,
-    ).stdout
+    )
+    result.check_returncode()
     changed: list[str] = []
     untracked: list[str] = []
-    entries = out.split("\0")
+    entries = result.stdout.decode("utf-8").split("\0")
     i = 0
     while i < len(entries):
         entry = entries[i]

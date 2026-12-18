@@ -33,10 +33,18 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Isolated Python omits the script directory from the import path.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import program_command  # noqa: E402
+
 
 def _git(root: Path, *args: str) -> bytes:
     """Read Git state without running hooks, external diff commands or index refresh writes."""
-    return subprocess.check_output(["git", "--no-optional-locks", "-C", str(root), *args])  # noqa: S603,S607 — internal Git argv, no shell.
+    command = program_command("git", ["--no-optional-locks", "-C", str(root), *args])
+    return subprocess.check_output(command)  # noqa: S603 — internal Git argv, no shell.
 
 
 def _file_state(path: Path) -> dict[str, str] | None:

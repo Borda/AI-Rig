@@ -76,20 +76,21 @@ IFS= read -r DEV_DIR < "${TMPDIR:-/tmp}/dev-${_SKILL}-dev-dir-${CSID}" 2>/dev/nu
 [ -n "$PYTEST_CMD" ] || { echo "! BLOCKED — PYTEST_CMD sentinel missing; re-run Project Detection"; exit 1; }
 python -I "$PLUGIN_ROOT/bin/dev_test_targets.py" --skill "$_SKILL" --run --record-dir "${DEV_DIR:-.developments}"
 BATCH_RUN_EXIT=$?
-echo "BATCH_RUN_EXIT=$BATCH_RUN_EXIT"
 if [ "${BATCH_RUN_EXIT:-1}" -eq 0 ]; then
     # N counted every snapshot taken, including the one closing "after last edit" snapshot
     # (see "one more N increment" above) — edits processed = N - 1, not N.
     python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-${_SKILL}-batch-size-${CSID}" "$((N - 1))" || exit $?
 fi
+echo "BATCH_RUN_EXIT=$BATCH_RUN_EXIT"
 exit "$BATCH_RUN_EXIT"
 ```
 
-Identity clears in its own fence, never combined with the write above — a fence containing `rm -f` is flagged `is_dangerous` by `blueprint-allow.js`, which declines the *whole* submitted block before any manifest lookup regardless of what else is in it (same defect class R2 fixed in `quality-stack.md`). The calling procedure invokes this fence only when the run fence's printed `BATCH_RUN_EXIT=` value was `0` — on failure this fence never runs, leaving `BATCH_ID`/`N` in place for the bisect fences in `batch-bisect.md` (loaded on failure below):
+Identity clears in its own fence, never combined with the write above. The calling procedure invokes this fence only when the run fence's printed `BATCH_RUN_EXIT=` value was `0` — on failure this fence never runs, leaving `BATCH_ID`/`N` in place for the bisect fences in `batch-bisect.md` (loaded on failure below):
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-rm -f "${TMPDIR:-/tmp}/dev-batch-id-${CSID}" "${TMPDIR:-/tmp}/dev-batch-n-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "${TMPDIR:-/tmp}/dev-batch-id-${CSID}" "${TMPDIR:-/tmp}/dev-batch-n-${CSID}"
 ```
 
 ### On batch failure — bisect, never blind revert

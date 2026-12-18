@@ -40,6 +40,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import _env_plan as env_plan
+from _path_executable import find_on_path, program_command, run_bounded
 
 try:
     from packaging.requirements import InvalidRequirement, Requirement
@@ -402,9 +403,19 @@ def _unmodeled_project_config(repo: Path) -> bool:
     return False
 
 
+def _interpreter_path(python: str) -> Path:
+    """Anchor an explicit path or require a PATH match before probing an interpreter."""
+    if os.path.dirname(python):
+        return Path(python).absolute()
+    resolved = find_on_path(python)
+    if not resolved:
+        raise FileNotFoundError(f"interpreter not found on PATH: {python}")
+    return Path(resolved)
+
+
 def _python_prefix(python: str, timeout: float) -> Path:
     """Find the selected interpreter's site prefix without loading startup hooks."""
-    base = Path(shutil.which(python) or python).absolute()
+    base = _interpreter_path(python)
     if base == Path(sys.executable):
         return Path(sys.prefix)
     probe = "import json, sys; print(json.dumps([sys.executable, sys.prefix, sys.version_info < (3, 14)]))"
@@ -426,7 +437,7 @@ def _interpreter_identity(python: str, timeout: float) -> list[object]:
     A version manager's shim keeps one path and modification time while the interpreter behind it changes, so the
     environment bucket is keyed by what the launcher actually runs, never by the launcher alone.
     """
-    base = Path(shutil.which(python) or python).absolute()
+    base = _interpreter_path(python)
     if base == Path(sys.executable):
         launched = getattr(sys, "_base_executable", sys.executable)
         output = json.dumps([sys.version.split()[0], sys.prefix, sys.executable, launched])
@@ -446,7 +457,7 @@ def _host_config_files(prefix: Path) -> list[Path]:
 
 def _pip_config_files(python: str, prefix: Path, timeout: float, checkout: Path) -> list[Path]:
     """Ask the selected interpreter's pip where it loads config, with site startup disabled and no checkout code."""
-    base = Path(shutil.which(python) or python).absolute()
+    base = _interpreter_path(python)
     cwd = Path(__file__).resolve().parent
     env = _installer_env(cwd)
     # Windows pip expands %SystemDrive%\ProgramData and the user data directories from these; unset, they stay literal.
@@ -455,15 +466,14 @@ def _pip_config_files(python: str, prefix: Path, timeout: float, checkout: Path)
         {key: value for key, value in os.environ.items() if key.upper().startswith("XDG_") or key.upper() in locations}
     )
     try:
-        result = subprocess.run(  # noqa: S603 - explicitly selected interpreter, isolated startup
-            [str(base), "-I", "-S", "-B", "-c", env_plan.PIP_CONFIG_PROBE, str(prefix), str(checkout)],
-            cwd=cwd, env=env, capture_output=True, encoding="utf-8", check=True, timeout=timeout,
-        )  # fmt: skip
+        args = ["-I", "-S", "-B", "-c", env_plan.PIP_CONFIG_PROBE, str(prefix), str(checkout)]
+        result = run_bounded(program_command(str(base), args), cwd=cwd, env=env, timeout=timeout)
+        result.check_returncode()
     except subprocess.TimeoutExpired as exc:
         raise _Issue("timeout", "pip configuration discovery timed out") from exc
     except (OSError, subprocess.CalledProcessError):
         raise _Issue("index-routing", "pip configuration discovery unavailable") from None
-    return env_plan.pip_config_paths(result.stdout)
+    return env_plan.pip_config_paths(result.stdout.decode("utf-8"))
 
 
 def _host_config_routing(path: Path) -> bool:
@@ -744,21 +754,15 @@ def _run(argv: list[str], cwd: Path, timeout: float) -> str:
     if timeout <= 0:
         raise _Issue("timeout", "provisioning budget exhausted")
     try:
-        result = subprocess.run(  # noqa: S603 - validated argv, no shell
-            argv,
-            cwd=cwd,
-            env=_installer_env(cwd),
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-        )
+        result = run_bounded(program_command(argv[0], argv[1:]), cwd=cwd, env=_installer_env(cwd), timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         raise _Issue("timeout", str(exc)) from exc
+    stdout = result.stdout.decode("utf-8", errors="replace")
     if result.returncode:
-        output = f"{result.stdout}\n{result.stderr}".strip()
+        stderr = result.stderr.decode("utf-8", errors="replace")
+        output = f"{stdout}\n{stderr}".strip()
         raise _Issue(_failure(output), output)
-    return result.stdout
+    return stdout
 
 
 def _install_command(uv: str | None, python: Path, specs: list[str]) -> list[str]:
@@ -937,7 +941,7 @@ def _provision(repo: Path, digest: str, args: argparse.Namespace, receipt: dict,
     root = environment_root()
     if root.is_relative_to(repo):
         raise ValueError("temporary environment root is inside the repository")
-    base = Path(shutil.which(args.python) or args.python).absolute()
+    base = _interpreter_path(args.python)
     info = base.stat()
     interpreter = _interpreter_identity(args.python, min(args.timeout, deadline - time.monotonic()))
     identity = [digest, receipt["planned"], "--no-deps", base.resolve().as_posix(), info.st_mtime_ns, interpreter]
@@ -946,7 +950,7 @@ def _provision(repo: Path, digest: str, args: argparse.Namespace, receipt: dict,
         directory.mkdir(mode=0o700, exist_ok=True)
         _owned_directory(directory)
     python = _env_python(bucket / "venv")
-    uv = shutil.which("uv")
+    uv = find_on_path("uv")
 
     def run(command: list[str]) -> str:
         """Give each child the smaller of the command timeout and remaining budget."""

@@ -116,21 +116,21 @@ def _git_answer(monkeypatch: pytest.MonkeyPatch, *, stdout: str = "", returncode
     """Replace the git call with a canned answer; the returned list records each argv the script ran."""
     calls: list[list[str]] = []
 
-    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
         calls.append(cmd)
-        return subprocess.CompletedProcess(cmd, returncode, stdout=stdout, stderr="")
+        return subprocess.CompletedProcess(cmd, returncode, stdout=stdout.encode(), stderr=b"")
 
-    monkeypatch.setattr(_mod.subprocess, "run", fake_run)
+    monkeypatch.setattr(_mod, "run_bounded", fake_run)
     return calls
 
 
 def _git_raises(monkeypatch: pytest.MonkeyPatch, error: BaseException) -> None:
     """Replace the git call with one that raises ``error``."""
 
-    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
         raise error
 
-    monkeypatch.setattr(_mod.subprocess, "run", fake_run)
+    monkeypatch.setattr(_mod, "run_bounded", fake_run)
 
 
 class TestBranchDate:
@@ -214,17 +214,17 @@ class TestBranchDate:
     @pytest.mark.parametrize("suffix", [b"\xff", b"\xfe"])
     def test_branch_slug_preserves_non_utf8_bytes(self, suffix: bytes, monkeypatch: pytest.MonkeyPatch) -> None:
         """Distinct raw Git branch names must round-trip without sharing a replacement character."""
-        run = subprocess.run
+        run = _mod.run_bounded
 
         def branch_output(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess:
             assert cmd[1:] == ["branch", "--show-current"]
             data = b"feature/" + suffix + b"\n"
             return run([sys.executable, "-I", "-c", f"import sys; sys.stdout.buffer.write({data!r})"], **kwargs)
 
-        monkeypatch.setattr(_mod.subprocess, "run", branch_output)
+        monkeypatch.setattr(_mod, "run_bounded", branch_output)
         assert _mod._branch_slug().encode("utf-8", "surrogateescape") == b"feature-" + suffix
 
-    def test_git_call_is_bounded(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_git_call_is_bounded(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """The git subprocess carries a timeout inside the caller's 5 s tool bound and decodes as UTF-8.
 
         An unbounded call would hang the skill on a wedged repo, and the locale codec would fail on a non-ASCII branch
@@ -232,18 +232,17 @@ class TestBranchDate:
         """
         seen: dict[str, object] = {}
 
-        def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
             seen.update(kwargs)
-            return subprocess.CompletedProcess(cmd, 0, stdout="b\n", stderr="")
+            assert Path(cmd[0]).is_absolute()
+            return subprocess.CompletedProcess(cmd, 0, stdout="téšt\r\n".encode(), stderr=b"")
 
-        monkeypatch.setattr(_mod.subprocess, "run", fake_run)
-
-        main([_PROG, str(tmp_path), "retro", "--branch-date"])
+        monkeypatch.setattr(_mod, "run_bounded", fake_run)
+        assert _mod._branch_slug() == "téšt"
 
         timeout = seen["timeout"]
         assert isinstance(timeout, (int, float))
         assert 0 < timeout < 5
-        assert seen["encoding"] == "utf-8"
 
     def test_counter_applies_to_dated_stem(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

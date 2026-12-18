@@ -1,6 +1,6 @@
 <!-- oss:resolve Steps 5-7 — executed via: cat $_OSS_RESOLVE/modes/conflict-resolution.md; execute -->
 
-<!-- fragment — no <workflow> wrapper; executed inline by SKILL.md -->
+<!-- fragment — no <workflow> wrapper; executed inline by SKILL.md, loaded by resolve/SKILL.md and resolve/modes/lint-qa-gate.md -->
 
 <!-- Input: PR branch checked out (Step 4 complete), $MERGE_BASE, $HEAD_REF, $BASE_REF, $BASE_REPO_OWNER -->
 
@@ -33,8 +33,8 @@ git merge-base --is-ancestor MERGE_HEAD "origin/$BASE_REF" 2>/dev/null \
 [ "$(git rev-parse MERGE_HEAD)" = "$(git rev-parse "origin/$BASE_REF" 2>/dev/null)" ] \
     || echo "⚠ origin/$BASE_REF moved since this merge started — finish it, then re-run /oss:resolve to merge the newer target"  # timeout: 3000
 _BEFORE=$(git rev-parse --verify HEAD) && _BASE_HEAD=$(git rev-parse --verify MERGE_HEAD) \
-    && printf 'base %s %s\n' "$_BEFORE" "$_BASE_HEAD" >> "${TMPDIR:-/tmp}/resolve-remote-imports-${CSID}" \
     || { echo "! BLOCKED — could not record the base being merged for the final remote comparison"; exit 1; }
+printf 'base %s %s\n' "$_BEFORE" "$_BASE_HEAD" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --append "${TMPDIR:-/tmp}/resolve-remote-imports-${CSID}" - || exit $?
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 [ -z "$IMPL_DIR" ] || jq -bcn --arg before "$_BEFORE" --arg after "$_BASE_HEAD" '{before: $before, after: $after}' |
     python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision remote-import-base --step step-5 --value-stdin || { echo "! BLOCKED — run record refused the write (reason above); the remote-imports sentinel stays the live state"; exit 1; }  # timeout: 5000
@@ -48,6 +48,7 @@ The last line lists the conflicted files Step 7a needs. Skip to Step 7a.
 Pull latest state, both branches, before merging — the source (PR) branch **and** the target branch:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 # fresh shell (Check 43): reload refs Step 4 persisted unless the caller bound them; also re-run from Step 9.0
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -n "${BASE_REF:-}" ] || { IFS= read -r BASE_REF < "${TMPDIR:-/tmp}/resolve-base-ref-${CSID}" 2>/dev/null || BASE_REF=""; }
@@ -60,11 +61,11 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _IMPORTS="${TMPDIR:-/tmp}/resolve-remote-imports-${CSID}"
 _BEFORE=$(git rev-parse --verify HEAD) || exit 1
 # An unmatched pull-start leaves the final comparison unverified if this call is interrupted.
-printf 'pull-start %s %s\n' "$_BEFORE" "$_BEFORE" >> "$_IMPORTS" || exit 1
+printf 'pull-start %s %s\n' "$_BEFORE" "$_BEFORE" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --append "$_IMPORTS" - || exit $?
 git pull "${FORK_REMOTE:-origin}" "$REMOTE_HEAD_REF" --ff-only 2>/dev/null \
     || echo "⚠ PR branch not fast-forwardable — proceeding with local state"  # timeout: 6000
 _AFTER=$(git rev-parse --verify HEAD) || exit 1
-printf 'pull-end %s %s\n' "$_BEFORE" "$_AFTER" >> "$_IMPORTS" || exit 1
+printf 'pull-end %s %s\n' "$_BEFORE" "$_AFTER" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --append "$_IMPORTS" - || exit $?
 # 2. update target branch — remote-tracking ref (required), then the local branch (ff-only, best effort)
 git fetch origin "$BASE_REF" || { echo "! BLOCKED — fetch origin/$BASE_REF failed — cannot guarantee base is current; check network/auth and retry"; exit 1; }  # timeout: 6000
 if git show-ref --verify --quiet "refs/heads/$BASE_REF"; then
@@ -73,7 +74,7 @@ if git show-ref --verify --quiet "refs/heads/$BASE_REF"; then
 fi  # timeout: 3000
 # 3. merge — no-commit to inspect conflicts before finalizing
 _BASE_HEAD=$(git rev-parse --verify "refs/remotes/origin/$BASE_REF^{commit}") || exit 1
-printf 'base %s %s\n' "$_AFTER" "$_BASE_HEAD" >> "$_IMPORTS" || exit 1
+printf 'base %s %s\n' "$_AFTER" "$_BASE_HEAD" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --append "$_IMPORTS" - || exit $?
 git merge "$_BASE_HEAD" --no-commit --no-ff -m "Merge remote-tracking branch 'origin/$BASE_REF' into $HEAD_REF"; _MERGE_RC=$?  # timeout: 6000
 # rc!=0 with no MERGE_HEAD = merge refused (dirty tree, unrelated histories), not "no conflicts"; rc 0 with no MERGE_HEAD = already up to date
 if [ -f "$(git rev-parse --git-dir)/MERGE_HEAD" ]; then echo "MERGE_STATE=in-progress"

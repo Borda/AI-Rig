@@ -12,11 +12,13 @@ import json
 import os
 import shutil
 import socket
+import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
+import _path_executable
 import pytest
 import untrusted_code_guard as guard
 from _guard_repo import commit_files, git
@@ -60,6 +62,46 @@ def _categories(report: dict[str, object]) -> set[str]:
 def _scan(repo: Path, head: str, base: str, **kwargs: bool) -> dict[str, object]:
     """Scan one contribution against its base."""
     return guard.build_report(str(repo), head, base, whole_tree=False, **kwargs)
+
+
+@mock.patch.object(subprocess, "Popen", autospec=True)
+def test_windows_git_ignores_checkout_and_rechecks_path_before_each_launch(
+    launch: mock.MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Even if Git disappears after rev-parse, no guard operation starts the checkout's git.exe."""
+    planted = tmp_path / "git.exe"
+    planted.touch()
+    installed = tmp_path / "tools" / "git.exe"
+    installed.parent.mkdir()
+    installed.touch()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(_path_executable, "_WINDOWS", True)
+    # Before Python 3.12, Windows reports the current directory hit ahead of PATH.
+    monkeypatch.setattr(shutil, "which", lambda name: str(planted))
+    monkeypatch.setenv("PATHEXT", ".exe")
+    monkeypatch.setenv("PATH", str(installed.parent))
+
+    def resolve_git_dir(*args: object, **kwargs: object) -> tuple[bytes, bytes]:
+        """Remove the installation between the first successful read and the next lookup."""
+        monkeypatch.setenv("PATH", "")
+        return b".git\n", b""
+
+    process = launch.return_value
+    process.__enter__.return_value = process
+    process.args = []
+    process.poll.return_value = process.returncode = 0
+    process.communicate.side_effect = resolve_git_dir
+    repo = str(tmp_path)
+    with pytest.raises(guard.GuardError, match="git check-attr could not compare") as compare:
+        guard._tree_git(repo, tmp_path, ["check-attr", "--stdin"], b"")
+    assert compare.value.code == 3
+    with pytest.raises(guard.GuardError, match="git merge-base failed") as ancestry:
+        guard._is_ancestor(repo, "base", "head")
+    with pytest.raises(guard.GuardError, match="git rev-parse failed") as read:
+        guard._git(repo, "rev-parse")
+    assert ancestry.value.code == read.value.code == 1
+    launch.assert_called_once()
+    assert launch.call_args.args[0][0] == str(installed)
 
 
 class TestScanFindings:
@@ -545,7 +587,8 @@ class TestEnvironmentAndProfiles:
         resolved = guard._resolve_program(["tool", "-x"], env, windows=True)
         assert (os.path.normcase(resolved[0]), resolved[1:]) == (os.path.normcase(program), ["-x"])
         assert guard._resolve_program(["tool", "-x"], env, windows=False) == ["tool", "-x"]
-        assert guard._resolve_program(["missing"], env, windows=True) == ["missing"]
+        with pytest.raises(FileNotFoundError):
+            guard._resolve_program(["missing"], env, windows=True)
 
     @mock.patch.object(shutil, "which", autospec=True, return_value=None)
     def test_requested_sandbox_tier_fails_closed_when_unavailable(self, mock_which, tmp_path: Path) -> None:

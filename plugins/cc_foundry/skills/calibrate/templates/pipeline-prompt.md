@@ -295,18 +295,27 @@ This holds for Phases 1c, 2, 2b, 3a and 5.
 
 For **agent targets** when `LOCAL_MODE=true` and `TARGET_FILE` set: spawn `general-purpose` subagent — tests source tree definition rather than installed plugin.
 
-- Write `.reports/calibrate/<TIMESTAMP>/<RUN_SLUG>/prompt-<problem_id>.md` = "You are an agent described by the following instructions:" + TARGET_FILE content + a tool-limit line (`Use only these tools: <frontmatter tools:>`, omitted when `tools:` absent) + the per-problem prompt above; spawn prompt = one line: `Read .reports/calibrate/<TIMESTAMP>/<RUN_SLUG>/prompt-<problem_id>.md and follow it exactly.`
+- Write `.reports/calibrate/<TIMESTAMP>/<RUN_SLUG>/prompt-<problem_id>.md` = "You are an agent described by the following instructions:" + the source-binding block's stdout for TARGET_FILE (never its raw text) + a tool-limit line (`Use only these tools: <frontmatter tools:>`, omitted when `tools:` absent) + the per-problem prompt above; spawn prompt = one line: `Read .reports/calibrate/<TIMESTAMP>/<RUN_SLUG>/prompt-<problem_id>.md and follow it exactly.`
 - Frontmatter mapped onto the spawn:
   - `model=` from `model:` (omit when absent or `inherit`), so tier changes are measured at the tier the agent ships with.
   - `effort=` from `effort:` (omit when absent) — this template explicitly asks for it. Spawn schema lacks `effort`: add `"local mode: frontmatter effort not applied"` to `gaps`.
 - `tools:` is enforced by the prompt line only, not the harness — add `"local mode: tools limited by prompt, not enforced"` to `gaps` when `tools:` present.
+
+**Source-binding block** — local mode only, once per embedded source file, run from the repository root. Fill `<SOURCE_FILE>` with that file's path. Raw source never runs as written: the host substitutes `${CLAUDE_PLUGIN_ROOT}` only in installed plugins, and the plugin's own lookups prefer the installed copy. The helper verifies the file belongs to a plugin of this checkout, points the token and own-plugin lookups at that source plugin, and prints a binding preamble before the bound file; embed its whole stdout. Non-zero exit → graceful-exit `incomplete` with `"local mode: source binding refused for <TARGET>"` in `gaps`; never embed the raw file or fall back to the installed cache.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+SOURCE_FILE='<SOURCE_FILE>'
+case "$SOURCE_FILE" in *'<'*|*'>'*|"") echo "! local mode: SOURCE_FILE unfilled"; exit 1;; esac
+python -I "$PLUGIN_ROOT/bin/calibrate_source_binding.py" "$SOURCE_FILE"  # timeout: 10000
+```
 
 When LOCAL_MODE=false or TARGET_FILE empty: spawn `Agent(subagent_type="<TARGET>")` normally.
 
 For **skill targets** (target starts with `/`): spawn `general-purpose` subagent running the skill against the problem's inline fixture. Its context is the **fixture contract**, in this order, written to `.reports/calibrate/<TIMESTAMP>/<RUN_SLUG>/prompt-<problem_id>.md` (spawn prompt = one line: `Read <that file> and follow it exactly.`):
 
 1. The complete SKILL.md — never frontmatter only: routing, out-of-scope rules and `<notes>` are part of the behaviour under test.
-   - When `LOCAL_MODE=true` and `TARGET_FILE` set, read it from `TARGET_FILE` (frontmatter `model:` handled as for agent targets; a domain entry's `solver_model:` overrides it, in both modes, as the spawn's `model=`).
+   - When `LOCAL_MODE=true` and `TARGET_FILE` set, embed the source-binding block's stdout for `TARGET_FILE`, and likewise for items 2 and 3 below with each file's own path (frontmatter `model:` handled as for agent targets; a domain entry's `solver_model:` overrides it, in both modes, as the spawn's `model=`).
    - Otherwise try project-local `.claude/` first, then the validated installed root returned by `python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name <PLUGIN>`, then Step 1's resolved source-plugin root.
    - At each tier use its manifest-declared skills directory (`skills/` when absent; `claude-skills/` where declared).
    - The resolver prefers the active install record and excludes orphaned versions; never pick a cache version by mtime.

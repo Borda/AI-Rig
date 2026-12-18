@@ -208,7 +208,7 @@ No plugin dependency system in Claude Code — never propose "install `foo` as p
 ## Plugin Tests
 
 - **Ruff enforces test style** through the pinned `ruff-check` pre-commit hook: docstrings on every test module, class, method and function (`D100`–`D103`, tests only), the 120-character docstring line (`W505`), the `pytest.skip()` ban (`TID251`). The other rules are checked by review: `cc_foundry/rules/python-testing.md` §Mechanical Enforcement (Codex: `codex-rig/shared/global-baseline-details.md` §"Testing details"). Fix the test; never add a custom checker script.
-- **Classify a check before writing it** — if the test did not exist, could anything actually break undetected? If not, it is linting and belongs in a pre-commit hook or Ruff rule, not pytest.
+- **Classify a check before writing it** — if the test did not exist, could anything actually break undetected? If not, it is linting and belongs in a pre-commit hook or Ruff rule, not pytest. Static content the diff already shows gets no test and no hook: foundry `rules/python-testing.md` §Behaviour vs Bookkeeping Checks, Codex Rig `shared/global-baseline-details.md` §"Testing details".
 - **Helpers stay in the owning plugin's `tests/`** — `conftest.py` or an `_`-prefixed module. Never import across plugins: `installed_plugin` tests run from the installed plugin without the repository (§Installability).
 - **Test-tree layout** — past 15 test files, `tests/` groups into topic subfolders of 4 or more files; helpers and the tree-wide `conftest.py` stay at the plugin's `tests/` root. Full rule: `python-testing.md` §File Layout.
 - **Shipped executables stay self-contained** — `bin/` and hooks never import a test helper; byte-identical propagated copies stay identical, never diverged for a test's convenience.
@@ -272,28 +272,24 @@ Apply the repository Version Continuity rule to serialized artifact schemas sepa
 >
 > **Versions are decided at commit time.** While editing, a plugin's manifests keep their `HEAD` version. The commit step runs the pre-bump checklist, writes the single bump to every shipped manifest and renames that plugin's `## Unreleased` changelog heading to `## <version>` in the same commit, so the heading equals every shipped manifest. An entry-exempt change has no `## Unreleased` section: there is no heading to rename and no bump. When the version is determined, also consolidate that version's changelog entries in the same step: apply the grouping rule below (one entry per topic, same-topic entries adjacent and merged, reverted changes dropped, most user-visible first) before the heading is renamed.
 >
-> **Changelog: continuous refinement under `## Unreleased`.** Edit the changelog as you work, not at commit time. When a change is notable (user-visible behaviour, contract, permission, flag or default), add an entry for it or update the existing entry for that topic in the top `## Unreleased` section, creating it above the newest released heading when missing. Refine an entry instead of appending a second one when the same topic changes again, and drop it when the change is reverted. A heading that exists in `HEAD`'s changelog is released history: never add or reword a bullet there; a change that needs one is a new entry in `## Unreleased`. When amending a commit that already flipped its heading, the baseline is that commit's parent and its own heading is the pending section.
+> **Changelog: the plan lives in it.** Every notable change (user-visible behaviour, contract, permission, flag or default) is an entry in the top `## Unreleased` section, created above the newest released heading when missing, and its prefix tracks the work: `- TODO: <intended change and user impact>` once the plan says what changes, `- WIP: <…>` when implementation starts, plain `- <entry>` once verified. Sub-bullets give parts of a larger entry their own state, so the plan reads as a tree that fills in as work lands. Reword, split, merge or drop entries whenever the intent shifts: one entry per topic, dropped when abandoned or reverted. The lead writes the first state before delegating, and a brief that bars peers from the changelog never postpones it. A heading that exists in `HEAD`'s changelog is released history: never add or reword a bullet there; a change that needs one is a new entry in `## Unreleased`. When amending a commit that already flipped its heading, the baseline is that commit's parent and its own heading is the pending section. A `- TODO:` or `- WIP:` line left at commit time is unfinished work: finish or drop it before the heading is renamed.
 >
 > **Changelog grouping.** Keep a section readable and consistent: one top-level entry per topic (a feature, workflow, guard, platform or fix family), entries of one topic adjacent, the most user-visible topics first, and topic wording reused from earlier sections of the same file. Sub-bullets enumerate parallel facets of that topic. Merge small related fixes into one entry instead of one entry per file or commit.
 >
 > **Baseline = HEAD every time:** Re-read it fresh each session; never trust prior-session recall. Amending or rewriting a commit that already bumps: baseline = that commit's parent (root `CLAUDE.md` §Version Continuity).
 
-Per-plugin version in `.claude-plugin/plugin.json`, space `0.X.Y`:
+Per-plugin version in `.claude-plugin/plugin.json`, space `0.X.Y`. The changelog decides it: at commit time read that plugin's `## Unreleased` section, which lists every notable change the commit lands (the change, not its detail), and bump by the strongest entry:
 
-| Change type | Bump |
+| Entry kind | Bump |
 | -- | -- |
-| User-facing fix, refinement, or restoring behaviour to original design intent | `Y` |
-| New capability, new agent/skill, new designed behaviour (not intended before) | `X` |
-| No user-facing functional or behaviour change: SVG diagrams, docs, tests, internal refactor or cleanup | none — skip |
+| Fix, or behaviour users already expected but did not get | `Y` |
+| New capability, agent, skill or user-invoked flag, or designed behaviour users would not have expected | `X` |
+| No entry: SVG diagrams, docs, tests, internal refactor or cleanup | none — skip |
 
 > **npm plugin exception:** OpenCode Rig ships no `.claude-plugin` or `.codex-plugin` manifest. Its version authority is `plugins/opencode-rig/package.json`, mirrored by `rig.json`, `src/version.ts`, and the README `Current version:` marker. Apply the same bump table to `package.json` from its own `HEAD` baseline, then run `node plugins/opencode-rig/scripts/sync_version.mjs --write` so all four sources move together; `--check` is the gate.
 
-> **Rule:** Ask "was this *supposed* to work this way?"
+> **Rule:** user expectation decides, never size. Ask "would a user already have expected this?" Yes → `Y`, even for a large rewrite that finally delivers it. No → `X`, even when small. Only entries for changes this commit lands count; no `## Unreleased` section → no bump. A change that deserves an entry but has none is a changelog defect: add the entry, then classify. Classify from the changelog and `git diff HEAD --name-only`, never the full diff.
 >
-> - Yes + it didn't → `Y` (fix).
-> - No, new intent → `X` (feature).
-> - Internal restructuring with unchanged behaviour → no bump, regardless of size.
-> - Classify from the plugin's `## Unreleased` changelog section, the running record of its notable changes, not from a fresh diff read: an entry describing a new capability, agent, skill or designed behaviour → `X`; only fix, wording or refinement entries → `Y`; no `## Unreleased` section → no bump. Only entries for changes this commit lands count. A change that deserves an entry but has none is a changelog defect: add the entry, then classify. The commit step reads file names only (`git diff HEAD --name-only`), never the full diff.
 > - Bump once per commit at the highest-magnitude entry: both `Y`- and `X`-class changes → bump `X` only, reset `Y` to `0`.
 > - Read baseline via `git show HEAD:<plugin-path>/.claude-plugin/plugin.json | grep version`, never from disk. If on-disk differs from HEAD, still calculate the bump from HEAD: an on-disk value equal to the result already landed **for this pending commit** (do not bump again), any other value is reset to the result.
 > - Scope is the commit, never the session: splitting one session's work into N commits means N bumps for every plugin each commit touches, each derived from the preceding commit.

@@ -63,6 +63,7 @@ from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from _path_executable import _drain, kill_tree, program_command, run_bounded
 from bridge_call import (
     _GAP_LINE,
     ConfidenceNullReason,
@@ -248,13 +249,7 @@ def _clean_path(raw: str) -> str:
 def _git(workspace: Path, arguments: list[str], deadline: float) -> bytes:
     """Run one read-only ``git`` command inside the listing budget and return its stdout."""
     try:
-        done = subprocess.run(  # noqa: S603 - argv list, no shell, pattern-checked revisions
-            ["git", *arguments],  # noqa: S607
-            cwd=workspace,
-            capture_output=True,
-            check=False,
-            timeout=_remaining(deadline),
-        )
+        done = run_bounded(program_command("git", arguments), cwd=workspace, timeout=_remaining(deadline))
     except (OSError, subprocess.SubprocessError) as error:
         raise ValueError(f"git could not list the partition range: {error}") from error
     if done.returncode != 0:
@@ -621,19 +616,15 @@ def _stop_group(process: subprocess.Popen[bytes]) -> None:
     The child runs in a session of its own, so one signal reaches its helpers without touching this script. A peer
     process the child itself moved to another session is the child's own cleanup to handle, not reachable from here.
     """
-    try:
-        if os.name == "nt" or not hasattr(os, "killpg"):
-            process.kill()
-        else:
+    if os.name != "nt" and hasattr(os, "killpg"):
+        try:
             os.killpg(process.pid, signal.SIGTERM)
-            try:
-                process.wait(timeout=3.0)
-            except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
-    except OSError:
-        process.kill()
-    finally:
-        process.communicate()
+            process.wait(timeout=3.0)  # launch-ok: cap the SIGTERM grace period before group SIGKILL.
+        except (OSError, subprocess.TimeoutExpired):
+            kill_tree(process)
+    else:
+        kill_tree(process)
+    _drain(process)
 
 
 def _supervise(command: list[str], budget: float) -> tuple[int, str]:
@@ -643,11 +634,12 @@ def _supervise(command: list[str], budget: float) -> tuple[int, str]:
         if os.name != "nt"
         else {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
     )
+    # launch-ok: sys.executable runs bridge_call.py under the scope budget.
     process = subprocess.Popen(  # noqa: S603 - argv list, no shell
         command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs
     )
     try:
-        stdout, _ = process.communicate(timeout=budget)
+        stdout, _ = process.communicate(timeout=budget)  # launch-ok: budget expiry triggers _stop_group.
     except subprocess.TimeoutExpired:
         _stop_group(process)
         raise

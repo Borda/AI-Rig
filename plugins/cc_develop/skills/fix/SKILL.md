@@ -662,6 +662,10 @@ Issue found → revise test(s) before applying fix. Flawed reproduction = fix va
 
 ## Step 3: Apply the fix
 
+**CHANGELOG first**: repository has a changelog with an `Unreleased` section and the fix is user-visible → add `- TODO: <fix — intended user impact>` under it once the fix is planned and switch it to `- WIP:` before the first source edit (Edit tool, lead only); after the regression test passes replace it with the final `- <entry>`.
+
+**No test of static content**: before writing a test ask whether anything could break undetected without it; if not, write none. Never assert that CI YAML, config, manifest, Markdown or source holds given lines, keys or keywords; verify such an edit by reading the diff or running what consumes the file.
+
 **Test-run policy** — inside the Step 3 fix loop and the Step 4 review loop, tests run targeted only (`dev_test_targets.py` or a fresh diagnosis-handoff set), never widened to the full directory. The full suite runs at the final gate once the loops are clean, and again after any fix to a full-suite failure (§Final gate).
 
 **Reuse inventory**: before writing fix code, check project code, the standard library and declared dependencies for existing functionality that delivers the fix; compose from it, and note the result in the Changes Made section. New code only when nothing fits.
@@ -917,7 +921,8 @@ python -I "$PLUGIN_ROOT/bin/plan_hash.py" check  # timeout: 5000
 Clear the contract in the current worktree before calling `ExitWorktree`. The contract reader in `rule-inject.js` resolves `.temp/state` from `process.cwd()`.
 
 ```bash
-rm -f .temp/state/skill-contract.md  # clear contract — skill complete (compaction-contract.md §Lifecycle)  # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --clear  # clear contract — skill complete (compaction-contract.md §Lifecycle)  # timeout: 5000
 ```
 
 **Worktree exit** — if `WORKTREE_ENABLED=true`: follow `worktree-isolation.md` §Exit — capture branch, call `ExitWorktree(action="keep")`, append the `Worktree` block (path · branch · merge hint) to the report. Never auto-merge, never `remove`.

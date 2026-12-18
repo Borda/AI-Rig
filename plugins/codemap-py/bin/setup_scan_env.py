@@ -49,6 +49,12 @@ import tempfile
 from pathlib import Path
 from types import ModuleType
 
+_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from codemap_py._process import run_text  # noqa: E402
+
 #: This script's own ``bin/`` directory, put on ``sys.path`` so the sibling ``resolve_index_env`` import resolves
 #: from this installation even when the file is imported by path (``pytest --doctest-modules``).
 _BIN_DIR = str(Path(__file__).resolve().parent)
@@ -297,13 +303,7 @@ def _repo_root() -> str:
         ``_GIT_TIMEOUT_SECONDS``.
     """
     try:
-        completed = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"],  # noqa: S607 - argv list, no shell; tool resolved via PATH on purpose
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=_GIT_TIMEOUT_SECONDS,
-        )
+        completed = run_text(["git", "rev-parse", "--show-toplevel"], timeout=_GIT_TIMEOUT_SECONDS)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return os.getcwd()
     if completed.returncode != 0:

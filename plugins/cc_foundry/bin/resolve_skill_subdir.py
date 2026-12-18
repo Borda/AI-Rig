@@ -53,6 +53,11 @@ import re
 import sys
 from pathlib import Path
 
+# Isolated Python omits the script directory when this resolver runs as a CLI.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from resolve_plugin_root import _calibration_root
+
 #: Characters permitted in a skill name; any other character is rejected as unsafe.
 _SKILL_RE_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789-_"
 #: Matches each run of digits in a version path segment, used to sort versions numerically.
@@ -263,7 +268,7 @@ def _from_cache_scan(skill: str, subdir: str, home: Path) -> Path | None:
 
 
 def resolve(skill: str, subdir: str, *, local: bool, home: Path | None = None) -> Path | None:
-    """Run the three-tier cascade and return the first match.
+    """Restrict calibration to its source tree, otherwise return the first cascade match.
 
     Args:
         skill: Skill directory name.
@@ -285,6 +290,12 @@ def resolve(skill: str, subdir: str, *, local: bool, home: Path | None = None) -
         >>> resolve("__nonexistent__", "__nope__", local=False, home=Path("/__no_home__")) is None
         True
     """
+    calibration = _calibration_root("foundry")
+    if calibration is not None:
+        directory = calibration / "skills" / skill / subdir
+        if not directory.resolve().is_relative_to(calibration):
+            raise ValueError("skill directory escapes the calibration source plugin")
+        return directory if directory.is_dir() else None
     if home is None:
         home = Path(os.path.expanduser("~"))
 
@@ -346,7 +357,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     home = Path(args.home) if args.home else Path(os.path.expanduser("~"))
-    resolved = resolve(args.skill, args.subdir, local=args.local, home=home)
+    try:
+        resolved = resolve(args.skill, args.subdir, local=args.local, home=home)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     if resolved is None:
         print(
             f"! BREAKING: {args.skill}/{args.subdir} not found — re-install foundry plugin: "

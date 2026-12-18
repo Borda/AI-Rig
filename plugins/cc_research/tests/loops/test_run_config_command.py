@@ -7,7 +7,6 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -221,30 +220,40 @@ def test_positive_timeout_environment_override_wins(monkeypatch: pytest.MonkeyPa
     assert runner.command_timeout({"metric_timeout_sec": 180}, "metric") == 15
 
 
-@mock.patch.object(runner, "os", SimpleNamespace(name="nt"))
-@mock.patch("run_config_command.find_on_path", autospec=True, return_value="resolved-bash")
+@mock.patch("_path_executable._WINDOWS", True)
+@mock.patch("_path_executable.find_on_path", autospec=True, return_value=sys.executable)
 @mock.patch("run_config_command.subprocess.Popen", autospec=True)
 def test_timeout_without_process_groups_kills_direct_child(
-    popen: mock.MagicMock, mock_which: mock.MagicMock, capsys: pytest.CaptureFixture[str]
+    popen: mock.MagicMock,
+    mock_which: mock.MagicMock,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The documented fallback terminates its direct child when process groups are unavailable."""
+    """Without a system taskkill executable the runner must still terminate the direct child."""
+    monkeypatch.delenv("SystemRoot", raising=False)
+    popen.return_value.pid = 123
     popen.return_value.wait.side_effect = [subprocess.TimeoutExpired("command", 1), -9]
 
     assert runner.execute("command", 1) == 124
-    popen.assert_called_once_with(["resolved-bash", "-c", "command"], start_new_session=False)
+    popen.assert_called_once_with([sys.executable, "-c", "command"], start_new_session=os.name != "nt")
     popen.return_value.kill.assert_called_once_with()
     assert "timed out after 1 seconds" in capsys.readouterr().err
 
 
-@mock.patch.object(runner, "os", SimpleNamespace(name="nt"))
-@mock.patch("run_config_command.find_on_path", autospec=True, return_value="resolved-bash")
+@mock.patch("_path_executable._WINDOWS", True)
+@mock.patch("_path_executable.find_on_path", autospec=True, return_value=sys.executable)
 @mock.patch("run_config_command.subprocess.Popen", autospec=True)
 def test_timeout_cleanup_wait_is_bounded(
-    popen: mock.MagicMock, mock_which: mock.MagicMock, capsys: pytest.CaptureFixture[str]
+    popen: mock.MagicMock,
+    mock_which: mock.MagicMock,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Unconfirmed process cleanup emits a diagnostic and cannot hang the runner indefinitely."""
+    monkeypatch.delenv("SystemRoot", raising=False)
+    popen.return_value.pid = 123
     popen.return_value.wait.side_effect = subprocess.TimeoutExpired("command", 1)
 
     assert runner.execute("command", 1) == 124
     assert popen.return_value.wait.call_args_list == [mock.call(timeout=1), mock.call(timeout=5)]
-    assert "cleanup did not confirm termination within 5 seconds" in capsys.readouterr().err
+    assert "process tree cleanup unconfirmed" in capsys.readouterr().err

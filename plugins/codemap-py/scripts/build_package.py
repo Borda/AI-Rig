@@ -60,6 +60,12 @@ from typing import Any
 
 #: Plugin root directory that is packaged by default.
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
+_BIN = str(SOURCE_ROOT / "bin")
+if _BIN not in sys.path:
+    sys.path.insert(0, _BIN)
+
+from _path_executable import program_command, run_bounded  # noqa: E402
+
 #: Filename of the JSON manifest written at the root of the built package.
 _MANIFEST = "package-manifest.json"
 #: Schema revision recorded in the package manifest.
@@ -169,24 +175,20 @@ def _git_exec_modes(source_root: Path) -> dict[str, bool]:
             tree, so the executable-mode metadata cannot be derived.
     """
     try:
-        completed = subprocess.run(  # noqa: S603 - argv list, no shell; tool resolved via PATH on purpose
-            ["git", "-C", str(source_root), "ls-files", "--stage", "--", "."],  # noqa: S607 - argv list, no shell; tool resolved via PATH on purpose
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=30,
-        )
+        command = program_command("git", ["-C", str(source_root), "ls-files", "--stage", "--", "."])
+        completed = run_bounded(command, timeout=30)
+        completed.check_returncode()
     except FileNotFoundError as error:
         raise ValueError("git not found; the deterministic build requires git to derive tracked modes") from error
     except subprocess.CalledProcessError as error:
         raise ValueError(
             f"cannot derive tracked executable modes: {source_root} is not a git working tree "
-            f"({error.stderr.strip() or error})"
+            f"({error.stderr.decode('utf-8', errors='replace').strip() or error})"
         ) from error
     except subprocess.SubprocessError as error:
         raise ValueError(f"cannot derive tracked executable modes: git ls-files failed: {error}") from error
     modes: dict[str, bool] = {}
-    for line in completed.stdout.splitlines():
+    for line in completed.stdout.decode("utf-8").splitlines():
         meta, _, relative = line.partition("\t")
         if relative:
             modes[relative] = meta.split(" ", 1)[0] == "100755"

@@ -1,4 +1,4 @@
-<!-- file: scope-detection.md — consumers: review/SKILL.md (Step 1 file scope detection) -->
+<!-- file: scope-detection.md — consumers: review/SKILL.md, review/modes/scope-context.md (Step 1 file scope detection) -->
 
 ## File scope detection logic
 
@@ -7,6 +7,7 @@ Executed as its own bash block after Step 1's `gh` fetch — fresh shell, so `CH
 ### Mode flag assignment
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # multi-line payload — `read` would take the first path only
 CHANGED_FILES=$(cat "${TMPDIR:-/tmp}/oss-review-changed-files-${CSID}" 2>/dev/null)
@@ -39,7 +40,7 @@ IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/nul
     echo "CICD_ONLY_MODE=$CICD_ONLY_MODE"
     echo "DOCS_ONLY_MODE=$DOCS_ONLY_MODE"
     echo "DOCS_CICD_MODE=$DOCS_CICD_MODE"
-} >> "${TMPDIR:-/tmp}/oss-review-mode-flags-${CLEAN_ARGS}-${CSID}"
+} | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --append "${TMPDIR:-/tmp}/oss-review-mode-flags-${CLEAN_ARGS}-${CSID}" - || exit $?
 ```
 
 ### Reload pattern (Step 2 and later blocks)

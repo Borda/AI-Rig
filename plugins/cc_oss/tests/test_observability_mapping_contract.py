@@ -12,15 +12,19 @@ from __future__ import annotations
 import functools
 import json
 import re
+import shutil
 from pathlib import Path
 
 import agent_watch as aw
 import pytest
+import write_skill_contract as wsc
+from _fence_harness import BASH, FenceHarness, bash_fences
 from _skill_source import read_skill_source
 
 _PLUGIN = Path(__file__).resolve().parents[1]
 _SKILLS = _PLUGIN / "skills"
 _BASELINE = json.loads((Path(__file__).parent / "data/observability_baseline.json").read_text(encoding="utf-8"))
+_CLEAR = re.compile(r'^python -I "\$PLUGIN_ROOT/bin/write_skill_contract\.py" --clear(?=[;\s]|$)', re.MULTILINE)
 
 
 @functools.cache
@@ -29,6 +33,12 @@ def _skill_text(skill: str) -> str:
     text = "\n".join(path.read_text(encoding="utf-8") for path in sorted((_SKILLS / skill).rglob("*.md")))
     if skill in {"release", "review"}:
         text += "\n" + (_SKILLS / "_shared/agent-resolution.md").read_text(encoding="utf-8")
+    # The branch mutex prints its own BLOCKED line; it counts only while the skill still runs the helper.
+    if "bin/resolve_branch_mutex.py" in text:
+        text += "\n" + (_PLUGIN / "bin/resolve_branch_mutex.py").read_text(encoding="utf-8")
+    # The completion helper now owns the path. A boundary write or --clear-if-owned alone cannot end the skill.
+    if _CLEAR.search(text):
+        text += "\n" + wsc._CONTRACT.as_posix()
     return text
 
 
@@ -59,6 +69,30 @@ class TestBaselineOutputsStillProduced:
         Users and downstream skills (resolve reading review reports, release reading review notes) find work by path.
         """
         assert path in _skill_text(skill)
+
+    @pytest.mark.integration
+    @pytest.mark.skipif(BASH is None, reason="Completion blocks require Bash")
+    @pytest.mark.parametrize(
+        ("source", "index"),
+        [
+            pytest.param("analyse/SKILL.md", 0, id="analyse-report"),
+            pytest.param("analyse/SKILL.md", 1, id="analyse-reply"),
+            pytest.param("resolve/SKILL.md", 0, id="resolve-comment"),
+            pytest.param("resolve/modes/final-report.md", 0, id="resolve-report"),
+            pytest.param("review/modes/reply.md", 0, id="review-reply"),
+        ],
+    )
+    def test_completion_clears_checkpoint(self, tmp_path: Path, source: str, index: int) -> None:
+        """Each completion block must still clear the checkpoint at the original path."""
+        harness = FenceHarness(tmp_path)
+        shutil.copy2(_PLUGIN / "bin/write_skill_contract.py", harness.root / "bin")
+        checkpoint = tmp_path / ".temp/state/skill-contract.md"
+        checkpoint.parent.mkdir(parents=True)
+        checkpoint.write_bytes(b"previous checkpoint\n")
+        blocks = [block for block in bash_fences(_SKILLS / source) if _CLEAR.search(block)]
+        result = harness.run(blocks[index], cwd=tmp_path)
+        assert result.returncode == 0, result.stderr
+        assert not checkpoint.exists()
 
     @pytest.mark.parametrize(("skill", "line"), _rows("status_lines"))
     def test_status_line(self, skill: str, line: dict) -> None:

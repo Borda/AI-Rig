@@ -47,6 +47,10 @@ import collect_diff
 from adversarial_loop import SCHEMA_VERSION as LOOP_LEDGER_SCHEMA_VERSION
 from adversarial_loop import (
     LoadedLedger,
+    _held_regressions,
+    _linked_prior_round,
+    _prior_acceptance_errors,
+    _summary_from_valid,
     read_bounded_file,
     read_ledger,
     summarize_ledger,
@@ -680,6 +684,27 @@ def _validate_retained_loop_evidence(out_dir: Path, evidence: dict[str, Any], le
         raise SystemExit(f"adversarial-loop-evidence-invalid:{error}") from error
 
 
+def _loop_table_version(result: dict[str, Any], out_dir: Path) -> int:
+    """Check that the result declares the table layout and scope in the handoff."""
+    if result.get("schema_version") != 2:
+        raise SystemExit("adversarial-loop-schema-v2-required")
+    table_version = result.get("metadata", {}).get("challenge_table_contract_version")
+    if table_version is None:
+        raise SystemExit("adversarial-loop-table-contract-required")
+    if type(table_version) is not int:
+        raise SystemExit("adversarial-loop-table-contract-version-invalid")
+    if table_version not in {1, 2}:
+        raise SystemExit("adversarial-loop-table-contract-version-required")
+    handoff = _load_json(out_dir / "final-handoff.json")
+    tables = handoff["tables"]
+    if any((table.get("layout") == "challenge-history") != (table_version == 2) for table in tables):
+        raise SystemExit("adversarial-loop-table-contract-version-required")
+    scope = result["metadata"].get("challenge_scope")
+    if "child_runs" in handoff and not (isinstance(scope, dict) and scope.get("mode") in ("chunked", "scoped")):
+        raise SystemExit("adversarial-loop-child-scores-scope-invalid")
+    return table_version
+
+
 def _validate_adversarial_loop(
     result: dict[str, Any],
     out_dir: Path,
@@ -691,23 +716,8 @@ def _validate_adversarial_loop(
     loop_evidence: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], LoadedLedger] | None:
     """Bind the loop decision to retained evidence and return the authenticated single-run snapshot."""
-    if result.get("schema_version") != 2:
-        raise SystemExit("adversarial-loop-schema-v2-required")
-    table_version = result.get("metadata", {}).get("challenge_table_contract_version")
-    if table_version is None:
-        raise SystemExit("adversarial-loop-table-contract-required")
-    if type(table_version) is not int:
-        raise SystemExit("adversarial-loop-table-contract-version-invalid")
-    if table_version not in {1, 2}:
-        raise SystemExit("adversarial-loop-table-contract-version-required")
-    tables = _load_json(out_dir / "final-handoff.json")["tables"]
-    if any((table.get("layout") == "challenge-history") != (table_version == 2) for table in tables):
-        raise SystemExit("adversarial-loop-table-contract-version-required")
+    table_version = _loop_table_version(result, out_dir)
     scope = result["metadata"].get("challenge_scope")
-    if "child_runs" in _load_json(out_dir / "final-handoff.json") and not (
-        isinstance(scope, dict) and scope.get("mode") in ("chunked", "scoped")
-    ):
-        raise SystemExit("adversarial-loop-child-scores-scope-invalid")
     if isinstance(scope, dict) and scope.get("mode") in ("chunked", "scoped"):
         _validate_chunked_coordinator(
             result, out_dir, gates, candidate=candidate, current_result=current_result, repository=repository
@@ -724,6 +734,27 @@ def _validate_adversarial_loop(
         raise SystemExit("adversarial-loop-evidence-invalid:loop-evidence-invalid")
     # Validate and score the same ledger read, using the retained origin before following a prior link.
     loaded = _read_adversarial_loop_ledger(out_dir / "loop-ledger.json", loop_evidence.get("origin"))
+    accepting = candidate or current_result
+    if accepting and (errors := _prior_acceptance_errors(loaded.payload, loaded.prior)):
+        raise SystemExit(";".join(errors))
+    _validate_loop_actions(result, out_dir, loaded)
+    summary = _verified_loop_summary(loaded, result["metadata"].get("adversarial_loop"), archived=not accepting)
+    _validate_loop_result(result, out_dir, gates, loaded.payload, summary)
+    _validate_adversarial_loop_rows(out_dir, loaded.payload, summary, table_version=table_version)
+    _validate_retained_loop_evidence(out_dir, loop_evidence, loaded)
+    if accepting and (
+        type(loop_evidence.get("schema_version")) is not int
+        or loop_evidence["schema_version"] not in {2, 3}
+        or "origin" not in loop_evidence
+    ):
+        raise SystemExit("adversarial-loop-evidence-contract-required")
+    if "origin" in loop_evidence and result["metadata"].get("challenge_origin") != loop_evidence["origin"]:
+        raise SystemExit("adversarial-loop-origin-mismatch")
+    return loop_evidence, loaded
+
+
+def _validate_loop_actions(result: dict[str, Any], out_dir: Path, loaded: LoadedLedger) -> None:
+    """Require the current ledger and action contracts before scoring a result."""
     ledger, prior = loaded.payload, loaded.prior
     # Historical schema-1 ledgers rewrote every round inline; a current result keeps rounds in the append-only log.
     if ledger["schema_version"] not in CURRENT_LEDGER_SCHEMA_VERSIONS:
@@ -745,9 +776,30 @@ def _validate_adversarial_loop(
         raise SystemExit("adversarial-loop-invalid-actions:" + json.dumps(refusal, sort_keys=True))
     if not isinstance(actions, dict) or actions.get("schema_version") != action_contract:
         raise SystemExit("adversarial-loop-action-contract-required")
-    summary = json.loads(json.dumps(summarize_ledger(ledger, prior), sort_keys=True))
-    if result.get("metadata", {}).get("adversarial_loop") != summary:
-        raise SystemExit("adversarial-loop-summary-mismatch")
+
+
+def _verified_loop_summary(loaded: LoadedLedger, recorded: object, *, archived: bool = False) -> dict[str, Any]:
+    """Match the recorded decision, allowing historical score stops only during archived replay."""
+    ledger, prior = loaded.payload, loaded.prior
+    summary = summarize_ledger(ledger, prior)
+    if recorded == summary:
+        return summary
+    if archived:
+        historical = _summary_from_valid(ledger, historical=True)
+        if recorded == historical:
+            return historical
+    if prior is not None and summary["status"] == "active" and summary["reason"] == "baseline":
+        regressions = _held_regressions(ledger["rounds"][0])
+        legacy = {**summary, "status": "stopped", "reason": "resolver-edit"}
+        if recorded == legacy and regressions and regressions <= _held_regressions(_linked_prior_round(ledger, prior)):
+            return legacy
+    raise SystemExit("adversarial-loop-summary-mismatch")
+
+
+def _validate_loop_result(
+    result: dict[str, Any], out_dir: Path, gates: dict[str, Any], ledger: dict[str, Any], summary: dict[str, Any]
+) -> None:
+    """Bind the result and review gate to the verified decision, snapshots, reports and finding counts."""
     if result["status"] == "pass" and summary["reason"] != "clean":
         raise SystemExit("adversarial-loop-incomplete-review")
     review_gate = next(check for check in gates["checks"] if check["id"] == "review")
@@ -780,17 +832,6 @@ def _validate_adversarial_loop(
     }
     if result["findings"] != expected_findings:
         raise SystemExit("adversarial-loop-finding-count-mismatch")
-    _validate_adversarial_loop_rows(out_dir, ledger, summary, table_version=table_version)
-    _validate_retained_loop_evidence(out_dir, loop_evidence, loaded)
-    if (candidate or current_result) and (
-        type(loop_evidence.get("schema_version")) is not int
-        or loop_evidence["schema_version"] not in {2, 3}
-        or "origin" not in loop_evidence
-    ):
-        raise SystemExit("adversarial-loop-evidence-contract-required")
-    if "origin" in loop_evidence and result["metadata"].get("challenge_origin") != loop_evidence["origin"]:
-        raise SystemExit("adversarial-loop-origin-mismatch")
-    return loop_evidence, loaded
 
 
 def _validate_challenge_scope(

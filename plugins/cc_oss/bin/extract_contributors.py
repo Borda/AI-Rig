@@ -42,7 +42,14 @@ import argparse
 import re
 import subprocess
 import sys
-from shutil import which
+from pathlib import Path
+
+# Make trusted bin siblings available when the entry point runs under python -I.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 
 #: Matches the ``[bot]`` suffix GitHub puts on bot account names.
 _BOT_LOGIN_RE = re.compile(r"\[bot\]", re.IGNORECASE)
@@ -217,20 +224,17 @@ def _kept_commits(base: list[str], git_range: str, exclude_file: str) -> list[st
         return 2
     shipped = {row[0] for row in rows if len(row) > 1 and row[1] == "shipped"}
     try:
-        proc = subprocess.run(  # noqa: S603
-            [*base, "rev-list", git_range, "--no-merges"],
-            capture_output=True,
-            text=True,
-            check=False,
+        proc = run_bounded(
+            program_command(base[0], [*base[1:], "rev-list", git_range, "--no-merges"]),
             timeout=_GIT_LOG_TIMEOUT,
         )
     except subprocess.TimeoutExpired:
         print(f"extract_contributors: git rev-list timed out after {_GIT_LOG_TIMEOUT} s", file=sys.stderr)
         return 2
     if proc.returncode != 0:
-        print(f"extract_contributors: git rev-list failed: {proc.stderr.strip()}", file=sys.stderr)
+        print(f"extract_contributors: git rev-list failed: {proc.stderr.decode('utf-8').strip()}", file=sys.stderr)
         return 2
-    return [sha for sha in proc.stdout.split() if sha not in shipped]
+    return [sha for sha in proc.stdout.decode("utf-8").split() if sha not in shipped]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -274,13 +278,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"extract_contributors: refusing option-like range {git_range!r}", file=sys.stderr)
         return 1
 
-    git = which("git")
+    git = find_on_path("git")
     if git is None:
         raise FileNotFoundError("executable not found on PATH: git")
 
     base = [git, *(["-C", repo] if repo else [])]
     cmd = [*base, "log", git_range, "--no-merges", f"--format={_GIT_FORMAT}"]
-    extra: dict[str, str] = {}
+    stdin = None
     if exclude_file:
         # a shipped commit is dropped alone: ``^sha`` would also drop its ancestors
         kept = _kept_commits(base, git_range, exclude_file)
@@ -289,18 +293,18 @@ def main(argv: list[str] | None = None) -> int:
         if not kept:
             return 0  # empty --stdin makes git log fall back to HEAD
         cmd = [*base, "log", "--no-walk=unsorted", "--stdin", f"--format={_GIT_FORMAT}"]
-        extra["input"] = "".join(f"{sha}\n" for sha in kept)
+        stdin = "".join(f"{sha}\n" for sha in kept).encode("utf-8")
 
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=_GIT_LOG_TIMEOUT, **extra)  # noqa: S603
+        proc = run_bounded(program_command(cmd[0], cmd[1:]), input=stdin, timeout=_GIT_LOG_TIMEOUT)
     except subprocess.TimeoutExpired:
         print(f"extract_contributors: git log timed out after {_GIT_LOG_TIMEOUT} s", file=sys.stderr)
         return 2
     if proc.returncode != 0:
-        print(f"extract_contributors: git log failed: {proc.stderr.strip()}", file=sys.stderr)
+        print(f"extract_contributors: git log failed: {proc.stderr.decode('utf-8').strip()}", file=sys.stderr)
         return 2
 
-    contributors = dedupe_by_email(proc.stdout.splitlines(), include_bots=include_bots)
+    contributors = dedupe_by_email(proc.stdout.decode("utf-8").splitlines(), include_bots=include_bots)
     if contributors:
         print("\n".join(contributors))
     return 0

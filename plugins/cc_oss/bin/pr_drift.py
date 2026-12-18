@@ -40,8 +40,16 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from shutil import which
+from pathlib import Path
 from urllib.parse import quote
+
+#: Sibling import: bin/ is not a package. Putting it on the path resolves the shared executable lookup whether this
+#: file runs as a script, under ``python -I``, under the test conftest, or as a doctest module.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 
 #: Age in days of the last commit at which a PR counts as aging / stale.
 AGING_DAYS, STALE_DAYS = 30, 90
@@ -79,10 +87,10 @@ def grade(
 def _run(args: list[str], timeout: int) -> tuple[int, str, str]:
     """Run ``gh``; return ``(exit code, stdout, stderr)``, with exit code ``-1`` on timeout or a missing binary."""
     try:
-        proc = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=timeout, check=False)  # noqa: S603, S607
+        proc = run_bounded(program_command("gh", args), timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return -1, "", ""
-    return proc.returncode, proc.stdout, proc.stderr
+    return proc.returncode, proc.stdout.decode("utf-8"), proc.stderr.decode("utf-8")
 
 
 def _gh(args: list[str], timeout: int) -> str | None:
@@ -295,7 +303,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-files", type=int, default=40, help="per-file fallback only: files probed, largest first")
     parser.add_argument("--timeout", type=int, default=20)
     args = parser.parse_args(argv)
-    if which("gh") is None:
+    if find_on_path("gh") is None:
         print("! gh not found", file=sys.stderr)
         return 1
     try:

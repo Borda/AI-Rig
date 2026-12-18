@@ -1,6 +1,6 @@
 <!-- oss:resolve Step 8 phase3 — executed via: cat $_OSS_RESOLVE/modes/dispatch-phase3.md; execute -->
 
-<!-- fragment — no <workflow> wrapper; executed inline by SKILL.md -->
+<!-- fragment — no <workflow> wrapper; executed inline by SKILL.md, loaded by resolve/modes/dispatch-closeout.md -->
 
 <!-- Input: Phase 2 envelopes + phase2-commits.jsonl, COMMIT_MODE/GROUP_STRATEGY; loaded after every Phase 2 group's fences ran or it is ⏱ -->
 
@@ -33,7 +33,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; cannot verify stranded picks before the HEAD-fingerprint check below"; exit 1; }
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/phase2-plan-shas.txt" || exit $?
 if [ -s "$IMPL_DIR/phase2-commits.jsonl" ]; then
-    python -I "$PLUGIN_ROOT/bin/extract_commit_shas.py" ledger "$IMPL_DIR/phase2-commits.jsonl" > "$IMPL_DIR/phase2-plan-shas.txt" \
+    ( set -o pipefail; python -I "$PLUGIN_ROOT/bin/extract_commit_shas.py" ledger "$IMPL_DIR/phase2-commits.jsonl" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/phase2-plan-shas.txt" - ) \
         || { echo "! BLOCKED — phase2-commits.jsonl unparsable or holds an empty sha; cannot verify stranded picks safely"; exit 1; }  # timeout: 5000 — a truncated or empty-sha read here must not silently pass the stranded-pick check below on a partial list
 fi
 python -I -c 'import json,sys; json.dump({"phase2_plan_shas": sys.stdin.read().split()}, sys.stdout)' < "$IMPL_DIR/phase2-plan-shas.txt" |
@@ -57,7 +57,7 @@ if [ -n "$IMPL_DIR" ] && [ -f "$IMPL_DIR/merge-result.json" ]; then
       # sentinel would misread as "external write" on every resumed entry; never re-point here
 elif [ -n "$_BASE_SHA" ] && [ "$_NOW_SHA" != "$_BASE_SHA" ]; then
     # a crash/interrupt mid-plan (uncaught TimeoutExpired, a killed loop) can strand our own
-    # already-landed picks with no merge-result.json (the parse-validation check above runs `rm -f`
+    # already-landed picks with no merge-result.json (the parse-validation check above removes it
     # before this ever sees the file) — so HEAD differs from base for the same reason an external
     # write would. Re-pointing here would permanently orphan those picks below the new base,
     # unreachable by any future combined reset. Cherry-pick assigns each pick a new sha but keeps its
@@ -117,7 +117,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -f "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" ] && IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; prelude never ran"; exit 1; }
 [ -f "$IMPL_DIR/selected-items.txt" ] && IFS= read -r SELECTED_ITEMS < "$IMPL_DIR/selected-items.txt" || SELECTED_ITEMS=""
-rm -f "$IMPL_DIR/merge-plan.json"  # a stale plan from an earlier attempt must never be inherited by the merge fence below — cleared before the call, not just left to a failed overwrite
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$IMPL_DIR/merge-plan.json" || { echo "! BLOCKED — cannot clear the previous merge plan"; exit 1; }  # a stale plan from an earlier attempt must never be inherited by the merge fence below — cleared before the call, not just left to a failed overwrite
 python -I "$PLUGIN_ROOT/bin/build_merge_plan.py" \
     --commits "$IMPL_DIR/phase2-commits.jsonl" --action-items "$IMPL_DIR/action-items.jsonl" \
     --priority-order "$SELECTED_ITEMS" --out "$IMPL_DIR/merge-plan.json" \
@@ -185,7 +185,7 @@ fi
 if [ -s "$IMPL_DIR/c1-deferred-files.txt" ] && [ -s "$PLAN_FILE" ]; then
     _SHAS_FILE=$(mktemp)  # timeout: 3000
     python -I "$PLUGIN_ROOT/bin/extract_commit_shas.py" plan "$PLAN_FILE" > "$_SHAS_FILE";  # timeout: 5000 — no 2>/dev/null: a read/parse failure here must surface, not silently read as "no shas, no overlap"
-    [ $? -eq 0 ] || { echo "! BLOCKED — overlap guard: failed to read plan shas from $PLAN_FILE"; rm -f "$_SHAS_FILE"; exit 1; }
+    [ $? -eq 0 ] || { echo "! BLOCKED — overlap guard: failed to read plan shas from $PLAN_FILE"; python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$_SHAS_FILE"; exit 1; }
     # -z (NUL-delimited) is required, not cosmetic: a bare `for _f in $(...)` word-splits on
     # IFS, so a path containing a space is silently missed on one side and falsely flagged as an
     # unrelated overlap on the other (same class as the array fix in the C1 section, dispatch-prelude.md);
@@ -201,24 +201,24 @@ if [ -s "$IMPL_DIR/c1-deferred-files.txt" ] && [ -s "$PLAN_FILE" ]; then
         # sha is a hard failure that must not silently read as "this sha touches nothing".
         _RAW_DIFF=$(mktemp)  # timeout: 3000
         git diff-tree --no-commit-id --name-only -r -z --end-of-options "$_sha" > "$_RAW_DIFF";  # timeout: 5000
-        [ $? -eq 0 ] || { echo "! BLOCKED — overlap guard: git diff-tree failed to resolve sha $_sha"; rm -f "$_SHAS_FILE" "$_DIFF_FILES" "$_RAW_DIFF"; exit 1; }
+        [ $? -eq 0 ] || { echo "! BLOCKED — overlap guard: git diff-tree failed to resolve sha $_sha"; python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$_SHAS_FILE" "$_DIFF_FILES" "$_RAW_DIFF"; exit 1; }
         tr '\0' '\n' < "$_RAW_DIFF" >> "$_DIFF_FILES"
-        rm -f "$_RAW_DIFF"
+        python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$_RAW_DIFF"
     done < "$_SHAS_FILE"
-    rm -f "$_SHAS_FILE"
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$_SHAS_FILE"
     _ROOT=$(git rev-parse --show-toplevel 2>/dev/null)
     # normalize both sides (strip a leading ./, resolve an absolute path relative to repo root) before
     # comparing — a leading-./ or absolute form on either side is otherwise a real overlap that misses
     _OVERLAP=$(python -I "$PLUGIN_ROOT/bin/compare_deferred_files.py" "$_ROOT" "$_DIFF_FILES" "$IMPL_DIR/c1-deferred-files.txt")
     _OVERLAP_RC=$?  # timeout: 5000 — a bad-encoding line or other read failure inside this comparison must abort, not read as an empty (no-overlap) result
-    rm -f "$_DIFF_FILES"
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$_DIFF_FILES"
     [ "$_OVERLAP_RC" -eq 0 ] || { echo "! BLOCKED — overlap guard: comparison failed (rc=$_OVERLAP_RC) — cannot verify C1/Phase-2 file disjointedness safely"; exit 1; }
     [ -n "$_OVERLAP" ] && { echo "! BLOCKED — C1 deferred file(s) also touched by a Phase 2 item's commit:$_OVERLAP — resolve manually (git add and commit the C1 file separately before re-running this fence, or drop that C1 result and re-route the item through Phase 1/2)"; exit 1; }
 fi
 CENTRALITY_FILE=""
 if [ -s "$IMPL_DIR/codemap-maps.json" ]; then
     _CF_TMP=$(mktemp)  # timeout: 3000
-    trap 'rm -f "$_CF_TMP"' EXIT  # cleans up on every exit path of this Bash call — a separate var so the CENTRALITY_FILE="" blanking two lines below never blanks the trap's own removal target
+    trap 'python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$_CF_TMP"' EXIT  # cleans up on every exit path of this Bash call — a separate var so the CENTRALITY_FILE="" blanking two lines below never blanks the trap's own removal target
     python -I -c 'import json, sys; json.dump(json.load(open(sys.argv[1]))["centrality"], open(sys.argv[2], "w"))' \
         "$IMPL_DIR/codemap-maps.json" "$_CF_TMP"  # timeout: 5000
     [ -s "$_CF_TMP" ] && CENTRALITY_FILE="$_CF_TMP"
@@ -250,33 +250,8 @@ printf '%s\n' "$_MERGE_OUT"  # command substitution buffers, doesn't stream — 
 # commit-summary/conflict lines share the same stream as the script's final `print(json.dumps(...))`
 # — only the LAST line is guaranteed to be that JSON; writing the raw stream to merge-result.json
 # would make it unparsable by every downstream `json.load` (Clean-run/Conflict routes, fingerprint gate)
-printf '%s\n' "$_MERGE_OUT" | tail -1 > "$IMPL_DIR/merge-result.json"
-# an uncaught exception (KeyError/FileNotFoundError/TimeoutExpired — anything but the script's own
-# ValueError) prints a traceback to stderr, not stdout, and still exits rc=1 — indistinguishable from
-# a legitimate conflict by rc alone. Left unparsed, that empty/garbage file would read as "merge pass
-# already ran" to the fingerprint re-point gate above and "no merge pass ran yet" to the HEAD-drift
-# assertion below, silently disabling both for the rest of this Phase 3 entry.
-python -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$IMPL_DIR/merge-result.json" \
-    || { echo "! BLOCKED — merge fence produced no parsable JSON (rc=$_RC — an uncaught crash prints its traceback to stderr; a rejected flag would show rc=2; see stderr above)"; rm -f "$IMPL_DIR/merge-result.json"; exit 1; }
-# rc=1 is a legitimate cherry-pick conflict carrying the JSON the Conflict route below consumes —
-# never gate it like the sibling `|| exit 1` calls above, which would discard `remaining` and turn
-# a recoverable state into an unrecoverable one. Only an argparse/sha-validation failure (rc=2) or
-# an unexpected rc blocks.
-# a failed call never happened, as far as the fingerprint-check's re-point gate and the Conflict route's 'remaining' read are concerned — leaving a stale file here would tell both a pass ran when none did
-case "$_RC" in
-    0|1) ;;
-    *) echo "! BLOCKED — merge_specialist_batch.py rc=$_RC (argparse/sha validation error — any JSON already printed above by the script itself, not by this fence)"; rm -f "$IMPL_DIR/merge-result.json"; exit 1 ;;
-esac
-# a real conflict (rc=1, past the parse-validation check above) is the longest human-time window in
-# Phase 3 — the likeliest moment for a teammate commit to land. Snapshot HEAD now so the resumed
-# entry's own HEAD-drift assertion above can detect one; the fingerprint-check block and the first-
-# call assertion above both intentionally skip this call (merge pass already ran), so without this
-# sentinel a resumed collapse would silently rewind any such commit.
-[ "$_RC" -eq 1 ] && git rev-parse HEAD > "$IMPL_DIR/head-at-conflict"
-# clear on every rc=0 (not just non-each — this fence's own resumed-entry elif pair above checks this
-# sentinel for every mode), so a later re-entry this same IMPL_DIR reads "no sentinel, merge-result.json
-# present" as clean-already-ran, not as a stale in-progress conflict.
-[ "$_RC" -eq 0 ] && rm -f "$IMPL_DIR/head-at-conflict"
+_RESULT_RC=0
+printf '%s\n' "$_MERGE_OUT" | tail -1 | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/merge-result.json" - || { _RESULT_RC=$?; echo "! BLOCKED — cannot publish merge-result.json"; }
 if [ "$_RC" -eq 0 ] && [ "$COMMIT_MODE" != "each" ] && [ -n "$_BASE_SHA" ]; then
     # rc=0 means the whole plan applied cleanly, so run_plan's combined reset ran (unconditional on
     # base_sha) — but its own subprocess.run(check=False) discards a failed reset's exit code, so a
@@ -285,6 +260,33 @@ if [ "$_RC" -eq 0 ] && [ "$COMMIT_MODE" != "each" ] && [ -n "$_BASE_SHA" ]; then
     _BASE_FULL=$(git rev-parse --verify "${_BASE_SHA}^{commit}" 2>/dev/null) || { echo "! BLOCKED — base sha $_BASE_SHA no longer resolves"; exit 1; }
     [ "$_HEAD_NOW" = "$_BASE_FULL" ] || { echo "! BLOCKED — collapse did not reach base (HEAD=$_HEAD_NOW expected=$_BASE_FULL) — merge_specialist_batch.py's reset may have failed silently"; exit 1; }
 fi
+[ "$_RESULT_RC" -eq 0 ] || exit "$_RESULT_RC"
+# an uncaught exception (KeyError/FileNotFoundError/TimeoutExpired — anything but the script's own
+# ValueError) prints a traceback to stderr, not stdout, and still exits rc=1 — indistinguishable from
+# a legitimate conflict by rc alone. Left unparsed, that empty/garbage file would read as "merge pass
+# already ran" to the fingerprint re-point gate above and "no merge pass ran yet" to the HEAD-drift
+# assertion below, silently disabling both for the rest of this Phase 3 entry.
+python -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$IMPL_DIR/merge-result.json" \
+    || { echo "! BLOCKED — merge fence produced no parsable JSON (rc=$_RC — an uncaught crash prints its traceback to stderr; a rejected flag would show rc=2; see stderr above)"; python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$IMPL_DIR/merge-result.json"; exit 1; }
+# rc=1 is a legitimate cherry-pick conflict carrying the JSON the Conflict route below consumes —
+# never gate it like the sibling `|| exit 1` calls above, which would discard `remaining` and turn
+# a recoverable state into an unrecoverable one. Only an argparse/sha-validation failure (rc=2) or
+# an unexpected rc blocks.
+# a failed call never happened, as far as the fingerprint-check's re-point gate and the Conflict route's 'remaining' read are concerned — leaving a stale file here would tell both a pass ran when none did
+case "$_RC" in
+    0|1) ;;
+    *) echo "! BLOCKED — merge_specialist_batch.py rc=$_RC (argparse/sha validation error — any JSON already printed above by the script itself, not by this fence)"; python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$IMPL_DIR/merge-result.json"; exit 1 ;;
+esac
+# a real conflict (rc=1, past the parse-validation check above) is the longest human-time window in
+# Phase 3 — the likeliest moment for a teammate commit to land. Snapshot HEAD now so the resumed
+# entry's own HEAD-drift assertion above can detect one; the fingerprint-check block and the first-
+# call assertion above both intentionally skip this call (merge pass already ran), so without this
+# sentinel a resumed collapse would silently rewind any such commit.
+[ "$_RC" -ne 1 ] || ( set -o pipefail; git rev-parse HEAD | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/head-at-conflict" - ) || { echo "! BLOCKED — cannot save the conflict HEAD"; exit 1; }
+# clear on every rc=0 (not just non-each — this fence's own resumed-entry elif pair above checks this
+# sentinel for every mode), so a later re-entry this same IMPL_DIR reads "no sentinel, merge-result.json
+# present" as clean-already-ran, not as a stale in-progress conflict.
+[ "$_RC" -ne 0 ] || python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$IMPL_DIR/head-at-conflict" || { echo "! BLOCKED — cannot clear the conflict HEAD"; exit 1; }
 ```
 
 `PLAN_FILE` = JSON array of `{"item_id", "sha", "group", "module"}` in priority order (assembled from every Phase 2 group's `commits`). With `--centrality-file` the script reorders whole groups most-central-first (`order_plan`) before cherry-picking each in turn:
@@ -335,7 +337,7 @@ python -I "$PLUGIN_ROOT/bin/build_merge_plan.py" \
     --resume-from "$IMPL_DIR/merge-result.json" --out "$IMPL_DIR/merge-plan.json" \
     --codemap-maps "$IMPL_DIR/codemap-maps.json"; _RC=$?  # timeout: 10000 — exit 3 = merge-result.json absent, unreadable or without a "remaining" list; an empty "remaining":[] still needs to run: build_merge_plan.py writes a valid empty plan `[]`, and the resumed merge fence call below must still execute (with --base-sha, applying nothing) to trigger the collapse — see run_plan's base_sha docstring
 [ "$_RC" -ne 3 ] || { echo "! BLOCKED — could not read 'remaining' from merge-result.json; did the merge fence run and write it?"; exit 1; }
-[ "$_RC" -eq 0 ] || { rm -f "$IMPL_DIR/merge-plan.json"; echo "! BLOCKED — resumed merge plan not built"; exit 1; }  # a failed build never leaves a stale plan for the merge fence; exit 3 above keeps the old plan, since nothing was read
+[ "$_RC" -eq 0 ] || { python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$IMPL_DIR/merge-plan.json"; echo "! BLOCKED — resumed merge plan not built"; exit 1; }  # a failed build never leaves a stale plan for the merge fence; exit 3 above keeps the old plan, since nothing was read
 ```
 
 Then re-run the merge fence — same `COMMIT_MODE`, same recorded `--base-sha` — **never skip this call even when `remaining` is empty**: the conflicted item's own `--continue` already landed its commit as a real, uncollapsed commit alongside every earlier entry from this run, and `run_plan`'s combined reset now fires whenever `--base-sha` is supplied, independent of whether this particular call applies anything — an empty-plan call with `--base-sha` still collapses everything already on the branch above that base.
@@ -375,6 +377,7 @@ Call `TaskUpdate(task_id=<printed task id>, status="deleted")` per line above.
 Cleanup — remove each specialist worktree once all its commits are cherry-picked, then release the resolve mutex (recompute the deterministic lock path — the entry-block shell var is gone by this separate bash call). Read from `specialist-worktrees.txt`, not a shell array — a shell variable set in Phase 2's dispatch turn cannot survive to this separate Bash call regardless (bash state does not persist between Bash tool invocations), so the durable file Phase 2 wrote per group (`dispatch-phase2.md`) is the only thing that can carry the paths this far:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ -f "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" ] && IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; cannot locate specialist-worktrees.txt"; exit 1; }
@@ -446,9 +449,12 @@ done < "$IMPL_DIR/specialist-worktrees.txt"
 [ -n "$_KEPT_UNCOMMITTED" ] && echo "→ specialist branches kept as recovery — the staged diff is not yet committed:$_KEPT_UNCOMMITTED"
 if [ -f "$IMPL_DIR/worktrees-before.txt" ]; then
     # Report new worktrees with no envelope separately from reported trees kept above.
-    git worktree list --porcelain | sed -n 's/^worktree //p' > "$IMPL_DIR/worktrees-after-cleanup.txt";  # timeout: 5000
-    comm -13 <(sort -u "$IMPL_DIR/worktrees-before.txt" "$IMPL_DIR/specialist-worktrees.txt") <(sort -u "$IMPL_DIR/worktrees-after-cleanup.txt") > "$IMPL_DIR/worktrees-unreported.txt"
-    [ -s "$IMPL_DIR/worktrees-unreported.txt" ] && echo "⚠ worktree(s) created this run but never reported by any group's envelope (a stalled group?) — left untouched, reclaim manually once you've confirmed the group isn't still running: $(tr '\n' ' ' < "$IMPL_DIR/worktrees-unreported.txt")"
+    if ( set -o pipefail; git worktree list --porcelain | sed -n 's/^worktree //p' | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/worktrees-after-cleanup.txt" - ) &&  # timeout: 5000
+        ( set -o pipefail; comm -13 <(sort -u "$IMPL_DIR/worktrees-before.txt" "$IMPL_DIR/specialist-worktrees.txt") <(sort -u "$IMPL_DIR/worktrees-after-cleanup.txt") | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/worktrees-unreported.txt" - ); then
+        [ -s "$IMPL_DIR/worktrees-unreported.txt" ] && echo "⚠ worktree(s) created this run but never reported by any group's envelope (a stalled group?) — left untouched, reclaim manually once you've confirmed the group isn't still running: $(tr '\n' ' ' < "$IMPL_DIR/worktrees-unreported.txt")"
+    else
+        echo "⚠ could not publish worktree diagnostics after cleanup — check remaining worktrees manually"
+    fi
 fi
 _GITDIR=$(git rev-parse --git-common-dir 2>/dev/null || echo ".git")  # timeout: 3000
 _BRANCH=$(git symbolic-ref --quiet HEAD 2>/dev/null) || _BRANCH="detached"  # timeout: 3000
@@ -525,7 +531,7 @@ case "$_GROUP_IDS" in *[!0-9\ ]*|'') echo "! BLOCKED — group ids in $_GROUP_NO
 case "$_GROUP_IDS" in *[0-9]*) ;; *) echo "! BLOCKED — group ids missing: $_GROUP_NOW names no item after the topic"; exit 1 ;; esac
 # consumed: the next group writes its own line, so a stale one never commits twice
 mv "$_GROUP_NOW" "$_GROUP_NOW.done"  # timeout: 3000
-python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/group-files.txt" || exit $?; : > "$IMPL_DIR/group-summaries.txt"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/group-files.txt" || exit $?; python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/group-summaries.txt" || exit $?
 _COMMITTED_IDS=(); _COMMITTED_N=1  # only ids that actually contributed a file/summary below — an id with neither NEVER reaches group-ids.txt or the commit body, so the close-out fence and SKILL.md's straggler gate can't mark an unimplemented item completed
 _GROUP_CODEX=false  # Codex trailer only for a group holding a C1-recorded item; CODEX_AVAILABLE stays true after a quota stop, so keying on it credited Codex for specialist-only groups
 # cmd-substitution splits under zsh too, a bare $VAR does not

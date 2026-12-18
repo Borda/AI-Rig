@@ -55,6 +55,8 @@ A test pytest never collects or never fully runs passes silently forever. Three 
 
 Classify a check before writing it. Decisive question: if this test did not exist, could anything actually break undetected? If not, it is linting and belongs in a pre-commit hook (or a Ruff rule), not pytest. A failure that means broken behaviour (guard verdict, parser reading, CLI exit code, anything a user or hook depends on) is a pytest test. A failure that only means drifted bookkeeping (README counts, export lists, byte-identical copies, manifest hashes regenerated from source) belongs in a pre-commit hook: kept in pytest it blocks fix rounds with no behaviour at risk and dilutes what coverage measures.
 
+Static content gets no test and no hook: never assert that a CI workflow YAML, config file, manifest, Markdown or source file holds given lines, keys or keywords. The diff shows them and review settles it. Tests are for runtime and dynamic behaviour — run the code, command or hook and check what it does; a static file is tested only through code that reads it. The pre-commit route above is for drift between files, which one diff does not show. A reviewer never reports a missing test for a static edit.
+
 ## Mutation Checks
 
 A mutation check (break the code, prove the test fails) runs on a copy: copy the module into a private temp dir outside the repository and point the test's import there. Never rewrite the tracked file, even with restore in `finally` — an interrupted run leaves the repository mutated.
@@ -99,6 +101,7 @@ Tests that assert on Markdown, rule files, or other prose parse it line by line,
 - Read table cells by splitting a row on `|`, never by matching across the row.
 - No multi-line or wrap-sensitive regex — a line break in prose is formatting, not content.
 - Never edit the Markdown to fit a test. A test that breaks on a reflow is the defect; fix the test.
+- A new test here runs what it reads (a fenced block, a table a script parses); never add one that only checks wording is present (§Behaviour vs Bookkeeping Checks).
 
 ## TDD for New Features
 

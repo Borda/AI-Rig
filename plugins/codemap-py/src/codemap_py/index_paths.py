@@ -46,7 +46,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import shutil
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -211,23 +210,16 @@ def canonical_root(cwd: Path | str | None = None) -> Path:
     Returns:
         Absolute, symlink-collapsed canonical root path.
     """
+    # Standalone root-key consumers load this file without the package or its executable search path.
+    from codemap_py._process import run_text
+
     work = Path(cwd) if cwd is not None else Path.cwd()
-    git = shutil.which("git")
-    if git:
-        try:
-            out = subprocess.run(  # noqa: S603 - argv list, no shell; tool resolved via PATH on purpose
-                [git, "rev-parse", "--show-toplevel"],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                cwd=str(work),
-                check=True,
-                timeout=_GIT_TIMEOUT_S,
-            ).stdout.strip()
-            if out:
-                return _real(Path(out))
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
-            pass
+    try:
+        out = run_text(["git", "rev-parse", "--show-toplevel"], cwd=work, check=True, timeout=_GIT_TIMEOUT_S)
+        if out.stdout.strip():
+            return _real(Path(out.stdout.strip()))
+    except (subprocess.SubprocessError, OSError, UnicodeError):
+        pass
     return _real(work)
 
 

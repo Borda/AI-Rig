@@ -401,8 +401,8 @@ def _release(ctx: Ctx, state: StateFile | None, name: str, endpoint: str | None)
     ``state`` is None when the state file cannot be read at all; only the registry entry is then settled.
 
     The listing that verified the release is applied to the allocation's entry by the scan rule (``_observe``), so an
-    allocation whose endpoint was never seen is concluded exactly as a scan concludes it: unnamed endpoints that
-    appeared since its attempt become candidates (reported with their stop command, never stopped and never called
+    allocation whose endpoint was never seen is concluded exactly as a scan concludes it: new endpoints without an
+    allocation name become candidates (reported with their stop command, never stopped and never called
     released), and an intent with nothing to show stays open until the quiet rule closes it. An endpoint this release
     learned is recorded first, so the same rule marks it released and ends the allocation's minutes.
 

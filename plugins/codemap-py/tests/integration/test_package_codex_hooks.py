@@ -39,6 +39,8 @@ def candidate(tmp_path: Path) -> Path:
     for relative in (
         "bin/resolve_plugin_root.py",
         "bin/render_plugin_root.py",
+        "bin/_path_executable.py",
+        "src/codemap_py/_process.py",
         "shared/codex-user-questions.md",
         "shared/codex-user-questions-details.md",
         "shared/user_questions_mcp.py",

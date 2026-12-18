@@ -153,7 +153,7 @@ Spawn **foundry:curator** per plugin with this prompt:
 > - **ParamSlots**: count of distinct `<ARG>` placeholder slots after normalization = how many CLI parameters the extracted script would need.
 > - **Tokens**: estimated token count of one block instance.
 > - **Never-extract list — checked first, before the gate.** A cluster matching any of these isn't a candidate at all; record in Table 1 with reason, omit from Table 2:
->   - Replacement costs more than the block. A one-command block (`rm -f .temp/state/skill-contract.md`) becomes a longer invocation line — extraction is a net token loss.
+>   - Replacement costs more than the block. A one-command block (`git diff HEAD~3..HEAD --stat`) becomes a longer invocation line — extraction is a net token loss.
 >   - Block marked `# audit-skip` on its first line, or prose beside it declares the duplication intentional.
 >   - Block's only purpose is echoing values for the model to read, no computation behind them.
 >   - One-off glue under ~10 lines, single file only.
@@ -207,8 +207,13 @@ IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/de
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir" 2>/dev/null || RUN_DIR=""
 [ "$LOCAL_MODE" = "true" ] || { echo "Phase B4 skipped — needs --local (the plugin source tree)"; exit 0; }
 [ -n "$RUN_DIR" ] || { echo "! BLOCKED — audit run-dir sentinel missing; Phase B4 cannot place its report"; exit 1; }
-set -o pipefail  # tee would otherwise hide a scorer crash behind its own exit 0
-python -I "$PLUGIN_ROOT/bin/size_importance.py" --json "$RUN_DIR/size-importance.json" | tee "$RUN_DIR/size-importance.md" || echo "⚠ Phase B4 failed — say so in the report" | tee -a "$RUN_DIR/size-importance.md"  # timeout: 60000
+set -o pipefail  # the writer would otherwise hide a scorer crash behind its own exit 0
+# writer replaces a planted link at the name, never writes through it; report appears once the scorer ends
+python -I "$PLUGIN_ROOT/bin/size_importance.py" --json "$RUN_DIR/size-importance.json" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/size-importance.md" -; B4_EXIT=$?  # timeout: 60000
+if [ "$B4_EXIT" -ne 0 ]; then
+    printf '%s\n' "⚠ Phase B4 failed — say so in the report" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --append "$RUN_DIR/size-importance.md" - || exit $?
+fi
+cat "$RUN_DIR/size-importance.md"
 ```
 
 **Phase C — Aggregate, score, and plan** (after A+B+B2+B3+B4 complete):

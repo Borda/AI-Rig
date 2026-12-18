@@ -93,6 +93,22 @@ def cold_review_run(tmp_path: Path) -> tuple[FenceHarness, Path, Path]:
 
 
 @needs_shell_tools
+def test_recovery_replaces_linked_flags_without_changing_other_file(
+    cold_review_run: tuple[FenceHarness, Path, Path],
+) -> None:
+    """A shared name cannot redirect the resumed review's flags into another file."""
+    harness, run, report = cold_review_run
+    rr.set_section(run, "scope", {"report_dir": report.as_posix(), "reply_mode": "true"})
+    flags = harness.tmpdir / f"oss-review-flags-{SESSION}"
+    other = harness.tmpdir / "other"
+    other.hardlink_to(flags)
+    done = harness.run(fence_containing(_POST_AGENT, "original report-dir record unavailable"))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert other.read_bytes() == b"REPLY_MODE=false\n"
+    assert flags.read_bytes() == b"REPLY_MODE=false\nFILL_GAPS_MODE=false\nREPLY_MODE=true\n"
+
+
+@needs_shell_tools
 def test_pending_reply_review_restores_reply_route(cold_review_run: tuple[FenceHarness, Path, Path]) -> None:
     """Load the reply step from the durable flag after a cold resume without the original arguments."""
     harness, run, report = cold_review_run

@@ -26,6 +26,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from codemap_py._process import run_text  # noqa: E402
+
 _SCRIPT_NAME = "anti_overwrite_path"
 _DEFAULT_BRANCH = "main"
 #: ``git`` is fast; the bound only keeps a wedged repo from hanging the skill.
@@ -50,14 +56,8 @@ def branch_slug() -> str:
         True
     """
     try:
-        result = subprocess.run(
-            ["git", "branch", "--show-current"],  # noqa: S607
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=_GIT_TIMEOUT_SECONDS,
-        )
-    except (OSError, subprocess.TimeoutExpired):
+        result = run_text(["git", "branch", "--show-current"], timeout=_GIT_TIMEOUT_SECONDS)
+    except (OSError, subprocess.TimeoutExpired, UnicodeError):
         return _DEFAULT_BRANCH
     branch = result.stdout.strip().replace("/", "-") if result.returncode == 0 else ""
     return branch or _DEFAULT_BRANCH

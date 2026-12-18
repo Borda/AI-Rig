@@ -253,32 +253,31 @@ class TestClassifier:
         """
         assert ahc.Classifier({}, None).verdict("pwd") == "none"
 
-    @mock.patch("audit_hook_coverage.subprocess.run", autospec=True)
-    def test_shape_hook_receives_one_node_argv_and_payload(self, mock_run):
+    @mock.patch("_path_executable.find_on_path", return_value=str(Path.cwd() / "node.cmd"), autospec=True)
+    @mock.patch("audit_hook_coverage.run_bounded", autospec=True)
+    def test_shape_hook_receives_one_node_argv_and_payload(self, mock_run, lookup):
         """A shape miss invokes the installed hook once with the Bash command payload.
 
         The hook is fed the same JSON a real Bash PreToolUse event carries and its stdout allow decision is read back,
         so the subprocess call itself is the contract; node is not spawned.
         """
-        mock_run.return_value = mock.Mock(stdout='{"permissionDecision":"allow"}')
+        mock_run.return_value = mock.Mock(stdout=b'{"permissionDecision":"allow"}')
         classifier = ahc.Classifier({}, Path("shape-hook.js"))
 
         assert classifier.verdict("pwd") == "shape"
         mock_run.assert_called_once_with(
-            ["node", "shape-hook.js"],
-            input='{"tool_name": "Bash", "tool_input": {"command": "pwd"}}',
-            capture_output=True,
-            text=True,
-            check=False,
+            f'"{lookup.return_value}" "shape-hook.js"',
+            input=b'{"tool_name": "Bash", "tool_input": {"command": "pwd"}}',
             timeout=30.0,
         )
 
     @mock.patch(
-        "audit_hook_coverage.subprocess.run",
+        "audit_hook_coverage.run_bounded",
         autospec=True,
         side_effect=subprocess.TimeoutExpired(["node", "shape-hook.js"], 30.0),
     )
-    def test_shape_hook_timeout_is_an_uncovered_command(self, mock_run: mock.Mock) -> None:
+    @mock.patch("_path_executable.find_on_path", return_value="/tools/node", autospec=True)
+    def test_shape_hook_timeout_is_uncovered_command(self, lookup: mock.Mock, mock_run: mock.Mock) -> None:
         """A stalled hook cannot hang the scan or grant permission coverage."""
         assert ahc.Classifier({}, Path("shape-hook.js")).verdict("pwd") == "none"
         assert mock_run.call_args.kwargs["timeout"] == 30.0

@@ -16,8 +16,10 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 from string import Template
+from types import SimpleNamespace
 from unittest import mock
 
+import _path_executable
 import codemap_changed_modules as ccm
 import codemap_preflight as cp
 import pytest
@@ -357,7 +359,9 @@ class TestFindExecutable:
     @staticmethod
     def _windows(monkeypatch: pytest.MonkeyPatch) -> None:
         """Make the lookup take its native-Windows branch on any host."""
-        monkeypatch.setattr(cp.sys, "platform", "win32")
+        monkeypatch.setattr(_path_executable, "_WINDOWS", True)
+        monkeypatch.setenv("PATHEXT", ".EXE")
+        monkeypatch.setattr(shutil, "which", lambda name, **kwargs: str(Path.cwd() / f"{name}.EXE"))
 
     @staticmethod
     def _program(directory: Path) -> Path:
@@ -402,7 +406,7 @@ class TestFindExecutable:
         self._program(tmp_path)
         monkeypatch.chdir(tmp_path)
 
-        assert cp.find_executable("codemap-py", {"PATH": ".", "PATHEXT": ".EXE"}) == str(Path(".", "codemap-py.EXE"))
+        assert cp.find_executable("codemap-py", {"PATH": "."}) == str(Path.cwd() / "codemap-py.EXE")
 
     @pytest.mark.skipif(sys.platform == "win32", reason="POSIX PATH search; the Windows branch is simulated above")
     def test_posix_searches_path_only(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -689,20 +693,116 @@ class TestBatchLauncher:
     @pytest.mark.parametrize(
         "argument",
         [
-            pytest.param("tests/R&D/test_api.py", id="ampersand"),
-            pytest.param("a|b", id="pipe"),
-            pytest.param("%PATH%", id="percent"),
-            pytest.param('a"b', id="quote"),
-            pytest.param("calf\u00e9.py", id="non-ascii"),
+            "tests/R&D/test_api.py",
+            "a|b",
+            "%PATH%",
+            'a"b',
+            "a?b",
+            "a^b",
+            "a<b",
+            "a>b",
+            "(dir)",
+            "!PATH!",
+            "a'b",
+            "a\x00b",
+            "a\tb",
+            "a\x1bb",
+            "a\x7fb",
+            "a\x85b",
+            "a\rb",
+            "a\nb",
+            "a\n",
+            "a\u2028b",
+            "a\u202eb",
+            "a\u02c6b",
+            "a\u201db",
+            "a\ufe6ab",
+            # Fullwidth counterparts of the same shell punctuation.
+            *[f"café{chr(ord(char) + 0xFEE0)}b" for char in "&|%!\"'^<>()"],
         ],
     )
-    def test_argument_read_as_syntax_never_reaches_launcher(self, argument: str) -> None:
+    @mock.patch.object(subprocess, "Popen", autospec=True)
+    def test_argument_read_as_syntax_never_reaches_launcher(
+        self, launch: mock.MagicMock, argument: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """A path holding command syntax is refused with status 126 and a reason; nothing is launched."""
-        with mock.patch.object(cp, "_run") as run:
-            result = cp._run_query("C:/tools/codemap-py.CMD", ("fixture-graph", argument))
+        monkeypatch.setattr(sys, "platform", "win32")
+        result = cp._run_query("C:/tools/codemap-py.CMD", ("fixture-graph", argument))
 
-        run.assert_not_called()
+        launch.assert_not_called()
         assert (result.status, result.stdout, "command syntax" in result.reason) == (126, "", True)
+
+    @pytest.mark.parametrize(
+        ("launcher", "path"),
+        [
+            pytest.param("C:/tools/codemap-py.cmd", "tests/test_café.py", id="accented"),
+            pytest.param("C:/tools/codemap-py.BAT", "東京 dir/test_δοκιμή٢.py", id="multilingual"),
+        ],
+    )
+    @mock.patch.object(subprocess, "Popen", autospec=True)
+    def test_windows_batch_receives_unicode_path_unchanged(
+        self, launch: mock.MagicMock, launcher: str, path: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Forward ordinary letters and decimal digits unchanged through the Windows batch branch."""
+        monkeypatch.setattr(sys, "platform", "win32")
+        launch.return_value.returncode = 0
+        launch.return_value.communicate.return_value = (b"", b"")
+
+        result = cp._run_query(launcher, ("fixture-graph", path))
+
+        assert result.status == 0
+        launch.assert_called_once()
+        assert launch.call_args.args[0] == f'"{launcher}" "query" "fixture-graph" "{path}"'
+
+    @pytest.mark.integration
+    def test_child_receives_unicode_path_as_one_argument(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Round-trip through the host shell, including the provider's %* forwarding on native Windows."""
+        launcher = tmp_path / "codemap-py.cmd"
+        monkeypatch.setenv("CODEMAP_PYTHON", sys.executable)
+        probe = "import sys; print(ascii(sys.argv[1:]))"
+        windows = f'@echo off\r\n"%CODEMAP_PYTHON%" -I -c "{probe}" %*\r\n'
+        posix = f'#!/bin/sh\nexec "$CODEMAP_PYTHON" -I -c "{probe}" "$@"\n'
+        launcher.write_bytes((windows if os.name == "nt" else posix).encode("ascii"))
+        launcher.chmod(launcher.stat().st_mode | stat.S_IXUSR)
+        path = "tests/unit dir/test_café٢.py"
+
+        result = cp._run_query(str(launcher), ("fixture-graph", path))
+
+        assert result.status == 0
+        assert result.stdout.splitlines() == [ascii(["query", "fixture-graph", path])]
+
+    @pytest.mark.parametrize(
+        ("page", "projection", "accepted"),
+        [
+            pytest.param(1252, b"?", True, id="unrepresentable-letter"),
+            pytest.param(936, b"\x96|", True, id="multibyte-trail"),
+            pytest.param(1252, b"|", False, id="ansi-best-fit"),
+            pytest.param(437, b"!", False, id="oem-best-fit"),
+            pytest.param(932, b"\x81", False, id="incomplete-conversion"),
+            pytest.param(1250, None, False, id="unavailable-page"),
+        ],
+    )
+    def test_windows_checks_decoded_best_fit(
+        self, page: int, projection: bytes | None, accepted: bool, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Check the actual mapped character on each page, even outside the current locale."""
+        monkeypatch.setattr(ccm, "os", SimpleNamespace(name="nt"))
+
+        def encode(number: int, text: str, errors: str) -> tuple[bytes, int]:
+            assert errors == "replace"
+            data = projection if number == page else b"?"
+            if data is None:
+                raise OSError("code page unavailable")
+            return data, len(text)
+
+        def decode(number: int, data: bytes, errors: str, final: bool) -> tuple[str, int]:
+            assert errors == "strict"
+            assert final
+            encoding = f"cp{page}" if number == page else "ascii"
+            return data.decode(encoding, errors), len(data)
+
+        monkeypatch.setattr(ccm, "codecs", SimpleNamespace(code_page_encode=encode, code_page_decode=decode))
+        assert ccm.launcher_accepts("provider.cmd", ["東"], unicode_paths=True) is accepted
 
     def test_plain_arguments_reach_launcher(self) -> None:
         """Module names, flags and ordinary paths pass to the batch launcher unchanged."""
@@ -761,48 +861,40 @@ class TestIsolatedProcess:
         assert (result.returncode, result.stdout) == (0, "")
 
 
-def test_launcher_timeout_stops_tree_without_inherited_stdout_pipe(monkeypatch):
-    """Kill the Windows batch tree while the launcher still identifies the query process."""
-    events = []
-    process = mock.MagicMock(spec=subprocess.Popen)
+@mock.patch.object(subprocess, "Popen", autospec=True)
+def test_launcher_timeout_bounds_pipe_drain(launch, monkeypatch, tmp_path):
+    """Stop the query tree, then abandon inherited pipes after a bounded second read."""
+    monkeypatch.setattr(_path_executable, "_WINDOWS", True)
+    monkeypatch.setenv("SystemRoot", str(tmp_path))
+    taskkill = str(tmp_path / "System32" / "taskkill.exe")
+    Path(taskkill).parent.mkdir()
+    Path(taskkill).touch()
+    process = launch.return_value
     process.pid = 42
-    process.wait.side_effect = [subprocess.TimeoutExpired("provider.cmd", 60), 1]
-    process.kill.side_effect = lambda: events.append("launcher only")
-    taskkill = "C:/Windows/System32/taskkill.exe"
-    run = subprocess.run
+    process.communicate.side_effect = subprocess.TimeoutExpired("provider.exe", 60)
+    original = subprocess.run
+    events = []
 
     def supervise(argv, **kwargs):
-        """Record tree termination before the parent is reaped."""
-        if argv[0] == "provider.cmd":
-            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+        """Record Windows tree cleanup without starting a system tool."""
         if argv[0] != taskkill:
-            return run(argv, **kwargs)
+            return original(argv, **kwargs)
         events.append(argv)
         return subprocess.CompletedProcess(argv, 0)
 
-    launch = mock.Mock(spec=subprocess.Popen, return_value=process)
-    monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setattr(ccm, "find_executable", lambda name: taskkill if name == "taskkill" else None)
-    monkeypatch.setattr(subprocess, "Popen", launch)
     monkeypatch.setattr(subprocess, "run", supervise)
-    assert cp._run_query("provider.cmd", ("central",)).status == 124
-    assert events == [[taskkill, "/PID", "42", "/T", "/F"]]
-    assert launch.call_args.kwargs["stdout"] != subprocess.PIPE
-    assert process.wait.call_args_list[0] == mock.call(timeout=60)
+    assert cp._run_query("C:/tools/provider.exe", ("central",)).status == 124
+    assert events == [[taskkill, "/T", "/F", "/PID", "42"]]
+    assert process.communicate.call_args_list == [mock.call(None, timeout=60), mock.call(timeout=5)]
+    process.wait.assert_called_once_with(timeout=5)
 
 
-def test_signal_exit_matches_shell(monkeypatch):
+@mock.patch.object(subprocess, "Popen", autospec=True)
+def test_signal_exit_matches_shell(launch):
     """A last query terminated by SIGTERM must exit with status 143."""
-    run = subprocess.run
-
-    def terminated(argv, **kwargs):
-        """Report POSIX signal termination without signalling the test runner."""
-        if argv[0] != "provider":
-            return run(argv, **kwargs)
-        return subprocess.CompletedProcess(argv, -15, b"")
-
-    monkeypatch.setattr(subprocess, "run", terminated)
-    assert cp._run_query("provider", ("xrefs", "pkg")).status == 143
+    launch.return_value.returncode = -15
+    launch.return_value.communicate.return_value = (b"", b"")
+    assert cp._run_query("/tools/provider", ("xrefs", "pkg")).status == 143
 
 
 def test_baseline_finishes_before_changed_module_lookup(indexed, monkeypatch):
@@ -856,28 +948,32 @@ def test_leading_dash_file_preserves_independent_queries(indexed, monkeypatch, p
     assert recorder.queries == [*_TABLE[profile]["module"][:-1], ("fixture-graph", "-cases/test_api.py")]
 
 
-def test_failed_tree_cleanup_stops_following_queries(indexed, monkeypatch, capsys):
-    """Even a failed fallback kill must stop the preflight before another query starts."""
-    process = mock.MagicMock(spec=subprocess.Popen)
-    process.pid = 42
-    process.wait.side_effect = subprocess.TimeoutExpired("provider.cmd", 60)
-    process.kill.side_effect = PermissionError("access denied")
-    launch = mock.Mock(spec=subprocess.Popen, return_value=process)
-    monkeypatch.setattr(cp, "find_executable", lambda name: "provider.cmd" if name == "codemap-py" else None)
-    monkeypatch.setattr(ccm, "find_executable", lambda name: "taskkill.exe")
-    monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setattr(subprocess, "Popen", launch)
-    run = subprocess.run
+@mock.patch.object(ccm, "run_bounded", autospec=True, side_effect=subprocess.TimeoutExpired("provider.cmd", 60))
+def test_unconfirmed_batch_cleanup_stops_following_queries(run, indexed, monkeypatch, capsys):
+    """A batch timeout without proof of tree cleanup must stop preflight before another query starts."""
     monkeypatch.setattr(
-        subprocess,
-        "run",
-        lambda argv, **kwargs: (
-            subprocess.CompletedProcess(argv, 1) if argv[0] == "taskkill.exe" else run(argv, **kwargs)
-        ),
+        cp, "find_executable", lambda name: str(indexed / "provider.cmd") if name == "codemap-py" else None
     )
+    monkeypatch.setattr(sys, "platform", "win32")
     assert cp.main(["--profile", "challenger", "--module", "pkg"]) == 124
-    assert launch.call_count == 1
+    run.assert_called_once()
     assert "cannot confirm query tree termination" in capsys.readouterr().err
+
+
+def test_confirmed_batch_cleanup_runs_remaining_queries(indexed, monkeypatch, capsys):
+    """Only the timed-out query fails when the Windows launcher confirmed tree termination."""
+    provider = str(indexed / "provider.cmd")
+    monkeypatch.setattr(cp, "find_executable", lambda name: provider if name == "codemap-py" else None)
+    monkeypatch.setattr(sys, "platform", "win32")
+    timeout = subprocess.TimeoutExpired(provider, 60)
+    timeout.cleanup_confirmed = True
+    second = subprocess.CompletedProcess(provider, 0, stdout=b"dependent\n")
+    with mock.patch.object(ccm, "run_bounded", autospec=True, side_effect=[timeout, second]) as run:
+        assert cp.main(["--profile", "challenger", "--module", "pkg"]) == 0
+    assert run.call_args.args[0] == f'"{provider}" "query" "rdeps" "pkg"'
+    output = capsys.readouterr()
+    assert output.out == "dependent\n"
+    assert "status 124" in output.err
 
 
 def test_git_root_preserves_embedded_carriage_return(tmp_path, monkeypatch):

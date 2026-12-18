@@ -49,7 +49,13 @@ import sys
 from dataclasses import asdict, dataclass, field
 from fnmatch import fnmatch
 from pathlib import Path
-from shutil import which
+
+# Make trusted bin siblings available when the entry point runs under python -I.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 
 #: CLEAN_ARGS is a numeric PR identifier — accept digits only to guard against
 #: argv injection into the gh diff path glob. Mirrors Step 1 PR-number validation.
@@ -110,7 +116,7 @@ class OssSignals:
 
 
 def _resolve(cmd: str) -> str:
-    """Resolve a CLI tool to its absolute path.
+    """Resolve a CLI tool to its absolute path, never to a same-named file that merely sits in the current directory.
 
     Args:
         cmd: Bare executable name (e.g. ``"gh"``).
@@ -122,11 +128,10 @@ def _resolve(cmd: str) -> str:
         FileNotFoundError: If ``cmd`` is not on ``PATH``.
 
     Examples:
-        >>> import shutil
-        >>> _resolve(sys.executable) == shutil.which(sys.executable)
+        >>> _resolve(sys.executable) == find_on_path(sys.executable)
         True
     """
-    p = which(cmd)
+    p = find_on_path(cmd)
     if p is None:
         raise FileNotFoundError(f"executable not found on PATH: {cmd}")
     return p
@@ -146,16 +151,10 @@ def _run(cmd: list[str], timeout: int) -> str | None:
         No doctest — subprocess-dependent; covered by pytest.
     """
     try:
-        proc = subprocess.run(  # noqa: S603
-            cmd,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=timeout,
-        )
+        proc = run_bounded(program_command(cmd[0], cmd[1:]), timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return proc.stdout if proc.returncode == 0 else None
+    return proc.stdout.decode("utf-8") if proc.returncode == 0 else None
 
 
 def _split_diff_sections(diff_text: str) -> list[tuple[str, str]]:

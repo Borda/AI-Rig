@@ -87,7 +87,7 @@ INPUT_FILE="${TMPDIR:-/tmp}/dev-debug-arguments-${CSID}.txt"
 ARGUMENT_BLOB=$(cat "$INPUT_FILE" && printf x) || exit 1
 ARGUMENT_BLOB=${ARGUMENT_BLOB%x}  # preserve trailing newlines without evaluating the text
 python -I "$PLUGIN_ROOT/bin/extract-keep-flag.py" dev-debug "$ARGUMENT_BLOB"  # timeout: 5000 — parses --keep, clears stale contract
-rm -f "${TMPDIR:-/tmp}/dev-debug-hypotheses-${CSID}" "${TMPDIR:-/tmp}/dev-debug-hypotheses-${CSID}.rec" "${TMPDIR:-/tmp}/dev-debug-diag-file-${CSID}"  # timeout: 3000 — fresh invocation only; a resumed step must keep its diagnosis path
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "${TMPDIR:-/tmp}/dev-debug-hypotheses-${CSID}" "${TMPDIR:-/tmp}/dev-debug-hypotheses-${CSID}.rec" "${TMPDIR:-/tmp}/dev-debug-diag-file-${CSID}" || exit $?  # timeout: 3000 — fresh invocation only; a resumed step must keep its diagnosis path
 printf 'Hypothesis ledger: %s\nHypothesis record: %s\n' "${TMPDIR:-/tmp}/dev-debug-hypotheses-${CSID}" "${TMPDIR:-/tmp}/dev-debug-hypotheses-${CSID}.rec"
 python -I "$PLUGIN_ROOT/bin/dev_parse_args.py" \
     --skill debug --write-files "$ARGUMENT_BLOB"  # timeout: 10000
@@ -474,6 +474,7 @@ If confidence low: propose targeted probe (minimal script, added log statement, 
 
 ```bash
 # timeout: 8000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r CODEMAP_CURRENCY  2>/dev/null < "${TMPDIR:-/tmp}/dev-codemap-currency-${CSID}" || CODEMAP_CURRENCY="no_index"
 if [ "$CODEMAP_CURRENCY" = "stale" ]; then export SCAN_NO_AUTOBUILD=1; fi
@@ -481,11 +482,12 @@ IFS= read -r CODEMAP_ENABLED  2>/dev/null < "${TMPDIR:-/tmp}/dev-debug-codemap-e
 SUSPECT=""  # set to confirmed Step 3 hypothesis as module.path::function (fn known) or bare module.path — same shape as TARGET_MODULE
 if [ -z "$SUSPECT" ]; then
     echo "⚠ SUSPECT not resolved — skipping Test Impact query and section"
-    rm -f ${TMPDIR:-/tmp}/dev-debug-test-impact-${CSID}
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "${TMPDIR:-/tmp}/dev-debug-test-impact-${CSID}"
 elif [ "$CODEMAP_ENABLED" = "true" ] && command -v codemap-py >/dev/null 2>&1; then
-    codemap-py query test-impact "$SUSPECT" 2>/dev/null | tee ${TMPDIR:-/tmp}/dev-debug-test-impact-${CSID}
+    # writer replaces a planted link or FIFO at the name, never writes through it; file appears once the query ends
+    codemap-py query test-impact "$SUSPECT" 2>/dev/null | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-debug-test-impact-${CSID}" - && cat "${TMPDIR:-/tmp}/dev-debug-test-impact-${CSID}"
 else
-    rm -f ${TMPDIR:-/tmp}/dev-debug-test-impact-${CSID}  # no query — fix falls back to its own live query
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "${TMPDIR:-/tmp}/dev-debug-test-impact-${CSID}"  # no query — fix falls back to its own live query
 fi
 ```
 
@@ -506,6 +508,7 @@ Evidence: [key signals that confirmed the hypothesis]
 **Write diagnosis to file** before handing off — enables `/develop:fix` to skip Step 1 analysis via `--diagnosis <path>`:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r SLUG < "${TMPDIR:-/tmp}/dev-debug-slug-${CSID}" 2>/dev/null || SLUG=""  # Run slug from the Mode selection block — same name as the .temp/debug/ files
 [ -n "$SLUG" ] || { echo "! BLOCKED — dev-debug-slug sentinel missing; re-run the Mode selection block"; exit 1; }
@@ -522,7 +525,8 @@ if [ -z "$DIAG_FILE" ]; then
     done
 fi
 mkdir -p "$_DIAG_BASE/.plans/active"
-echo "$DIAG_FILE" | tee "${TMPDIR:-/tmp}/dev-debug-diag-file-${CSID}"  # later blocks (Test Impact append, handoff) reload it — bash state is lost between calls
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-debug-diag-file-${CSID}" -- "$DIAG_FILE" || exit $?
+printf '%s\n' "$DIAG_FILE"
 ```
 
 Write `$DIAG_FILE` with this structure:
@@ -587,8 +591,12 @@ Hand off: `-> /develop:fix --diagnosis $DIAG_FILE`. Root cause already known —
 Clear the contract in the current worktree before calling `ExitWorktree`. The contract reader in `rule-inject.js` resolves `.temp/state` from `process.cwd()`.
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-rm -f .temp/state/skill-contract.md "${TMPDIR:-/tmp}/dev-debug-hypotheses-${CSID}" "${TMPDIR:-/tmp}/dev-debug-hypotheses-${CSID}.rec"  # clear contract + ledger — skill complete (compaction-contract.md §Lifecycle)  # timeout: 5000
+# both clears always run, as one rm did; either failing fails the block
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "${TMPDIR:-/tmp}/dev-debug-hypotheses-${CSID}" "${TMPDIR:-/tmp}/dev-debug-hypotheses-${CSID}.rec"; _RM_EXIT=$?
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --clear || exit $?  # clear contract + ledger — skill complete (compaction-contract.md §Lifecycle)  # timeout: 5000
+exit "$_RM_EXIT"
 ```
 
 **Worktree exit** — `WORKTREE_ENABLED=true`: diagnosis file already lives in main tree (§Deliverable). Follow `worktree-isolation.md` §Exit — capture branch, call `ExitWorktree(action="keep")`, append `Worktree` block to report. Follow-up `/develop:fix` then runs in main tree against main-tree `$DIAG_FILE`. Never auto-merge.

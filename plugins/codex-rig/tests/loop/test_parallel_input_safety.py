@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -100,22 +102,38 @@ def test_event_queue_retains_at_most_two_maximum_frames() -> None:
     assert reviewer.MAX_BUFFERED_EVENT_BYTES <= 26 * 1024 * 1024
 
 
-def test_mcp_discovery_reads_configuration_without_starting_app_server(tmp_path: Path) -> None:
+@pytest.mark.parametrize("windows", [False, True])
+def test_mcp_discovery_reads_configuration_without_starting_app_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, windows: bool
+) -> None:
     """Disable only servers that exist under the reviewer's own configuration."""
     reviewer = load_module_registered("reviewer_discovery_safety", SHARED / "local_reviewer_wave.py")
 
-    def list_servers(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    # Simulate Windows finding a checkout-local executable before the installed one.
+    installed = tmp_path / "bin" / ("codex.exe" if windows else "codex")
+    installed.parent.mkdir()
+    installed.touch()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", str(installed.parent))
+    monkeypatch.setenv("PATHEXT", ".exe")
+    monkeypatch.setattr(sys.modules["_path_executable"], "_WINDOWS", windows)
+    found = tmp_path / "codex.exe" if windows else installed
+    monkeypatch.setattr(shutil, "which", lambda name: str(found) if name == "codex" else None)
+
+    def list_servers(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        """Return the configuration visible under the requested plugin settings."""
         servers = [{"name": "local", "enabled": True}]
         if "features.plugins=false" not in argv:
             servers.append({"name": "plugin_only", "enabled": True})
-        return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(servers))
+        return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(servers).encode(), stderr=b"")
 
-    with mock.patch.object(reviewer.subprocess, "run", autospec=True, side_effect=list_servers) as run:
+    with mock.patch.object(reviewer, "run_bounded", autospec=True, side_effect=list_servers) as run:
         names = reviewer._discover_mcp_servers(Path("codex"), tmp_path, time.monotonic() + 1)
+    run.assert_called_once()
     discovery = run.call_args.args[0]
     launch = reviewer._server_command(Path("codex"), names)
     assert names == ["local"]
-    assert discovery[:4] == ["codex", "mcp", "list", "--json"]
+    assert discovery[:4] == [str(installed), "mcp", "list", "--json"]
     assert launch == ["codex", "app-server", "--stdio", *discovery[4:], "-c", "mcp_servers.local.enabled=false"]
     assert run.call_args.kwargs["timeout"] <= 1
 

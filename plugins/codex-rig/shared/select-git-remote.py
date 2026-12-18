@@ -61,6 +61,7 @@ sys.pycache_prefix = (not sys.flags.ignore_environment and os.environ.get("CODEX
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from _path_executable import program_command, run_bounded  # noqa: E402
 from collect_pr import _github_remote_identity, _tracking_remote_urls  # noqa: E402
 
 #: Local selection supports literal GitHub names with leading punctuation, including organization .github repositories.
@@ -111,7 +112,7 @@ def read_remotes(cwd: Path) -> dict[str, list[str]]:
 
     def git(*args: str, optional: bool = False) -> str:
         """Preserve Git's record delimiters and distinguish missing configuration from command failure."""
-        result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, check=False, timeout=30)  # noqa: S603, S607 - local Git queries, argv only
+        result = run_bounded(program_command("git", [*args]), cwd=cwd, timeout=30)
         if optional and result.returncode == 1:
             return ""
         result.check_returncode()

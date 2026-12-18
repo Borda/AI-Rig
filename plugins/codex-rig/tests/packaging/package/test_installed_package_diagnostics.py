@@ -55,7 +55,7 @@ def _write_probe(root: Path, source: str) -> None:
 def _run_child(root: Path, env: dict[str, str], *pytest_args: str) -> subprocess.CompletedProcess[str]:
     """Run one bounded child pytest in ``root`` and capture both streams as text."""
     return subprocess.run(
-        [sys.executable, "-u", "-m", "pytest", *pytest_args],
+        [sys.executable, "-u", "-m", "pytest", "-p", "no:rerunfailures", *pytest_args],
         cwd=root,
         env=env,
         capture_output=True,
@@ -129,7 +129,7 @@ def launch_probe(
         progress_path = root / "progress.log"
         stream = progress_path.open("wb")
         process = subprocess.Popen(
-            [sys.executable, "-u", "-m", "pytest", "-q", "-n", "2", "test_probe.py"],
+            [sys.executable, "-u", "-m", "pytest", "-p", "no:rerunfailures", "-q", "-n", "2", "test_probe.py"],
             cwd=root,
             env=env,
             stdout=stream,

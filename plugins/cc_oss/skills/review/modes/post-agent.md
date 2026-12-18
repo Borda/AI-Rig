@@ -344,11 +344,9 @@ if [[ -s "$_RUN_DIR/snapshot-dir.txt" ]]; then
 fi
 FILL_GAPS_MODE=false
 [[ "$_RUN_MODE" == fill-gaps ]] && FILL_GAPS_MODE=true
-{
-    printf 'FILL_GAPS_MODE=%s\n' "$FILL_GAPS_MODE"
-    [ -z "$_WORKTREE" ] || printf 'WT_ENABLED=true\n'
-    [ -z "$REPLY_MODE" ] || printf 'REPLY_MODE=%s\n' "$REPLY_MODE"
-} | tee -a "${TMPDIR:-/tmp}/oss-review-flags-${CSID}" || exit 1
+_RESTORED_FLAGS=$(printf 'FILL_GAPS_MODE=%s\n' "$FILL_GAPS_MODE"; [ -z "$_WORKTREE" ] || echo WT_ENABLED=true; [ -z "$REPLY_MODE" ] || printf 'REPLY_MODE=%s\n' "$REPLY_MODE")
+printf '%s\n' "$_RESTORED_FLAGS" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --append "${TMPDIR:-/tmp}/oss-review-flags-${CSID}" - || exit $?
+printf '%s\n' "$_RESTORED_FLAGS"
 ```
 
 **Publication gate** — after a publication summary, before Step 5b. `--publish` verifies the selected allocation, frozen `head-sha.txt` and run mode before release. Run the deterministic intake check and the `--producer` rules: require `Review contract: 1`, merge-ready `findings.jsonl` with known severities and unique ids, and the allowed producer states in `modes/verdict-states.md`. For a fresh fan-out, require `lineup.md`, exactly one completed or missing assessment for every recorded spawned role, and the full generated disclosures in visible Review Confidence text. An UNVERIFIED candidate requires `missing_capability_kind`. A `FILL_GAPS_MODE=true` run adds `--fill-gaps`: this route uses the sealed plan instead of `lineup.md`, requires the plan's `head_sha` to equal the frozen head, and preserves the existing records for verbatim carried candidates. The terminal REJECT route uses the parent publisher above.

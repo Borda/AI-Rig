@@ -1,4 +1,4 @@
-<!-- file: codemap-prescan.md — consumers: dispatch-closeout.md -->
+<!-- file: codemap-prescan.md — consumers: dispatch-closeout.md, dispatch-phase1.md -->
 
 <!-- fragment — no <workflow> wrapper; executed inline at the pointers in dispatch-prelude.md and dispatch-phase1.md -->
 

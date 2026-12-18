@@ -16,7 +16,7 @@ import pytest
 import review_impact_tier as rit
 
 
-@mock.patch("review_impact_tier.subprocess.run", autospec=True)
+@mock.patch("review_impact_tier.run_bounded", autospec=True)
 @mock.patch("_path_executable.shutil.which", new=mock.create_autospec(shutil.which, return_value="/usr/bin/codemap-py"))
 class TestRunFnBlastQnameGuard:
     """run_fn_blast: option-shaped or whitespace-bearing names are refused before the subprocess call."""

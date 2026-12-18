@@ -77,6 +77,7 @@ sys.pycache_prefix = (not sys.flags.ignore_environment and os.environ.get("CODEX
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _path_executable import program_command, run_bounded  # noqa: E402
 from adversarial_loop import (  # noqa: E402
     LoadedLedger,
     ledger_digest,
@@ -107,18 +108,18 @@ _ChildSnapshot = tuple[dict[str, Any], dict[str, Any]]
 def _git(repository: Path, *arguments: str) -> bytes:
     """Read one local Git result and fail when source inspection is incomplete."""
     bulk_patch = "--binary" in arguments and "--" in arguments and len(arguments[arguments.index("--") + 1 :]) > 1
-    result = subprocess.run(  # noqa: S603 - argv list, no shell
-        [  # noqa: S607 - argv list, no shell; tool resolved via PATH on purpose
+    result = run_bounded(
+        program_command(
             "git",
-            "-c",
-            "core.fsmonitor=false",
-            "-C",
-            os.fspath(repository),
-            "--literal-pathspecs",
-            *canonical_diff_arguments(arguments),
-        ],
-        capture_output=True,
-        check=False,
+            [
+                "-c",
+                "core.fsmonitor=false",
+                "-C",
+                os.fspath(repository),
+                "--literal-pathspecs",
+                *canonical_diff_arguments(arguments),
+            ],
+        ),
         timeout=120 if bulk_patch else 30,
         env=canonical_diff_environment() if arguments and arguments[0] == "diff" else None,
     )
@@ -211,21 +212,21 @@ def _safe_output(repository: Path, output: Path) -> Path:
         relative = destination.relative_to(repository.resolve()).as_posix()
     except ValueError:
         return destination
-    ignored = subprocess.run(  # noqa: S603 - argv list, no shell
-        [  # noqa: S607 - argv list, no shell; tool resolved via PATH on purpose
+    ignored = run_bounded(
+        program_command(
             "git",
-            "-c",
-            "core.fsmonitor=false",
-            "-C",
-            os.fspath(repository),
-            "check-ignore",
-            "-q",
-            "--no-index",
-            "--",
-            relative,
-        ],
-        capture_output=True,
-        check=False,
+            [
+                "-c",
+                "core.fsmonitor=false",
+                "-C",
+                os.fspath(repository),
+                "check-ignore",
+                "-q",
+                "--no-index",
+                "--",
+                relative,
+            ],
+        ),
         timeout=30,
     )
     if ignored.returncode != 0:
@@ -1661,11 +1662,9 @@ def _validate_child_result(result_path: Path, result: dict[str, Any], evidence: 
 
 def _check_child_artifacts(result_path: Path, result: dict[str, Any], evidence: dict[str, Any]) -> _ChildSnapshot:
     """Keep the child artifact gate bounded and return its authenticated snapshot over the pipe."""
-    checked = subprocess.run(  # noqa: S603 - argv list, no shell
+    checked = run_bounded(
         [sys.executable, "-I", str(Path(__file__).resolve()), "_validate-child", str(result_path)],
         input=json.dumps((result, evidence)).encode("utf-8"),
-        capture_output=True,
-        check=False,
         timeout=60,
     )
     if checked.returncode:

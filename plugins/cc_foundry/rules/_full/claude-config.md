@@ -81,12 +81,20 @@ echo "$RUN_DIR" > "${TMPDIR:-/tmp}/oss-review-run-dir-${CLAUDE_SESSION_ID:-$_SHE
 
 Cross-bash-block state (Bash tool state doesn't persist across separate tool invocations in a skill) persists via `${TMPDIR:-/tmp}/<name>` sentinel files. `/tmp` is machine-global, not project- or session-scoped — a bare name collides if two Claude Code sessions run the same skill concurrently.
 
-**Rule**: every bash block touching sentinels derives the session token once (first line), then every sentinel name takes `-${CSID}` as its **terminal** suffix (after any dynamic part, after any extension):
+**Rule**: derive the session token once at the start of each Bash block touching sentinels, immediately after any plugin resolver. Every sentinel name takes `-${CSID}` as its **terminal** suffix (after any dynamic part or extension). Use `write_sentinel.py` for writes, resets, appends and removal. A session suffix prevents collisions but another user can still plant a link at the name before a shell redirect.
 
 ```bash
-# ✓ correct — session-scoped, safe under concurrent sessions
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-echo "$RUN_DIR" > "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" "$RUN_DIR" || exit $?
+
+# Reset a ledger once at startup, then append each record with its newline.
+LEDGER="${TMPDIR:-/tmp}/oss-review-verdicts-${CSID}"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$LEDGER" || exit $?
+printf '%s\n' "$VERDICT" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --append "$LEDGER" - || exit $?
+
+# At completion only
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$LEDGER" "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" || exit $?
 
 # ✗ wrong — bare name collides; ✗ wrong — CLAUDE_SESSION_ID doesn't exist, $$ is a new PID per Bash call
 ```
@@ -103,13 +111,13 @@ IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null 
 RUN_DIR=$(cat "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || echo "")
 ```
 
-`read` takes the first line only, exits non-zero on a file without trailing newline — safe here since sentinel writes use `echo` (single line + newline); always append `|| VAR=<default>` for the missing-file case. Multi-line payloads (JSON blobs, report content) aren't sentinels — keep `$(cat ...)` there, expect the prompt.
+`read` takes the first line only and exits non-zero without a trailing newline. A replacement write adds a newline for a single value argument and copies stdin verbatim for `-`; `--append` adds none, so a line append pipes `printf '%s\n' "$RECORD" | write_sentinel.py --append PATH -`. Always append `|| VAR=<default>` for the missing-file case. Multi-line payloads (JSON blobs, report content) aren't sentinels — keep `$(cat ...)` there, expect the prompt.
 
 - `export` (not plain assignment) — python/node children invoked in the same block must see `CSID`
 - Python scripts: `_CSID = os.environ.get("CSID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "shared"` — never `os.getppid()`; temp base via `os.environ.get("TMPDIR") or (tempfile.gettempdir() if os.name == "nt" else "/tmp")` (= shell `${TMPDIR:-/tmp}`)
 - Applies to every new sentinel added to any skill, hook, or bin script
 - Args-derived suffixes alone (e.g. `${CLEAN_ARGS}`, a PR number) are not sufficient — two sessions in two *different* projects invoking the same skill with the same args still collide; `-${CSID}` is still required alongside them, not instead of them
-- Cleanup (`rm -f`) at skill completion must target the exact session-scoped filename, never a glob that could match another session's sentinel of the same base name
+- Cleanup with `write_sentinel.py --remove` at skill completion must target the exact session-scoped filename, never a glob that could match another session's sentinel of the same base name
 
 Cross-OS notes, exemption list (`mktemp` templates, non-CC-runtime sentinels), and existing-debt/migration-plan pointer: `_full/claude-config.md`.
 

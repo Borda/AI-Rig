@@ -9,7 +9,9 @@ import json
 import shutil
 import subprocess
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from unittest import mock
 
+import _path_executable
 import cost_analyzer as ca
 import efficiency_measured as em
 import pytest
@@ -1422,6 +1424,23 @@ class TestMain:
         out = capsys.readouterr().out
         assert "after call 1:" in out
         assert "call 1: " in out
+
+    def test_windows_repo_root_uses_path_git(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A checkout-local Git hit must be discarded even if the native finder returns it first."""
+        checkout = tmp_path / "checkout"
+        checkout.mkdir()
+        tools = tmp_path / "installed"
+        tools.mkdir()
+        (tools / "git.EXE").touch()
+        (checkout / "git.EXE").touch()
+        monkeypatch.chdir(checkout)
+        monkeypatch.setenv("PATH", str(tools))
+        monkeypatch.setenv("PATHEXT", ".EXE")
+        monkeypatch.setattr(_path_executable, "_WINDOWS", True)
+        monkeypatch.setattr(shutil, "which", lambda name, **kwargs: str(checkout / "git.EXE"))
+        with mock.patch.object(subprocess, "Popen", autospec=True, side_effect=FileNotFoundError) as launch:
+            assert em._repo_root().samefile(checkout)
+        assert Path(launch.call_args.args[0][0]).samefile(tools / "git.EXE")
 
     @pytest.mark.skipif(shutil.which("git") is None, reason="git not on PATH")
     def test_repo_root_inside_a_worktree_is_the_main_checkout(

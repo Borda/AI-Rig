@@ -62,6 +62,10 @@ sys.pycache_prefix = (not sys.flags.ignore_environment and os.environ.get("CODEX
     Path(__file__).resolve()
 )
 
+
+if str(Path(__file__).resolve().parents[2] / "shared") not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared"))
+from _path_executable import program_command, run_bounded, system_program  # noqa: E402
 from live_contract import (  # noqa: E402
     Layout,
     build_prompt,
@@ -265,16 +269,10 @@ def _require_local_subscription_run() -> None:
     if os.environ.get("OPENAI_API_KEY") or os.environ.get("CODEX_API_KEY"):
         raise SystemExit("live-paid-run-api-key-auth-disallowed")
     try:
-        status = subprocess.run(
-            ["codex", "login", "status"],  # noqa: S607 - argv list, no shell; tool resolved via PATH on purpose
-            text=True,
-            capture_output=True,
-            check=False,
-            timeout=10,
-        )
+        status = run_bounded(program_command("codex", ["login", "status"]), timeout=10)
     except subprocess.TimeoutExpired as error:
         raise SystemExit("live-paid-run-login-status-timeout") from error
-    output = f"{status.stdout}\n{status.stderr}"
+    output = (status.stdout + b"\n" + status.stderr).decode("utf-8", "replace")
     if status.returncode != 0 or "Logged in using ChatGPT" not in output:
         raise SystemExit("live-paid-run-requires-chatgpt-subscription-login")
 
@@ -288,14 +286,10 @@ def _signal_process_tree(process: subprocess.Popen[str], force: bool) -> str | N
         if force:
             process.kill()
             return "process-tree cleanup unproven: forced parent-only fallback"
-        cleanup = subprocess.run(  # noqa: S603 - argv list, no shell
-            ["taskkill", "/PID", str(process.pid), "/T", "/F"],  # noqa: S607 - argv list, no shell; tool resolved via PATH on purpose
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=2,
-            check=False,
-        )
+        taskkill = system_program("taskkill.exe")
+        if not taskkill:
+            return "process-tree cleanup unproven: taskkill unavailable"
+        cleanup = run_bounded(program_command(taskkill, ["/PID", str(process.pid), "/T", "/F"]), timeout=30)
         if cleanup.returncode != 0:
             return f"process-tree cleanup unproven: taskkill exited {cleanup.returncode}"
     except ProcessLookupError:
@@ -324,6 +318,7 @@ def _terminate_process_group(
         if cleanup_note:
             notes.append(cleanup_note)
         try:
+            # launch-ok: bounded drain during tree cleanup, reader threads own the pipes.
             stdout, stderr = process.communicate(timeout=2)
             break
         except subprocess.TimeoutExpired as error:
@@ -360,7 +355,7 @@ def _wait_for_process(
 ) -> str | None:
     """Wait for the process and its pipes within the same output and wall-clock budgets."""
     while process.poll() is None or any(reader.is_alive() for reader in readers):
-        if exceeded.wait(timeout=0.05):
+        if exceeded.wait(0.05):
             return "output limit exceeded"
         if time.monotonic() >= deadline:
             return "timeout"
@@ -406,8 +401,9 @@ def _run_bounded_process(
         env: Explicit environment for untrusted gates; ``None`` inherits the model runner's authentication.
     """
     started = time.monotonic()
+    # launch-ok: enforce the live output ceiling and terminate the process group on excess.
     process = subprocess.Popen(  # noqa: S603 - argv list, no shell
-        argv,
+        program_command(argv[0], argv[1:]),
         cwd=cwd,
         stdin=stdin,
         env=env,

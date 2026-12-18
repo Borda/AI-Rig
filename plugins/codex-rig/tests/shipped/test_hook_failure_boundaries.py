@@ -125,7 +125,8 @@ def startup_package(tmp_path: Path) -> Path:
     (root / "hooks").mkdir(parents=True)
     (root / "scripts").mkdir()
     (root / "shared").mkdir()
-    shutil.copy2(PLUGIN_ROOT / "shared" / "github_read.py", root / "shared" / "github_read.py")
+    for helper in ("github_read.py", "_path_executable.py"):
+        shutil.copy2(PLUGIN_ROOT / "shared" / helper, root / "shared")
     shutil.copy2(PLUGIN_ROOT / "hooks" / "session_start.py", root / "hooks" / "session_start.py")
     (root / "scripts" / "manage_role_agents.py").write_text(
         'print(\'{"classification":"healthy"}\')\n', encoding="utf-8"

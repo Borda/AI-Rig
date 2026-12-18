@@ -16,21 +16,22 @@ from pathlib import Path
 import detect_codemap  # type: ignore[import-not-found]
 import pytest
 
-_CODEMAP = "/usr/bin/codemap-py"
+_CODEMAP = str(Path("tools") / "codemap-py")
+_PROBE = str(Path("tools") / "check-index-currency")
 
 
 @pytest.fixture(autouse=True)
 def _available_probe_response(monkeypatch: pytest.MonkeyPatch) -> None:
     """Let test-only probe executable paths report current while keeping git subprocesses real."""
-    original_run = subprocess.run
+    original_run = detect_codemap.run_bounded
 
-    def run(command: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+    def run(command: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess[bytes]:
         """Answer the provider boundary and delegate other commands to the real subprocess runner."""
-        if len(command) > 1 and command[1] in {_CODEMAP, "/usr/bin/check-index-currency"}:
-            return subprocess.CompletedProcess(command, 0, stdout='{"status":"current","reason":"verified"}')
+        if command[:3] == [sys.executable, str(Path.cwd() / _PROBE), "--index-path"]:
+            return subprocess.CompletedProcess(command, 0, stdout=b'{"status":"current","reason":"verified"}')
         return original_run(command, *args, **kwargs)
 
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(detect_codemap, "run_bounded", run)
 
 
 @pytest.fixture(autouse=True)
@@ -58,10 +59,8 @@ def _init_repo(path: Path) -> Path:
     """Create a git repository at *path* and return the root git itself reports."""
     path.mkdir(parents=True, exist_ok=True)
     subprocess.run(["git", "init", "-q"], cwd=path, check=True, capture_output=True)
-    top = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"], cwd=path, check=True, capture_output=True, text=True
-    ).stdout.strip()
-    return Path(top)
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=path, check=True, capture_output=True)
+    return Path(top.stdout.decode("utf-8").strip())
 
 
 def _repo_with_index(path: Path) -> Path:
@@ -73,14 +72,20 @@ def _repo_with_index(path: Path) -> Path:
     return root
 
 
-def _which_with_currency_probe(name: str) -> str:
-    """Expose both codemap-py and the currency probe executables."""
-    return "/usr/bin/check-index-currency" if name == "check-index-currency" else _CODEMAP
+#: The real lookup, captured before any test patches it.
+_REAL_WHICH = shutil.which
+
+
+def _which_with_currency_probe(name: str) -> str | None:
+    """Expose both codemap-py and the currency probe executables; ``git`` stays the installed one."""
+    if name == "git":
+        return _REAL_WHICH(name)
+    return {"codemap-py": _CODEMAP, "check-index-currency": _PROBE}.get(name)
 
 
 def _which_without_currency_probe(name: str) -> str | None:
-    """Expose codemap-py while making the optional currency probe absent."""
-    return None if name == "check-index-currency" else _CODEMAP
+    """Expose codemap-py while making the optional currency probe absent; ``git`` stays the installed one."""
+    return None if name == "check-index-currency" else _which_with_currency_probe(name)
 
 
 class TestMain:
@@ -177,7 +182,7 @@ class TestMain:
         the default ``.cache/codemap`` location; ``--force-off`` writes ``false`` regardless of codemap state. Every
         case exits 0 and records the verdict in ``<prefix>-codemap-enabled-<csid>``.
         """
-        which.return_value = codemap
+        which.side_effect = {"codemap-py": codemap, "check-index-currency": _PROBE}.get
         idx_dir = _make_index_dir(tmp_path, index_dir, *index_files)
         rc = detect_codemap.main(["--prefix", "test", "--proj", proj, "--idx-dir", str(idx_dir), *flags])
         assert rc == 0
@@ -205,13 +210,13 @@ class TestMain:
         Without codemap-py the hint is the plugin install command; with codemap-py but no index file it points at the
         scan command that builds one.
         """
-        which.return_value = codemap
+        which.side_effect = {"codemap-py": codemap}.get
         idx_dir = _make_index_dir(tmp_path, "idx", *index_files)
         rc = detect_codemap.main(["--prefix", "test", "--proj", "proj", "--idx-dir", str(idx_dir), "--strict"])
         assert rc == 1
         assert hint in capsys.readouterr().err
 
-    @mock.patch("_path_executable.shutil.which", autospec=True, return_value=_CODEMAP)
+    @mock.patch("_path_executable.shutil.which", autospec=True, side_effect=_which_with_currency_probe)
     def test_codemap_index_dir_env_var(self, which: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """``CODEMAP_INDEX_DIR`` sets the index directory when ``--idx-dir`` is absent."""
         idx_dir = _make_index_dir(tmp_path, "env-idx", "envproj.json")
@@ -237,19 +242,19 @@ class TestProjectRoot:
     """Anchor project discovery at the Git top-level directory."""
 
     @mock.patch(
-        "detect_codemap.subprocess.run",
+        "detect_codemap.run_bounded",
         autospec=True,
-        return_value=mock.Mock(returncode=0, stdout="/home/user/my-project\n"),
+        return_value=mock.Mock(returncode=0, stdout=b"/home/user/my-project\n"),
     )
     def test_git_success_returns_toplevel(self, run: mock.Mock) -> None:
         """A successful ``git rev-parse --show-toplevel`` yields the reported toplevel path, not the CWD."""
         assert detect_codemap._project_root() == Path("/home/user/my-project")
 
-    @mock.patch("detect_codemap.subprocess.run", autospec=True)
+    @mock.patch("detect_codemap.run_bounded", autospec=True)
     @pytest.mark.parametrize(
         "outcome",
         [
-            pytest.param(mock.Mock(returncode=128, stdout=""), id="nonzero-exit"),
+            pytest.param(mock.Mock(returncode=128, stdout=b""), id="nonzero-exit"),
             pytest.param(subprocess.TimeoutExpired("git", 5), id="timeout"),
             pytest.param(OSError("no git"), id="missing-binary"),
         ],
@@ -290,7 +295,7 @@ class TestResolveProj:
 class TestIndexAnchoring:
     """End-to-end index location, anchored at the git root and not the CWD."""
 
-    @mock.patch("_path_executable.shutil.which", autospec=True, return_value=_CODEMAP)
+    @mock.patch("_path_executable.shutil.which", autospec=True, side_effect=_which_with_currency_probe)
     def test_subdir_invocation_finds_root_anchored_index(
         self, which: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -309,7 +314,7 @@ class TestIndexAnchoring:
         assert _enabled(tmp_path) == "true\n"
         assert not (subdir / ".cache").exists(), "must not have probed a cwd-relative index dir"
 
-    @mock.patch("_path_executable.shutil.which", autospec=True, return_value=_CODEMAP)
+    @mock.patch("_path_executable.shutil.which", autospec=True, side_effect=_which_with_currency_probe)
     def test_non_ascii_repo_name_index_found(
         self, which: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -324,7 +329,7 @@ class TestIndexAnchoring:
         assert rc == 0
         assert _enabled(tmp_path) == "true\n"
 
-    @mock.patch("_path_executable.shutil.which", autospec=True, return_value=_CODEMAP)
+    @mock.patch("_path_executable.shutil.which", autospec=True, side_effect=_which_with_currency_probe)
     def test_directory_named_like_index_does_not_pass_gate(self, which: mock.Mock, tmp_path: Path) -> None:
         """A *directory* called ``<proj>.json`` is not an index.
 
@@ -341,7 +346,18 @@ class TestIndexAnchoring:
 class TestCurrency:
     """Currency probe failures disable unverified index use."""
 
-    @mock.patch("detect_codemap.subprocess.run", autospec=True, return_value=mock.Mock(returncode=0, stdout="not json"))
+    @mock.patch("_path_executable._WINDOWS", new=True)
+    @mock.patch("_path_executable.shutil.which", autospec=True, side_effect=_which_with_currency_probe)
+    def test_windows_lookup_anchors_probe_before_launch(
+        self, which: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A relative tool directory on Windows PATH yields an absolute probe command and a verified index."""
+        monkeypatch.chdir(tmp_path)
+        with mock.patch.object(detect_codemap, "run_bounded", wraps=detect_codemap.run_bounded) as run:
+            assert detect_codemap._check_currency(tmp_path / "proj.json") == ("current", "verified")
+        assert run.call_args.args[0][1] == str(Path.cwd() / "tools" / "check-index-currency")
+
+    @mock.patch("detect_codemap.run_bounded", autospec=True, return_value=mock.Mock(returncode=0, stdout=b"not json"))
     @mock.patch("_path_executable.shutil.which", autospec=True, side_effect=_which_with_currency_probe)
     def test_probe_failure_disables_unverified_index(
         self, which: mock.Mock, run: mock.Mock, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -374,7 +390,7 @@ def test_prefix_rejects_unsafe_names(prefix: str, tmp_path: Path) -> None:
     assert list(tmp_path.iterdir()) == []
 
 
-@mock.patch("detect_codemap.subprocess.run", autospec=True)
+@mock.patch("detect_codemap.run_bounded", autospec=True)
 @mock.patch("_path_executable.shutil.which", autospec=True, side_effect=_which_with_currency_probe)
 @pytest.mark.parametrize(
     ("code", "payload"),
@@ -393,11 +409,11 @@ def test_prefix_rejects_unsafe_names(prefix: str, tmp_path: Path) -> None:
 )
 def test_unusable_probe_fails_closed(which: mock.Mock, run: mock.Mock, tmp_path: Path, code: int, payload: str) -> None:
     """Only a successful probe with a recognized status can verify currency."""
-    run.return_value = subprocess.CompletedProcess([], code, stdout=payload)
+    run.return_value = subprocess.CompletedProcess([], code, stdout=payload.encode())
     assert detect_codemap._check_currency(tmp_path / "index.json")[0] == "unknown"
 
 
-@mock.patch("detect_codemap.subprocess.run", autospec=True, side_effect=subprocess.TimeoutExpired("probe", 15))
+@mock.patch("detect_codemap.run_bounded", autospec=True, side_effect=subprocess.TimeoutExpired("probe", 15))
 @mock.patch("_path_executable.shutil.which", autospec=True, side_effect=_which_with_currency_probe)
 def test_strict_probe_failure_writes_disabled_before_exit(which: mock.Mock, run: mock.Mock, tmp_path: Path) -> None:
     """A strict failure overwrites previously enabled state before returning an error."""
@@ -407,7 +423,7 @@ def test_strict_probe_failure_writes_disabled_before_exit(which: mock.Mock, run:
     assert _enabled(tmp_path) == "false\n"
 
 
-@mock.patch("detect_codemap.subprocess.run", autospec=True)
+@mock.patch("detect_codemap.run_bounded", autospec=True)
 @mock.patch("_path_executable.shutil.which", autospec=True, side_effect=_which_with_currency_probe)
 @pytest.mark.parametrize(
     ("status", "expected"),
@@ -422,7 +438,7 @@ def test_verified_provider_status_controls_enabled_state(
 ) -> None:
     """Stale indexes reach the refresh gate, while a provider-rejected index stays disabled."""
     code = {"current": 0, "stale": 1, "no_index": 2}[status]
-    run.return_value = subprocess.CompletedProcess([], code, stdout=f'{{"status":"{status}"}}')
+    run.return_value = subprocess.CompletedProcess([], code, stdout=f'{{"status":"{status}"}}'.encode())
     idx_dir = _make_index_dir(tmp_path, "idx", "proj.json")
     assert detect_codemap.main(["--prefix", "test", "--proj", "proj", "--idx-dir", str(idx_dir)]) == 0
     assert _enabled(tmp_path) == expected
@@ -440,7 +456,7 @@ def test_real_probe_accepts_stale_index(tmp_path: Path, monkeypatch: pytest.Monk
     assert detect_codemap._check_currency(index) == ("stale", "no file_shas in index — rebuild required")
 
 
-@mock.patch("detect_codemap.subprocess.run", autospec=True)
+@mock.patch("detect_codemap.run_bounded", autospec=True)
 def test_extensionless_probe_beside_pathext_launcher(
     run: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -450,7 +466,7 @@ def test_extensionless_probe_beside_pathext_launcher(
     probe = tmp_path / "check-index-currency"
     probe.write_text("", encoding="utf-8")
     monkeypatch.setattr(shutil, "which", lambda name: str(launcher) if name == "codemap-py" else None)
-    run.return_value = subprocess.CompletedProcess([], 0, stdout='{"status":"current"}')
+    run.return_value = subprocess.CompletedProcess([], 0, stdout=b'{"status":"current"}')
     index = tmp_path / "index.json"
     assert detect_codemap._check_currency(index) == ("current", "")
     assert run.call_args.args[0] == [sys.executable, str(probe), "--index-path", str(index)]

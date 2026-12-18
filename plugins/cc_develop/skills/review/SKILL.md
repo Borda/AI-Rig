@@ -132,7 +132,7 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 python -I "$PLUGIN_ROOT/bin/dev_invocation_input.py" init review --temp-dir "${TMPDIR:-/tmp}" || exit $?  # the shell names the dir, so Git Bash and Python agree
 # A fresh invocation can follow an interruption before intake consumed the staged scope.
-rm -f -- "${TMPDIR:-/tmp}/dev-review-admitted-scope-${CSID}" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "${TMPDIR:-/tmp}/dev-review-admitted-scope-${CSID}" || exit $?
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}" "" || exit $?;  # a prior run's dir must not outlive a failed --init; agent-resolution.md §Agent waits recreates it when empty
 python -I "$PLUGIN_ROOT/bin/dev_shared_resolve.py" --init  # timeout: 5000 — cold resolve: writes dev-shared (every later block warm-reads it) and a fresh dev-agent-watch-dir per run (agent-resolution.md §Agent waits)
 # loads: compaction-contract.md
@@ -388,12 +388,11 @@ IFS= read -r CODEMAP_CURRENCY 2>/dev/null < "${TMPDIR:-/tmp}/dev-codemap-currenc
 IFS= read -r WATCH_DIR 2>/dev/null < "${TMPDIR:-/tmp}/dev-agent-watch-dir-${CSID}" || WATCH_DIR=""
 case "$CLASSIFICATION" in FIX|REFACTOR|FEATURE|CHORE|MIXED) ;; *) echo '! BLOCKED — run-record-classification-missing' >&2; exit 1;; esac
 ADMITTED_SCOPE_PATH="${TMPDIR:-/tmp}/dev-review-admitted-scope-${CSID}"
-jq -be '
-    select((.paths | type == "array" and length > 0) and (.target_modules | type == "array"))
-    | select(all(.paths[], .target_modules[]; type == "string" and length > 0))
-' "$ADMITTED_SCOPE_PATH" >/dev/null || { echo '! BLOCKED — run-record-admitted-scope-missing' >&2; exit 1; }
+jq -be 'select((.paths | type == "array" and length > 0) and (.target_modules | type == "array")) | select(all(.paths[], .target_modules[]; type == "string" and length > 0))' "$ADMITTED_SCOPE_PATH" >/dev/null || { echo '! BLOCKED — run-record-admitted-scope-missing' >&2; exit 1; }
 FROZEN_HEAD="$REVIEWED_COMMIT_SHA"
-if [ "$REVIEWED_COMMIT_SHA" = 'unavailable (non-Git directory or unborn HEAD)' ]; then FROZEN_HEAD=$(printf '%040d' 0); fi
+if [ "$REVIEWED_COMMIT_SHA" = 'unavailable (non-Git directory or unborn HEAD)' ]; then
+    FROZEN_HEAD=0000000000000000000000000000000000000000
+fi
 TARGET_KIND=working-tree-diff
 if [ -n "$REVIEW_ARGS" ]; then TARGET_KIND=path; elif [ "$WORKTREE_ENABLED" = true ]; then TARGET_KIND=committed-diff; fi
 REVIEW_CWD="$PWD"
@@ -411,7 +410,9 @@ for _RUN_SKILL in feature fix refactor; do
 done
 RUN_DIR="${RUN_BASE:-.developments}/review/$TIMESTAMP"
 case "$RUN_DIR" in /*|[A-Za-z]:/*) ;; *) RUN_DIR="$PWD/$RUN_DIR";; esac
-if command -v cygpath >/dev/null 2>&1; then RUN_DIR=$(cygpath -m -- "$RUN_DIR") || exit $?; fi
+if command -v cygpath >/dev/null 2>&1; then
+    RUN_DIR=$(printf '%s' "$RUN_DIR" | python -I "$PLUGIN_ROOT/bin/review_run_path.py") || exit $?
+fi
 mkdir -p "$RUN_DIR" || exit 1  # timeout: 5000
 python -I "$PLUGIN_ROOT/bin/run_record.py" init --run-dir "$RUN_DIR" --skill review --head "$FROZEN_HEAD" || exit $?
 jq -bc --arg target "$REVIEW_ARGS" --arg kind "$TARGET_KIND" --arg source "$SOURCE_DIR" --arg cwd "$REVIEW_CWD" --arg sha "$REVIEWED_COMMIT_SHA" --arg commit_kind "$REVIEWED_COMMIT_KIND" --arg worktree "$WORKTREE_ENABLED" --arg challenge "$CHALLENGE_ENABLED" --arg full "$FANOUT_FULL" --arg codemap "$CODEMAP_ENABLED" --arg currency "$CODEMAP_CURRENCY" --arg watch "$WATCH_DIR" --arg report_base "$REPORT_BASE" '{paths, target_modules, target: $target, target_kind: $kind, source_dir: $source, review_cwd: $cwd, reviewed_commit_sha: $sha, reviewed_commit_kind: (if .range_base then "\($commit_kind); reviewed range \(.range_base)..\(if $kind == "working-tree-diff" then "working tree" else $sha end)" else $commit_kind end), range_base, worktree: ($worktree == "true"), challenge: ($challenge == "true"), fanout_cap: (if $full == "true" then 0 else 3 end), codemap_enabled: ($codemap == "true"), codemap_currency: $currency, watch_dir: $watch, report_base: $report_base, impact: "FULL · impact unknown: codemap unavailable", codemap_stage: ""}' "$ADMITTED_SCOPE_PATH" |
@@ -419,7 +420,7 @@ jq -bc --arg target "$REVIEW_ARGS" --arg kind "$TARGET_KIND" --arg source "$SOUR
 jq -bcn --arg classification "$CLASSIFICATION" '$classification' |
     python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$RUN_DIR" --decision classification --step intake --value-stdin || exit $?
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-review-run-dir-${CSID}" "${RUN_DIR%$_CR}" || exit $?
-rm -f -- "$ADMITTED_SCOPE_PATH" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$ADMITTED_SCOPE_PATH" || exit $?
 printf 'Review record: %s/run-record.json\n' "$RUN_DIR"
 if [ "$CODEMAP_ENABLED" = "true" ]; then python -I "$PLUGIN_ROOT/bin/dev_load_shared.py" review-codemap-preflight.md; fi  # timeout: 5000
 ```
@@ -811,7 +812,7 @@ if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tm
 python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$RUN_DIR" --skill review || exit $?
 jq -bce 'select(type == "array" and length > 0 and all(.[]; .status == "spawned"))' "$RUN_DIR/review-roles.json" |
     python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$RUN_DIR" --section roles_spawned --value-stdin || exit $?
-rm -f -- "$RUN_DIR/review-roles.json" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$RUN_DIR/review-roles.json" || exit $?
 ```
 
 For an authorized retry, use the next attempt after the latest accepted spawn for that role, or attempt 1 if none was accepted. Before issuing a retry for an already refused attempt number, remove that attempt's stale refusal from the active `dispatch-refusal` decision and retain the prior refusal as coverage evidence. The active refusal must describe the current dispatch outcome.
@@ -839,7 +840,7 @@ if [ -z "${RUN_DIR:-}" ]; then IFS= read -r RUN_DIR 2>/dev/null < "${TMPDIR:-/tm
 python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$RUN_DIR" --skill review || exit $?
 jq -bce 'select(type == "array" and length > 0 and all(.[]; .status | IN("done", "partial", "error", "timed_out")))' "$RUN_DIR/review-roles.json" |
     python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$RUN_DIR" --section roles_returned --value-stdin || exit $?
-rm -f -- "$RUN_DIR/review-roles.json" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$RUN_DIR/review-roles.json" || exit $?
 ```
 
 ### Record a decision
@@ -869,13 +870,13 @@ if [ "$DECISION" = consolidation ]; then
         (if has("consolidation") then .consolidation.value.new_claims else [] end) as $previous
         | $staged[0].value
         | if ($previous | claim_ids) and (.new_claims | claim_ids) and (($previous - .new_claims) | length == 0)
-          then . else error("run-record-consolidation-claims-dropped") end
+          then (.) else error("run-record-consolidation-claims-dropped") end
     ' <<< "$DECISIONS"
 else
     jq -bc 'if has("value") then .value else error("review decision value missing") end' "$RUN_DIR/review-decision.json"
 fi |
     python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$RUN_DIR" --decision "$DECISION" --step "$STEP" --value-stdin || exit $?
-rm -f -- "$RUN_DIR/review-decision.json" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$RUN_DIR/review-decision.json" || exit $?
 ```
 
 ## Step 4: Validate all candidates and independently verify critical/blocking concerns
@@ -1185,10 +1186,10 @@ if jq -be '.scope.worktree == true' <<< "$RECORD" >/dev/null; then
     REVIEW_CWD=$(jq -ber '.scope.review_cwd | strings | select(length > 0)' <<< "$RECORD") || exit $?
     WORKTREE_CONTRACT="$REVIEW_CWD/.temp/state/skill-contract.md"
     if grep -Fq -- "run-record=$RUN_DIR/run-record.json," "$WORKTREE_CONTRACT" 2>/dev/null; then
-        rm -f -- "$WORKTREE_CONTRACT" || exit $?
+        python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$WORKTREE_CONTRACT" || exit $?
     fi
 fi
-rm -f .temp/state/skill-contract.md  # clear contract — skill complete (compaction-contract.md §Lifecycle)  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --clear  # clear contract — skill complete (compaction-contract.md §Lifecycle)  # timeout: 5000
 ```
 
 </workflow>

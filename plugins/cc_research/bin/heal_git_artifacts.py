@@ -111,6 +111,14 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+#: Sibling import: bin/ is not a package. Putting it on the path resolves the shared executable lookup whether this
+#: file runs as a script, under ``python -I``, under the test conftest, or as a doctest module.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import program_command, run_bounded  # noqa: E402
+
 #: Minutes after which a lock is reclaimable on age alone, regardless of holder
 #: liveness. Matches the threshold the oss:resolve lock has always used.
 DEFAULT_LOCK_MAX_AGE_MIN = 30
@@ -579,14 +587,15 @@ def classify_worktree(
 def _git_process(
     args: list[str], cwd: Path | None, stdin: str | None = None
 ) -> subprocess.CompletedProcess[bytes] | None:
-    """Run Git with hooks disabled, retaining diagnostics when Git declines a command."""
+    """Run Git with hooks disabled, retaining diagnostics when Git declines a command.
+
+    ``git`` is looked up on ``PATH`` alone, never in the current directory; none there counts as Git not running.
+    """
     try:
-        return subprocess.run(  # noqa: S603 - fixed argv, no shell
-            ["git", "-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}", *args],  # noqa: S607 - git resolved via PATH on purpose
+        return run_bounded(
+            program_command("git", ["-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}", *args]),
             cwd=str(cwd) if cwd else None,
             input=stdin.encode("utf-8") if stdin is not None else None,
-            capture_output=True,
-            check=False,
             timeout=30,
         )
     except (OSError, subprocess.SubprocessError):

@@ -50,6 +50,12 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from codemap_py._process import run_text  # noqa: E402
+
 #: This ``bin/`` directory, put on ``sys.path`` so the bare sibling imports also resolve when
 #: ``pytest --doctest-modules`` imports this file by path (a script run already has its own directory on the path).
 _BIN_DIR = str(Path(__file__).resolve().parent)
@@ -519,16 +525,10 @@ def _run_helper(script: str, args: Iterable[str]) -> subprocess.CompletedProcess
 
     Raises:
         HelperTimeoutError: if the helper is still running after :data:`HELPER_TIMEOUT_SECONDS`;
-            :func:`subprocess.run` has already killed it.
+            The bounded runner has attempted to stop its process tree.
     """
     try:
-        return subprocess.run(  # noqa: S603 — fixed sibling script, argument list, no shell
-            [sys.executable, str(_BIN_DIR / script), *args],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=HELPER_TIMEOUT_SECONDS,
-        )
+        return run_text([sys.executable, str(_BIN_DIR / script), *args], timeout=HELPER_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired as exc:
         raise HelperTimeoutError(f"{script} did not finish within {HELPER_TIMEOUT_SECONDS} s") from exc
 

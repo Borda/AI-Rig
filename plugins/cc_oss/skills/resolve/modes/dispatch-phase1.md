@@ -1,6 +1,6 @@
 <!-- oss:resolve Step 8 phase1 — executed via: cat $_OSS_RESOLVE/modes/dispatch-phase1.md; execute -->
 
-<!-- fragment — no <workflow> wrapper; executed inline by SKILL.md -->
+<!-- fragment — no <workflow> wrapper; executed inline by SKILL.md, loaded by resolve/modes/dispatch-closeout.md -->
 
 <!-- Input: prelude state (SELECTED_ITEMS, IMPL_DIR, C1 split); loaded only when NO_CHALLENGE != true -->
 
@@ -32,7 +32,16 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — run-record-missing: no run directory recorded for this session; start a fresh /oss:resolve run"; exit 1; }
 _RECORD=$(python -I "$PLUGIN_ROOT/bin/run_record.py" resume --run-dir "$IMPL_DIR" --skill resolve --pin-file "$IMPL_DIR/pr-head-pin.txt") || { echo "! BLOCKED — run record refused (reason above); offer a fresh start, never guess state"; exit 1; }  # timeout: 5000
-printf '%s\n' "$_RECORD" | jq -bS --arg s decisions '.[$s]'  # timeout: 5000
+printf '%s\n' "$_RECORD" | jq -bS --arg s decisions '.[$s]' || exit $?  # timeout: 5000
+```
+
+**Codemap reload on resume only.** Skip this block on normal Phase 1 entry and whenever `dispatch-closeout.md` already loaded `codemap-prescan.md` in this context. On a direct Run 2 resume after compaction or restart, run it once after the record check passes, before the next spawn. Stop if the required mode fails to load.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r CODEMAP_ENABLED < "${TMPDIR:-/tmp}/resolve-codemap-enabled-${CSID}" 2>/dev/null || CODEMAP_ENABLED="false"
+[ "$CODEMAP_ENABLED" != "true" ] || python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/skills/resolve/modes/codemap-prescan.md" || exit $?  # timeout: 5000
 ```
 
 Set `DOMAIN_CHALLENGER` from routing table: architecture/API/coupling/default → `foundry:challenger`; code logic/correctness/edge-cases → `foundry:sw-engineer`; test coverage/assertions/regressions → `foundry:qa-specialist`. Use agent-resolution.md fallback if foundry absent.
@@ -207,7 +216,7 @@ jq -bcn --arg v "$_MARK" '$v' |
     python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision c1-quota-blocked --step dispatch-phase1 --value-stdin || { echo "! BLOCKED — run record not updated (reason above); the quota stop stays in c1-quota-blocked.txt only"; exit 1; }  # timeout: 5000
 ```
 
-**Structural prep — fire in this same turn, concurrently with the challenge agents.** Only when `CODEMAP_ENABLED=true`: run `codemap-prescan.md` §Structural prep (loaded with the prelude) in this response, beside the challenge spawns.
+**Structural prep — fire in this same turn, concurrently with the challenge agents.** Only when `CODEMAP_ENABLED=true`: run `codemap-prescan.md` §Structural prep (loaded with the prelude or reloaded on Phase 1 resume) in this response, beside the challenge spawns.
 
 Parse each group's per-item verdict array — same granularity as a single-item challenge, never relaxed by grouping:
 

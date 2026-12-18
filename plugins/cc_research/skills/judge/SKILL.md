@@ -33,7 +33,7 @@ NOT for: running experiments (use `/research:run`); designing hypotheses (use `r
 # loads: compaction-contract.md
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python -I "$PLUGIN_ROOT/bin/resolve_shared.py" --persist research-shared --emit agent-resolution.md || exit 1  # timeout: 5000 — cold resolve; every later site reads the research-shared sentinel instead of re-running python
+python -I "$PLUGIN_ROOT/bin/resolve_shared.py" --persist research-shared --emit agent-resolution.md || exit 1  # timeout: 5000 — cold resolve; every later site reads the research-shared sentinel refreshed at J1 or by sweep
 ```
 
 ## Judge Mode (Steps J1–J6)
@@ -54,6 +54,7 @@ _INL=""; [ -n "$_SWEEP_TOKEN" ] && [ "$_SWEEP_TOKEN" = "$_ACTIVE_SWEEP" ] && _IN
 TMPDIR="${TMPDIR:-/tmp}"
 if [ -x /usr/bin/cygpath ]; then TMPDIR=$(/usr/bin/cygpath -m "$TMPDIR") || exit $?; fi
 export TMPDIR
+python -I "$PLUGIN_ROOT/bin/resolve_shared.py" --persist research-shared >/dev/null || exit 1  # timeout: 5000 — a restart after J4 must discard any redirected prompt directory
 python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags skip-validation --keep-state judge $_INL -- "$ARGUMENTS" >/dev/null || exit 1  # timeout: 5000 — unchecked failure would reuse an earlier judge's flags; no eval; judge-{skip-validation,clean-args,keep-items}-${CSID} (J3 note block reads skip-validation in a fresh shell), clears a stale contract (not when --inlined)
 IFS= read -r SKIP_VALIDATION < "${TMPDIR:-/tmp}/judge-skip-validation-${CSID}" 2>/dev/null || SKIP_VALIDATION=false
 IFS= read -r ARGUMENTS < "${TMPDIR:-/tmp}/judge-clean-args-${CSID}" 2>/dev/null || ARGUMENTS=""
@@ -358,11 +359,14 @@ If the executed guard exits non-zero: add critical finding: "Guard command exite
 
 Drift check — after each executed command, including failure or timeout, run this fixed `after` block. Compare against the original baseline; never overwrite `dirty-before.json`. A status or content change adds a `medium` finding naming affected paths, even when Git's dirty status is unchanged. On metric drift, keep running the separately approved guard, then stop further command execution after the guard's drift check. A snapshot failure stops remaining commands and adds a `medium` non-program finding because side effects remain unverified; report each remaining command as not run. Preserve all files and report what changed; never restore or discard user content.
 
+The block prints the `RUN_DIR=` it snapshots before the result. Compare it with the J3 transcript `RUN_DIR=`: the command just run can rewrite the run-directory sentinel. A different value means judge state was changed during J4 — run no further command, discard that snapshot result, and stop the judge run with `! BLOCKED — judge run directory changed during J4; rerun judge`. The J5a pin check enforces the same comparison by exit status for the value left after the last command.
+
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/judge-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 [ -n "$RUN_DIR" ] || { echo "! BLOCKED — judge-run-dir sentinel missing; J3 run dir not persisted"; exit 1; }
+printf 'RUN_DIR=%s\n' "$RUN_DIR"  # J4 command may rewrite the sentinel: compare with J3 transcript
 python -I "$PLUGIN_ROOT/bin/judge_tree_snapshot.py" "$RUN_DIR" after || exit 1
 # timeout: 10000
 ```
@@ -373,7 +377,7 @@ Record validation results for J6 report.
 
 ## Step J5a: Codex adversarial review
 
-**Complexity gate** — simple programs skip the Codex pass (J2 completeness, scientist review, and J4 dry-run still apply). Recompute the gate and probe the bridge here, never from a decision J3 saved: J4 ran the program's own commands, which can rewrite any session file, the program-path sentinel and the run-directory digest included. After J4 finishes, run the reset below. Read the empty file printed as `PIN_INPUT`, then use the Write tool to fill it with a JSON object containing exactly the original J3 transcript strings `PROGRAM_PATH` and `PROGRAM_SHA256`. Never derive them from disk. Missing transcript evidence or failed reset or Write → stop and restart at J1.
+**Complexity gate** — simple programs skip the Codex pass (J2 completeness, scientist review, and J4 dry-run still apply). Recompute the gate and probe the bridge here, never from a decision J3 saved: J4 ran the program's own commands, which can rewrite any session file, the program-path and run-directory sentinels and the run-directory digest included. After J4 finishes, run the reset below. Read the empty file printed as `PIN_INPUT`, then use the Write tool to fill it with a JSON object containing exactly the original J3 transcript strings `PROGRAM_PATH`, `PROGRAM_SHA256` and `RUN_DIR`. Never derive them from disk. Missing transcript evidence or failed reset or Write → stop and restart at J1.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
@@ -383,7 +387,7 @@ python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$PIN_INPUT" || exit $?  # timeou
 printf 'PIN_INPUT=%s\n' "$PIN_INPUT"
 ```
 
-Check the exact path and digest together before classification:
+Check the exact path, digest and run directory together before classification:
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
@@ -392,14 +396,11 @@ PIN_INPUT="${TMPDIR:-/tmp}/judge-transcript-${CSID}.json"
 [ -s "$PIN_INPUT" ] && [ ! -L "$PIN_INPUT" ] || { echo "! BLOCKED — J3 transcript missing in J5a"; exit 1; }
 IFS= read -r PROGRAM_PATH < "${TMPDIR:-/tmp}/judge-program-path-${CSID}" 2>/dev/null || PROGRAM_PATH=""  # re-hydrate (Check 41: fresh shell)
 [ -n "$PROGRAM_PATH" ] || { echo "! BLOCKED — judge-program-path sentinel missing; restart at J1"; exit 1; }
+IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/judge-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
+[ -n "$RUN_DIR" ] || { echo "! BLOCKED — judge-run-dir sentinel missing; restart at J1"; exit 1; }
 CURRENT_SHA256=$(python -I "$PLUGIN_ROOT/bin/find_judge_verdict.py" --hash-program "$PROGRAM_PATH") || exit 1  # timeout: 5000
-# Git Bash can rewrite a POSIX path passed through argv before native Python sees it.
-printf '%s' "$PROGRAM_PATH" | python -I -c '
-import json, sys
-with open(sys.argv[1], encoding="utf-8", newline="") as stream:
-    pin = json.load(stream)
-sys.exit(pin != {"PROGRAM_PATH": sys.stdin.buffer.read().decode("utf-8"), "PROGRAM_SHA256": sys.argv[2]})
-' "$PIN_INPUT" "$CURRENT_SHA256" || { echo "! BLOCKED — program path or bytes differ from the J3 pin; rerun judge on the current file"; exit 1; }  # timeout: 5000
+# values on stdin: Git Bash rewrites a POSIX path in argv before native Python sees it
+printf '%s\n' "$PROGRAM_PATH" "$CURRENT_SHA256" "$RUN_DIR" | python -I "$PLUGIN_ROOT/bin/judge_transcript_pin.py" "$PIN_INPUT" || { echo "! BLOCKED — program path, run directory or bytes differ from the J3 pin; rerun judge on the current file"; exit 1; }  # timeout: 5000
 J5A_COMPLEX=$(python -I "$PLUGIN_ROOT/bin/detect-complexity.py" "$PROGRAM_PATH")  # timeout: 5000 — same gate as J3; must stay identical, hence the shared script
 case "$J5A_COMPLEX" in true|false) ;; *) J5A_COMPLEX=true;; esac  # fail closed: any other output runs the Codex pass
 CODEX_STATUS=skipped  # only the Codex pass needs the probe
@@ -478,7 +479,7 @@ Top-to-bottom; **first match wins**. BLOCKED takes precedence — stop at first 
 
 **Write full report** (never overwrite — the helper appends a counter suffix when the file exists):
 
-Before finalizing the verdict, require the reloaded program path and run directory to match the original J3 transcript `PROGRAM_PATH=` and `RUN_DIR=` exactly. Re-run `find_judge_verdict.py --hash-program "$PROGRAM_PATH"` on that original path and compare its output with the `PROGRAM_SHA256=` value the J3 pre-spawn block printed (never `$RUN_DIR/program.sha256`, which J4's commands can rewrite). A mismatch or unreadable hash → stop with `! BLOCKED — program changed during judge; rerun judge on the current file`; never publish an approval for changed bytes. Emit the original digest in the report's **Program SHA256** metadata below.
+Before finalizing the verdict, take the program path and run directory only from the original J3 transcript `PROGRAM_PATH=` and `RUN_DIR=`; any value reloaded after J4 (sentinel, contract, run-dir file) must match them exactly, or stop as below. Re-run `find_judge_verdict.py --hash-program "$PROGRAM_PATH"` on that original path and compare its output with the `PROGRAM_SHA256=` value the J3 pre-spawn block printed (never `$RUN_DIR/program.sha256`, which J4's commands can rewrite). A mismatch or unreadable hash → stop with `! BLOCKED — program changed during judge; rerun judge on the current file`; never publish an approval for changed bytes. Emit the original digest in the report's **Program SHA256** metadata below.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
@@ -603,7 +604,8 @@ Next: fix protocol, re-run /research:judge <path>      [NEEDS-REVISION or BLOCKE
 ```
 
 ```bash
-rm -f .temp/state/skill-contract.md  # clear contract — judge verdict complete (compaction-contract.md §Lifecycle)  # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --clear || exit $?  # clear contract — judge verdict complete (compaction-contract.md §Lifecycle)  # timeout: 5000
 ```
 
 </workflow>

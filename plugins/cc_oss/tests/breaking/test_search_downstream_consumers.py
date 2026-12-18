@@ -1,6 +1,6 @@
 """Tests for ``bin/search_downstream_consumers.py``.
 
-The script queries GitHub code search via ``gh`` for Python imports of changed symbols. ``subprocess.run`` and ``which``
+The script queries GitHub code search via ``gh`` for Python imports of changed symbols. ``run_bounded`` and ``which``
 are patched throughout, so no actual ``gh`` invocation happens; symbol input from stdin is driven by replacing
 ``sys.stdin``.
 """
@@ -13,7 +13,7 @@ from unittest import mock
 
 import pytest
 import search_downstream_consumers as sdc  # type: ignore[import-not-found]
-from _process import done
+from _process import completed_bytes as done
 
 
 class _EndlessLines:
@@ -39,10 +39,10 @@ class _EndlessLines:
 
 @pytest.fixture
 def gh_run() -> Iterator[mock.MagicMock]:
-    """Patch ``which`` to find ``gh`` and ``subprocess.run`` to a mock answering success with no output."""
+    """Patch ``find_on_path`` to find ``gh`` and ``run_bounded`` to a mock answering success with no output."""
     with (
-        mock.patch.object(sdc, "which", autospec=True, return_value="/fake/gh"),
-        mock.patch.object(sdc.subprocess, "run", autospec=True, return_value=done()) as run,
+        mock.patch.object(sdc, "find_on_path", autospec=True, return_value="/fake/gh"),
+        mock.patch.object(sdc, "run_bounded", autospec=True, return_value=done()) as run,
     ):
         yield run
 
@@ -88,7 +88,7 @@ class TestRefusals:
         rc = sdc.main(["--package", "pkg"])
         assert (rc, stream.taken, gh_run.call_count) == (1, sdc._MAX_SYMBOLS + 1, 0)
 
-    @mock.patch("search_downstream_consumers.which", autospec=True, return_value=None)
+    @mock.patch("search_downstream_consumers.find_on_path", autospec=True, return_value=None)
     def test_missing_gh_binary_raises(self, which: mock.MagicMock) -> None:
         """No ``gh`` on PATH → ``FileNotFoundError`` naming it propagates instead of a silent empty result."""
         with pytest.raises(FileNotFoundError, match="gh"):

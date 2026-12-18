@@ -33,6 +33,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from codemap_py._process import run_text  # noqa: E402
+
 _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
@@ -258,7 +264,7 @@ def run_smoke(
         (always well-formed, with ``error`` set on failure).
     """
     try:
-        completed = subprocess.run(  # noqa: S603 - argv list, no shell; tool resolved via PATH on purpose
+        completed = run_text(
             [
                 sys.executable,
                 str(smoke_script),
@@ -267,12 +273,9 @@ def run_smoke(
                 "--max-age-hours",
                 str(max_age_hours),
             ],
-            capture_output=True,
-            text=True,
-            check=False,
             timeout=15,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except (OSError, subprocess.TimeoutExpired, UnicodeError) as exc:
         return SmokeResult(
             ok=False,
             stale=False,

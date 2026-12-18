@@ -20,7 +20,7 @@ def runner_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     monkeypatch.setenv("CSID", "runner-boundaries")
     dev_run_dir.write_sentinel("dev-pytest-cmd", "pytest")
-    monkeypatch.setattr(dev_run_tests, "which", lambda name: sys.executable)
+    monkeypatch.setattr(dev_run_tests, "find_on_path", lambda name: sys.executable)
     return tmp_path
 
 
@@ -94,7 +94,7 @@ def test_refuses_log_outside_run_directory(mock_execute, runner_session: Path, d
 
 
 @mock.patch("run_pytest_short._execute", autospec=True, return_value=0)
-@mock.patch.object(run_pytest_short, "which", autospec=True, return_value=sys.executable)
+@mock.patch.object(run_pytest_short, "find_on_path", autospec=True, return_value=sys.executable)
 def test_accepts_absolute_session_run_after_cwd_change(
     mock_which, mock_execute, runner_session: Path, monkeypatch
 ) -> None:

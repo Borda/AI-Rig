@@ -16,6 +16,7 @@ import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 import colab_run
 import pytest
@@ -86,6 +87,26 @@ def _process_gone(pid: int, wait_s: float = 10.0) -> bool:
 
 class TestSpawn:
     """The default runner closes standard input and kills the whole process group at its time limit."""
+
+    @mock.patch("subprocess.Popen", autospec=True)
+    def test_spawn_binds_program_to_child_path(self, popen: mock.Mock, tmp_path: Path) -> None:
+        """The process receives the absolute executable found in the child's search path."""
+        tool = tmp_path / "probe.exe"
+        tool.touch(mode=0o755)
+        popen.return_value.communicate.return_value = (b"", b"")
+        popen.return_value.returncode = 0
+        result = colab_run.spawn(["probe.exe", "arg"], 30, {**os.environ, "PATH": str(tmp_path)})
+        assert result.code == 0
+        assert popen.call_args.args[0] == [str(tool), "arg"]
+        popen.return_value.communicate.assert_called_once_with(timeout=30)
+
+    @mock.patch("subprocess.Popen", autospec=True)
+    def test_missing_program_returns_127_without_launch(self, popen: mock.Mock, tmp_path: Path) -> None:
+        """Failed lookup reports the original program name and leaves no launch to the OS."""
+        result = colab_run.spawn(["missing-tool"], 30, {**os.environ, "PATH": str(tmp_path)})
+        assert result.code == 127
+        assert result.stderr.startswith("cannot start missing-tool:")
+        popen.assert_not_called()
 
     @_PROCESS_GROUPS
     def test_timeout_kills_whole_process_group(self, tmp_path: Path) -> None:

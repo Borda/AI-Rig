@@ -27,6 +27,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
+# Isolated Python omits the script directory from the import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from _path_executable import program_command, run_bounded
+
 #: Matches a plain ``MAJOR.MINOR.PATCH`` version with no leading zeros, capturing the three numbers.
 _SEMVER = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\Z")
 
@@ -48,13 +53,16 @@ def _git(args: list[str], *, cwd: Path | None = None, text: bool = True) -> subp
     Returns:
         The completed process; never raises on a non-zero exit or a timeout.
     """
-    argv = ["git", *args]
+    argv = program_command("git", args)
     try:
-        return subprocess.run(  # noqa: S603 - argv list, no shell
-            argv, cwd=cwd, capture_output=True, text=text, check=False, timeout=_GIT_TIMEOUT
-        )
+        result = run_bounded(argv, cwd=cwd, timeout=_GIT_TIMEOUT)
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(argv, 124, "" if text else b"", "git timed out")
+    if not text:
+        return result
+    return subprocess.CompletedProcess(
+        argv, result.returncode, result.stdout.decode("utf-8"), result.stderr.decode("utf-8", "replace")
+    )
 
 
 def _read_version(manifest: Path) -> str | None:

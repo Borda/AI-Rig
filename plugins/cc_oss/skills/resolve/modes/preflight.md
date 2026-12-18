@@ -120,7 +120,7 @@ python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-impl-dir
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-intake-degraded-${CSID}" || exit $?;  # gap triage Proceed writes the accepted report path; empty = full intake, never inherited
 # NUL-delimited data preserves multiline comments and quotes without evaluating parser output.
 tmpenv=$(mktemp)  # timeout: 3000
-trap 'rm -f "$tmpenv"' EXIT INT TERM
+trap 'python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$tmpenv"' EXIT INT TERM
 python -I "${CLAUDE_PLUGIN_ROOT}/bin/parse-resolve-args.py" --null "$ARGUMENTS" >"$tmpenv" || exit 1;  # timeout: 5000
 while IFS= read -r -d '' _K && IFS= read -r -d '' _V; do case "$_K" in PR_NUMBER) PR_NUMBER=$_V;; PR_URL) PR_URL=$_V;; MODE) MODE=$_V;; ARGUMENTS) ARGUMENTS=$_V;; *) echo "Error: parse-resolve-args.py emitted an unexpected key — refusing to load"; exit 1;; esac; done < "$tmpenv"
 # sets: PR_NUMBER, PR_URL, MODE, ARGUMENTS ('#' stripped, comment-dispatch only)

@@ -27,9 +27,14 @@ import contextlib
 import json
 import os
 import shlex
-import subprocess
 import sys
 from pathlib import Path
+
+_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from codemap_py._process import checked_output  # noqa: E402
 
 #: DoS guard, held at the query engine's ceiling (``query._MAX_INDEX_SIZE_BYTES``):
 #: a helper that refuses an index the engine serves reports a healthy project as broken.
@@ -55,15 +60,7 @@ def _resolve_root(scan_args: str, timeout: int = 15) -> str:
         return str(Path(root).resolve())
 
     try:
-        return (
-            subprocess.check_output(
-                ["git", "rev-parse", "--show-toplevel"],  # noqa: S607 - argv list, no shell; tool resolved via PATH on purpose
-                stderr=subprocess.DEVNULL,
-                timeout=timeout,
-            )
-            .decode()
-            .strip()
-        )
+        return checked_output(["git", "rev-parse", "--show-toplevel"], timeout=timeout).decode().strip()
     except Exception:
         return os.getcwd()
 

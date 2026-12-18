@@ -1,7 +1,7 @@
 """Tests for ``bin/detect_thread_type.py``.
 
 Arg-parsing, URL extraction, and drift-computation tests run without any subprocess calls. Subprocess-dependent paths
-replace ``subprocess.run`` and ``which`` so no real ``gh`` invocation occurs. The CLI writes three temp files under
+replace ``run_bounded`` and ``find_on_path`` so no real ``gh`` invocation occurs. The CLI writes three temp files under
 ``${TMPDIR}`` (``oss-detect-{type,updated-at,drift}-<CSID>``); the ``tests/conftest.py`` autouse fixture strips the
 session variables so the suffix is always ``shared``.
 """
@@ -22,16 +22,16 @@ _REPORT_MTIME = 1704067200  # epoch of _UPDATED
 _ISSUE = json.dumps({"number": 123, "updated_at": _UPDATED})
 
 
-def _reply(stdout: str = "", returncode: int = 0) -> subprocess.CompletedProcess[str]:
+def _reply(stdout: str = "", returncode: int = 0) -> subprocess.CompletedProcess[bytes]:
     """Build the ``CompletedProcess`` a fake ``gh`` call returns."""
-    return subprocess.CompletedProcess([], returncode, stdout=stdout)
+    return subprocess.CompletedProcess([], returncode, stdout=stdout.encode())
 
 
 @pytest.fixture
 def gh_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Point ``TMPDIR`` at ``tmp_path`` and pretend ``gh`` is installed; return the temp dir."""
     monkeypatch.setenv("TMPDIR", str(tmp_path))
-    monkeypatch.setattr(dtt, "which", lambda _: "/fake/gh")
+    monkeypatch.setattr(dtt, "find_on_path", lambda _: "/fake/gh")
     return tmp_path
 
 
@@ -44,18 +44,18 @@ def script_gh(gh_env: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., li
 
     def install(
         *,
-        issue: subprocess.CompletedProcess[str] | None = None,
-        graphql: subprocess.CompletedProcess[str] | None = None,
+        issue: subprocess.CompletedProcess[bytes] | None = None,
+        graphql: subprocess.CompletedProcess[bytes] | None = None,
     ) -> list[list[str]]:
         """Route each ``gh`` call to its endpoint's reply, recording its argv."""
         calls: list[list[str]] = []
 
-        def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
             """Return the graphql reply for a graphql call and the issue reply otherwise."""
             calls.append(cmd)
             return (graphql if "graphql" in cmd else issue) or _reply()
 
-        monkeypatch.setattr(dtt.subprocess, "run", fake_run)
+        monkeypatch.setattr(dtt, "run_bounded", fake_run)
         return calls
 
     return install
@@ -142,7 +142,7 @@ class TestMain:
         """
         assert dtt.main([]) != 0
 
-    @mock.patch.object(dtt, "which", autospec=True, return_value=None)
+    @mock.patch.object(dtt, "find_on_path", autospec=True, return_value=None)
     def test_missing_gh_emits_unknown(
         self, mock_which: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -189,7 +189,7 @@ class TestMain:
         gh_env: Path,
         script_gh: Callable[..., list[list[str]]],
         number: str,
-        issue: subprocess.CompletedProcess[str],
+        issue: subprocess.CompletedProcess[bytes],
         expected: dict[str, str],
     ) -> None:
         """The issues API reply (or its absence) decides TYPE, UPDATED_AT and DRIFT without ``--report-mtime``.

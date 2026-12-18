@@ -68,7 +68,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -80,6 +79,7 @@ from typing import Any
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from _path_executable import find_on_path, program_command, run_bounded
 from collect_diff import verify_review_worktree
 
 #: Identifier of the Codemap integration protocol this adapter speaks, recorded in every context artifact.
@@ -467,7 +467,7 @@ def _run_json(
     try:
         # Decode here, not through `text=True`: on Windows the pipes are read by threads, where a decode error is only
         # printed and the captured output comes back empty instead of raising to this handler.
-        completed = subprocess.run(argv, capture_output=True, timeout=timeout, check=False, cwd=cwd)  # noqa: S603 - argv list, no shell
+        completed = run_bounded(program_command(argv[0], argv[1:]), timeout=timeout, cwd=cwd)
         stdout, stderr = completed.stdout.decode("utf-8"), completed.stderr.decode("utf-8")
     except (OSError, subprocess.SubprocessError, ValueError) as error:
         return -1, None, str(error)
@@ -510,11 +510,11 @@ def _resolve_codemap_executable(provider_root: Path | None = None) -> LauncherRe
         if not _configured_launcher_is_valid(launcher):
             return LauncherResolution(None, STATUS_INCOMPATIBLE, "provider root has no executable codemap-py launcher")
         return LauncherResolution(str(launcher), STATUS_AVAILABLE, "caller-selected provider root")
-    executable = shutil.which("codemap-py")
+    executable = find_on_path("codemap-py")
     if executable is None:
         return LauncherResolution(None, STATUS_ABSENT, "codemap-py not found on PATH")
     # A relative PATH entry yields a relative launcher, which would stop resolving once queries run from `--root`.
-    return LauncherResolution(str(Path(executable).absolute()), STATUS_AVAILABLE, "PATH launcher")
+    return LauncherResolution(executable, STATUS_AVAILABLE, "PATH launcher")
 
 
 def _probe_codemap(resolution: LauncherResolution, timeout: float, cwd: Path | None = None) -> ProbeResult:
@@ -1409,16 +1409,14 @@ def _read_provider_context(argv: list[str], timeout: float, run: Path) -> dict[s
     Return None for a legacy launcher.
     """
     try:
-        completed = subprocess.run(  # noqa: S603 - argv list, no shell
-            argv, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=run, check=False
-        )
+        completed = run_bounded(program_command(argv[0], argv[1:]), timeout=timeout, cwd=run)
     except subprocess.TimeoutExpired as error:
         return {"status": "unavailable", "cause": "codemap-timeout", "detail": _context_diagnostic(str(error))}
     except OSError as error:
         cause = "codemap-not-installed" if isinstance(error, FileNotFoundError) else "query-failed"
         return {"status": "unavailable", "cause": cause, "detail": _context_diagnostic(str(error))}
 
-    diagnostic = (completed.stderr or completed.stdout).strip()
+    diagnostic = (completed.stderr or completed.stdout).decode("utf-8", "replace").strip()
     if completed.returncode == 2 and (
         "unknown command 'context'" in diagnostic
         or (diagnostic.startswith("usage: codemap-py") and not diagnostic.startswith("usage: codemap-py context"))
@@ -1428,7 +1426,7 @@ def _read_provider_context(argv: list[str], timeout: float, run: Path) -> dict[s
         return {"status": "unavailable", "cause": "context-request-invalid", "detail": _context_diagnostic(diagnostic)}
     if completed.returncode == 0:
         try:
-            record = json.loads(completed.stdout)
+            record = json.loads(completed.stdout.decode("utf-8", "replace"))
         except (ValueError, RecursionError):
             record = None
         if isinstance(record, dict) and record.get("schema") == _CONTEXT_SCHEMA and record.get("schema_version") == 1:

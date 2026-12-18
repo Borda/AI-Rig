@@ -658,6 +658,7 @@ def _sandbox_probe(
     env = build_child_environment(host="codex")
     env["CODEX_HOME"] = str(codex_home)
     try:
+        # launch-ok: the preflight caps this sandbox probe at the remaining request budget.
         result = subprocess.run(  # noqa: S603 - argv list, no shell
             _resolved_command(["codex", "sandbox", *overrides, "--", *command]),
             cwd=workspace,
@@ -1773,12 +1774,14 @@ def _spawn_child(command: list[str], workspace: Path, timeout: float) -> subproc
                 task_input.write(prompt.encode("utf-8"))
                 task_input.seek(0)
                 kwargs["stdin"] = task_input
+            # launch-ok: _wait_for_child terminates the peer group at the hard cutoff.
             process = subprocess.Popen(_resolved_command(child_command), **kwargs)  # noqa: S603 - explicit argv.
     except OSError as error:
         return ChildOutcome("", "", None, False, str(error), started=False)
     if getattr(process, "stdout", None) is None or getattr(process, "stderr", None) is None:
         # Test doubles and unusual subprocess adapters can omit pipe objects;
         # production Popen always supplies them because both streams are PIPE.
+        # launch-ok: adapters without pipes use the peer timeout directly.
         stdout, stderr = process.communicate(timeout=timeout)
         return ChildOutcome(stdout, stderr, process.returncode, False, None)
     return process
@@ -1831,7 +1834,7 @@ def _wait_for_child(
             return True, None, _finish_output_readers(readers), True
         # A child finishing inside the last interval must win over the cutoff.
         try:
-            process.wait(timeout=min(0.05, remaining))
+            process.wait(timeout=min(0.05, remaining))  # launch-ok: poll only until the peer deadline.
         except subprocess.TimeoutExpired:
             continue
 
@@ -1981,11 +1984,11 @@ def _drain_terminated_child(process: subprocess.Popen[str]) -> tuple[str, str]:
     ``communicate()`` would then outlive every documented cutoff, so the drain itself is bounded.
     """
     try:
-        return process.communicate(timeout=5)
+        return process.communicate(timeout=5)  # launch-ok: limit the post-termination drain before retrying the kill.
     except subprocess.TimeoutExpired:
         process.kill()
     try:
-        return process.communicate(timeout=2)
+        return process.communicate(timeout=2)  # launch-ok: close inherited pipes if the final drain times out.
     except (subprocess.TimeoutExpired, OSError):
         for stream in (process.stdout, process.stderr):
             if stream is not None:
@@ -2026,7 +2029,7 @@ def _terminate_process_group(process: subprocess.Popen[str]) -> None:
         # External tree kills and Popen.kill() do not refresh Popen.returncode.
         # Reap every termination path without letting failed cleanup hang a request.
         try:
-            process.wait(timeout=2.0)
+            process.wait(timeout=2.0)  # launch-ok: bounded reap after tree termination.
         except (OSError, subprocess.TimeoutExpired):
             print("Bridge child exit status unavailable after bounded cleanup wait", file=sys.stderr)
 
@@ -2042,6 +2045,7 @@ def _wait_for_cleanup_grace(process: subprocess.Popen[str]) -> bool:
     while time.monotonic() < deadline:
         try:
             # Also reaps the leader: an unreaped zombie still counts as a live group member.
+            # launch-ok: poll only within the group's SIGTERM grace period.
             process.wait(timeout=min(CLEANUP_POLL_SECONDS, deadline - time.monotonic()))
         except (OSError, subprocess.TimeoutExpired):
             pass
@@ -2079,6 +2083,7 @@ def _terminate_windows_process_tree(pid: int) -> bool:
     other failure to reach the utility.
     """
     try:
+        # launch-ok: the resolved taskkill has five seconds before direct kill fallback.
         result = subprocess.run(  # noqa: S603 - argv list, no shell
             _resolved_command(["taskkill", "/PID", str(pid), "/T", "/F"]),
             stdin=subprocess.DEVNULL,
@@ -2571,6 +2576,7 @@ def _workspace_state(workspace: Path) -> list[str] | None:
     block dispatch outside every documented cutoff.
     """
     try:
+        # launch-ok: the resolved Git status probe has a separate ten-second pre-dispatch limit.
         result = subprocess.run(  # noqa: S603 - executable resolved from PATH, explicit argv.
             # A write-capable child can set core.fsmonitor in the repository config;
             # git status would run that command here, outside the child's sandbox.
@@ -3527,6 +3533,7 @@ def _start_background(request: Request, paths: BridgePaths) -> dict[str, Any]:
     else:
         kwargs["start_new_session"] = True
     try:
+        # launch-ok: sys.executable starts the detached supervisor that enforces the peer deadline.
         supervisor = subprocess.Popen(command, **kwargs)  # noqa: S603 - installed script with explicit arguments.
     except OSError:
         record["status"] = "failed"
@@ -3629,6 +3636,7 @@ def _supervisor_alive(pid: int, started_ts: Any) -> bool:
 def _posix_process_identity(pid: int) -> tuple[int, float] | None:
     """Return a POSIX process's owner UID and elapsed run time in seconds, or ``None`` when ``ps`` cannot say."""
     try:
+        # launch-ok: the resolved ps identity probe has a five-second limit.
         probe = subprocess.run(  # noqa: S603 - argv list, no shell
             _resolved_command(["ps", "-o", "uid=", "-o", "etime=", "-p", str(pid)]),
             stdin=subprocess.DEVNULL,
@@ -3672,6 +3680,7 @@ def _process_exists(pid: int) -> bool:
     """Probe process liveness without Windows ``os.kill`` termination semantics."""
     if os.name == "nt":
         try:
+            # launch-ok: the resolved tasklist liveness probe has a ten-second limit.
             probe = subprocess.run(  # noqa: S603 - argv list, no shell
                 _resolved_command(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"]),
                 stdin=subprocess.DEVNULL,

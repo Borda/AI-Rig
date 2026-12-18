@@ -52,7 +52,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
-from _path_executable import find_on_path  # noqa: E402
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 
 #: Matches Python test file names, ``test_*.py`` or ``*_test.py``.
 _TEST_NAME = re.compile(r"(^test_.*|.*_test)\.py$")
@@ -89,12 +89,13 @@ def _run(args: list[str], cwd: Path, timeout: int = 60) -> tuple[int, str]:
         ``(returncode, stdout)``; the code is 1 and stdout empty when the command cannot run at all.
     """
     try:
-        proc = subprocess.run(  # noqa: S603 - argv list, no shell
-            args, cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False, encoding="utf-8"
-        )
-    except (OSError, subprocess.SubprocessError):
+        # A bare name resolves on PATH alone, never to a same-named file in the reviewed checkout, and the time limit
+        # covers the whole process tree, so a .cmd launcher's grandchild cannot hold stdout open past it.
+        proc = run_bounded(program_command(args[0], args[1:]), cwd=cwd, timeout=timeout)
+        # Decoded here, not by `encoding=`: Windows reads the pipes in threads, where a decode error is only printed.
+        return proc.returncode, proc.stdout.decode("utf-8")
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
         return 1, ""
-    return proc.returncode, proc.stdout
 
 
 def is_test_file(path: str) -> bool:

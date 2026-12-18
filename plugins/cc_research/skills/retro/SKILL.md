@@ -155,26 +155,7 @@ if [ -n "$CMP_ID" ]; then
   [ -f "$RETRO_JSONL2" ] || { echo "! BLOCKED — retro T2: sanitized compare copy '$RETRO_JSONL2' missing — run the T1 setup block first"; exit 1; }
   [ -n "$RUN_ID" ] || { echo "! BLOCKED — retro T2: resolved run-id sentinel missing — run the T1 setup block first"; exit 1; }
   # same program = same file, same goal and same recorded content hash: program.md at one path is rewritten for the next campaign
-  python -I -c '
-import sys
-sys.path.insert(0, sys.argv[1])
-from read_state_field import _load_state_dict
-sys.stdout.reconfigure(encoding="utf-8", newline="\n")
-states = []
-for path in sys.argv[2:]:
-    state, reason = _load_state_dict(path)
-    if state is None:
-        print(f"! BLOCKED — retro T2: cannot read {path}: {reason}")
-        sys.exit(1)
-    states.append(state)
-for field in ("program_file", "goal", "program_sha256"):
-    first, second = (state.get(field) for state in states)
-    if any(value is not None and not isinstance(value, str) for value in (first, second)) or first != second:
-        print(f"! BLOCKED — Cannot compare runs of different programs ({field}): {first!r} vs {second!r}")
-        sys.exit(1)
-    if not first:
-        print(f"⚠ neither run records {field} — program identity unverified")
-' "$PLUGIN_ROOT/bin" ".experiments/state/$RUN_ID/state.json" ".experiments/state/$CMP_ID/state.json" || exit 1  # timeout: 5000
+  python -I "$PLUGIN_ROOT/bin/retro_identity.py" ".experiments/state/$RUN_ID/state.json" ".experiments/state/$CMP_ID/state.json" || exit 1  # timeout: 5000
   METRIC1=$(python -I "$PLUGIN_ROOT/bin/read_state_field.py" ".experiments/state/$RUN_ID/state.json" "config.metric_cmd" --default "") || { echo "! BLOCKED — retro T2: cannot read .experiments/state/$RUN_ID/state.json"; exit 1; }  # timeout: 5000
   METRIC2=$(python -I "$PLUGIN_ROOT/bin/read_state_field.py" ".experiments/state/$CMP_ID/state.json" "config.metric_cmd" --default "") || { echo "! BLOCKED — retro T2: cannot read .experiments/state/$CMP_ID/state.json"; exit 1; }  # timeout: 5000
   [ "$METRIC1" = "$METRIC2" ] || { echo "! BLOCKED — Cannot compare runs with different metrics: $METRIC1 vs $METRIC2"; exit 1; }

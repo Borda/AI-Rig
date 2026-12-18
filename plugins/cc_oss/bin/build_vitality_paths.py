@@ -34,6 +34,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import program_command, run_bounded  # noqa: E402
 from _sentinel_io import write_private_text  # noqa: E402
 
 #: Glob, relative to the home directory, locating installed oss plugin manifests in the Claude plugin cache.
@@ -110,7 +111,7 @@ def _run(cmd: list[str], timeout: int, fallback: str) -> str:
     """Run ``cmd`` and return its stripped stdout, or ``fallback`` on any failure.
 
     Args:
-        cmd: Argument vector to execute.
+        cmd: Argument vector to execute; a bare program name is looked up on ``PATH`` alone, never in the checkout.
         timeout: Maximum wait in seconds.
         fallback: Value returned when the command fails, is missing, or times out.
 
@@ -118,10 +119,10 @@ def _run(cmd: list[str], timeout: int, fallback: str) -> str:
         Stripped stdout on success, otherwise ``fallback``.
     """
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)  # noqa: S603 - argv list, no shell
+        proc = run_bounded(program_command(cmd[0], cmd[1:]), timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return fallback
-    out = proc.stdout.strip()
+    out = proc.stdout.decode("utf-8").strip()
     return out if proc.returncode == 0 and out else fallback
 
 

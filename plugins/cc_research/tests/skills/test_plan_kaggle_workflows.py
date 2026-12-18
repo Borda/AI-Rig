@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -285,6 +286,7 @@ def test_plan_output_preserves_literal_backslashes(shell: tuple[Path, dict[str, 
 
 def _seed_competition(env: dict[str, str], name: str = "example") -> None:
     """Persist the competition name Step 1 writes, so the grounding block rehydrates it in a fresh shell."""
+    (Path(env["TMPDIR"]) / "kaggle-slug-workflow-test").write_bytes(b".initial\n")
     (Path(env["TMPDIR"]) / "kaggle-competition-name-workflow-test").write_text(
         name + "\n", encoding="utf-8", newline="\n"
     )
@@ -510,6 +512,37 @@ def test_ambiguity_retry_keeps_slug_override_from_earlier_shell(shell: tuple[Pat
     assert (cwd / "downloaded-slug").read_text(encoding="utf-8") == "real-demo\n"
 
 
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "lose_slug", [pytest.param(Path.unlink, id="missing"), pytest.param(lambda path: path.write_bytes(b""), id="empty")]
+)
+def test_ambiguity_retry_without_slug_never_queries_notebook_name(
+    shell: tuple[Path, dict[str, str]], lose_slug: Callable[[Path], object]
+) -> None:
+    """Losing the saved competition must not silently select a different competition's unique sample."""
+    cwd, env = shell
+    env["ARGUMENTS"] = "titanic"
+    started = _run(_block("kaggle", "parse_kaggle_args.py"), shell)
+    assert started.returncode == 0, started.stderr
+    env["LISTING_ROWS"] = "SampleSubmission.csv,12\nsample_submission_alt.csv,13\n"
+    stub = _grounding_stub('printf "%s\\n" "$3" > downloaded-slug; printf "id,target\\n" > "$7/$5"')
+    first = _run(_grounding_block(), (cwd, {**env, "KAGGLE_SLUG": "real-demo"}), stub)
+    assert "! AMBIGUOUS" in first.stdout
+    choice = cwd / ".temp/kaggle/real-demo-workflow-test-sample-file.txt"
+    choice.write_bytes(b"sample_submission_alt.csv\n")
+    slug = Path(env["TMPDIR"]) / "kaggle-slug-workflow-test"
+    lose_slug(slug)
+    env["LISTING_ROWS"] = "SampleSubmission.csv,12\n"
+
+    retry = _run(_grounding_block(), shell, stub)
+
+    assert (cwd / "listed-slug").read_bytes() == b"real-demo\n"
+    assert not (cwd / "downloaded-slug").exists()
+    assert choice.read_bytes() == b"sample_submission_alt.csv\n"
+    assert retry.returncode == 1
+    assert "! BLOCKED" in retry.stdout
+
+
 def test_new_invocation_drops_slug_of_earlier_competition(shell: tuple[Path, dict[str, str]]) -> None:
     """Start from the new competition name, never from the slug an earlier notebook left in the session."""
     cwd, env = shell
@@ -593,6 +626,8 @@ def test_approved_download_stops_when_target_is_lost(
     _seed_competition(env, "local-demo")
     if slug is not None:
         (Path(env["TMPDIR"]) / "kaggle-slug-workflow-test").write_text(slug + "\n", encoding="utf-8", newline="\n")
+    else:
+        (Path(env["TMPDIR"]) / "kaggle-slug-workflow-test").unlink()
 
     result = _run(_block("kaggle", marker), shell, _DOWNLOAD_STUB)
 

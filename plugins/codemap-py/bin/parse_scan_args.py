@@ -22,44 +22,46 @@ A root whose last component is ``..`` is made absolute, because the scanner name
 
 Exit codes:
     0  scan arguments emitted.
-    1  root traversal or --nul-output failed.
+    1  root validation, root traversal or --nul-output failed.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
-import re
 import shlex
 import sys
 import tempfile
 from pathlib import Path
 
-#: Match the first root shell word, including adjacent quoted fragments emitted by ``shlex.quote`` for apostrophes.
-_ROOT_RE = re.compile(r"--root\s+((?:'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.|[^\s'\"\\])+)")
 
-
-def _extract_root(arguments: str) -> str | None:
-    """Return the raw ``--root`` value from arguments, or None when absent.
-
-    Args:
-        arguments: Raw $ARGUMENTS string from the caller.
-
-    Returns:
-        The unquoted root path string, or ``None`` when ``--root`` is absent.
-
-    Examples:
-        >>> _extract_root("--root /abs/path")
-        '/abs/path'
-        >>> _extract_root("--root '/abs path/with spaces'")
-        '/abs path/with spaces'
-        >>> _extract_root("--incremental")
-        >>> _extract_root("")
-    """
-    match = _ROOT_RE.search(arguments)
-    if match is None:
-        return None
-    return shlex.split(match.group(1))[0]
+def _scan_options(arguments: str, *, validate: bool = False) -> tuple[str | None, bool]:
+    """Read the entire argument string once, rejecting incomplete roots before normalization."""
+    # Use shlex.split's POSIX lexer with Unicode whitespace as separators outside quotes only.
+    lexer = shlex.shlex(arguments, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    lexer.whitespace += "".join(char for char in set(arguments) if char.isspace() and char not in lexer.whitespace)
+    tokens = list(lexer)
+    root = None
+    if "--root" in tokens:
+        index = tokens.index("--root")
+        if index + 1 == len(tokens) or not tokens[index + 1] or tokens[index + 1].startswith("--"):
+            raise ValueError("--root requires a value")
+        root = tokens[index + 1]
+        del tokens[index : index + 2]
+        if "--root" in tokens:
+            raise ValueError("--root may only be specified once")
+        # Never discard a second word of an unquoted path, especially after a leading dot.
+        if any(not token.startswith("--") for token in tokens[index:]):
+            raise ValueError("unexpected argument after --root")
+    unknown = [token for token in tokens if token.startswith("--") and token != "--incremental"]  # noqa: S105 - CLI flag name, not a credential
+    if unknown and (validate or root is not None or any(token.startswith("--root=") for token in unknown)):
+        raise ValueError(f"Unknown flag(s): {' '.join(unknown)}")
+    try:
+        return _normalize_root(root), "--incremental" in tokens
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(f"cannot traverse --root {root}: {exc}") from exc
 
 
 def scan_root(arguments: str) -> str | None:
@@ -74,6 +76,9 @@ def scan_root(arguments: str) -> str | None:
     Returns:
         The root to forward, or ``None`` when the scanner should use its default.
 
+    Raises:
+        ValueError: The arguments are malformed or the root cannot be traversed.
+
     Examples:
         >>> scan_root("--root src/pkg")
         'src/pkg'
@@ -82,7 +87,11 @@ def scan_root(arguments: str) -> str | None:
         >>> Path(scan_root("--root ..")).is_absolute()
         True
     """
-    root = _extract_root(arguments)
+    return _scan_options(arguments)[0]
+
+
+def _normalize_root(root: str | None) -> str | None:
+    """Map a complete root token to the directory used for index naming."""
     if root is None or Path(root) == Path("."):
         return None
     path = Path(root)
@@ -103,32 +112,6 @@ def scan_root(arguments: str) -> str | None:
 _SUPPORTED_LINE = "Supported: --root <path>, --incremental"
 
 
-def _flag_tokens(arguments: str) -> list[str]:
-    """Return the tokens left once the ``--root <value>`` pair is removed, split with shell quoting.
-
-    Removing the pair through :data:`_ROOT_RE` keeps validation on the same tokenization as root
-    extraction, so a quoted root such as ``--root "a --b"`` is never re-split into a fake ``--b`` flag.
-
-    Args:
-        arguments: Raw $ARGUMENTS string from the caller.
-
-    Returns:
-        Remaining tokens; an unbalanced quote falls back to whitespace splitting.
-
-    Examples:
-        >>> _flag_tokens('--root "a --b" --incremental')
-        ['--incremental']
-        >>> _flag_tokens("--root")
-        ['--root']
-    """
-    match = _ROOT_RE.search(arguments)
-    rest = arguments if match is None else f"{arguments[: match.start()]} {arguments[match.end() :]}"
-    try:
-        return shlex.split(rest)
-    except ValueError:
-        return rest.split()
-
-
 def validate_scan_args(arguments: str) -> str | None:
     """Return the user-facing rejection message for unsupported $ARGUMENTS, or ``None`` when valid.
 
@@ -137,7 +120,7 @@ def validate_scan_args(arguments: str) -> str | None:
 
     Returns:
         ``None`` when only ``--root <path>`` and ``--incremental`` appear; otherwise a two-line message
-        (``! --root requires a value`` or ``! Unknown flag(s): ...``, then the ``Supported:`` line).
+        describing the error and listing the supported flags.
 
     Examples:
         >>> validate_scan_args('--root "a --b" --incremental') is None
@@ -155,19 +138,10 @@ def validate_scan_args(arguments: str) -> str | None:
         ! Unknown flag(s): --full --root=/x
         Supported: --root <path>, --incremental
     """
-    root = _extract_root(arguments)
-    tokens = _flag_tokens(arguments)
-    # a root is accepted only as a non-empty path that is not a flag: a bare --root, a flag in its place or an empty
-    # value (--root "" from an unset shell variable; Path("") == Path(".")) would fall back to a silent git-root scan
-    if (root is not None and (not root or root.startswith("--"))) or "--root" in tokens:
-        return f"! --root requires a value\n{_SUPPORTED_LINE}"
-    unknown = [token for token in tokens if token.startswith("--") and token != "--incremental"]  # noqa: S105 - CLI flag name, not a credential
-    if unknown:
-        return f"! Unknown flag(s): {' '.join(unknown)}\n{_SUPPORTED_LINE}"
     try:
-        scan_root(arguments)
-    except (OSError, RuntimeError) as exc:
-        return f"! cannot traverse --root {root}: {exc}"
+        _scan_options(arguments, validate=True)
+    except ValueError as exc:
+        return f"! {exc}\n{_SUPPORTED_LINE}"
     return None
 
 
@@ -200,12 +174,11 @@ def parse_scan_args(arguments: str) -> list[str]:
     """
     tokens: list[str] = []
 
-    root_val = scan_root(arguments)
+    root_val, incremental = _scan_options(arguments)
     if root_val is not None:
         tokens.extend(["--root", root_val])
 
-    # token test, not substring: "--root /a--incremental" must not enable incremental mode
-    if "--incremental" in _flag_tokens(arguments):
+    if incremental:
         tokens.append("--incremental")
 
     return tokens
@@ -253,7 +226,7 @@ def main(argv: list[str] | None = None) -> int:
         argv: Optional argv override for testing. Defaults to ``sys.argv[1:]``.
 
     Returns:
-        Exit code (0 on success, 1 when root traversal or NUL output fails).
+        Exit code (0 on success, 1 when root validation, root traversal or NUL output fails).
 
     Examples:
         >>> import os, tempfile
@@ -294,16 +267,13 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         tokens = parse_scan_args(arguments)
-    except (OSError, RuntimeError) as exc:
-        print(f"! cannot traverse --root {_extract_root(arguments)}: {exc}", file=sys.stderr)
+    except ValueError as exc:
+        print(f"! {exc}\n{_SUPPORTED_LINE}", file=sys.stderr)
         return 1
 
-    if print_root:
-        print(tokens[1] if tokens[:1] == ["--root"] else ".")
-        return 0
-
-    if nul_output is None:
-        print(format_scan_args(tokens))
+    if print_root or nul_output is None:
+        root = tokens[1] if tokens[:1] == ["--root"] else "."
+        print(root if print_root else format_scan_args(tokens))
         return 0
 
     # Isolated Python omits the sibling private writer and temp directory validator.

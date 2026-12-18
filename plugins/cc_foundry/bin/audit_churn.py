@@ -25,6 +25,12 @@ import re
 import subprocess
 import sys
 from collections import Counter
+from pathlib import Path
+
+# Isolated Python omits the script directory from the import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from _path_executable import program_command, run_bounded
 
 #: Matches the leading conventional-commit type, e.g. ``fix`` in ``fix(oss)!: ...``, capturing it as group 1.
 _TYPE = re.compile(r"^(\w+)(?:\([^)]*\))?!?:")
@@ -107,12 +113,10 @@ def recurring_theme(types: Counter[str]) -> str:
 def _git(args: list[str]) -> str:
     """Run a git command from repo root, returning stdout ('' on any failure)."""
     try:
-        return subprocess.run(  # noqa: S603 - argv list, no shell
-            ["git", *args],  # noqa: S607 - git resolved via PATH on purpose
-            capture_output=True,
-            text=True,
+        return run_bounded(
+            program_command("git", args),
             timeout=15,
-        ).stdout
+        ).stdout.decode("utf-8", "replace")
     except (OSError, subprocess.SubprocessError):
         return ""
 

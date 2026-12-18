@@ -60,6 +60,7 @@ if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
 import run_config_command  # noqa: E402
+from _path_executable import program_command, run_bounded  # noqa: E402
 
 #: Docker image every sandbox container runs.
 IMAGE = "python:3.11-slim"
@@ -285,20 +286,20 @@ def build_explore_command(
             explore mode carries the same quotas as verify mode.
 
     Returns:
-        Argument list ready for ``subprocess.run`` (no shell).
+        Arguments for the Docker client, starting with ``run``.
 
     Raises:
         ValueError: if the script path contains ``..`` components (path traversal)
             or resolves to an absolute path.
 
     Examples:
-        >>> build_explore_command("scripts/explore.py", "none", "/proj")[:3]
-        ['docker', 'run', '--rm']
+        >>> build_explore_command("scripts/explore.py", "none", "/proj")[:2]
+        ['run', '--rm']
         >>> build_explore_command("./scripts/x.py", "none", "/proj")[-1]
         '/workspace/scripts/x.py'
         >>> "--network" in build_explore_command("a.py", "none", "/proj")
         True
-        >>> build_explore_command("a.py", "none", "/proj", cidfile="/c.cid")[3:5]
+        >>> build_explore_command("a.py", "none", "/proj", cidfile="/c.cid")[2:4]
         ['--cidfile', '/c.cid']
         >>> cmd = build_explore_command("a.py", "none", "/proj")
         >>> cmd[cmd.index("--cpus") : cmd.index("--cpus") + 2]
@@ -329,7 +330,6 @@ def build_explore_command(
         raise ValueError(f"Path traversal not allowed in script path: {arg!r}")
     script = script_raw
     return [
-        "docker",
         "run",
         "--rm",
         *(("--cidfile", cidfile) if cidfile else ()),
@@ -382,7 +382,7 @@ def build_verify_command(
         limits: Resource quotas for the container; defaults to :data:`DEFAULT_LIMITS`.
 
     Returns:
-        Argument list ready for ``subprocess.run`` (no shell).
+        Arguments for the Docker client, starting with ``run``.
 
     Examples:
         >>> cmd = build_verify_command("pytest -q", "bridge", "/proj")
@@ -390,7 +390,7 @@ def build_verify_command(
         ['sh', '-c', 'pytest -q']
         >>> any(c.endswith("target=/workspace/.experiments") for c in cmd)
         True
-        >>> build_verify_command("pytest -q", "none", "/proj", cidfile="/c.cid")[3:5]
+        >>> build_verify_command("pytest -q", "none", "/proj", cidfile="/c.cid")[2:4]
         ['--cidfile', '/c.cid']
         >>> cmd[cmd.index("--cpus") : cmd.index("--cpus") + 2]
         ['--cpus', '2']
@@ -404,7 +404,6 @@ def build_verify_command(
     """
     # arg in verify mode is treated as shell string — Docker container is primary isolation boundary
     return [
-        "docker",
         "run",
         "--rm",
         *(("--cidfile", cidfile) if cidfile else ()),
@@ -716,7 +715,7 @@ def _resolve_limits(env: Mapping[str, str]) -> SandboxLimits:
 def _kill_container(cidfile: str) -> None:
     """Best-effort ``docker kill`` of the container id recorded in ``cidfile``.
 
-    Only called after a timeout, once ``subprocess.run`` has killed the docker *client*: the
+    Only called after a timeout, once the runner has tried to stop the Docker client. The
     container itself survives that and would keep running unsupervised. Every failure here is
     swallowed — the caller is already returning a timeout exit code and has no better recourse.
 
@@ -726,14 +725,14 @@ def _kill_container(cidfile: str) -> None:
     with contextlib.suppress(OSError, subprocess.SubprocessError):
         cid = Path(cidfile).read_text(encoding="utf-8").strip()
         if cid:
-            subprocess.run(["docker", "kill", cid], check=False, timeout=_KILL_TIMEOUT_SEC, capture_output=True)  # noqa: S603, S607 — fixed binary resolved via PATH; cid read from our own cidfile.
+            run_bounded(program_command("docker", ["kill", cid]), timeout=_KILL_TIMEOUT_SEC)
 
 
 def _run_docker(cmd: list[str], timeout: float, cidfile: str) -> int:
     """Run a ``docker run`` argv under a wall-clock cap, killing the container on expiry.
 
     Args:
-        cmd: Full ``docker run`` argv, containing ``--cidfile <cidfile>``.
+        cmd: Docker arguments starting with ``run``, containing ``--cidfile <cidfile>``.
         timeout: Wall-clock cap in seconds.
         cidfile: Path docker writes the container id to; removed before returning.
 
@@ -742,8 +741,7 @@ def _run_docker(cmd: list[str], timeout: float, cidfile: str) -> int:
         cannot be started with this command line (for example a command too long for one process argument).
     """
     try:
-        result = subprocess.run(cmd, check=False, timeout=timeout)  # noqa: S603 — fixed binary, argv-controlled args.
-        return result.returncode
+        return run_config_command.run_inherited(program_command("docker", cmd), timeout=timeout)
     except FileNotFoundError:
         print("docker_sandbox_run.py: 'docker' binary not found in PATH", file=sys.stderr)
         return 127

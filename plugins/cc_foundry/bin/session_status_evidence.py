@@ -40,6 +40,7 @@ if __name__ == "__main__":
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import heal_git_artifacts as sweep
+from _path_executable import program_command, run_bounded
 
 #: Most lines printed under one section heading.
 DEFAULT_LIMIT = 40
@@ -140,19 +141,17 @@ def _capture(args: list[str], cwd: Path, stdin: str | None = None) -> subprocess
     timeout = _remaining()
     if timeout <= 0:
         return None
-    command = ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}", *args]
+    command = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}", *args]
     # Git tracing can open a file before even a read-only command starts.
     env = {key: value for key, value in os.environ.items() if key not in _GIT_TRACE_VARS}
     # Missing objects in partial clones must remain unknown without fetching them into the checkout.
     env.update(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")
     try:
-        return subprocess.run(  # noqa: S603
-            command,
+        return run_bounded(
+            program_command("git", command),
             cwd=cwd,
             env=env,
             input=stdin.encode("utf-8", errors="surrogateescape") if stdin is not None else None,
-            capture_output=True,
-            check=False,
             timeout=timeout,
         )
     except (OSError, subprocess.SubprocessError):

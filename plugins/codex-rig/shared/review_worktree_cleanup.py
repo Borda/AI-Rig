@@ -68,6 +68,7 @@ sys.pycache_prefix = (not sys.flags.ignore_environment and os.environ.get("CODEX
 import collect_diff  # noqa: E402
 import review_checkout_slot  # noqa: E402
 import review_worktree_replay  # noqa: E402
+from _path_executable import program_command, run_bounded  # noqa: E402
 from collect_diff import reject_executable_filters  # noqa: E402
 from contributor_run_integrity import _canonical as integrity_digest  # noqa: E402
 from review_workspace import workspace_caller  # noqa: E402
@@ -217,7 +218,9 @@ def _git(root: Path, *args: str) -> bytes:
     ]
     environment = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
     environment.update(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", GIT_NO_REPLACE_OBJECTS="1")
-    return subprocess.run(command, env=environment, capture_output=True, check=True, timeout=60).stdout  # noqa: S603
+    result = run_bounded(program_command(command[0], command[1:]), env=environment, timeout=60)
+    result.check_returncode()
+    return result.stdout
 
 
 def _verify_completion(run: Path, codex_home: Path | None) -> None:
@@ -225,7 +228,8 @@ def _verify_completion(run: Path, codex_home: Path | None) -> None:
     command = [sys.executable, str(Path(__file__).with_name("find-review-report.py")), "--complete-run", str(run)]
     if codex_home:
         command.extend(["--codex-home", str(codex_home)])
-    subprocess.run(command, capture_output=True, check=True, timeout=300)  # noqa: S603
+    result = run_bounded(command, timeout=300)
+    result.check_returncode()
 
 
 def _write_receipt(run: Path, data: dict[str, Any]) -> None:
@@ -564,7 +568,7 @@ def _cleanup(args: argparse.Namespace) -> dict[str, Any]:
         )
     if interval is not None and not already_absent:
         snapshot, anchor = interval
-        verified = subprocess.run(  # noqa: S603 - trusted helper verifies the retained pre-execution digest
+        verified = run_bounded(
             [
                 sys.executable,
                 str(Path(__file__).with_name("contributor_run_integrity.py")),
@@ -578,8 +582,6 @@ def _cleanup(args: argparse.Namespace) -> dict[str, Any]:
                 "--expect",
                 anchor,
             ],
-            capture_output=True,
-            check=False,
             timeout=300,
         )
         if verified.returncode:

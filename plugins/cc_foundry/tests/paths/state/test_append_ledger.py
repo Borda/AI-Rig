@@ -6,11 +6,14 @@ rewritten, staged files are consumed, and ``--from`` sources are appended but ke
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import append_ledger as al
 import pytest
-from _hook_env import _symlinks_supported
+from _hook_env import _contract_path_capability, _symlinks_supported
 
 _symlinks = pytest.mark.skipif(not _symlinks_supported(), reason="symlink creation unavailable")
 
@@ -37,6 +40,54 @@ class TestStagedRecords:
         ledger.with_name("experiments.jsonl.rec").write_bytes(b'{"iteration":1}\n')
         assert al.main([str(ledger)]) == 0
         assert ledger.read_bytes() == b'{"iteration":0}\n{"iteration":1}\n'
+
+    def test_refuses_foreign_ledger(
+        self, ledger: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A different owner's ledger stays untouched and the staged record remains available."""
+        staged = ledger.with_name("experiments.jsonl.rec")
+        staged.write_bytes(b'{"iteration":1}')
+        other_uid = ledger.stat().st_uid + 1
+        monkeypatch.setattr(os, "getuid", lambda: other_uid, raising=False)
+        assert al.main([str(ledger)]) == 1
+        assert "owned by another user" in capsys.readouterr().err
+        assert ledger.read_bytes() == b'{"iteration":0}\n'
+        assert staged.read_bytes() == b'{"iteration":1}'
+
+    @pytest.mark.skipif(not hasattr(os, "link"), reason="needs hard links")
+    def test_refuses_hard_link_without_uids(
+        self, ledger: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A second name prevents appending even on platforms without user IDs."""
+        staged = ledger.with_name("experiments.jsonl.rec")
+        staged.write_bytes(b'{"iteration":1}')
+        alias = ledger.with_name("alias")
+        os.link(ledger, alias)
+        monkeypatch.delattr(os, "getuid", raising=False)
+        assert al.main([str(ledger)]) == 1
+        assert "exactly one hard link" in capsys.readouterr().err
+        assert ledger.read_bytes() == alias.read_bytes() == b'{"iteration":0}\n'
+        assert staged.read_bytes() == b'{"iteration":1}'
+
+    def test_separates_unterminated_history(self, ledger: Path) -> None:
+        """Supply the missing separator without rewriting the existing record."""
+        ledger.write_bytes(b'{"iteration":0}')
+        ledger.with_name("experiments.jsonl.rec").write_bytes(b'{"iteration":1}')
+        assert al.main([str(ledger)]) == 0
+        assert ledger.read_bytes() == b'{"iteration":0}\n{"iteration":1}\n'
+
+    @pytest.mark.integration
+    @pytest.mark.skipif(not _contract_path_capability("fifo"), reason="FIFO creation unavailable")
+    def test_fifo_refused_without_reader(self, ledger: Path) -> None:
+        """Reject a FIFO without waiting for a reader or consuming the staged record."""
+        fifo = ledger.with_name("pipe.jsonl")
+        os.mkfifo(fifo)
+        staged = fifo.with_name("pipe.jsonl.rec")
+        staged.write_bytes(b'{"iteration":1}')
+        result = subprocess.run([sys.executable, al.__file__, fifo], capture_output=True, timeout=30)
+        assert result.returncode == 1
+        assert b"regular file" in result.stderr
+        assert staged.read_bytes() == b'{"iteration":1}'
 
     def test_consumes_staged_file(self, ledger: Path) -> None:
         """The staged file is deleted, so the next Write creates it fresh instead of overwriting an unread file."""

@@ -59,6 +59,14 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+#: Sibling import: bin/ is not a package. Putting it on the path resolves the shared executable lookup whether this
+#: file runs as a script, under ``python -I``, under the test conftest, or as a doctest module.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import program_command, run_bounded  # noqa: E402
+
 #: File name the classifier reads; Step 3b names it in the spawn prompt.
 RAW_NAME = "pr-intel-raw.jsonl"
 #: Seconds allowed for one ``gh`` call.
@@ -108,12 +116,12 @@ def _run(cmd: list[str]) -> str:
         if allowed <= 0:
             raise FetchError(f"time budget of {_BUDGET}s exhausted before {' '.join(cmd[:3])}")
     try:
-        done = subprocess.run(cmd, capture_output=True, text=True, timeout=allowed, check=False)  # noqa: S603
+        done = run_bounded(program_command(cmd[0], cmd[1:]), timeout=allowed)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise FetchError(f"{' '.join(cmd[:3])} failed: {exc}") from exc
     if done.returncode != 0:
-        raise FetchError(f"{' '.join(cmd[:3])} exited {done.returncode}: {done.stderr.strip()[:300]}")
-    return done.stdout
+        raise FetchError(f"{' '.join(cmd[:3])} exited {done.returncode}: {done.stderr.decode('utf-8').strip()[:300]}")
+    return done.stdout.decode("utf-8")
 
 
 def decode_pages(text: str) -> list:

@@ -83,7 +83,6 @@ import json
 import math
 import os
 import re
-import shutil
 import statistics
 import subprocess
 import sys
@@ -100,6 +99,7 @@ if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
 import cost_analyzer as ca  # noqa: E402
+from _path_executable import program_command, run_bounded  # noqa: E402
 from _report_io import prepare_parent, write_report  # noqa: E402
 
 #: Gap between consecutive main-chain calls, in seconds, that counts as the session sitting idle.
@@ -1159,20 +1159,11 @@ def _repo_root() -> Path:
     own top level. A worktree made by hand has a transcript directory of its own that the project's family does not
     include; name it with ``--project`` to measure it.
     """
-    git = shutil.which("git")
-    if git is None:
-        return Path.cwd()
     try:
-        done = subprocess.run(  # noqa: S603 - fixed argv, git resolved by shutil.which
-            [git, "rev-parse", "--show-toplevel", "--git-common-dir"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
+        done = run_bounded(program_command("git", ["rev-parse", "--show-toplevel", "--git-common-dir"]), timeout=5)
     except (OSError, subprocess.SubprocessError):
         return Path.cwd()
-    lines = done.stdout.splitlines()
+    lines = os.fsdecode(done.stdout).splitlines()
     if done.returncode != 0 or len(lines) < 2 or not lines[0].strip():
         return Path.cwd()
     shared = (Path.cwd() / lines[1].strip()).resolve()

@@ -1,13 +1,12 @@
 """Tests for ``bin/issue_fetch.py``.
 
 The script strips a leading ``#`` from the issue number, validates digits-only, then delegates to ``gh issue view`` with
-``--comments``. ``subprocess.run`` is mocked throughout — no actual ``gh`` invocation. ``which`` is mocked to return a
+``--comments``. ``subprocess.Popen`` is mocked throughout — no actual ``gh`` invocation. ``which`` is mocked to return a
 fake path so ``_resolve`` succeeds even when ``gh`` is not installed.
 """
 
 from __future__ import annotations
 
-import subprocess
 from collections.abc import Iterator
 from unittest import mock
 
@@ -20,15 +19,15 @@ _GH = "/fake/path/to/gh"
 @pytest.fixture
 def gh_which() -> Iterator[mock.MagicMock]:
     """Mock executable lookup inside the script so ``gh`` resolves to a fake path."""
-    with mock.patch("issue_fetch.which", autospec=True, return_value=_GH) as which:
+    with mock.patch("_path_executable.find_on_path", autospec=True, return_value=_GH) as which:
         yield which
 
 
 @pytest.fixture
 def gh_run(gh_which: mock.MagicMock) -> Iterator[mock.MagicMock]:
-    """Mock ``subprocess.run`` inside the script; it reports success unless a test sets ``return_value``."""
-    with mock.patch("issue_fetch.subprocess.run", autospec=True) as run:
-        run.return_value = subprocess.CompletedProcess(args=[], returncode=0)
+    """Mock ``subprocess.Popen`` inside the script; it reports success unless a test sets ``return_value``."""
+    with mock.patch("issue_fetch.subprocess.Popen", autospec=True) as run:
+        run.return_value.wait.return_value = 0
         yield run
 
 
@@ -136,7 +135,7 @@ class TestDelegation:
 
         Callers branch on the status, so a failing ``gh issue view`` must not be flattened to success.
         """
-        gh_run.return_value = subprocess.CompletedProcess(args=[], returncode=3)
+        gh_run.return_value.wait.return_value = 3
         assert issue_fetch.main(["99"]) == 3
 
     def test_missing_gh_raises(self, gh_which: mock.MagicMock, gh_run: mock.MagicMock) -> None:
@@ -150,7 +149,7 @@ class TestDelegation:
         gh_run.assert_not_called()
 
     def test_output_streams_are_inherited(self, gh_run: mock.MagicMock) -> None:
-        """``subprocess.run`` is called WITHOUT capture, so ``gh`` output reaches the user directly.
+        """``subprocess.Popen`` is called WITHOUT capture, so ``gh`` output reaches the user directly.
 
         Both stdout and stderr stay inherited from the caller (mirrors bash ``2>&1``).
         """

@@ -30,7 +30,13 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from shutil import which
+
+# Make trusted bin siblings available when the entry point runs under python -I.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 
 #: GitHub allows owner and repo names matching [A-Za-z0-9._-]; we enforce the
 #: combined ``owner/repo`` shape strictly to defuse URL-path injection (A03:2021).
@@ -74,7 +80,7 @@ _REVIEW_COVERAGE_QUERY = (
 
 
 def _resolve(cmd: str) -> str:
-    """Resolve a CLI tool to its absolute path.
+    """Resolve a CLI tool to its absolute path, never to a same-named file that merely sits in the current directory.
 
     Args:
         cmd: Bare executable name (e.g. ``"gh"``).
@@ -86,11 +92,10 @@ def _resolve(cmd: str) -> str:
         FileNotFoundError: If ``cmd`` is not present on ``PATH``.
 
     Examples:
-        >>> import shutil
-        >>> _resolve("gh") == shutil.which("gh") or shutil.which("gh") is None
+        >>> _resolve("gh") == find_on_path("gh") or find_on_path("gh") is None
         True
     """
-    p = which(cmd)
+    p = find_on_path(cmd)
     if p is None:
         raise FileNotFoundError(f"executable not found on PATH: {cmd}")
     return p
@@ -113,20 +118,18 @@ def _fetch_one(gh: str, name: str, cmd_args: list[str], output_dir: Path) -> tup
     """
     out_path = output_dir / f"{name}.json"
     try:
-        result = subprocess.run(  # noqa: S603
-            [gh, *cmd_args],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=90,
-        )
+        result = run_bounded(program_command(gh, cmd_args), timeout=90)
+    except FileNotFoundError as exc:
+        out_path.write_text("", encoding="utf-8")
+        print(f"⚠ fetch_gh_data_group1: {name} failed (non-fatal): {exc}", file=sys.stderr)
+        return name, False
     except subprocess.TimeoutExpired:
         # one hung dataset must not abort the fan-out: `future.result()` would re-raise it and lose every other dataset
         out_path.write_text("", encoding="utf-8")
         print(f"⚠ fetch_gh_data_group1: {name} timed out after 90 s (non-fatal)", file=sys.stderr)
         return name, False
     if result.returncode == 0:
-        out_path.write_text(result.stdout, encoding="utf-8")
+        out_path.write_text(result.stdout.decode("utf-8"), encoding="utf-8")
         return name, True
     out_path.write_text("", encoding="utf-8")
     print(f"⚠ fetch_gh_data_group1: {name} failed (non-fatal)", file=sys.stderr)

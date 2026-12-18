@@ -140,9 +140,10 @@ def test_api_override_is_refused_before_login(modules: SimpleNamespace, monkeypa
 
     def login_status(*args, **kwargs):
         """Supply subscription status without inspecting any real account."""
-        return subprocess.CompletedProcess([], 0, "Logged in using ChatGPT", "")
+        return subprocess.CompletedProcess([], 0, b"Logged in using ChatGPT", b"")
 
-    monkeypatch.setattr(modules.live.subprocess, "run", login_status)
+    monkeypatch.setattr(sys.modules["_path_executable"].shutil, "which", lambda name: sys.executable)
+    monkeypatch.setattr(modules.live, "run_bounded", login_status)
     with pytest.raises(SystemExit, match="api-key-auth-disallowed"):
         modules.live._require_local_subscription_run()
 
@@ -417,7 +418,7 @@ def test_classification_model_receives_empty_workspace(
 
     def login_status(*args, **kwargs):
         """Supply subscription status without accessing stored authentication."""
-        return subprocess.CompletedProcess([], 0, "Logged in using ChatGPT", "")
+        return subprocess.CompletedProcess([], 0, b"Logged in using ChatGPT", b"")
 
     def model_call(argv, cwd, timeout_seconds, **kwargs):
         """Validate external CLI inputs and supply a completed model response without a paid call."""
@@ -434,7 +435,8 @@ def test_classification_model_receives_empty_workspace(
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("CODEX_API_KEY", raising=False)
-    monkeypatch.setattr(modules.live.subprocess, "run", login_status)
+    monkeypatch.setattr(sys.modules["_path_executable"].shutil, "which", lambda name: sys.executable)
+    monkeypatch.setattr(modules.live, "run_bounded", login_status)
     monkeypatch.setattr(modules.live, "_run_bounded_process", model_call)
     monkeypatch.setattr(sys, "argv", [*campaign_args, "--confirm-paid-run", "chatgpt-subscription"])
     assert modules.live.main() == 0

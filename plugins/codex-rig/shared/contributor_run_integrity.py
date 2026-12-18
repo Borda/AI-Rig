@@ -120,6 +120,10 @@ from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import NamedTuple
 
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _path_executable import program_command
+
 SCHEMA = 5
 _MAX_IGNORED_GROUPS = 128
 _MAX_IGNORED_FILES_PER_GROUP = 128
@@ -200,7 +204,7 @@ class IntegrityError(Exception):
 def _git(repo: str, *args: str, optional: bool = False, reject_warnings: bool = False) -> bytes:
     """Run one read-only Git command in ``repo``; an ``optional`` query that exits non-zero yields empty output."""
     cmd = ["git", "-c", "core.fsmonitor=false", "-C", repo, *args]
-    done = subprocess.run(cmd, capture_output=True, check=False, env=_GIT_ENV)  # noqa: S603 - fixed argv, no shell
+    done = subprocess.run(program_command(cmd[0], cmd[1:]), capture_output=True, check=False, env=_GIT_ENV)  # noqa: S603 - fixed argv, no shell
     if reject_warnings and done.stderr:
         raise IntegrityError("Git could not provide a warning-free ref inventory", 3)
     if done.returncode and not optional:
@@ -302,7 +306,10 @@ def _expand(paths: Iterable[Path]) -> list[Path]:
 def _lock_stat_output(*argv: str) -> bytes:
     """Read metadata using the platform's fixed system tools in a stable locale and timezone."""
     result = subprocess.run(  # noqa: S603 - callers provide the system executable and fixed options, no shell
-        argv, capture_output=True, check=True, env=os.environ | {"TZ": "UTC0", "LC_ALL": "C"}
+        program_command(argv[0], argv[1:]),
+        capture_output=True,
+        check=True,
+        env=os.environ | {"TZ": "UTC0", "LC_ALL": "C"},
     )
     return result.stdout
 

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from codemap_py import query_state as state
+from codemap_py._process import checked_output
 
 # Transitional seam: exclusion rules live in codemap_py.scanner, but this
 # module still reaches them through the old bare-name ``_exclusions`` import
@@ -113,9 +114,7 @@ def _git_diff_paths(base: str, project_root: Path | None = None) -> list[str] | 
         return {"error": "invalid base", "base": base, "detail": "base must not start with '-'"}
     cmd = ["git", "diff", "--relative", "--name-only", "-z", base, "--", "*.py"]
     try:
-        out = subprocess.check_output(  # noqa: S603 - argv list, no shell; tool resolved via PATH on purpose
-            cmd, cwd=project_root, stderr=subprocess.DEVNULL, timeout=_GIT_TIMEOUT_S
-        )
+        out = checked_output(cmd, cwd=project_root, timeout=_GIT_TIMEOUT_S)
     except subprocess.CalledProcessError as exc:
         return {"error": "git diff failed", "base": base, "detail": f"exit {exc.returncode}"}
     except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
@@ -142,9 +141,7 @@ def _git_diff_line_ranges(base: str, path: str, project_root: Path | None = None
         return []
     cmd = ["git", "diff", "--unified=0", base, "--", path]
     try:
-        out = subprocess.check_output(  # noqa: S603 - explicit Git argv
-            cmd, cwd=project_root, stderr=subprocess.DEVNULL, timeout=_GIT_TIMEOUT_S
-        ).decode("utf-8", errors="replace")
+        out = checked_output(cmd, cwd=project_root, timeout=_GIT_TIMEOUT_S).decode("utf-8", errors="replace")
     except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
         return []
     ranges: list[tuple[int, int]] = []

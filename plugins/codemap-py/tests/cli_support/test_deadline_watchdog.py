@@ -13,7 +13,9 @@ import threading
 import time
 import types
 from pathlib import Path
+from unittest import mock
 
+import _path_executable
 import codemap_py
 import pytest
 from codemap_py import _deadline
@@ -86,6 +88,24 @@ class TestRunSupervised:
 
         assert status is None
         assert time.monotonic() - started < 10
+
+    @pytest.mark.parametrize("cleanup", [0, 1])
+    def test_windows_timeout_stops_worker_tree(self, tmp_path, monkeypatch, capsys, cleanup):
+        """Windows must stop descendants while the worker PID still identifies the tree."""
+        tool = tmp_path / "System32" / "taskkill.exe"
+        tool.parent.mkdir()
+        tool.touch()
+        monkeypatch.setenv("SystemRoot", str(tmp_path))
+        monkeypatch.setattr(_path_executable, "_WINDOWS", True)
+        with mock.patch("subprocess.Popen", autospec=True) as spawn, mock.patch("subprocess.run", autospec=True) as run:
+            worker = spawn.return_value
+            worker.pid = 42
+            worker.wait.side_effect = [subprocess.TimeoutExpired("worker", 1), 0]
+            run.return_value.returncode = cleanup
+            assert _deadline.run_supervised([sys.executable, "-V"], 1) is None
+            assert run.call_args.args[0] == [str(tool), "/T", "/F", "/PID", "42"]
+            worker.terminate.assert_not_called()
+            assert ("cleanup unconfirmed" in capsys.readouterr().err) == bool(cleanup)
 
     def test_worker_sees_marker_that_it_consumes(self):
         """The worker is marked as deadline-owned, and claiming the role removes the marker for its own children."""

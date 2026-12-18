@@ -173,16 +173,23 @@ Mark "A/B test capability proposals" in_progress.
 
 No capability proposals → mark completed and continue to Phase 5.
 
-`LOCAL_MODE=true` and at least one capability proposal → run this block, then execute the printed body (each proposal, Steps a–d):
+`LOCAL_MODE=true` and at least one capability proposal → run this block. On failure or incomplete instructions, reject every pending capability proposal without editing and record each reason for the Phase 5 report. On success, execute the printed body (each proposal, Steps a–d):
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
-python -I "$PLUGIN_ROOT/bin/load_mode.py" audit modes upgrade-capability-ab.md $( [ "$LOCAL_MODE" = true ] && echo "--local" )  # timeout: 5000
+AB_BODY=$(python -I "$PLUGIN_ROOT/bin/load_mode.py" audit modes upgrade-capability-ab.md $( [ "$LOCAL_MODE" = true ] && echo "--local" )) || {
+  printf '%s\n' "$AB_BODY" >&2
+  exit 1
+}  # timeout: 5000
+case "$AB_BODY" in
+  *'**Step a '*'**Step b '*'**Step c '*'**Step d '*'**Accept**'*'**Revert**'*'action=restore'*) printf '%s\n' "$AB_BODY" ;;
+  *) echo "Incomplete A/B procedure — reject each capability proposal without editing" >&2; exit 1 ;;
+esac
 ```
 
-Mark "A/B test capability proposals" completed.
+Mark "A/B test capability proposals" completed only after recording an acceptance or rejection for every proposal.
 
 ### Phase 5: Report and sync
 

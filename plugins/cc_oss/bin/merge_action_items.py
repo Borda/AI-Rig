@@ -104,6 +104,7 @@ if _BIN_DIR not in sys.path:
 #: vocabulary ``FINDING_SEVERITIES`` and the row-set check ``findings_problem`` live in ``find_review_report``, so
 #: ``oss:review``'s producer gate refuses exactly the rows this merge would refuse. ``FINDING_FIELDS`` stays importable
 #: from this module, where it used to be defined.
+from _path_executable import program_command, run_bounded  # noqa: E402
 from _sentinel_io import write_private_text  # noqa: E402
 from find_review_report import (  # noqa: E402
     FINDING_FIELDS,  # noqa: F401 - re-exported: the merge's required-field list, now owned by find_review_report
@@ -574,17 +575,10 @@ def _warn_fold_orphans(orphans: list[dict]) -> None:
 def _git_head(cwd: Path) -> str:
     """Return the checkout's current commit, or ``""`` when git cannot tell."""
     try:
-        out = subprocess.run(
-            ["git", "rev-parse", "HEAD"],  # noqa: S607 - git resolved via PATH on purpose
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=10,
-        )
+        out = run_bounded(program_command("git", ["rev-parse", "HEAD"]), cwd=cwd, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         return ""
-    return out.stdout.strip() if out.returncode == 0 else ""
+    return out.stdout.decode("utf-8").strip() if out.returncode == 0 else ""
 
 
 def _same_commit(left: str, right: str) -> bool:
@@ -613,14 +607,9 @@ def recheck_verdicts(items: list[dict], review_head: str, current_head: str) -> 
                 and PurePosixPath(verify_file).is_absolute()
                 and not PureWindowsPath(verify_file).is_absolute()
             ):
-                converted = subprocess.run(  # noqa: S603 - argv list, no shell evaluation of the evidence pointer
-                    ["cygpath", "-w", verify_file],  # noqa: S607 - Git Bash's converter is resolved via PATH
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                    timeout=5,
-                )
-                verify_path = Path(converted.stdout.strip())
+                converted = run_bounded(program_command("cygpath", ["-w", verify_file]), timeout=5)
+                converted.check_returncode()
+                verify_path = Path(converted.stdout.decode("utf-8").strip())
             if verify_path.is_file():
                 continue
         item.pop("verify_verdict")

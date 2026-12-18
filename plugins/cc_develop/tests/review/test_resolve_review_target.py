@@ -10,9 +10,7 @@ Covers:
 
 from __future__ import annotations
 
-import ast
 import json
-import re
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -215,21 +213,22 @@ class TestMain:
 class TestChangedFiles:
     """``changed_files`` shells out to git; the subprocess boundary is mocked because git itself is not under test."""
 
-    @mock.patch.object(_mod.subprocess, "run", autospec=True, side_effect=OSError("git not found"))
+    @mock.patch.object(_mod, "run_bounded", autospec=True, side_effect=OSError("git not found"))
     def test_survives_missing_git(self, run: mock.MagicMock) -> None:
         """A machine without git reports that it cannot answer, never an empty change list."""
         assert _mod.changed_files() is None
         run.assert_called_once()
 
-    @mock.patch.object(_mod.subprocess, "run", autospec=True, return_value=SimpleNamespace(stdout=b"a.py\0"))
+    @mock.patch.object(_mod, "run_bounded", autospec=True, return_value=subprocess.CompletedProcess([], 0, b"a.py\0"))
     def test_committed_diffs_head_parent(self, run: mock.MagicMock) -> None:
         """``committed=True`` diffs ``HEAD~1`` against ``HEAD`` and returns the printed file names.
 
         The exact argv is the contract: it is what makes a fresh worktree reviewable.
         """
         assert _mod.changed_files(committed=True) == ["a.py"]
-        assert run.call_args.args[0] == [
-            *("git", "diff", "--name-only", "-z", "--no-relative", "--no-renames"),
+        assert Path(run.call_args.args[0][0]).is_absolute()
+        assert run.call_args.args[0][1:] == [
+            *("diff", "--name-only", "-z", "--no-relative", "--no-renames"),
             *("HEAD~1", "HEAD", "--"),
         ]
 
@@ -450,24 +449,17 @@ def test_listing_probe_exit_one_is_failure(monkeypatch: pytest.MonkeyPatch, fail
         output = {"for-each-ref": b"refs/heads/main ", "merge-base": b"abc"}.get(name, b"")
         return SimpleNamespace(returncode=1 if name == failing else 0, stdout=output)
 
-    monkeypatch.setattr(_mod.subprocess, "run", run)
+    monkeypatch.setattr(_mod, "run_bounded", run)
     result = range_base()
     assert result.base == ""
     assert "could not" in result.note
 
 
-def test_every_stop_and_warning_is_documented() -> None:
-    """A stop or warning the resolver can print is listed in the README the user reads."""
-    plugin = Path(__file__).resolve().parents[2]
-    readme = (plugin / "README.md").read_text(encoding="utf-8")
-    messages = set()
-    for node in ast.walk(ast.parse((plugin / "bin" / "resolve_review_target.py").read_text(encoding="utf-8"))):
-        value = node.values[0] if isinstance(node, ast.JoinedStr) else node
-        if isinstance(value, ast.Constant) and isinstance(value.value, str) and value.value.startswith(("! ", "⚠ ")):
-            messages.add(re.split(r"(?<=\.) |: | — | $", value.value)[0])
-    assert messages
-    rows = [line for line in readme.splitlines() if line.startswith("| `")]
-    assert sorted(message for message in messages if not any(line.startswith(f"| `{message}") for line in rows)) == []
+def test_missing_git_reports_unavailable_diff(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    """Without Git, intake reports the failed probe instead of certifying a clean tree."""
+    monkeypatch.setenv("PATH", "")
+    assert main(["--committed", "--", ""]) == 1
+    assert "could not" in capsys.readouterr().out
 
 
 @pytest.mark.integration

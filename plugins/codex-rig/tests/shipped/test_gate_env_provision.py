@@ -10,19 +10,23 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import site
 import subprocess
 import sys
 import tempfile
 import venv
 from argparse import Namespace
+from functools import partial
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 from _fake_tools import fake_bin as _fake_bin
 from _fake_tools import tool_calls as _calls
+from _fake_tools import use_fake_installers
 from _modules import load_module_scoped
+from _platform import DIRECTORY_SYMLINKS_AVAILABLE
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 HELPER_PATH = PLUGIN_ROOT / "shared" / "gate_env_provision.py"
@@ -330,9 +334,9 @@ def test_host_routing_controls_default_index_plan(
     helper: ModuleType, repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host_case: dict
 ) -> None:
     """Allow both default-index installs on an ordinary host and block both when the host routes indexes."""
-    fake_bin = _fake_bin(tmp_path / "bin", "uv")
-    monkeypatch.setenv("PATH", os.pathsep.join((str(fake_bin), os.environ.get("PATH", ""))))
     head = _commit(repository, host_case["files"], "host routing")
+    fake_bin = _fake_bin(tmp_path / "bin", "uv")
+    use_fake_installers(monkeypatch, fake_bin)
 
     plan = _plan(helper, repository, head, head, tmp_path / "envs")
 
@@ -363,9 +367,9 @@ def test_project_routing_controls_default_index_plan(
     expected: str,
 ) -> None:
     """Plan both names, skip the bound name, or refuse based on the actual project files."""
-    fake_bin = _fake_bin(tmp_path / "bin", "uv")
-    monkeypatch.setenv("PATH", os.pathsep.join((str(fake_bin), os.environ.get("PATH", ""))))
     head = _commit(repository, files, "project routing")
+    fake_bin = _fake_bin(tmp_path / "bin", "uv")
+    use_fake_installers(monkeypatch, fake_bin)
 
     plan = _plan(helper, repository, head, head, tmp_path / "envs")
 
@@ -613,6 +617,73 @@ def test_project_installer_routing_refuses_default_index(
     assert all(step["id"] != "install" for step in plan["commands"])
 
 
+@pytest.mark.parametrize(
+    "files",
+    [
+        pytest.param(
+            {"maths.py": "values = (\n    -cost,\n    -rate,\n)\nif (\n    -floor <= n\n): pass\n"}, id="negation"
+        ),
+        pytest.param(
+            {
+                "pyproject.toml": _pyproject(
+                    "demo-pkg==1",
+                    extra="[tool.autoflake]\ncheck = true\n[tool.docformatter]\nrecursive = true\n[tool.phmdoctest]\nmarkdown_globs = ['*.md']\n",
+                )
+            },
+            id="non-installer-settings",
+        ),
+    ],
+)
+def test_project_routing_excludes_proven_non_installer_inputs(
+    helper: ModuleType, repository: Path, tmp_path: Path, files: dict[str, str]
+) -> None:
+    """A plain base declaration remains eligible when unrelated source resembles installer options."""
+    _git(repository, "config", "grep.column", "true")
+    _git(repository, "config", "color.grep", "always")
+    base = _commit(repository, {"pyproject.toml": _pyproject("demo-pkg==1"), **files}, "base")
+    plan = _plan(helper, repository, base, base, tmp_path / "envs")
+    assert plan["blocked"] is None
+    assert plan["requirements"] == ["demo-pkg==1"]
+
+
+@pytest.mark.parametrize(
+    ("path", "text"),
+    [
+        pytest.param("run.py", 'values = (\n    -rate, "--index-url=mirror",\n)\n', id="same-line-index"),
+        pytest.param(
+            "run.py", 'values = (\n    -rate,\n)\ncmd = "uv pip install -r missing.txt"\n', id="same-file-include"
+        ),
+        pytest.param("args.py", 'opts = """\n-rate\n"""\n', id="literal-option"),
+        pytest.param("args.py", "values = (\n    -rate,\n", id="invalid-python"),
+        pytest.param("args.inp", "values = (\n    -rate,\n)\n", id="unknown-file"),
+        pytest.param("args.py", "-requirements.txt\n", id="ambiguous-requirement"),
+        pytest.param(
+            "run.py", 'values = (\n    -rate,\n    -cost,\n)\nopts = """\n-cconstraints.txt\n"""', id="later-option"
+        ),
+    ],
+)
+def test_project_routing_preserves_unaccounted_options(
+    helper: ModuleType, repository: Path, tmp_path: Path, path: str, text: str
+) -> None:
+    """A Python extension or a valid negation cannot excuse another installer match."""
+    base = _commit(repository, {"pyproject.toml": _pyproject("demo-pkg==1"), path: text}, "base")
+    plan = _plan(helper, repository, base, base, tmp_path / "envs")
+    assert plan["blocked"]["cause"] == "base-index-routing"
+    assert path in plan["blocked"]["detail"]
+    assert plan["requirements"] == []
+
+
+def test_unknown_nested_tool_source_is_not_a_formatter_setting(
+    helper: ModuleType, repository: Path, tmp_path: Path
+) -> None:
+    """An unexpected source table remains unmodeled even within a familiar tool."""
+    project = _pyproject("demo-pkg==1", extra='[tool.docformatter.source]\nurl = "https://mirror.invalid"')
+    base = _commit(repository, {"pyproject.toml": project}, "base")
+    plan = _plan(helper, repository, base, base, tmp_path / "envs")
+    assert plan["blocked"]["cause"] == "base-index-routing"
+    assert plan["requirements"] == []
+
+
 def test_tox_tables_refuse_default_index(helper: ModuleType, repository: Path, tmp_path: Path) -> None:
     """A test runner's install configuration can route Python packages."""
     base = _commit(repository, {"pyproject.toml": _pyproject("example-pkg==1")}, "base")
@@ -704,10 +775,10 @@ def test_macos_pip_config_discovery_reads_xdg_data_dirs(
 def _planned_install(
     helper: ModuleType, repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **fake: object
 ) -> tuple[dict, Path, Path]:
-    """Plan a one-package install with fake ``uv`` and ``pre-commit`` first on ``PATH``; return plan, file and bin."""
+    """Plan a one-package install with only fake installers on PATH and return the plan, file and bin."""
     head = _commit(repository, {"pyproject.toml": _pyproject("numpy")}, "base")
     fake_bin = _fake_bin(tmp_path / "bin", "uv", "pre-commit", **fake)  # type: ignore[arg-type]
-    monkeypatch.setenv("PATH", os.pathsep.join((str(fake_bin), os.environ.get("PATH", ""))))
+    use_fake_installers(monkeypatch, fake_bin)
     plan = _plan(helper, repository, head, head, tmp_path / "envs")
     plan.pop("exit_code")
     return plan, tmp_path / "plan.json", fake_bin
@@ -767,6 +838,23 @@ def test_gate_receipt_redacts_credentials_before_truncation(
     assert receipt["steps"][-1]["output_tail"] == "Failed to fetch https://***@proxy.invalid/simple?token=***"
 
 
+def test_hook_seeding_timeout_keeps_bounded_step_receipt(helper: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An expired hook installer uses the plan deadline and reports timeout without retrying."""
+    calls = []
+
+    def expire(argv: list[str], *, timeout: int, **kwargs: object) -> None:
+        """Observe the child boundary without launching an installer."""
+        calls.append((argv, timeout))
+        raise subprocess.TimeoutExpired(argv, timeout)
+
+    monkeypatch.setattr(helper, "run_bounded", expire)
+    command = {"id": "hooks", "argv": [sys.executable, "install-hooks"], "env": {}}
+    step = helper._run_step(command, {}, 30)
+    assert calls == [(command["argv"], 30)]
+    assert step["exit_code"] == 124
+    assert step["output_tail"] == "timeout after 30 seconds"
+
+
 def test_gate_receipt_redacts_installer_permission_errors(helper: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
     """Record an installer launch refusal without exposing credentials from the diagnostic."""
     url = "https://first@second@proxy.invalid/simple?token=other"
@@ -775,8 +863,8 @@ def test_gate_receipt_redacts_installer_permission_errors(helper: ModuleType, mo
         """Refuse to start the selected installer."""
         raise PermissionError(f"could not start installer from failed to fetch {url}")
 
-    monkeypatch.setattr(helper.subprocess, "run", denied)
-    step = helper._run_step({"id": "install", "argv": ["uv", "pip", "install"], "env": {}}, {}, 30)
+    monkeypatch.setattr(helper, "run_bounded", denied)
+    step = helper._run_step({"id": "install", "argv": [sys.executable, "pip", "install"], "env": {}}, {}, 30)
 
     assert step["cause"] == "permission-denied"
     assert (
@@ -887,7 +975,136 @@ def test_gate_pip_probe_refuses_checkout_site_packages(helper: ModuleType, tmp_p
         helper._pip_config_files(sys.executable, prefix, dict(os.environ), checkout)
 
     assert raised.value.returncode != 0
-    assert "pip configuration discovery would load code from the reviewed tree" in raised.value.stderr
+    assert b"pip configuration discovery would load code from the reviewed tree" in raised.value.stderr
+
+
+@pytest.mark.parametrize("name", ["uv", "pre-commit"])
+def test_windows_fake_installer_excludes_native_tool(
+    helper: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """A later native executable must never replace a fake batch installer during planning or apply."""
+    fake = tmp_path / "bin" / f"{name}.cmd"
+    native = tmp_path / "host" / f"{name}.exe"
+    fake.parent.mkdir()
+    native.parent.mkdir()
+    fake.touch()
+    native.touch()
+    git = native.with_name("git.exe")
+    git.touch()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys.modules["_path_executable"], "_WINDOWS", True)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(os, "pathsep", ";")
+    monkeypatch.setenv("PATHEXT", ".exe;.cmd")
+    monkeypatch.setenv("PATH", f"{fake.parent};{native.parent}")
+    # Check existence without invoking Windows-only executable permission APIs on other hosts.
+    monkeypatch.setattr(shutil, "which", partial(shutil.which, mode=os.F_OK))
+    assert helper.find_on_path(name) == str(native)
+
+    use_fake_installers(monkeypatch, fake.parent)
+
+    assert helper.find_on_path(name) == str(fake)
+    assert helper.find_on_path("git") == str(git)
+
+
+@pytest.fixture
+def windows_tools(helper: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Simulate Windows returning a checkout hit even when the child PATH points elsewhere."""
+    checkout, tools = tmp_path / "planted", tmp_path / "tools"
+    for directory in (checkout, tools):
+        directory.mkdir()
+        for name in ("uv.exe", "pre-commit.exe", "pip-audit.exe"):
+            (directory / name).touch()
+    original = shutil.which
+    # Planning still needs the real Git after the test narrows PATH to the installer directory.
+    git = helper.guard.find_on_path("git")
+    assert git
+
+    def lookup(name: str, **kwargs: str) -> str | None:
+        """Only the planted tools shadow their installations."""
+        if name == "git":
+            return git
+        planted = checkout / f"{name}.exe"
+        return str(planted) if planted.is_file() else original(name, **kwargs)
+
+    monkeypatch.chdir(checkout)
+    monkeypatch.setattr(sys.modules["_path_executable"], "_WINDOWS", True)
+    monkeypatch.setattr(shutil, "which", lookup)
+    monkeypatch.setenv("PATHEXT", ".exe")
+    return tools
+
+
+@pytest.mark.parametrize("relative", [False, True])
+def test_gate_plan_ignores_checkout_tools(
+    helper: ModuleType, repository: Path, windows_tools: Path, monkeypatch: pytest.MonkeyPatch, relative: bool
+) -> None:
+    """Only PATH installations can supply venv creation and hook seeding."""
+    head = _commit(repository, {"pyproject.toml": _pyproject(), helper.HOOK_CONFIG: "repos: []\n"}, "base")
+    monkeypatch.setenv("PATH", os.path.relpath(windows_tools) if relative else str(windows_tools))
+    plan = _plan(helper, repository, head, head, windows_tools.parent / "envs")
+    uv, hooks = (Path(step["argv"][0]) for step in plan["commands"])
+    assert uv.is_absolute()
+    assert uv.samefile(windows_tools / "uv.exe")
+    assert hooks.is_absolute()
+    assert hooks.samefile(windows_tools / "pre-commit.exe")
+
+
+@pytest.mark.skipif(not DIRECTORY_SYMLINKS_AVAILABLE, reason="needs directory symlinks")
+def test_gate_plan_keeps_tool_selected_through_symlink(
+    helper: ModuleType, repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Making a PATH lookup absolute must preserve the filesystem's resolution of parent components."""
+    head = _commit(repository, {"pyproject.toml": _pyproject(), helper.HOOK_CONFIG: "repos: []\n"}, "base")
+    target = tmp_path / "installed" / "subdir"
+    target.mkdir(parents=True)
+    (tmp_path / "link").symlink_to(target, target_is_directory=True)
+    _fake_bin(target.parent / "bin", "uv", "pre-commit")
+    _fake_bin(tmp_path / "bin", "uv", "pre-commit")
+    monkeypatch.chdir(tmp_path)
+    use_fake_installers(monkeypatch, Path("link/../bin"))
+    uv = helper.find_on_path("uv")
+    hooks = helper.find_on_path("pre-commit")
+    assert uv
+    assert hooks
+
+    plan = _plan(helper, repository, head, head, tmp_path / "envs")
+    planned_uv, planned_hooks = (Path(step["argv"][0]) for step in plan["commands"])
+    assert planned_uv.is_absolute()
+    assert planned_uv.samefile(uv)
+    assert planned_hooks.is_absolute()
+    assert planned_hooks.samefile(hooks)
+
+
+def test_missing_gate_tools_report_unavailable_without_launch(
+    helper: ModuleType, repository: Path, windows_tools: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Neither missing installer nor missing hook seeder gets a second lookup by the OS."""
+    head = _commit(repository, {"pyproject.toml": _pyproject(), helper.HOOK_CONFIG: "repos: []\n"}, "base")
+    monkeypatch.setenv("PATH", "")
+    plan = _plan(helper, repository, head, head, windows_tools.parent / "envs")
+
+    def unexpected_launch(*args: object, **kwargs: object) -> None:
+        """Fail if the gate attempts to launch a missing tool."""
+        raise AssertionError(f"attempted to launch {args}")
+
+    monkeypatch.setattr(helper, "run_bounded", unexpected_launch)
+    venv, hooks = plan["commands"]
+    assert helper._run_step(venv, {}, 30)["cause"] == "uv-unavailable"
+    assert helper._run_step(hooks, {}, 30)["cause"] == "pre-commit-unavailable"
+
+
+def test_guard_uses_only_child_path_on_windows(windows_tools: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A missing program in the child's PATH cannot fall back to either the checkout or the parent PATH."""
+    guard = load_module_scoped("guard_under_test", HELPER_PATH.with_name("untrusted_code_guard.py"), monkeypatch)
+    monkeypatch.setenv("PATH", "")
+    command = ["pip-audit", "--version"]
+    assert guard._resolve_program(command, {"PATH": str(windows_tools)}, windows=True) == [
+        str(windows_tools / "pip-audit.exe"),
+        "--version",
+    ]
+    monkeypatch.setenv("PATH", str(windows_tools))
+    with pytest.raises(FileNotFoundError):
+        guard._resolve_program(command, {"PATH": ""}, windows=True)
 
 
 def test_missing_installer_is_named(
@@ -895,7 +1112,8 @@ def test_missing_installer_is_named(
 ) -> None:
     """An absent uv executable is its own cause, not a generic failure."""
     head = _commit(repository, {"pyproject.toml": _pyproject("numpy")}, "base")
-    monkeypatch.setenv("PATH", str(_fake_bin(tmp_path / "empty-bin")))
+    # Planning and revalidation still read Git objects even when the installer is absent.
+    use_fake_installers(monkeypatch, _fake_bin(tmp_path / "empty-bin"))
     plan = _plan(helper, repository, head, head, tmp_path / "envs")
     plan.pop("exit_code")
 
@@ -1122,8 +1340,10 @@ def test_hooks_are_seeded_from_the_compared_configuration(
     config = "repos: []\n"
     head = _commit(repository, {"pyproject.toml": _pyproject(), ".pre-commit-config.yaml": config}, "base")
     fake_bin = _fake_bin(tmp_path / "bin", "uv", "pre-commit")
-    monkeypatch.setenv("PATH", os.pathsep.join((str(fake_bin), os.environ.get("PATH", ""))))
+    monkeypatch.chdir(tmp_path)
+    use_fake_installers(monkeypatch, Path(fake_bin.name))
     plan = _plan(helper, repository, head, head, tmp_path / "envs")
+    assert {Path(step["argv"][0]).parent for step in plan["commands"]} == {Path.cwd() / fake_bin.name}
     plan.pop("exit_code")
     (repository / ".pre-commit-config.yaml").write_text("repos: [{repo: local, hooks: []}]\n", encoding="utf-8")
 

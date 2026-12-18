@@ -5,8 +5,63 @@ from pathlib import Path
 
 import pytest
 import run_record as rr
-from _fence_harness import needs_shell_tools
+from _fence_harness import PLUGIN, needs_shell_tools
+from _process import requires_symlinks
 from _suite_fences import SuiteFences
+
+
+@needs_shell_tools
+@pytest.mark.parametrize("cross_repo", ["false", "true"])
+def test_suite_finishes_while_descendant_holds_stdout(tmp_path: Path, cross_repo: str) -> None:
+    """The background child needs the suite result before closing stdout, so waiting for EOF would deadlock."""
+    case = SuiteFences(tmp_path)
+    case.mode()
+    case.harness.sentinel("resolve-is-cross-repo", cross_repo)
+    case.harness.stub(
+        "untrusted_code_guard.py",
+        # Keep the guard's Windows lookup on every host. Bare bash can select the System32 WSL launcher.
+        "import os, subprocess\n"
+        f"sys.path.insert(0, {str(PLUGIN / 'bin')!r})\n"
+        "from untrusted_code_guard import _resolve_program\n"
+        "cmd = _resolve_program(sys.argv[sys.argv.index('--') + 1:], os.environ, windows=True)\n"
+        "assert os.path.isabs(cmd[0]), cmd\n"
+        "sys.exit(subprocess.call(cmd))\n",
+    )
+    case.script(
+        'rc="$(dirname "$0")/full-suite.rc"\n'
+        '( while [ ! -s "$rc" ]; do\n'
+        '    if [ "$SECONDS" -ge 30 ]; then echo "blocked on stdout"; break; fi\n'
+        "    sleep 0.1\n"
+        "  done ) &\n"
+        "echo started\nexit 7\n"
+    )
+
+    done = case.run("full-suite.log")
+
+    assert done.returncode == 0, done.stderr
+    assert (case.impl / "full-suite.rc").read_bytes() == b"7\n", done.stdout
+    assert (case.impl / "full-suite.log").read_bytes() == b"started\n"
+
+
+@needs_shell_tools
+@requires_symlinks
+def test_suite_replaces_link_before_streaming_output(tmp_path: Path) -> None:
+    """The live log must show this attempt's output without touching the old link target."""
+    case = SuiteFences(tmp_path)
+    case.mode()
+    previous = tmp_path / "previous"
+    previous.write_bytes(b"old log\n")
+    log = case.impl / "full-suite.log"
+    log.symlink_to(previous)
+    case.script('echo running >&2\ngrep -qx running "$(dirname "$0")/full-suite.log" || exit 9\necho finished\n')
+
+    done = case.run("full-suite.log")
+
+    assert done.returncode == 0, done.stderr
+    assert previous.read_bytes() == b"old log\n"
+    assert not log.is_symlink()
+    assert log.read_bytes() == b"running\nfinished\n"
+    assert (case.impl / "full-suite.rc").read_bytes() == b"0\n"
 
 
 @needs_shell_tools

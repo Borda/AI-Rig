@@ -56,13 +56,13 @@ import tempfile
 from collections.abc import Callable, Iterator
 from fnmatch import fnmatch
 from pathlib import Path
-from shutil import which
 from time import monotonic
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import fetch_alert_context
+from _path_executable import find_on_path, program_command, run_bounded
 
 #: Matches lines that declare a package version (``__version__`` or ``version =``).
 _VERSION_RE: re.Pattern[str] = re.compile(r"__version__|^version\s*=", re.MULTILINE)
@@ -111,7 +111,7 @@ _PARSE_AUDIT_SCRIPT = Path(__file__).with_name("parse_audit_json.py")
 
 
 def _resolve(cmd: str) -> str:
-    """Resolve a CLI tool to its absolute path.
+    """Resolve a CLI tool to its absolute path, never to a same-named file that merely sits in the current directory.
 
     Args:
         cmd: Bare executable name (e.g. ``"git"``).
@@ -123,11 +123,10 @@ def _resolve(cmd: str) -> str:
         FileNotFoundError: If ``cmd`` is not present on ``PATH``.
 
     Examples:
-        >>> import shutil
-        >>> _resolve("git") == shutil.which("git")
+        >>> _resolve("git") == find_on_path("git")
         True
     """
-    p = which(cmd)
+    p = find_on_path(cmd)
     if p is None:
         raise FileNotFoundError(f"executable not found on PATH: {cmd}")
     return p
@@ -650,26 +649,6 @@ def _first_line(text: str) -> str:
     return next((line.strip() for line in text.splitlines() if line.strip()), "")
 
 
-def _run_without_pipes(
-    cmd: list[str], timeout: float, input_data: bytes | None, env: dict[str, str] | None
-) -> subprocess.CompletedProcess[bytes]:
-    """Capture dependency subprocess I/O without pipe readers that can outlive a timeout."""
-    # On Windows, subprocess.run drains pipes after killing the child. Descendants can keep those pipes open.
-    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr, tempfile.TemporaryFile() as stdin:
-        if input_data is not None:
-            stdin.write(input_data)
-            stdin.seek(0)
-        proc = subprocess.run(cmd, stdin=stdin, stdout=stdout, stderr=stderr, check=False, timeout=timeout, env=env)  # noqa: S603
-        stdout.seek(0)
-        stderr.seek(0)
-        return subprocess.CompletedProcess(
-            proc.args,
-            proc.returncode,
-            stdout=stdout.read() if proc.stdout is None else proc.stdout,
-            stderr=stderr.read() if proc.stderr is None else proc.stderr,
-        )
-
-
 def _spawn(
     cmd: list[str],
     timeout: int,
@@ -686,13 +665,10 @@ def _spawn(
         raise subprocess.TimeoutExpired(cmd, 0)
     try:
         input_data = input_text.encode("utf-8") if input_text is not None else None
-        if deadline is None:
-            proc = subprocess.run(cmd, input=input_data, capture_output=True, check=False, timeout=timeout, env=env)  # noqa: S603
-        else:
-            proc = _run_without_pipes(cmd, min(timeout, remaining), input_data, env)
+        proc = run_bounded(program_command(cmd[0], cmd[1:]), input=input_data, timeout=min(timeout, remaining), env=env)
         # Decode in this thread so unreadable output also produces an incomplete row on Windows.
-        stdout = proc.stdout.decode("utf-8", decode_errors) if isinstance(proc.stdout, bytes) else proc.stdout
-        stderr = proc.stderr.decode("utf-8", decode_errors) if isinstance(proc.stderr, bytes) else proc.stderr
+        stdout = proc.stdout.decode("utf-8", decode_errors)
+        stderr = proc.stderr.decode("utf-8", decode_errors)
     except subprocess.TimeoutExpired:
         if remaining <= timeout or (deadline is not None and monotonic() >= deadline):
             raise
@@ -804,7 +780,7 @@ def _run_pip_audit(
     if kind == "requirements":
         proc, target = _audit_declared(pip_audit, values, deadline)
         return proc, target, None
-    uv = which("uv")
+    uv = find_on_path("uv")
     if not uv:
         return None, "uv.lock present but uv not installed, so the locked dependency set is unknown", None
     return _audit_locked(pip_audit, uv, values, deadline)
@@ -842,7 +818,7 @@ def _print_dependency_report(target: str, report: str, diagnostics: list[str]) -
 
 def _pip_audit_command() -> list[str]:
     """Find an installed scanner even when the host omits Python and user scripts from PATH."""
-    if executable := which("pip-audit"):
+    if executable := find_on_path("pip-audit"):
         return [executable]
 
     # Isolated launchers often have a shorter PATH than the shell where the tool was installed.
@@ -857,7 +833,7 @@ def _pip_audit_command() -> list[str]:
     for directory in dict.fromkeys(directories):
         if directory and Path(directory).is_absolute():
             launcher = "pip-audit.exe" if os.name == "nt" else "pip-audit"
-            if executable := which(str(Path(directory) / launcher)):
+            if executable := find_on_path(str(Path(directory) / launcher)):
                 return [executable]
 
     # Only use a module visible to the same isolated interpreter that will run it.
@@ -991,7 +967,7 @@ def _gather(git: str, repo: str, tag: str, range_arg: str, audit_deadline: float
     if no_remotes:
         _github_check_not_applicable("gh-auth")
     else:
-        gh = which("gh")
+        gh = find_on_path("gh")
         exit_code = _check_gh_auth(gh)
         if exit_code:
             return exit_code

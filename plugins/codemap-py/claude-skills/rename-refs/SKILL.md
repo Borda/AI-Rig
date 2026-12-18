@@ -391,11 +391,12 @@ Immediately after each successful source `Edit`, record its exact path with this
 
 ```bash
 # timeout: 3000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
 EDITED_PATH="<exact path just edited or moved>"
 case "$EDITED_PATH" in *'<'*'>'*|"") echo "! BLOCKED — substitute EDITED_PATH with the actual edited path"; exit 1 ;; esac
-printf '%s\n' "$EDITED_PATH" >> "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-edited-files-${CSID}"
+printf '%s\n' "$EDITED_PATH" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --append "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-edited-files-${CSID}" - || exit $?
 ```
 
 Then record the write in the journal before any further edit: after an `Edit`, run this journal `after` block for the same path; after a `git mv`, run the journal move block below with both paths instead. A non-zero exit is a post-edit failure.
@@ -515,12 +516,15 @@ _RAW_HITS=$(grep -rnE --include='*.py' --include='*.pyi' --include='*.rst' --inc
 _residual_rc=$?
 [ "$_residual_rc" -le 1 ] || { echo "! module residual verification unavailable — search failed"; exit 1; }
 { [ -z "$_RAW_HITS" ] || printf '%s\n' "$_RAW_HITS"; } | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${_T}-module-residual-raw-${CSID}" - || exit $?
-python -I - "$_T" "$CSID" "$OLD_REF" "$NEW_REF" <<'PY'
+python -I - "$_T" "$CSID" "$OLD_REF" "$NEW_REF" "$PLUGIN_ROOT/bin" <<'PY'
 import re
 import sys
 from pathlib import Path
 
-prefix, session, old, new = sys.argv[1:]
+prefix, session, old, new, bin_dir = sys.argv[1:]
+sys.path.insert(0, bin_dir)
+from _sentinel_io import write_private_text  # replaces planted link, never writes through
+
 try:
     pattern = re.compile(r"(?<![A-Za-z0-9_])" + re.escape(old) + r"(?![A-Za-z0-9_])")
     hits, history = [], []
@@ -533,7 +537,7 @@ try:
             "changelog", "history", "changes"
         }
         (history if historical else hits).append(line)
-    Path(f"{prefix}-module-residual-{session}").write_text("".join(line + "\n" for line in hits), encoding="utf-8")
+    write_private_text(Path(f"{prefix}-module-residual-{session}"), "".join(line + "\n" for line in hits))
     print(f"MODULE_RESIDUAL_COUNT={len(hits)}")
     print("\n".join(hits))
     print(f"MODULE_HISTORY_ADVISORY={len(history)}")
@@ -588,18 +592,22 @@ Before claiming completion, record these verification results in the saved blast
 
 ```bash
 # timeout: 400000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
 _T="${TMPDIR:-/tmp}/codemap-${_CM_PROJ}"
-python -I - "$_T" "$CSID" "$_CM_ROOT" <<'PY'
+python -I - "$_T" "$CSID" "$_CM_ROOT" "$PLUGIN_ROOT/bin" <<'PY'
 import json
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-prefix, session, root = sys.argv[1:]
+prefix, session, root, bin_dir = sys.argv[1:]
+sys.path.insert(0, bin_dir)
+sys.path.insert(0, str(Path(bin_dir).parent / "src"))
+from codemap_py._process import find_on_path, run_text
+from _sentinel_io import write_private_text  # replaces planted link, never writes through
 
 
 def saved(name):
@@ -632,7 +640,7 @@ try:
     if mode == "symbol" and saved("rename-REMOVE_IF_ZERO") == "true":
         print("NO_NEW_TARGET=hard-delete; verify old definition and all references absent")
         sys.exit(0)
-    launcher = shutil.which("codemap-py")
+    launcher = find_on_path("codemap-py")
     if launcher is None:
         raise ValueError("codemap-py launcher not found")
     before = json.loads(saved("rdeps-json"))
@@ -649,12 +657,12 @@ try:
     else:
         expected = module_identities(before, old, new)
         command, target = "rdeps", new
-    answer = subprocess.run([launcher, "query", "--timeout", "20", command, target],
-                            cwd=root, capture_output=True, text=True, timeout=25, check=True)
+    answer = run_text([launcher, "query", "--timeout", "20", command, target],
+                      cwd=root, timeout=25, check=True)
     after = json.loads(answer.stdout)
     if "error" in after:
         raise ValueError(after["error"])
-    output.write_text(json.dumps(after) + "\n", encoding="utf-8")
+    write_private_text(output, json.dumps(after) + "\n")
     coverage = after.get("index", {})
     if saved("rename-EXHAUSTIVE") == "true":
         if coverage.get("query_complete") is not True or coverage.get("stale") is not False:
@@ -678,18 +686,21 @@ PY
 
 ```bash
 # timeout: 400000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
 _T="${TMPDIR:-/tmp}/codemap-${_CM_PROJ}"
-python -I - "$_T" "$CSID" "$_CM_ROOT" <<'PY'
+python -I - "$_T" "$CSID" "$_CM_ROOT" "$PLUGIN_ROOT/src" <<'PY'
 import json
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-prefix, session, root = sys.argv[1:]
+prefix, session, root, src = sys.argv[1:]
+sys.path.insert(0, src)
+from codemap_py._process import find_on_path, run_text
+
 try:
     mode = Path(f"{prefix}-rename-SUBCOMMAND-{session}").read_text().strip()
     new = Path(f"{prefix}-rename-NEW_REF-{session}").read_text().strip()
@@ -715,20 +726,20 @@ failed = []
 for module in sorted(modules):
     command = [sys.executable, "-c", "import importlib, sys; importlib.import_module(sys.argv[1])", module]
     try:
-        result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=20)
+        result = run_text(command, cwd=root, timeout=20)
         print(f"IMPORT_SMOKE={module} EXIT={result.returncode} COMMAND={json.dumps(command)}")
         if result.returncode:
             failed.append(module)
             print(result.stderr[:400])
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except (OSError, subprocess.TimeoutExpired, UnicodeError) as exc:
         failed.append(module)
         print(f"IMPORT_SMOKE={module} unavailable: {exc}")
 try:
-    launcher = shutil.which("codemap-py")
+    launcher = find_on_path("codemap-py")
     if launcher is None:
         raise ValueError("codemap-py launcher not found")
-    result = subprocess.run([launcher, "query", "--timeout", "20", "test-impact", target],
-                            cwd=root, capture_output=True, text=True, timeout=25, check=True)
+    result = run_text([launcher, "query", "--timeout", "20", "test-impact", target],
+                      cwd=root, timeout=25, check=True)
     impact = json.loads(result.stdout)
     print("ADVISORY pytest command: " + (impact.get("pytest_cmd") or "no covering test"))
 except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError) as exc:

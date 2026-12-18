@@ -87,7 +87,7 @@ def split(tmp_path: Path) -> Path:
     """Copy the helper beside a stub child into a scratch bin directory and return the helper's path."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for name in ("bridge_split.py", "bridge_task_path.py"):
+    for name in ("bridge_split.py", "bridge_task_path.py", "_path_executable.py"):
         shutil.copy(_BIN / name, bin_dir / name)
     shutil.copy(_BIN / "bridge_call.py", bin_dir / "bridge_call_runtime.py")
     imports = (

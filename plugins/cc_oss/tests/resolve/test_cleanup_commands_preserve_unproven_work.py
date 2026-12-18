@@ -46,14 +46,14 @@ def test_cleanup_offers_inspection_for_unproven_branch_and_detached_tip(
         ("for-each-ref", f"--contains={tagged_tip}", *refs): (0, "refs/tags/keep-draft\n"),
     }
 
-    def run_git(argv: list[str], **_options: object) -> subprocess.CompletedProcess[str]:
+    def run_git(argv: list[str], **_options: object) -> subprocess.CompletedProcess[bytes]:
         """Return the synthetic repository's responses without launching Git."""
         args = tuple(argv[1:])
         assert args in replies, f"{_SIGNATURE}: unexpected Git call {args}"
         code, stdout = replies[args]
-        return subprocess.CompletedProcess(argv, code, stdout, "")
+        return subprocess.CompletedProcess(argv, code, stdout.encode(), b"")
 
-    monkeypatch.setattr(leftovers.subprocess, "run", run_git)
+    monkeypatch.setattr(leftovers, "run_bounded", run_git)
     assert leftovers.main(["--impl-dir", str(tmp_path)]) == 0, _SIGNATURE
 
     lines = capsys.readouterr().out.splitlines()

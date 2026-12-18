@@ -43,8 +43,13 @@ import math
 import os
 import stat
 import subprocess
+import sys
 from pathlib import Path, PureWindowsPath
 from typing import Any
+
+if str(Path(__file__).resolve().parents[2] / "shared") not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared"))
+from _path_executable import program_command, run_bounded
 
 
 def digest(value: Any) -> str:
@@ -104,7 +109,9 @@ def git(root: Path, *arguments: str) -> bytes:
     command = ["git", "-c", "core.fsmonitor=false", "-C", str(root), *arguments]
     # Repository clean/process filters may still execute when Git re-hashes working-tree files.
     try:
-        return subprocess.check_output(command, env=env, stderr=subprocess.PIPE, timeout=30)  # noqa: S603 - fixed local read-only Git recipes, no shell
+        result = run_bounded(program_command(command[0], command[1:]), env=env, timeout=30)
+        result.check_returncode()
+        return result.stdout
     except subprocess.TimeoutExpired as error:
         raise ValueError("git-timeout") from error
 

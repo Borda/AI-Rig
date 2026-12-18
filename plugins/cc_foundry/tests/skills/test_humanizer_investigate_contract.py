@@ -119,11 +119,17 @@ def test_settings_probes_compare_real_entries_without_printing_them(tmp_path: Pa
     assert "private-" not in result.stdout
 
 
+@pytest.fixture
+def ledger_env(tmp_path: Path, probe_env: dict[str, str]) -> dict[str, str]:
+    """Resolve the real sentinel writer in an isolated install."""
+    return probe_env | {"CLAUDE_PLUGIN_ROOT": str(install_foundry(tmp_path))}
+
+
 def _ledger_script() -> str:
     """Extract the actual ledger block through its append, excluding contract refresh."""
     lines = _section("investigate", "## Step 5: Probe top hypotheses")
-    start = next(i for i, line in enumerate(lines) if line.startswith("export CSID="))
-    end = next(i for i in range(start, len(lines)) if lines[i].startswith("_VERDICTS="))
+    end = next(i for i, line in enumerate(lines) if line.startswith("_VERDICTS="))
+    start = max(i for i, line in enumerate(lines[:end]) if line == "```bash") + 1
     return "\n".join(lines[start:end])
 
 
@@ -142,30 +148,59 @@ def test_signal_collection_keeps_raw_logs_and_credentials_out_of_handoffs() -> N
 
 
 @_BASH
-def test_probe_ledger_rejects_unsubstituted_placeholders(tmp_path: Path, probe_env: dict[str, str]) -> None:
+def test_probe_reset_replaces_stale_ledger(tmp_path: Path, ledger_env: dict[str, str]) -> None:
+    """Step one leaves an empty ledger in place before any probe can run."""
+    ledger = tmp_path / "investigate-verdicts-probe-test"
+    ledger.write_bytes(b"stale\n")
+    lines = _section("investigate", "## Step 1: Parse symptom and scope")
+    start = lines.index("```bash") + 1
+    script = "\n".join(lines[start : lines.index("```", start)])
+    subprocess.run(["bash", "-c", script], cwd=tmp_path, env=ledger_env, timeout=30, check=True)
+    assert ledger.read_bytes() == b""
+
+
+@_BASH
+def test_probe_append_isolates_linked_ledger(tmp_path: Path, ledger_env: dict[str, str]) -> None:
+    """A second name for the ledger keeps its earlier verdicts and never receives the new one."""
+    # The isolated writer runs in a child interpreter. Force its Windows path walk in this private copy only.
+    with (Path(ledger_env["CLAUDE_PLUGIN_ROOT"]) / "bin" / "_sentinel_io.py").open("ab") as helper:
+        helper.write(b"\n_COLLAPSES_PARENT_SEGMENTS = True\n")
+    (tmp_path / "investigate-run-path-probe-test").write_bytes(b".\n")
+    target = tmp_path / "unrelated"
+    target.write_bytes(b"Prior hypothesis :: Ruled-out\n")
+    ledger = tmp_path / "investigate-verdicts-probe-test"
+    ledger.hardlink_to(target)
+    script = _ledger_script().replace(
+        "'<hypothesis> :: <Confirmed|Ruled-out|Inconclusive>'", "'Missing hook :: Confirmed'"
+    )
+    subprocess.run(["bash", "-c", script], cwd=tmp_path, env=ledger_env, timeout=30, check=True)
+    assert target.read_bytes() == b"Prior hypothesis :: Ruled-out\n"
+    assert ledger.read_bytes() == b"Prior hypothesis :: Ruled-out\nMissing hook :: Confirmed\n"
+
+
+@_BASH
+def test_probe_ledger_rejects_unsubstituted_placeholders(tmp_path: Path, ledger_env: dict[str, str]) -> None:
     """A copied template cannot append a placeholder verdict."""
     run_dir = tmp_path / "run"
     run_dir.mkdir()
-    (tmp_path / "investigate-run-path-probe-test").write_text(str(run_dir) + "\n", encoding="utf-8")
-    result = subprocess.run(["bash", "-c", _ledger_script()], env=probe_env, capture_output=True, text=True, timeout=10)
+    (tmp_path / "investigate-run-path-probe-test").write_bytes((run_dir.as_posix() + "\n").encode())
+    result = subprocess.run(["bash", "-c", _ledger_script()], env=ledger_env, capture_output=True, timeout=30)
     assert result.returncode != 0
-    assert "BLOCKED" in result.stdout
+    assert "BLOCKED" in result.stdout.decode("utf-8")
     assert not (tmp_path / "investigate-verdicts-probe-test").exists()
 
 
 @_BASH
-def test_probe_ledger_preserves_shell_metacharacters(tmp_path: Path, probe_env: dict[str, str]) -> None:
+def test_probe_ledger_preserves_shell_metacharacters(tmp_path: Path, ledger_env: dict[str, str]) -> None:
     """Hypothesis text stays literal and earlier ledger rows survive a new verdict."""
     run_dir = tmp_path / "run"
     run_dir.mkdir()
-    (tmp_path / "investigate-run-path-probe-test").write_text(str(run_dir) + "\n", encoding="utf-8")
+    (tmp_path / "investigate-run-path-probe-test").write_bytes((run_dir.as_posix() + "\n").encode())
     ledger = tmp_path / "investigate-verdicts-probe-test"
     ledger.write_text("Prior hypothesis :: Ruled-out\n", encoding="utf-8")
     verdict = "Config's $NODE_AUTH $(touch injected-dollar) `touch injected-backtick` :: Confirmed"
     script = _ledger_script().replace("'<hypothesis> :: <Confirmed|Ruled-out|Inconclusive>'", shlex.quote(verdict))
-    result = subprocess.run(
-        ["bash", "-c", script], cwd=tmp_path, env=probe_env, capture_output=True, text=True, timeout=10
-    )
+    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, env=ledger_env, capture_output=True, timeout=30)
     assert result.returncode == 0, result.stderr
     assert ledger.read_text(encoding="utf-8") == "Prior hypothesis :: Ruled-out\n" + verdict + "\n"
     assert not (tmp_path / "injected-dollar").exists()
@@ -173,14 +208,14 @@ def test_probe_ledger_preserves_shell_metacharacters(tmp_path: Path, probe_env: 
 
 
 @_BASH
-def test_probe_ledger_requires_run_directory(tmp_path: Path, probe_env: dict[str, str]) -> None:
+def test_probe_ledger_requires_run_directory(tmp_path: Path, ledger_env: dict[str, str]) -> None:
     """A missing run sentinel stops the batch before a valid verdict is appended."""
     script = _ledger_script().replace(
         "'<hypothesis> :: <Confirmed|Ruled-out|Inconclusive>'", "'Missing hook :: Confirmed'"
     )
-    result = subprocess.run(["bash", "-c", script], env=probe_env, capture_output=True, text=True, timeout=10)
+    result = subprocess.run(["bash", "-c", script], env=ledger_env, capture_output=True, timeout=30)
     assert result.returncode != 0
-    assert "BLOCKED — investigate run directory missing" in result.stdout
+    assert "BLOCKED — investigate run directory missing" in result.stdout.decode("utf-8")
     assert not (tmp_path / "investigate-verdicts-probe-test").exists()
 
 

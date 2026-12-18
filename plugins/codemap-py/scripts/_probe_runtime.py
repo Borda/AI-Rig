@@ -41,6 +41,12 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from codemap_py._process import find_on_path, run_text  # noqa: E402
+
 #: Directory holding the probe scripts, put on ``sys.path`` so ``build_package`` can be imported.
 _SCRIPTS = Path(__file__).resolve().parent
 if str(_SCRIPTS) not in sys.path:
@@ -91,7 +97,7 @@ def stage_disposable_source(repo_root: Path, checkout_parent: Path) -> Path:
     checkout = checkout_parent / "codemap-py"
     shutil.copytree(repo_root / "plugins" / "codemap-py", checkout, ignore=_STAGE_IGNORE)
     for argv in (["git", "-C", str(checkout), "init", "-q"], ["git", "-C", str(checkout), "add", "-A"]):
-        subprocess.run(argv, capture_output=True, text=True, timeout=30, check=True)  # noqa: S603 - argv list, no shell; tool resolved via PATH on purpose
+        run_text(argv, timeout=30, check=True)
     return checkout
 
 
@@ -119,7 +125,7 @@ def build_from_checkout(checkout: Path, candidate: Path, mode_map_path: Path) ->
     ``mode_map_path`` (``write_real_mode_map``'s output) overrides the copy's own synthesized git index — the copy is
     never the mode authority.
     """
-    proc = subprocess.run(  # noqa: S603 - argv list, no shell; tool resolved via PATH on purpose
+    proc = run_text(
         [
             sys.executable,
             str(checkout / "scripts" / "build_package.py"),
@@ -128,10 +134,7 @@ def build_from_checkout(checkout: Path, candidate: Path, mode_map_path: Path) ->
             "--mode-map",
             str(mode_map_path),
         ],
-        capture_output=True,
-        text=True,
         timeout=120,
-        check=False,
     )
     return proc.returncode == 0, (proc.stderr or proc.stdout).strip()
 
@@ -156,18 +159,15 @@ def _make_scratch_project(root: Path) -> Path:
 def _nonforbidden_interpreter(forbidden: list[str], search_path: str) -> str | None:
     """Return an eligible CPython (3.11-3.14) on ``search_path`` not under any forbidden root."""
     for name in _INTERP_NAMES:
-        found = shutil.which(name, path=search_path)
+        found = find_on_path(name, path=search_path)
         if not found or any(root in str(Path(found).resolve()) for root in forbidden):
             continue
         try:
-            out = subprocess.run(  # noqa: S603 - argv list, no shell; tool resolved via PATH on purpose
+            out = run_text(
                 [found, "-c", "import sys;v=sys.version_info;print(sys.implementation.name,v.major,v.minor)"],
-                capture_output=True,
-                text=True,
                 timeout=15,
-                check=False,
             )
-        except (OSError, subprocess.SubprocessError):
+        except (OSError, subprocess.SubprocessError, UnicodeError):
             continue
         parts = out.stdout.split()
         if len(parts) != _PROBE_FIELDS:
@@ -250,7 +250,7 @@ def _no_source_refs(installed_path: Path, forbidden: list[str]) -> bool:
 def _run(cmd: list[str], proj: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
     """Run one installed-CLI command; a non-executable launcher surfaces as exit 126, not a raise."""
     try:
-        return subprocess.run(cmd, cwd=str(proj), env=env, capture_output=True, text=True, timeout=120, check=False)  # noqa: S603 - argv list, no shell; tool resolved via PATH on purpose
+        return run_text(cmd, cwd=proj, env=env, timeout=120)
     except OSError as error:
         return subprocess.CompletedProcess(cmd, returncode=126, stdout="", stderr=f"exec failed: {error}")
 

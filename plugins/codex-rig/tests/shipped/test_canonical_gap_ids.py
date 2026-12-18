@@ -1,13 +1,12 @@
 """Exercise Codex gap identity from retained gate and confidence evidence."""
 
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
-from _fake_tools import fake_bin
+from _fake_tools import fake_bin, use_fake_installers
 from _modules import load_module_scoped
 
 
@@ -85,7 +84,7 @@ def test_apply_retains_the_gate_provisioning_receipt(
         subprocess.run(["git", *command], cwd=checkout, check=True, capture_output=True)
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=checkout, check=True, capture_output=True, text=True)
     tools = fake_bin(tmp_path / "bin", "uv", exit_code=install_exit)
-    monkeypatch.setenv("PATH", os.pathsep.join((str(tools), os.environ.get("PATH", ""))))
+    use_fake_installers(monkeypatch, tools)
     plan = tmp_path / "plan.json"
     sha = head.stdout.strip()
     inputs = [

@@ -3,6 +3,7 @@ import {
   convergence,
   latestPerRound,
   latestRecord,
+  LOOP_SCHEMA,
   progress,
   renderProgressTable,
   score,
@@ -132,6 +133,23 @@ describe("latestPerRound / latestRecord", () => {
 })
 
 describe("convergence", () => {
+  it("preserves generation limit after rejection replaces evidence", () => {
+    const entries = { found: "stale value", evidence: "verified on replay", why: "incorrect result" }
+    const chain = { ...open("chain", "high"), ...entries, evidence: "generation: 2" }
+    const rejected = { ...chain, status: "rejected" as const, evidence: "reverted chain" }
+    const other = { ...open("other", "low"), ...entries }
+    const resolved = { ...fixed("other", "low"), ...entries }
+    const history = [
+      { ...record(1, [chain, other]), schema: LOOP_SCHEMA },
+      { ...record(2, [rejected, other]), schema: LOOP_SCHEMA },
+    ]
+    const reassess = (finding: LoopFinding) => [...history, { ...record(3, [finding, resolved]), schema: LOOP_SCHEMA }]
+
+    expect(progress(reassess(rejected)).map((row) => row.weighted)).toEqual([8, 2, 0])
+    expect(() => progress(reassess({ ...fixed("chain", "high"), ...entries }))).toThrow(/^generation-limit: .* chain$/)
+    expect(() => latestRecord(reassess({ ...chain, ...entries }))).toThrow("generation-downgrade: chain")
+  })
+
   it("preserves resolver stop across later closure during replay", () => {
     const regression = { ...open("regression", "low"), evidence: "origin: resolver-edit" }
     const rows = progress([
@@ -184,6 +202,19 @@ describe("convergence", () => {
     ])
     expect(rows[1]?.regression).toBe(true)
     expect(convergence(rows)).toMatchObject({ converged: false, stop: "authority-required" })
+  })
+
+  it.each(["  ", " ", "\t"])("replays closed schema-2 evidence with indented generation %j", (indent) => {
+    const entries = { found: "rollout stalled", why: "replicas stay stale" }
+    const evidence = `kubectl get deploy web -o yaml\nmetadata:\n${indent}generation: 2\n${indent}name: web`
+    const history = [
+      { ...record(1, [{ ...open("rollout", "medium"), ...entries, evidence }]), schema: 2 },
+      { ...record(2, [{ ...fixed("rollout", "medium"), ...entries, evidence }]), schema: 2 },
+    ]
+
+    expect(progress(history).map((row) => row.weighted)).toEqual([4, 0])
+    expect(latestRecord(history)?.round).toBe(2)
+    expect(convergence(progress(history))).toMatchObject({ converged: true, stop: "converged" })
   })
 
   it("treats an indented probe marker as the start of quoted output", () => {

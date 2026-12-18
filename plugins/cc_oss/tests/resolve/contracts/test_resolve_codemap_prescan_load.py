@@ -10,7 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from _fence_harness import FenceHarness, bash_fences, fence_containing, needs_shell_tools
+from _fence_harness import HEAD, FenceHarness, bash_fences, fence_containing, init_record, needs_shell_tools
 
 _RESOLVE = Path(__file__).resolve().parents[3] / "skills/resolve"
 _MODES = _RESOLVE / "modes"
@@ -81,6 +81,38 @@ def test_failed_required_load_fails_block(tmp_path: Path, missing: str, no_chall
     done = harness.run(_load_fence(), cwd=tmp_path)
 
     assert done.returncode == 1, done.stdout
+
+
+@needs_shell_tools
+@pytest.mark.parametrize(
+    ("enabled", "render_status", "expected_status", "expected_load"),
+    [
+        pytest.param("true", 0, 0, True, id="reload-before-spawn"),
+        pytest.param("false", 1, 0, False, id="disabled"),
+        pytest.param("true", 1, 1, True, id="failed-reload-stops-spawn"),
+    ],
+)
+def test_phase_one_resume_restores_structural_prep(
+    tmp_path: Path, enabled: str, render_status: int, expected_status: int, expected_load: bool
+) -> None:
+    """Run 2 can resume directly in Phase 1 without repeating the initial closeout load."""
+    harness = FenceHarness(tmp_path)
+    run = tmp_path / "run"
+    init_record(run, "resolve")
+    (run / "pr-head-pin.txt").write_text(HEAD + "\n", encoding="utf-8", newline="\n")
+    harness.sentinel("resolve-impl-dir", run)
+    harness.sentinel("resolve-codemap-enabled", enabled)
+    harness.stub("render_plugin_root.py", _RENDER_STUB + f"sys.exit({render_status})\n")
+    fence = fence_containing(_MODES / "dispatch-phase1.md", 'run_record.py" resume')
+
+    checked = harness.run(fence, cwd=tmp_path)
+    assert checked.returncode == 0, checked.stderr
+    assert "rendered codemap-prescan.md" not in checked.stdout.splitlines()
+
+    reload_mode = fence_containing(_MODES / "dispatch-phase1.md", 'modes/codemap-prescan.md"')
+    done = harness.run(reload_mode, cwd=tmp_path)
+    assert done.returncode == expected_status, (done.stdout, done.stderr)
+    assert ("rendered codemap-prescan.md" in done.stdout.splitlines()) is expected_load
 
 
 def test_load_is_declared_in_the_closeout_header() -> None:

@@ -36,10 +36,12 @@ _CONTEXT_CONTRACT = _SHARED / "codemap-context.md"
 _GATES_CONTRACT = _SHARED / "codemap-gates.md"
 
 _DEVELOP_CONTEXT = _PLUGINS_DIR / "cc_develop" / "skills" / "_shared" / "codemap-context.md"
+_FOUNDRY_CONTEXT = _PLUGINS_DIR / "cc_foundry" / "skills" / "_shared" / "codemap-context.md"
 _DEVELOP_FIX = _PLUGINS_DIR / "cc_develop" / "skills" / "fix" / "SKILL.md"
 _DEVELOP_QNAME = _PLUGINS_DIR / "cc_develop" / "bin" / "parse_target_qname.py"
 _DEVELOP_GATES = _PLUGINS_DIR / "cc_develop" / "skills" / "_shared" / "codemap-gates.md"
 _OSS_GATES = _PLUGINS_DIR / "cc_oss" / "skills" / "_shared" / "codemap-gates.md"
+_RESEARCH_GATES = _PLUGINS_DIR / "cc_research" / "skills" / "_shared" / "codemap-gates.md"
 _PROVIDER_RESOLVE = 'resolve_shared_path.py" codemap-py claude-skills/_shared'
 
 
@@ -138,7 +140,7 @@ def _queries(tmp_path: Path) -> list[str]:
 
 
 def _run_gap(cwd: Path, payload: str, **env: str) -> subprocess.CompletedProcess[str]:
-    """Execute the documented shell and Python with only git-root discovery replaced at its process boundary.
+    """Execute the documented shell and Python with controlled plugin resolution and Git output.
 
     Deliver shell source on stdin so native Windows argv quoting cannot halve its JSON backslash pairs in MSYS Bash.
     """
@@ -151,28 +153,32 @@ def _run_gap(cwd: Path, payload: str, **env: str) -> subprocess.CompletedProcess
     )
     driver = r"""
 import os, subprocess, sys
-def git_root(args, **kwargs):
-    assert args == ["git", "rev-parse", "--show-toplevel"]
+sys.path.insert(0, os.path.join(os.environ["PLUGIN_ROOT"], "src"))
+from codemap_py import _process
+def git_root(command, **kwargs):
+    assert command[1:] == ["rev-parse", "--show-toplevel"]
+    assert kwargs["timeout"] > 0
     status = os.environ["FAKE_GIT_STATUS"]
     if status == "missing":
         raise FileNotFoundError("git")
-    return subprocess.CompletedProcess(args, int(status), stdout=os.environ["FAKE_REPO"] + "\n", stderr="")
-subprocess.run = git_root
+    return subprocess.CompletedProcess(command, int(status), (os.environ["FAKE_REPO"] + "\n").encode(), b"")
+_process.run_bounded = git_root
 exec(compile(sys.argv[1], "<gap-example>", "exec"))
 """
     full_env = {key: value for key, value in os.environ.items() if not key.startswith("CODEMAP_GAP_")}
     full_env.update(
         {
             "FAKE_REPO": cwd.as_posix(),
+            "CLAUDE_PLUGIN_ROOT": _PLUGIN_ROOT.as_posix(),
+            "GAP_DRIVER": driver,
             "FAKE_GIT_STATUS": "0",
             "PYTHON_EXE": Path(sys.executable).as_posix(),
-            "GAP_DRIVER": driver,
             **env,
         }
     )
     stubs = (
-        'git() { test "$FAKE_GIT_STATUS" = 0 || return 128; printf "%s\\n" "$FAKE_REPO"; }\n'
-        'python() { "$PYTHON_EXE" -c "$GAP_DRIVER" "${@:2}"; }\n'
+        'python() { if test "$2" = -c; then "$PYTHON_EXE" -I -c "$GAP_DRIVER" "$3"; '
+        'else printf "%s\\n" "$CLAUDE_PLUGIN_ROOT"; fi; }\n'
     )
     return subprocess.run(
         [_POSIX_BASH, "-s"],
@@ -225,7 +231,7 @@ def test_gap_example_without_git_uses_cwd_and_continues(tmp_path: Path, git_stat
     """Absent repositories or git executables fall back to the working directory with a visible diagnostic."""
     payload = json.dumps({"cmd": "rdeps", "target": "package.module", "index": {"not_covered": ["lazy-loading"]}})
 
-    result = _run_gap(tmp_path, payload, FAKE_GIT_STATUS=git_status)
+    result = _run_gap(tmp_path, payload, FAKE_GIT_STATUS=git_status, FAKE_REPO=str(tmp_path / "ignored"))
 
     assert result.returncode == 0, result.stderr
     assert result.stdout == "task continues\n"
@@ -782,17 +788,22 @@ class TestDevelopWrapper:
 _skip_develop_context_absent = pytest.mark.skipif(
     not _DEVELOP_CONTEXT.is_file(), reason="develop plugin sibling tree absent"
 )
+_skip_foundry_context_absent = pytest.mark.skipif(
+    not _FOUNDRY_CONTEXT.is_file(), reason="foundry plugin sibling tree absent"
+)
 _skip_develop_gates_absent = pytest.mark.skipif(
     not _DEVELOP_GATES.is_file(), reason="develop plugin sibling tree absent"
 )
 _skip_oss_gates_absent = pytest.mark.skipif(not _OSS_GATES.is_file(), reason="oss plugin sibling tree absent")
+_skip_research_gates_absent = pytest.mark.skipif(
+    not _RESEARCH_GATES.is_file(), reason="research plugin sibling tree absent"
+)
 
 
 class TestConsumerWrappers:
     """Each consumer wrapper references its shipped contract live instead of carrying a copy.
 
-    Covers the develop context wrapper and the develop and oss gates wrappers; a case skips when its sibling plugin tree
-    is absent.
+    Context loaders render the provider bootstrap token. Gates loaders read the token-free contract directly.
     """
 
     @pytest.mark.parametrize(
@@ -801,8 +812,12 @@ class TestConsumerWrappers:
             pytest.param(
                 _DEVELOP_CONTEXT, "codemap-context.md", marks=_skip_develop_context_absent, id="develop-context"
             ),
+            pytest.param(
+                _FOUNDRY_CONTEXT, "codemap-context.md", marks=_skip_foundry_context_absent, id="foundry-context"
+            ),
             pytest.param(_DEVELOP_GATES, "codemap-gates.md", marks=_skip_develop_gates_absent, id="develop-gates"),
             pytest.param(_OSS_GATES, "codemap-gates.md", marks=_skip_oss_gates_absent, id="oss-gates"),
+            pytest.param(_RESEARCH_GATES, "codemap-gates.md", marks=_skip_research_gates_absent, id="research-gates"),
         ],
     )
     def test_reads_the_contract_from_the_active_install(self, wrapper: Path, contract_name: str):
@@ -812,7 +827,14 @@ class TestConsumerWrappers:
         """
         text = wrapper.read_text(encoding="utf-8")
         assert _PROVIDER_RESOLVE in text
-        assert f'cat "$_CODEMAP_SHARED/{contract_name}"' in text
+        expected_load = {
+            "codemap-context.md": (
+                'python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_CODEMAP_SHARED/codemap-context.md" '
+                "--plugin-name codemap-py"
+            ),
+            "codemap-gates.md": 'cat "$_CODEMAP_SHARED/codemap-gates.md"',
+        }
+        assert expected_load[contract_name] in text
         assert not wrapper.with_name(f"codemap-py--{contract_name}").exists()
         assert "codemap-py--" not in text
         assert "plugins/cache" not in text

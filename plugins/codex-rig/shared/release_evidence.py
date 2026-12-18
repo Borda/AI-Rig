@@ -61,6 +61,7 @@ sys.pycache_prefix = (not sys.flags.ignore_environment and os.environ.get("CODEX
     Path(__file__).resolve()
 )
 
+from _path_executable import program_command  # noqa: E402
 from run_gates import terminate_process  # noqa: E402
 
 #: Pattern for a full git commit hash, either 40 hex characters (SHA-1) or 64 (SHA-256).
@@ -100,7 +101,7 @@ def _git_completed(repository: Path, *args: str) -> subprocess.CompletedProcess[
     if args and args[0] == "show":
         args = ("show", "--no-textconv", "--no-ext-diff", *args[1:])
     return subprocess.run(  # noqa: S603 - argv list, no shell
-        [*_GIT_PREFIX, *args],
+        program_command(_GIT_PREFIX[0], [*_GIT_PREFIX[1:], *args]),
         cwd=repository,
         capture_output=True,
         text=True,
@@ -143,7 +144,7 @@ def _rev_parse(repository: Path, probe: str, answers: dict[str, str]) -> str:
 def _is_ancestor(repository: Path, ancestor: str, descendant: str) -> bool:
     """Return whether one verified Git object is reachable from another."""
     completed = subprocess.run(  # noqa: S603 - argv list, no shell
-        [*_GIT_PREFIX, "merge-base", "--is-ancestor", ancestor, descendant],
+        program_command(_GIT_PREFIX[0], [*_GIT_PREFIX[1:], "merge-base", "--is-ancestor", ancestor, descendant]),
         cwd=repository,
         capture_output=True,
         text=True,
@@ -159,7 +160,7 @@ def _is_ancestor(repository: Path, ancestor: str, descendant: str) -> bool:
 def _patch_id(repository: Path, sha: str) -> str:
     """Return a stable patch ID without decoding or rewriting the patch's file bytes."""
     patch = subprocess.run(  # noqa: S603 - argv list, no shell
-        [*_GIT_PREFIX, "show", "--format=", "--no-ext-diff", "--no-textconv", sha],
+        program_command(_GIT_PREFIX[0], [*_GIT_PREFIX[1:], "show", "--format=", "--no-ext-diff", "--no-textconv", sha]),
         cwd=repository,
         capture_output=True,
         check=False,
@@ -167,7 +168,11 @@ def _patch_id(repository: Path, sha: str) -> str:
     if patch.returncode:
         _fail("git:show")
     stable = subprocess.run(  # noqa: S603 - fixed Git argv, patch passed on stdin
-        [*_GIT_PREFIX, "patch-id", "--stable"], cwd=repository, input=patch.stdout, capture_output=True, check=False
+        program_command(_GIT_PREFIX[0], [*_GIT_PREFIX[1:], "patch-id", "--stable"]),
+        cwd=repository,
+        input=patch.stdout,
+        capture_output=True,
+        check=False,
     )
     if stable.returncode or not stable.stdout.strip():
         _fail("patch-id")
@@ -177,7 +182,7 @@ def _patch_id(repository: Path, sha: str) -> str:
 def _blob_sha256(repository: Path, sha: str, path: str) -> str | None:
     """Return one tree blob digest, or ``None`` when the path is absent from that tree."""
     completed = subprocess.run(  # noqa: S603 - fixed Git argv, revision is one operand
-        [*_GIT_PREFIX, "show", "--no-textconv", "--no-ext-diff", f"{sha}:{path}"],
+        program_command(_GIT_PREFIX[0], [*_GIT_PREFIX[1:], "show", "--no-textconv", "--no-ext-diff", f"{sha}:{path}"]),
         cwd=repository,
         capture_output=True,
         check=False,
@@ -1184,11 +1189,16 @@ def record_demo(
     output = out / "output.txt"
     command = [str(interpreter), str(script)]
     with output.open("xb") as stream:
+        # launch-ok: stream the demo to its evidence file, terminating the tree on timeout.
         process = subprocess.Popen(  # noqa: S603 - argv list, no shell
-            command, cwd=cwd, stdout=stream, stderr=subprocess.STDOUT, start_new_session=os.name != "nt"
+            program_command(command[0], command[1:]),
+            cwd=cwd,
+            stdout=stream,
+            stderr=subprocess.STDOUT,
+            start_new_session=os.name != "nt",
         )
         try:
-            exit_code = process.wait(timeout=timeout)
+            exit_code = process.wait(timeout=timeout)  # launch-ok: bounded by terminate_process below.
         except subprocess.TimeoutExpired:
             terminate_process(process, sys.platform)
             exit_code = 124

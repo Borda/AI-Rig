@@ -48,6 +48,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import program_command, run_bounded  # noqa: E402
 from _sentinel_io import sentinel_dir  # noqa: E402
 from dev_run_dir import _owned_by_caller, read_sentinel, sentinel_path, write_atomic  # noqa: E402
 
@@ -136,28 +137,31 @@ def _resolve_paths(skill: str, tmp: Path) -> tuple[Path, Path]:
 def _run_codemap_resolve(bin_dir: Path, raw: str) -> tuple[str, int]:
     """Run bin/codemap_resolve.py, returning its (stripped stdout, exit code).
 
-    stderr is inherited, not captured — the shell original never redirected it.
+    Forward resolver diagnostics after the bounded capture completes.
 
     ``--currency-prefix`` is supplied here because ``codemap_resolve.py`` is byte-identical across consuming plugins
     (propagate_shared.py MANIFEST); develop's sentinel name is develop's own concern and must never be hard-coded in
     that shared file.
     """
     try:
-        proc = subprocess.run(  # noqa: S603 - argv list, no shell; interpreter plus a sibling script path
-            [sys.executable, str(bin_dir / "codemap_resolve.py"), raw, "--currency-prefix", CURRENCY_PREFIX],
-            stdout=subprocess.PIPE,
-            text=True,
-            check=False,
+        args = [str(bin_dir / "codemap_resolve.py"), raw, "--currency-prefix", CURRENCY_PREFIX]
+        proc = run_bounded(
+            program_command(sys.executable, args),
             timeout=_RESOLVE_TIMEOUT_S,
             env={**os.environ, "CSID": sentinel_path(CURRENCY_PREFIX).name.removeprefix(f"{CURRENCY_PREFIX}-")},
         )
+        sys.stderr.write(proc.stderr.decode("utf-8", errors="replace"))
+        output = proc.stdout.decode("utf-8").rstrip("\r\n")
+    except UnicodeDecodeError as exc:
+        print(f"dev_codemap_gate.py: invalid UTF-8 from codemap_resolve.py: {exc}", file=sys.stderr)
+        return "", 1
     except OSError as exc:  # mirrors the shell's 127 "no such file" path
         print(f"dev_codemap_gate.py: cannot run codemap_resolve.py: {exc}", file=sys.stderr)
         return "", 127
     except subprocess.TimeoutExpired:  # fail closed: an unanswered resolver cannot confirm codemap is usable
         print(f"dev_codemap_gate.py: codemap_resolve.py exceeded {_RESOLVE_TIMEOUT_S}s", file=sys.stderr)
         return "", 124
-    return proc.stdout.rstrip("\n"), proc.returncode
+    return output, proc.returncode
 
 
 def _write_line(path: Path, value: str) -> bool:

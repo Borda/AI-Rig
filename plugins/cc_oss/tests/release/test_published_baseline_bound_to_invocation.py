@@ -39,14 +39,14 @@ def test_same_session_setup_keeps_each_baseline_with_its_invocation(
     first_commit = "a" * 40
     commit: str | None = first_commit
 
-    def run_command(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    def run_command(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
         """Return synthetic repository facts and round-trip native paths without external executables."""
-        if argv[:2] == ["cygpath", "-u"]:
-            return subprocess.CompletedProcess(argv, 0, stdout=Path(argv[2]).as_posix())
+        if Path(argv[0]).stem == "cygpath" and argv[1] == "-u":
+            return subprocess.CompletedProcess(argv, 0, stdout=Path(argv[2]).as_posix().encode())
         assert argv[0] == git, _SIGNATURE
         args = tuple(argv[1:])
         if args[:2] == ("describe", "--tags"):
-            return subprocess.CompletedProcess(argv, 0, stdout=tag)
+            return subprocess.CompletedProcess(argv, 0, stdout=tag.encode())
         outputs = {
             ("rev-parse", "--show-toplevel"): str(root),
             ("branch", "--show-current"): branch,
@@ -55,10 +55,10 @@ def test_same_session_setup_keeps_each_baseline_with_its_invocation(
         }
         assert args in outputs, f"{_SIGNATURE}: unexpected command {args!r}"
         value = outputs[args]
-        return subprocess.CompletedProcess(argv, int(value is None), stdout=value or "")
+        return subprocess.CompletedProcess(argv, int(value is None), stdout=(value or "").encode())
 
-    monkeypatch.setattr(rs, "which", lambda _name: git)
-    monkeypatch.setattr(rs.subprocess, "run", run_command)
+    monkeypatch.setattr(rs, "find_on_path", lambda _name: git)
+    monkeypatch.setattr(rs, "run_bounded", run_command)
 
     assert rs.main([]) == 0, _SIGNATURE
     first_output = capsys.readouterr().out.strip()

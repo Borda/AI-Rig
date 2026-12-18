@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -47,6 +48,28 @@ def test_role_contract_reads_valid_instructions(runtime: SimpleNamespace, tmp_pa
     assert "ROLE_MARKER" in runtime.runner.role_context(tmp_path, "review-owner", layout)
 
 
+@pytest.mark.parametrize("explicit_env", [False, True])
+def test_command_preserves_unicode_help_with_legacy_encoding(
+    runtime: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, explicit_env: bool
+) -> None:
+    """Python help and diagnostics must survive a Windows code page in either child environment."""
+    monkeypatch.setenv("PYTHONUTF8", "0")
+    monkeypatch.setenv("PYTHONIOENCODING", "cp1252")
+    script = tmp_path / "helper.py"
+    script.write_text(
+        "import argparse, sys\n"
+        'print("mode —", sys.flags.utf8_mode, file=sys.stderr)\n'
+        'argparse.ArgumentParser(description="read — write").parse_args()\n',
+        encoding="utf-8",
+    )
+    env = os.environ.copy() if explicit_env else None
+    result = runtime.runner.run_command(runtime.runner.cli_argv(script, "--help"), env=env)
+    assert result.returncode == 0
+    assert "read — write" in result.stdout
+    assert result.stderr.strip() == "mode — 1"
+    assert (os.environ if env is None else env)["PYTHONIOENCODING"] == "cp1252"
+
+
 def test_command_deadline_returns_failure_status(runtime: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
     """A real over-deadline subprocess returns a failing result usable by existing gates."""
     monkeypatch.setattr(runtime.runner, "SUBPROCESS_TIMEOUT_SECONDS", 0.05, raising=False)
@@ -65,7 +88,7 @@ def test_head_lookup_timeout_is_a_recordable_io_failure(
         assert 0 < kwargs["timeout"] <= 60
         raise subprocess.TimeoutExpired(args, kwargs["timeout"])
 
-    monkeypatch.setattr(runtime.runner.subprocess, "run", timeout)
+    monkeypatch.setattr(runtime.runner, "run_bounded", timeout)
     with pytest.raises(OSError, match="HEAD path lookup failed"):
         runtime.runner._head_path_exists(tmp_path, "fixture.json")
 
@@ -90,9 +113,9 @@ def test_version_git_timeouts_record_failed_gate(
         if args[1] == operation:
             raise subprocess.TimeoutExpired(args, kwargs["timeout"])
         outputs = {"rev-parse": str(tmp_path), "ls-tree": args[-1] + "\n", "show": cases.read_text()}
-        return subprocess.CompletedProcess(args, 0, outputs[args[1]], "")
+        return subprocess.CompletedProcess(args, 0, outputs[args[1]].encode(), b"")
 
-    monkeypatch.setattr(runtime.runner.subprocess, "run", git)
+    monkeypatch.setattr(runtime.runner, "run_bounded", git)
     runtime.runner.check_behavioral_cases_version(run)
     assert len(failures) == 1
     assert failures[0][0] == "behavioral-version-policy"
@@ -113,7 +136,7 @@ def test_syntax_timeout_records_failed_gate(
         assert 0 < kwargs["timeout"] <= 60
         raise subprocess.TimeoutExpired(args, kwargs["timeout"])
 
-    monkeypatch.setattr(runtime.runner.subprocess, "run", timeout)
+    monkeypatch.setattr(runtime.runner, "run_bounded", timeout)
     runtime.runner.check_python_syntax(run, source, "fixture")
     assert failures == [("shared-script-selftests", "shared-script-syntax:fixture")]
 
@@ -132,6 +155,7 @@ def test_subscription_probe_timeout_fails_before_paid_run(
         assert 0 < kwargs["timeout"] <= 10
         raise subprocess.TimeoutExpired(args, kwargs["timeout"])
 
-    monkeypatch.setattr(runtime.live.subprocess, "run", timeout)
+    monkeypatch.setattr(sys.modules["_path_executable"].shutil, "which", lambda name: sys.executable)
+    monkeypatch.setattr(runtime.live, "run_bounded", timeout)
     with pytest.raises(SystemExit, match="live-paid-run-login-status-timeout"):
         runtime.live._require_local_subscription_run()

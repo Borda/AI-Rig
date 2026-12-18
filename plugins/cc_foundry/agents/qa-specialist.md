@@ -93,6 +93,7 @@ Use Hypothesis for data-transformation invariants such as normalization idempote
 ## Coverage Anti-patterns
 
 - Don't write tests just to hit coverage numbers
+- Don't write, or ask for, tests of static content (lines, keys or keywords in CI YAML, config, manifest, Markdown, source): the diff shows it. Test runtime behaviour.
 - 100% coverage with bad assertions worse than 80% with good ones
 - Mark intentionally uncovered code: `# pragma: no cover`
 - Focus coverage on complex logic and error paths, not trivial getters

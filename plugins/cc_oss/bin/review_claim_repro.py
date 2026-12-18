@@ -104,6 +104,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import review_env_provision as provision
+from _path_executable import program_command, run_bounded
 
 SCHEMA = 2
 EXTRACTION_SCHEMA = 1
@@ -133,7 +134,6 @@ SAME_REPO_CLAUSE = "PR code: run tests directly in the checkout; no guard."
 _APPROVAL_CLAUSE = re.compile(
     r'^PR code: run every command that loads or executes PR code only as python -I "[^"]+" run --approval-file "[^"]+"'
 )
-_GIT = shutil.which("git") or "git"
 
 
 class Verdict(str, Enum):
@@ -1700,14 +1700,17 @@ if __name__ == "__main__":
 
 
 def _git(repo: Path, *args: str) -> str:
-    """Run one git command and return stdout; raise ``ClaimReproError`` on failure."""
+    """Run one git command and return stdout; raise ``ClaimReproError`` on failure.
+
+    ``git`` is looked up on ``PATH`` alone at each call, never in the current directory.
+    """
     try:
-        done = subprocess.run([_GIT, "-C", str(repo), *args], capture_output=True, text=True, timeout=300, check=False)  # noqa: S603
+        done = run_bounded(program_command("git", ["-C", str(repo), *args]), timeout=300)
     except (OSError, subprocess.SubprocessError) as exc:
         raise ClaimReproError(f"git {args[0]} failed: {exc}") from exc
     if done.returncode != 0:
-        raise ClaimReproError(f"git {args[0]} failed: {done.stderr.strip()[:300]}")
-    return done.stdout.strip()
+        raise ClaimReproError(f"git {args[0]} failed: {done.stderr.decode('utf-8').strip()[:300]}")
+    return done.stdout.decode("utf-8").strip()
 
 
 def _commit(repo: Path, ref: str) -> str:
@@ -1986,9 +1989,7 @@ def _side_env(plan: dict[str, object]) -> dict[str, str]:
 def invoke(argv: Sequence[str], env: dict[str, str], cwd: str, timeout: int) -> tuple[int, str, str]:
     """Run one process and return ``(exit status, stdout, stderr)``; a timeout is exit 124."""
     try:
-        done = subprocess.run(  # noqa: S603 - argv list from the plan, no shell; PR code reaches it only via the guard
-            list(argv), env=env, cwd=cwd, capture_output=True, timeout=timeout, check=False
-        )
+        done = run_bounded(program_command(argv[0], argv[1:]), cwd=cwd, env=env, timeout=timeout)
     except subprocess.TimeoutExpired:
         return 124, "", f"timed out after {timeout}s"
     except OSError as exc:

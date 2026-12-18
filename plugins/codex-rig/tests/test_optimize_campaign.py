@@ -78,14 +78,17 @@ def test_snapshot_git_reads_have_bounded_runtime(monkeypatch: pytest.MonkeyPatch
     module = _load(HELPER, "campaign_process_bounds")
     calls = []
 
-    def read_output(arguments: list[str], **kwargs: object) -> bytes:
+    def read_output(arguments: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
         """Capture the actual Git invocation without starting an external process."""
         calls.append((arguments, kwargs))
-        return b"revision"
+        return subprocess.CompletedProcess(arguments, 0, b"revision", b"")
 
-    monkeypatch.setattr(module.subprocess, "check_output", read_output)
+    monkeypatch.setattr(module, "run_bounded", read_output)
     assert module.git(tmp_path, "rev-parse", "HEAD") == b"revision"
-    assert calls[0][0][:3] == ["git", "-c", "core.fsmonitor=false"]
+    git = sys.modules["_path_executable"].find_on_path("git")
+    assert git
+    assert Path(git).is_absolute()
+    assert calls[0][0] == [git, "-c", "core.fsmonitor=false", "-C", str(tmp_path), "rev-parse", "HEAD"]
     assert 0 < calls[0][1]["timeout"] <= 60
 
 
@@ -113,7 +116,7 @@ def test_campaign_git_timeout_has_stable_diagnostic(
         """Represent a child that exhausted its runtime bound."""
         raise subprocess.TimeoutExpired(["private-command"], 30)
 
-    monkeypatch.setattr(module.subprocess, "check_output", read_output)
+    monkeypatch.setattr(module, "run_bounded", read_output)
     monkeypatch.setattr(
         sys,
         "argv",

@@ -138,7 +138,7 @@ def test_windows_commands_ignore_current_directory(tmp_path: Path, monkeypatch: 
     monkeypatch.chdir(current)
     monkeypatch.setenv("PATH", os.pathsep.join(("", str(current), str(trusted))))
     monkeypatch.setattr(
-        sync.shutil, "which", lambda command: command if Path(command).is_absolute() else str(current / command)
+        sync, "find_on_path", lambda command: command if Path(command).is_absolute() else str(current / command)
     )
 
     assert sync._resolve_system_command(["codex", "--version"], windows=True) == (

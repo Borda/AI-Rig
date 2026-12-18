@@ -10,6 +10,7 @@ Usage:
     python "${CLAUDE_PLUGIN_ROOT}/bin/fortify_next_variant.py" --cursor check|advance -- "$FORTIFY_DIR"
 
 Outputs: Writes fortify-variant-name-${CSID} and advances fortify-variant-idx-${CSID} on a resume skip.
+         fortify-variant-run-${CSID} records the selected run's physical directory for both cursor operations.
          The cursor defaults to 1 when no sentinel exists.
          ``--cursor check`` (step 4g, before the append) verifies that the cursor still points at the variant named
          by fortify-variant-name-${CSID}; ``--cursor advance`` (after the append) repeats that check and moves the
@@ -49,10 +50,10 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
-from _sentinel_io import sentinel_dir, write_private_text  # noqa: E402
+from _sentinel_io import physical_path, sentinel_dir, write_private_text  # noqa: E402
 
 #: Terminal non-timeout statuses — a timed-out variant is deliberately retried.
-_TERMINAL_STATUS_RE = re.compile(r'"status":"(completed|revert-conflict|revert-missing|metric-failed|diverged)"')
+TERMINAL_STATUSES = ("completed", "revert-conflict", "revert-missing", "metric-failed", "diverged")
 #: Normalised name of the sanity-check variant that must run first and complete before any ablation.
 FULL_VARIANT = "variant-full"
 
@@ -177,9 +178,18 @@ def is_already_terminal(results_file: Path, bare_name: str) -> bool:
     Returns:
         True when a single line names this variant and carries a terminal status.
     """
-    # re.escape, unlike the grep original, keeps a name containing regex metacharacters literal.
-    variant_re = re.compile(rf'"variant":"(variant-)?{re.escape(bare_name)}"')
-    return any(variant_re.search(line) and _TERMINAL_STATUS_RE.search(line) for line in _iter_lines(results_file))
+    if results_file.is_symlink():
+        return False
+    for line in _iter_lines(results_file):
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict) or row.get("variant") not in (bare_name, f"variant-{bare_name}"):
+            continue
+        if row.get("status") in TERMINAL_STATUSES:
+            return True
+    return False
 
 
 def full_variant_status(results_file: Path) -> str:
@@ -191,6 +201,8 @@ def full_variant_status(results_file: Path) -> str:
     Returns:
         The status string, or an empty string when no ``full`` record exists.
     """
+    if results_file.is_symlink():
+        return ""
     status = ""
     for line in _iter_lines(results_file):
         try:
@@ -229,9 +241,16 @@ def _full_first_gate(fortify_dir: str, index: int, variant_name: str) -> int | N
     return 1
 
 
-def _session_token() -> str:
-    """Return the sentinel session suffix; ``os.getppid()`` would name the calling shell, not the session."""
-    return os.environ.get("CSID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "shared"
+def _cursor_paths() -> tuple[str, Path, Path]:
+    """Locate this session's cursor and selected name.
+
+    ``os.getppid()`` would name the calling shell.
+    """
+    csid = os.environ.get("CSID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "shared"
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", csid) or ".." in csid:
+        raise ValueError("invalid sentinel session identity")
+    tmp = sentinel_dir()
+    return csid, tmp / f"fortify-variant-idx-{csid}", tmp / f"fortify-variant-name-{csid}"
 
 
 def _validate_fortify_dir(raw: str, *, cursor_session: str | None = None) -> Path | None:
@@ -352,10 +371,12 @@ def _advance_cursor(idx_sentinel: Path, index: int) -> bool:
     try:
         # The private writer unlinks its destination first. Stage beside the live index so a failed
         # allocation or write preserves the previous position and the final rename stays on one volume.
-        with tempfile.TemporaryDirectory(dir=idx_sentinel.parent, ignore_cleanup_errors=True) as staging:
+        # tempfile can collapse link/.. lexically after creating the directory at its physical location.
+        parent = physical_path(idx_sentinel.parent)
+        with tempfile.TemporaryDirectory(dir=parent, ignore_cleanup_errors=True) as staging:
             pending = Path(staging) / idx_sentinel.name
             write_private_text(pending, f"{index + 1}\n")
-            pending.replace(idx_sentinel)
+            pending.replace(parent / idx_sentinel.name)
     except OSError as exc:
         print(f"fortify_next_variant: cannot advance cursor: {exc}", file=sys.stderr)
         return False
@@ -376,6 +397,12 @@ def _advance_if_terminal(fortify_dir: str, bare_name: str, idx_sentinel: Path, i
     print(f"→ {bare_name} already terminal (non-timeout) in results.jsonl — skipping (resume)")
     print("FORTIFY_SKIP_VARIANT=1")
     return 0
+
+
+def _run_sentinel(name_sentinel: Path) -> Path:
+    """Keep the selected run beside the name, independent of the mutable loop input fortify-dir."""
+    session = name_sentinel.name.removeprefix("fortify-variant-name-")
+    return name_sentinel.with_name(f"fortify-variant-run-{session}")
 
 
 def bind_cursor(fortify_dir: str, index: int, name_sentinel: Path, idx_sentinel: Path, *, advance: bool) -> int:
@@ -400,6 +427,7 @@ def bind_cursor(fortify_dir: str, index: int, name_sentinel: Path, idx_sentinel:
         >>> run = pathlib.Path(tempfile.mkdtemp())
         >>> _ = (run / "variants.jsonl").write_text('{"variant_name": "full"}\\n', encoding="utf-8")
         >>> _ = (run / "name").write_text("variant-full\\n", encoding="utf-8")
+        >>> _ = _run_sentinel(run / "name").write_text(run.resolve().as_posix() + "\\n", encoding="utf-8")
         >>> bind_cursor(str(run), 1, run / "name", run / "idx", advance=True), (run / "idx").read_text(encoding="utf-8")
         FORTIFY_CURSOR=2
         (0, '2\\n')
@@ -407,6 +435,10 @@ def bind_cursor(fortify_dir: str, index: int, name_sentinel: Path, idx_sentinel:
         ! BLOCKED — variant cursor 2 selects no variant, not the recorded variant-full; cursor not advanced
         1
     """
+    selected_run = _read_sentinel(_run_sentinel(name_sentinel))
+    if not selected_run or Path(selected_run) != Path(fortify_dir).resolve():
+        print("! BLOCKED — unauthorized result ledger outside the selected run; cursor not advanced")
+        return 1
     recorded = _read_sentinel(name_sentinel)
     raw_name = read_variant_name(Path(fortify_dir) / "variants.jsonl", index)
     current = normalise_variant_name(raw_name) if raw_name else ""
@@ -444,17 +476,14 @@ def main(argv: list[str] | None = None) -> int:
         help="verify (and on advance, move) the cursor for the variant being recorded instead of selecting one",
     )
     args = parser.parse_args(argv)
-    csid = _session_token()
-    if not re.fullmatch(r"[A-Za-z0-9._-]+", csid) or ".." in csid:
-        print("fortify_next_variant: invalid sentinel session identity", file=sys.stderr)
-        return 2
-
     try:
-        tmp = sentinel_dir()
+        csid, idx_sentinel, name_sentinel = _cursor_paths()
+    except ValueError as exc:
+        print(f"fortify_next_variant: {exc}", file=sys.stderr)
+        return 2
     except OSError as exc:
         print(f"fortify_next_variant: cannot locate cursor directory: {exc}", file=sys.stderr)
         return 1
-    idx_sentinel = tmp / f"fortify-variant-idx-{csid}"
     try:
         index = int(_read_sentinel(idx_sentinel) or 1)
     except ValueError:
@@ -467,8 +496,10 @@ def main(argv: list[str] | None = None) -> int:
             f"~/.claude/projects, tempdir): {args.fortify_dir}"
         )
         return 1
+    if (resolved / "results.jsonl").is_symlink():
+        print("! BLOCKED — results.jsonl is a symbolic link; cursor not advanced")
+        return 1
     fortify_dir = str(resolved)
-    name_sentinel = tmp / f"fortify-variant-name-{csid}"
     if args.cursor is not None:
         # Bind the recorded name to the ledger in the validated run before any cursor write.
         return bind_cursor(fortify_dir, index, name_sentinel, idx_sentinel, advance=args.cursor == "advance")
@@ -487,9 +518,10 @@ def _select_variant(fortify_dir: str, index: int, idx_sentinel: Path, name_senti
 
     bare_name = variant_name[len("variant-") :]
     try:
+        write_private_text(_run_sentinel(name_sentinel), Path(fortify_dir).resolve().as_posix() + "\n")
         write_private_text(name_sentinel, variant_name + "\n")
     except OSError as exc:
-        print(f"fortify_next_variant: cannot write variant-name sentinel: {exc}", file=sys.stderr)
+        print(f"fortify_next_variant: cannot write variant selection: {exc}", file=sys.stderr)
         return 1
 
     skip_code = _advance_if_terminal(fortify_dir, bare_name, idx_sentinel, index)

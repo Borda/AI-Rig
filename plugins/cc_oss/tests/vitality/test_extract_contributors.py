@@ -1,6 +1,6 @@
 """Tests for ``bin/extract_contributors.py``.
 
-``subprocess.run`` and the module-level ``which`` are mocked — no real ``git`` invocations. ``is_bot``,
+``run_bounded`` and the module-level ``find_on_path`` are mocked — no real ``git`` invocations. ``is_bot``,
 ``dedupe_by_email``, and ``_build_range`` are tested directly as pure functions; argument validation and the ``git log``
 path are covered through ``main(argv)`` calls.
 """
@@ -17,17 +17,17 @@ import extract_contributors as ec
 import pytest
 
 
-def _completed(returncode: int = 0, stdout: str = "", stderr: str = "") -> subprocess.CompletedProcess[str]:
+def _completed(returncode: int = 0, stdout: str = "", stderr: str = "") -> subprocess.CompletedProcess[bytes]:
     """Build the result of one ``git log`` call."""
-    return subprocess.CompletedProcess(args=["git"], returncode=returncode, stdout=stdout, stderr=stderr)
+    return subprocess.CompletedProcess(["git"], returncode, stdout=stdout.encode(), stderr=stderr.encode())
 
 
 @pytest.fixture
 def git() -> Iterator[mock.Mock]:
-    """Resolve ``git`` to a fake path and mock ``subprocess.run`` to succeed with no output; tests reset the result."""
+    """Resolve ``git`` to a fake path and mock ``run_bounded`` to succeed with no output; tests reset the result."""
     with (
-        mock.patch("extract_contributors.which", autospec=True, return_value="/fake/git"),
-        mock.patch("extract_contributors.subprocess.run", autospec=True, return_value=_completed()) as run,
+        mock.patch("extract_contributors.find_on_path", autospec=True, return_value="/fake/git"),
+        mock.patch("extract_contributors.run_bounded", autospec=True, return_value=_completed()) as run,
     ):
         yield run
 
@@ -233,7 +233,7 @@ class TestGitLog:
         listing, log = git.call_args_list
         assert listing.args[0][1:] == ["rev-list", "v1..v2", "--no-merges"]
         assert "--stdin" in log.args[0]
-        assert log.kwargs["input"] == "bbb\nccc\n"
+        assert log.kwargs["input"] == b"bbb\nccc\n"
 
     def test_exclude_file_covering_every_commit_lists_nobody(
         self, git: mock.Mock, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -262,15 +262,15 @@ class TestGitLog:
         rather than killed by the harness with no explanation.
         """
 
-        def slow(*_a: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
-            """Time out the way ``subprocess.run`` does when ``timeout`` elapses."""
+        def slow(*_a: object, **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+            """Time out the way ``run_bounded`` does when ``timeout`` elapses."""
             raise subprocess.TimeoutExpired(cmd="git", timeout=kwargs["timeout"])
 
         git.side_effect = slow
         assert ec.main(["--range", "v1..v2"]) == 2
         assert f"timed out after {ec._GIT_LOG_TIMEOUT} s" in capsys.readouterr().err
 
-    @mock.patch("extract_contributors.which", autospec=True, return_value=None)
+    @mock.patch("extract_contributors.find_on_path", autospec=True, return_value=None)
     def test_missing_git_raises(self, mock_which: mock.Mock) -> None:
         """No ``git`` executable on PATH raises ``FileNotFoundError`` naming git.
 

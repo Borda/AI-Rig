@@ -138,7 +138,7 @@ Both hooks were validated against *committed text* — the share of shipped blue
 | `Bash(mkdir -p .reports/audit/*)` | Create `.reports/audit/` skill run subdirs | `/audit` creates timestamped run dir before spawning curator agents |
 | `Bash(mkdir -p .reports/review/*)` | Create `.reports/review/` final report subdirs | `/oss:review` creates `pr-<N>/run-<NNN>/`, `/develop:review` creates its per-run dir, for the consolidated final report |
 | `Bash(mkdir -p .temp/review/*)` | Create `.temp/review/` intermediate handover subdirs | `/oss:review`, `/develop:review` create per-run dir for subagent handover files |
-| `Bash(rm -f .temp/state/*)` | Delete regenerable skill-contract.md under `.temp/state/` | The skill clears its contract on completion, and `.temp/` is outside the sensitive-file gate |
+| `Bash(rm -f .temp/state/*)` | Remove regenerable files under `.temp/state/` | Shipped skills use `write_skill_contract.py --clear` for confined contract cleanup and no longer need this rule for it |
 | `Bash(mkdir -p .reports/analyse/*)` | Create `.reports/analyse/` skill run subdirs | `/analyse` creates subdirs for thread, ecosystem, health modes |
 | `Bash(mkdir -p .experiments/*)` | Create `.experiments/` skill run subdirs | `/optimize` creates run dir for run mode artifacts |
 | `Bash(mkdir -p .developments/*)` | Create `.developments/` skill run subdirs | `/develop` creates run dir for review-cycle artifacts |

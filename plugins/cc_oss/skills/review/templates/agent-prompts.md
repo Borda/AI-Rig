@@ -19,7 +19,7 @@ case "$_SANDBOX" in true|false) _UNKNOWN="" ;; *) _UNKNOWN="deny reason=sandbox-
 PR_HEAD_SHA=$(jq -ber '.headRefOid' "$SNAP_DIR/pr-meta.json") || { echo "${_UNKNOWN:-ask reason=no-scan}"; exit 0; }
 BASE_SHA=$(jq -ber '.baseRefOid' "$SNAP_DIR/pr-meta.json") || BASE_SHA=""
 if [ -n "$BASE_SHA" ] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then _SCOPE=(); _SCOPE[1]=--base; _SCOPE[2]=$BASE_SHA; else _SCOPE=(--whole-tree); fi
-python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" scan --repo . --head "$PR_HEAD_SHA" "${_SCOPE[@]}" --out "$RUN_DIR/code-scan.json" --text > "$RUN_DIR/code-scan.txt" || { echo "${_UNKNOWN:-ask reason=no-scan}"; exit 0; }  # timeout: 60000
+( set -o pipefail; python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" scan --repo . --head "$PR_HEAD_SHA" "${_SCOPE[@]}" --out "$RUN_DIR/code-scan.json" --text | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/code-scan.txt" - ) || { echo "${_UNKNOWN:-ask reason=no-scan}"; exit 0; }  # timeout: 60000
 [ -z "$_UNKNOWN" ] || { echo "$_UNKNOWN"; exit 0; }
 if [ "$_SANDBOX" = true ]; then _CHECK_MODE=check-sandbox; else _CHECK_MODE=check-scan; fi
 python -I "$PLUGIN_ROOT/bin/code_safety_status.py" "$_CHECK_MODE" --scan "$RUN_DIR/code-scan.json" --head "$PR_HEAD_SHA" || echo "ask reason=check-failed"
@@ -34,7 +34,7 @@ IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/nul
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 [ -n "$SNAP_DIR" ] && [ -n "$RUN_DIR" ] || { echo "! BLOCKED — snapshot or run-dir sentinel missing"; exit 1; }
 PR_HEAD_SHA=$(jq -er '.headRefOid' "$SNAP_DIR/pr-meta.json") || exit 1
-python -I "$PLUGIN_ROOT/bin/code_safety_status.py" check-scan --scan "$RUN_DIR/code-scan.json" --head "$PR_HEAD_SHA" > "$RUN_DIR/code-safety-check.txt" || { echo "! BLOCKED — scan check failed; no automatic approval"; exit 1; }
+( set -o pipefail; python -I "$PLUGIN_ROOT/bin/code_safety_status.py" check-scan --scan "$RUN_DIR/code-scan.json" --head "$PR_HEAD_SHA" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/code-safety-check.txt" - ) || { echo "! BLOCKED — scan check failed; no automatic approval"; exit 1; }
 IFS= read -r _CHECK < "$RUN_DIR/code-safety-check.txt" 2>/dev/null || _CHECK=""
 [ "$_CHECK" = auto ] || { echo "! BLOCKED — scan of $PR_HEAD_SHA is not clean ($_CHECK); no automatic approval"; exit 1; }  # binds only what the check judged clean, whatever the prose routed
 case "$(jq -r '.whole_tree' "$RUN_DIR/code-scan.json")" in
@@ -44,10 +44,10 @@ case "$(jq -r '.whole_tree' "$RUN_DIR/code-scan.json")" in
         _BASE=(); _BASE[1]=--base; _BASE[2]=$SCAN_BASE ;;
     *) echo "! BLOCKED — scan scope unavailable"; exit 1 ;;
 esac
-jq -je 'if type == "array" and length > 0 and all(.[]; type == "string" and index("\u0000") == null) and .[0] != "" then .[] + "\u0000" else error("invalid command argument array") end' "$RUN_DIR/code-command.json" > "$RUN_DIR/code-command.argv" || exit 1
+( set -o pipefail; jq -je 'if type == "array" and length > 0 and all(.[]; type == "string" and index("\u0000") == null) and .[0] != "" then .[] + "\u0000" else error("invalid command argument array") end' "$RUN_DIR/code-command.json" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/code-command.argv" - ) || exit 1
 PR_CODE_COMMAND=(); _CMD_N=1
 while IFS= read -r -d '' _ARG; do PR_CODE_COMMAND[_CMD_N]=$_ARG; _CMD_N=$((_CMD_N+1)); done < "$RUN_DIR/code-command.argv"
-python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" record --repo . --head "$PR_HEAD_SHA" "${_BASE[@]}" --tier env-only --decision unsandboxed --decision exact-head --out "$RUN_DIR/code-approval.txt" -- "${PR_CODE_COMMAND[@]}" && { echo auto > "$RUN_DIR/pr-code-decision.txt"; exit 0; }
+python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" record --repo . --head "$PR_HEAD_SHA" "${_BASE[@]}" --tier env-only --decision unsandboxed --decision exact-head --out "$RUN_DIR/code-approval.txt" -- "${PR_CODE_COMMAND[@]}" && { python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/pr-code-decision.txt" auto || { echo "! BLOCKED — cannot publish the automatic PR code decision"; exit 1; }; exit 0; }
 _BIND_RC=$?
 [ "$_BIND_RC" != 3 ] || { echo "ask reason=tree-differs"; exit 0; }  # exit 3 = checkout already differs from the scanned head: every run would be refused, so the user is asked instead
 exit "$_BIND_RC"
@@ -62,7 +62,7 @@ IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/nul
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 [ -n "$SNAP_DIR" ] && [ -n "$RUN_DIR" ] || { echo "! BLOCKED — snapshot or run-dir sentinel missing"; exit 1; }
 PR_HEAD_SHA=$(jq -er '.headRefOid' "$SNAP_DIR/pr-meta.json") || exit 1
-python -I "$PLUGIN_ROOT/bin/code_safety_status.py" check-sandbox --scan "$RUN_DIR/code-scan.json" --head "$PR_HEAD_SHA" > "$RUN_DIR/code-safety-check.txt" || { echo "! BLOCKED — scan check failed; no sandbox approval"; exit 1; }
+( set -o pipefail; python -I "$PLUGIN_ROOT/bin/code_safety_status.py" check-sandbox --scan "$RUN_DIR/code-scan.json" --head "$PR_HEAD_SHA" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/code-safety-check.txt" - ) || { echo "! BLOCKED — scan check failed; no sandbox approval"; exit 1; }
 IFS= read -r _CHECK < "$RUN_DIR/code-safety-check.txt" 2>/dev/null || _CHECK=""
 [ "$_CHECK" = sandbox ] || { echo "! BLOCKED — sandbox decision is ($_CHECK); no approval"; exit 1; }  # binds only what the check judged
 case "$(jq -r '.whole_tree' "$RUN_DIR/code-scan.json")" in
@@ -72,10 +72,10 @@ case "$(jq -r '.whole_tree' "$RUN_DIR/code-scan.json")" in
         _BASE=(); _BASE[1]=--base; _BASE[2]=$SCAN_BASE ;;
     *) echo "! BLOCKED — scan scope unavailable"; exit 1 ;;
 esac
-jq -je 'if type == "array" and length > 0 and all(.[]; type == "string" and index("\u0000") == null) and .[0] != "" then .[] + "\u0000" else error("invalid command argument array") end' "$RUN_DIR/code-command.json" > "$RUN_DIR/code-command.argv" || exit 1
+( set -o pipefail; jq -je 'if type == "array" and length > 0 and all(.[]; type == "string" and index("\u0000") == null) and .[0] != "" then .[] + "\u0000" else error("invalid command argument array") end' "$RUN_DIR/code-command.json" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/code-command.argv" - ) || exit 1
 PR_CODE_COMMAND=(); _CMD_N=1
 while IFS= read -r -d '' _ARG; do PR_CODE_COMMAND[_CMD_N]=$_ARG; _CMD_N=$((_CMD_N+1)); done < "$RUN_DIR/code-command.argv"
-python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" record --repo . --head "$PR_HEAD_SHA" "${_BASE[@]}" --tier sandbox --out "$RUN_DIR/code-approval.txt" -- "${PR_CODE_COMMAND[@]}" && { echo sandbox > "$RUN_DIR/pr-code-decision.txt"; exit 0; }
+python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" record --repo . --head "$PR_HEAD_SHA" "${_BASE[@]}" --tier sandbox --out "$RUN_DIR/code-approval.txt" -- "${PR_CODE_COMMAND[@]}" && { python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/pr-code-decision.txt" sandbox || { echo "! BLOCKED — cannot publish the sandbox decision"; exit 1; }; exit 0; }
 ```
 
 **Ask — all other scan or check outcomes, and an automatic bind that printed `ask reason=tree-differs`.** For that bind the question also says the checkout is not exactly the scanned head, so the automatic approval does not apply. The parent shows the user the exact command, the scan's summary text with its risk level, and what protection this host gives, opens the question with one plain sentence on why this code is not treated as safe (from the scan's `why` lines, in everyday words), and asks with `AskUserQuestion`: **Run in sandbox** / **Do not run**, plus **Run without sandbox**, offered on every question unless `--sandbox` was given: still the disposable copy and the cleared environment, but no containment, so the network, `~/.ssh`, the keychain and the gh token file stay reachable, and that code can rewrite this run's clause file and PR snapshot. The scan is a static heuristic and its verdict and risk are evidence for the user's decision. A `likely-malicious` risk leads the question with "do not run": choosing to run is the user's explicit override. If the scan failed, say its evidence is unavailable.
@@ -110,7 +110,7 @@ if [[ -s "$RUN_DIR/code-scan.json" ]]; then
 else
     _SCOPE=(--whole-tree)
 fi
-jq -je 'if type == "array" and length > 0 and all(.[]; type == "string" and index("\u0000") == null) and .[0] != "" then .[] + "\u0000" else error("invalid command argument array") end' "$RUN_DIR/code-command.json" > "$RUN_DIR/code-command.argv" || exit 1
+( set -o pipefail; jq -je 'if type == "array" and length > 0 and all(.[]; type == "string" and index("\u0000") == null) and .[0] != "" then .[] + "\u0000" else error("invalid command argument array") end' "$RUN_DIR/code-command.json" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/code-command.argv" - ) || exit 1
 PR_CODE_COMMAND=(); _CMD_N=1
 while IFS= read -r -d '' _ARG; do PR_CODE_COMMAND[_CMD_N]=$_ARG; _CMD_N=$((_CMD_N+1)); done < "$RUN_DIR/code-command.argv"
 python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" record --repo . --head "$PR_HEAD_SHA" "${_SCOPE[@]}" "${_TIER[@]}" --out "$RUN_DIR/code-approval.txt" -- "${PR_CODE_COMMAND[@]}"
@@ -148,8 +148,12 @@ IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/nul
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 IFS= read -r REPORT_DIR < "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" 2>/dev/null || REPORT_DIR=""
 [ -d "$REPORT_DIR" ] || { echo "! BLOCKED — report-dir sentinel missing; code-safety record not written"; exit 1; }
-jq -r '.headRefOid // empty' "$SNAP_DIR/pr-meta.json" > "$RUN_DIR/pr-head-oid.txt" 2>/dev/null;  # file, not $(): no expansion prompt
-IFS= read -r _OID < "$RUN_DIR/pr-head-oid.txt" 2>/dev/null || _OID=""
+if ( set -o pipefail; jq -r '.headRefOid // empty' "$SNAP_DIR/pr-meta.json" 2>/dev/null | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/pr-head-oid.txt" - ); then  # file, not $(): no expansion prompt
+    IFS= read -r _OID < "$RUN_DIR/pr-head-oid.txt" 2>/dev/null || _OID=""
+else
+    echo "⚠ cannot publish the PR head — only a scan can supply the safety record"
+    _OID=""
+fi
 if jq -e '.isCrossRepository == false' "$SNAP_DIR/pr-meta.json" >/dev/null 2>&1; then
     python -I "$PLUGIN_ROOT/bin/code_safety_status.py" write --same-repo --head "$_OID" --out "$REPORT_DIR/code-safety.json"
 elif [ -s "$RUN_DIR/code-scan.json" ]; then

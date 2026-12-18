@@ -1,8 +1,8 @@
 """Tests for ``bin/merge_specialist_batch.py``.
 
-``subprocess.run`` and module-level ``which`` are mocked — no real ``git`` invocations. Covers plan parsing, the each-
-mode passthrough (no soft-reset), the non-each deferred combined soft-reset, and conflict handling that stops the plan
-and reports remaining entries without resetting any already-applied commit.
+``run_bounded`` and module-level ``find_on_path`` are mocked — no real ``git`` invocations. Covers plan parsing, the
+each-mode passthrough (no soft-reset), the non-each deferred combined soft-reset, and conflict handling that stops the
+plan and reports remaining entries without resetting any already-applied commit.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ def patch_git() -> Iterator[PatchGit]:
             recorded: list[list[str]] = []
             rc_by_sha = cherry_pick_rc_by_sha or {}
 
-            def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
                 """Record the call and answer for the git subcommand."""
                 recorded.append(list(cmd))
                 returncode, stdout = 0, ""
@@ -41,12 +41,13 @@ def patch_git() -> Iterator[PatchGit]:
                     returncode = rc_by_sha.get(cmd[3], 0)  # [git, "cherry-pick", "--end-of-options", sha]
                 elif cmd[1] == "diff":
                     stdout = conflicted_files_out
-                return subprocess.CompletedProcess(cmd, returncode, stdout=stdout)
+                return subprocess.CompletedProcess(cmd, returncode, stdout=stdout.encode())
 
+            stack.enter_context(mock.patch.object(msb, "run_bounded", autospec=True, side_effect=fake_run))
+            stack.enter_context(mock.patch.object(msb, "run_inherited", autospec=True, side_effect=fake_run))
             stack.enter_context(
-                mock.patch("merge_specialist_batch.subprocess.run", autospec=True, side_effect=fake_run)
+                mock.patch("merge_specialist_batch.find_on_path", autospec=True, return_value="/fake/git")
             )
-            stack.enter_context(mock.patch("merge_specialist_batch.which", autospec=True, return_value="/fake/git"))
             return recorded
 
         yield configure

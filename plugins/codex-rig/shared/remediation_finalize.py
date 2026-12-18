@@ -28,7 +28,8 @@ Derived, never authored by hand:
 
 Judgement fields stay with the agent: parallel eligibility and approval requirement, item outcomes, closure evidence,
 confidence gaps and closures, unresolved summaries, and the handoff outcome, remaining work, next steps, and commit
-disposition. The helper never decides a finding, runs gates, changes Git state, or relaxes a validator rule.
+disposition, except for the verified separation of a target merge from finding commits on incomplete runs.
+The helper never decides a finding, runs gates, changes Git state, or relaxes a validator rule.
 
 ## Usage
 
@@ -79,7 +80,9 @@ the candidate path, and whether it was promoted. Other actions write their named
 
 Missing or malformed machine files, a plan digest that differs from its approval record, a parent-only workflow-default
 plan without an ineligibility reason, a render error, a result-writer rejection, or any validator error exits ``1``
-with the failing step named. A failed run never promotes the candidate.
+with the failing step named. Unreadable merge evidence raises ``remediation-merge-evidence-unreadable``. An inspection
+hold raises ``remediation-merge-inspection-required`` before live checkout verification. A failed run never promotes
+the candidate.
 """
 
 from __future__ import annotations
@@ -113,6 +116,7 @@ if str(SHARED_DIRECTORY) not in sys.path:
     sys.path.insert(0, str(SHARED_DIRECTORY))
 
 import final_handoff  # noqa: E402
+import review_checkout_slot  # noqa: E402
 import worktree_publication  # noqa: E402
 from create_run import PR_URL_PATTERN, same_pr_url  # noqa: E402
 from review_evidence_validation import closed_review_handoff, closed_review_notes, review_commit_label  # noqa: E402
@@ -667,7 +671,49 @@ def pr_handoff_summary(
         return opening
     status = publication["status"] if publication else None
     reason = (publication or {}).get("reason") or ""
+    # Resume guidance is display-only. Retained handoffs must still reproduce their validated opening byte for byte.
+    continuation = metadata is None or handoff is None
     closed = status == "skipped" and "publication-pr-not-open" in reason
+    if continuation and status == "skipped":
+        # Older writers prefixed the diagnostic with the failing operation. Ignore incidental mentions in prose.
+        diagnostic = re.sub(
+            r"^(?:(?:post-approval )?publication preflight returned |publication helper stopped before sending: )",
+            "",
+            reason,
+            flags=re.IGNORECASE,
+        )
+        code = re.split(r"[\s;]|[.:](?=\s|$)", diagnostic, maxsplit=1)[0]
+        closed = code == "publication-pr-not-open"
+        if not closed:
+            explanation, action = {
+                "publication-target-not-integrated": (
+                    "The target branch integration check stopped delivery.",
+                    "Ask for a separate target branch refresh and new checks.",
+                ),
+                "publication-pr-changed": (
+                    "The PR no longer matched the offer.",
+                    "Ask for a comparison of the current PR with the saved delivery.",
+                ),
+                "publication-delivery-mismatch": (
+                    "Delivery verification failed.",
+                    "Ask for a check of the local commit and destination against the offer.",
+                ),
+                "publication-record-missing:publication-candidate-validation.json": (
+                    "The validation receipt was missing.",
+                    "For a new delivery, the agent must regenerate the validation receipt before asking for approval.",
+                ),
+            }.get(
+                code,
+                (
+                    "",
+                    "The agent should check the saved commit and gate results to identify what still prevents delivery.",
+                ),
+            )
+            detail = f" {explanation}" if explanation else ""
+            return (
+                f"{opening}{detail} Recorded reason — {final_handoff.literal_code_span(reason)}"
+                f"\n\n**Next step** — {action} Do not retry this attempt."
+            )
     if closed:
         opening += " The PR was no longer open at preflight."
     elif status in {"failed", "skipped", "unverified"} and reason:
@@ -682,7 +728,7 @@ def pr_handoff_summary(
         next_step = "Verify the remote branch against the approved commit. Do not retry this attempt."
     elif status == "failed":
         next_step = "The maintainer should inspect the publication failure. Keep the commit local and do not retry this attempt."
-    if metadata is None or handoff is None:
+    if continuation:
         # A publication continuation updates delivery only. The promoted review and resolution ledger stay intact.
         return f"{opening}\n\n**Next step** — {next_step}" if next_step else opening
 
@@ -768,15 +814,22 @@ def _committed_linked_delivery(run: Path, handoff: dict[str, Any], *, initial: b
     disposition = handoff.get("commit_disposition")
     if not isinstance(disposition, dict) or disposition.get("status") != "committed":
         return False
-    # Delivery evidence by itself is expected before the first question. Every offer, decision, or child
-    # checkpoint belongs to an existing publication lifecycle, even when interrupted or unreadable.
+    explicit_initial = initial and os.path.lexists(run / "remediation-worktree.json")
+    # An initial offer can exist while its preapproval check is being repaired. An answer, attempt, or
+    # terminal disposition still prevents reopening publication.
     if any(
         os.path.lexists(run / name)
-        for name in (*PUBLICATION_CHECKPOINT_FILES, "publication-answer.json", worktree_publication.REQUEST_DIRECTORY)
+        for name in (
+            *PUBLICATION_CHECKPOINT_FILES,
+            "publication-answer.json",
+            *worktree_publication.POST_DELIVERY_DIRECTORIES,
+        )
+        if not (explicit_initial and name == worktree_publication.OFFER_FILE)
     ):
         return False
-    explicit_initial = initial and os.path.lexists(run / "remediation-worktree.json")
     if explicit_initial:
+        if os.path.lexists(run / "result.json"):
+            return False
         # Explicit worktree delivery requires a machine receipt. Report a missing or invalid receipt before asking.
         _publication_delivery(run)
     try:
@@ -1168,6 +1221,88 @@ def derive_merge(run: Path, metadata: dict[str, Any]) -> None:
     summary["artifact_path"] = str(path.resolve())
     for field in ("authorization", "conflicts_detected", "status"):
         summary[field] = resolution.get(field)
+
+
+def derive_merge_only_disposition(run: Path, metadata: dict[str, Any], handoff: dict[str, Any]) -> None:
+    """Separate an existing target integration from a finding commit in an incomplete PR report."""
+    if verified_merge_only(run, metadata, handoff):
+        handoff["commit_disposition"] = {**handoff["commit_disposition"], "status": "not-applicable"}
+
+
+def verified_merge_only(run: Path, metadata: dict[str, Any], handoff: dict[str, Any]) -> bool:
+    """Prove an authorized target integration is the only commit the failed delivery claims."""
+    disposition = handoff.get("commit_disposition") or {}
+    if (
+        metadata.get("mode") != "pr"
+        or handoff.get("branch") != "standard"
+        or not isinstance(disposition, dict)
+        or disposition.get("status") != "committed"
+        or disposition.get("evidence") != "commit-plan.md"
+        or (run / "commit-plan.md").is_symlink()
+        or not (run / "commit-plan.md").is_file()
+        or (metadata.get("merge_resolution") or {}).get("status") != "completed"
+        or (metadata.get("resolution_workplan") or {}).get("production_lifecycle")
+        or metadata["final_resolution_table"]["resolution_status_counts"].get("implemented") != 0
+        or not (run / "remediation-worktree.json").is_file()
+        or any(os.path.lexists(run / name) for name in ("transferred-source.json", "recovery-worktree.json"))
+    ):
+        return False
+    pr = run / "pr"
+    merge = _load(pr / "merge-resolution.json")
+    head = merge.get("merge_commit")
+    if not _full_oid(head) or head not in str(disposition.get("reason", "")):
+        return False
+
+    try:
+        # A claimed snapshot still needs the ordinary snapshot validator, even when its plan is incomplete.
+        plan = (run / "commit-plan.md").read_text(encoding="utf-8")
+        if re.search(r"(?m)^## Explicit Commit Request[ \t]*$", plan) or head not in plan:
+            return False
+        if not worktree_publication.retained_source_checks_allow_verification(run):
+            return False
+    except (ValueError, OSError) as error:
+        raise DeriveError("remediation-merge-evidence-unreadable") from error
+
+    # Zero implemented items alone cannot exclude an unrecorded finding fix. Bind both parents, branch,
+    # clean index and worktree to the exact integration before changing only the finding disposition.
+    locator, _ = _publication_record(run, "remediation-worktree.json")
+    checkout = _load(pr / "local-checkout.json")
+    delivery = {
+        "checkout": checkout.get("worktree"),
+        "branch": checkout.get("local_branch"),
+        "head": head,
+        "common_dir": locator.get("git_common_dir"),
+    }
+    if (
+        locator.get("schema_version") != 1
+        or locator.get("worktree") != delivery["checkout"]
+        or not all(isinstance(value, str) and value for value in delivery.values())
+    ):
+        raise DeriveError("publication-delivery-mismatch")
+    if os.path.lexists(run / "worktree-delivery.json"):
+        recorded = _publication_delivery(run)
+        if any(recorded[key] != value for key, value in delivery.items()):
+            raise DeriveError("publication-delivery-mismatch")
+    routing = _load(pr / "pr-routing.json")
+    common = Path(delivery["common_dir"])
+    try:
+        # A retained inspection hold precludes even an otherwise eligible live checkout check.
+        target_slot = review_checkout_slot._target_slot(common, routing["pr_url"])
+        for slot in (common / review_checkout_slot.SLOT_NAME, target_slot):
+            if review_checkout_slot._observe(slot)[0] == "inspection-required":
+                raise DeriveError("remediation-merge-inspection-required")
+        worktree_publication._verify_delivery_checkout(delivery)
+    except (KeyError, OSError, TypeError, ValueError) as error:
+        raise DeriveError("publication-delivery-mismatch") from error
+    validator = _load_module("codex_rig_validate_artifacts", "validate-artifacts.py")
+    validator._validate_code_remediate_merge_resolution(
+        metadata,
+        pr,
+        _load(pr / "target-branch.json"),
+        routing.get("head_oid"),
+        require_integrated=True,
+    )
+    return True
 
 
 def derive_events(run: Path, metadata: dict[str, Any]) -> None:
@@ -2331,6 +2466,8 @@ def _finalize(arguments: argparse.Namespace, notes_rollback: ExitStack) -> dict[
                     "metadata": draft,
                 },
             )
+            if arguments.status in {"fail", "timeout"} and not eligible:
+                derive_merge_only_disposition(run, draft, handoff)
             if (
                 arguments.promote
                 and eligible
@@ -2466,7 +2603,8 @@ def _finalize(arguments: argparse.Namespace, notes_rollback: ExitStack) -> dict[
         prefix = (
             "Deliver the validated final.md, then enter the post-delivery PR worktree publication gate."
             if arguments.promote
-            else "Show the validated local handover, then enter the initial PR worktree publication gate before promotion."
+            else "Check the initial offer with publication-check, then show the validated handover and enter the "
+            "initial PR worktree publication gate before promotion."
             if os.path.lexists(run / "remediation-worktree.json")
             else "Promote the validated candidate, show the final handover, then enter the PR worktree publication gate."
         )
@@ -2487,6 +2625,24 @@ def _finalize(arguments: argparse.Namespace, notes_rollback: ExitStack) -> dict[
         except OSError as error:
             print(f"run-state-not-removed:{error}", file=sys.stderr)
         if arguments.skill == "code-remediate":
+            summary["next_action"]["resume_condition"] = (
+                "Use the validated handover and respect any recorded decision or outstanding prerequisite."
+            )
+            # This transient CLI receipt distinguishes report promotion from the remaining delivery decision.
+            if state.get("publication_action") or state.get("failed_quality_followup"):
+                summary["next_action"].update(
+                    checkpoint="post-delivery-publication",
+                    resume_condition="Check the verified delivery under the publication gate before asking for approval.",
+                )
+            elif arguments.status != "pass" and any(
+                str(item.get("owner", "")).casefold() == "codex" for item in state["handoff"].get("remaining", [])
+            ):
+                summary["next_action"].update(
+                    checkpoint="remediation-recovery",
+                    action="Check the agent-owned remaining work against current scope, evidence and authority. "
+                    "Continue feasible work now. Preserve the promoted report and use the owning recovery route.",
+                    resume_condition="If work cannot proceed, identify the actual hold, missing evidence or decision.",
+                )
             summary.update(_manual_push_command(run, state["metadata"].get("worktree_publication", {})))
             if "manual_push_command" in summary:
                 summary["next_action"]["action"] = (
@@ -2595,19 +2751,26 @@ def _manual_push_command(run: Path, publication: dict[str, Any]) -> dict[str, st
 
 
 def _publication_check_action(arguments: argparse.Namespace) -> dict[str, Any]:
-    """Verify a prepared post-delivery offer locally before opening its native approval question."""
+    """Verify a prepared publication offer locally before opening its native approval question."""
     run = arguments.run
-    if run.is_symlink() or run.name not in worktree_publication.POST_DELIVERY_DIRECTORIES:
+    if run.is_symlink() or not run.is_dir():
         raise DeriveError("publication-checkpoint-invalid")
     closed = (*PUBLICATION_CHECKPOINT_FILES, "publication-answer.json", "result.json")
     if any(os.path.lexists(run / name) for name in closed if name != worktree_publication.OFFER_FILE):
         raise DeriveError("publication-run-already-closed")
+    if os.path.lexists(run / "recovery-worktree.json"):
+        raise DeriveError("publication-ineligible-recovery-worktree")
+    post_delivery = run.name in worktree_publication.POST_DELIVERY_DIRECTORIES
     _, digest = _publication_record(run, "publication-offer.json")
     try:
         offer = worktree_publication.read_offer(run, digest)
-        delivery = worktree_publication.requested_delivery(run, offer)
+        delivery = (
+            worktree_publication.requested_delivery(run, offer)
+            if post_delivery
+            else worktree_publication.initial_delivery(run, offer)
+        )
         worktree_publication._verify_delivery_checkout(delivery)
-        worktree_publication._publication_target(run.parent)
+        worktree_publication._publication_target(run.parent if post_delivery else run)
     except (ValueError, OSError) as error:
         raise DeriveError(str(error)) from error
     return {
@@ -3008,7 +3171,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "publication-resume", help="Read the retained local publication checkpoint."
     )
     publication_check = actions.add_parser(
-        "publication-check", help="Validate a post-delivery offer before asking for native approval."
+        "publication-check", help="Validate an initial or post-delivery offer before asking for native approval."
     )
     append = actions.add_parser(
         "append",

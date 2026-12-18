@@ -60,6 +60,11 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
+# Isolated Python omits the script directory from the import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from _path_executable import program_command, run_bounded
+
 
 class Severity(str, Enum):
     """Finding severity - only FAIL drives a non-zero exit code.
@@ -1122,17 +1127,14 @@ def _project_root(timeout: int) -> Path:
     """
     cwd = Path.cwd().resolve()
     try:
-        result = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"],  # noqa: S607 - git resolved via PATH on purpose
-            capture_output=True,
-            text=True,
+        result = run_bounded(
+            program_command("git", ["rev-parse", "--show-toplevel"]),
             cwd=cwd,
             timeout=timeout,
-            check=False,
         )
     except (OSError, subprocess.SubprocessError):
         return cwd
-    toplevel = result.stdout.strip()
+    toplevel = result.stdout.decode("utf-8", "surrogateescape").strip()
     return Path(toplevel).resolve() if result.returncode == 0 and toplevel else cwd
 
 

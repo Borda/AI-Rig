@@ -897,7 +897,7 @@ def _stub_artifact_validator(monkeypatch: pytest.MonkeyPatch, chunker: ModuleTyp
     Git inspection keeps running for real because the chunker's source checks are the contract under test.
     """
     calls: list[list[str]] = []
-    real_run = chunker.subprocess.run
+    real_run = chunker.run_bounded
 
     def validate_or_run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
         """Return the validator's snapshot while preserving local Git inspection."""
@@ -912,7 +912,7 @@ def _stub_artifact_validator(monkeypatch: pytest.MonkeyPatch, chunker: ModuleTyp
         ledger = read_json(Path(command[4]).with_name("loop-ledger.json"))
         return subprocess.CompletedProcess(command, 0, json.dumps((evidence, ledger)).encode(), b"")
 
-    monkeypatch.setattr(chunker.subprocess, "run", validate_or_run)
+    monkeypatch.setattr(chunker, "run_bounded", validate_or_run)
     return calls
 
 
@@ -1801,7 +1801,7 @@ def test_sizing_retains_non_utf8_git_paths(chunker: ModuleType, monkeypatch: pyt
     patch = b'diff --git "a/\\377.py" "b/\\377.py"\n--- "a/\\377.py"\n+++ "b/\\377.py"\n@@ -1 +1 @@\n-old\n+new\n'
     monkeypatch.setattr(chunker, "capture_source_snapshot", Mock(return_value=snapshot))
     run = Mock(return_value=subprocess.CompletedProcess([], 0, stdout=patch))
-    monkeypatch.setattr(chunker.subprocess, "run", run)
+    monkeypatch.setattr(chunker, "run_bounded", run)
     assert chunker._sized_groups(Path.cwd(), [path], 1_000_000, "HEAD") == [[path]]
     assert run.call_count == 2
 
@@ -1829,7 +1829,7 @@ def test_large_path_inventory_preserves_exact_material_with_bounded_argv(
     assert diff
     budget = len(source) + len(diff)
     assert len(" ".join(paths).encode()) > 24_000
-    original_run = subprocess.run
+    original_run = chunker.run_bounded
 
     def bounded_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
         """Exercise real Git while enforcing the portable path-argument ceiling."""
@@ -1837,7 +1837,7 @@ def test_large_path_inventory_preserves_exact_material_with_bounded_argv(
         assert sum(len(path.encode()) + 1 for path in selected) <= 24_000
         return original_run(argv, **kwargs)
 
-    monkeypatch.setattr(chunker.subprocess, "run", bounded_run)
+    monkeypatch.setattr(chunker, "run_bounded", bounded_run)
     assert chunker._sized_groups(changed_repository, paths, budget, "HEAD") == [paths]
     assert len(chunker._sized_groups(changed_repository, paths, budget - 1, "HEAD")) > 1
     assert chunker._material(changed_repository, paths) == (source, diff)
@@ -1875,7 +1875,7 @@ def test_git_patch_timeout_distinguishes_inventory_and_single_path(
 ) -> None:
     """Bulk binary patches get 120 seconds while single-path inspection keeps its 30-second bound."""
     run = Mock(return_value=subprocess.CompletedProcess([], 0, stdout=b""))
-    monkeypatch.setattr(chunker.subprocess, "run", run)
+    monkeypatch.setattr(chunker, "run_bounded", run)
     chunker._git(Path.cwd(), "diff", "HEAD", "--binary", "--", "one.py", "two.py")
     assert run.call_args.kwargs["timeout"] == 120
     chunker._git(Path.cwd(), "diff", "HEAD", "--binary", "--", "one.py")
@@ -1907,7 +1907,7 @@ def test_manifest_repository_is_bound_before_git_reads(
     _redirect_source_repositories(out, manifest)
     write_json(manifest_path, manifest)
     git = Mock(side_effect=AssertionError("unexpected repository access"))
-    monkeypatch.setattr(chunker.subprocess, "run", git)
+    monkeypatch.setattr(chunker, "run_bounded", git)
     with pytest.raises(ValueError, match="chunk-source-repository-mismatch"):
         chunker.check(manifest_path, repository=repository)
     git.assert_not_called()
@@ -1925,7 +1925,7 @@ def _redirect_source_repositories(out: Path, manifest: dict[str, object]) -> Non
 def test_git_reads_disable_fsmonitor_and_bound_runtime(chunker: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
     """Git inspection explicitly disables executable fsmonitor config and limits runtime."""
     run = Mock(return_value=subprocess.CompletedProcess([], 0, stdout=b"revision"))
-    monkeypatch.setattr(chunker.subprocess, "run", run)
+    monkeypatch.setattr(chunker, "run_bounded", run)
     assert chunker._git(Path.cwd(), "rev-parse", "HEAD") == b"revision"
     argv = run.call_args.args[0]
     assert argv[argv.index("-c") + 1] == "core.fsmonitor=false"
@@ -1993,7 +1993,7 @@ def test_output_check_disables_fsmonitor_and_bounds_runtime(
 ) -> None:
     """Ignored-output inspection uses the same Git execution restrictions as source inspection."""
     run = Mock(return_value=subprocess.CompletedProcess([], 0, stdout=b""))
-    monkeypatch.setattr(chunker.subprocess, "run", run)
+    monkeypatch.setattr(chunker, "run_bounded", run)
     destination = tmp_path / "reports"
     assert chunker._safe_output(tmp_path, destination) == destination.resolve()
     argv = run.call_args.args[0]

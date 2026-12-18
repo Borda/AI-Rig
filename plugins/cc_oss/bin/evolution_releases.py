@@ -27,7 +27,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -36,7 +35,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from _evolution_common import (
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _evolution_common import (  # noqa: E402
     ALGO_VERSIONS,
     SCHEMA_VERSION,
     EvolutionError,
@@ -49,6 +52,7 @@ from _evolution_common import (
     run_git,
     sha256_text,
 )
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 
 #: Name of the release line that runs through the highest version (the development trunk).
 TRUNK_LINE = "main"
@@ -171,22 +175,14 @@ def _run_gh(args: list[str]) -> str | None:
 
     This is the only place that starts ``gh``; tests replace it (or :func:`_gh_graphql`) so no test touches the network.
     """
-    gh = shutil.which("gh")
+    gh = find_on_path("gh")
     if gh is None:
         return None
     try:
-        proc = subprocess.run(  # noqa: S603 - argv list, no shell
-            [gh, *args],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=_GH_TIMEOUT_S,
-            check=False,
-        )
+        proc = run_bounded(program_command(gh, args), timeout=_GH_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return proc.stdout if proc.returncode == 0 else None
+    return proc.stdout.decode("utf-8", "replace") if proc.returncode == 0 else None
 
 
 def _fork_parent_url(parts: list[str]) -> tuple[str | None, list[str]]:

@@ -13,7 +13,7 @@ import subprocess
 import sys
 import sysconfig
 from collections.abc import Callable, Iterator
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 from typing import Any
 from unittest import mock
@@ -33,27 +33,32 @@ _BANNERS = [
 ]
 
 
-def _dispatch(responses: dict[str, tuple[int, str]]) -> Callable[..., subprocess.CompletedProcess[str]]:
-    """Build a ``subprocess.run`` stub dispatching on ``<binary> <first subcommand>``.
+def _tool_name(executable: str) -> str:
+    """Match resolved tools across both path separators and Windows executable spellings."""
+    return PureWindowsPath(executable).name.casefold().removesuffix(".exe")
+
+
+def _dispatch(responses: dict[str, tuple[int, str]]) -> Callable[..., subprocess.CompletedProcess[bytes]]:
+    """Build a ``run_bounded`` stub dispatching on ``<binary> <first subcommand>``.
 
     The first pattern contained in that key wins; an unmatched command succeeds with empty output.
     """
 
-    def _fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+    def _fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[bytes]:
         """Return the canned response for one command."""
-        key = f"{Path(cmd[0]).name} {cmd[1] if len(cmd) > 1 else ''}".strip()
+        key = f"{_tool_name(cmd[0])} {cmd[1] if len(cmd) > 1 else ''}".strip()
         if key == "git rev-parse" and cmd[2:] == ["--show-toplevel"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout=f"{Path.cwd().as_posix()}\n", stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout=f"{Path.cwd().as_posix()}\n".encode(), stderr=b"")
         for pattern, (rc, out) in responses.items():
             if pattern in key:
-                return subprocess.CompletedProcess(cmd, rc, stdout=out, stderr="")
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                return subprocess.CompletedProcess(cmd, rc, stdout=out.encode(), stderr=b"")
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
 
     return _fake_run
 
 
-def _happy_dispatch() -> Callable[..., subprocess.CompletedProcess[str]]:
-    """Return a ``subprocess.run`` stub that makes every check pass."""
+def _happy_dispatch() -> Callable[..., subprocess.CompletedProcess[bytes]]:
+    """Return a ``run_bounded`` stub that makes every check pass."""
     return _dispatch(
         {
             "gh auth": (0, "Logged in to github.com\n"),
@@ -79,7 +84,7 @@ def _write_numbered_files(root: Path, prefix: str, template: str, count: int) ->
 
 def _which_without(missing: str) -> Callable[[str], str | None]:
     """Build a ``which`` stub that finds every tool except ``missing``."""
-    return lambda cmd: None if Path(cmd).name.removesuffix(".exe") == missing else f"/fake/{cmd}"
+    return lambda cmd: None if _tool_name(cmd) == missing else f"/fake/{cmd}"
 
 
 @pytest.fixture
@@ -90,14 +95,11 @@ def repo_dir(workdir: Path) -> Path:
 
 @pytest.fixture
 def audit(repo_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[SimpleNamespace]:
-    """Patch ``which`` and ``subprocess.run`` so every check passes; expose both mocks to retune per test.
-
-    ``LAST_TAG`` is cleared so the ambient environment cannot change the release range.
-    """
+    """Stub tool lookup and bounded execution, exposing both mocks to retune per test."""
     monkeypatch.delenv("LAST_TAG", raising=False)
     with (
-        mock.patch.object(rac, "which", autospec=True, side_effect=_which_without("")) as which,
-        mock.patch.object(rac.subprocess, "run", autospec=True, side_effect=_happy_dispatch()) as run,
+        mock.patch.object(rac, "find_on_path", autospec=True, side_effect=_which_without("")) as which,
+        mock.patch.object(rac, "run_bounded", autospec=True, side_effect=_happy_dispatch()) as run,
     ):
         yield SimpleNamespace(which=which, run=run)
 
@@ -189,13 +191,13 @@ class TestOutput:
         github = _dispatch({"gh repo": (0, "develop\n"), "gh pr": (0, '[{"number": 19}]')})
         happy = _happy_dispatch()
 
-        def run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        def run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
             """Model an upstream remote and independently successful GitHub queries."""
             if cmd[1:] == ["remote"]:
-                return subprocess.CompletedProcess(cmd, 0, stdout="upstream\n", stderr="")
+                return subprocess.CompletedProcess(cmd, 0, stdout=b"upstream\n", stderr=b"")
             if cmd[1:] == ["remote", "show", "origin"]:
-                return subprocess.CompletedProcess(cmd, 2, stdout="", stderr="no such remote")
-            if Path(cmd[0]).name == "gh" and cmd[1] in {"repo", "pr"}:
+                return subprocess.CompletedProcess(cmd, 2, stdout=b"", stderr=b"no such remote")
+            if _tool_name(cmd[0]) == "gh" and cmd[1] in {"repo", "pr"}:
                 return github(cmd, **kwargs)
             return happy(cmd, **kwargs)
 
@@ -229,10 +231,10 @@ class TestOutput:
         monkeypatch.chdir(subdir)
         happy = _happy_dispatch()
 
-        def run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        def run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
             """Provide Git's checkout root independently of the caller's working directory."""
             if cmd[1:] == ["rev-parse", "--show-toplevel"]:
-                return subprocess.CompletedProcess(cmd, 0, stdout=f"{repo_dir.as_posix()}\r\n", stderr="")
+                return subprocess.CompletedProcess(cmd, 0, stdout=f"{repo_dir.as_posix()}\r\n".encode(), stderr=b"")
             return happy(cmd, **kwargs)
 
         audit.run.side_effect = run
@@ -302,7 +304,7 @@ class TestRangeResolution:
             pytest.param((1, "main\n"), None, id="failed-lookup-with-stdout"),
         ],
     )
-    @mock.patch("run_audit_checks.subprocess.run", autospec=True)
+    @mock.patch("run_audit_checks.run_bounded", autospec=True)
     def test_detect_trunk(
         self,
         run: mock.MagicMock,
@@ -487,6 +489,7 @@ class TestIntroducedDependencies:
 
 
 _REAL_RUN = subprocess.run
+_REAL_BOUNDED = rac.run_bounded
 _VULN_JSON = '{"dependencies": [{"name": "requests", "version": "2.19.0", "vulns": [{"id": "PYSEC-2018-28"}]}]}'
 _LOCKED_REQUESTS = '[[packages]]\nname = "requests"\nversion = "2.19.0"\n'
 _SHIPPED_PYPROJECT = '[project]\nname = "demo"\nversion = "1"\ndependencies = ["requests==2.19.0"]\n'
@@ -522,7 +525,7 @@ def _real_dependency_diff(repo_dir: Path, local_git: Callable[..., bytes], name:
 
 
 @pytest.mark.integration
-@pytest.mark.skipif(rac.which("git") is None, reason="Git is required for a real manifest diff")
+@pytest.mark.skipif(rac.find_on_path("git") is None, reason="Git is required for a real manifest diff")
 class TestDependencyDiffAttribution:
     """Classify release CVEs using actual Git hunks and the production summary parser."""
 
@@ -650,7 +653,7 @@ class TestDependencyDiffAttribution:
 
 
 @pytest.mark.integration
-@pytest.mark.skipif(rac.which("git") is None, reason="Git is required for nested checkout markers")
+@pytest.mark.skipif(rac.find_on_path("git") is None, reason="Git is required for nested checkout markers")
 @pytest.mark.parametrize(
     ("scan", "content"),
     [
@@ -694,8 +697,8 @@ def _cve_dispatch(
     diff: str = "",
     baseline: dict[str, str] | None = None,
     tags: str = "v1.0.0\n",
-) -> Callable[..., subprocess.CompletedProcess[str]]:
-    """Build a ``subprocess.run`` stub for the CVE scan that records every command in ``calls``.
+) -> Callable[..., subprocess.CompletedProcess[bytes]]:
+    """Build a ``run_bounded`` stub for the CVE scan that records every command in ``calls``.
 
     ``baseline`` maps the dependency files the published baseline holds; by default it matches the shipped project file.
     ``tags`` lists the tags on the range start.
@@ -706,10 +709,10 @@ def _cve_dispatch(
     raises ``TimeoutExpired``. The summary parser runs for real so the printed scan line is the production one.
     """
 
-    def _fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    def _fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
         """Answer uv, pip-audit and git with canned output; run everything else for real."""
         calls.append(list(cmd))
-        name = Path(cmd[0]).name
+        name = _tool_name(cmd[0])
         if name == timeout_on:
             raise subprocess.TimeoutExpired(cmd, 1)
         if name == "uv" and uv_rc == 0:
@@ -729,9 +732,10 @@ def _cve_dispatch(
             "pip-audit": (audit_rc, audit_out),
             "git": (0, git_out),
         }.get(name)
-        return (
-            subprocess.CompletedProcess(cmd, *canned, stderr=f"{name} failed") if canned else _REAL_RUN(cmd, **kwargs)
-        )
+        if not canned:
+            return _REAL_BOUNDED(cmd, **kwargs)
+        code, output = canned
+        return subprocess.CompletedProcess(cmd, code, stdout=output.encode(), stderr=f"{name} failed".encode())
 
     return _fake_run
 
@@ -739,8 +743,26 @@ def _cve_dispatch(
 class TestDependencyCveScan:
     """_check_code_signals: the CVE scan covers the dependency set the release ships, never the host environment."""
 
+    @mock.patch("_path_executable._WINDOWS", new=True)
+    @mock.patch("_path_executable.Path", new=PureWindowsPath)
+    @mock.patch("_path_executable.shutil.which", autospec=True, return_value="C:/Program Files/Git/bin/git.EXE")
+    def test_windows_tools_preserve_locked_attribution(
+        self, which: mock.Mock, audit: SimpleNamespace, repo_dir: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A drive-qualified Git and mixed-case executable suffixes still deliver the locked dependency diff."""
+        (repo_dir / "pyproject.toml").write_text(_SHIPPED_PYPROJECT, encoding="utf-8")
+        (repo_dir / "uv.lock").touch()
+        audit.which.side_effect = {"pip-audit": r"C:\Tools\pip-audit.exe", "uv": r"C:\Tools\UV.Exe"}.get
+        calls: list[list[str]] = []
+        audit.run.side_effect = _cve_dispatch(calls, diff='+++ b/uv.lock\n+name = "requests"\n+version = "2.19.0"\n')
+
+        rac._check_code_signals("git", "v1.0.0..HEAD")
+
+        assert "new: 1 [requests]" in capsys.readouterr().out
+        assert [which.return_value, "diff", "-U2"] in [cmd[:3] for cmd in calls]
+
     @pytest.mark.integration
-    @pytest.mark.skipif(rac.which("git") is None, reason="Git is required for a real manifest diff")
+    @pytest.mark.skipif(rac.find_on_path("git") is None, reason="Git is required for a real manifest diff")
     @pytest.mark.parametrize(
         "driver_config",
         [
@@ -776,10 +798,10 @@ class TestDependencyCveScan:
         driver.write_text(f"from pathlib import Path\nPath({marker.as_posix()!r}).touch()\n", encoding="utf-8")
         git_fixture("config", driver_config, f'"{Path(sys.executable).as_posix()}" "{driver.as_posix()}"')
 
-        monkeypatch.setattr(rac, "which", _which_without(""))
+        monkeypatch.setattr(rac, "find_on_path", _which_without(""))
         audit_result = subprocess.CompletedProcess(["pip-audit"], 1, stdout=_VULN_JSON, stderr="")
         monkeypatch.setattr(rac, "_run_pip_audit", lambda *_: (audit_result, "test requirements", None))
-        with mock.patch.object(rac.subprocess, "run", wraps=_REAL_RUN) as run:
+        with mock.patch.object(rac, "run_bounded", wraps=rac.run_bounded) as run:
             rac._check_code_signals(git, "HEAD^..HEAD")
 
         assert not marker.exists(), f"Git ran {driver_config} during dependency attribution"
@@ -801,7 +823,7 @@ class TestDependencyCveScan:
         audit.run.side_effect = _cve_dispatch(calls)
         rac._check_code_signals("git", "v1.0.0..HEAD")
         out = capsys.readouterr().out
-        audit_cmd = next(c for c in calls if Path(c[0]).name == "pip-audit")
+        audit_cmd = next(c for c in calls if _tool_name(c[0]) == "pip-audit")
         assert ("--locked" in audit_cmd, "-r" in audit_cmd, "1 vulns" in out, "JSON parsing failed" in out) == (
             True,
             False,
@@ -929,7 +951,7 @@ class TestDependencyCveScan:
         calls: list[list[str]] = []
         audit.run.side_effect = _cve_dispatch(calls, lock_text="packages = []\n")
         rac._check_code_signals("git", "v1.0.0..HEAD")
-        ran_pip_audit = any(Path(c[0]).name == "pip-audit" for c in calls)
+        ran_pip_audit = any(_tool_name(c[0]) == "pip-audit" for c in calls)
         assert (ran_pip_audit, "0 deps, 0 vulns" in capsys.readouterr().out) == (False, True)
 
     def test_exports_shipped_extras_without_dev_groups(self, audit: SimpleNamespace, repo_dir: Path) -> None:
@@ -944,7 +966,7 @@ class TestDependencyCveScan:
         calls: list[list[str]] = []
         audit.run.side_effect = _cve_dispatch(calls)
         rac._check_code_signals("git", "v1.0.0..HEAD")
-        export_cmd = next(c for c in calls if Path(c[0]).name == "uv")
+        export_cmd = next(c for c in calls if _tool_name(c[0]) == "uv")
         flags = {"--locked", "--no-dev", "--no-default-groups", "--extra=extra1", "pylock.toml"}
         assert (flags <= set(export_cmd), "--frozen" in export_cmd, "--extra=dev" in export_cmd) == (True, False, False)
 
@@ -990,7 +1012,7 @@ class TestDependencyCveScan:
         calls: list[list[str]] = []
         audit.run.side_effect = _cve_dispatch(calls, uv_rc=uv_rc)
         rac._check_code_signals("git", "v1.0.0..HEAD")
-        ran_pip_audit = any(Path(c[0]).name == "pip-audit" for c in calls)
+        ran_pip_audit = any(_tool_name(c[0]) == "pip-audit" for c in calls)
         assert (ran_pip_audit, f"scan-skipped: {reason}" in capsys.readouterr().out.replace("; ", ";")) == (False, True)
 
     def test_scans_core_and_reports_unscanned_dynamic_extras(
@@ -1016,7 +1038,7 @@ class TestDependencyCveScan:
         calls: list[list[str]] = []
         audit.run.side_effect = _cve_dispatch(calls)
         rac._check_code_signals("git", "v1.0.0..HEAD")
-        ran_pip_audit = any(Path(c[0]).name == "pip-audit" for c in calls)
+        ran_pip_audit = any(_tool_name(c[0]) == "pip-audit" for c in calls)
         assert (ran_pip_audit, "scan-skipped: pyproject.toml dependencies are dynamic" in capsys.readouterr().out) == (
             False,
             True,
@@ -1036,7 +1058,7 @@ class TestDependencyCveScan:
         calls: list[list[str]] = []
         audit.run.side_effect = _cve_dispatch(calls)
         rac._check_code_signals("git", "v1.0.0..HEAD")
-        ran_pip_audit = any(Path(c[0]).name == "pip-audit" for c in calls)
+        ran_pip_audit = any(_tool_name(c[0]) == "pip-audit" for c in calls)
         assert (ran_pip_audit, "scan-skipped: uv.lock present but uv not installed" in capsys.readouterr().out) == (
             False,
             True,
@@ -1100,6 +1122,8 @@ def test_release_finds_installed_auditor(
         "pipx": str(home / "pipx" / launcher),
     }
     installed = {candidates[key]: candidates[key] for key in available}
+    if "path" in available:
+        candidates["path"] = installed["pip-audit"] = str(home / "path" / launcher)
     audit.which.side_effect = installed.get
     monkeypatch.setenv("UV_TOOL_BIN_DIR", str(home / "configured"))
     monkeypatch.setenv("PIPX_BIN_DIR", str(home / "pipx"))
@@ -1128,10 +1152,10 @@ _HEAD_SHA = "a" * 40
 
 def _ci_dispatch(
     calls: list[list[str]], head_runs: str, by_event: dict[str, str] | None = None
-) -> Callable[..., subprocess.CompletedProcess[str]]:
+) -> Callable[..., subprocess.CompletedProcess[bytes]]:
     """Answer the commit and branch run listings, recording each command."""
 
-    def _fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+    def _fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[bytes]:
         """Return the canned response for one command."""
         calls.append(list(cmd))
         out = "main"
@@ -1142,7 +1166,7 @@ def _ci_dispatch(
             out = "[]"
         elif "--verify" in cmd:
             out = _HEAD_SHA
-        return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout=out.encode(), stderr=b"")
 
     return _fake_run
 
@@ -1223,7 +1247,7 @@ _BASE_FILES = {"pyproject.toml": "[project]\n", "poetry.lock": "one\n", "require
 
 
 @pytest.mark.integration
-@pytest.mark.skipif(rac.which("git") is None, reason="Git is required to compare commits")
+@pytest.mark.skipif(rac.find_on_path("git") is None, reason="Git is required to compare commits")
 @pytest.mark.parametrize(
     ("committed", "checkout", "changed"),
     [
@@ -1274,7 +1298,7 @@ def test_changed_manifest_outside_the_comparison_keeps_cves_in_release_scope(
 
 
 @pytest.mark.integration
-@pytest.mark.skipif(rac.which("git") is None, reason="Git is required to compare commits")
+@pytest.mark.skipif(rac.find_on_path("git") is None, reason="Git is required to compare commits")
 def test_unreadable_commit_counts_as_changed_manifest(
     local_git: Callable[..., bytes], repo_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1285,7 +1309,7 @@ def test_unreadable_commit_counts_as_changed_manifest(
 
 
 @pytest.mark.integration
-@pytest.mark.skipif(rac.which("git") is None or os.name == "nt", reason="needs Git and POSIX symlinks")
+@pytest.mark.skipif(rac.find_on_path("git") is None or os.name == "nt", reason="needs Git and POSIX symlinks")
 @pytest.mark.parametrize(
     "target",
     [pytest.param("shared.txt", id="linked-file"), pytest.param("gone.txt", id="dangling-link")],
@@ -1325,10 +1349,10 @@ def test_unproven_baseline_never_blocks_the_audit(
     failing = overrides.pop("failing", "")
     stub = _cve_dispatch([], **overrides)
 
-    def _run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    def _run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
         """Fail the chosen git read and otherwise answer as the scan stub does."""
         if failing and failing in cmd[1:3]:
-            return subprocess.CompletedProcess(cmd, 128, stdout="", stderr="missing object")
+            return subprocess.CompletedProcess(cmd, 128, stdout=b"", stderr=b"missing object")
         return stub(cmd, **kwargs)
 
     audit.run.side_effect = _run
@@ -1384,7 +1408,7 @@ def test_cve_is_pre_existing_only_after_a_published_release(
 
 
 @pytest.mark.integration
-@pytest.mark.skipif(rac.which("git") is None, reason="Git is required to read baseline files")
+@pytest.mark.skipif(rac.find_on_path("git") is None, reason="Git is required to read baseline files")
 @pytest.mark.parametrize(
     ("tag_args", "published"),
     [

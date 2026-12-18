@@ -226,9 +226,12 @@ def test_real_manifest_ships_project_state_resolver_to_develop() -> None:
     assert "plugins/cc_develop/bin/project_state_dir.py" in copies["plugins/cc_foundry/bin/project_state_dir.py"]
 
 
-_CODEMAP_WRAPPERS = [
+_CONTEXT_WRAPPERS = [
     "plugins/cc_foundry/skills/_shared/codemap-context.md",
     "plugins/cc_develop/skills/_shared/codemap-context.md",
+]
+_CODEMAP_WRAPPERS = [
+    *_CONTEXT_WRAPPERS,
     "plugins/cc_develop/skills/_shared/codemap-gates.md",
     "plugins/cc_oss/skills/_shared/codemap-gates.md",
     "plugins/cc_research/skills/_shared/codemap-gates.md",
@@ -237,7 +240,7 @@ _CODEMAP_WRAPPERS = [
 _PROVIDER_RESOLVE = 'resolve_shared_path.py" codemap-py claude-skills/_shared'
 
 #: Shared parametrization rows: stdout expected from a wrapper run is either the provider contract or the fallback line.
-_CONTRACT_BYTES = "provider contract bytes\n"
+_CONTRACT_BYTES = b"provider contract bytes\n"
 
 
 def _wrapper_script(wrapper_path: Path) -> str:
@@ -251,26 +254,39 @@ def _fallback_line(wrapper_path: Path) -> str:
     return f"{stem} — use fallback below\n"
 
 
-def _expected_stdout(outcome: str, contract_text: str, wrapper_path: Path) -> str:
+def _expected_stdout(outcome: str, contract: bytes, wrapper_path: Path) -> bytes:
     """Map an ``outcome`` label (``contract`` or ``fallback``) to the stdout a wrapper run must produce."""
-    return {"contract": contract_text, "fallback": _fallback_line(wrapper_path)}[outcome]
+    return {"contract": contract, "fallback": _fallback_line(wrapper_path).encode("utf-8")}[outcome]
 
 
-def _run_wrapper(prelude: str, wrapper_path: Path, cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
-    """Run a wrapper's shipped bash loader under real ``bash`` after a shell-function ``prelude``."""
+def _run_wrapper(
+    wrapper_path: Path, home: Path, consumer_root: Path, prelude: str = "codemap-py() { :; }\n"
+) -> subprocess.CompletedProcess[bytes]:
+    """Run the shipped loader in Bash with an isolated plugin home and the test interpreter."""
+    script = home / "wrapper.sh"
+    script.write_text(
+        'python() { "$TEST_PYTHON" "$@"; }\n' + prelude + _wrapper_script(wrapper_path), encoding="utf-8", newline="\n"
+    )
+    env = {
+        **os.environ,
+        "HOME": home.as_posix(),
+        "USERPROFILE": str(home),
+        "CLAUDE_PLUGIN_ROOT": consumer_root.as_posix(),
+        "TEST_PYTHON": sys.executable,
+    }
+    env.pop("FOUNDRY_CALIBRATION_ROOT", None)
     return subprocess.run(
-        ["bash", "-c", prelude + _wrapper_script(wrapper_path)],
-        cwd=cwd,
+        ["bash", script.name],
+        cwd=home,
         env=env,
         capture_output=True,
-        text=True,
-        timeout=10,
+        timeout=30,
         check=False,
     )
 
 
-def _install_recorded_codemap(tmp_path: Path, wrapper_path: Path, recorded_contract: bytes | None) -> Path:
-    """Lay out a consumer plugin plus a cache with a recorded and a newer codemap-py version; return the consumer root.
+def _install_recorded_codemap(tmp_path: Path, wrapper_path: Path, recorded_contract: bytes | None) -> tuple[Path, Path]:
+    """Install a consumer and two provider versions and return the consumer and recorded provider roots.
 
     The newer version always ships a contract; the recorded one ships ``recorded_contract`` unless it is ``None``.
     ``installed_plugins.json`` points at the recorded (older) version.
@@ -279,7 +295,13 @@ def _install_recorded_codemap(tmp_path: Path, wrapper_path: Path, recorded_contr
     plugin_name = plugin_path.name.removeprefix("cc_")
     consumer_root = tmp_path / ".claude/plugins/cache/borda-ai-rig" / plugin_name / "1.0.0"
     (consumer_root / "bin").mkdir(parents=True)
-    for helper in ("resolve_shared_path.py", "get_plugin_install_path.py", "resolve_plugin_root.py"):
+    for helper in (
+        "resolve_shared_path.py",
+        "get_plugin_install_path.py",
+        "resolve_plugin_root.py",
+        "render_plugin_root.py",
+        "_path_executable.py",
+    ):
         (consumer_root / "bin" / helper).write_bytes((plugin_path / "bin" / helper).read_bytes())
     (consumer_root / ".claude-plugin").mkdir()
     (consumer_root / ".claude-plugin" / "plugin.json").write_text(
@@ -290,6 +312,8 @@ def _install_recorded_codemap(tmp_path: Path, wrapper_path: Path, recorded_contr
     newer = cache / "codemap-py" / "99.0.0"
     for version_dir in (recorded, newer):
         (version_dir / "claude-skills" / "_shared").mkdir(parents=True)
+        (version_dir / ".claude-plugin").mkdir()
+        (version_dir / ".claude-plugin/plugin.json").write_bytes(b'{"name":"codemap-py"}')
     (newer / "claude-skills" / "_shared" / wrapper_path.name).write_bytes(b"newer cached contract\n")
     if recorded_contract is not None:
         (recorded / "claude-skills" / "_shared" / wrapper_path.name).write_bytes(recorded_contract)
@@ -302,7 +326,7 @@ def _install_recorded_codemap(tmp_path: Path, wrapper_path: Path, recorded_contr
     (tmp_path / ".claude" / "plugins" / "installed_plugins.json").write_text(
         json.dumps({"version": 1, "plugins": {"codemap-py@borda-ai-rig": [record]}}), encoding="utf-8", newline="\n"
     )
-    return consumer_root
+    return consumer_root, recorded
 
 
 class TestCodemapWrappers:
@@ -342,39 +366,31 @@ class TestCodemapWrappers:
     @_requires_bash
     @pytest.mark.parametrize("wrapper", _CODEMAP_WRAPPERS)
     @pytest.mark.parametrize(
-        ("codemap_cli", "contract_dir", "outcome"),
+        ("codemap_cli", "contract", "outcome"),
         [
-            pytest.param("codemap-py() { :; }\n", "present", "contract", id="load-provider-contract"),
-            pytest.param("codemap-py() { :; }\n", "absent", "fallback", id="missing-contract-fallback"),
-            pytest.param("", "present", "fallback", id="missing-cli-fallback"),
-            pytest.param("", "absent", "fallback", id="missing-both-fallback"),
+            pytest.param("codemap-py() { :; }\n", _CONTRACT_BYTES, "contract", id="load-provider-contract"),
+            pytest.param("codemap-py() { :; }\n", None, "fallback", id="missing-contract-fallback"),
+            pytest.param("", _CONTRACT_BYTES, "fallback", id="missing-cli-fallback"),
+            pytest.param("", None, "fallback", id="missing-both-fallback"),
         ],
     )
     def test_load_or_fallback(
-        self, tmp_path: Path, wrapper: str, codemap_cli: str, contract_dir: str, outcome: str
+        self, tmp_path: Path, wrapper: str, codemap_cli: str, contract: bytes | None, outcome: str
     ) -> None:
         """The shipped Bash loader degrades gracefully when either dependency is absent.
 
-        Scenario: the resolver is stubbed to a tmp provider directory (``present`` holds the contract, ``absent`` is
-        empty) and ``codemap-py`` is a defined shell function or missing. Real ``bash`` and real ``cat`` run the
-        shipped loader; only the contract and the CLI together print the contract, everything else prints the
-        fallback line.
+        The recorded provider may lack the document. An empty PATH excludes any host CLI, so only the supplied shell
+        function can enable the load. Both the renderer and the gates reader run for real.
         """
         wrapper_path = _MOD_PATH.parents[3] / wrapper
-        (tmp_path / "present").mkdir()
-        (tmp_path / "absent").mkdir()
-        (tmp_path / "present" / wrapper_path.name).write_text(_CONTRACT_BYTES, encoding="utf-8", newline="\n")
-        # Stub the resolver to the tmp provider dir without depending on an installed plugin or host PATH. Keep real
-        # cat I/O so missing-file failures remain observable.
-        prelude = f'python() {{ printf "%s\\n" "$CONTRACT_DIRECTORY"; }}\ncat() {{ command -p cat "$@"; }}\nPATH=\n{codemap_cli}'
-        env = {**os.environ, "CONTRACT_DIRECTORY": (tmp_path / contract_dir).as_posix()}
-        env.pop("CLAUDE_PLUGIN_ROOT", None)
+        consumer_root, _ = _install_recorded_codemap(tmp_path, wrapper_path, contract)
+        prelude = f'cat() {{ command -p cat "$@"; }}\nPATH=\n{codemap_cli}'
 
-        result = _run_wrapper(prelude, wrapper_path, tmp_path, env)
+        result = _run_wrapper(wrapper_path, tmp_path, consumer_root, prelude)
 
         assert result.returncode == 0, result.stderr
         assert result.stdout == _expected_stdout(outcome, _CONTRACT_BYTES, wrapper_path)
-        assert result.stderr == ""
+        assert result.stderr == b""
 
     @pytest.mark.integration
     @_requires_bash
@@ -396,17 +412,28 @@ class TestCodemapWrappers:
         contract — even though the newer dir does.
         """
         wrapper_path = _MOD_PATH.parents[3] / wrapper
-        consumer_root = _install_recorded_codemap(tmp_path, wrapper_path, recorded_contract)
-        env = {
-            **os.environ,
-            "HOME": tmp_path.as_posix(),
-            "USERPROFILE": str(tmp_path),
-            "CLAUDE_PLUGIN_ROOT": consumer_root.as_posix(),
-            "TEST_PYTHON": sys.executable,
-        }
+        consumer_root, _ = _install_recorded_codemap(tmp_path, wrapper_path, recorded_contract)
 
-        result = _run_wrapper('python() { "$TEST_PYTHON" "$@"; }\ncodemap-py() { :; }\n', wrapper_path, tmp_path, env)
+        result = _run_wrapper(wrapper_path, tmp_path, consumer_root)
 
         assert result.returncode == 0, result.stderr
-        assert result.stdout == _expected_stdout(outcome, "recorded contract\n", wrapper_path)
-        assert result.stderr == ""
+        assert result.stdout == _expected_stdout(outcome, b"recorded contract\n", wrapper_path)
+        assert result.stderr == b""
+
+    @pytest.mark.integration
+    @_requires_bash
+    @pytest.mark.parametrize("wrapper", _CONTEXT_WRAPPERS)
+    def test_context_binds_bootstrap_to_recorded_provider(self, tmp_path: Path, wrapper: str) -> None:
+        """Only the recorded provider root may replace the bootstrap token in the shipped context."""
+        wrapper_path = _MOD_PATH.parents[3] / wrapper
+        contract = (_MOD_PATH.parents[2] / "codemap-py/claude-skills/_shared/codemap-context.md").read_bytes()
+        consumer_root, recorded = _install_recorded_codemap(tmp_path, wrapper_path, contract)
+
+        result = _run_wrapper(wrapper_path, tmp_path, consumer_root)
+
+        assert result.returncode == 0, result.stderr
+        assert b"${CLAUDE_PLUGIN_ROOT}" not in result.stdout
+        root = recorded.resolve().as_posix().encode("utf-8")
+        assert root in result.stdout
+        assert result.stdout == contract.replace(b"${CLAUDE_PLUGIN_ROOT}", root)
+        assert result.stderr == b""

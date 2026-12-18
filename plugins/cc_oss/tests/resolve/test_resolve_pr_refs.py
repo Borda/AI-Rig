@@ -1,7 +1,7 @@
 """Tests for ``bin/resolve_pr_refs.py``.
 
 Default-branch parsing and PR-metadata extraction are pure; the git and ``gh`` calls go through a patched
-``subprocess.run`` so no real repository or network is touched. Sentinel assertions read back the files written under an
+``run_bounded`` so no real repository or network is touched. Sentinel assertions read back the files written under an
 isolated ``TMPDIR`` with a pinned session token. One test deliberately runs real ``git check-ref-format`` to keep the
 hand-written branch-name check honest.
 """
@@ -16,7 +16,7 @@ from unittest import mock
 
 import pytest
 import resolve_pr_refs as rpr
-from _process import done
+from _process import completed_bytes as done
 from _text_io import read_shared_sentinel
 
 
@@ -48,13 +48,13 @@ def _wire(
     remotes: str | None = "|",
     merge: str | None = "",
 ) -> None:
-    """Answer the default-branch lookups, the PR fetch and the local SHA reads through the ``subprocess.run`` mock.
+    """Answer the default-branch lookups, the PR fetch and the local SHA reads through the ``run_bounded`` mock.
 
     An empty ``default_ref`` or ``remote_show``, or a ``pr_meta`` of ``None``, makes that lookup fail with exit 1. An
     empty ``merge`` is an unset ``branch.<name>.merge`` (exit 1); ``None`` is a failed config read.
     """
 
-    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
         """Return the canned answer for one git or gh command."""
         if cmd[:2] == ["git", "symbolic-ref"]:
             return done(stdout=default_ref) if default_ref else done(returncode=1)
@@ -81,8 +81,15 @@ def _wire(
 
 @pytest.fixture
 def run() -> Iterator[mock.MagicMock]:
-    """Patch ``subprocess.run`` in the script with a mock; every command fails with exit 1 until it is wired."""
-    with mock.patch.object(rpr.subprocess, "run", autospec=True, return_value=done(returncode=1)) as mocked:
+    """Patch ``run_bounded`` in the script with a mock; every command fails with exit 1 until it is wired.
+
+    The ``PATH`` lookup keeps the bare program name, so the canned answers match on ``git``/``gh`` on any host; the
+    lookup itself is covered by ``test_git_gh_launch_ignores_checkout.py``.
+    """
+    with (
+        mock.patch.object(rpr, "program_command", lambda program, arguments: [program, *arguments]),
+        mock.patch.object(rpr, "run_bounded", autospec=True, return_value=done(returncode=1)) as mocked,
+    ):
         yield mocked
 
 

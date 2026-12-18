@@ -147,11 +147,11 @@ def test_release_link_is_relative_and_survives_project_move(
     assert (tmp_path / "moved/releases/v1.0.0/CHANGELOG.md").read_text(encoding="utf-8") == "release notes"
 
 
-@mock.patch.object(sdc, "which", autospec=True, return_value="/fake/gh")
-@mock.patch.object(sdc.subprocess, "run", autospec=True)
+@mock.patch.object(sdc, "find_on_path", autospec=True, return_value="/fake/gh")
+@mock.patch.object(sdc, "run_bounded", autospec=True)
 def test_downstream_search_uses_get(run: mock.Mock, which: mock.Mock) -> None:
     """The code-search request must keep query fields in a GET request."""
-    run.return_value = subprocess.CompletedProcess([], 0, "consumer/project\n", "")
+    run.return_value = subprocess.CompletedProcess([], 0, b"consumer/project\n", b"")
     assert sdc.search_consumers("pkg", ["Legacy"]) == (1, {"consumer/project"})
     which.assert_called_once_with("gh")
     args = run.call_args.args[0]
@@ -170,7 +170,9 @@ def test_option_shaped_ref_is_rejected(run: mock.Mock) -> None:
 def test_symbol_probe_ends_options_before_ref(run: mock.Mock) -> None:
     """Valid revision expressions are sent to git after its option delimiter."""
     run.return_value = subprocess.CompletedProcess([], 0, b"Legacy = 1", b"")
-    assert sear.probe("HEAD~1", "Legacy", "api.py") == sear.EXIT_FOUND
+    # the PATH lookup keeps the bare name here, so the assertion holds on a host without git
+    with mock.patch.object(sear, "program_command", lambda program, arguments: [program, *arguments]):
+        assert sear.probe("HEAD~1", "Legacy", "api.py") == sear.EXIT_FOUND
     assert run.call_args.args[0] == ["git", "show", "--end-of-options", "HEAD~1:api.py"]
 
 

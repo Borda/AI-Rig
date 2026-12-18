@@ -189,10 +189,10 @@ def test_verified_review_maps_provider_record(
     diff_text = _DIFF.replace("mod.py", "notes.txt") if provider_status == "not-applicable" else _DIFF
     (run / "diff.patch").write_text(diff_text, encoding="utf-8")
     launcher = str(run / "codemap-py")
-    monkeypatch.setattr(_ADAPTER.shutil, "which", mock.Mock(return_value=launcher))
+    monkeypatch.setattr(_ADAPTER, "find_on_path", mock.Mock(return_value=launcher))
     provider_record = _record(root, run, provider_status, cause)
 
-    def reply(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    def reply(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
         """Emit the provider record on stdout and through the requested sidecar."""
         assert argv[0:2] == [launcher, "context"]
         assert argv[argv.index("--root") + 1] == str(root.resolve())
@@ -201,10 +201,10 @@ def test_verified_review_maps_provider_record(
         sidecar = Path(argv[argv.index("--out") + 1])
         assert sidecar == run.resolve() / "codemap-structural-context.json"
         sidecar.write_text(json.dumps(provider_record), encoding="utf-8")
-        return subprocess.CompletedProcess(argv, 0, json.dumps(provider_record), "")
+        return subprocess.CompletedProcess(argv, 0, json.dumps(provider_record).encode(), b"")
 
     child = mock.Mock(side_effect=reply)
-    monkeypatch.setattr(_ADAPTER.subprocess, "run", child)
+    monkeypatch.setattr(_ADAPTER, "run_bounded", child)
     output = _run_adapter(root, run)
 
     child.assert_called_once()
@@ -216,7 +216,7 @@ def test_verified_review_maps_provider_record(
     assert [module for query in output["queries"] for module in query["answer"]["changed_modules"]] == expected
 
 
-@mock.patch.object(_ADAPTER.subprocess, "run", autospec=True)
+@mock.patch.object(_ADAPTER, "run_bounded", autospec=True)
 def test_missing_launcher_records_nonfatal_reason(
     mock_run: mock.MagicMock,
     review: tuple[Path, Path],
@@ -257,15 +257,15 @@ def test_legacy_query_keeps_the_collected_diff(
     }
     answer = _record(root, run, "available", None)["diff_impact"]
     unsupported = (
-        [subprocess.CompletedProcess([], 2, "", "codemap-py: unknown command 'context'")] if has_receipt else []
+        [subprocess.CompletedProcess([], 2, b"", b"codemap-py: unknown command 'context'")] if has_receipt else []
     )
     responses = [
         *unsupported,
         *(subprocess.CompletedProcess([], 0, json.dumps(item).encode(), b"") for item in (doctor, answer)),
     ]
     child = mock.Mock(side_effect=responses)
-    monkeypatch.setattr(_ADAPTER.shutil, "which", mock.Mock(return_value=launcher))
-    monkeypatch.setattr(_ADAPTER.subprocess, "run", child)
+    monkeypatch.setattr(_ADAPTER, "find_on_path", mock.Mock(return_value=launcher))
+    monkeypatch.setattr(_ADAPTER, "run_bounded", child)
 
     artifact = _run_adapter(root, run)
 
@@ -283,35 +283,37 @@ def test_legacy_query_keeps_the_collected_diff(
     [
         pytest.param(subprocess.TimeoutExpired("context", 1), "codemap-timeout", id="deadline"),
         pytest.param(
-            subprocess.CompletedProcess([], 127, "", "no Python"),
+            subprocess.CompletedProcess([], 127, b"", b"no Python"),
             "codemap-interpreter-unsupported",
             id="unsupported-interpreter",
         ),
         pytest.param(
-            subprocess.CompletedProcess([], 2, "", '{"error": "invalid_context_request", "detail": "bad head"}'),
+            subprocess.CompletedProcess([], 2, b"", b'{"error": "invalid_context_request", "detail": "bad head"}'),
             "context-request-invalid",
             id="provider-refused-the-request",
         ),
         pytest.param(
-            subprocess.CompletedProcess([], 2, "", "Traceback: boom"),
+            subprocess.CompletedProcess([], 2, b"", b"Traceback: boom"),
             "query-failed",
             id="provider-crash-on-usage-exit",
         ),
-        pytest.param(subprocess.CompletedProcess([], 0, "[" * 10_000, ""), "query-failed", id="unparseable-response"),
-        pytest.param(subprocess.CompletedProcess([], 2, "", "[" * 10_000), "query-failed", id="unparseable-diagnostic"),
+        pytest.param(subprocess.CompletedProcess([], 0, b"[" * 10_000, b""), "query-failed", id="unparseable-response"),
+        pytest.param(
+            subprocess.CompletedProcess([], 2, b"", b"[" * 10_000), "query-failed", id="unparseable-diagnostic"
+        ),
     ],
 )
 def test_context_transport_failure_stays_optional(
     review: tuple[Path, Path],
     monkeypatch: pytest.MonkeyPatch,
-    child_result: subprocess.TimeoutExpired | subprocess.CompletedProcess[str],
+    child_result: subprocess.TimeoutExpired | subprocess.CompletedProcess[bytes],
     cause: str,
 ) -> None:
     """Record a closed transport cause without starting a legacy retry."""
     root, run = review
-    monkeypatch.setattr(_ADAPTER.shutil, "which", mock.Mock(return_value=str(run / "codemap-py")))
+    monkeypatch.setattr(_ADAPTER, "find_on_path", mock.Mock(return_value=str(run / "codemap-py")))
     result = mock.Mock(side_effect=[child_result])
-    monkeypatch.setattr(_ADAPTER.subprocess, "run", result)
+    monkeypatch.setattr(_ADAPTER, "run_bounded", result)
 
     artifact = _run_adapter(root, run)
 
@@ -348,10 +350,10 @@ def test_context_index_base_is_outside_the_reviewed_root(
     monkeypatch.chdir(root if cwd_is_root else caller)
     if override:
         monkeypatch.setenv("CODEMAP_INDEX_DIR", override)
-    monkeypatch.setattr(_ADAPTER.shutil, "which", mock.Mock(return_value=str(run / "codemap-py")))
+    monkeypatch.setattr(_ADAPTER, "find_on_path", mock.Mock(return_value=str(run / "codemap-py")))
     record = _record(root, run, "unavailable", "index-missing")
-    child = mock.Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(record), ""))
-    monkeypatch.setattr(_ADAPTER.subprocess, "run", child)
+    child = mock.Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(record).encode(), b""))
+    monkeypatch.setattr(_ADAPTER, "run_bounded", child)
 
     _run_adapter(root, run)
 
@@ -369,9 +371,9 @@ def test_mismatched_head_has_no_fallback(
     root, run = review
     record = _record(root, run, "unavailable", "head-mismatch")
     record["head"] = "b" * 40
-    monkeypatch.setattr(_ADAPTER.shutil, "which", mock.Mock(return_value=str(run / "codemap-py")))
-    child = mock.Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(record), ""))
-    monkeypatch.setattr(_ADAPTER.subprocess, "run", child)
+    monkeypatch.setattr(_ADAPTER, "find_on_path", mock.Mock(return_value=str(run / "codemap-py")))
+    child = mock.Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(record).encode(), b""))
+    monkeypatch.setattr(_ADAPTER, "run_bounded", child)
 
     artifact = _run_adapter(root, run)
 
@@ -390,9 +392,9 @@ def test_validator_accepts_closed_unavailability_and_binds_the_reviewed_head(
     validator = load_module_registered("exact_head_codemap_validator", _VALIDATOR_PATH)
     (run / "files.txt").write_text("mod.py\n", encoding="utf-8")
     record = _record(root, run, "unavailable", "index-build-failed")
-    monkeypatch.setattr(_ADAPTER.shutil, "which", mock.Mock(return_value=str(run / "codemap-py")))
-    child = mock.Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(record), ""))
-    monkeypatch.setattr(_ADAPTER.subprocess, "run", child)
+    monkeypatch.setattr(_ADAPTER, "find_on_path", mock.Mock(return_value=str(run / "codemap-py")))
+    child = mock.Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(record).encode(), b""))
+    monkeypatch.setattr(_ADAPTER, "run_bounded", child)
 
     artifact = _run_adapter(root, run)
     validator._validate_codemap_context(run, {})
@@ -433,9 +435,9 @@ def test_review_uses_the_head_from_each_checkout_receipt(
     receipt_path.parent.mkdir(exist_ok=True)
     receipt_path.write_text(json.dumps({"worktree": root.as_posix(), **fields}), encoding="utf-8")
     record = _record(root, run, "available", None)
-    monkeypatch.setattr(_ADAPTER.shutil, "which", mock.Mock(return_value=str(run / "codemap-py")))
-    child = mock.Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(record), ""))
-    monkeypatch.setattr(_ADAPTER.subprocess, "run", child)
+    monkeypatch.setattr(_ADAPTER, "find_on_path", mock.Mock(return_value=str(run / "codemap-py")))
+    child = mock.Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(record).encode(), b""))
+    monkeypatch.setattr(_ADAPTER, "run_bounded", child)
 
     artifact = _run_adapter(root, run)
 
@@ -455,9 +457,9 @@ def test_wrong_remediation_checkout_cannot_use_legacy_query(
     (run / "local-checkout.json").rename(run / "pr/local-checkout.json")
     wrong = run.parent / "other"
     wrong.mkdir()
-    monkeypatch.setattr(_ADAPTER.shutil, "which", mock.Mock(return_value=str(run / "codemap-py")))
+    monkeypatch.setattr(_ADAPTER, "find_on_path", mock.Mock(return_value=str(run / "codemap-py")))
     child = mock.Mock(return_value=subprocess.CompletedProcess([], 1, b"", b"error"))
-    monkeypatch.setattr(_ADAPTER.subprocess, "run", child)
+    monkeypatch.setattr(_ADAPTER, "run_bounded", child)
     artifact = _run_adapter(wrong, run)
     child.assert_not_called()
     assert artifact["queries"] == []
@@ -472,16 +474,16 @@ def test_in_place_remediation_uses_verified_head(review: tuple[Path, Path], monk
     (original / "local-checkout.json").rename(run / "pr/local-checkout.json")
     (original / "diff.patch").rename(run / "diff.patch")
     record = _record(root, run, "available", None)
-    monkeypatch.setattr(_ADAPTER.shutil, "which", mock.Mock(return_value=str(original / "codemap-py")))
+    monkeypatch.setattr(_ADAPTER, "find_on_path", mock.Mock(return_value=str(original / "codemap-py")))
 
     def answer(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess:
         """Keep legacy doctor's bytes separate from decoded context output."""
         if argv[1] == "context":
-            return subprocess.CompletedProcess(argv, 0, json.dumps(record), "")
+            return subprocess.CompletedProcess(argv, 0, json.dumps(record).encode(), b"")
         return subprocess.CompletedProcess(argv, 1, b"", b"unsupported")
 
     child = mock.Mock(side_effect=answer)
-    monkeypatch.setattr(_ADAPTER.subprocess, "run", child)
+    monkeypatch.setattr(_ADAPTER, "run_bounded", child)
     artifact = _run_adapter(root, run)
     child.assert_called_once()
     argv = child.call_args.args[0]

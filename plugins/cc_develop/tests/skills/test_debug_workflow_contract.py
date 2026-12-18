@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from _develop_shell_plugin import render_shell, shell_path
+from _develop_symlinks import requires_symlinks
 
 _PLUGIN = Path(__file__).resolve().parents[2]
 _SKILL = _PLUGIN / "skills" / "debug" / "SKILL.md"
@@ -40,7 +41,15 @@ def debug_env(tmp_path: Path) -> dict[str, str]:
     plugin = tmp_path / "plugin"
     scripts = plugin / "bin"
     scripts.mkdir(parents=True)
-    for name in ("append_ledger.py", "write_skill_contract.py", "compaction_boundary.py", "get_plugin_install_path.py"):
+    for name in (
+        "append_ledger.py",
+        "write_skill_contract.py",
+        "write_sentinel.py",
+        "_sentinel_io.py",
+        "_path_executable.py",
+        "compaction_boundary.py",
+        "get_plugin_install_path.py",
+    ):
         shutil.copy2(_PLUGIN / "bin" / name, scripts / name)
     shared = plugin / "skills" / "_shared"
     shared.mkdir(parents=True)
@@ -63,8 +72,11 @@ def debug_env(tmp_path: Path) -> dict[str, str]:
 
 def _run(block: str, tmp_path: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
     """Execute a shipped recipe in a private directory with bounded runtime."""
+    script = tmp_path / "recipe.sh"
+    root = Path(env.get("CLAUDE_PLUGIN_ROOT", str(_PLUGIN)))
+    script.write_text(render_shell(block, root, "develop"), encoding="utf-8", newline="\n")
     return subprocess.run(
-        [_BASH, "-c", render_shell(block, Path(env.get("CLAUDE_PLUGIN_ROOT", str(_PLUGIN))), "develop")],
+        [_BASH, script.name],
         cwd=tmp_path,
         env=env,
         capture_output=True,
@@ -73,6 +85,25 @@ def _run(block: str, tmp_path: Path, env: dict[str, str]) -> subprocess.Complete
         timeout=20,
         check=False,
     )
+
+
+@_skip_no_bash
+@pytest.mark.integration
+def test_fresh_invocation_stops_when_ledger_reset_fails(tmp_path: Path, debug_env: dict[str, str]) -> None:
+    """An unremovable ledger must stop flag parsing before a new investigation can consume stale entries."""
+    debug_env["CLAUDE_PLUGIN_ROOT"] = _PLUGIN.as_posix()
+    (tmp_path / f"dev-debug-arguments-{_CSID}.txt").write_text("investigate timeout", encoding="utf-8")
+    ledger = tmp_path / f"dev-debug-hypotheses-{_CSID}"
+    ledger.mkdir()
+    record = ledger.with_suffix(".rec")
+    record.write_bytes(b"stale")
+
+    result = _run(_block("dev-debug-arguments-"), tmp_path, debug_env)
+
+    assert not record.exists(), result.stderr
+    assert result.returncode == 1, result.stdout
+    assert "Hypothesis ledger:" not in result.stdout
+    assert (tmp_path / f"dev-debug-slug-{_CSID}").read_bytes() == b"sample-symptom\n"
 
 
 @_skip_no_bash
@@ -96,7 +127,6 @@ def test_hypothesis_records_remain_literal_data(tmp_path: Path, debug_env: dict[
     staged = ledger.with_name(ledger.name + ".rec")
     staged.write_text(record, encoding="utf-8")
     block = _block("# ledger survives compaction")
-    assert "bin/append_ledger.py" in block
     result = _run(block, tmp_path, debug_env)
     assert result.returncode == 0, result.stderr
     assert ledger.read_text(encoding="utf-8") == f"earlier :: open\n{record}\n"
@@ -171,6 +201,40 @@ def test_diagnosis_path_preserves_existing_handoffs(tmp_path: Path, debug_env: d
     assert not chosen.exists()
     assert first.read_text(encoding="utf-8") == "earlier diagnosis"
     assert second.read_text(encoding="utf-8") == "second diagnosis"
+
+
+@_skip_no_bash
+@requires_symlinks
+def test_diagnosis_publication_replaces_link(tmp_path: Path, debug_env: dict[str, str]) -> None:
+    """Saving a new diagnosis replaces a planted link without changing the linked file."""
+    victim = tmp_path / "victim"
+    victim.touch()
+    sentinel = tmp_path / f"dev-debug-diag-file-{_CSID}"
+    sentinel.symlink_to(victim)
+    result = _run(_block('DIAG_FILE="$_DIAG_BASE/'), tmp_path, debug_env)
+    assert result.returncode == 0, result.stderr
+    assert victim.read_bytes() == b""
+    assert not sentinel.is_symlink()
+    published = shell_path(sentinel.read_text(encoding="utf-8").strip())
+    assert published == shell_path(result.stdout.strip()) == tmp_path / ".plans" / "active" / "debug_sample-symptom.md"
+
+
+@_skip_no_bash
+def test_diagnosis_resume_preserves_git_bash_and_native_paths(tmp_path: Path, debug_env: dict[str, str]) -> None:
+    """Git Bash prints the original path even when MSYS converts the argument for the native sentinel writer."""
+    sentinel = tmp_path / f"dev-debug-diag-file-{_CSID}"
+    suffix = "work space/.plans/active/debug_sample-symptom.md"
+    sentinel.write_bytes(f"/c/{suffix}\n".encode())
+    # Model MSYS argument conversion on every host and still execute the shipped writer.
+    msys = (
+        'python() { [ "$#" = 5 ] && [ "$4" = -- ] && [[ "$5" = /c/* ]] || return 2\n'
+        '  command python "$1" "$2" "$3" "$4" "C:/${5#/c/}"\n'
+        "}\n"
+    )
+    result = _run(msys + _block('DIAG_FILE="$_DIAG_BASE/'), tmp_path, debug_env)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == f"/c/{suffix}\n"
+    assert sentinel.read_bytes() == f"C:/{suffix}\n".encode()
 
 
 @_skip_no_bash
@@ -295,6 +359,41 @@ def test_completion_removes_unconsumed_hypothesis_records(tmp_path: Path, debug_
     """An aborted or completed run cannot leave staged verdicts to be consumed by a later invocation."""
     staged = tmp_path / f"dev-debug-hypotheses-{_CSID}.rec"
     staged.write_text("old symptom :: refuted (challenger)\n", encoding="utf-8", newline="\n")
+    contract = tmp_path / ".temp" / "state" / "skill-contract.md"
+    contract.parent.mkdir(parents=True)
+    contract.write_text("- skill: develop:debug\n", encoding="utf-8")
     result = _run(_block("# clear contract + ledger"), tmp_path, debug_env)
     assert result.returncode == 0, result.stderr
     assert not staged.exists()
+    assert not contract.exists()
+
+
+@_skip_no_bash
+@requires_symlinks
+def test_test_impact_capture_replaces_planted_link(tmp_path: Path, debug_env: dict[str, str]) -> None:
+    """The captured query replaces a link planted at the sentinel name, leaves its target alone and is still shown."""
+    (tmp_path / f"dev-debug-codemap-enabled-{_CSID}").write_text("true\n", encoding="utf-8", newline="\n")
+    victim = tmp_path / "victim.txt"
+    victim.write_text("precious\n", encoding="utf-8")
+    sentinel = tmp_path / f"dev-debug-test-impact-{_CSID}"
+    sentinel.symlink_to(victim)
+    query = '{"pytest_cmd": "pytest tests/test_mod.py", "stale": false}'
+    stub = f"codemap-py() {{ printf '%s\\n' '{query}'; }}\n"
+    block = _block("query test-impact").replace('SUSPECT=""', 'SUSPECT="pkg.mod"', 1)
+    result = _run(stub + block, tmp_path, debug_env)
+    assert result.returncode == 0, result.stderr
+    assert victim.read_text(encoding="utf-8") == "precious\n"
+    assert not sentinel.is_symlink()
+    assert sentinel.read_text(encoding="utf-8") == query + "\n"
+    assert query in result.stdout
+
+
+@_skip_no_bash
+def test_test_impact_without_suspect_drops_stale_capture(tmp_path: Path, debug_env: dict[str, str]) -> None:
+    """An unresolved suspect removes an earlier run's capture, so fix never reuses a result for another target."""
+    sentinel = tmp_path / f"dev-debug-test-impact-{_CSID}"
+    sentinel.write_text('{"pytest_cmd": "pytest old"}\n', encoding="utf-8")
+    result = _run(_block("query test-impact"), tmp_path, debug_env)
+    assert result.returncode == 0, result.stderr
+    assert "SUSPECT not resolved" in result.stdout
+    assert not sentinel.exists()

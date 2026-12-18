@@ -51,6 +51,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+#: Sibling import: bin/ is not a package. Putting it on the path resolves the shared executable lookup whether this
+#: file runs as a script, under ``python -I``, under the test conftest, or as a doctest module.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import program_command, run_bounded  # noqa: E402
+
 #: Default and maximum aliases per GraphQL request; larger batches risk GitHub's node and timeout limits.
 DEFAULT_BATCH = 25
 MAX_BATCH = 50
@@ -165,9 +173,18 @@ def parse_pr_files_response(repository: dict, numbers: list[int]) -> list[dict]:
 
 
 def _capture(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
-    """Run one subprocess and return the finished process; raise ``QueryError`` on timeout or a missing executable."""
+    """Run one subprocess and return the finished process; raise ``QueryError`` on timeout or a missing executable.
+
+    The program is looked up on ``PATH`` alone, never in the current directory, so a checkout cannot supply it.
+    """
     try:
-        return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=_CALL_TIMEOUT, check=False)  # noqa: S603
+        proc = run_bounded(program_command(cmd[0], cmd[1:]), cwd=cwd, timeout=_CALL_TIMEOUT)
+        return subprocess.CompletedProcess(
+            proc.args,
+            proc.returncode,
+            proc.stdout.decode("utf-8"),
+            proc.stderr.decode("utf-8"),
+        )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise QueryError(f"{cmd[0]} {cmd[1] if len(cmd) > 1 else ''} failed: {exc}") from exc
 

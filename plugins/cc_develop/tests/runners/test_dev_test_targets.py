@@ -75,7 +75,7 @@ def repo(committed_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
 def no_codemap(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make codemap-py look uninstalled so only the path heuristics select."""
     real_which = shutil.which
-    monkeypatch.setattr(dtt.shutil, "which", lambda name: None if name == "codemap-py" else real_which(name))
+    monkeypatch.setattr(dtt, "find_on_path", lambda name: None if name == "codemap-py" else real_which(name))
 
 
 @_skip_no_git
@@ -160,24 +160,24 @@ class TestChangedFiles:
 class TestCodemapQuery:
     """``codemap_tests`` builds a safe codemap command line and runs it from the repository root."""
 
-    @mock.patch("dev_test_targets._run", autospec=True, return_value=(0, "{}"))
-    @mock.patch("dev_test_targets.shutil.which", autospec=True)
+    @mock.patch("dev_test_targets.run_bounded", autospec=True, return_value=subprocess.CompletedProcess([], 0, b"{}"))
+    @mock.patch("dev_test_targets.find_on_path", autospec=True)
     def test_runs_resolved_executable(self, mock_which, mock_run, tmp_path: Path) -> None:
         """An executable found through Windows PATHEXT is passed to the subprocess by its full name."""
         executable = str(tmp_path / "codemap-py.cmd")
         mock_which.return_value = executable
         dtt.codemap_tests("pkg.mod", tmp_path)
-        assert mock_run.call_args.args[0] == [executable, "query", "test-impact", "pkg.mod"]
+        assert mock_run.call_args.args[0] == f'"{executable}" "query" "test-impact" "pkg.mod"'
 
     @mock.patch("dev_test_targets._run", autospec=True, return_value=(0, "{}"))
-    @mock.patch("dev_test_targets.shutil.which", autospec=True, return_value=r"C:\Tools\codemap-py.cmd")
+    @mock.patch("dev_test_targets.find_on_path", autospec=True, return_value=r"C:\Tools\codemap-py.cmd")
     def test_batch_query_rejects_shell_metacharacters(self, mock_which, mock_run, tmp_path: Path) -> None:
         """A filename-derived module cannot inject commands into a Windows batch launcher."""
         assert dtt.codemap_tests("pkg.x&echo injected", tmp_path) is None
         mock_run.assert_not_called()
 
     @mock.patch("dev_test_targets._run", autospec=True, return_value=(0, "{}"))
-    @mock.patch("dev_test_targets.shutil.which", autospec=True, return_value="bin/codemap-py")
+    @mock.patch("dev_test_targets.find_on_path", autospec=True, return_value="bin/codemap-py")
     def test_anchors_relative_launcher_before_changing_cwd(
         self, mock_which, mock_run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

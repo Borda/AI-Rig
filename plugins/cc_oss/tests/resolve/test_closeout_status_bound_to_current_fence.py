@@ -41,9 +41,10 @@ def replay_runner(tmp_path: Path) -> Path:
         "import resolve_group_replay as replay\n"
         "def run_git(argv, **options):\n"
         '    """Answer the repository lookup without launching a Git process."""\n'
-        "    assert argv == ['git', '--literal-pathspecs', 'rev-parse', '--show-toplevel'], argv\n"
+        "    assert argv == ['/fake/git', '--literal-pathspecs', 'rev-parse', '--show-toplevel'], argv\n"
         "    return subprocess.CompletedProcess(argv, 0, Path.cwd().as_posix().encode('utf-8'), b'')\n"
-        "with patch.object(replay, 'which', return_value='git'), patch.object(subprocess, 'run', run_git):\n"
+        "with patch.object(replay, 'find_on_path', return_value='/fake/git'), "
+        "patch.object(replay, 'run_bounded', run_git):\n"
         "    sys.exit(replay.main(sys.argv[2:]))\n",
     )
     return runner

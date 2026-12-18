@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.59.1
+
+- **No tests of static content**: `feature` and `fix` no longer write tests that only check a CI YAML, config, manifest, Markdown or source file for lines or keywords.
+- **Changelog entry comes first**: the intended change is recorded under `## Unreleased` as `- TODO:` once planned, becomes `- WIP:` when work starts and the final entry after verification; installs without `foundry` carry both rules.
+- **Review loop**: older ledgers and approved continuations replay correctly, a carried finding no longer stops a continuation as a new regression unless its severity or kind changed, and a finding counts as resolver-made only on causal evidence; a continuation must keep or independently close every open finding of its prior, including one an intermediate ledger left out or reclassified and one its direct prior closed only in a self-review round; the review-record intake step no longer prompts on every run.
+- **Confined run state**: state removals, contract clears and test-impact output go through helpers that replace a planted link instead of writing through it; the sentinel writer gains an append mode. The session-directory check refuses a `<skill>-state-<session>` entry that is a link, not a directory or owned by another user, and accepts links at or above the temp root. A checkpoint whose owner stamp cannot be read is kept instead of cleared, `debug` stops when resetting its ledger fails, the batch cleanup steps remove the named entries and never a link's target, and the bisect trial records each reverted edit through the sentinel writer and restores an edit it cannot record.
+- **Shared helpers**: the quality stack no longer needs `iconv`; ledger appends refuse non-regular files and add a missing final newline; state writes work with very long file names.
+- **Programs from `PATH` only**: `git` and `codemap-py` resolve from `PATH` alone in every develop helper. On native Windows review intake, the test selector, the worktree repair helper and the Codemap helpers no longer run a program of that name that merely sits in the current directory, `.exe` is preferred over `.cmd`, batch-launcher arguments are quoted, and timed children stop with their whole process tree at the deadline.
+
 ## 0.59.0
 
 - Setup is lighter across all six `/develop` skills (unmeasured).

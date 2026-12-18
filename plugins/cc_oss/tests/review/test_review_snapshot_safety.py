@@ -146,6 +146,20 @@ def test_saved_report_compares_the_recorded_header_commit(
 
 
 @_skip_no_bash
+@pytest.mark.parametrize("destination", ["pr-comments.json", "conversation-review-bodies.json"])
+def test_comment_publication_failure_keeps_coverage(snapshot: Path, tmp_path: Path, destination: str) -> None:
+    """A failed conversation write must still disclose a missing review source."""
+    (snapshot / destination).mkdir()
+    stub = """gh() {
+    case "$*" in */reviews*) return 1 ;; *) echo '[{"id": 1}]' ;; esac
+}
+"""
+    result = _run(tmp_path, stub + _block("modes/preflight.md", "for _SOURCE in review-bodies"))
+    assert result.returncode != 0
+    assert result.stdout.endswith("review-bodies unavailable: paginated fetch failed or returned invalid data\n")
+
+
+@_skip_no_bash
 @pytest.mark.parametrize(
     ("failed", "expected"),
     [
@@ -619,6 +633,68 @@ _MISSING_RECORD = "gate held: no complete gate record from the earlier observati
 
 
 @_skip_no_bash
+@pytest.mark.parametrize(
+    ("name", "last_head"),
+    [
+        pytest.param("checks", _SHA, id="publish-all"),
+        pytest.param("checks-required", _SHA, id="publish-required"),
+        pytest.param("checks", "b" * 40, id="invalidate-all"),
+        pytest.param("checks-required", "b" * 40, id="invalidate-required"),
+    ],
+)
+def test_failed_observation_overrides_prior_pass(snapshot: Path, tmp_path: Path, name: str, last_head: str) -> None:
+    """A failed write still invalidates the sibling and records the block before returning failure."""
+    _observe_initial_ci(snapshot, tmp_path, "passing")
+    # A moved head skips collection, so only invalidation can fail in those cases.
+    prefix = 'FIRST_HEAD="$LAST_HEAD"'
+    target = snapshot / f"{name}.json"
+    target.unlink()
+    target.mkdir()
+    result = _observe_ci(tmp_path, prefix, [], [], last_head)
+    assert result.returncode != 0
+    assert result.stdout.endswith(" · observation not written\nCI_GATE=BLOCK\n")
+    record = (tmp_path / "oss-review-ci-gate-safety").read_text(encoding="utf-8")
+    assert record.startswith("CI_GATE=BLOCK\nCI_STATUS=unavailable")
+    assert "observation not written" in record
+    assert f"CI_HEAD={_SHA}\n" in record
+    sibling = "checks-required" if name == "checks" else "checks"
+    assert json.loads((snapshot / f"{sibling}.json").read_bytes()) is None
+
+
+@_skip_no_bash
+def test_failed_final_write_keeps_earlier_block_source(snapshot: Path, tmp_path: Path) -> None:
+    """Holding an earlier failure keeps its original head, status and observation path on disk."""
+    _observe_initial_ci(snapshot, tmp_path, "failing")
+    record = tmp_path / "oss-review-ci-gate-safety"
+    initial = record.read_bytes()
+    (snapshot / "ci-final" / "checks.json").mkdir(parents=True)
+    result = _observe_ci(tmp_path, _block("modes/post-agent.md", "BRANCH=$(git branch"), [], [], _SHA)
+    assert result.returncode != 0
+    assert f"{_HELD_FAILURE} · observation not written\nCI_GATE=BLOCK\n" in result.stdout
+    assert record.read_bytes() == initial
+
+
+@_skip_no_bash
+def test_failed_empty_observation_and_gate_writes_report_both(snapshot: Path, tmp_path: Path) -> None:
+    """Fail the empty-array replacement separately from the initial publication and gate write."""
+    _point_ci_at_snapshot(snapshot, tmp_path)
+    (tmp_path / "oss-review-ci-gate-safety").mkdir()
+    prefix = """
+gh() {
+    if [ "$2" = view ]; then echo "$FIRST_HEAD"; else echo 'no checks reported on branch' >&2; return 1; fi
+}
+python() {
+    case "$3:$4" in */checks.json:'[]') return 1 ;; esac
+    command python "$@"
+}
+"""
+    result = _observe_ci(tmp_path, prefix, [], [], _SHA)
+    assert result.returncode != 0
+    assert result.stdout.endswith(" · observation not written · gate record not written\nCI_GATE=BLOCK\n")
+    assert json.loads((snapshot / "checks.json").read_bytes()) is None
+
+
+@_skip_no_bash
 @pytest.mark.parametrize("initial", ["failing", "passing"])
 @pytest.mark.parametrize(
     "still_unwritable",
@@ -1075,6 +1151,31 @@ def test_preflight_refuses_pending_reports_on_reuse_routes(tmp_path: Path, ancho
 
     assert result.returncode == 1, result.stderr
     assert "review publication has not passed the parent gates" in result.stdout
+
+
+@_skip_no_bash
+@pytest.mark.parametrize(
+    ("mode", "marker"),
+    [
+        pytest.param("preflight", "DIRECT_PATH_MODE=false\nif [[", id="direct-mode"),
+        pytest.param("preflight", 'echo "REPLY_MODE=true"', id="reply-mode"),
+        pytest.param("scope-detection", "OTHER_CODE_FILES=", id="scope"),
+    ],
+)
+def test_review_stops_on_refused_flag_append(tmp_path: Path, mode: str, marker: str) -> None:
+    """A refused append must stop the block before it can advertise unrecorded routing flags."""
+    report = tmp_path / "report.md"
+    report.write_bytes(b"report\n")
+    (tmp_path / "oss-review-prior-report-safety").write_bytes(f"{bash_path(report)}\n".encode())
+    (tmp_path / "oss-review-changed-files-safety").write_bytes(b"package/module.py\n")
+    (tmp_path / "oss-review-pr-tag-safety").write_bytes(b"7\n")
+    prefix = (
+        'python() { case "$2" in */find_review_report.py) return 0 ;; esac; '
+        '[ "$3" != --append ] || return 7; command python "$@"; }\n'
+    )
+    done = _run(tmp_path, prefix + _block(f"modes/{mode}.md", marker), ARGUMENTS="7")
+    assert done.returncode == 7, done.stdout + done.stderr
+    assert "REVIEW_FILE=" not in done.stdout
 
 
 @_skip_no_bash

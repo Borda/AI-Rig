@@ -6,17 +6,18 @@ consumers: review/modes/codemap-context.md
 The review pre-flight appends two query families per changed module to the staged structural context:
 ``qa`` (``mock-rdeps`` + ``uncovered``) and ``docs`` (``xrefs --broken`` + ``undocumented``). Spawning
 ``codemap-py`` once per query paid process start-up and index load ``2 x modules`` times; this helper
-builds one ``codemap-py query batch`` request and renders the batch result back into the exact text the
-per-module loops printed, so every consumer of the staged context reads the same lines.
+builds one ``codemap-py query batch`` request and preserves the per-module answer order. A query that
+still has no answer after retry gets an explicit ``unanswered: <query>`` line in the supplement.
 
 Usage::
 
-    python codemap_batch.py supplement qa --context CONTEXT_JSON --snapshot PR_META_JSON --stage STAGE >> STAGE
+    ( set -o pipefail; python -I codemap_batch.py supplement qa --context CONTEXT_JSON \\
+        --snapshot PR_META_JSON --stage STAGE | python -I write_sentinel.py --append STAGE - ) || exit $?
 
 ``supplement`` is the whole pre-flight step the review blocks run. It checks that the structural-context record belongs
 to the reviewed head, queries only that record's index, and prints the text to append to the stage; it never writes the
-stage itself, so the caller's ``>>`` stays the single writer. ``build`` and ``render`` are a request builder and a
-renderer kept for manual use. They carry none of its head, index or root checks: ``codemap-py`` answers them from the
+stage itself. The caller serializes appends through ``write_sentinel.py``. The manual commands ``build`` and ``render``
+carry none of its head, index or root checks: ``codemap-py`` answers them from the
 index of the checkout they run in, so use them only where that checkout is the code you want described::
 
     python codemap_batch.py build qa MODULES_FILE \\
@@ -39,8 +40,8 @@ A usable record whose ``changed_modules`` list holds an entry that is neither an
 names it on stderr, prints nothing and exits 1, so the review never continues on the readable remainder.
 Otherwise it takes the first ten changed modules that carry a name, drops names :func:`_valid_module`
 refuses, and queries only the modules ``STAGE`` does not yet hold a complete section of this family for (heading,
-query lines, closing blank line), printing nothing when none remain: a resumed step never queries or appends a module
-twice, and one whose append was cut short is queried again. One ``codemap-py query --index I --root R --no-heal
+one line per query, closing blank line), printing nothing when none remain. A resumed step retries interrupted
+sections. One ``codemap-py query --index I --root R --no-heal
 --timeout N batch -`` call
 (``N`` = ten seconds per named module, refused names included) answers every query, with ``CODEMAP_INDEX_DIR`` set to
 the record's ``index.dir`` or to an empty string, so an inherited value never redirects the query. A batch answer counts
@@ -56,7 +57,7 @@ Checked against the real tool: ``rdeps``/``mock-rdeps``/``xrefs`` lines and erro
 ``uncovered`` and ``undocumented`` carry the same object with ``module`` placed after ``count_semantics`` instead of
 earlier (equal after parsing; key order inside one JSON object is not meaningful to the agents reading it).
 
-Fail-open, like the loops it replaces: a missing modules file yields no modules, and unparsable or short
+For manual ``render``, a missing modules file yields no modules, and unparsable or short
 batch output renders the module headers with the missing query lines left out (what the old loop printed
 when every ``codemap-py`` call produced nothing).
 
@@ -87,7 +88,7 @@ import re
 import stat
 import subprocess
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TypedDict
@@ -97,7 +98,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
-from _path_executable import find_on_path, launch_command  # noqa: E402
+from _path_executable import find_on_path, launch_command, run_bounded  # noqa: E402
 
 #: Query families: ``(subcommand, *fixed flags)`` per query, in the order the old per-module loop issued them.
 #: Flags precede the module in each item, exactly as the loop's argv did.
@@ -382,14 +383,8 @@ def _single_query(executable: str, item: QueryItem) -> str | None:
     if command is None:
         return None
     try:
-        completed = subprocess.run(  # noqa: S603 - no shell, arguments kept literal by launch_command
-            command,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            timeout=QUERY_TIMEOUT + _KILL_GRACE,
-            check=False,
-        )
+        # Bounded for the whole process tree: a .cmd launcher's grandchild may keep stdout open after the kill.
+        completed = run_bounded(command, timeout=QUERY_TIMEOUT + _KILL_GRACE)
     except (OSError, subprocess.TimeoutExpired):
         return None
     text = completed.stdout.decode("utf-8-sig", errors="replace")
@@ -444,7 +439,7 @@ def render(family: str, modules: list[str], batch_text: str, *, fallback: bool =
     return _render_texts(family, modules, texts)
 
 
-def _render_texts(family: str, modules: list[str], texts: list[str | None]) -> str:
+def _render_texts(family: str, modules: list[str], texts: Sequence[str | None]) -> str:
     """Lay the per-position query lines out under one heading per module.
 
     Args:
@@ -659,17 +654,22 @@ def _run_reviewed_batch(executable: str, record: ReviewedRecord, items: list[Que
         "-",
     ]
     command = launch_command(executable, arguments)
-    if command is None:
-        return ""
     try:
-        completed = subprocess.run(  # noqa: S603 - no shell, arguments kept literal by launch_command
+        if command is None:
+            # A checkout name containing ! or % cannot travel through cmd.exe. Drop the shared
+            # directory prefix without changing cwd or relaxing the launcher's quoting checks.
+            for position in (2, 4):  # --index and --root
+                path = arguments[position]
+                if Path(path).is_absolute() and ("!" in path or "%" in path):
+                    arguments[position] = Path(os.path.relpath(path)).as_posix()
+            command = launch_command(executable, arguments)
+            if command is None:
+                return ""
+        completed = run_bounded(
             command,
             input=json.dumps(items).encode("utf-8"),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
             env={**os.environ, "CODEMAP_INDEX_DIR": record.index_dir},
             timeout=seconds + _KILL_GRACE,
-            check=False,
         )
     except (OSError, ValueError, subprocess.TimeoutExpired):
         # ValueError covers a path or environment value the platform cannot encode (a lone surrogate).
@@ -677,7 +677,7 @@ def _run_reviewed_batch(executable: str, record: ReviewedRecord, items: list[Que
     return completed.stdout.decode("utf-8-sig", errors="replace")
 
 
-def _supplement_texts(family: str, record: ReviewedRecord) -> list[str | None]:
+def _supplement_texts(family: str, record: ReviewedRecord) -> list[str]:
     """Answer every query of the family for the record's modules, retrying each unanswered one alone.
 
     Args:
@@ -685,24 +685,23 @@ def _supplement_texts(family: str, record: ReviewedRecord) -> list[str | None]:
         record: The accepted reviewed record; its modules must not be empty.
 
     Returns:
-        One staged line (or None) per request position. A stale answer becomes the stale-evidence line and an answer
+        One staged line per request position. A stale answer becomes the stale-evidence line and an answer
         from an index of another root (``index.root_mismatch``) the root-mismatch line, for the batch and for each
-        retry alike; a position that stays unanswered after its one-item retry stays None. Without ``codemap-py`` on
-        ``PATH`` every position is None.
+        retry alike. Missing answers name the query so a completed attempt is distinct from an interrupted append.
 
     No doctest — spawns processes; covered by pytest.
     """
     request = build_request(family, list(record.modules))
     executable = find_on_path("codemap-py")
     if executable is None:
-        return [None] * len(request)
+        return [f"unanswered: {item['cmd']}\n" for item in request]
     batch = _run_reviewed_batch(executable, record, request, record.named * _BATCH_SECONDS_PER_MODULE)
     texts = _batch_texts(_batch_items(batch, whole=True), len(request), reject_root_mismatch=True)
     for position, item in enumerate(request):
         if texts[position] is None:
             retry = _run_reviewed_batch(executable, record, [item], QUERY_TIMEOUT)
             texts[position] = _batch_texts(_batch_items(retry, whole=True), 1, reject_root_mismatch=True)[0]
-    return texts
+    return [text if text is not None else f"unanswered: {item['cmd']}\n" for text, item in zip(texts, request)]
 
 
 def supplement(family: str, context: Path, snapshot: Path, stage: Path) -> str:
@@ -748,9 +747,7 @@ def supplement(family: str, context: Path, snapshot: Path, stage: Path) -> str:
 def _module_staged(family: str, module: str, staged: list[str]) -> bool:
     """Tell whether the stage holds a complete section of ``family`` for ``module``.
 
-    A section is complete when its heading is followed by at most one line per query of the family and then the blank
-    line that closes it, with no other heading in between. A heading the stage ends on, or one whose lines run out
-    before the blank line, belongs to an append that was cut short.
+    Require one line per query and the closing blank line. Explicit unanswered lines count as completed attempts.
 
     Args:
         family: Key of :data:`QUERY_FAMILIES`.
@@ -761,11 +758,11 @@ def _module_staged(family: str, module: str, staged: list[str]) -> bool:
         True when at least one complete section of the module is staged.
 
     Examples:
-        >>> _module_staged("qa", "m", ["### QA queries: m", '{"a": 1}', ""])
+        >>> _module_staged("qa", "m", ["### QA queries: m", '{"a": 1}', '{"b": 2}', ""])
         True
-        >>> _module_staged("qa", "m", ["### QA queries: m", '{"a": 1}'])
+        >>> _module_staged("qa", "m", ["### QA queries: m", '{"a": 1}', ""])
         False
-        >>> _module_staged("qa", "n", ["### QA queries: m", '{"a": 1}', ""])
+        >>> _module_staged("qa", "n", ["### QA queries: m", '{"a": 1}', '{"b": 2}', ""])
         False
     """
     heading = f"### {HEADINGS[family]}: {module}"
@@ -774,8 +771,9 @@ def _module_staged(family: str, module: str, staged: list[str]) -> bool:
         if line != heading:
             continue
         body = staged[position + 1 : position + 2 + width]
-        closing = body.index("") if "" in body else None
-        if closing is not None and not any(text.startswith("### ") for text in body[:closing]):
+        if len(body) != width + 1 or body[-1]:
+            continue
+        if all(text.strip() and not text.startswith("### ") for text in body[:-1]):
             return True
     return False
 

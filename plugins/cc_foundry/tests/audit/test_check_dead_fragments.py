@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import traceback
 from pathlib import Path
 
 import check_dead_fragments as cdf
@@ -102,6 +103,21 @@ class TestReferences:
 
 class TestCandidateSet:
     """Which paths are judged at all, and which are skipped without a finding."""
+
+    def test_inventory_deeper_than_recursion_budget(self, tmp_path: Path) -> None:
+        """A deep skill still reports dead modes even on interpreters with recursive os.walk."""
+        skill = "d/" * 48 + "skills/demo"
+        _write(tmp_path, f"{skill}/SKILL.md")
+        mode = _write(tmp_path, f"{skill}/modes/dead.md")
+        # Reduce the available stack so the tree fits even on hosts with short path limits.
+        limit = sys.getrecursionlimit()
+        try:
+            sys.setrecursionlimit(len(traceback.extract_stack()) + 40)
+            report, code = cdf.check(tmp_path, "modes")
+        finally:
+            sys.setrecursionlimit(limit)
+        assert code == 1
+        assert f"⚠ 32a: {mode.as_posix()} " in report
 
     def test_skill_dir_without_skill_md_is_skipped(self, tmp_path: Path) -> None:
         """A fragment whose grandparent holds no SKILL.md is never reported."""
@@ -256,8 +272,8 @@ class TestBoundaries:
         skill = tmp_path / "skills" / "a"
         _write(tmp_path, "skills/a/SKILL.md", "")
         (skill / "SKILL.md").write_bytes(b"loads \xff.md\n")
-        listing = [(str(skill), ["modes"], ["SKILL.md"]), (str(skill / "modes"), [], ["\udcff.md", "plain.md"])]
-        monkeypatch.setattr(cdf.os, "walk", lambda *_args, **_kwargs: iter(listing))
+        listing = [(skill / name).as_posix() for name in ("SKILL.md", "modes/\udcff.md", "modes/plain.md")]
+        monkeypatch.setattr(cdf._Scan, "entries", lambda self, root: listing)
         monkeypatch.setattr(cdf, "_is_file_entry", lambda *_args, **_kwargs: True)
         dead = cdf.dead_fragments(tmp_path, cdf.KINDS["modes"])
         assert [Path(path).name for path, _ in dead] == ["plain.md"]

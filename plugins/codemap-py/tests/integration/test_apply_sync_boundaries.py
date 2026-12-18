@@ -92,13 +92,13 @@ def test_git_probe_failure_is_dirty(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         """Simulate a failed external Git process."""
         raise failure
 
-    monkeypatch.setattr(apply_sync.subprocess, "run", fail)
+    monkeypatch.setattr(apply_sync, "run_text", fail)
     assert apply_sync._git_dirty(tmp_path, "target.md") is True
 
 
 @mock.patch.object(
-    apply_sync.subprocess,
-    "run",
+    apply_sync,
+    "run_text",
     autospec=True,
     side_effect=lambda *args, **kwargs: subprocess.CompletedProcess([], 128, "", "fatal"),
 )

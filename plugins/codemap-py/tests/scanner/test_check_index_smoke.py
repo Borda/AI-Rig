@@ -5,8 +5,8 @@ The wrapper script invokes ``bin/smoke_test_index.py`` as a subprocess, projects
 
 0 — ok+fresh 1 — invalid / stale / empty smoke output 2 — invalid arguments
 
-Strategy — exercise ``main()`` and the pure projection helpers directly, mocking ``subprocess.run`` so tests don't
-depend on a real Python interpreter on PATH and don't write index fixtures to disk.
+Strategy — exercise ``main()`` and the pure projection helpers directly, mocking ``run_text`` so tests don't depend on a
+real Python interpreter on PATH and don't write index fixtures to disk.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ _OK_RAW = json.dumps({"ok": True, "stale": False, "age_hours": 1.5, "path": "/x"
 
 
 def _completed(stdout: str, returncode: int = 0) -> subprocess.CompletedProcess[str]:
-    """Build a ``CompletedProcess`` stand-in for mocked ``subprocess.run``."""
+    """Build a ``CompletedProcess`` stand-in for mocked ``run_text``."""
     return subprocess.CompletedProcess(
         args=["python", "smoke_test_index.py"], returncode=returncode, stdout=stdout, stderr=""
     )
@@ -42,13 +42,13 @@ def _smoke_script_exists(monkeypatch: pytest.MonkeyPatch) -> None:
 def _fake_smoke(monkeypatch: pytest.MonkeyPatch, smoke_script_exists: None) -> Callable[[str], None]:
     """Return a setter declaring the raw stdout the upstream ``smoke_test_index.py`` appears to emit.
 
-    ``subprocess.run`` inside ``check_index_smoke`` is replaced by an autospecced fake returning that output, so no
+    ``run_text`` inside ``check_index_smoke`` is replaced by an autospecced fake returning that output, so no
     interpreter is spawned.
     """
 
     def _set(stdout: str) -> None:
-        fake_run = mock.create_autospec(subprocess.run, return_value=_completed(stdout))
-        monkeypatch.setattr(check_index_smoke.subprocess, "run", fake_run)
+        fake_run = mock.create_autospec(check_index_smoke.run_text, return_value=_completed(stdout))
+        monkeypatch.setattr(check_index_smoke, "run_text", fake_run)
 
     return _set
 
@@ -237,7 +237,7 @@ class TestRunSmokeOSError:
     """Convert subprocess launch errors into structured output."""
 
     @pytest.mark.usefixtures("smoke_script_exists")
-    @mock.patch("check_index_smoke.subprocess.run", autospec=True, side_effect=OSError("exec failed"))
+    @mock.patch("check_index_smoke.run_text", autospec=True, side_effect=OSError("exec failed"))
     def test_oserror_yields_invocation_error(self, mock_run: mock.Mock, capsys: pytest.CaptureFixture[str]) -> None:
         """OS-level failure to spawn the upstream script must be reported, not raised.
 

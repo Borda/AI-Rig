@@ -371,7 +371,7 @@ def test_uv_probe_runs_the_install_step_exactly(
 ) -> None:
     """The settings probe receives the install command's argv and environment, so it reports what install would use."""
     calls: list[tuple[list[str], dict[str, str]]] = []
-    monkeypatch.setattr(gate.shutil, "which", lambda name: "/opt/uv/bin/uv" if name == "uv" else None)
+    monkeypatch.setattr(gate, "find_on_path", lambda name: str(tmp_path / "uv") if name == "uv" else None)
     monkeypatch.setattr(gate, "_uv_effective_routing", lambda argv, env: calls.append((argv, env)))
     plan = _gate_plan(gate, tmp_path, monkeypatch, "requests==2.32.3")
 
@@ -396,7 +396,7 @@ def test_uv_effective_configuration_refuses_with_named_cause(
     gate: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, detail: str
 ) -> None:
     """A uv that would route the install, or whose settings cannot be read, blocks the plan before any install runs."""
-    monkeypatch.setattr(gate.shutil, "which", lambda name: "/opt/uv/bin/uv" if name == "uv" else None)
+    monkeypatch.setattr(gate, "find_on_path", lambda name: str(tmp_path / "uv") if name == "uv" else None)
     monkeypatch.setattr(gate, "_uv_effective_routing", lambda argv, env: detail)
     plan = _gate_plan(gate, tmp_path, monkeypatch, "requests==2.32.3")
 

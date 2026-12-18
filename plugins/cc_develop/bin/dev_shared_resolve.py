@@ -49,7 +49,6 @@ from __future__ import annotations
 
 import argparse
 import re
-import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -71,29 +70,6 @@ _SHARED_SUBDIR = "skills/_shared"
 _PLUGIN = "develop"
 #: Working-directory-relative source-tree path the resolver falls back to when no install is cached.
 SOURCE_FALLBACK = (Path("plugins") / f"cc_{_PLUGIN}" / _SHARED_SUBDIR).as_posix()
-
-
-def _resolve(cmd: str) -> str:
-    """Resolve executable basename to absolute path via :func:`shutil.which`.
-
-    Args:
-        cmd: Executable basename.
-
-    Returns:
-        Absolute path on ``PATH``.
-
-    Raises:
-        FileNotFoundError: When ``cmd`` is not on ``PATH``.
-
-    Examples:
-        >>> import os
-        >>> os.path.isabs(_resolve(sys.executable))
-        True
-    """
-    resolved = shutil.which(cmd)
-    if not resolved:
-        raise FileNotFoundError(f"required executable not on PATH: {cmd!r}")
-    return resolved
 
 
 def _version_key(name: str) -> list[int]:

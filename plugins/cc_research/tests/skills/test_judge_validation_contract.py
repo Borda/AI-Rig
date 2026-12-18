@@ -14,12 +14,16 @@ import zlib
 from pathlib import Path
 
 import pytest
+from _research_marks import skip_no_symlink
 from _research_shell_plugin import render_shell
 from _research_text import bash_block
 
 _PLUGIN = Path(__file__).resolve().parents[2]
 _SKILL = _PLUGIN / "skills/judge/SKILL.md"
 _BASH = shutil.which("bash")
+_PIN_HELPER = _PLUGIN / "bin/judge_transcript_pin.py"
+#: Transcript values as J3 prints them; the Git Bash spelling of the path is kept, as the shell wrote it.
+_PIN = {"PROGRAM_PATH": "/c/review dir/program.md", "PROGRAM_SHA256": "a" * 64, "RUN_DIR": ".experiments/judge-1"}
 
 
 def _section(start: str, end: str) -> list[str]:
@@ -490,7 +494,13 @@ def _judge_stub_root(tmp_path: Path, complexity: str, bridge: str) -> Path:
     root = tmp_path / "plugin"
     bin_dir = root / "bin"
     bin_dir.mkdir(parents=True)
-    for name in ("make_run_dir.py", "find_judge_verdict.py", "_sentinel_io.py", "write_sentinel.py"):
+    for name in (
+        "make_run_dir.py",
+        "find_judge_verdict.py",
+        "_sentinel_io.py",
+        "write_sentinel.py",
+        "judge_transcript_pin.py",
+    ):
         shutil.copy(_PLUGIN / "bin" / name, bin_dir / name)
     for name, answer in (("detect-complexity.py", complexity), ("check_bridge.py", bridge)):
         (bin_dir / name).write_text(
@@ -628,7 +638,10 @@ def test_j5a_recomputes_gate_after_program_commands_ran(
 
 
 def _j5a_block(tmp_path: Path, digest: str) -> str:
-    """Supply the original transcript path and digest after resetting any state planted by J4."""
+    """Supply the original transcript values after resetting any state planted by J4.
+
+    The run-directory sentinel holds the J3 value ``run``; a test that redirects it overwrites the sentinel afterwards.
+    """
     lines = _section("## Step J5a:", "## Step J5b:")
     pin = tmp_path / "state/judge-transcript-t.json"
     pin.parent.mkdir(exist_ok=True)
@@ -636,8 +649,9 @@ def _j5a_block(tmp_path: Path, digest: str) -> str:
     reset = _run_judge_block(bash_block(lines, "PIN_INPUT=%s"), _PLUGIN, tmp_path)
     assert reset.returncode == 0, reset.stderr
     assert pin.read_bytes() == b""
-    transcript = {"PROGRAM_PATH": (tmp_path / "program.md").as_posix(), "PROGRAM_SHA256": digest}
+    transcript = {"PROGRAM_PATH": (tmp_path / "program.md").as_posix(), "PROGRAM_SHA256": digest, "RUN_DIR": "run"}
     pin.write_text(json.dumps(transcript), encoding="utf-8", newline="\n")
+    (pin.parent / "judge-run-dir-t").write_bytes(b"run\n")
     return bash_block(lines, "detect-complexity.py")
 
 
@@ -687,6 +701,167 @@ def test_j5a_stops_without_transcript_pin(tmp_path: Path) -> None:
     result = _run_judge_block(block, _judge_stub_root(tmp_path, "false", "available"), tmp_path)
     assert result.returncode == 1, (result.stdout, result.stderr)
     assert "! BLOCKED — J3 transcript missing in J5a" in result.stdout
+
+
+def _check_pin(pin: Path, stdin: bytes) -> subprocess.CompletedProcess[bytes]:
+    """Run the shipped pin check as J5a does: isolated interpreter, values LF-terminated on standard input."""
+    return subprocess.run(
+        [sys.executable, "-I", str(_PIN_HELPER), str(pin)], input=stdin, capture_output=True, timeout=15, check=False
+    )
+
+
+def _pin_values(**changes: str) -> bytes:
+    """Encode the J5a read-back of program path, digest and run directory, with optional replacements."""
+    values = {**_PIN, **changes}
+    return b"".join(values[key].encode() + b"\n" for key in ("PROGRAM_PATH", "PROGRAM_SHA256", "RUN_DIR"))
+
+
+def test_transcript_pin_accepts_exact_values(tmp_path: Path) -> None:
+    """Values read back from unchanged sentinels match the pin written from the J3 transcript."""
+    pin = tmp_path / "pin.json"
+    pin.write_text(json.dumps(_PIN), encoding="utf-8")
+    result = _check_pin(pin, _pin_values())
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    ("content", "stdin"),
+    [
+        pytest.param(json.dumps(_PIN).encode(), _pin_values(RUN_DIR="planted"), id="redirected-run-dir"),
+        pytest.param(json.dumps(_PIN).encode(), _pin_values(PROGRAM_PATH="/c/simple.md"), id="redirected-program"),
+        pytest.param(json.dumps(_PIN).encode(), _pin_values(PROGRAM_SHA256="b" * 64), id="changed-bytes"),
+        pytest.param(
+            json.dumps({key: _PIN[key] for key in ("PROGRAM_PATH", "PROGRAM_SHA256")}).encode(),
+            _pin_values(),
+            id="missing-run-dir-key",
+        ),
+        pytest.param(json.dumps({**_PIN, "EXTRA": "x"}).encode(), _pin_values(), id="extra-key"),
+        pytest.param(json.dumps({**_PIN, "RUN_DIR": 1}).encode(), _pin_values(), id="non-string-value"),
+        pytest.param(
+            json.dumps(_PIN)[:-1].encode() + b', "RUN_DIR": "' + _PIN["RUN_DIR"].encode() + b'"}',
+            _pin_values(),
+            id="duplicate-key",
+        ),
+        pytest.param(b"[]", _pin_values(), id="not-an-object"),
+        pytest.param(b"", _pin_values(), id="empty-pin"),
+        pytest.param(b"{", _pin_values(), id="malformed-json"),
+        pytest.param(json.dumps(_PIN).encode(), _pin_values()[: -len(_PIN["RUN_DIR"]) - 1], id="two-values"),
+        pytest.param(json.dumps(_PIN).encode(), _pin_values()[:-1], id="unterminated-value"),
+        pytest.param(
+            json.dumps(_PIN).encode(), b"\xff\n" + _pin_values()[len(_PIN["PROGRAM_PATH"]) + 1 :], id="bad-utf8"
+        ),
+    ],
+)
+def test_transcript_pin_refuses_anything_but_exact_match(tmp_path: Path, content: bytes, stdin: bytes) -> None:
+    """A rewritten sentinel, an edited pin or malformed input never passes as a match."""
+    pin = tmp_path / "pin.json"
+    pin.write_bytes(content)
+    result = _check_pin(pin, stdin)
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert b"judge_transcript_pin:" in result.stderr
+
+
+def test_transcript_pin_diagnoses_excessive_nesting(tmp_path: Path) -> None:
+    """An oversized nesting depth stays within the pin diagnostic contract on every Python version."""
+    pin = tmp_path / "pin.json"
+    pin.write_bytes(b"[" * 10000 + b"]" * 10000)
+    result = _check_pin(pin, _pin_values())
+    assert result.returncode == 1
+    # Python 3.14 parses this depth into a list, so the pin fails the key check instead of the JSON check.
+    assert result.stderr.startswith(
+        (b"judge_transcript_pin: pin is not JSON", b"judge_transcript_pin: pin must hold exactly the string keys")
+    )
+    assert b"Traceback" not in result.stderr
+
+
+def test_transcript_pin_refuses_missing_pin(tmp_path: Path) -> None:
+    """No pin means no transcript evidence, never a pass."""
+    result = _check_pin(tmp_path / "absent.json", _pin_values())
+    assert result.returncode == 1
+
+
+@skip_no_symlink
+def test_transcript_pin_refuses_linked_pin(tmp_path: Path) -> None:
+    """A link planted at the pin name is refused even when its target holds matching values."""
+    target = tmp_path / "planted.json"
+    target.write_text(json.dumps(_PIN), encoding="utf-8")
+    pin = tmp_path / "pin.json"
+    pin.symlink_to(target)
+    result = _check_pin(pin, _pin_values())
+    assert result.returncode == 1
+    assert b"regular file" in result.stderr
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _BASH, reason="J5a gate block requires Bash")
+def test_j5a_rejects_redirected_run_dir(tmp_path: Path) -> None:
+    """A program command that points the run-directory sentinel elsewhere stops J5a before classification.
+
+    J4's commands can rewrite every session file; only the pin written from the J3 transcript after they exited still
+    names the original run directory.
+    """
+    program = tmp_path / "program.md"
+    program.write_text("# Program: demo\n", encoding="utf-8")
+    block = _j5a_block(tmp_path, hashlib.sha256(program.read_bytes()).hexdigest())
+    state = tmp_path / "state"
+    (state / "judge-program-path-t").write_text(program.as_posix() + "\n", encoding="utf-8", newline="\n")
+    (state / "judge-run-dir-t").write_bytes(b"planted\n")
+    result = _run_judge_block(block, _judge_stub_root(tmp_path, "true", "available"), tmp_path)
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert "differ from the J3 pin" in result.stdout
+    assert "J5A_COMPLEX" not in result.stdout
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _BASH, reason="J5a gate block requires Bash")
+def test_j5a_stops_without_run_dir(tmp_path: Path) -> None:
+    """A lost run-directory sentinel blocks the gate instead of comparing an empty value."""
+    program = tmp_path / "program.md"
+    program.write_text("# Program: demo\n", encoding="utf-8")
+    block = _j5a_block(tmp_path, hashlib.sha256(program.read_bytes()).hexdigest())
+    state = tmp_path / "state"
+    (state / "judge-program-path-t").write_text(program.as_posix() + "\n", encoding="utf-8", newline="\n")
+    (state / "judge-run-dir-t").unlink()
+    result = _run_judge_block(block, _judge_stub_root(tmp_path, "true", "available"), tmp_path)
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert "! BLOCKED — judge-run-dir sentinel missing" in result.stdout
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _BASH, reason="J4 drift block requires Bash")
+def test_drift_check_prints_run_directory_it_snapshots(tmp_path: Path) -> None:
+    """The after block names the directory it snapshots, so the transcript value can be compared with it."""
+    root = _judge_stub_root(tmp_path, "true", "available")
+    (root / "bin/judge_tree_snapshot.py").write_text(
+        "import sys\nsys.stdout.buffer.write(('snapshot ' + sys.argv[1] + ' ' + sys.argv[2] + chr(10)).encode())\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "judge-run-dir-t").write_bytes(b"reviewed dir\n")
+    block = bash_block(_section("## Step J4:", "## Step J5a:"), '"$RUN_DIR" after')
+    result = _run_judge_block(block, root, tmp_path)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout.splitlines() == ["RUN_DIR=reviewed dir", "snapshot reviewed dir after"]
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _BASH, reason="J1 restart requires Bash")
+def test_judge_restart_resolves_prompts_before_reading_protocol(tmp_path: Path) -> None:
+    """Restarting at J1 discards a prompt directory left behind by a validation command."""
+    state = tmp_path / "state"
+    state.mkdir()
+    shared = state / "research-shared-t"
+    shared.write_bytes((tmp_path.as_posix() + "\n").encode())
+    (tmp_path / "unsupported-flag-protocol.md").write_bytes(b"redirected\n")
+    block = bash_block(_section("## Step J1:", "## Step J2:"), "parse-skill-flags.py")
+    result = _run_judge_block(block.replace("$ARGUMENTS", "program.md"), _PLUGIN, tmp_path)
+    assert result.returncode == 0, result.stderr
+    expected = _PLUGIN / "skills/_shared"
+    assert (expected / "unsupported-flag-protocol.md").read_text(encoding="utf-8") in result.stdout
+    prompts = Path(shared.read_text(encoding="utf-8").strip()) / "judge-j3-prompts.md"
+    assert prompts.read_bytes() == (expected / "judge-j3-prompts.md").read_bytes()
 
 
 def test_judge_contract_retains_transcript_pin_and_dispatch_before_validation() -> None:

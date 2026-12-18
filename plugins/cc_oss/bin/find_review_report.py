@@ -91,6 +91,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import program_command, run_bounded  # noqa: E402
 from _sentinel_io import sentinel_dir, write_private_text  # noqa: E402
 from agent_watch import msys_to_native  # noqa: E402
 from mint_finding_ids import read_jsonl  # noqa: E402
@@ -1869,12 +1870,12 @@ def current_head_sha(pr_number: str, timeout: int) -> str:
     Returns:
         The head SHA, or an empty string when it cannot be fetched.
     """
-    cmd = ["gh", "pr", "view", pr_number, "--json", "headRefOid", "--jq", ".headRefOid"]
+    arguments = ["pr", "view", pr_number, "--json", "headRefOid", "--jq", ".headRefOid"]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)  # noqa: S603 - argv list, no shell
+        proc = run_bounded(program_command("gh", arguments), timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return ""
-    return proc.stdout.strip() if proc.returncode == 0 else ""
+    return proc.stdout.decode("utf-8").strip() if proc.returncode == 0 else ""
 
 
 def _write_path_out(path_out: str, report: Path | None) -> bool:

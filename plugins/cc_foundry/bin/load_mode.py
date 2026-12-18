@@ -45,6 +45,7 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -157,6 +158,8 @@ def render_target(target: Path, *, local: bool) -> bytes:
         OSError: When the document cannot be read.
         ValueError: When the document's owner is not trusted.
     """
+    if "FOUNDRY_CALIBRATION_ROOT" in os.environ:
+        return render_file(target, plugin_name="foundry")
     content = target.read_bytes()
     if BOOTSTRAP_ROOT.encode() not in content:
         return content  # nothing to bind, so no owner is needed
@@ -219,7 +222,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"load_mode: {exc}", file=sys.stderr)
         return 2
 
-    resolved = locate(args.skill, args.subdir, local=args.local, fallback_source=args.fallback_source)
+    try:
+        resolved = locate(args.skill, args.subdir, local=args.local, fallback_source=args.fallback_source)
+    except ValueError as exc:
+        print(f"load_mode: {exc}", file=sys.stderr)
+        return 1
     if resolved is None:
         print(f"! BREAKING: {args.skill}/{args.subdir} not found — {_BREAKING_HINT}")
         return 1

@@ -30,6 +30,7 @@ from pathlib import Path
 
 import colab_run
 import pytest
+from _colab import _path_executable
 
 # Load by explicit path under a unique name, apart from the copy the helper tests import.
 _SCRIPT = Path(__file__).resolve().parents[1] / "bin" / "colab_vm_runner.py"
@@ -813,7 +814,17 @@ class TestKillProcessGroup:
 
         assert proc.killed is False
 
-    def test_windows_branch_runs_taskkill_tree_then_kill(self) -> None:
+    @pytest.fixture
+    def taskkill(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        """Supply a Windows system tool independently of the test host's PATH."""
+        monkeypatch.setattr(_path_executable, "_WINDOWS", True)
+        monkeypatch.setenv("SystemRoot", str(tmp_path))
+        tool = tmp_path / "System32" / "taskkill.exe"
+        tool.parent.mkdir()
+        tool.touch()
+        return tool
+
+    def test_windows_branch_runs_taskkill_tree_then_kill(self, taskkill: Path) -> None:
         """On Windows ``taskkill /T /F`` kills the tree and ``Popen.kill`` follows for the shell.
 
         ``Popen.terminate`` alone would end only ``cmd.exe`` and leave the command's own processes running.
@@ -828,7 +839,22 @@ class TestKillProcessGroup:
 
         runner.kill_process_group(proc, windows=True, run=_run)
 
-        assert argvs == [["taskkill", "/T", "/F", "/PID", "4321"]]
+        assert argvs == [[str(taskkill), "/T", "/F", "/PID", "4321"]]
+        assert proc.killed is True
+
+    def test_missing_system_tool_kills_shell_without_searching_path(self, taskkill: Path) -> None:
+        """A missing system utility must never trigger a bare taskkill launch."""
+        taskkill.unlink()
+        proc = _FakeProc(4321)
+        runner.kill_process_group(proc, windows=True, run=lambda *a, **kw: pytest.fail("unexpected launch"))
+        assert proc.killed is True
+
+    @pytest.mark.usefixtures("taskkill")
+    def test_standalone_windows_copy_still_kills_shell(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A copied runner without its plugin must fall back to killing the shell directly."""
+        monkeypatch.setattr(runner, "__file__", str(tmp_path / "colab_vm_runner.py"))
+        proc = _FakeProc(4321)
+        runner.kill_process_group(proc, windows=True, run=lambda *a, **kw: pytest.fail("borrowed another plugin"))
         assert proc.killed is True
 
     @pytest.mark.parametrize(
@@ -839,6 +865,7 @@ class TestKillProcessGroup:
             pytest.param(_raising(subprocess.TimeoutExpired("taskkill", 30)), id="taskkill-hung"),
         ],
     )
+    @pytest.mark.usefixtures("taskkill")
     def test_windows_branch_falls_back_when_taskkill_fails(self, run: Callable[..., object]) -> None:
         """A failed, missing or hung ``taskkill`` still ends in ``Popen.kill``.
 

@@ -7,7 +7,7 @@
 ```bash
 # gate before resolve: absent CLI spawns nothing; && chain keeps set -e off resolver exit 1
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
-command -v codemap-py >/dev/null 2>&1 && _CODEMAP_SHARED=$(python -I "$PLUGIN_ROOT/bin/resolve_shared_path.py" codemap-py claude-skills/_shared 2>/dev/null) && cat "$_CODEMAP_SHARED/codemap-context.md" 2>/dev/null || echo "codemap contract absent — use fallback below"
+command -v codemap-py >/dev/null 2>&1 && _CODEMAP_SHARED=$(python -I "$PLUGIN_ROOT/bin/resolve_shared_path.py" codemap-py claude-skills/_shared 2>/dev/null) && python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_CODEMAP_SHARED/codemap-context.md" --plugin-name codemap-py 2>/dev/null || echo "codemap contract absent — use fallback below"
 ```
 
 Contract (version as loaded) — follow §Batch pre-flight pattern (run with `TARGET_MODULE`/`TARGET_FN`/`CODEMAP_QUERY_KIND`), §Evidence-line contract, §Coverage metadata, §Targeted-edit pattern, §Effort-tier guidance.

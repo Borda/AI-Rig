@@ -1,7 +1,7 @@
 """Repository-scope tests for ``bin/detect_thread_type.py``.
 
 A thread URL names its own repository, so the probe must target that repository rather than the current checkout, and a
-number written with non-ASCII digits must not be accepted as a thread number. ``subprocess.run`` is replaced so no real
+number written with non-ASCII digits must not be accepted as a thread number. ``run_bounded`` is replaced so no real
 ``gh`` call happens.
 """
 
@@ -21,17 +21,17 @@ _ISSUE = json.dumps({"updated_at": "2024-01-01T00:00:00Z"})
 def script_gh(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list[list[str]]]:
     """Return a factory that scripts successive ``gh`` replies and yields the list of recorded argv lists."""
 
-    def install(*replies: subprocess.CompletedProcess[str]) -> list[list[str]]:
+    def install(*replies: subprocess.CompletedProcess[bytes]) -> list[list[str]]:
         """Answer each ``gh`` call with the next reply in order, recording its argv."""
         calls: list[list[str]] = []
         queue = iter(replies)
 
-        def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
             """Record the command and return the next scripted reply."""
             calls.append(cmd)
             return next(queue)
 
-        monkeypatch.setattr(dtt.subprocess, "run", fake_run)
+        monkeypatch.setattr(dtt, "run_bounded", fake_run)
         return calls
 
     return install
@@ -102,7 +102,7 @@ class TestDetectTargetsUrlRepository:
         The placeholders make ``gh`` resolve the working directory's repository, which is the right default for a bare
         thread number.
         """
-        calls = script_gh(subprocess.CompletedProcess([], 0, stdout=_ISSUE))
+        calls = script_gh(subprocess.CompletedProcess([], 0, stdout=_ISSUE.encode()))
         dtt.detect("7", None, "gh", 5, **kwargs)
         assert calls[0][-1] == expected_path
 
@@ -114,8 +114,8 @@ class TestDetectTargetsUrlRepository:
         """
         discussion = {"data": {"repository": {"discussion": {"title": "t", "updatedAt": "2024-01-01T00:00:00Z"}}}}
         calls = script_gh(
-            subprocess.CompletedProcess([], 1, stdout=""),
-            subprocess.CompletedProcess([], 0, stdout=json.dumps(discussion)),
+            subprocess.CompletedProcess([], 1, stdout=b""),
+            subprocess.CompletedProcess([], 0, stdout=json.dumps(discussion).encode()),
         )
         dtt.detect("3", None, "gh", 5, repo="owner/other")
         assert [a for a in calls[1] if a.startswith(("owner=", "repo="))] == ["owner=owner", "repo=other"]

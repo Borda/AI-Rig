@@ -52,7 +52,6 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from shutil import which
 from typing import Any, Final
 
 # Make trusted bin siblings available when the entry point runs under python -I.
@@ -76,6 +75,7 @@ from _evolution_common import (  # noqa: E402
     resolve_store_root,
     run_git,
 )
+from _path_executable import find_on_path  # noqa: E402
 from _sentinel_io import sentinel_dir, write_private_text  # noqa: E402
 from evolution_blame import collect_evidence, evidence_fingerprint  # noqa: E402
 from evolution_changelog import build_entries, discover_changelog, parse_changelog  # noqa: E402
@@ -304,7 +304,7 @@ def store_lock(paths: StorePaths, break_mode: str = "false") -> Iterator[None]:
 
 def _gh_ok(parts: list[str]) -> bool:
     """Return True when GitHub lookups can run for this target."""
-    return parts[0] == "github.com" and which("gh") is not None
+    return parts[0] == "github.com" and find_on_path("gh") is not None
 
 
 def _identity(repo: Path, parts: list[str]) -> dict[str, Any]:

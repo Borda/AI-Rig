@@ -32,7 +32,7 @@ main = _mod.main
 
 # Reusable decorator: ``git rev-parse`` fails, as outside a repository or without git installed.
 _git_unavailable = mock.patch.object(
-    _mod.subprocess, "run", autospec=True, side_effect=subprocess.CalledProcessError(128, ["git"])
+    _mod, "run_text", autospec=True, side_effect=subprocess.CalledProcessError(128, ["git"])
 )
 
 
@@ -88,7 +88,7 @@ class TestComputeProjIndex:
         assert index == custom_dir / f"{proj}.json"
         assert ".cache" not in str(index)
 
-    @mock.patch.object(_mod.subprocess, "run", autospec=True)
+    @mock.patch.object(_mod, "run_text", autospec=True)
     def test_git_root_basename_used_when_available(self, mock_run: mock.Mock, tmp_path: Path) -> None:
         """Uses the git root's directory name, not the CWD's, when ``git rev-parse`` returns a path.
 

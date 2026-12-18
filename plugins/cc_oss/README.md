@@ -950,6 +950,8 @@ The blueprint and sentinel classifiers treat command-table names inside fixed or
 | [`quality-gates-delta.md`](rules/quality-gates-delta.md)       | Review-loop scope and output routing only; installed when foundry's quality gates are present    |
 | [`_full/adversarial-loop.md`](rules/_full/adversarial-loop.md) | Detailed review → fix loop procedure the quality gates require                                   |
 
+For user-visible changes in a repository with a changelog, the lead records the intent as a `- TODO:` entry when the plan is known, switches it to `- WIP:` when implementation starts and finalizes it after verification. Review static content in the diff or run its consumer. Do not add tests or hooks that only check for literal text or keys visible in the diff.
+
 Progress tables come only from the ledger helper and include reconciliation of previous dispositions and current carried, repeat-route and new findings for all tiers and security. Old means a known invariant, including closed history, rather than only previous-row carryover. Reviews run before a ledger are disclosed as pre-ledger prose, never invented table rows. Repeated review/fix requests, a second independent review of the same change, or a repeated skill review/fix cycle activate the full loop before the next reviewer dispatch, with its stop rules and user-set round budget.
 
 **Hooks** register automatically from `hooks/hooks.json` when the plugin is enabled — no `settings.json` edits needed.

@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+import resolve_commit_hooks
 import resolve_group_replay as replay
 from _oss_shell_plugin import render_shell
 from _text_io import bash_blocks, bash_path, write_lf
@@ -52,7 +53,7 @@ def _git(repo: Path, *args: str, env: dict[str, str] | None = None) -> str:
 
 def _bound_each_commit(monkeypatch: pytest.MonkeyPatch, seconds: float) -> None:
     """Cap every ``git commit`` process the hook helper starts at ``seconds``, whatever the call's budget has left."""
-    real_run = subprocess.run
+    real_run = resolve_commit_hooks.run_inherited
 
     def run(cmd: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess[bytes]:
         """Run the command, shortening only a commit's timeout."""
@@ -61,7 +62,7 @@ def _bound_each_commit(monkeypatch: pytest.MonkeyPatch, seconds: float) -> None:
             kwargs["timeout"] = min(float(timeout), seconds)
         return real_run(cmd, *args, **kwargs)  # type: ignore[call-overload]
 
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(resolve_commit_hooks, "run_inherited", run)
 
 
 def _edit_line(repo: Path, name: str, number: int, text: str) -> None:

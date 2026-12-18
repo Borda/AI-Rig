@@ -6,7 +6,9 @@
  * total after a validated baseline and passing the structural checks.
  */
 
-import { appendFileSync } from "node:fs"
+import { appendFileSync, lstatSync } from "node:fs"
+import { basename, dirname, join } from "node:path"
+import { validateRunIdentity } from "./run.ts"
 import { readLines } from "./util/fsx.ts"
 import { SEVERITIES, type Severity } from "./findings.ts"
 
@@ -109,18 +111,22 @@ function evidenceLines(finding: LoopFinding) {
   const origins = new Set<string>()
   const keys = [`signature:${finding.signature}`]
   let limited = false
+  let independent = false
   let component = ""
   let defect = ""
   for (const line of finding.evidence?.split("\n") ?? []) {
-    const field = /^(origin|generation|invariant|component|class):/i.exec(line)
+    const field = /^(origin|generation|invariant|component|class|independent):/i.exec(line)
     if (!field) {
       if (/^\s*probe:/i.test(line)) break
       continue
     }
     const text = line.slice(field[0].length).trim().replace(/\s+/g, " ")
     const value = text.toLowerCase()
-    if (!text) continue
+    if (isBlankFindingEntry(text)) continue
     switch (field[0].toLowerCase()) {
+      case "independent:":
+        independent = true
+        break
       case "origin:": {
         const label = value.split(" ", 1)[0]?.replace(/[.,;:]+$/, "")
         if (label && ["resolver-edit", "original-change", "earlier-snapshot", "scope-added", "undated"].includes(label))
@@ -141,7 +147,7 @@ function evidenceLines(finding: LoopFinding) {
     }
   }
   if (component && defect) keys.push("pair:" + JSON.stringify([defect, component]))
-  return { origins, keys, limited }
+  return { origins, keys, limited, independent }
 }
 
 /** Treat Unicode White_Space and the byte order mark as blank entry text. */
@@ -172,11 +178,19 @@ function repeatsUnchanged(finding: LoopFinding, before: LoopFinding): boolean {
  * new, reopened, closed, re-tiered, or whose entries changed or were dropped
  * carries all three. `previous` is the latest earlier record, or undefined
  * for the baseline. Throws `finding-missing-<field>: <signature>` for the
- * first gap.
+ * first gap. Replay shares `limitedSignatures` across effective rounds so a
+ * rejection with replacement evidence cannot reset the generation limit.
  */
-export function validateFindingEntries(findings: readonly LoopFinding[], previous: LoopRecord | undefined): void {
+export function validateFindingEntries(
+  findings: readonly LoopFinding[],
+  previous: LoopRecord | undefined,
+  limitedSignatures = new Set<string>(),
+): void {
   const earlier = new Map<string, LoopFinding>()
-  for (const finding of previous?.findings ?? []) earlier.set(finding.signature, finding)
+  for (const finding of previous?.findings ?? []) {
+    earlier.set(finding.signature, finding)
+    if (evidenceLines(finding).limited) limitedSignatures.add(finding.signature)
+  }
   for (const finding of findings) {
     const before = earlier.get(finding.signature)
     if (before && repeatsUnchanged(finding, before)) continue
@@ -186,7 +200,7 @@ export function validateFindingEntries(findings: readonly LoopFinding[], previou
         throw new Error(`finding-missing-${field}: ${finding.signature}`)
     }
     // A closure may replace the original evidence with proof of the fix.
-    const priorLimited = before && evidenceLines(before).limited
+    const priorLimited = limitedSignatures.has(finding.signature)
     const { limited } = evidenceLines(finding)
     if (finding.status === "fixed" && (priorLimited || limited))
       throw new Error(`generation-limit: revert the fix chain and escalate or reject ${finding.signature}`)
@@ -215,9 +229,10 @@ function validatedLoopRounds(records: readonly LoopRecord[]): LoopRecord[] {
     else if (seenModernSchema) throw new Error("loop-schema-downgrade")
   }
   const rounds = latestPerRound(records)
+  const limitedSignatures = new Set<string>()
   let previous: LoopRecord | undefined
   for (const record of rounds) {
-    if (record.schema !== 1) validateFindingEntries(record.findings, previous)
+    if (record.schema !== 1) validateFindingEntries(record.findings, previous, limitedSignatures)
     else if (previous !== undefined && previous.schema !== 1) throw new Error("loop-schema-downgrade")
     previous = record
   }
@@ -229,9 +244,62 @@ export function latestRecord(records: readonly LoopRecord[]): LoopRecord | undef
   return validatedLoopRounds(records).at(-1)
 }
 
+/** Read the stopped run ID from the decision recorded before a replacement baseline. */
+function replacementSource(directory: string, runId: string): string | undefined {
+  const journal = join(directory, "journal.jsonl")
+  const info = lstatSync(journal, { throwIfNoEntry: false })
+  if (!info) return undefined
+  if (!info.isFile()) throw new Error("invalid loop journal")
+  let prior: string | undefined
+  for (const line of readLines(journal)) {
+    const entry = JSON.parse(line)
+    if (entry.event !== "decision" || !entry.text.trim().startsWith("replacement-run:")) continue
+    const id = entry.text.trim().slice("replacement-run:".length).trim()
+    validateRunIdentity(basename(dirname(directory)), id)
+    if (entry.run_id !== runId || id === runId || (prior && prior !== id))
+      throw new Error("conflicting replacement run identity")
+    prior = id
+  }
+  return prior
+}
+
+/** A binding cannot skip a damaged row and fall back to an older verdict as a display read might. */
+function stoppedRun(directory: string, prior: string): LoopRecord {
+  const sibling = join(dirname(directory), prior)
+  const path = join(sibling, "loop.jsonl")
+  if (!lstatSync(sibling).isDirectory() || !lstatSync(path).isFile()) throw new Error("invalid prior loop path")
+  const records = readLines(path).map((line) => JSON.parse(line) as LoopRecord)
+  if (records.some((row) => row.run_id !== prior || !isSeverityRecord(row))) throw new Error("invalid prior loop")
+  const last = latestRecord(records)
+  if (!last?.stop_reason || !STOP_REASONS.includes(last.stop_reason) || last.stop_reason === "converged")
+    throw new Error("replacement requires a blocking stop")
+  return last
+}
+
+/** Every replacement baseline must account for the previous run's open findings, including inherited ones. */
+function validateReplacementBaseline(path: string, baseline: LoopRecord): void {
+  const directory = dirname(path)
+  const id = replacementSource(directory, baseline.run_id)
+  if (!id) return
+  const stopped = stoppedRun(directory, id)
+  const assessed = new Map(baseline.findings.map((finding) => [finding.signature, finding]))
+  for (const prior of stopped.findings) {
+    if (prior.status === "fixed" || prior.status === "rejected") continue
+    if (prior.status !== "open") throw new Error("invalid prior finding status")
+    const finding = assessed.get(prior.signature)
+    if (!finding || finding.severity !== prior.severity)
+      throw new Error(`prior-signature-unresolved: ${prior.signature}`)
+    const { origins, independent } = evidenceLines(finding)
+    if (finding.status === "open") {
+      if (!origins.has("earlier-snapshot")) throw new Error(`missing earlier-snapshot origin: ${prior.signature}`)
+    } else if (!independent) throw new Error(`missing independent closure evidence: ${prior.signature}`)
+  }
+}
+
 /** A mandatory stop permits a terminal marker on the assessed round, never another assessment. */
 export function appendLoopRecord(path: string, record: LoopRecord): void {
-  const rows = progress(readLoop(path))
+  const records = readLoop(path)
+  const rows = progress(records)
   const { stop } = convergence(rows)
   if (record.stop_reason === "slow" && stop !== "slow")
     throw new Error("cannot record a slow stop without consecutive slow rounds")
@@ -239,6 +307,8 @@ export function appendLoopRecord(path: string, record: LoopRecord): void {
     if (record.round !== rows.at(-1)?.round || !record.stop_reason || record.stop_reason === "converged")
       throw new Error(`round-after-stop: ${stop}. Finalize the loop and request approval for a replacement run.`)
   }
+  validatedLoopRounds([...records, record])
+  if (!records.length) validateReplacementBaseline(path, record)
   appendFileSync(path, `${JSON.stringify(record)}\n`, "utf8")
 }
 

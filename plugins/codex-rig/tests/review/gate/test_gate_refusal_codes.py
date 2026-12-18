@@ -549,7 +549,9 @@ def test_child_proof_must_describe_this_invocation(
     gates = _load_run_gates(monkeypatch)
     (output / "checks").mkdir(parents=True)
 
-    def submit(argv: list[str], timeout: int, stdout: Path, stderr: Path, *settings: Any) -> tuple[int, float]:
+    def submit(
+        argv: list[str], timeout: int, stdout: Path, stderr: Path, *settings: Any, **kwargs: Any
+    ) -> tuple[int, float]:
         stdout.write_bytes(b"")
         stderr.write_bytes(b"")
         Path(argv[5]).write_bytes(_proof_for(repository, change))

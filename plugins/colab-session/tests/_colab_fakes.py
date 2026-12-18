@@ -557,7 +557,7 @@ class Harness:
 
         Every call is checked against the release-line contract: at most one ``RELEASE=`` line and only as the last
         line; ``down`` always ends with one, and so does any output that reports a release (``RELEASED=``,
-        ``FENCED=``, ``STOP_CMD=``). A failed call must print exactly one ``NEXT=`` line.
+        ``FENCED=``, ``STOP_CMD=``). A failed call or a status report must print exactly one ``NEXT=`` line.
         """
         out: list[str] = []
         argv = ["--repo", str(self.repo), "--state-file", str(self.state_path), *args]
@@ -566,7 +566,7 @@ class Harness:
         _check_held_back(code, out)
         self._check_verified_release(args, out)
         outcome = Outcome(code, out)
-        assert len(outcome.values("NEXT")) == int(code != 0), outcome.text
+        assert len(outcome.values("NEXT")) == int(code != 0 or args[0] == "status"), outcome.text
         return outcome
 
     def _check_verified_release(self, args: Sequence[str], out: Sequence[str]) -> None:

@@ -1,6 +1,6 @@
 <!-- oss:resolve Step 9 — executed via: cat $_OSS_RESOLVE/modes/lint-qa-gate.md; execute -->
 
-<!-- fragment — no <workflow> wrapper; executed inline by SKILL.md -->
+<!-- fragment — no <workflow> wrapper; executed inline by SKILL.md, loaded by resolve/SKILL.md and resolve/modes/comment-dispatch.md -->
 
 <!-- Input: resolve-base-ref-${CSID} sentinel from Step 4 or report mode, resolve-head-ref-${CSID} (empty in report mode), current working tree after Step 8; $RUN_DIR optional (created here if unset) -->
 
@@ -52,7 +52,7 @@ IFS= read -r _SANDBOX < "${TMPDIR:-/tmp}/resolve-sandbox-${CSID}" 2>/dev/null ||
 _HEAD_NOW=$(git rev-parse HEAD) || { echo "! BLOCKED — could not read HEAD"; exit 1; }  # an answer block binds this commit
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/pr-code-rebind-head.txt" -- "$_HEAD_NOW" || exit $?
 _NOW=""; IFS= read -r _NOW < "$IMPL_DIR/pr-code-rebind-head.txt" || [ -n "$_NOW" ] || _NOW=""
-printf 'PR code: run every command that loads or executes checkout code only as python -I "%s" run --approval-file "%s" -- <command>, adding -p no:xdist to a pytest command; a refusal (exit 3 or 4) means the command did not run: report a gap, never run it bare.\n' "$PLUGIN_ROOT/bin/untrusted_code_guard.py" "$IMPL_DIR/code-approval.txt" > "$IMPL_DIR/pr-code-clause.txt" || exit 1
+printf 'PR code: run every command that loads or executes checkout code only as python -I "%s" run --approval-file "%s" -- <command>, adding -p no:xdist to a pytest command; a refusal (exit 3 or 4) means the command did not run: report a gap, never run it bare.\n' "$PLUGIN_ROOT/bin/untrusted_code_guard.py" "$IMPL_DIR/code-approval.txt" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/pr-code-clause.txt" - || exit 1
 [ "$_SANDBOX" != true ] || { echo "final-gate=ask head=$_NOW"; exit 0; }
 _STALE=$(grep -c -x -F -e "$_NOW" "$IMPL_DIR/final-gate-stale-heads.txt" 2>/dev/null)
 [ "${_STALE:-0}" -lt 2 ] || { echo "final-gate=stale-final head=$_NOW"; exit 0; }  # refused twice at this commit: re-approving cannot help
@@ -174,18 +174,20 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; cannot run the full suite"; exit 1; }
 # Invalidate the previous pass before any new attempt, including a refused launch.
-python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/full-suite.rc" && python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/full-suite.seconds" && python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/full-suite.tree" || { echo "! BLOCKED — cannot reset suite result files"; exit 1; }
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/full-suite.rc" && python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/full-suite.seconds" && python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/full-suite.tree" && python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/full-suite.log" || { echo "! BLOCKED — cannot reset suite result files"; exit 1; }
 _ATTEMPT=$(python -I -c 'from uuid import uuid4; print(uuid4().hex)') || exit $?
 jq -bcn --arg attempt "$_ATTEMPT" '{status: "pending", attempt: $attempt}' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision full-suite-result --step lint-qa-gate --value-stdin || { echo "! BLOCKED — cannot record a pending suite attempt"; exit 1; }
 _TREE=$(python -I "$PLUGIN_ROOT/bin/run_record.py" suite-tree --run-dir "$IMPL_DIR" --phase capture --attempt "$_ATTEMPT") && python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/full-suite.tree" -- "$_TREE" || { echo "! BLOCKED — cannot save the suite candidate identity"; exit 1; }
 _T0=$(date +%s)
 IFS= read -r IS_CROSS_REPO < "${TMPDIR:-/tmp}/resolve-is-cross-repo-${CSID}" 2>/dev/null || IS_CROSS_REPO=true  # missing sentinel = fork = guard
+# Stream into the fresh private file so partial output survives interruption and inherited descriptors cannot delay completion.
 if [ "$IS_CROSS_REPO" = "false" ]; then
     bash -- "$IMPL_DIR/full-suite.sh" > "$IMPL_DIR/full-suite.log" 2>&1
 else
     python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" run --approval-file "$IMPL_DIR/code-approval.txt" -- bash -- "$IMPL_DIR/full-suite.sh" > "$IMPL_DIR/full-suite.log" 2>&1
 fi
 _RC=$?
+[ -f "$IMPL_DIR/full-suite.log" ] || { echo "! BLOCKED — cannot publish the full-suite log"; exit 1; }
 # Recheck before publishing the completion marker.
 _AFTER=$(python -I "$PLUGIN_ROOT/bin/run_record.py" suite-tree --run-dir "$IMPL_DIR" --phase finish --attempt "$_ATTEMPT") && [ "$_AFTER" = "$_TREE" ] || [ "$_RC" -ne 0 ] || { echo "! BLOCKED — cannot verify the same candidate after the full suite"; exit 1; }
 _OUTCOME=failed
@@ -199,9 +201,11 @@ elif [ "$IS_CROSS_REPO" != false ]; then
     esac
 fi
 _SECS=$(( $(date +%s) - _T0 ))
-python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/full-suite.seconds" -- "$_SECS" && printf '%s\n' "$_RC" > "$IMPL_DIR/full-suite.rc" || { echo "! BLOCKED — cannot publish the suite result"; exit 1; }
-jq -bcn --arg attempt "$_ATTEMPT" --arg tree "$_TREE" --arg outcome "$_OUTCOME" --argjson rc "$_RC" --argjson seconds "$_SECS" '{attempt: $attempt, tree: $tree, outcome: $outcome, rc: $rc, seconds: $seconds}' > "$IMPL_DIR/full-suite-result.json" || exit $?
-tail -40 "$IMPL_DIR/full-suite.log"  # timeout: 600000
+_TAIL_RC=0
+tail -40 "$IMPL_DIR/full-suite.log" || _TAIL_RC=$?  # timeout: 600000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/full-suite.seconds" -- "$_SECS" && python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/full-suite.rc" -- "$_RC" || { echo "! BLOCKED — cannot publish the suite result"; exit 1; }
+( set -o pipefail; jq -bcn --arg attempt "$_ATTEMPT" --arg tree "$_TREE" --arg outcome "$_OUTCOME" --argjson rc "$_RC" --argjson seconds "$_SECS" '{attempt: $attempt, tree: $tree, outcome: $outcome, rc: $rc, seconds: $seconds}' | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/full-suite-result.json" - ) || exit $?
+[ "$_TAIL_RC" -eq 0 ] || exit "$_TAIL_RC"
 ```
 
 **Record the suite result** — run in the foreground after the background completion notification. The completion must match the pending attempt ID and carry the tree the attempt tested:

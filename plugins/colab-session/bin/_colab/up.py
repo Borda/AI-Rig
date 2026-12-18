@@ -42,10 +42,12 @@ from .lock import Claim, release_gate, run_call, stop_owed
 from .lockfile import _is_fenced
 from .records import _ALLOCATION_NAME, Entry, Runtime, StateFile, Wait, _tokened
 from .registry import (
+    _candidate_lines,
     _entries,
     _entry_path,
     _load_entry,
     _observe,
+    _other_attempt_endpoints,
     _own_listed,
     _own_records,
     _rebase,
@@ -94,8 +96,9 @@ def _next_name(ctx: Ctx, state: StateFile, before: Listing) -> str:
 
 
 def _new_endpoints(entry: Entry, listing: Listing) -> list[Assignment]:
-    """Return assignments that were not listed before the attempt."""
-    return [item for item in listing.assignments if item.endpoint not in entry.baseline]
+    """Return new assignments that could belong to this attempt."""
+    excluded = _other_attempt_endpoints(entry, listing).union(entry.baseline)
+    return [item for item in listing.assignments if item.endpoint not in excluded]
 
 
 #: Allocation refusals that end an attempt at once: failure class, message and guidance reason.
@@ -111,14 +114,11 @@ def _attempt_lines(entry: Entry, auth: str) -> list[str]:
     lines = [f"INTENT={entry.name}"]
     if entry.endpoint:
         lines.append(f"ORPHAN={entry.name} endpoint={entry.endpoint} {_stop_field(entry.endpoint, auth)}")
-    lines.extend(
-        f"CANDIDATE={item.endpoint} ownership=unproven {_stop_field(item.endpoint, auth)}"
-        for item in entry.open_candidates()
-    )
+    lines.extend(_candidate_lines(entry, auth, include_registry=False))
     return lines
 
 
-def _attempt_why(form: NewForm, after: Listing, clean: bool, appeared: bool) -> str:
+def _attempt_why(form: NewForm, after: Listing) -> str:
     """Explain why an allocation attempt ended without a confirmed runtime, stating only what a listing showed.
 
     A listing that did not count proves nothing either way, so no message claims a new endpoint or its absence then.
@@ -135,10 +135,8 @@ def _attempt_why(form: NewForm, after: Listing, clean: bool, appeared: bool) -> 
         )
     if form is NewForm.OK:
         return "the allocation call succeeded but no runtime is listed under its name; it is never retried"
-    if form is NewForm.CAPACITY and appeared:
-        return "the server failed and a new endpoint appeared; it is recorded as a candidate and not retried"
-    if form is NewForm.CAPACITY and not clean:
-        return "the server failed and the listing after it cannot show that nothing was allocated; it is not retried"
+    if form is NewForm.CAPACITY:
+        return "the server failed and a clean refusal could not be verified, so the allocation is not retried"
     return "the allocation call timed out, lost its reply or failed; it is never retried"
 
 
@@ -152,13 +150,7 @@ def _attempt_failure(ctx: Ctx, entry: Entry, form: NewForm, result: CliResult, a
     if form is NewForm.OK and not entry.endpoint:
         # No endpoint was seen, so no stop command can be printed: name the check that lists every assignment.
         lines.append(_stop_line(None, auth))
-    clean = after.speaks_for(entry.account) and not _new_endpoints(entry, after)
-    return InfraFailure(
-        Fail.TRANSPORT,
-        _attempt_why(form, after, clean, bool(_new_endpoints(entry, after))),
-        *lines,
-        *fenced(result, "colab new"),
-    )
+    return InfraFailure(Fail.TRANSPORT, _attempt_why(form, after), *lines, *fenced(result, "colab new"))
 
 
 def _failed_attempt(

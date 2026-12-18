@@ -25,7 +25,6 @@ import math
 import os
 import re
 import runpy
-import shutil
 import stat
 import subprocess
 import sys
@@ -38,6 +37,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import program_command, run_bounded  # noqa: E402
 from resolve_shared_path import resolve  # noqa: E402
 from run_metric_stats import DEFAULT_REPEATS, MAX_REPEATS  # noqa: E402
 
@@ -190,18 +190,14 @@ def provider_helper() -> Path | None:
 
 def local_cuda() -> int:
     """Count local CUDA devices that ``nvidia-smi -L`` lists; 0 without the tool."""
-    tool = shutil.which("nvidia-smi")
-    if tool is None:
-        return 0
     try:
-        done = subprocess.run(  # noqa: S603 - fixed argv, resolved executable
-            [tool, "-L"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, check=False
-        )
+        done = run_bounded(program_command("nvidia-smi", ["-L"]), timeout=20)
     except (OSError, subprocess.TimeoutExpired):
         return 0
     if done.returncode != 0:
         return 0
-    return sum(1 for line in done.stdout.splitlines() if re.match(r"^GPU \d+:", line))
+    lines = done.stdout.decode("utf-8", "replace").splitlines()
+    return sum(1 for line in lines if re.match(r"^GPU \d+:", line))
 
 
 def _refuse(*lines: str) -> int:

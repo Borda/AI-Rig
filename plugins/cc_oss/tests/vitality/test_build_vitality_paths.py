@@ -1,7 +1,7 @@
 """Tests for ``bin/build_vitality_paths.py``.
 
 Path construction, manifest reading and the agents-list assembly are pure; the git and bridge lookups mock
-``subprocess.run`` so no real subprocess runs. One real-subprocess test pins the ``_run`` wrapper itself.
+``run_bounded`` so no real subprocess runs. One real-subprocess test pins the ``_run`` wrapper itself.
 """
 
 from __future__ import annotations
@@ -23,21 +23,28 @@ def reset_dry_run(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(bvp, "_DRY_RUN", False)
 
 
-def _answer(git_out: str, bridge_out: str, returncode: int = 0) -> Callable[..., subprocess.CompletedProcess[str]]:
-    """Return a ``subprocess.run`` stand-in answering the git lookup with ``git_out`` and the bridge probe otherwise."""
+@pytest.fixture(autouse=True)
+def _bare_program_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep ``git`` as a bare name, so the stub answers by name on any host; the lookup is tested elsewhere."""
+    monkeypatch.setattr(bvp, "program_command", lambda program, arguments: [program, *arguments])
 
-    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+
+def _answer(git_out: str, bridge_out: str, returncode: int = 0) -> Callable[..., subprocess.CompletedProcess[bytes]]:
+    """Return a ``run_bounded`` stand-in answering the git lookup with ``git_out`` and the bridge probe otherwise."""
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
         """Answer one command from the canned outputs."""
-        return subprocess.CompletedProcess(cmd, returncode, stdout=git_out if cmd[0] == "git" else bridge_out)
+        output = git_out if cmd[0] == "git" else bridge_out
+        return subprocess.CompletedProcess(cmd, returncode, stdout=output.encode())
 
     return fake_run
 
 
 @pytest.fixture
 def run() -> Iterator[mock.Mock]:
-    """Mock ``subprocess.run`` to report commit ``abc1234`` and an available bridge; tests may reset ``side_effect``."""
+    """Mock ``run_bounded`` to report commit ``abc1234`` and an available bridge; tests may reset ``side_effect``."""
     with mock.patch(
-        "build_vitality_paths.subprocess.run", autospec=True, side_effect=_answer("abc1234", "available")
+        "build_vitality_paths.run_bounded", autospec=True, side_effect=_answer("abc1234", "available")
     ) as m:
         yield m
 

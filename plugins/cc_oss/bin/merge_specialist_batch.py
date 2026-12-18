@@ -63,11 +63,18 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import subprocess
 import sys
 from dataclasses import dataclass
 from enum import Enum
-from shutil import which
+from pathlib import Path
+
+# Make trusted bin siblings available when the entry point runs under python -I.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
+from resolve_commit_hooks import run_inherited  # noqa: E402
 
 
 class CommitMode(str, Enum):
@@ -136,7 +143,7 @@ class PlanEntry:
 
 
 def _resolve(cmd: str) -> str:
-    """Resolve a CLI tool to its absolute path.
+    """Resolve a CLI tool to its absolute path, never to a same-named file that merely sits in the current directory.
 
     Args:
         cmd: Bare executable name (e.g. ``"git"``).
@@ -148,11 +155,10 @@ def _resolve(cmd: str) -> str:
         FileNotFoundError: If ``cmd`` is not present on ``PATH``.
 
     Examples:
-        >>> import shutil
-        >>> _resolve("git") == shutil.which("git")
+        >>> _resolve("git") == find_on_path("git")
         True
     """
-    p = which(cmd)
+    p = find_on_path(cmd)
     if p is None:
         raise FileNotFoundError(f"executable not found on PATH: {cmd}")
     return p
@@ -249,14 +255,8 @@ def _conflicted_files(git: str) -> list[str]:
     Returns:
         Conflicted file paths (``git diff --diff-filter=U``), empty if none.
     """
-    proc = subprocess.run(  # noqa: S603
-        [git, "diff", "--name-only", "--diff-filter=U"],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=_GIT_TIMEOUT,
-    )
-    return [f for f in proc.stdout.splitlines() if f.strip()]
+    proc = run_bounded(program_command(git, ["diff", "--name-only", "--diff-filter=U"]), timeout=_GIT_TIMEOUT)
+    return [f for f in proc.stdout.decode("utf-8").splitlines() if f.strip()]
 
 
 def run_plan(entries: list[PlanEntry], commit_mode: CommitMode, base_sha: str | None = None) -> dict[str, object]:
@@ -298,7 +298,7 @@ def run_plan(entries: list[PlanEntry], commit_mode: CommitMode, base_sha: str | 
     git = _resolve("git")
     applied: list[str] = []
     for i, entry in enumerate(entries):
-        pick = subprocess.run([git, "cherry-pick", "--end-of-options", entry.sha], check=False, timeout=_GIT_TIMEOUT)  # noqa: S603
+        pick = run_inherited(program_command(git, ["cherry-pick", "--end-of-options", entry.sha]), timeout=_GIT_TIMEOUT)
         if pick.returncode != 0:
             return {
                 "applied": applied,
@@ -318,10 +318,11 @@ def run_plan(entries: list[PlanEntry], commit_mode: CommitMode, base_sha: str | 
             # run left as real commits on top of `base_sha`. Gating on `applied` (as the HEAD~n
             # fallback below still must) left that one call the only one that could ever collapse the
             # run refusing to, stranding real commits in `stage` mode with no recovery route.
-            subprocess.run([git, "reset", "--soft", "--end-of-options", base_sha], check=False, timeout=_GIT_TIMEOUT)  # noqa: S603
+            run_inherited(program_command(git, ["reset", "--soft", "--end-of-options", base_sha]), timeout=_GIT_TIMEOUT)
         elif applied:
-            subprocess.run(  # noqa: S603
-                [git, "reset", "--soft", "--end-of-options", f"HEAD~{len(applied)}"], check=False, timeout=_GIT_TIMEOUT
+            run_inherited(
+                program_command(git, ["reset", "--soft", "--end-of-options", f"HEAD~{len(applied)}"]),
+                timeout=_GIT_TIMEOUT,
             )
     return {"applied": applied, "conflict": None, "remaining": []}
 

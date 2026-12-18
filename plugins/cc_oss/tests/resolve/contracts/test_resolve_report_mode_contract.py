@@ -111,6 +111,7 @@ def _stub_plugin(tmp_path: Path, script: str, body: str) -> Path:
     (plugin / "bin").mkdir(parents=True)
     install_sentinel_writer(plugin / "bin")
     shutil.copy2(_PLUGIN / "bin" / "run_record.py", plugin / "bin" / "run_record.py")
+    shutil.copy2(_PLUGIN / "bin" / "_path_executable.py", plugin / "bin" / "_path_executable.py")
     write_lf(plugin / "bin" / script, body)
     return plugin
 

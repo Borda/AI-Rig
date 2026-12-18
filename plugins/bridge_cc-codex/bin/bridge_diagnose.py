@@ -293,6 +293,7 @@ def _static_result(target: str, baseline: dict[str, list[str]]) -> StaticResult:
     executable = "codex" if target == "codex" else "claude"
     command = [executable, "exec", "--help"] if target == "codex" else [executable, "--help"]
     try:
+        # launch-ok: the resolved host's static help probe has a 60-second limit.
         result = subprocess.run(  # noqa: S603 - argv list, no shell
             _resolved_command(command),
             stdin=subprocess.DEVNULL,

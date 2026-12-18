@@ -67,13 +67,14 @@ IFS= read -r CODEX_AVAILABLE < "${TMPDIR:-/tmp}/vitality-codex-available-${CSID}
 _QUOTA_MARK="$REVIEW_DIR/codex-quota-blocked.txt"
 # challenger's own cross-check: envelope codex_blocked field or anchored Cross-Check line, never prose
 _CH_FAULT=$(python -I "$PLUGIN_ROOT/bin/bridge_quota_check.py" --challenger "$REVIEW_DIR" "challenger-iter${REWORK_ITER}.json" 2>/dev/null) || _CH_FAULT=none  # timeout: 15000
-[ "$_CH_FAULT" = quota-exhausted ] && echo codex-blocked:quota > "$_QUOTA_MARK"
+_QUOTA_RC=0
+[ "$_CH_FAULT" != quota-exhausted ] || python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_QUOTA_MARK" codex-blocked:quota || { _QUOTA_RC=$?; echo "! BLOCKED — cannot record the Codex quota stop"; }
 # missing .done: a harness quota incident (never verdict text) ends Codex review for the run; other faults stay ⏱
-if [ "$CODEX_AVAILABLE" = "1" ] && [ ! -e "$_QUOTA_MARK" ] && [ ! -f "$REVIEW_DIR/codex-iter${REWORK_ITER}.done" ]; then
+if [ "$CODEX_AVAILABLE" = "1" ] && [ "$_CH_FAULT" != quota-exhausted ] && [ ! -e "$_QUOTA_MARK" ] && [ ! -f "$REVIEW_DIR/codex-iter${REWORK_ITER}.done" ]; then
     _FAULT=$(python -I "$PLUGIN_ROOT/bin/bridge_quota_check.py" "$REVIEW_DIR/codex-iter${REWORK_ITER}.json" 2>/dev/null) || _FAULT=none  # timeout: 15000
-    [ "$_FAULT" = quota-exhausted ] && echo codex-blocked:quota > "$_QUOTA_MARK"
+    [ "$_FAULT" != quota-exhausted ] || python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_QUOTA_MARK" codex-blocked:quota || { _QUOTA_RC=$?; echo "! BLOCKED — cannot record the Codex quota stop"; }
 fi
-if [ "$CODEX_AVAILABLE" = "1" ] && [ -e "$_QUOTA_MARK" ]; then
+if [ "$CODEX_AVAILABLE" = "1" ] && { [ -e "$_QUOTA_MARK" ] || [ "$_QUOTA_RC" -ne 0 ]; }; then
     echo "⊘ codex-blocked:quota — challenger-only from here, challenger prompt gets --no-codex"
 elif [ "${_FAULT:-none}" = unresolved ]; then
     echo "CODEX_QUOTA=unresolved — recheck the original reply and incident from the launch directory before any paid retry"
@@ -89,6 +90,7 @@ if [ -f "$REVIEW_DIR/challenger-iter${REWORK_ITER}.done" ]; then
     case "$_VERDICT" in pass|needs_rework) REWORK_VERDICT="$_VERDICT";; esac
 fi
 echo "REWORK_VERDICT=$REWORK_VERDICT (iter ${REWORK_ITER})"
+[ "$_QUOTA_RC" -eq 0 ] || exit "$_QUOTA_RC"
 ```
 
 `REWORK_VERDICT=timed_out` → ⏱ challenger iter `$REWORK_ITER` timed_out (no `.done`, or no valid `REWORK_JSON` verdict): stop the loop now, skip 6b and the increment, go to 6c and report the Adversarial Review as unreviewed. Never treat it as `pass`.

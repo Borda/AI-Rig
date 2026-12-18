@@ -87,7 +87,7 @@ ______________________________________________________________________
 
 ### Code Quality
 
-Before writing, editing or reviewing code, read packaged `shared/global-baseline-details.md` §"Code standard details"; it binds as if inline.
+Before planning or delegating work, or writing, editing or reviewing code, read packaged `shared/global-baseline-details.md` §"Code standard details"; it binds as if inline.
 
 Delivery principles apply to every change under that standard; the Root cause rule below is the evidence obligation behind them:
 

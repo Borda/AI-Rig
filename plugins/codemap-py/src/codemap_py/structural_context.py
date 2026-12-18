@@ -47,6 +47,7 @@ from enum import Enum
 from pathlib import Path
 
 from codemap_py import index_paths
+from codemap_py._process import program_command, run_bounded, run_text
 from codemap_py.query.diff_batch import _unquote_git_path
 from codemap_py.scanner.discovery import _is_python_source, _iter_python_files, path_to_module
 from codemap_py.scanner.exclusions import _load_exclusions, is_excluded
@@ -198,9 +199,7 @@ def _run_subprocess(
     argv: Sequence[str], env: Mapping[str, str], cwd: Path, timeout: float
 ) -> subprocess.CompletedProcess[str]:
     """Run one child with captured text output; raises :class:`subprocess.TimeoutExpired` past *timeout*."""
-    return subprocess.run(  # noqa: S603 - argv list from plugin-owned launchers, no shell
-        list(argv), env=dict(env), cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False
-    )
+    return run_text(argv, env=env, cwd=cwd, timeout=timeout)
 
 
 # ---------------------------------------------------------------------------
@@ -647,15 +646,8 @@ def text_search_fallback(root: Path, change: ChangeSet, limits: FallbackLimits |
 def _git_head(root: Path) -> str | None:
     """Return the full commit id checked out at *root*, or ``None`` when it is not a readable Git checkout."""
     try:
-        proc = subprocess.run(
-            ["git", "rev-parse", "--verify", "HEAD"],  # noqa: S607 - git resolved via PATH on purpose
-            cwd=root,
-            capture_output=True,
-            text=True,
-            timeout=_GIT_TIMEOUT_S,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
+        proc = run_text(["git", "rev-parse", "--verify", "HEAD"], cwd=root, timeout=_GIT_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError, UnicodeError):
         return None
     head = proc.stdout.strip()
     return head if proc.returncode == 0 and _HEAD_RE.match(head) else None
@@ -923,7 +915,7 @@ def _uncommitted_python(root: Path) -> list[str] | None:
         "*.pyi",
     ]
     try:
-        proc = subprocess.run(argv, cwd=root, capture_output=True, timeout=_STATUS_TIMEOUT_S, check=False)  # noqa: S603
+        proc = run_bounded(program_command(argv[0], argv[1:]), cwd=root, timeout=_STATUS_TIMEOUT_S)
     except (OSError, subprocess.SubprocessError):
         return None
     if proc.returncode != 0 or not isinstance(proc.stdout, bytes):

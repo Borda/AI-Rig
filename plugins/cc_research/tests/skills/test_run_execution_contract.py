@@ -139,7 +139,7 @@ _STUB_PYTHON = (
     '    case "$1" in\n'
     '        */write_skill_contract.py) printf "%s\\n" "$@" > "$CAPTURE" ;;\n'
     '        */compaction_boundary.py) printf "gate\\n" > "$GATE" ;;\n'
-    '        *) "$TEST_PYTHON" "$@" ;;\n'
+    '        *) "$TEST_PYTHON" -I "$@" ;;\n'
     "    esac\n"
     "}\n"
 )
@@ -148,7 +148,7 @@ _STUB_PYTHON = (
 _P8_STATE = {"iteration": 2, "status": "running", "best_metric": 1.5, "program_file": "program.md", "colab": {"job": 7}}
 
 
-def _off_colab_phase8(
+def _phase8(
     tmp_path: Path,
     *,
     ledger_is_directory: bool = False,
@@ -157,11 +157,14 @@ def _off_colab_phase8(
     extra: bool = False,
     record: str | None = '{"iteration": 3}',
     sentinel: str = "3",
+    route: str = "off-colab",
     capture: str = "contract-args",
-    crlf: bool = False,
     lose_record: bool = False,
-) -> subprocess.CompletedProcess[str]:
-    """Run the off-Colab Phase 8 block in a fresh shell over a staged iteration 3 and return the finished process."""
+) -> subprocess.CompletedProcess[bytes]:
+    """Run the selected Phase 8 block in a fresh shell and return the finished process.
+
+    Stage iteration 3 by default and supply only the iteration sentinel written by the selected route.
+    """
     run_dir = tmp_path / ".experiments" / "state" / "run-p8"
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "state.json").write_text(state, encoding="utf-8", newline="\n")
@@ -175,7 +178,8 @@ def _off_colab_phase8(
     for name, text in {**staged, "diary.md.rec": "## Iter 3\n"}.items():
         (run_dir / name).write_text(text, encoding="utf-8", newline="\n")
     (tmp_path / "research-run-id-p8-shell").write_text("run-p8\n", encoding="utf-8", newline="\n")
-    (tmp_path / "research-run-iter-p8-shell").write_text(sentinel + "\n", encoding="utf-8", newline="\n")
+    key = "resume-iter" if route == "resume" else "iter"
+    (tmp_path / f"research-run-{key}-p8-shell").write_text(sentinel + "\n", encoding="utf-8", newline="\n")
     env = {key: value for key, value in without_git_repo_env().items() if key not in {"RUN_ID", "CSID", "I"}}
     env.update(
         TMPDIR=tmp_path.as_posix(),
@@ -185,20 +189,15 @@ def _off_colab_phase8(
         GATE=(tmp_path / "gate-ran").as_posix(),
         TEST_PYTHON=sys.executable,
     )
-    block = bash_block(section(_RUN / "SKILL.md", "#### Phase 8", "#### Phase 9"), "$_STATE_JSON.p8")
+    lines = section(_RUN / "SKILL.md", "#### Phase 8", "#### Phase 9")
+    if route == "colab":
+        lines = lines[next(i for i, line in enumerate(lines) if line.startswith("Route: Colab")) :]
+    block = bash_block(lines, "$_STATE_JSON.p8" if route == "off-colab" else "for _LEDGER in")
     if lose_record:
-        block = block.replace("for _LEDGER in", 'mv "$_REC" "$_REC.lost" || exit 1\nfor _LEDGER in')
-    if crlf:
-        block = block.replace("import json, sys", r'import json, sys; sys.stdout.reconfigure(newline="\r\n")')
-    return subprocess.run(
-        [_BASH, "-c", render_shell(_STUB_PYTHON + block, _PLUGIN, "research")],
-        cwd=tmp_path,
-        env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-    )
+        block = block.replace("for _LEDGER in", 'mv "$_LEDGER.rec" "$_LEDGER.rec.lost" || exit 1\nfor _LEDGER in')
+    script = tmp_path / "phase8.sh"
+    script.write_text(render_shell(_STUB_PYTHON + block, _PLUGIN, "research"), encoding="utf-8", newline="\n")
+    return subprocess.run([_BASH, script.name], cwd=tmp_path, env=env, capture_output=True, timeout=60, check=False)
 
 
 @pytest.mark.integration
@@ -208,7 +207,7 @@ def test_off_colab_phase_8_flushes_advances_state_and_writes_the_contract(tmp_pa
 
     The helper-owned ``colab`` record survives the rewrite, and the contract reads the advanced iteration.
     """
-    result = _off_colab_phase8(tmp_path)
+    result = _phase8(tmp_path)
 
     run_dir = tmp_path / ".experiments" / "state" / "run-p8"
     assert result.returncode == 0, (result.stdout, result.stderr)
@@ -228,7 +227,7 @@ def test_off_colab_phase_8_flushes_advances_state_and_writes_the_contract(tmp_pa
 @pytest.mark.skipif(not _BASH or not _JQ, reason="Phase 8 recipe requires Bash and jq")
 def test_off_colab_phase_8_leaves_state_untouched_when_the_flush_fails(tmp_path: Path) -> None:
     """A failed append stops before the state advance and the contract, so a resume still sees iteration 2."""
-    result = _off_colab_phase8(tmp_path, ledger_is_directory=True)
+    result = _phase8(tmp_path, ledger_is_directory=True)
 
     run_dir = tmp_path / ".experiments" / "state" / "run-p8"
     assert result.returncode == 1, (result.stdout, result.stderr)
@@ -260,11 +259,11 @@ def test_off_colab_phase_8_never_advances_without_this_iteration_logged(tmp_path
     ``append_ledger.py`` exits 0 when nothing is staged, so the block itself has to prove the outcome exists before the
     cursor moves; otherwise the next loop reuses a number or the iteration silently vanishes from the log.
     """
-    result = _off_colab_phase8(tmp_path, **case)
+    result = _phase8(tmp_path, **case)
 
     run_dir = tmp_path / ".experiments" / "state" / "run-p8"
     assert result.returncode == 1, (result.stdout, result.stderr)
-    assert "! BLOCKED — Phase 8" in result.stdout
+    assert "! BLOCKED — Phase 8" in result.stdout.decode("utf-8")
     assert (run_dir / "state.json").read_text(encoding="utf-8") == case.get("state", json.dumps(_P8_STATE))
     assert (run_dir / "experiments.jsonl").read_text(encoding="utf-8") == '{"iteration": 2}\n'
     assert (run_dir / "diary.md.rec").exists()
@@ -275,7 +274,7 @@ def test_off_colab_phase_8_never_advances_without_this_iteration_logged(tmp_path
 @pytest.mark.skipif(not _BASH or not _JQ, reason="Phase 8 recipe requires Bash and jq")
 def test_off_colab_phase_8_retry_after_finished_flush_advances_once(tmp_path: Path) -> None:
     """A retry whose earlier attempt already appended the record finds it in the ledger and advances exactly once."""
-    result = _off_colab_phase8(tmp_path, ledger='{"iteration": 2}\n{"iteration": 3}\n', record=None)
+    result = _phase8(tmp_path, ledger='{"iteration": 2}\n{"iteration": 3}\n', record=None)
 
     run_dir = tmp_path / ".experiments" / "state" / "run-p8"
     assert result.returncode == 0, (result.stdout, result.stderr)
@@ -287,7 +286,7 @@ def test_off_colab_phase_8_retry_after_finished_flush_advances_once(tmp_path: Pa
 @pytest.mark.skipif(not _BASH or not _JQ, reason="Phase 8 recipe requires Bash and jq")
 def test_off_colab_phase_8_failed_contract_write_stops_before_gate(tmp_path: Path) -> None:
     """A contract that cannot be written fails the block, so compaction never runs on missing recovery instructions."""
-    result = _off_colab_phase8(tmp_path, capture="missing-directory/contract-args")
+    result = _phase8(tmp_path, capture="missing-directory/contract-args")
 
     assert result.returncode != 0, (result.stdout, result.stderr)
     assert not (tmp_path / "gate-ran").exists()
@@ -316,7 +315,7 @@ def test_off_colab_phase_8_never_follows_links_left_in_run_directory(
     run_dir.mkdir(parents=True)
     (run_dir / name).symlink_to(outside)
 
-    result = _off_colab_phase8(tmp_path, record=record)
+    result = _phase8(tmp_path, record=record)
 
     assert result.returncode == (0 if advanced else 1), (result.stdout, result.stderr)
     assert outside.read_text(encoding="utf-8") == '{"iteration": 3}'
@@ -553,6 +552,61 @@ def test_resume_never_reruns_run_id_block() -> None:
     rule = next(line for line in lines if "**Re-parse program file**" in line)
     assert "**Network setting** block above, never R1's own block" in rule
     assert "Re-run R1's `sandbox_network` sentinel block" not in rule
+
+
+@pytest.mark.integration
+@skip_no_symlink
+@pytest.mark.skipif(not _BASH or not _JQ or not shutil.which("git"), reason="resume recipe requires Bash, jq and git")
+def test_unlogged_recovery_removes_staged_records_never_link_targets(tmp_path: Path) -> None:
+    """Recovery of an interrupted iteration drops its six staged records by name; a link among them loses only its name.
+
+    A sandboxed metric can write the run directory, so a staged record may be a link to a host file by the time resume
+    runs.
+    """
+    repo = tmp_path / "repo"
+    state_dir = repo / ".experiments/state/run-r"
+    run_dir = repo / ".experiments/run-r"
+    state_dir.mkdir(parents=True)
+    run_dir.mkdir(parents=True)
+    (state_dir / "state.json").write_text("{}\n", encoding="utf-8", newline="\n")
+    (repo / "tracked.txt").write_text("x\n", encoding="utf-8", newline="\n")
+    _git(repo, "init", "-q")
+    _git(repo, "add", "tracked.txt")
+    _git(repo, "commit", "-q", "-m", 'Revert "experiment(optimize/i3): idea"')
+    staged = [state_dir / f"{name}.rec" for name in ("experiments.jsonl", "diary.md", "metric-runs.jsonl")]
+    staged += [run_dir / f"{name}.rec" for name in ("checkpoint.jsonl", "journal.md")]
+    for path in staged:
+        path.write_text("stale\n", encoding="utf-8", newline="\n")
+    outside = tmp_path / "outside.rec"
+    outside.write_text("host file\n", encoding="utf-8", newline="\n")
+    (run_dir / "team-results.jsonl.rec").symlink_to(outside)
+    (tmp_path / "research-run-id-rr").write_text("run-r\n", encoding="utf-8", newline="\n")
+    (tmp_path / "research-run-resume-iter-rr").write_text("3\n", encoding="utf-8", newline="\n")
+    env = {key: value for key, value in without_git_repo_env().items() if key not in {"RUN_ID", "CSID", "I"}}
+    env.update(
+        TMPDIR=tmp_path.as_posix(),
+        CLAUDE_CODE_SESSION_ID="rr",
+        CLAUDE_PLUGIN_ROOT=_PLUGIN.as_posix(),
+        TEST_PYTHON=sys.executable,
+    )
+    # the recovery fence sits inside a list item, indented five spaces
+    lines = [line.removeprefix("     ") for line in (_RUN / "modes/resume.md").read_text(encoding="utf-8").splitlines()]
+    block = bash_block(lines, "interrupted iteration $I was not reverted")
+
+    result = subprocess.run(
+        [_BASH, "-c", render_shell(_TEST_PYTHON_FN + block, _PLUGIN, "research")],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert not [path for path in staged if path.exists()]
+    assert not (run_dir / "team-results.jsonl.rec").is_symlink()
+    assert outside.read_text(encoding="utf-8") == "host file\n"
 
 
 def test_team_context_carries_phase_one_header() -> None:
@@ -882,9 +936,75 @@ _P8_RUN_DIR = Path(".experiments") / "state" / "run-p8"
 
 @pytest.mark.integration
 @pytest.mark.skipif(not _BASH or not _JQ, reason="Phase 8 requires Bash and jq")
+@pytest.mark.parametrize(
+    ("route", "cursor", "record"),
+    [
+        pytest.param("resume", 2, '{"status":"kept", "iteration":3}\r\n', id="fresh-session"),
+        pytest.param("resume", 3, '{"iteration":3,"status":"kept"}', id="advanced-team-cursor"),
+        pytest.param("resume", 2, None, id="after-staging-cleanup"),
+        pytest.param("colab", 2, '{"iteration":3,"status":"kept"}', id="colab-flush-retry"),
+    ],
+)
+def test_flush_only_retry_finishes_pending_ledgers_without_replaying_experiment(
+    tmp_path: Path, route: str, cursor: int, record: str | None
+) -> None:
+    """An interrupted append leaves matching staging even when team recovery already advanced the cursor."""
+    logged = '{"iteration":2}\n{"iteration":3,"status":"kept"}\n'
+    artifacts = tmp_path / ".experiments" / "run-p8"
+    artifacts.mkdir(parents=True)
+    (artifacts / "checkpoint.jsonl.rec").write_bytes(b'{"iteration":3}')
+    (artifacts / "journal.md.rec").write_bytes(b"kept")
+    team = {"active_iteration": 3, "run_dir": ".experiments/run-p8"}
+    state = json.dumps({**_P8_STATE, "iteration": cursor, "team_mode": team if cursor == 3 else None})
+    result = _phase8(tmp_path, route=route, state=state, ledger=logged, record=record)
+    run = tmp_path / _P8_RUN_DIR
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert (run / "experiments.jsonl").read_bytes() == logged.encode()
+    assert not (run / "experiments.jsonl.rec").exists()
+    assert (run / "diary.md").read_bytes() == b"## Iter 3\n"
+    assert (artifacts / "checkpoint.jsonl").read_bytes() == b'{"iteration":3}\n'
+    assert (artifacts / "journal.md").read_bytes() == b"kept\n"
+    assert not list(artifacts.glob("*.rec"))
+    assert (run / "state.json").read_bytes() == state.encode()
+    assert not (tmp_path / "contract-args").exists()
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _BASH or not _JQ, reason="Phase 8 requires Bash and jq")
+@pytest.mark.parametrize("sentinel", ["3", "4"])
+def test_logged_resume_preserves_contradictory_staging(tmp_path: Path, sentinel: str) -> None:
+    """A conflicting retry or a missing recovery row stops before any staged file is consumed."""
+    logged = '{"iteration":3,"status":"kept"}\n'
+    staged = json.dumps({"iteration": int(sentinel), "status": "reverted"})
+    result = _phase8(tmp_path, route="resume", ledger=logged, record=staged, sentinel=sentinel)
+    run = tmp_path / _P8_RUN_DIR
+    assert result.returncode != 0
+    assert (run / "experiments.jsonl").read_bytes() == logged.encode()
+    assert (run / "experiments.jsonl.rec").read_bytes() == staged.encode()
+    assert (run / "diary.md.rec").read_bytes() == b"## Iter 3\n"
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _BASH or not _JQ, reason="Phase 8 requires Bash and jq")
+def test_fresh_resume_history_accepts_next_iteration(tmp_path: Path) -> None:
+    """Local recovery can finish with only the resume sentinel and leave history valid for the next Phase 8."""
+    logged = '{"iteration":2}\n{"iteration":3}\n'
+    recovered = _phase8(tmp_path, ledger=logged, route="resume")
+    assert recovered.returncode == 0, (recovered.stdout, recovered.stderr)
+    run = tmp_path / _P8_RUN_DIR
+    history = (run / "experiments.jsonl").read_text(encoding="utf-8")
+    # Resume step 5 advances the cursor after the flush. The next Phase 0 supplies the ordinary sentinel.
+    result = _phase8(tmp_path, state='{"iteration":3}', ledger=history, record='{"iteration":4}', sentinel="4")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert (run / "experiments.jsonl").read_bytes() == (logged + '{"iteration":4}\n').encode()
+    assert json.loads((run / "state.json").read_bytes())["iteration"] == 4
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _BASH or not _JQ, reason="Phase 8 requires Bash and jq")
 def test_lost_staging_during_flush_keeps_previous_iteration(tmp_path: Path) -> None:
     """A no-op append cannot advance state after the staged result disappears."""
-    result = _off_colab_phase8(tmp_path, lose_record=True)
+    result = _phase8(tmp_path, lose_record=True)
     assert result.returncode != 0
     run = tmp_path / _P8_RUN_DIR
     assert (run / "experiments.jsonl.rec.lost").exists()
@@ -896,7 +1016,7 @@ def test_lost_staging_during_flush_keeps_previous_iteration(tmp_path: Path) -> N
 def test_future_history_blocks_staged_iteration(tmp_path: Path) -> None:
     """An existing iteration before another row cannot be appended again."""
     ledger = "".join(json.dumps({"iteration": i}) + "\n" for i in (2, 3, 4))
-    result = _off_colab_phase8(tmp_path, ledger=ledger)
+    result = _phase8(tmp_path, ledger=ledger)
     assert result.returncode != 0
     run = tmp_path / _P8_RUN_DIR
     assert (run / "experiments.jsonl").read_bytes() == ledger.encode()
@@ -925,12 +1045,10 @@ def test_team_staging_bounds_read_before_json_decode(tmp_path: Path) -> None:
 )
 def test_off_colab_phase_8_requires_numeric_previous_iteration(tmp_path: Path, state: str) -> None:
     """Only a numeric iteration i-1 proves the state stands just before the logged iteration; no default stands in."""
-    result = _off_colab_phase8(
-        tmp_path, state=state, ledger='{"iteration": 0}\n', record='{"iteration": 1}', sentinel="1"
-    )
+    result = _phase8(tmp_path, state=state, ledger='{"iteration": 0}\n', record='{"iteration": 1}', sentinel="1")
 
     assert result.returncode == 1, (result.stdout, result.stderr)
-    assert "not at the iteration before 1" in result.stdout
+    assert b"not at the iteration before 1" in result.stdout
     assert (tmp_path / _P8_RUN_DIR / "experiments.jsonl").read_text(encoding="utf-8") == '{"iteration": 0}\n'
 
 
@@ -946,10 +1064,10 @@ def test_off_colab_phase_8_requires_numeric_previous_iteration(tmp_path: Path, s
 )
 def test_off_colab_phase_8_requires_exactly_one_parseable_staged_record(tmp_path: Path, record: str) -> None:
     """Every staged line is appended verbatim, so only a single valid record for this iteration may be staged."""
-    result = _off_colab_phase8(tmp_path, record=record)
+    result = _phase8(tmp_path, record=record)
 
     assert result.returncode == 1, (result.stdout, result.stderr)
-    assert "no one-line experiments.jsonl record for iteration 3" in result.stdout
+    assert b"no one-line experiments.jsonl record for iteration 3" in result.stdout
     assert (tmp_path / _P8_RUN_DIR / "experiments.jsonl").read_text(encoding="utf-8") == '{"iteration": 2}\n'
     assert json.loads((tmp_path / _P8_RUN_DIR / "state.json").read_text(encoding="utf-8"))["iteration"] == 2
 
@@ -958,10 +1076,10 @@ def test_off_colab_phase_8_requires_exactly_one_parseable_staged_record(tmp_path
 @pytest.mark.skipif(not _BASH or not _JQ, reason="Phase 8 recipe requires Bash and jq")
 def test_off_colab_phase_8_refuses_ledger_without_final_newline(tmp_path: Path) -> None:
     """A staged record appended after an unterminated last line would join it into one unreadable line."""
-    result = _off_colab_phase8(tmp_path, ledger='{"iteration": 2}')
+    result = _phase8(tmp_path, ledger='{"iteration": 2}')
 
     assert result.returncode == 1, (result.stdout, result.stderr)
-    assert "experiments.jsonl does not end with a newline" in result.stdout
+    assert b"experiments.jsonl does not end with a newline" in result.stdout
     assert (tmp_path / _P8_RUN_DIR / "experiments.jsonl").read_text(encoding="utf-8") == '{"iteration": 2}'
 
 
@@ -970,12 +1088,13 @@ def test_off_colab_phase_8_refuses_ledger_without_final_newline(tmp_path: Path) 
 @pytest.mark.parametrize("crlf", [False, True])
 def test_off_colab_phase_8_retry_never_logs_iteration_twice(tmp_path: Path, crlf: bool) -> None:
     """A retry after a finished append whose staged copy survived logs iteration 3 once and still advances."""
-    logged = '{"iteration": 2}\n{"iteration": 3}\n'
+    newline = "\r\n" if crlf else "\n"
+    logged = '{"iteration": 2}' + newline + '{"iteration": 3}' + newline
 
-    result = _off_colab_phase8(tmp_path, ledger=logged, crlf=crlf, record='{"iteration": 3}')
+    result = _phase8(tmp_path, ledger=logged, record='{"iteration": 3}' + newline)
 
     assert result.returncode == 0, (result.stdout, result.stderr)
-    assert (tmp_path / _P8_RUN_DIR / "experiments.jsonl").read_text(encoding="utf-8") == logged
+    assert (tmp_path / _P8_RUN_DIR / "experiments.jsonl").read_bytes() == logged.encode()
     assert not (tmp_path / _P8_RUN_DIR / "experiments.jsonl.rec").exists()
     assert json.loads((tmp_path / _P8_RUN_DIR / "state.json").read_text(encoding="utf-8"))["iteration"] == 3
 
@@ -1016,7 +1135,7 @@ def test_resume_stops_when_codex_arm_record_fails(tmp_path: Path) -> None:
 def test_retry_preserves_conflicting_or_unterminated_outcome(tmp_path: Path, tail: str) -> None:
     """An incomplete or contradictory result cannot consume staging or advance state."""
     staged = '{"iteration":3,"status":"kept"}'
-    result = _off_colab_phase8(tmp_path, ledger=tail, record=staged)
+    result = _phase8(tmp_path, ledger=tail, record=staged)
     run = tmp_path / _P8_RUN_DIR
     assert result.returncode == 1
     assert (run / "experiments.jsonl.rec").read_bytes() == staged.encode()
@@ -1072,6 +1191,6 @@ def test_branch_lookup_failure_blocks_preflight(tmp_path: Path) -> None:
 )
 def test_boolean_values_cannot_match_numeric_iteration_data(tmp_path: Path, ledger: str, record: str | None) -> None:
     """JSON booleans and numbers must remain distinct during retry comparisons."""
-    result = _off_colab_phase8(tmp_path, state='{"iteration":0}', sentinel="1", ledger=ledger, record=record)
+    result = _phase8(tmp_path, state='{"iteration":0}', sentinel="1", ledger=ledger, record=record)
     assert result.returncode == 1
     assert (tmp_path / _P8_RUN_DIR / "experiments.jsonl").read_bytes() == ledger.encode()

@@ -377,8 +377,7 @@ def test_failed_batch_reruns_only_unanswered_queries(
 def test_one_failing_single_query_loses_only_its_own_section(tmp_path: Path, shim: Path, family: str) -> None:
     """With the batch dead and one module's queries timing out, every other module still stages its lines.
 
-    The slow module keeps its header and blank line but no query lines, exactly as the old loop left it, while the
-    modules on both sides answer. This is the per-query isolation the whole-process alarm had removed.
+    Only the slow module gains unanswered markers. Both neighbouring modules keep their original answers.
     """
     modules = "pkg.alpha\nslow.mod\npkg.beta\n"
     environment = {"SHIM_BATCH": "timeout", "SHIM_SLOW_MODULE": "slow.mod"}
@@ -388,8 +387,12 @@ def test_one_failing_single_query_loses_only_its_own_section(tmp_path: Path, shi
     _run(_new_block(family), new_stage.parent, shim, environment)
 
     staged = new_stage.read_text(encoding="utf-8")
-    assert new_stage.read_bytes() == old_stage.read_bytes()
-    assert f"### {codemap_batch.HEADINGS[family]}: slow.mod\n\n" in staged
+    heading = f"### {codemap_batch.HEADINGS[family]}: slow.mod\n"
+    missing = {
+        "qa": "unanswered: mock-rdeps\nunanswered: uncovered\n",
+        "docs": "unanswered: xrefs\nunanswered: undocumented\n",
+    }
+    assert staged == old_stage.read_text(encoding="utf-8").replace(heading, heading + missing[family])
     assert [staged.count(f'"module": "{module}"') for module in ("pkg.alpha", "slow.mod", "pkg.beta")] == [2, 0, 2]
 
 
@@ -810,6 +813,36 @@ def test_batch_alarm_counts_names_the_filter_refused(tmp_path: Path, shim: Path)
     assert _calls(stage.parent)[0][-4:] == ["--timeout", "20", "batch", "-"]
 
 
+@pytest.mark.parametrize("family", ["qa", "docs"])
+def test_batch_checkout_with_exclamation_preserves_queries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, family: str
+) -> None:
+    """Batch and retries reach the reviewed root and index even when cmd cannot quote the checkout path."""
+    checkout = tmp_path / "review!"
+    checkout.mkdir()
+    stage = _stage(checkout / "repo", "pkg.alpha\n")
+    work = stage.parent
+    monkeypatch.chdir(work)
+    launcher = "C:/bin/codemap-py.cmd"
+    monkeypatch.setattr(codemap_batch, "find_on_path", lambda _name: launcher)
+    calls = []
+
+    def run(command: str, **options: object) -> subprocess.CompletedProcess[bytes]:
+        """Simulate a batch timeout and answer each retry at the Windows process boundary."""
+        assert command.startswith(f'"{launcher}" "query" "--index" "index/project.json" "--root" "." "--no-heal"')
+        items = json.loads(options["input"])
+        calls.append(len(items))
+        if len(items) > 1:
+            return subprocess.CompletedProcess(command, 2, b"")
+        result = {"ok": True, "index": 0, "result": {"answer": items[0]["cmd"]}}
+        return subprocess.CompletedProcess(command, 0, json.dumps({"batch": [result]}).encode())
+
+    monkeypatch.setattr(codemap_batch, "run_bounded", run)
+    text = codemap_batch.supplement(family, work / _CONTEXT_FILE, work / "pr-meta.json", stage)
+    assert calls == [2, 1, 1]
+    assert text.count('"answer"') == 2
+
+
 @pytest.mark.parametrize(
     ("root", "started"),
     [pytest.param("C:/R&D/repo", True, id="separator-quoted"), pytest.param("C:/%TEMP%", False, id="percent-refused")],
@@ -828,12 +861,25 @@ def test_batch_launcher_never_reads_recorded_paths_as_commands(
         return subprocess.CompletedProcess([], 2, b"", b"")
 
     monkeypatch.setattr(codemap_batch, "find_on_path", lambda _name: "C:/bin/codemap-py.cmd")
-    monkeypatch.setattr(codemap_batch.subprocess, "run", run)
+    monkeypatch.setattr(codemap_batch, "run_bounded", run)
 
     text = codemap_batch.supplement("qa", stage.parent / _CONTEXT_FILE, stage.parent / "pr-meta.json", stage)
 
-    assert text == "### QA queries: pkg.alpha\n\n"
+    assert text == "### QA queries: pkg.alpha\nunanswered: mock-rdeps\nunanswered: uncovered\n\n"
     assert [f'"--root" "{root}" "--no-heal"' in str(command) for command in commands] == [True] * (3 if started else 0)
+
+
+@_skip_shell_unavailable
+@pytest.mark.parametrize("family", ["qa", "docs"])
+def test_supplement_never_appends_through_linked_stage(tmp_path: Path, shim: Path, family: str) -> None:
+    """Only the stage name receives the supplement when another file shares its original inode."""
+    stage = _stage(tmp_path / "work", "pkg.alpha\n")
+    other = tmp_path / "other"
+    other.hardlink_to(stage)
+    _run(_new_block(family), stage.parent, shim, {})
+    assert other.read_bytes() == b"## Structural Context\n"
+    heading = f"### {codemap_batch.HEADINGS[family]}: pkg.alpha\n"
+    assert stage.read_bytes().startswith(b"## Structural Context\n" + heading.encode())
 
 
 @pytest.mark.parametrize("ending", [pytest.param(b"\n", id="lf"), pytest.param(b"\r\n", id="crlf")])
@@ -870,8 +916,8 @@ def test_helper_never_writes_the_stage(tmp_path: Path, shim: Path) -> None:
     assert stage.read_bytes() == before
 
 
-def test_no_codemap_py_on_path_stages_headers_only(tmp_path: Path, shim: Path) -> None:
-    """Without the CLI every query stays unanswered and the module headers are all that is staged."""
+def test_no_codemap_py_on_path_marks_queries_unanswered(tmp_path: Path, shim: Path) -> None:
+    """Without the CLI every staged position names the query that could not run."""
     stage = _stage(tmp_path / "work", "pkg.alpha\n")
     environment = _environment(stage.parent, shim)
     environment["PATH"] = str(tmp_path / "empty")
@@ -896,7 +942,10 @@ def test_no_codemap_py_on_path_stages_headers_only(tmp_path: Path, shim: Path) -
         timeout=60,
     )
 
-    assert (done.returncode, done.stdout) == (0, b"### QA queries: pkg.alpha\n\n")
+    assert (done.returncode, done.stdout) == (
+        0,
+        b"### QA queries: pkg.alpha\nunanswered: mock-rdeps\nunanswered: uncovered\n\n",
+    )
     assert _calls(stage.parent) == []
 
 

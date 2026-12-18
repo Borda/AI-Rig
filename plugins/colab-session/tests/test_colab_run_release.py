@@ -209,6 +209,22 @@ class TestDownVerdict:
         assert outcome.lines[-2:] == ["NEXT=report-and-stop", "RELEASE=unverified"]
         assert f" stop={colab_run.CLI_COMMAND} stop -s gpu-t4-s-ep1" in outcome.text
 
+    def test_down_explains_unproven_endpoint_after_counting_scan(self, harness: Harness) -> None:
+        """A successful listing leaves ownership in doubt without implying the CLI was blocked."""
+        harness.approve()
+        harness.fake.new_outcomes = ["lost"]
+        harness.call("up")
+        endpoint = harness.fake.assign("notebook")
+        harness.environ.update(CODEX_SANDBOX_NETWORK_DISABLED="1")
+        outcome = harness.call("down")
+        assert (outcome.code, _verdict(outcome)) == (colab_run.Exit.INFRA, "unverified")
+        assert outcome.value("CANDIDATE") == (
+            f"{endpoint} registry=airig-demo-1 ownership=unproven stop={colab_run.CLI_COMMAND} stop -s {endpoint}"
+        )
+        assert f"ownership of {endpoint} is unproven" in outcome.text
+        assert outcome.value("SANDBOX") is None
+        assert harness.fake.commands("stop") == []
+
     def test_unresolved_attempt_is_unverified_until_it_settles(self, harness: Harness) -> None:
         """An allocation whose runtime may still appear keeps the run unreleased, even with nothing listed under its
         name.
@@ -227,6 +243,7 @@ class TestDownVerdict:
             "transport",
             "unverified",
         )
+        assert "allocation attempt airig-demo-1 is still pending" in early.text
         assert (settled.code, _verdict(settled)) == (0, "none-held")
 
 

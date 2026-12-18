@@ -1,7 +1,7 @@
 """Tests for ``bin/commit_all_items.py``.
 
-``subprocess.run`` and module-level ``which`` are replaced — no real ``git`` invocations. ``build_commit_message`` is
-tested directly as a pure function. Stdin, counts, and optional ``--codex`` / summaries-file paths are covered via
+``run_inherited`` and module-level ``find_on_path`` are replaced — no real ``git`` invocations. ``build_commit_message``
+is tested directly as a pure function. Stdin, counts, and optional ``--codex`` / summaries-file paths are covered via
 direct ``main(argv)`` calls.
 """
 
@@ -14,12 +14,13 @@ from unittest import mock
 
 import commit_all_items as cai
 import pytest
+import resolve_commit_hooks
 
 
 @pytest.fixture(name="fake_git")
 def _fake_git(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
-    """Patch ``subprocess.run`` and ``which`` with a fake git that reports staged changes; return the recorded argv
-    lists.
+    """Patch ``run_inherited`` and ``find_on_path`` with a fake git that reports staged changes; return the recorded
+    argv lists.
 
     Every command exits 0 except ``git diff``, which exits 1 (changes present) so the commit path is taken.
     """
@@ -31,8 +32,9 @@ def _fake_git(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
         recorded.append(list(cmd))
         return subprocess.CompletedProcess(cmd, 1 if cmd[1:2] == ["diff"] else 0, stdout="")
 
-    monkeypatch.setattr(cai.subprocess, "run", _fake_run)
-    monkeypatch.setattr(cai, "which", lambda _: "/fake/git")
+    monkeypatch.setattr(cai, "run_inherited", _fake_run)
+    monkeypatch.setattr(resolve_commit_hooks, "run_inherited", _fake_run)
+    monkeypatch.setattr(cai, "find_on_path", lambda _: "/fake/git")
     return recorded
 
 
@@ -83,13 +85,13 @@ class TestArgs:
     def test_help_exits_0_without_git(self, monkeypatch: pytest.MonkeyPatch, flag: str) -> None:
         """Help is printed and the process exits 0 without invoking Git or any other subprocess."""
         called: list[Any] = []
-        monkeypatch.setattr(cai.subprocess, "run", lambda *a, **k: called.append(a))
+        monkeypatch.setattr(cai, "run_inherited", lambda *a, **k: called.append(a))
         with pytest.raises(SystemExit) as exc:
             cai.main([flag])
         assert exc.value.code == 0
         assert called == []
 
-    @mock.patch.object(cai, "which", autospec=True, return_value=None)
+    @mock.patch.object(cai, "find_on_path", autospec=True, return_value=None)
     def test_git_missing_raises(self, mock_which) -> None:
         """A missing ``git`` binary raises ``FileNotFoundError`` naming git instead of failing later."""
         with pytest.raises(FileNotFoundError, match="git"):
@@ -179,8 +181,9 @@ class TestCommit:
         assert "3 as-suggested, 1 self-resolved, 0 rejected" in msg
         assert "Co-authored-by: Codex <codex@openai.com>" in msg
 
-    @mock.patch.object(cai.subprocess, "run", autospec=True, side_effect=_time_out_on_commit)
-    @mock.patch.object(cai, "which", autospec=True, return_value="/fake/git")
+    @mock.patch.object(resolve_commit_hooks, "run_inherited", new=_time_out_on_commit)
+    @mock.patch.object(cai, "run_inherited", autospec=True, side_effect=_time_out_on_commit)
+    @mock.patch.object(cai, "find_on_path", autospec=True, return_value="/fake/git")
     def test_commit_timeout_exits_1_without_traceback(
         self, mock_which: mock.Mock, mock_run: mock.Mock, capsys: pytest.CaptureFixture[str]
     ) -> None:

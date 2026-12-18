@@ -50,7 +50,7 @@ Divide each count by the previous open count. A dash means no denominator. Exclu
 
 Every finding the loop records (schema 2), open, fixed or rejected, carries `found` (what is wrong, one line), `evidence` (file and line, or command output) and `why` (the consequence if left), unless it repeats its previous occurrence exactly (same status, severity and entries). A missing entry is rejected with `finding-missing-found`, `finding-missing-evidence` or `finding-missing-why`. Schema 1 ledgers stay readable.
 
-The parent derives `origin: resolver-edit` only from added or changed ranges in `git diff -U0` between the two snapshots, including lines within five lines of those ranges. Use `origin: original-change` for the change as first written and `origin: earlier-snapshot` for earlier coverage gaps. Missing origins remain readable and appear as `origin-unknown` when the split is uncertain.
+The parent uses `git diff -U0` between the two snapshots to identify candidates on or within five lines of an added or changed resolver line in the same file. Assign `origin: resolver-edit` and apply the regression stop only when the counterexample passes on the earlier snapshot and fails on the current one, or, where no safe run exists, a cited source comparison proves the resolver change is necessary for the failure. A failure the earlier snapshot already shows is `earlier-snapshot`, even on a changed line. A failure neither check can date is `undated`. Cite the ranges and runs, never infer from judgment. Use `origin: original-change` for the change as first written and `origin: earlier-snapshot` for earlier coverage gaps. Missing origins remain readable and appear as `origin-unknown` when the split is uncertain.
 
 Record `generation: N` on each finding. Start at zero for the original change. A resolver regression inherits the fixed finding's generation plus one. At generation two or higher the checker refuses `fixed`. Revert that chain to the last reviewed bytes and record `escalate` or `reject` with the reason in the handoff. A revert adds no lines, so the chain cannot produce generation three.
 
@@ -58,7 +58,9 @@ Record `generation: N` on each finding. Start at zero for the original change. A
 
 `converged`, `slow`, `plateau`, `non-converging`, `round-limit`, `unavailable-reviewer`, `authority-required`, `drift`.
 
-Continue after a blocking stop only with user approval in a replacement run. Cite the prior run ID, the share or trigger that stopped it and the changed tactic in the continuation handoff or `loop-evidence.json`.
+Continue after a blocking stop only with user approval in a replacement run of the same skill. Cite the prior run ID, the share or trigger that stopped it and the changed tactic in the continuation handoff or `loop-evidence.json`. Before starting the replacement baseline, call `rig_evidence` on the new run with `action: "record"` and `decision: "replacement-run: <stopped run ID>"`. This decision identifies the prior ledger for `rig_loop`. Without it the tool treats the baseline as a fresh run.
+
+The replacement baseline must list every open finding of the stopped run, including inherited findings, with the same signature and severity. Carry it as `open` with `origin: earlier-snapshot` (its earlier attribution stays in the stopped ledger), or record it as `fixed` or `rejected` with an `independent: <reviewer and proof of closure>` line in `evidence` before any `probe:` output. The parent verifies the independent evidence before submission. The tool checks the recorded entries and refuses an incomplete baseline.
 
 Security or critical residue blocks completion. `round-limit` is a safety ceiling, not a success state.
 

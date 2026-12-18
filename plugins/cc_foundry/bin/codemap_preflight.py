@@ -44,10 +44,9 @@ Exit status: that of the last step run, as the bash block's last command set it;
 exit 2.
 
 On native Windows ``codemap-py`` is a ``.cmd`` launcher, and ``cmd.exe`` reads ``&``, ``|``, ``%``, ``^``, quotes and
-redirections in its arguments as command syntax that no quoting by ``subprocess`` neutralizes. A query whose arguments
-hold any character outside ASCII letters, digits and ``_ . : / \\ @ + -`` and space is therefore not passed to a batch
-launcher at all: it is reported as refused (status 126) instead, so a reviewed path such as ``tests/R&D/test_api.py``
-stays data.
+redirections in its arguments as command syntax. Batch queries allow ASCII letters, digits, spaces and
+``_ . : / \\ @ + ~ -``. Fixture paths also allow non-modifier Unicode letters and decimal digits after checking Windows
+code-page conversions. Unsafe arguments such as ``tests/R&D/test_api.py`` are refused before launch (status 126).
 
 Executables (``codemap-py`` and ``git``) are looked up on ``PATH`` only. On native Windows ``shutil.which`` and a bare
 program name both try the current directory first, so a reviewed checkout holding ``codemap-py.exe`` would run in place
@@ -264,7 +263,7 @@ def _run_query(codemap: str, query: Query) -> QueryResult:
     A batch launcher (``.cmd``/``.bat``) receives the query only when every argument is plain data to ``cmd.exe``;
     otherwise nothing runs and the result is refused with status 126.
     """
-    if not launcher_accepts(codemap, query):
+    if not launcher_accepts(codemap, query, unicode_paths=query[0] == "fixture-graph"):
         reason = "an argument holds characters a batch launcher would read as command syntax; not run"
         return QueryResult(query, _STATUS_REFUSED, "", reason)
     result = _run([codemap, "query", *query], _QUERY_TIMEOUT_S)

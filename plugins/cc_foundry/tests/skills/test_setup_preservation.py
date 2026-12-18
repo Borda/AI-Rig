@@ -9,6 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import build_blueprint_manifest as bbm
 import pytest
 from _hook_env import _bash_runs_posix_script, _symlinks_supported
 
@@ -52,7 +53,8 @@ def setup_home(tmp_path: Path, request: pytest.FixtureRequest) -> dict[str, str]
     canonical = _PLUGIN.parent / "cc_oss/bin/parse-skill-flags.py"
     parser = canonical if canonical.is_file() else _PLUGIN / "bin/parse-skill-flags.py"
     shutil.copyfile(parser, installed / "bin/parse-skill-flags.py")
-    for writer in ("write_sentinel.py", "_sentinel_io.py"):
+    shutil.copyfile(_PLUGIN / "CLAUDE.src.md", installed / "CLAUDE.src.md")
+    for writer in ("write_sentinel.py", "_sentinel_io.py", "setup_policy.py"):
         shutil.copyfile(_PLUGIN / "bin" / writer, installed / "bin" / writer)
     (tmp_path / ".claude/plugins/installed_plugins.json").write_text(
         json.dumps({"plugins": {"foundry@borda-ai-rig": [{"installPath": installed.as_posix()}]}}), encoding="utf-8"
@@ -66,6 +68,7 @@ def setup_home(tmp_path: Path, request: pytest.FixtureRequest) -> dict[str, str]
         "USERPROFILE": str(tmp_path),
         "TMPDIR": tmp_path.as_posix(),
         "CLAUDE_PLUGIN_ROOT": _PLUGIN.as_posix(),
+        "TEST_INSTALL": installed.as_posix(),
         "CLAUDE_CODE_SESSION_ID": "preserve",
         "CSID": "preserve",
         "ARGUMENTS": "--approve",
@@ -90,6 +93,14 @@ def _run(env: dict[str, str], block: str, prefix: str = "") -> subprocess.Comple
 def _apply_hook_filter(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
     """Run the shipped apply classifier, a fixed block with the literal ``--apply``."""
     return _run(env, _blocks("## Step 3:")[2])
+
+
+@pytest.mark.parametrize("index", [0, 1, 2])
+def test_policy_branch_admitted_by_blueprint(index: int) -> None:
+    """Setup can run each policy operation under its installed plugin's complete-block permission."""
+    command = bbm.normalize(_blocks("## Step 12:")[index])
+    entries, _ = bbm.block_entries(command, _SKILL.name, plugin_name="foundry")
+    assert entries.get(bbm.sha256_text(command), {}).get("kind") == "block", bbm.unlisted_command(command)
 
 
 def test_hook_cleanup_uses_the_scoped_settings_helper() -> None:
@@ -169,11 +180,12 @@ def test_claude_blocks_require_resolved_root(setup_home: dict[str, str], heading
     """Missing root state stops each CLAUDE.md path before it offers or performs a write."""
     home = Path(setup_home["HOME"])
     (home / "setup-plugin-root-preserve").unlink()
+    (Path(setup_home["TEST_INSTALL"]) / ".orphaned_at").touch()
     live = home / ".claude/CLAUDE.md"
     live.write_text("my policy", encoding="utf-8")
     result = _run(setup_home, _blocks(heading)[index])
     assert result.returncode != 0
-    assert "PLUGIN_ROOT" in result.stdout
+    assert "PLUGIN_ROOT" in result.stdout + result.stderr or "foundry" in result.stderr
     assert live.read_text(encoding="utf-8") == "my policy"
     assert not list(live.parent.glob("CLAUDE.md.bak-*"))
 
@@ -193,20 +205,66 @@ def test_claude_replacement_stops_when_backup_fails(setup_home: dict[str, str]) 
 
 @pytest.mark.integration
 @_SHELL
-@pytest.mark.parametrize("index", [0, 1, 2])
-def test_claude_write_failure_is_reported(setup_home: dict[str, str], index: int) -> None:
-    """Every CLAUDE.md copy propagates a failed write without a success message."""
+def test_claude_write_failure_is_reported(setup_home: dict[str, str]) -> None:
+    """A failed CLAUDE.md backup copy stops replacement without a success message."""
     live = Path(setup_home["HOME"]) / ".claude/CLAUDE.md"
     live.write_text("my policy", encoding="utf-8")
-    # the side-by-side copy is an exclusive create, so its write failure is injected into that call
-    failing_create = (
-        f'python() {{ case "$*" in *O_EXCL*) return 1;; *) "{Path(sys.executable).as_posix()}" "$@";; esac; }}\n'
-    )
-    prefix = failing_create if index == 2 else "cp() { return 1; }\n"
-    result = _run(setup_home, _blocks("## Step 12:")[index], prefix)
+    result = _run(setup_home, _blocks("## Step 12:")[1], "cp() { echo 'copy failed' >&2; return 1; }\n")
     assert result.returncode != 0
+    assert "copy failed" in result.stderr
     assert "wrote:" not in result.stdout
     assert live.read_text(encoding="utf-8") == "my policy"
+
+
+@pytest.mark.integration
+@_SHELL
+@pytest.mark.parametrize(
+    ("index", "name", "message"),
+    [
+        pytest.param(0, "CLAUDE.md", "copy incomplete", id="live-policy"),
+        pytest.param(2, "CLAUDE.src.md", "side-by-side copy not written", id="merge-notes"),
+    ],
+)
+def test_policy_create_preserves_concurrent_edits(
+    setup_home: dict[str, str], index: int, name: str, message: str
+) -> None:
+    """A file created after preflight survives the exclusive write attempt."""
+    live = Path(setup_home["HOME"]) / ".claude/CLAUDE.md"
+    prepare = 'printf policy > "$HOME/.claude/CLAUDE.md"\n' if index == 2 else ""
+    # the side-by-side copy is an exclusive create, so its write failure is injected into that call
+    failing_create = (
+        f'python() {{ case "$*" in *" create "*) printf notes > "$HOME/.claude/{name}";; esac\n'
+        f'"{Path(sys.executable).as_posix()}" "$@"; }}\n'
+    )
+    result = _run(setup_home, _blocks("## Step 12:")[index], prepare + failing_create)
+    assert result.returncode != 0
+    assert "wrote:" not in result.stdout
+    assert message in result.stdout
+    assert live.with_name(name).read_bytes() == b"notes"
+    assert live.read_bytes() == (b"policy" if index == 2 else b"notes")
+
+
+@pytest.mark.integration
+@_SHELL
+@pytest.mark.parametrize(
+    ("index", "name", "mode"),
+    [
+        pytest.param(1, "CLAUDE.md", 0o600, id="retain-live-mode"),
+        pytest.param(2, "CLAUDE.src.md", 0o644, id="reset-side-mode"),
+    ],
+)
+def test_policy_staging_without_inline_python(setup_home: dict[str, str], index: int, name: str, mode: int) -> None:
+    """Run the shipped helper with inline Python disabled and check each destination's mode."""
+    dest = Path(setup_home["HOME"]) / ".claude" / name
+    dest.write_bytes(b"my policy")
+    dest.chmod(0o600)
+    prefix = f'umask 022\npython() {{ [ "$2" != "-c" ] || return 42\n"{Path(sys.executable).as_posix()}" "$@"; }}\n'
+    result = _run(setup_home, _blocks("## Step 12:")[index], prefix)
+    assert result.returncode == 0, result.stderr
+    assert dest.read_bytes() == (_PLUGIN / "CLAUDE.src.md").read_bytes()
+    assert os.name == "nt" or dest.stat().st_mode & 0o777 == mode
+    (backup,) = dest.parent.glob(f"{name}.bak-*")
+    assert backup.read_bytes() == b"my policy"
 
 
 @pytest.mark.integration
@@ -286,6 +344,34 @@ def test_side_copy_preserves_linked_live_policy(setup_home: dict[str, str]) -> N
 @pytest.mark.integration
 @_SHELL
 @_LINK
+def test_policy_backup_survives_cache_purge(setup_home: dict[str, str]) -> None:
+    """Replacing a linked policy preserves its bytes after the old plugin version is purged."""
+    claude = Path(setup_home["HOME"]) / ".claude"
+    old = claude / "plugins/cache/borda-ai-rig/foundry/0.9.0"
+    (old / ".claude-plugin").mkdir(parents=True)
+    (old / ".claude-plugin/plugin.json").write_bytes(b'{"name":"foundry"}')
+    (old / ".orphaned_at").write_bytes(b"1")
+    target = old / "CLAUDE.src.md"
+    original = b"old policy\r\n"
+    target.write_bytes(original)
+    live = claude / "CLAUDE.md"
+    live.symlink_to(target)
+
+    replaced = _run(setup_home, _blocks("## Step 12:")[1])
+    assert replaced.returncode == 0, replaced.stderr
+    assert target.read_bytes() == original
+    assert live.read_bytes() == (_PLUGIN / "CLAUDE.src.md").read_bytes()
+    purged = _run(setup_home, _blocks("## Step 11:")[1].replace("<N>", "1"))
+    assert purged.returncode == 0, purged.stderr
+    assert not old.exists()
+    (backup,) = claude.glob("CLAUDE.md.bak-*")
+    assert not backup.is_symlink()
+    assert backup.read_bytes() == original
+
+
+@pytest.mark.integration
+@_SHELL
+@_LINK
 def test_claude_dangling_link_is_never_written_through(setup_home: dict[str, str]) -> None:
     """A CLAUDE.md link whose target is missing counts as the user's entry, not as an absent file."""
     home = Path(setup_home["HOME"])
@@ -320,11 +406,9 @@ def test_purge_avoids_reading_fifo(setup_home: dict[str, str]) -> None:
 
 @pytest.mark.integration
 @_SHELL
-def test_claude_missing_source_stops_setup(setup_home: dict[str, str], tmp_path: Path) -> None:
+def test_claude_missing_source_stops_setup(setup_home: dict[str, str]) -> None:
     """A plugin root without CLAUDE.src.md fails Step 12 and is never routed to the final report."""
-    fake_root = tmp_path / "fake-plugin-root"
-    fake_root.mkdir()
-    (tmp_path / "setup-plugin-root-preserve").write_text(fake_root.as_posix() + "\n", encoding="utf-8")
+    (Path(setup_home["TEST_INSTALL"]) / "CLAUDE.src.md").unlink()
     result = _run(setup_home, _blocks("## Step 12:")[0])
     assert result.returncode == 1
     assert "! CLAUDE.src.md missing — live file unchanged" in result.stdout
@@ -420,12 +504,8 @@ def test_side_by_side_replaces_a_link_to_the_live_file(setup_home: dict[str, str
 def test_unreadable_source_leaves_no_claude_file_behind(setup_home: dict[str, str]) -> None:
     """A source that cannot be read stops Step 12 before the destination is created, so no empty file is left."""
     home = Path(setup_home["HOME"])
-    fake_root = home / "fake-root"
-    fake_root.mkdir()
-    source = fake_root / "CLAUDE.src.md"
-    source.write_text("shipped", encoding="utf-8")
+    source = Path(setup_home["TEST_INSTALL"]) / "CLAUDE.src.md"
     source.chmod(0)
-    (home / "setup-plugin-root-preserve").write_text(fake_root.as_posix() + "\n", encoding="utf-8")
     try:
         result = _run(setup_home, _blocks("## Step 12:")[0])
     finally:
@@ -957,7 +1037,10 @@ def test_purge_report_block_reports_a_missing_source_without_replacing_the_purge
 @_SHELL
 def test_policy_partial_write_stops_setup(setup_home: dict[str, str]) -> None:
     """A failed writer leaving bytes behind cannot select the user-save branch."""
-    prefix = 'python() { printf partial > "$HOME/.claude/CLAUDE.md"; return 1; }\n'
+    prefix = (
+        'python() { case "$*" in *" create "*) printf partial > "$HOME/.claude/CLAUDE.md"; return 1;; esac\n'
+        f'"{Path(sys.executable).as_posix()}" "$@"; }}\n'
+    )
     result = _run(setup_home, _blocks("## Step 12:")[0], prefix)
     assert result.returncode != 0
     assert "copy incomplete" in result.stdout
@@ -971,16 +1054,15 @@ def test_policy_partial_write_stops_setup(setup_home: dict[str, str]) -> None:
 def test_policy_copy_preserves_link_when_source_disappears(setup_home: dict[str, str], destination: str) -> None:
     """Losing the shipped source after preflight leaves the original link and its referent intact."""
     home = Path(setup_home["HOME"])
-    source = home / "CLAUDE.src.md"
+    source = Path(setup_home["TEST_INSTALL"]) / "CLAUDE.src.md"
     source.write_bytes(b"shipped")
-    (home / "setup-plugin-root-preserve").write_text(home.as_posix() + "\n", encoding="utf-8", newline="\n")
     live = home / ".claude" / destination
     target = live.with_name("custom")
     target.write_bytes(b"custom policy")
     live.symlink_to(target.name)
     prefix = (
-        'python() { case "$*" in *"$HOME/CLAUDE.src.md"*) '
-        'mv "$HOME/CLAUDE.src.md" "$HOME/unavailable" || return 1;; esac; '
+        'python() { case "$*" in *"$TEST_INSTALL/CLAUDE.src.md"*) '
+        'mv "$TEST_INSTALL/CLAUDE.src.md" "$HOME/unavailable" || return 1;; esac; '
         f'"{Path(sys.executable).as_posix()}" "$@"; }}\n'
     )
     index = 1 if destination == "CLAUDE.md" else 2

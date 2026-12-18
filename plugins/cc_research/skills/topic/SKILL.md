@@ -316,7 +316,8 @@ Follow `modes/plan.md` (loaded above) and execute its workflow.
 **Hard gate**: check "Print report header" task status before anything else here. Not `completed` → the delivery block has not been built yet — go back and do it now (Step 3 / team.md / plan.md, whichever path ran), then mark the task `completed`, before calling `AskUserQuestion` below. `hooks/enforce-topic-header.js` backs this gate structurally — the `AskUserQuestion` below is denied outright while the run's report file is absent or empty on disk.
 
 ```bash
-rm -f .temp/state/skill-contract.md  # clear contract — topic research complete (compaction-contract.md §Lifecycle)  # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --clear || exit $?  # clear contract — topic research complete (compaction-contract.md §Lifecycle)  # timeout: 5000
 ```
 
 Call `AskUserQuestion` tool — do NOT write options as plain text first. Map options directly into tool call arguments:

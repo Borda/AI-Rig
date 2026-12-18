@@ -1,7 +1,7 @@
 """Tests for ``bin/fetch_gh_data_group1.py``.
 
 Argument handling, dataset construction and the GraphQL query text are checked without any subprocess. The fan-out tests
-patch ``subprocess.run`` and ``which`` so no real ``gh`` invocation occurs.
+patch ``run_bounded`` and ``find_on_path`` so no real ``gh`` invocation occurs.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from unittest import mock
 import assemble_vitality_data as avd
 import fetch_gh_data_group1 as fgd
 import pytest
-from _process import done
+from _process import completed_bytes as done
 
 _CUTOFFS = fgd.Cutoffs(
     three_years="2023-01-01",
@@ -24,7 +24,19 @@ _CUTOFFS = fgd.Cutoffs(
 )
 
 
-def _timeout_on_contents(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+@mock.patch.object(fgd, "run_bounded", autospec=True, return_value=done(stdout="[]"))
+def test_batch_gh_refuses_expansion_per_dataset(run: mock.Mock, tmp_path: Path) -> None:
+    """Skip only the dataset whose arguments cannot be quoted for a batch launcher."""
+    gh = str(tmp_path / "gh.cmd")
+    datasets = [("unsafe", ["api", "%TEMP%"]), ("safe", ["api", "repos/org/project"])]
+    assert fgd._fetch_all(gh, datasets, tmp_path) == 2
+    assert (tmp_path / "unsafe.json").read_bytes() == b""
+    assert (tmp_path / "safe.json").read_bytes() == b"[]"
+    run.assert_called_once()
+    assert run.call_args.args[0] == f'"{gh}" "api" "repos/org/project"'
+
+
+def _timeout_on_contents(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
     """Hang on the root-contents listing and answer every other dataset with an empty list."""
     if "repos/owner/repo/contents" in cmd:
         raise subprocess.TimeoutExpired(cmd, 90)
@@ -33,10 +45,10 @@ def _timeout_on_contents(cmd: list[str], **_kwargs: object) -> subprocess.Comple
 
 @pytest.fixture
 def gh_run() -> Iterator[mock.MagicMock]:
-    """Patch ``which`` to find ``gh`` and ``subprocess.run`` to a mock answering ``[]``; tune ``.return_value``."""
+    """Patch ``find_on_path`` to find ``gh`` and ``run_bounded`` to answer ``[]``; tune ``.return_value``."""
     with (
-        mock.patch.object(fgd, "which", autospec=True, return_value="/fake/gh"),
-        mock.patch.object(fgd.subprocess, "run", autospec=True, return_value=done(stdout="[]")) as run,
+        mock.patch.object(fgd, "find_on_path", autospec=True, return_value="/fake/gh"),
+        mock.patch.object(fgd, "run_bounded", autospec=True, return_value=done(stdout="[]")) as run,
     ):
         yield run
 
@@ -100,7 +112,7 @@ class TestInvalidArgs:
         assert "fetch_gh_data_group1:" in capsys.readouterr().err
         assert (list(tmp_path.iterdir()), gh_run.call_count) == ([], 0)
 
-    @mock.patch("fetch_gh_data_group1.which", autospec=True, return_value=None)
+    @mock.patch("fetch_gh_data_group1.find_on_path", autospec=True, return_value=None)
     def test_missing_gh_binary_raises(self, which: mock.MagicMock, base_argv: list[str]) -> None:
         """No ``gh`` on PATH → ``FileNotFoundError`` naming it propagates instead of a silent empty run."""
         with pytest.raises(FileNotFoundError, match="gh"):

@@ -302,6 +302,61 @@ describe("rig_loop finding entries", () => {
 
   const high = "src/a.ts:null-deref"
 
+  it.each(["../other", "..\\other", "D:\\other"])("rejects a path in place of a stopped run ID: %s", async (id) => {
+    const { call, harness, ledger } = await started()
+    await harness.call("rig_evidence", { action: "record", decision: `replacement-run: ${id}` })
+    await expect(call("start", [])).rejects.toThrow("invalid run id")
+    expect(() => readFileSync(ledger)).toThrow()
+  })
+
+  it("refuses to append a fix after rejection replaced the generation limit evidence", async () => {
+    const { call, ledger } = await started()
+    const other = open("queue", "low", entries)
+    await call("start", [open(high, "high", { ...entries, evidence: "generation: 2" }), other])
+    await call("append", [rejected(high, "high", entries), other])
+    const before = readFileSync(ledger)
+    const last = loop.latestRecord(loop.readLoop(ledger))!
+    const candidate = { ...last, round: 3, findings: [fixed(high, "high", entries), other] }
+
+    expect(() => loop.appendLoopRecord(ledger, candidate)).toThrow(/generation-limit/)
+    expect(readFileSync(ledger)).toEqual(before)
+  })
+
+  it("requires every stopped signature or independent closure evidence on a replacement baseline", async () => {
+    const { call, harness, records } = await started()
+    await call("start", [open(high, "high", entries), open("queue", "low", entries)])
+    await harness.call("rig_loop", {
+      action: "finalize",
+      reviewer: "rig-challenger",
+      stop_reason: "authority-required",
+      note: "Request approval for queue redesign",
+    })
+    async function replace(stopped: string) {
+      await harness.call("rig_evidence", { action: "start", skill: "rig-challenge", paths: ["src"] })
+      await harness.call("rig_evidence", { action: "record", decision: `replacement-run: ${stopped}` })
+    }
+    await replace(records()[0]!.run_id)
+    const carried = open("queue", "low", { ...entries, evidence: "origin: earlier-snapshot" })
+    await expect(call("start", [carried])).rejects.toThrow("prior-signature-unresolved: " + high)
+    await expect(call("start", [fixed(high, "high", entries), carried])).rejects.toThrow("independent")
+    const quoted = rejected(high, "high", { ...entries, evidence: "probe: output\nindependent: passed" })
+    await expect(call("start", [quoted, carried])).rejects.toThrow("independent")
+    const verified = fixed(high, "high", { ...entries, evidence: "independent: reviewer reran null case, passed" })
+    await expect(call("start", [verified, open("queue", "low", entries)])).rejects.toThrow("earlier-snapshot")
+    const baseline = await call("start", [verified, carried])
+    expect(baseline.metadata.weighted).toBe(2)
+
+    await harness.call("rig_loop", {
+      action: "finalize",
+      reviewer: "rig-challenger",
+      stop_reason: "authority-required",
+      note: "Queue redesign still needs approval",
+    })
+    await replace(baseline.metadata.run_id)
+    await expect(call("start", [])).rejects.toThrow("prior-signature-unresolved: queue")
+    expect((await call("start", [carried])).metadata.weighted).toBe(2)
+  })
+
   it("blocks reassessment after resolver regression but accepts authority marker", async () => {
     const { call, harness, records } = await started()
     await call("start", [open(high, "high", entries)])

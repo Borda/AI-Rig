@@ -20,9 +20,18 @@ from unittest import mock
 
 import pytest
 from _artifact_files import read_json
-from _final_handoff_support import load_finalizer, load_shared_validator, write_schema_v2_assess
+from _final_handoff_support import SHARED_VALIDATOR, load_finalizer, load_shared_validator, write_schema_v2_assess
 from _modules import load_module
-from test_loop_review_evidence import _loop_evidence_run, _read_ledger, _rewrite_native_outputs, _write_ledger
+from test_loop_review_evidence import (
+    _continuation_request,
+    _ledger_digest,
+    _loop_evidence_run,
+    _read_ledger,
+    _rebind_review,
+    _rewrite_native_outputs,
+    _set_evidence,
+    _write_ledger,
+)
 from test_loop_review_evidence import _validator as _load_loop_validator
 
 BINDING_KEYS = ("handoff_sha256", "rendered_sha256")
@@ -249,6 +258,18 @@ def _write_loop(
     ]
     _bind_handoff(tmp_path, result_path, result, handoff)
     return result_path
+
+
+def _link_prior(path: Path, ledger: dict[str, Any], prior: Path) -> dict[str, str]:
+    """Write the continuation ledger and return the matching evidence origin."""
+    digest = _ledger_digest(prior)
+    link = {
+        "schema_version": 3,
+        "prior_ledger": prior.relative_to(path.parent).as_posix(),
+        "prior_ledger_digest": digest,
+    }
+    _write_ledger(path, ledger | link)
+    return {"kind": "continuation", "caller_run": prior.parent.resolve().as_posix(), "prior_ledger_sha256": digest}
 
 
 def _downgrade_evidence_to_schema_one(evidence: dict[str, Any]) -> None:
@@ -1168,6 +1189,108 @@ class TestLoopClosure:
         mutate(tmp_path, result_path)
 
         _assert_rejected(tmp_path, result_path, "adversarial-loop-")
+
+    @pytest.mark.parametrize(
+        ("candidate", "current"),
+        [pytest.param(True, False, id="candidate"), pytest.param(False, True, id="current")],
+    )
+    def test_pass_requires_ancestor_verdict(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, candidate: bool, current: bool
+    ) -> None:
+        """A valid archived pass omitting an ancestor cannot become a fresh clean result."""
+        evidence: dict[str, Any] = {}
+        result = read_json(_write_loop(tmp_path, monkeypatch, evidence_out=evidence))
+        ledger = _read_ledger(tmp_path / "loop-ledger.json")
+        prior = tmp_path / "prior" / "loop-ledger.json"
+        ancestor = prior.parent / "prior" / "loop-ledger.json"
+        ancestor.parent.mkdir(parents=True)
+        original = copy.deepcopy(ledger)
+        original["rounds"][0]["findings"] = [
+            {"signature": "guard", "tier": "high", "structural": False, "disposition": "open", "evidence": ["absent"]}
+        ]
+        _write_ledger(ancestor, original)
+        link = _link_prior(prior, ledger, ancestor)
+        _dump(prior.with_name("loop-evidence.json"), {"origin": link})
+        origin = _link_prior(tmp_path / "loop-ledger.json", ledger, prior)
+        request = _continuation_request([])
+        _rebind_review(tmp_path, evidence["fixture"], request=request, coverage_paths=["widget.py"])
+        _set_evidence(tmp_path, origin=origin, request=request)
+        result["metadata"]["challenge_origin"] = origin
+        gates = read_json(tmp_path / "gates.json")
+        # Builders reload adversarial_loop by path. Keep a single bound prior type for both validators.
+        validator = load_module(
+            "codex_rig_loop_review_result", SHARED_VALIDATOR.with_name("review_evidence_validation.py")
+        )
+
+        assert validator._validate_adversarial_loop(result, tmp_path, gates, candidate=False) is not None
+        with pytest.raises(SystemExit, match=r"^prior-signature-unresolved:guard$"):
+            validator._validate_adversarial_loop(result, tmp_path, gates, candidate=candidate, current_result=current)
+
+    @pytest.mark.parametrize(
+        ("origin", "exit_code", "error"),
+        [
+            pytest.param("resolver-edit", 0, "", id="carried-regression"),
+            pytest.param("original-change", 1, "adversarial-loop-summary-mismatch", id="no-regression"),
+        ],
+    )
+    def test_archived_resolver_stop_requires_carried_regression(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: str, exit_code: int, error: str
+    ) -> None:
+        """Only a carried regression explains the historical stop, and all score evidence must still match."""
+        findings = [
+            {
+                "signature": "missing-guard",
+                "tier": "high",
+                "structural": False,
+                "disposition": "open",
+                "evidence": ["invariant: missing-guard holds", f"origin: {origin}", "Guard absent at widget.py:1"],
+            }
+        ]
+        evidence: dict[str, Any] = {}
+        candidate = _write_loop(tmp_path, monkeypatch, findings=findings, evidence_out=evidence)
+        ledger = _read_ledger(tmp_path / "loop-ledger.json")
+        prior = tmp_path / "prior" / "loop-ledger.json"
+        prior.parent.mkdir()
+        _write_ledger(prior, ledger)
+        link = _link_prior(tmp_path / "loop-ledger.json", ledger, prior)
+        request = _continuation_request(findings)
+        _rebind_review(tmp_path, evidence["fixture"], findings, request=request, coverage_paths=["widget.py"])
+        _set_evidence(tmp_path, origin=link, request=request)
+        _fail_review_gate(tmp_path)
+        result = read_json(candidate)
+        result.update(
+            status="fail", checks_failed=["review"], findings={"critical": 0, "high": 1, "medium": 0, "low": 0}
+        )
+        counts = {"security": 0, "critical": 0, "high": 1, "medium": 0, "low": 0, "nit": 0}
+        result["metadata"]["challenge_origin"] = link
+        result["metadata"]["adversarial_loop"] = {
+            "status": "stopped",
+            "reason": "resolver-edit",
+            "scores": [6],
+            "rounds": [{"index": 1, "score": 6, "counts": counts, "decision": "baseline"}],
+        }
+        handoff = _load_handoff(tmp_path)
+        handoff["outcome"]["summary"] = "Review stopped with an open guard finding."
+        cells = handoff["tables"][0]["rows"][0]["cells"]
+        cells[3], cells[7], cells[8] = "0 + 1", "0 + 6", "baseline"
+        handoff["verification"][-1] = {"check": "review", "status": "fail", "evidence": "review.stdout.txt"}
+        _record_remaining(handoff, "Guard remains missing.", "Verify the guard in a new review.")
+        archived = tmp_path / "result.json"
+        _bind_handoff(tmp_path, archived, result, handoff)
+
+        # Fixture builders reload adversarial_loop by path. The CLI keeps one bound prior type across both validators.
+        checked = subprocess.run(
+            [sys.executable, SHARED_VALIDATOR, "--skill", "challenge-resolve", "--out", tmp_path, "--result", archived],
+            capture_output=True,
+            check=False,
+            timeout=60,
+        )
+        assert checked.returncode == exit_code, checked.stderr
+        assert checked.stderr.decode("utf-8").strip() == error
+
+        result["metadata"]["adversarial_loop"]["scores"] = [0]
+        _dump(archived, result)
+        _assert_rejected(tmp_path, archived, "adversarial-loop-summary-mismatch")
 
     def test_accepts_stopped_loop_with_failed_review_and_folded_findings(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -48,7 +48,6 @@ from __future__ import annotations
 import argparse
 import os
 import re
-import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -70,29 +69,6 @@ _MARKETPLACE = "borda-ai-rig"
 _PLUGIN = "research"
 #: Path, relative to a plugin root, of the shared-docs directory this resolver locates.
 _SHARED_SUBDIR = "skills/_shared"
-
-
-def _resolve(cmd: str) -> str:
-    """Resolve executable basename to absolute path via :func:`shutil.which`.
-
-    Args:
-        cmd: Executable basename.
-
-    Returns:
-        Absolute path on ``PATH``.
-
-    Raises:
-        FileNotFoundError: When ``cmd`` is not on ``PATH``.
-
-    Examples:
-        >>> import os
-        >>> os.path.isabs(_resolve(sys.executable))
-        True
-    """
-    resolved = shutil.which(cmd)
-    if not resolved:
-        raise FileNotFoundError(f"required executable not on PATH: {cmd!r}")
-    return resolved
 
 
 def _version_key(name: str) -> tuple[int, int, int, bool, tuple[tuple[int, int | str], ...]] | None:

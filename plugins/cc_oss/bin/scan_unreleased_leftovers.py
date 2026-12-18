@@ -46,12 +46,18 @@ from __future__ import annotations
 import argparse
 import os
 import re
-import shutil
 import stat
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
+
+# Make trusted bin siblings available when the entry point runs under python -I.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 
 #: Directory names never descended into, at any depth.
 _SKIP_DIRS: frozenset[str] = frozenset(
@@ -258,14 +264,12 @@ def _git_listed(root: Path, issues: list[str]) -> list[Path] | None:
     the release gate red after the real docs are fixed. ``core.fsmonitor`` is disabled so the scan never starts a hook
     configured by the scanned repository.
     """
-    git = shutil.which("git")
+    git = find_on_path("git")
     if git is None:
         return None
     command = [git, "-c", "core.fsmonitor=false", "-C", str(root), "ls-files", "-cotd", "--exclude-standard", "-z"]
     try:
-        result = subprocess.run(  # noqa: S603 - fixed argv
-            command, capture_output=True, check=False, timeout=30, env={**os.environ, "LC_ALL": "C"}
-        )
+        result = run_bounded(program_command(command[0], command[1:]), env={**os.environ, "LC_ALL": "C"}, timeout=30)
     except (OSError, subprocess.SubprocessError) as exc:
         issues.append(f"Git file listing failed: {str(exc)!r}")
         return None

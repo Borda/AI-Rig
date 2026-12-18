@@ -41,6 +41,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import program_command, run_bounded  # noqa: E402
 from _sentinel_io import write_private_text  # noqa: E402
 
 
@@ -114,16 +115,10 @@ def project_root(timeout: int = 5) -> str:
         Absolute project-root path.
     """
     try:
-        result = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"],  # noqa: S607 - git resolved via PATH on purpose
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
+        result = run_bounded(program_command("git", ["rev-parse", "--show-toplevel"]), timeout=timeout)
+        root = result.stdout.decode("utf-8").strip()
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
         return os.getcwd()
-    root = result.stdout.strip()
     return root if result.returncode == 0 and root else os.getcwd()
 
 

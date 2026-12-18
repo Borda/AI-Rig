@@ -36,8 +36,8 @@ def provider(monkeypatch: pytest.MonkeyPatch) -> tuple[ModuleType, dict[str, Any
         calls.append(argv)
         return subprocess.CompletedProcess(argv, 0, json.dumps(responses[argv[1]]).encode(), b"")
 
-    monkeypatch.setattr(adapter.shutil, "which", lambda _: "codemap-py")
-    monkeypatch.setattr(adapter.subprocess, "run", run)
+    monkeypatch.setattr(adapter, "find_on_path", lambda _: str(ADAPTER.with_name("codemap-py")))
+    monkeypatch.setattr(adapter, "run_bounded", run)
     return adapter, responses, calls
 
 

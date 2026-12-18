@@ -34,12 +34,19 @@ from __future__ import annotations
 
 import argparse
 import re
-import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+
+#: Sibling import: bin/ is not a package. Putting it on the path resolves the shared executable lookup whether this
+#: file runs as a script, under ``python -I``, under the test conftest, or as a doctest module.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import program_command, run_bounded  # noqa: E402
 
 #: Seconds allowed for the network read of the remote branch head.
 _LS_REMOTE_TIMEOUT = 30
@@ -99,15 +106,16 @@ class ImportBound:
 
 
 def _git(args: list[str], timeout: int, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
-    """Run one git command and capture its text output."""
-    return subprocess.run(  # noqa: S603 - argv list, no shell
-        [shutil.which("git") or "git", *args],
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-        encoding="utf-8",
-        cwd=cwd,
+    """Run one git command and capture its text output.
+
+    ``git`` is looked up on ``PATH`` alone, never in the current directory; none there raises ``FileNotFoundError``.
+    """
+    proc = run_bounded(program_command("git", args), cwd=cwd, timeout=timeout)
+    return subprocess.CompletedProcess(
+        proc.args,
+        proc.returncode,
+        proc.stdout.decode("utf-8"),
+        proc.stderr.decode("utf-8"),
     )
 
 

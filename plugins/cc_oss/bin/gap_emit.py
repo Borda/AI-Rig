@@ -65,7 +65,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -79,6 +78,7 @@ if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
 import gap_ledger  # noqa: E402
+from _path_executable import program_command, run_bounded  # noqa: E402
 
 #: Ledger, staged record and identity file names inside the run directory.
 LEDGER_NAME = "gaps.jsonl"
@@ -161,16 +161,11 @@ def repo_from_url(url: str) -> str | None:
 
 def _git(*args: str) -> str:
     """Return the stripped stdout of a read-only git command in the current directory, or empty on any failure."""
-    git = shutil.which("git")
-    if git is None:
-        return ""
     try:
-        done = subprocess.run(  # noqa: S603 - fixed argv, no shell; git resolved through shutil.which
-            [git, *args], capture_output=True, text=True, timeout=15, check=False
-        )
+        done = run_bounded(program_command("git", args), timeout=15)
     except (OSError, subprocess.SubprocessError):
         return ""
-    return done.stdout.strip() if done.returncode == 0 else ""
+    return done.stdout.decode("utf-8").strip() if done.returncode == 0 else ""
 
 
 def main_worktree_root() -> Path | None:

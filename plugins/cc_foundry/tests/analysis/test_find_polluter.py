@@ -31,14 +31,15 @@ class _FakeResult:
 
     def __init__(self, stdout: str = "", stderr: str = "", returncode: int = 0) -> None:
         """Store the configured subprocess result fields."""
-        self.stdout = stdout
-        self.stderr = stderr
+        self.stdout = stdout.encode()
+        self.stderr = stderr.encode()
         self.returncode = returncode
 
 
 def _patch_run(monkeypatch: pytest.MonkeyPatch, responder: Any) -> None:
-    """Replace ``subprocess.run`` inside the module under test."""
-    monkeypatch.setattr(find_polluter.subprocess, "run", responder)
+    """Replace ``run_bounded`` inside the module under test."""
+    monkeypatch.setattr("_path_executable.find_on_path", lambda name: str(Path.cwd() / name))
+    monkeypatch.setattr(find_polluter, "run_bounded", responder)
 
 
 @pytest.fixture
@@ -48,7 +49,7 @@ def stub_pytest(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class _SearchRun:
-    """Fake ``subprocess.run`` modelling a whole CLI search where one collected test contaminates the failing one.
+    """Fake ``run_bounded`` modelling a whole CLI search where one collected test contaminates the failing one.
 
     Isolation runs pass, ``--collect-only`` prints ``collected``, and any batch holding ``polluter`` fails.
     """
@@ -76,7 +77,7 @@ def _batch_from_argsfile(argv: Sequence[str]) -> list[str]:
 
     ``_contaminates`` writes the candidate batch to a tempfile and hands pytest a single ``@<path>`` args-from-file
     token instead of expanding the batch onto argv (argv-cap safety). Resolve that token the way pytest would and return
-    the file's lines so a fake ``subprocess.run`` can inspect the batch.
+    the file's lines so a fake ``run_bounded`` can inspect the batch.
     """
     for token in argv[1:]:
         if token.startswith("@"):
@@ -352,7 +353,7 @@ class TestBinarySearch:
 
         def _boom(*_: Any, **__: Any) -> _FakeResult:  # pragma: no cover
             """Fail if the single-candidate shortcut reaches subprocesses."""
-            raise AssertionError("subprocess.run must not be called for 1 candidate")
+            raise AssertionError("run_bounded must not be called for 1 candidate")
 
         _patch_run(monkeypatch, _boom)
         polluter, rounds = find_polluter.binary_search(["tests/test_solo.py::only"], "FAIL", ["pytest"])
@@ -507,7 +508,7 @@ class TestMain:
         run = _SearchRun("tests/never-collected.py::x", "")
         _patch_run(monkeypatch, run)
         find_polluter.main(["tests/test_z.py::fail"])
-        assert [a for argv in run.collect_argv for a in argv if not a.startswith("-") and a != "pytest"] == ["tests"]
+        assert [a for argv in run.collect_argv for a in argv[1:] if not a.startswith("-")] == ["tests"]
 
 
 # ---------------------------------------------------------------------------

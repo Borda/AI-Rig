@@ -74,7 +74,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import stat
 import subprocess
 import sys
@@ -91,6 +90,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:
 
 import _env_plan as env_plan  # noqa: E402
 import untrusted_code_guard as guard  # noqa: E402
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 
 try:
     from packaging.requirements import InvalidRequirement, Requirement
@@ -303,11 +303,14 @@ def _user_config_files(
 def _pip_config_files(python: str, prefix: Path, environment: dict[str, str], checkout: Path) -> list[Path]:
     """Ask the selected Python's pip for config paths without running site startup hooks or checkout code."""
     cwd = Path(__file__).resolve().parent
-    result = subprocess.run(  # noqa: S603 - selected interpreter, isolated standard library and trusted pip code
-        [python, "-I", "-S", "-c", env_plan.PIP_CONFIG_PROBE, str(prefix), str(checkout)],
-        cwd=cwd, env=environment, capture_output=True, text=True, check=True, timeout=30,
+    result = run_bounded(
+        program_command(python, ["-I", "-S", "-c", env_plan.PIP_CONFIG_PROBE, str(prefix), str(checkout)]),
+        cwd=cwd,
+        env=environment,
+        timeout=30,
     )  # fmt: skip
-    return env_plan.pip_config_paths(result.stdout)
+    result.check_returncode()
+    return env_plan.pip_config_paths(result.stdout.decode("utf-8"))
 
 
 def _user_config_routing(environment: dict[str, str], python: str, prefix: Path, checkout: Path) -> list[str]:
@@ -455,6 +458,11 @@ def _classify(
     return requirements, gated
 
 
+def _tool_path(name: str) -> str:
+    """Bind relative PATH hits before a step changes directory, preserving the missing-tool sentinel."""
+    return find_on_path(name) or ""
+
+
 def _hook_step(
     arguments: argparse.Namespace, tree: list[str], changed: dict[str, str], env_root: Path, cache_env: dict[str, str]
 ) -> tuple[dict[str, Any] | None, dict[str, str] | None]:
@@ -469,7 +477,7 @@ def _hook_step(
         return None, {"cause": "hook-config-changed", "detail": "the reviewed change edits the hook configuration"}
     blob = guard._blob(str(arguments.repo), arguments.base, HOOK_CONFIG) or b""
     config_copy = env_root / f"pre-commit-config-{hashlib.sha256(blob).hexdigest()[:16]}.yaml"
-    argv = [shutil.which("pre-commit") or "pre-commit", "install-hooks", "--config", str(config_copy)]
+    argv = [_tool_path("pre-commit"), "install-hooks", "--config", str(config_copy)]
     return {"id": "hooks", "argv": argv, "env": cache_env, "cwd": str(arguments.repo.resolve())}, None
 
 
@@ -607,10 +615,9 @@ def _scan_project_routing(repo: str, sha: str, tree: list[str], selected_files: 
 
 def _probe_python(python: str) -> tuple[str, Path, Path]:
     """Read the interpreter's full version, active prefix and underlying executable."""
-    done = subprocess.run(  # noqa: S603 - explicit selected interpreter or owned cached environment
-        [python, "-I", "-S", "-c", env_plan.INTERPRETER_PROBE], capture_output=True, text=True, check=True, timeout=30
-    )
-    probed = env_plan.parse_interpreter_probe(done.stdout)
+    done = run_bounded(program_command(python, ["-I", "-S", "-c", env_plan.INTERPRETER_PROBE]), timeout=30)
+    done.check_returncode()
+    probed = env_plan.parse_interpreter_probe(done.stdout.decode("utf-8"))
     if probed is None:
         raise ValueError("Python probe did not report an interpreter identity")
     version, prefix, launcher, executable = probed
@@ -630,13 +637,18 @@ def _uv_effective_routing(install: list[str], environment: dict[str, str]) -> st
     default index, with no flat index and no ``--no-index``; output this helper cannot read is refused as undetermined.
     """
     try:
-        done = subprocess.run(  # noqa: S603 - the plan's own uv install argv, no shell
-            [*install, "--show-settings"], env=environment, capture_output=True, encoding="utf-8", errors="replace",
-            timeout=30, check=False,
+        done = run_bounded(
+            program_command(install[0], [*install[1:], "--show-settings"]),
+            env=environment,
+            timeout=30,
         )  # fmt: skip
     except (OSError, subprocess.SubprocessError):
         return "uv effective configuration undetermined"
-    routing = env_plan.uv_index_routing(done.stdout or "", DEFAULT_INDEX) if done.returncode == 0 else None
+    routing = (
+        env_plan.uv_index_routing(done.stdout.decode("utf-8", "replace"), DEFAULT_INDEX)
+        if done.returncode == 0
+        else None
+    )
     if routing is None:
         return "uv effective configuration undetermined"
     return f"uv effective configuration: {', '.join(routing)}" if routing else None
@@ -677,7 +689,7 @@ def build_plan(arguments: argparse.Namespace, environment: dict[str, str]) -> di
         blocked["detail"] = env_plan.redact_credentials(blocked["detail"])
     env_root = Path(inputs["env_root"])
     cache_env = {"UV_CACHE_DIR": str(env_root / "uv"), "PRE_COMMIT_HOME": str(env_root / "pre-commit")}
-    uv = shutil.which("uv") or "uv"
+    uv = _tool_path("uv")
     install = [
         uv,
         "pip",
@@ -691,7 +703,7 @@ def build_plan(arguments: argparse.Namespace, environment: dict[str, str]) -> di
     ]
     env = env_root / _environment_key(python, version, executable, requirements)
     env_python = env / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
-    if requirements and shutil.which("uv"):
+    if requirements and uv:
         # uv itself reports the indexes the install step would use; a uv that is absent fails at apply instead.
         step = [*install, "--python", str(env_python), *requirements]
         detail = _uv_effective_routing(step, installer_environment(environment, cache_env))
@@ -845,19 +857,21 @@ def _run_step(command: dict[str, Any], environment: dict[str, str], timeout: int
     """Run one derived command and return its step record with a fixed cause when it failed."""
     started = time.monotonic()
     cause = None
+    tool = "pre-commit" if command["id"] == "hooks" else "uv"
     try:
-        done = subprocess.run(  # noqa: S603 - argv derived by this helper, no shell
-            command["argv"],
+        # Preserve apply-time diagnostics without letting CreateProcess search again for a missing tool.
+        if not command["argv"][0]:
+            raise FileNotFoundError
+        done = run_bounded(
+            program_command(command["argv"][0], command["argv"][1:]),
             cwd=command.get("cwd"),
             env=installer_environment(environment, command["env"]),
-            capture_output=True,
             timeout=timeout,
-            check=False,
         )
         output = "\n".join(part.decode("utf-8", "replace") for part in (done.stdout, done.stderr) if part)
         code = done.returncode
     except FileNotFoundError:
-        output, code = f"executable not found: {command['argv'][0]}", 127
+        output, code = f"executable not found: {command['argv'][0] or tool}", 127
     except PermissionError as error:
         output, code, cause = str(error), 126, "permission-denied"
     except subprocess.TimeoutExpired:
@@ -865,8 +879,7 @@ def _run_step(command: dict[str, Any], environment: dict[str, str], timeout: int
     step = {"id": command["id"], "exit_code": code, "duration_seconds": round(time.monotonic() - started, 3)}
     step["output_tail"] = env_plan.redact_credentials(output)[-4096:]
     if code != 0:
-        unavailable = "pre-commit-unavailable" if command["id"] == "hooks" else "uv-unavailable"
-        step["cause"] = cause or (unavailable if code == 127 else _step_cause(output))
+        step["cause"] = cause or (f"{tool}-unavailable" if code == 127 else _step_cause(output))
     return step
 
 

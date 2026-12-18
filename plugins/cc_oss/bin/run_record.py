@@ -78,6 +78,14 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Literal, TypedDict, cast
 
+#: Sibling import: bin/ is not a package. Putting it on the path resolves the shared executable lookup whether this
+#: file runs as a script, under ``python -I``, under the test conftest, or as a doctest module.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import program_command, run_bounded  # noqa: E402
+
 __all__ = [
     "FAMILY",
     "MAX_RECORD_BYTES",
@@ -993,15 +1001,18 @@ def _run_resume(args: argparse.Namespace) -> int:
 def _suite_git(root: Path, *args: str, data: bytes | None = None, env: dict[str, str] | None = None) -> bytes:
     """Run Git without filesystem monitoring or shared index writes."""
     # Callers choose fixed Git plumbing arguments. Candidate filenames are passed as NUL-delimited data.
-    return subprocess.run(  # noqa: S603
-        ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.splitIndex=false", *args],  # noqa: S607
+    # git found on PATH alone, never in the checkout under scan.
+    proc = run_bounded(
+        program_command(
+            "git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.splitIndex=false", *args]
+        ),
         cwd=root,
         env=env,
         input=data,
-        capture_output=True,
-        check=True,
         timeout=30,
-    ).stdout
+    )
+    proc.check_returncode()
+    return proc.stdout
 
 
 _SUITE_UNTRACKED_EXCLUSIONS = (

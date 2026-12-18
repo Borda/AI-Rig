@@ -309,7 +309,12 @@ python -I "$PLUGIN_ROOT/bin/session_store.py" list session/ | while IFS= read -r
     DOC=$(python -I "$PLUGIN_ROOT/bin/session_store.py" get "$NAME" --with-sha256 | sed $'s/\r$//') || continue  # a CRLF doc would match no field below
     DIGEST=${DOC%%$_NL*}
     DOC=${DOC#*$_NL}
-    FRONTMATTER=$(printf '%s\n' "$DOC" | sed -n '1{/^---$/!q;d;}; /^---$/q; p')
+    # Only a closing delimiter can confirm that the fields belong to the header.
+    FRONTMATTER=$(printf '%s\n' "$DOC" | awk '
+        NR == 1 { in_header = ($0 == "---"); next }
+        in_header && /^---$/ { printf "%s", header; in_header = 0 }
+        in_header { header = header $0 ORS }
+    ') || exit $?
     CREATED=$(printf '%s\n' "$FRONTMATTER" | awk '/^created:/ { count++; sub(/^created: */, ""); value=$0 } END { if (count == 1) print value }' | sed "s/^['\"]//; s/['\"]$//")
     CONSUMED=$(printf '%s\n' "$FRONTMATTER" | awk '/^consumed:/ { count++; sub(/^consumed: */, ""); value=$0 } END { if (count == 1) print value }') || exit $?
     BRANCH=$(printf '%s\n' "$FRONTMATTER" | sed -n 's/^branch: *//p' | head -1)

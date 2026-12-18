@@ -85,9 +85,9 @@ fi
 # the existing-report guard) for its 2h staleness window — this run has not reached Step 2, so it is stale.
 # run-dir sentinel likewise: Agent 0's gather reads it, a stale one points at a previous review's run dir
 # CI dir, held CI gate and initial-observation grant likewise: a previous review's failure must never block this run's report
-rm -f "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" "${TMPDIR:-/tmp}/oss-review-ci-dir-${CSID}" "${TMPDIR:-/tmp}/oss-review-ci-gate-${CSID}" "${TMPDIR:-/tmp}/oss-review-ci-initial-${CSID}"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" "${TMPDIR:-/tmp}/oss-review-ci-dir-${CSID}" "${TMPDIR:-/tmp}/oss-review-ci-gate-${CSID}" "${TMPDIR:-/tmp}/oss-review-ci-initial-${CSID}" || { echo "! BLOCKED — cannot clear the previous review state"; exit 1; }  # timeout: 5000
 # A saved-report path skips Step 1, so it must not inherit another invocation's worktree routing.
-rm -f "${TMPDIR:-/tmp}/oss-review-orig-root-${CSID}" "${TMPDIR:-/tmp}/oss-review-wt-${CSID}" || exit 1  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "${TMPDIR:-/tmp}/oss-review-orig-root-${CSID}" "${TMPDIR:-/tmp}/oss-review-wt-${CSID}" || exit 1  # timeout: 5000
 
 # flags sentinel; CHALLENGE_ENABLED kept in its own sentinel so the challenge-skip fence can rewrite it alone
 printf '%s\n' "REPLY_MODE=$REPLY_MODE" "WT_ENABLED=$WT_ENABLED" "FILL_GAPS_MODE=$FILL_GAPS_MODE" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-flags-${CSID}" - || exit $?
@@ -127,8 +127,8 @@ if [[ "$CLEAN_ARGS" == *.md ]]; then
 fi
 {
     printf '%s\n' "DIRECT_PATH_MODE=$DIRECT_PATH_MODE"
-    [ "$DIRECT_PATH_MODE" = "true" ] && printf '%s\n' "REVIEW_FILE=$REVIEW_FILE"
-} >> "${TMPDIR:-/tmp}/oss-review-flags-${CSID}"
+    [ "$DIRECT_PATH_MODE" != "true" ] || printf '%s\n' "REVIEW_FILE=$REVIEW_FILE"
+} | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --append "${TMPDIR:-/tmp}/oss-review-flags-${CSID}" - || exit $?
 ```
 
 **State mirror.** `review-oss-shared`, `review-skill-dir` and the `oss-review-fill-report` / `-roles` / `-candidates` sentinels are compatibility copies. Step 0 runs before Step 2 allocates the run, so no run record exists yet; Step 2's `run_record.py init` mirrors them into `scope.oss_shared`, `scope.skill_dir` and `scope.fill_report` (roles and candidates stay in the plan copy `fill-gaps.json`), and the `oss-review-reply` sentinel (`REPLY_MODE`) into `scope.reply_mode`, which a Step 8 resume reads. A compaction before Step 2 restarts at Step 0.
@@ -148,8 +148,8 @@ IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/nul
 [ -f "${TMPDIR:-/tmp}/oss-review-flags-${CSID}" ] && while IFS='=' read -r _SK _SV; do case "$_SK" in REPLY_MODE) REPLY_MODE=$_SV ;; WT_ENABLED) WT_ENABLED=$_SV ;; FILL_GAPS_MODE) FILL_GAPS_MODE=$_SV ;; DIRECT_PATH_MODE) DIRECT_PATH_MODE=$_SV ;; REVIEW_FILE) REVIEW_FILE=$_SV ;; esac; done < "${TMPDIR:-/tmp}/oss-review-flags-${CSID}"
 if [ "$DIRECT_PATH_MODE" = "false" ] && [[ "$CLEAN_ARGS" =~ ^[0-9]+$ ]]; then
     SNAP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/oss-review-snap-${CLEAN_ARGS}-${CSID}-XXXXXX") || exit 1
-    gh pr view "$CLEAN_ARGS" --json number,title,body,url,labels,milestone,reviews,headRefOid,baseRefName,baseRefOid,isCrossRepository > "$SNAP_DIR/pr-meta.json" || { echo "! BLOCKED — gh pr view failed for PR #$CLEAN_ARGS; check network/auth, PR number, cwd repository and gh repo set-default"; exit 1; }  # timeout: 6000
-    gh pr view "$CLEAN_ARGS" --json comments > "$SNAP_DIR/pr-comments.json" 2>/dev/null || { echo '{"comments": []}' > "$SNAP_DIR/pr-comments.json"; echo "⚠ PR comments not saved — claims are read from the body only"; }  # timeout: 6000 — a failed read leaves a valid empty list, never a partial file the extractor refuses
+    ( set -o pipefail; gh pr view "$CLEAN_ARGS" --json number,title,body,url,labels,milestone,reviews,headRefOid,baseRefName,baseRefOid,isCrossRepository | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$SNAP_DIR/pr-meta.json" - ) || { echo "! BLOCKED — gh pr view failed for PR #$CLEAN_ARGS; check network/auth, PR number, cwd repository and gh repo set-default"; exit 1; }  # timeout: 6000
+    ( set -o pipefail; gh pr view "$CLEAN_ARGS" --json comments 2>/dev/null | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$SNAP_DIR/pr-comments.json" - ) || { python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$SNAP_DIR/pr-comments.json" '{"comments": []}' || { echo "! BLOCKED — cannot publish the empty comment snapshot"; exit 1; }; echo "⚠ PR comments not saved — claims are read from the body only"; }  # timeout: 6000 — a failed read leaves a valid empty list, never a partial file the extractor refuses
     PR_HEAD_SHA=$(jq -ber '.headRefOid | select(test("^([0-9a-f]{40}|[0-9a-f]{64})$"))' "$SNAP_DIR/pr-meta.json") || { echo "! BLOCKED — snapshot has no full PR head SHA"; exit 1; }
     _PR_URL=$(jq -er '.url' "$SNAP_DIR/pr-meta.json") || { echo "! BLOCKED — PR repository URL unavailable"; exit 1; }
     _PR_REPO_URL="${_PR_URL%/pull/*}.git"
@@ -163,12 +163,12 @@ if [ "$DIRECT_PATH_MODE" = "false" ] && [[ "$CLEAN_ARGS" =~ ^[0-9]+$ ]]; then
     git fetch --no-tags "$_PR_SOURCE" "refs/pull/$CLEAN_ARGS/head" || { echo "! BLOCKED — PR head fetch failed for $_PR_REPO_URL"; exit 1; }  # timeout: 120000
     FETCHED_HEAD=$(git rev-parse 'FETCH_HEAD^{commit}') || { echo "! BLOCKED — fetched PR commit unavailable"; exit 1; }
     [ "$FETCHED_HEAD" = "$PR_HEAD_SHA" ] || { echo "! BLOCKED — PR head moved during snapshot; restart Step 0"; exit 1; }
-    if gh pr diff "$CLEAN_ARGS" > "$SNAP_DIR/pr.diff"; then  # timeout: 15000
-        gh pr diff "$CLEAN_ARGS" --name-only > "$SNAP_DIR/files.txt" || { echo "! BLOCKED — changed-file read failed"; exit 1; }  # timeout: 6000
+    if ( set -o pipefail; gh pr diff "$CLEAN_ARGS" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$SNAP_DIR/pr.diff" - ); then  # timeout: 15000
+        ( set -o pipefail; gh pr diff "$CLEAN_ARGS" --name-only | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$SNAP_DIR/files.txt" - ) || { echo "! BLOCKED — changed-file read failed"; exit 1; }  # timeout: 6000
     else
         BASE_SHA=$(jq -ber '.baseRefOid' "$SNAP_DIR/pr-meta.json") || { echo "! BLOCKED — snapshot base SHA unavailable"; exit 1; }
         git fetch --no-tags "$_PR_SOURCE" "$BASE_SHA" || { echo "! BLOCKED — base commit fetch failed for $_PR_REPO_URL"; exit 1; }  # timeout: 120000
-        git diff "$BASE_SHA...$PR_HEAD_SHA" > "$SNAP_DIR/pr.diff" && git diff --name-only "$BASE_SHA...$PR_HEAD_SHA" > "$SNAP_DIR/files.txt" || { echo "! BLOCKED — local PR diff fallback failed"; exit 1; }
+        ( set -o pipefail; git diff "$BASE_SHA...$PR_HEAD_SHA" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$SNAP_DIR/pr.diff" - && git diff --name-only "$BASE_SHA...$PR_HEAD_SHA" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$SNAP_DIR/files.txt" - ) || { echo "! BLOCKED — local PR diff fallback failed"; exit 1; }
         echo "⚠ PR diff via local git (gh diff unavailable)"
     fi
     [ -s "$SNAP_DIR/pr.diff" ] && [ -s "$SNAP_DIR/files.txt" ] || { echo "! BLOCKED — PR diff or changed-file snapshot empty"; exit 1; }
@@ -274,6 +274,7 @@ _PR_LAYOUT='^https?://([^/]+)/([^/]+/[^/]+)/pull/([0-9]+)$'
 _HOST="${BASH_REMATCH[1]}" _REPO="${BASH_REMATCH[2]}" _PR="${BASH_REMATCH[3]}"
 _COVERAGE="$SNAP_DIR/conversation-coverage.txt"
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_COVERAGE" || exit $?
+_CONVERSATION_RC=0
 for _SOURCE in review-bodies inline-comments general-comments; do
     case "$_SOURCE" in
         review-bodies) _ENDPOINT="pulls/$_PR/reviews" ;;
@@ -281,19 +282,20 @@ for _SOURCE in review-bodies inline-comments general-comments; do
         general-comments) _ENDPOINT="issues/$_PR/comments" ;;
     esac
     _DEST="$SNAP_DIR/conversation-$_SOURCE.json"
-    if gh api --hostname "$_HOST" "repos/$_REPO/$_ENDPOINT" --paginate > "$_DEST.pages" &&
-        jq -es 'select(length > 0 and all(.[]; type == "array")) | add' "$_DEST.pages" > "$_DEST"; then
+    if ( set -o pipefail; gh api --hostname "$_HOST" "repos/$_REPO/$_ENDPOINT" --paginate | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_DEST.pages" - &&
+        jq -es 'select(length > 0 and all(.[]; type == "array")) | add' "$_DEST.pages" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_DEST" - ); then
         continue
     fi
     printf '%s unavailable: paginated fetch failed or returned invalid data\n' "$_SOURCE" >> "$_COVERAGE" || exit 1
-    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_DEST" || exit $?
+    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_DEST" || { _CONVERSATION_RC=$?; break; }
 done
-if [ -s "$SNAP_DIR/conversation-general-comments.json" ]; then
-    jq '{comments: map(. + {author: {login: .user.login}})}' "$SNAP_DIR/conversation-general-comments.json" > "$SNAP_DIR/pr-comments.json" || exit 1
+if [ "$_CONVERSATION_RC" -eq 0 ] && [ -s "$SNAP_DIR/conversation-general-comments.json" ]; then
+    ( set -o pipefail; jq '{comments: map(. + {author: {login: .user.login}})}' "$SNAP_DIR/conversation-general-comments.json" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$SNAP_DIR/pr-comments.json" - ) || _CONVERSATION_RC=$?
 fi
 cat "$PLUGIN_ROOT/skills/_shared/github-review-parsing.md" 2>/dev/null ||
     printf '%s\n' "github-review-parsing.md unavailable: review parsing rules could not be loaded" >> "$_COVERAGE"
-cat "$_COVERAGE"
+cat "$_COVERAGE" || exit $?
+[ "$_CONVERSATION_RC" -eq 0 ] || exit "$_CONVERSATION_RC"
 ```
 
 An empty conversation file is unavailable, while a JSON array `[]` is a completed empty fetch. If paginated general comments are unavailable, `pr-comments.json` remains the initial, potentially incomplete claim-extraction input. Step 2 binds the conversation record for reviewers and Step 5 binds it for the consolidator from the frozen snapshot.
@@ -308,7 +310,7 @@ IFS= read -r REVIEW_FILE < "${TMPDIR:-/tmp}/oss-review-prior-report-${CSID}" || 
 [ -s "$REVIEW_FILE" ] || { echo "! BLOCKED — selected review report unavailable: $REVIEW_FILE"; exit 1; }
 python -I "$PLUGIN_ROOT/bin/find_review_report.py" --report "$REVIEW_FILE" --publication-state || exit $?  # timeout: 5000
 # A separate request to show the same report in this session needs a fresh delivery check.
-rm -f "${TMPDIR:-/tmp}/report-delivered-oss-review-report-dir-${CSID}" || exit 1
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "${TMPDIR:-/tmp}/report-delivered-oss-review-report-dir-${CSID}" || exit 1
 REPORT_DIR="${REVIEW_FILE%/*}"
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" -- "${REPORT_DIR%$_CR}" || exit $?
 echo "REPORT_DIR=$REPORT_DIR"  # timeout: 3000
@@ -328,7 +330,7 @@ python -I "$PLUGIN_ROOT/bin/find_review_report.py" --report "$REVIEW_FILE" --pub
 {
     echo "REPLY_MODE=true"
     printf '%s\n' "REVIEW_FILE=$REVIEW_FILE"
-} >> "${TMPDIR:-/tmp}/oss-review-flags-${CSID}"
+} | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --append "${TMPDIR:-/tmp}/oss-review-flags-${CSID}" - || exit $?
 echo "REVIEW_FILE=$REVIEW_FILE"  # timeout: 3000
 ```
 

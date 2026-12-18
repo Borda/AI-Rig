@@ -22,13 +22,18 @@ import argparse
 import math
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 
 #: Directory searched for candidate tests when --test-dir is not given.
 DEFAULT_TEST_DIR = "tests"
@@ -151,16 +156,11 @@ def _resolve_pytest_cmd() -> list[str] | None:
         Argv prefix for invoking pytest, or ``None`` if pytest cannot be
         located.
     """
-    pytest_bin = shutil.which("pytest")
+    pytest_bin = find_on_path("pytest")
     if pytest_bin:
-        return [pytest_bin]
+        return [os.path.abspath(pytest_bin)]
     # Fallback: try the running interpreter's pytest module.
-    probe = subprocess.run(
-        [sys.executable, "-c", "import pytest"],
-        capture_output=True,
-        text=True,
-        timeout=300,
-    )
+    probe = run_bounded([sys.executable, "-c", "import pytest"], timeout=300)
     if probe.returncode == 0:
         return [sys.executable, "-m", "pytest"]
     return None
@@ -168,13 +168,9 @@ def _resolve_pytest_cmd() -> list[str] | None:
 
 def _run_pytest(pytest_cmd: Sequence[str], args: Sequence[str]) -> str:
     """Run pytest with ``args`` and return combined stdout+stderr text."""
-    result = subprocess.run(  # noqa: S603 - argv list, no shell
-        [*pytest_cmd, *args],
-        capture_output=True,
-        text=True,
-        timeout=300,
-    )
-    return (result.stdout or "") + (result.stderr or "")
+    command = program_command(pytest_cmd[0], [*pytest_cmd[1:], *args])
+    result = run_bounded(command, timeout=300)
+    return (result.stdout + result.stderr).decode("utf-8", "replace")
 
 
 def passes_isolation(test_id: str, pytest_cmd: Sequence[str]) -> bool:
@@ -208,18 +204,14 @@ def collect_candidates(
         List of candidate node IDs (one per line of pytest collect output
         containing ``::``).
     """
-    result = subprocess.run(  # noqa: S603 - argv list, no shell
-        [*pytest_cmd, test_dir, "--collect-only", "-q"],
-        capture_output=True,
-        text=True,
-        timeout=300,
-    )
+    command = program_command(pytest_cmd[0], [*pytest_cmd[1:], test_dir, "--collect-only", "-q"])
+    result = run_bounded(command, timeout=300)
     # Mirror bash: `grep "::" | grep -v failing | grep -v ^$`. pytest writes
     # its collection lines to stdout; ignore stderr noise.  Any node ID
     # containing shell metacharacters is dropped to prevent injection through
     # hostile pytest collection output (A03:2021).
     candidates: list[str] = []
-    for line in result.stdout.splitlines():
+    for line in result.stdout.decode("utf-8").splitlines():
         stripped = line.strip()
         if not stripped:
             continue
@@ -401,6 +393,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(list(argv) if argv is not None else None)
     try:
         return _run(args)
+    except (OSError, UnicodeError) as exc:
+        print(f"✗ pytest invocation failed: {exc}", file=sys.stderr)
+        return 1
     except subprocess.TimeoutExpired as exc:
         print(
             f"✗ pytest run exceeded its {exc.timeout:g}s timeout — narrow test-dir or fix the hanging test",

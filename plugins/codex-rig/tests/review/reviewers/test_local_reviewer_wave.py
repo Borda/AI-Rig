@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -246,10 +247,13 @@ def _fake_public_processes(monkeypatch: pytest.MonkeyPatch, launches: list[list[
     # Protocol tests supply synthetic source records; source-binding tests restore
     # the real checkout boundary and exercise it against a local Git repository.
     monkeypatch.setattr(adapter, "_live_source_unchanged", lambda *args: None)
-    monkeypatch.setattr(adapter.sys, "platform", "darwin")
+    # Keep the host platform intact for shutil.which, which uses PATHEXT only on Windows.
+    monkeypatch.setattr(adapter, "kill_tree", lambda process: True)
+    # The scripted host has no installed binary for either the version probe or the server launch.
+    monkeypatch.setattr(adapter, "program_command", lambda program, arguments: [program, *arguments])
     monkeypatch.setattr(adapter.subprocess, "Popen", factory)
     monkeypatch.setattr(
-        adapter.subprocess, "run", lambda *args, **kwargs: type("Result", (), {"returncode": 0, "stdout": "0.153.4"})()
+        adapter, "run_bounded", lambda *args, **kwargs: subprocess.CompletedProcess([], 0, b"0.153.4", b"")
     )
     monkeypatch.setattr(adapter.os, "killpg", lambda process_id, signal: None, raising=False)
     monkeypatch.setattr(adapter.signal, "SIGTERM", 15, raising=False)
@@ -260,24 +264,14 @@ def _fake_public_processes(monkeypatch: pytest.MonkeyPatch, launches: list[list[
 
 def _fake_host_with_git(monkeypatch: pytest.MonkeyPatch, launches: list[list[dict[str, object]]]) -> _PopenFactory:
     """Mock only Codex host calls while keeping live Git source recapture executable."""
-    real_run = subprocess.run
     real_popen = subprocess.Popen
     live_check = _adapter()._live_source_unchanged
     factory = _fake_public_processes(monkeypatch, launches)
     monkeypatch.setattr(_adapter(), "_live_source_unchanged", live_check)
-    codex_run = subprocess.run
-
-    def run(command: object, *args: object, **kwargs: object) -> subprocess.CompletedProcess[object]:
-        """Keep Git as a real local source boundary and stub the Codex CLI version call."""
-        if isinstance(command, list) and command and command[0] == "git":
-            return real_run(command, *args, **kwargs)
-        return codex_run(command, *args, **kwargs)
-
-    monkeypatch.setattr(subprocess, "run", run)
 
     def popen(command: object, *args: object, **kwargs: object) -> subprocess.Popen[object] | _FakeProcess:
         """Use the real process boundary for local Git and the host fake for Codex."""
-        if isinstance(command, list) and command and command[0] == "git":
+        if isinstance(command, list) and command and Path(command[0]).stem.lower() == "git":
             return real_popen(command, *args, **kwargs)
         return factory(command, *args, **kwargs)
 
@@ -1193,6 +1187,7 @@ class TestCheckHost:
         """
         plan_path, _ = review_evidence_files(tmp_path)
         factory = _fake_public_processes(monkeypatch, _check_launches(plan_path))
+        monkeypatch.setenv("PATH", str(tmp_path))
 
         summary = _adapter().check_host(plan_path, Path("codex"), 10)
 
@@ -1820,6 +1815,17 @@ class TestDispatchAdmission:
 
         assert validated["_source_bytes"] == (plan_path.parent / validated["source_path"]).read_bytes()
 
+    def test_fake_host_preserves_windows_git_lookup(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A simulated reviewer host must leave Windows extension lookup intact for the real source collector."""
+        git = tmp_path / "git.EXE"
+        git.touch()
+        monkeypatch.chdir(tmp_path.parent)
+        monkeypatch.setenv("PATHEXT", ".EXE")
+        monkeypatch.setattr(sys, "platform", "win32")
+        _fake_host_with_git(monkeypatch, [])
+
+        assert shutil.which("git", mode=os.F_OK, path=str(tmp_path)) == str(git)
+
     @pytest.mark.parametrize(
         "tamper",
         [
@@ -2294,19 +2300,18 @@ class TestRunReviewLifecycle:
         plan_path, _ = review_evidence_files(tmp_path)
         _fake_public_processes(monkeypatch, _launches_for_plan(plan_path))
         output = tmp_path / "review-output"
-        original_wait = _FakeProcess.wait
+        original_terminate = _adapter()._terminate
         cleanup_calls: list[int] = []
 
-        def wait_and_empty_output(process: _FakeProcess, timeout: float | None = None) -> int:
-            """Simulate an external output change as the fake server finishes cleanup."""
-            status = original_wait(process, timeout)
+        def terminate_and_empty_output(process: _FakeProcess) -> None:
+            """Simulate an external output change as the fake server finishes cleanup, on every host platform."""
+            original_terminate(process)
             cleanup_calls.append(process.pid)
             candidate = output / "challenger.md"
             if candidate.exists():
                 candidate.write_bytes(b"")
-            return status
 
-        monkeypatch.setattr(_FakeProcess, "wait", wait_and_empty_output)
+        monkeypatch.setattr(_adapter(), "_terminate", terminate_and_empty_output)
 
         with pytest.raises(_adapter().ReviewRouteError, match="evidence-output-empty-or-secret"):
             _adapter().run_review(plan_path, output, Path("codex"), 10)
@@ -2411,9 +2416,9 @@ class TestRunReviewOutputRoot:
         output = tmp_path / "review-output"
         factory = _fake_public_processes(monkeypatch, _launches_for_plan(plan_path))
         monkeypatch.setattr(
-            _adapter().subprocess,
-            "run",
-            lambda *args, **kwargs: type("Result", (), {"returncode": 1, "stdout": ""})(),
+            _adapter(),
+            "run_bounded",
+            lambda *args, **kwargs: subprocess.CompletedProcess([], 1, b"", b""),
         )
 
         with pytest.raises(_adapter().ReviewRouteError, match="codex-version-unavailable"):
@@ -2966,7 +2971,7 @@ class TestTerminate:
         """
         adapter = _adapter()
         monkeypatch.setattr(adapter.sys, "platform", "win32")
-        monkeypatch.setattr(adapter.subprocess, "run", lambda *args, **kwargs: type("Result", (), {"returncode": 1})())
+        monkeypatch.setattr(adapter, "kill_tree", lambda process: False)
 
         with pytest.raises(adapter.ReviewRouteError, match="app-server-windows-tree-cleanup-unproven"):
             adapter._terminate(_FakeProcess([]))

@@ -1,4 +1,4 @@
-<!-- file: classify-truth-check.md — consumers: release/SKILL.md (Classify each change + Truth check + Breaking-change classification phases; loaded once, all three phases read from that single load) -->
+<!-- file: classify-truth-check.md — consumers: release/SKILL.md, release/modes/scope-validation.md (Classify each change + Truth check + Breaking-change classification phases; loaded once, all three phases read from that single load) -->
 
 ## Classify each change
 
@@ -141,11 +141,12 @@ When `CODEMAP_OK` non-zero:
    BREAKING_FILE=".temp/release-breaking-$BRANCH-$DATE.json"
    [ -s "$QUERIES_FILE" ] || { echo "! BLOCKED — $QUERIES_FILE missing or empty; write the step-2 query array first"; exit 1; }
    mkdir -p .temp  # timeout: 5000
-   codemap-py query batch "$QUERIES_FILE" 2>/dev/null \
-     | python -I "$PLUGIN_ROOT/bin/classify_breaking.py" > "$BREAKING_FILE";  # timeout: 15000
-   CLASSIFY_RC=$?
-   # rc 2 = batch output not JSON; never publish its error object as a classification
+   # A removed name's fn-rdeps error is usable input. Hold stdout until the classifier accepts the batch.
+   CLASSIFY_RC=0
+   CLASSIFICATION=$({ codemap-py query batch "$QUERIES_FILE" 2>/dev/null || true; } \
+     | python -I "$PLUGIN_ROOT/bin/classify_breaking.py") || CLASSIFY_RC=$?  # timeout: 15000
    [ "$CLASSIFY_RC" -eq 0 ] || { echo "! classify_breaking.py rc=$CLASSIFY_RC — Breaking classification failed; human Classify labels stand, report as unverified"; exit 1; }
+   printf '%s\n' "$CLASSIFICATION" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$BREAKING_FILE" - || { echo "! BLOCKED — cannot publish $BREAKING_FILE — human Classify labels stand, report as unverified"; exit 1; }
    python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-breaking-file-${CSID}" -- "${BREAKING_FILE:-}" || exit $?
    ```
 

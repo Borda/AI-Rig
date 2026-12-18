@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
+import _evolution_common
 import pytest
 from _evolution_common import (
     StorePathError,
@@ -22,6 +25,16 @@ from _evolution_common import (
     resolve_store_root,
 )
 from _evolution_repos import RepoBuilder
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("script", ["evolution_releases.py", "evolution_blame.py"])
+def test_isolated_cli_prints_help(script: str, tmp_path: Path) -> None:
+    """Standalone helpers resolve sibling imports without the caller's Python path."""
+    executable = Path(_evolution_common.__file__).with_name(script)
+    result = subprocess.run([sys.executable, "-I", executable, "--help"], cwd=tmp_path, capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert b"usage:" in result.stdout
 
 
 @pytest.mark.parametrize(

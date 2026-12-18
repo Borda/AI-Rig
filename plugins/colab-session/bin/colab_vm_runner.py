@@ -850,6 +850,19 @@ def _group_popen_kwargs(windows: bool) -> dict[str, Any]:
     return {"start_new_session": True}
 
 
+def _taskkill_program() -> str | None:
+    """Resolve the Windows utility only when the runner has its local plugin beside it."""
+    # The Linux VM receives this script alone. A standalone copy must not borrow a different install.
+    bin_dir = Path(__file__).resolve().parent
+    if not (bin_dir / "_colab" / "_path_executable.py").is_file():
+        return None
+    if str(bin_dir) not in sys.path:
+        sys.path.insert(0, str(bin_dir))
+    from _colab._path_executable import system_program
+
+    return system_program("taskkill")
+
+
 def kill_process_group(
     proc: subprocess.Popen[bytes],
     *,
@@ -872,15 +885,17 @@ def kill_process_group(
         No doctest — kills processes; covered by pytest with real children and with fakes for each platform branch.
     """
     if windows:
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
-            run(
-                ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=PROBE_TIMEOUT_S,
-                check=False,
-            )
+        taskkill = _taskkill_program()
+        if taskkill is not None:
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                run(
+                    [taskkill, "/T", "/F", "/PID", str(proc.pid)],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=PROBE_TIMEOUT_S,
+                    check=False,
+                )
         with contextlib.suppress(OSError):
             proc.kill()
         return
@@ -903,7 +918,7 @@ def _kill_and_reap(proc: subprocess.Popen[bytes], *, windows: bool, timed_out: b
     """Kill the group and reap its shell, preserving any error that was already unwinding the run."""
     kill_process_group(proc, windows=windows)
     try:
-        proc.wait(timeout=REAP_TIMEOUT_S)
+        proc.wait(timeout=REAP_TIMEOUT_S)  # launch-ok: bounded shell reap after killing the run group.
     except subprocess.TimeoutExpired:
         if timed_out:
             raise
@@ -919,6 +934,7 @@ def _wait_with_heartbeat(proc: subprocess.Popen[bytes], *, index: int, timeout_s
         if now >= deadline:
             return True
         with contextlib.suppress(subprocess.TimeoutExpired):
+            # launch-ok: each heartbeat wait ends by the run deadline.
             proc.wait(timeout=max(0.0, min(deadline, next_beat) - now))
         if proc.returncode is None and time.monotonic() >= next_beat:
             _say(f"HEARTBEAT run={index} elapsed_s={time.monotonic() - start:.0f}")
@@ -943,6 +959,7 @@ def _run_once(spec: JobSpec, index: int, child_env: Mapping[str, str], *, window
                 err_path.open("wb") as err_file,
                 _block_termination(windows=windows) as restore_child_mask,
             ):
+                # launch-ok: _kill_and_reap stops the run group on heartbeat loop timeout.
                 proc = subprocess.Popen(  # noqa: S602 - the spec's command is a shell string by contract
                     spec.command,
                     shell=True,

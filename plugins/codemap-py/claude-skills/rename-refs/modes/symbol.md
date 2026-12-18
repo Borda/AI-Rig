@@ -93,12 +93,18 @@ Before each caller-file import edit, check + mark:
 
 ```bash
 # timeout: 3000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
 TARGET_FILE="<caller_path>"
 case "$TARGET_FILE" in *'<'*'>'*|"") echo "! BLOCKED — substitute TARGET_FILE with the caller path"; exit 1 ;; esac
-grep -qxF "$TARGET_FILE" "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-processed-import-files-${CSID}" && SKIP_IMPORT="true" || SKIP_IMPORT="false"
-[ "$SKIP_IMPORT" = "false" ] && echo "$TARGET_FILE" >> "${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-processed-import-files-${CSID}"
+PROCESSED_IMPORT_FILES="${TMPDIR:-/tmp}/codemap-${_CM_PROJ}-processed-import-files-${CSID}"
+# Publish only prior regular-file bytes before grep so a planted link cannot suppress an edit or a pipe block it.
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --append "$PROCESSED_IMPORT_FILES" "" || exit $?
+grep -qxF -- "$TARGET_FILE" "$PROCESSED_IMPORT_FILES" && SKIP_IMPORT="true" || SKIP_IMPORT="false"
+if [ "$SKIP_IMPORT" = "false" ]; then
+  printf '%s\n' "$TARGET_FILE" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --append "$PROCESSED_IMPORT_FILES" - || exit $?
+fi
 ```
 
 Edit imports only when `SKIP_IMPORT=false`.

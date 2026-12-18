@@ -67,6 +67,10 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, urlparse
 from urllib.request import Request, urlopen
 
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _path_executable import kill_tree, program_command
+
 #: Largest response body or command output, in bytes, accepted from a GitHub read.
 MAX_OUTPUT_BYTES = 16 * 1024 * 1024
 #: Only host the unauthenticated public-HTTPS fallback is allowed to contact.
@@ -379,9 +383,7 @@ def _safe_job_log(payload: bytes) -> bytes:
     return encoded
 
 
-def _read_command_output(
-    stream: BinaryIO, limit: int | None, process: subprocess.Popen[bytes], oversized: Event, stopped: Event
-) -> bytes:
+def _read_command_output(stream: BinaryIO, limit: int | None, oversized: Event, stopped: Event) -> bytes:
     """Collect a bounded stream, killing the producer before retaining excess bytes."""
     captured = bytearray()
     while not stopped.is_set():
@@ -390,7 +392,6 @@ def _read_command_output(
             break
         if limit is not None and len(captured) + len(chunk) > limit:
             oversized.set()
-            process.kill()
             return bytes(captured)
         captured.extend(chunk)
     return bytes(captured)
@@ -451,29 +452,32 @@ def run_bounded_command(
     oversized = Event()
     stopped = Event()
     deadline = monotonic() + timeout
-    with subprocess.Popen(  # noqa: S603 - validated argv, no shell
-        argv,
+    # launch-ok: enforce live stream caps before buffering, with kill_tree on error.
+    process = subprocess.Popen(  # noqa: S603 - validated argv, no shell
+        program_command(argv[0], argv[1:]),
+        start_new_session=os.name != "nt",
         stdin=subprocess.PIPE if input_bytes is not None else subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         bufsize=0,
         shell=False,
         env=env,
-    ) as process:
+    )
+    try:
         stdout = _start_command_io(
             _read_command_output,
             process.stdout,
             None if unbounded_stdout else max_output_bytes,
-            process,
             oversized,
             stopped,
         )
-        stderr = _start_command_io(_read_command_output, process.stderr, max_output_bytes, process, oversized, stopped)
+        stderr = _start_command_io(_read_command_output, process.stderr, max_output_bytes, oversized, stopped)
         pending = {stdout, stderr}
         if input_bytes is not None:
             pending.add(_start_command_io(_send_command_input, process.stdin, input_bytes, stopped))
         try:
             while pending:
+                # launch-ok: futures for capped pipe readers share the process deadline.
                 done, pending = wait(pending, timeout=max(0, deadline - monotonic()), return_when=FIRST_COMPLETED)
                 if not done:
                     raise subprocess.TimeoutExpired(argv, timeout)
@@ -481,23 +485,26 @@ def run_bounded_command(
                     raise GitHubReadError("command-output-oversized")
                 for result in done:
                     result.result()
+            # launch-ok: kill_tree on deadline expiry below.
             process.wait(timeout=max(0, deadline - monotonic()))
             return subprocess.CompletedProcess(argv, process.returncode, stdout.result(), stderr.result())
         except BaseException:
             stopped.set()
             if sys.platform == "win32":
-                # Popen.__exit__ closes pipes on this thread; Windows close can wait for a blocked read or write.
+                # Windows close can wait for a blocked read or write.
                 # Detach first so only daemon workers wait for descendants to release their inherited handles.
                 for name in ("stdout", "stderr", "stdin"):
                     stream = getattr(process, name)
                     if stream is not None:
                         setattr(process, name, None)
                         _start_command_io(stream.close)
-            process.kill()
-            process.wait()
+            kill_tree(process)
             raise
-        finally:
-            stopped.set()
+    finally:
+        stopped.set()
+        for stream in (process.stdin, process.stdout, process.stderr):
+            if stream is not None:
+                stream.close()
 
 
 def _run_default_gh_command(argv: list[str], timeout: int) -> subprocess.CompletedProcess[bytes]:

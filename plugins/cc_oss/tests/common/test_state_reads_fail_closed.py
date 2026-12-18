@@ -9,6 +9,8 @@ from __future__ import annotations
 import os
 import shutil
 import stat
+import subprocess
+import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,8 +18,9 @@ from unittest import mock
 
 import heal_git_artifacts as healer
 import pytest
-from _fence_harness import BASH, PLUGIN, SESSION, FenceHarness, fence_containing
-from _process import requires_symlinks
+import resolve_branch_mutex
+from _fence_harness import BASH, HEAD, PLUGIN, SESSION, FenceHarness, fence_containing, init_record
+from _process import requires_git, requires_symlinks
 
 # a mutated copy of the skills tree can stand in for it, to prove each guard removal fails a test here
 SKILLS = Path(os.environ.get("CC_OSS_SKILLS_DIR") or PLUGIN / "skills")
@@ -32,6 +35,47 @@ needs_jq = pytest.mark.skipif(shutil.which("jq") is None, reason="the guarded st
 def harness(tmp_path: Path) -> FenceHarness:
     """Return a stub plugin root with the shipped sentinel writer and a private TMPDIR."""
     return FenceHarness(tmp_path)
+
+
+@needs_bash
+@needs_jq
+def test_ci_writer_failure_never_credits_prior_pass(harness: FenceHarness, tmp_path: Path) -> None:
+    """Exit 1 from the writer must not count as a gh result with valid checks."""
+    harness.sentinel("oss-review-pr-tag", "7")
+    harness.sentinel("oss-review-snap-dir", tmp_path)
+    harness.sentinel("oss-review-ci-dir", tmp_path)
+    (tmp_path / "pr-meta.json").write_text(f'{{"url":"pr","headRefOid":"{HEAD}"}}', encoding="utf-8")
+    (tmp_path / "checks.json").write_bytes(b'[{"name":"unit","bucket":"pass"}]')
+    prefix = (
+        'python() { case "$3" in */checks.json) return 1 ;; esac; command python "$@"; }\n'
+        f'gh() {{ case "$2" in view) echo {HEAD} ;; checks) echo "[]" ;; esac; }}\n'
+    )
+    done = harness.run(prefix + fence_containing(REVIEW_MODES / "ci-status.md", "for _CHECK_SET"), cwd=tmp_path)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "! BLOCKED" in done.stdout
+    assert "CI_GATE=PASS" not in done.stdout
+
+
+@needs_bash
+@needs_jq
+def test_merge_writer_failure_blocks_before_parsing_prior_result(harness: FenceHarness, tmp_path: Path) -> None:
+    """A valid old merge result must not turn a publication failure into a clean merge."""
+    impl = tmp_path / "impl"
+    init_record(impl, "resolve")
+    harness.sentinel("resolve-impl-dir", impl)
+    harness.sentinel("resolve-commit-mode", "each")
+    stale_then_new = (
+        "from pathlib import Path\n"
+        "Path(sys.argv[2]).with_name('merge-result.json').write_bytes(b'{\"conflict\":null}')\n"
+        'print(\'{"conflict":"new"}\')\n'
+        "sys.exit(1)"
+    )
+    harness.stub("merge_specialist_batch.py", stale_then_new)
+    harness.stub("write_sentinel.py", "sys.exit(1)")
+    done = harness.run(fence_containing(RESOLVE_MODES / "dispatch-phase3.md", "_MERGE_OUT=$("), cwd=tmp_path)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "! BLOCKED" in done.stdout
+    assert "merge-result.json" in done.stdout
 
 
 @needs_bash
@@ -202,6 +246,23 @@ def _merge_run_argument(harness: FenceHarness, step: str) -> str:
 
 
 @needs_bash
+@pytest.mark.parametrize("step", ["step-5", "step-7b"])
+def test_merge_keeps_single_separator_at_filesystem_root(harness: FenceHarness, step: str) -> None:
+    """TMPDIR=/ and IMPL_DIR=/tmp.example must reach the merge helper without a double leading slash."""
+    fence = fence_containing(RESOLVE_MODES / "conflict-resolution.md", f"--record-step {step} ")
+    # Start after the sentinel reads so no test needs to write to the filesystem root.
+    mapping = fence[
+        fence.index('if [ -n "$IMPL_DIR" ]') : fence.index('python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py"')
+    ]
+    root = Path(harness.tmpdir.anchor)
+    run = (root / "tmp.example").as_posix()
+    harness.env.update(TMPDIR=root.as_posix(), IMPL_DIR=run)
+    done = harness.run(mapping + 'printf "%s" "$IMPL_DIR"\n')
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == run
+
+
+@needs_bash
 @requires_symlinks
 @pytest.mark.parametrize("step", ["step-5", "step-7b"])
 def test_merge_uses_physical_temp_root(harness: FenceHarness, tmp_path: Path, step: str) -> None:
@@ -285,6 +346,72 @@ def test_windows_healer_reclaims_git_bash_parent_only_by_age(tmp_path: Path, mon
     os.utime(lock, (now - 3600, now - 3600))
     assert healer.run_locks(args, tmp_path, now) == 0
     assert not lock.exists()
+
+
+@pytest.mark.parametrize(
+    ("platform", "module", "operation"),
+    [pytest.param("nt", "msvcrt", "locking", id="windows"), pytest.param("posix", "fcntl", "flock", id="posix")],
+)
+def test_busy_sweep_blocks_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str, module: str, operation: str
+) -> None:
+    """Exercise both nonblocking lock APIs on every host and reject contention before touching the claim."""
+    busy = mock.Mock(side_effect=BlockingIOError)
+    api = SimpleNamespace(LK_NBLCK=2, LOCK_EX=2, LOCK_NB=4, **{operation: busy})
+    monkeypatch.setitem(sys.modules, module, api)
+    monkeypatch.setattr(resolve_branch_mutex, "os", SimpleNamespace(name=platform))
+    lock = tmp_path / "oss-resolve-key.lock"
+    assert resolve_branch_mutex.main([str(lock), str(tmp_path / "claim"), "main"]) == 1
+    expected = (mock.ANY, api.LK_NBLCK, 1) if platform == "nt" else (mock.ANY, api.LOCK_EX | api.LOCK_NB)
+    busy.assert_called_once_with(*expected)
+    assert not lock.exists()
+
+
+@requires_git
+@pytest.mark.integration
+def test_branch_mutex_heals_expired_claim_before_publication(tmp_path: Path) -> None:
+    """The real healer must reclaim an aged lock even with a live PID before publishing the new claim."""
+    # Give the healer an isolated common directory for its read-only Git lookups.
+    common = tmp_path / "common"
+    (common / "objects").mkdir(parents=True)
+    (common / "refs").mkdir()
+    (common / "HEAD").write_bytes(b"ref: refs/heads/main\n")
+    env = dict(os.environ, GIT_DIR=str(common), GIT_COMMON_DIR=str(common), GIT_WORK_TREE=str(tmp_path))
+    lock = common / "oss-resolve-key.lock"
+    lock.write_bytes(f"{os.getpid()} old other\n".encode())
+    expired = time.time() - 3600
+    os.utime(lock, (expired, expired))
+    claim = common / "claim"
+    claim.write_bytes(f"{os.getpid()} now {SESSION}\n".encode())
+
+    done = subprocess.run(
+        [sys.executable, "-I", PLUGIN / "bin/resolve_branch_mutex.py", "--", lock, claim, "refs/heads/main"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        timeout=30,
+    )
+
+    assert done.returncode == 0, (done.stdout, done.stderr)
+    assert b"reclaimed" in done.stdout
+    assert lock.name.encode() in done.stdout
+    assert b"age " in done.stdout
+    assert lock.samefile(claim)
+
+
+@needs_bash
+def test_failed_mutex_sweep_stops_before_publication(harness: FenceHarness) -> None:
+    """A failed healer stops the prelude and cleans up the private claim without publishing it."""
+    fence = fence_containing(RESOLVE_MODES / "dispatch-prelude.md", "RESOLVE_LOCK=")
+    acquire = fence[fence.index("RESOLVE_LOCK=") : fence.index("IFS= read -r IMPL_DIR")]
+    harness.stub("heal_git_artifacts.py", 'print("sweep failed"); sys.exit(2)')
+    setup = "PLUGIN_ROOT=$CLAUDE_PLUGIN_ROOT CSID=$CLAUDE_CODE_SESSION_ID _GITDIR=$TMPDIR _BRANCH_KEY=key\n"
+    done = harness.run(setup + acquire + "echo continued\n")
+    assert done.returncode != 0
+    assert "sweep failed" in done.stdout
+    assert "continued" not in done.stdout
+    assert not (harness.tmpdir / "oss-resolve-key.lock").exists()
+    assert not list(harness.tmpdir.glob("oss-resolve-claim-*"))
 
 
 @needs_bash
@@ -904,7 +1031,7 @@ def test_suite_capture_failure_reports_candidate_identity(harness: FenceHarness,
     done = harness.run(block, cwd=tmp_path)
     assert done.returncode == 1
     assert "! BLOCKED — cannot save the suite candidate identity" in done.stdout
-    assert not (tmp_path / "full-suite.log").exists()
+    assert (tmp_path / "full-suite.log").read_bytes() == b""
 
 
 @needs_bash

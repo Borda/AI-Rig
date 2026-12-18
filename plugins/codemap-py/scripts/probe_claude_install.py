@@ -51,6 +51,12 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from codemap_py._process import run_text  # noqa: E402
+
 #: Resolved path of this probe script.
 _THIS = Path(__file__).resolve()
 #: Directory holding the probe and package-builder scripts.
@@ -236,20 +242,17 @@ def verify_claude_install(installed_path: Path) -> ClaudeInstallReport:
 
 def _claude_version() -> str | None:
     try:
-        out = subprocess.run(["claude", "--version"], capture_output=True, text=True, timeout=15, check=False)  # noqa: S607 - argv list, no shell; tool resolved via PATH on purpose
-    except (FileNotFoundError, OSError, subprocess.SubprocessError):
+        out = run_text(["claude", "--version"], timeout=15)
+    except (FileNotFoundError, OSError, subprocess.SubprocessError, UnicodeError):
         return None
     return out.stdout.strip() or out.stderr.strip() or None
 
 
 def _run(cmd: list[str], config_dir: Path) -> subprocess.CompletedProcess:
-    return subprocess.run(  # noqa: S603 - argv list, no shell; tool resolved via PATH on purpose
+    return run_text(
         cmd,
         env={**os.environ, "CLAUDE_CONFIG_DIR": str(config_dir)},
-        capture_output=True,
-        text=True,
         timeout=120,
-        check=False,
     )
 
 

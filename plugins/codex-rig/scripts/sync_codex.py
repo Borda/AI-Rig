@@ -49,7 +49,6 @@ import json
 import os
 import re
 import runpy
-import shutil
 import subprocess
 import sys
 import time
@@ -57,6 +56,11 @@ from collections.abc import Callable, Mapping
 from enum import Enum
 from pathlib import Path
 from typing import Any, TextIO
+
+# Load launcher source directly before package verification, bypassing adjacent bytecode.
+_launch = runpy.run_path(str(Path(__file__).resolve().parents[1] / "shared" / "_path_executable.py"))
+find_on_path = _launch["find_on_path"]
+program_command = _launch["program_command"]
 
 # Explicit source loading keeps unverified cached bytecode outside the package trust boundary.
 _identity = runpy.run_path(str(Path(__file__).with_name("_package_identity.py")))
@@ -122,12 +126,12 @@ def _windows_path_executable(command: str) -> str | None:
         directory = Path(value).resolve()
         if directory == current:
             continue
-        discovered = shutil.which(str(directory / command))
+        discovered = find_on_path(str(directory / command))
         if discovered is None:
             # Python 3.10/3.11 which does not expand PATHEXT for an absolute candidate.
             extensions = os.environ.get("PATHEXT") or ".COM;.EXE;.BAT;.CMD"
             for extension in extensions.split(";"):
-                discovered = shutil.which(str(directory / (command + extension)))
+                discovered = find_on_path(str(directory / (command + extension)))
                 if discovered is not None:
                     break
         if discovered is not None and Path(discovered).resolve().parent != current:
@@ -137,24 +141,18 @@ def _windows_path_executable(command: str) -> str | None:
 
 def _resolve_system_command(command: list[str], *, windows: bool) -> tuple[list[str] | str, bool]:
     """Resolve one command and return its argv plus required shell mode."""
-    executable = _windows_path_executable(command[0]) if windows else shutil.which(command[0])
+    executable = _windows_path_executable(command[0]) if windows else find_on_path(command[0])
     if executable is None:
         raise FileNotFoundError(command[0])
-    resolved = [executable, *command[1:]]
     if windows and Path(executable).suffix.lower() in {".bat", ".cmd"}:
-        # Batch files require cmd.exe. Quote the resolved launcher and reject
-        # arguments that could become shell syntax before enabling the shell.
+        # Keep the stricter allowlist for user-provided sync arguments.
         if any(character in '\r\n"%!' for character in executable) or any(
             not argument
             or any(character.isspace() or character in WINDOWS_BATCH_METACHARACTERS for character in argument)
             for argument in command[1:]
         ):
             raise OSError("unsafe Windows batch command")
-        command_line = f'"{executable}"'
-        if command[1:]:
-            command_line = f"{command_line} {' '.join(command[1:])}"
-        return command_line, True
-    return resolved, False
+    return program_command(executable, command[1:]), False
 
 
 def _system_run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:

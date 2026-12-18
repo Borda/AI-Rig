@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -43,10 +44,13 @@ def test_git_processes_disable_fsmonitor_and_set_timeout(
         calls.append((arguments, kwargs))
         return subprocess.CompletedProcess(arguments, 0, b"evidence", b"")
 
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(collector, "run_bounded", run)
     assert getattr(collector, operation)(tmp_path, argument) == expected
     assert len(calls) == 1
-    assert calls[0][0][:3] == ["git", "-c", "core.fsmonitor=false"]
+    git = sys.modules["_path_executable"].find_on_path("git")
+    assert git
+    assert Path(git).is_absolute()
+    assert calls[0][0][:5] == [git, "-c", "core.fsmonitor=false", "-C", str(tmp_path)]
     assert 0 < calls[0][1]["timeout"] <= 60
 
 
@@ -71,7 +75,7 @@ def test_git_read_timeout_becomes_stable_failure(
         """Simulate Git exceeding its subprocess deadline."""
         raise subprocess.TimeoutExpired(arguments, 60)
 
-    monkeypatch.setattr(subprocess, "run", timeout)
+    monkeypatch.setattr(collector, "run_bounded", timeout)
     with pytest.raises(RuntimeError, match=message):
         getattr(collector, operation)(tmp_path, argument)
 
@@ -83,11 +87,14 @@ def test_artifact_timeout_returns_failing_status(
 
     def timeout(arguments: list[str], **kwargs: Any) -> None:
         """Simulate a subprocess deadline on a local artifact read."""
-        assert arguments[:3] == ["git", "-c", "core.fsmonitor=false"]
+        git = sys.modules["_path_executable"].find_on_path("git")
+        assert git
+        assert Path(git).is_absolute()
+        assert arguments[:3] == [git, "-c", "core.fsmonitor=false"]
         assert 0 < kwargs["timeout"] <= 60
         raise subprocess.TimeoutExpired(arguments, 60)
 
-    monkeypatch.setattr(subprocess, "run", timeout)
+    monkeypatch.setattr(collector, "run_bounded", timeout)
     assert collector.run_git(("status", "--short"), tmp_path / "status.txt") == 124
     assert "Git command timed out" in capsys.readouterr().err
 
@@ -127,17 +134,20 @@ def test_review_mirror_bounds_every_git_process(
     collector: ModuleType, changed_repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Protect snapshot, gitlink, worktree creation and patch application in the real mirror route."""
-    original_run = subprocess.run
+    original_run = collector.run_bounded
     calls: list[list[str]] = []
 
     def run(arguments: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
         """Check process protections while preserving real Git behavior."""
-        assert arguments[:3] == ["git", "-c", "core.fsmonitor=false"]
+        git = sys.modules["_path_executable"].find_on_path("git")
+        assert git
+        assert Path(git).is_absolute()
+        assert arguments[:3] == [git, "-c", "core.fsmonitor=false"]
         assert 0 < kwargs["timeout"] <= 60
         calls.append(arguments)
         return original_run(arguments, **kwargs)
 
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(collector, "run_bounded", run)
     collector.collect_review_worktree(changed_repository, tmp_path / "report")
     assert any("worktree" in arguments for arguments in calls)
     assert any("apply" in arguments for arguments in calls)
@@ -150,7 +160,7 @@ def test_review_mirror_timeout_becomes_stable_failure(
     collector: ModuleType, changed_repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
 ) -> None:
     """Turn a timed-out mirror creation or apply into a recorded runtime failure."""
-    original_run = subprocess.run
+    original_run = collector.run_bounded
 
     def run(arguments: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
         """Inject a deadline only at the selected real process boundary."""
@@ -158,6 +168,6 @@ def test_review_mirror_timeout_becomes_stable_failure(
             raise subprocess.TimeoutExpired(arguments, 60)
         return original_run(arguments, **kwargs)
 
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(collector, "run_bounded", run)
     with pytest.raises(RuntimeError, match=r"Git .* timed out"):
         collector.collect_review_worktree(changed_repository, tmp_path / "report")

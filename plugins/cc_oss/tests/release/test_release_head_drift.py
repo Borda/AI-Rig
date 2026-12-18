@@ -157,7 +157,7 @@ def test_git_timeout_counts_as_unmeasured(tmp_path: Path, monkeypatch: pytest.Mo
         """Stand in for a git process that outlives its timeout."""
         raise subprocess.TimeoutExpired(cmd="git", timeout=0.01)
 
-    monkeypatch.setattr(subprocess, "run", _hang)
+    monkeypatch.setattr(rhd, "run_bounded", _hang)
 
     assert "HEAD unavailable; drift could not be measured." in _warning(tmp_path, "abc..def")
 
@@ -254,7 +254,7 @@ def test_git_uses_installed_executable(tmp_path: Path, monkeypatch: pytest.Monke
         calls.append(argv[0])
         return subprocess.CompletedProcess(argv, 1)
 
-    monkeypatch.setattr(subprocess, "run", capture)
+    monkeypatch.setattr(rhd, "run_bounded", capture)
     assert "HEAD unavailable" in _warning(tmp_path, "abc..def")
     assert calls == [str(installed)]
 
@@ -263,7 +263,12 @@ def test_git_uses_installed_executable(tmp_path: Path, monkeypatch: pytest.Monke
 def test_batch_git_quotes_checkout_metacharacters(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str) -> None:
     """A batch launcher receives the checkout as one quoted argument even when it contains no spaces."""
     installed = tmp_path / f"git{suffix}"
-    monkeypatch.setattr(shutil, "which", lambda name: str(installed))
+    installed.touch()
+    monkeypatch.setattr(_path_executable, "_WINDOWS", True)
+    monkeypatch.setattr(shutil, "which", {"git": str(installed)}.get)
+    # A native Git elsewhere on PATH would outrank the shim, even after which found it.
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("PATHEXT", suffix)
     calls = []
 
     def capture(command: str | list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
@@ -271,7 +276,7 @@ def test_batch_git_quotes_checkout_metacharacters(tmp_path: Path, monkeypatch: p
         calls.append(command)
         return subprocess.CompletedProcess(command, 1)
 
-    monkeypatch.setattr(subprocess, "run", capture)
+    monkeypatch.setattr(rhd, "run_bounded", capture)
     warning = rhd.head_drift_warning("abc..def", "C:/R&D/repo", rhd.CheckoutScope.AUDIT, 5)
     assert "HEAD unavailable" in warning
     assert calls == [f'"{installed}" "-C" "C:/R&D/repo" "rev-parse" "--verify" "HEAD^{{commit}}"']

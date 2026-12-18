@@ -197,24 +197,24 @@ def test_git_clone_disallows_file_transport(evo_repo, tmp_path: Path, monkeypatc
         common.run_git(tmp_path, "clone", evo_repo.path.as_uri(), str(tmp_path / "clone"))
 
 
-@mock.patch("_evolution_common.subprocess.run", autospec=True)
+@mock.patch("_evolution_common.run_bounded", autospec=True)
 @pytest.mark.parametrize("allowed", ["https", "https:file", "", "file"])
 def test_git_runner_preserves_stricter_protocols(
     run: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, allowed: str
 ) -> None:
     """The runner cannot re-enable a protocol excluded by the inherited allow-list."""
     monkeypatch.setenv("GIT_ALLOW_PROTOCOL", allowed)
-    run.return_value = subprocess.CompletedProcess([], 0, stdout="")
+    run.return_value = subprocess.CompletedProcess([], 0, stdout=b"")
     common.run_git(tmp_path, "status")
     expected = "https" if "https" in allowed.split(":") else ""
     assert run.call_args.kwargs["env"]["GIT_ALLOW_PROTOCOL"] == expected
 
 
-@mock.patch("_evolution_common.subprocess.run", autospec=True)
+@mock.patch("_evolution_common.run_bounded", autospec=True)
 def test_git_runner_defaults_to_safe_protocols(run: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """An absent user allow-list retains the plugin's existing safe transports."""
     monkeypatch.delenv("GIT_ALLOW_PROTOCOL", raising=False)
-    run.return_value = subprocess.CompletedProcess([], 0, stdout="")
+    run.return_value = subprocess.CompletedProcess([], 0, stdout=b"")
     common.run_git(tmp_path, "status")
     assert run.call_args.kwargs["env"]["GIT_ALLOW_PROTOCOL"] == "https:ssh:git"
 

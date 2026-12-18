@@ -31,7 +31,7 @@ def _installed_claude_plugins() -> None:
         pytest.param(b"size=0\nlimit=0\ndisplay=1\n", ["1"], [], id="hook-reverted-item-edits"),
     ],
 )
-@mock.patch.object(replay, "which", autospec=True, return_value="git")
+@mock.patch.object(replay, "find_on_path", autospec=True, return_value="/fake/git")
 def test_closeout_recovers_only_proven_items(
     mock_which: mock.MagicMock,
     tmp_path: Path,
@@ -67,7 +67,7 @@ def test_closeout_recovers_only_proven_items(
 
     def run_git(argv: list[str], **_options: object) -> subprocess.CompletedProcess[bytes]:
         """Serve the synthetic commit and tree queries without starting Git."""
-        assert argv[:2] == ["git", "--literal-pathspecs"], f"{_SIGNATURE}: unexpected command {argv!r}"
+        assert argv[:2] == ["/fake/git", "--literal-pathspecs"], f"{_SIGNATURE}: unexpected command {argv!r}"
         match argv[2:]:
             case ["rev-parse", "--show-toplevel"]:
                 stdout = str(tmp_path).encode("utf-8") + b"\n"
@@ -84,7 +84,7 @@ def test_closeout_recovers_only_proven_items(
         return subprocess.CompletedProcess(argv, 0, stdout, b"")
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(subprocess, "run", run_git)
+    monkeypatch.setattr(replay, "run_bounded", run_git)
 
     assert replay.main(["--close-out", str(tmp_path)]) == 0, _SIGNATURE
     assert capsys.readouterr().out.splitlines() == ["committed-blocked", *completed], _SIGNATURE

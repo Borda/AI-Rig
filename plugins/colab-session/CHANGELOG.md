@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- `/colab-session:status` (Codex: `$colab-session:status`) shows what the signed-in Colab account holds right now in one read-only call: the compute-unit balance, hourly rate and hours of runway, every active runtime with its accelerator, shape, variant, age and owner, and any runtime this checkout's records still hold with its exact stop command. A failed listing is reported as such, never as no sessions. It allocates, uploads and releases nothing.
+- A refused or failed allocation is no longer left unverified because another run of the same account allocated at the same time: an assignment listed under another run's allocation name is not this attempt's. An attempt that stays unresolved names the unproven endpoint instead of a transport fault, and its record settles at the next listing that shows the endpoint gone or owned by another run.
+- The helper starts `git`, `uvx`, `nvidia-smi` and `taskkill` from the system `PATH` only, resolved to a full path before launch, so a same-named program in the working directory is never run and a Git call that stalls is stopped with its child processes.
+
 ## 0.2.0
 
 - Ask to run your GPU tests on Colab: the skills work out the test and setup commands from the repository, and report skipped GPU tests as not proven.

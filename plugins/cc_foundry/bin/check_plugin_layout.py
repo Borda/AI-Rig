@@ -30,10 +30,15 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 
 #: hooks.json commands reference hook files as ${CLAUDE_PLUGIN_ROOT}/hooks/<name>.js.
 _HOOK_REF = re.compile(r"\$\{CLAUDE_PLUGIN_ROOT\}/hooks/([^\"'\s]+\.js)")
@@ -177,16 +182,13 @@ def check_hooks_json(plugin_dir: Path) -> int:
 
 def check_cli_validate(plugin_dir: Path, *, timeout: float) -> int:
     """Check 8e — the Claude CLI accepts the plugin."""
-    if shutil.which("claude") is None:
+    executable = find_on_path("claude")
+    if executable is None:
         _emit("⚠ SKIPPED: Check 8e — claude CLI not in PATH")
         return 0
     try:
-        result = subprocess.run(  # noqa: S603 — fixed argv, plugin_dir is a local path
-            ["claude", "plugin", "validate", f"./{plugin_dir.as_posix()}"],  # noqa: S607
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
+        result = run_bounded(
+            program_command(executable, ["plugin", "validate", f"./{plugin_dir.as_posix()}"]), timeout=timeout
         )
     except (OSError, subprocess.SubprocessError):
         # Includes TimeoutExpired. Letting it propagate would kill the process
@@ -194,7 +196,7 @@ def check_cli_validate(plugin_dir: Path, *, timeout: float) -> int:
         _emit("⚠ SKIPPED: Check 8e — `claude plugin validate` failed to run or timed out")
         return 0
     if result.returncode != 0:
-        combined = (result.stdout + result.stderr).strip()
+        combined = (result.stdout + result.stderr).decode("utf-8", "replace").strip()
         _emit(f"! HIGH: Check 8e — `claude plugin validate` failed:\n{combined}")
         return 1
     _emit("✓: Check 8e — `claude plugin validate` passed")

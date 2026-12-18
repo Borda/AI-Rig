@@ -11,8 +11,11 @@ import sys
 from pathlib import Path, PureWindowsPath
 
 import pytest
+from _fence_harness import SESSION, FenceHarness, fence_containing
 from _git_env import GIT_ENV as _ENV
 from _git_env import git_output as _git
+from _oss_shell_plugin import render_shell
+from _process import run_shell_script
 
 _MODE = Path(__file__).resolve().parents[3] / "skills/resolve/modes/conflict-resolution.md"
 _GIT = shutil.which("git")
@@ -79,8 +82,12 @@ def _run_block(clone: Path, env: dict[str, str] | None = None) -> subprocess.Com
         "HEAD_REF": "feature",
         "REMOTE_HEAD_REF": "feature",
         "FORK_REMOTE": "origin",
+        "TMPDIR": clone.parent.as_posix(),
+        "CLAUDE_CODE_SESSION_ID": "merge",
     }
-    return subprocess.run([_BASH, "-c", _merge_block()], cwd=clone, env=env, capture_output=True, text=True)
+    prefix = f'python() {{ "{Path(sys.executable).as_posix()}" "$@"; }}\n'
+    script = render_shell(prefix + _merge_block(), _MODE.parents[3], "oss")
+    return run_shell_script(_BASH, script, cwd=clone, env=env, capture_output=True, encoding="utf-8", timeout=60)
 
 
 def _fresh_shell_env(tmp_path: Path, refs: dict[str, str]) -> dict[str, str]:
@@ -200,6 +207,29 @@ class TestWindowsBashSelection:
         monkeypatch.setattr(subprocess, "run", fake_run)
         assert _find_bash(git, path_bash, windows=True) == expected
         assert commands == [[shell, "-c", "uname -s"] for shell in attempted]
+
+
+@requires_git_bash
+@pytest.mark.parametrize(
+    ("marker", "events"),
+    [
+        pytest.param("merge-base --is-ancestor MERGE_HEAD", ["base"], id="in-progress"),
+        pytest.param("# 2. update target branch", ["pull-start", "pull-end", "base"], id="fresh"),
+    ],
+)
+def test_merge_records_imports_without_modifying_linked_file(tmp_path: Path, marker: str, events: list[str]) -> None:
+    """The merge log replaces a linked entry and preserves the current run's events in order."""
+    harness = FenceHarness(tmp_path)
+    harness.env.update(BASE_REF="main", HEAD_REF="feature", REMOTE_HEAD_REF="feature")
+    other = tmp_path / "other"
+    other.write_bytes(b"untouched\n")
+    imports = harness.tmpdir / f"resolve-remote-imports-{SESSION}"
+    imports.hardlink_to(other)
+    prefix = 'git() { case "$1" in rev-parse) echo ref ;; esac; }\n'
+    done = harness.run(prefix + fence_containing(_MODE, marker), cwd=tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert other.read_bytes() == b"untouched\n"
+    assert imports.read_bytes() == b"untouched\n" + b"".join(f"{event} ref ref\n".encode() for event in events)
 
 
 @pytest.mark.integration

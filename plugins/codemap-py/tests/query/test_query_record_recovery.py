@@ -126,7 +126,7 @@ def test_diff_uses_portable_git_options(monkeypatch, reader):
         assert "--end-of-options" not in command
         return "" if kwargs.get("text") else b""
 
-    monkeypatch.setattr(diff_batch.subprocess, "check_output", old_git)
+    monkeypatch.setattr(diff_batch, "checked_output", old_git)
     args = ["HEAD", "example.py"] if reader is diff_batch._git_diff_line_ranges else ["HEAD"]
     assert reader(*args) == []
 

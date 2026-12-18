@@ -37,9 +37,10 @@ def test_setup_reads_parser_approval_sentinel(tmp_path: Path, arguments: str, ex
     """Setup transports raw text without eval and replaces a previous approval value."""
     plugin = tmp_path / "plugin"
     (plugin / "bin").mkdir(parents=True)
-    canonical = _PLUGIN.parent / "cc_oss/bin/parse-skill-flags.py"
-    parser = canonical if canonical.is_file() else _PLUGIN / "bin/parse-skill-flags.py"
-    shutil.copyfile(parser, plugin / "bin/parse-skill-flags.py")
+    # The parser imports its sibling private writer module, shipped beside it in every plugin that ships the parser.
+    for name in ("parse-skill-flags.py", "_sentinel_io.py"):
+        canonical = _PLUGIN.parent / "cc_oss/bin" / name
+        shutil.copyfile(canonical if canonical.is_file() else _PLUGIN / "bin" / name, plugin / "bin" / name)
     sentinel = tmp_path / "foundry-setup-approve-approval"
     sentinel.write_text("true\n", encoding="utf-8")
     result = subprocess.run(

@@ -1718,7 +1718,7 @@ class TestInjectPreambleChangedCount:
 
         assert _INJECT_MODULE.changed_file_count(repo, index_sha) == 3
 
-    @mock.patch("subprocess.run", autospec=True)
+    @mock.patch.object(_INJECT_MODULE, "checked_output", autospec=True)
     @pytest.mark.parametrize(
         "git_sha",
         [

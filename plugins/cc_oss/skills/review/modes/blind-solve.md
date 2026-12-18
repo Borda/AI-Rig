@@ -1,4 +1,4 @@
-<!-- Consumer: plugins/cc_oss/skills/review/SKILL.md (Agent 0); fragment executed inline. -->
+<!-- Consumers: plugins/cc_oss/skills/review/SKILL.md (Agent 0), plugins/cc_oss/skills/review/modes/scope-context.md; fragment executed inline. -->
 
 ### Agent 0 — blind-solve (FEATURE/MIXED only, general-purpose)
 
@@ -24,6 +24,7 @@ Problem statement, in priority order: linked issue body (the original ask — ou
 
 ```bash
 # timeout: 15000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PR_NUM < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null || PR_NUM=""
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
@@ -40,7 +41,7 @@ ISSUE_REFS=$(printf '%s' "$PR_BODY_TXT" | grep -oiE '(close[sd]?|fix(e[sd])?|res
   echo; echo "## Changed files (names only)"; cat "$SNAP_DIR/files.txt"
   echo; printf '%s\n' "BASE_REF=$BASE_REF"
   printf '%s\n' "BASE_SHA=$BASE_SHA"
-} > "$RUN_DIR/blind-solve-input.md"
+} | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RUN_DIR/blind-solve-input.md" - || { echo "! BLOCKED — cannot publish the blind-solve input"; exit 1; }
 echo "blind-solve input: $RUN_DIR/blind-solve-input.md base=$BASE_REF"
 ```
 

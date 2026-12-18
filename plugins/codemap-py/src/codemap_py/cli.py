@@ -34,6 +34,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from codemap_py import index_paths, integration, query, runtime_log, structural_context
+from codemap_py._process import run_text
 
 #: Lowest (major, minor) CPython version the launcher accepts as an interpreter.
 _MIN = (3, 11)
@@ -141,14 +142,8 @@ def candidate_interpreters(env: Mapping[str, str], platform: str) -> list[list[s
 def _probe_version(executable: Sequence[str]) -> ProbeResult | None:
     """Run the version probe for a candidate; return identity or ``None``."""
     try:
-        completed = subprocess.run(  # noqa: S603 - argv list, no shell; tool resolved via PATH on purpose
-            [*executable, "-c", _PROBE_SNIPPET],
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
+        completed = run_text([*executable, "-c", _PROBE_SNIPPET], timeout=15)
+    except (OSError, subprocess.SubprocessError, UnicodeError):
         return None
     if completed.returncode != 0:
         return None

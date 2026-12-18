@@ -107,6 +107,7 @@ if str(SHARED_DIRECTORY) not in sys.path:
     sys.path.insert(0, str(SHARED_DIRECTORY))
 
 import gap_ledger  # noqa: E402
+from _path_executable import program_command, run_bounded  # noqa: E402
 
 #: Ledger file name inside a run directory.
 LEDGER_NAME = "gaps.jsonl"
@@ -763,16 +764,10 @@ def checkout_root(run: Path) -> Path | None:
 def _git(root: Path, *arguments: str) -> str | None:
     """Run one read-only local Git query in ``root`` and return its stripped output, or ``None`` on any failure."""
     try:
-        completed = subprocess.run(  # noqa: S603 - fixed Git argv, shell disabled, no network access
-            ["git", "-C", str(root), *arguments],  # noqa: S607 - Git is resolved from PATH like every Git helper here
-            capture_output=True,
-            text=True,
-            timeout=_GIT_TIMEOUT_SECONDS,
-            check=False,
-        )
+        completed = run_bounded(program_command("git", ["-C", str(root), *arguments]), timeout=_GIT_TIMEOUT_SECONDS)
     except (OSError, subprocess.SubprocessError):
         return None
-    return completed.stdout.strip() if completed.returncode == 0 else None
+    return completed.stdout.decode("utf-8").strip() if completed.returncode == 0 else None
 
 
 def remote_repository(url: str) -> str | None:

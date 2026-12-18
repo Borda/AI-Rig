@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import textwrap
 from pathlib import Path
 from types import ModuleType
 
@@ -51,11 +52,11 @@ def bash_block(lines: list[str], marker: str) -> str:
     """Return the first fenced Bash block in ``lines`` that has ``marker`` on one of its lines."""
     current: list[str] | None = None
     for line in lines:
-        if line == "```bash":
+        if line.lstrip() == "```bash":
             current = []
-        elif line == "```" and current is not None:
+        elif line.lstrip() == "```" and current is not None:
             if any(marker in item for item in current):
-                return "\n".join(current)
+                return textwrap.dedent("\n".join(current))
             current = None
         elif current is not None:
             current.append(line)

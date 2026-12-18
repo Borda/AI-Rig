@@ -144,6 +144,11 @@ Write `<RUN_DIR>/consolidate/report.md` from `settled.json` starting with the YA
 6. **Not examined** — `not_examined` and `unmatched_tokens` from `selection.json`, with unblocked tokens; items the curators routed to other owners (`elsewhere-N.json`); timed-out agents (⏱).
 7. **Confidence** block per `quality-gates.md`. State that the judge's paraphrase discovery and its restraint on load-bearing rules are measured only by the controlled-fixture run (`tests/audit/fixtures/consolidate_fixture.json`), not by a regression suite, and that the report was built from the `settled.json` written after the reviews were merged (never from the pre-review one).
 
-Then clear the contract: `rm -f .temp/state/skill-contract.md`.
+Then clear the contract:
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --clear  # clear contract — skill complete (compaction-contract.md §Lifecycle)  # timeout: 5000
+```
 
 Terminal: render the YAML block as the two-column table first, then `→ <report path>`, then a 2–3 sentence summary listing every merge-prune proposal. No follow-up gate and no fix option: nothing here is auto-fixable. Print as plain text, per proposal the user wants applied: `/foundry:manage update <skill|agent|rule name> "<change directive naming the proposal file>"` — `/foundry:manage` is user-run (`disable-model-invocation`), and any apply passes the instruction-file compression gate (`rules/markdown.md`) first. State the Codex counterpart decision: Claude side only; `codex-rig:audit` value-per-token applicability is a separate follow-up.

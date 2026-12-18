@@ -228,6 +228,14 @@ class TestMain:
 class TestOutFile:
     """``--out-file`` redirection — where a per-session state directory is used instead."""
 
+    def test_creates_missing_temp_root(self, session: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A first write creates the configured temp root as well as the session directory."""
+        temp = session / "new-temp"
+        monkeypatch.setenv("TMPDIR", str(temp))
+        target = temp / "myskill-state-sess1" / "keep-items"
+        assert ekf.main([_ARGV0, "myskill", '--keep "value"', "--out-file", str(target)]) == 0
+        assert target.read_bytes() == b"value\n"
+
     def test_redirects_write_and_creates_parents(self, session: Path) -> None:
         """The keep value goes to the named path, whose parent directory is created.
 
@@ -258,6 +266,27 @@ class TestOutFile:
         exit_code = ekf.main([_ARGV0, "myskill", '--keep "v"', "--out-file", str(outside)])
         assert exit_code == 2
         assert not outside.exists()
+
+    @_skip_no_symlink
+    def test_linked_state_directory_returns_one(self, session: Path) -> None:
+        """A per-session state directory planted as a link is refused (exit 1) and nothing lands in its target.
+
+        Scenario: another local user linked ``myskill-state-sess1`` in the shared temp dir to a directory they control.
+        The target stays inside the temp dir, so the ``--out-file`` containment check alone would let the write through.
+        """
+        elsewhere = session / "elsewhere"
+        elsewhere.mkdir()
+        (session / "myskill-state-sess1").symlink_to(elsewhere, target_is_directory=True)
+        target = session / "myskill-state-sess1" / "keep-items"
+        assert ekf.main([_ARGV0, "myskill", '--keep "v"', "--out-file", str(target)]) == 1
+        assert list(elsewhere.iterdir()) == []
+
+    def test_existing_own_state_directory_is_reused(self, session: Path) -> None:
+        """A state directory an earlier step of the same session made is written into, not refused."""
+        state_dir = session / "myskill-state-sess1"
+        state_dir.mkdir()
+        assert ekf.main([_ARGV0, "myskill", '--keep "v"', "--out-file", str(state_dir / "keep-items")]) == 0
+        assert (state_dir / "keep-items").read_text(encoding="utf-8") == "v\n"
 
 
 class TestAtomicSentinelWrite:

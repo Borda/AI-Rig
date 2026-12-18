@@ -962,7 +962,7 @@ class TestWindowsBatchLauncher:
         """Launch a resolved Codex batch shim through the Windows command processor.
 
         `which` resolves `codex` to a `.cmd` path containing a space. The command must come back as one quoted string
-        flagged for shell execution, since a batch file cannot be started directly by Windows process creation.
+        with each argument protected from batch expansion and no extra shell layer.
         """
         monkeypatch.setattr(
             sync,
@@ -972,8 +972,8 @@ class TestWindowsBatchLauncher:
 
         resolved, shell = sync._resolve_system_command(["codex", "plugin", "list"], windows=True)
 
-        assert resolved == r'"C:\Program Files\Codex\codex.cmd" plugin list'
-        assert shell is True
+        assert resolved == r'"C:\Program Files\Codex\codex.cmd" "plugin" "list"'
+        assert shell is False
 
     @pytest.mark.parametrize(
         "argument",

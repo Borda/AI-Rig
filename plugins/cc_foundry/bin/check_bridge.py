@@ -71,6 +71,7 @@ _STATUS_DISABLED = "disabled"
 _STATUS_ABSENT = "absent"
 #: Bridge packaging tests derive the dispatch dependencies from the shipped skills and their import graph.
 REQUIRED_DISPATCH_FILES = (
+    "bin/_path_executable.py",
     "bin/bridge_call.py",
     "bin/bridge_mcp.py",
     "bin/bridge_split.py",

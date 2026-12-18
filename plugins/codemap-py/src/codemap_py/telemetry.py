@@ -25,13 +25,13 @@ import json
 import os
 import re
 import stat
-import subprocess
 import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import TracebackType
 
+from codemap_py._process import checked_output
 from codemap_py.index_paths import canonical_root, is_within, root_key
 from codemap_py.runtime_log import invocation_id, log_dir_for, resolve_runtime
 from codemap_py.runtime_log import plugin_version as runtime_plugin_version
@@ -60,13 +60,15 @@ def plugin_version() -> str:
 def session_id(root: Path | None = None) -> str:
     """Return the seeded session id for the target project, or ``""`` if none."""
     try:
-        resolved = subprocess.check_output(
-            ["git", "rev-parse", "--show-toplevel"],  # noqa: S607 - argv list, no shell; tool resolved via PATH on purpose
-            text=True,
-            stderr=subprocess.DEVNULL,
-            timeout=2,
-            cwd=root,
-        ).strip()
+        resolved = (
+            checked_output(
+                ["git", "rev-parse", "--show-toplevel"],
+                timeout=2,
+                cwd=root,
+            )
+            .decode("utf-8")
+            .strip()
+        )
         proj = Path(resolved).name
     except Exception:
         proj = (root or Path.cwd()).name

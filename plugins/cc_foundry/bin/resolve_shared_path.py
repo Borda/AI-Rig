@@ -77,6 +77,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
 #: Allowed shape of a plugin name: letters, digits, underscore and hyphen only.
 _PLUGIN_RE = re.compile(r"[a-zA-Z0-9_-]+")
 #: Allowed shape of a plugin-relative subdirectory: letters, digits, underscore, hyphen and slash.
@@ -303,20 +307,19 @@ def _tier1_registry(home: Path, plugin: str, subdir: str, env_root: str | None) 
     helper = _locate_helper(home, env_root)
     if helper is None:
         return None
+    # Standalone source resolution without a registry helper needs no sibling launch module.
+    from _path_executable import run_bounded
+
     registry = home / ".claude" / "plugins" / "installed_plugins.json"
     try:
-        completed = subprocess.run(  # noqa: S603 — args fully internal
-            [sys.executable, str(helper), _MARKETPLACE, plugin, "--registry", str(registry)],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=15,
+        completed = run_bounded(
+            [sys.executable, str(helper), _MARKETPLACE, plugin, "--registry", str(registry)], timeout=15
         )
-    except (OSError, subprocess.SubprocessError):
+        install_path = completed.stdout.decode("utf-8").strip()
+    except (OSError, UnicodeError, subprocess.SubprocessError):
         return None
     if completed.returncode != 0:
         return None
-    install_path = completed.stdout.strip()
     if not install_path:
         return None
     if not Path(install_path).resolve().is_relative_to(_cache_root(home).resolve()):

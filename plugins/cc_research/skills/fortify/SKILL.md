@@ -349,7 +349,7 @@ cd "$(IFS= read -r _FDIR < "${TMPDIR:-/tmp}/fortify-dir-${CLAUDE_CODE_SESSION_ID
 
 > **Not merged into 4b — deliberate.** Folding the assertion into the `cd` call would put directory navigation and a command in one Bash call, which `claude-config.md` §Directory Navigation Commands forbids outright: a prefix allow-rule earned by the leading `cd` covers whatever rides behind the `&&`, and here what rides behind it is the gate protecting the main working tree from 4c's `git revert`. The assertion therefore leads 4c Bash call 1 — same cwd, no `cd` in that call, no extra round-trip.
 
-`! BLOCKED` printed → do NOT run 4c/4d/4e. Nothing was created to clean up beyond the worktree itself: go to 4f, then record the variant at 4g with `status: "metric-failed"`, `metric: null`, so an unmeasured variant stays visible in the report. Call 1 empties the sorted-revert sentinel before asserting, so a stray Bash call 2 cannot replay the previous variant's SHAs. Without this assertion a failed `cd` leaves CWD at the repo root and 4c's `git revert` commits into the user's checked-out branch.
+For the worktree assertion only, `! BLOCKED` printed → do NOT run 4c/4d/4e. Nothing was created to clean up beyond the worktree itself: go to 4f, then record the variant at 4g with `status: "metric-failed"`, `metric: null`, so an unmeasured variant stays visible in the report. Call 1 empties the sorted-revert sentinel before asserting, so a stray Bash call 2 cannot replay the previous variant's SHAs. Without this assertion a failed `cd` leaves CWD at the repo root and 4c's `git revert` commits into the user's checked-out branch.
 
 **4c. Apply revert (skip for `full` variant):**
 
@@ -357,7 +357,7 @@ For `full` variant: no changes — run Bash call 1 only (it asserts the worktree
 
 For `no-<component>` variant: revert component's commits.
 
-The block orders the SHAs newest first (a walk of the commit graph puts every commit before its parents, whatever order the scientist wrote `revert_commits` in and even for commits made in the same second), which avoids revert conflicts. An entry that is not a commit id (blank, non-hex or not a string) makes the whole set unresolvable, so the variant is recorded `revert-missing` and skipped: a component is reverted entirely or not at all.
+The block orders commits before their parents regardless of input order or ties in commit dates. Each entry must be a hexadecimal string that identifies exactly one commit. If any entry is invalid, missing, ambiguous, names another object type or duplicates a resolved commit, skip the entire variant and record `revert-missing`. Never revert a subset.
 
 **Bash call 1 — assert the worktree, extract and order revert_commits via jq + `git rev-list`** (jq-based JSONL filter avoids per-iteration approval prompt):
 
@@ -378,17 +378,24 @@ case "$FORTIFY_DIR" in /*) ;; *) FORTIFY_DIR="$ORIG_DIR/$FORTIFY_DIR";; esac
 case "$VARIANT_NAME" in variant-full) echo "full variant — no revert; skip Bash call 2, run 4d"; exit 0;; esac
 # mirror normalise_variant_name (spaces→hyphens, lowercase, strip `variant-`); non-string name never matches
 # no backslash pairs: MSYS bash launched by a native process halves them, jq then fails to compile; `$` + non-hex test = end anchor
-REVERT_COMMITS_RAW=$(jq -b -rs --arg vn "$VARIANT_NAME" 'def n: if type=="string" then gsub(" ";"-")|ascii_downcase|ltrimstr("variant-") else null end; ($vn|n) as $k | map(select($k != "" and (.variant_name|n)==$k)) | select(length==1) | .[0].revert_commits | select(type=="array" and all(.[]; type=="string" and test("^[0-9A-Fa-f]{4,64}$") and (test("[^0-9A-Fa-f]")|not))) | .[]' "$FORTIFY_DIR/variants.jsonl" 2>/dev/null) || REVERT_COMMITS_RAW=""  # timeout: 5000
-# no shell loop — emit skip token so 4d/4e are genuinely bypassed
-[ -z "$REVERT_COMMITS_RAW" ] && { echo "⚠ No revert_commits for $VARIANT_NAME — skipping"; echo '{"variant":"'$VARIANT_NAME'","status":"revert-missing"}' >> "$FORTIFY_DIR/results.jsonl"; echo "FORTIFY_SKIP_VARIANT=1"; exit 0; }
-# resolve to full SHAs; one unresolvable SHA (a blank or non-hex entry included) fails the whole call → empty → skip, never a partial revert
-REVERT_COMMITS_SORTED=$(printf '%s\n' "$REVERT_COMMITS_RAW" | git rev-list --topo-order --no-walk --stdin 2>/dev/null | tr '\n' ' ')
+REVERT_COMMITS_RAW=$(jq -b -Rn -r --arg vn "$VARIANT_NAME" 'def n: if type=="string" then gsub(" ";"-")|ascii_downcase|ltrimstr("variant-") else null end; ($vn|n) as $k | [inputs | fromjson? | objects | select($k != "" and (.variant_name|n)==$k)] | select(length==1) | .[0].revert_commits | select(type=="array" and all(.[]; type=="string" and test("^[0-9A-Fa-f]{4,64}$") and (test("[^0-9A-Fa-f]")|not))) | .[]' "$FORTIFY_DIR/variants.jsonl") || { echo "! BLOCKED — Revert input extraction failed for $VARIANT_NAME; cursor not advanced"; exit 1; }  # timeout: 5000
+[ -z "$REVERT_COMMITS_RAW" ] && { echo "⚠ No revert_commits for $VARIANT_NAME — skipping"; echo "FORTIFY_SKIP_VARIANT=1"; exit 0; }
+# Batch mode reports missing, ambiguous and non-commit objects on stdout even when Git exits zero.
+set -o pipefail
+_TYPES=$(printf '%s\n' "$REVERT_COMMITS_RAW" | git cat-file --batch-check='%(objecttype)') || { echo "! BLOCKED — Git history traversal failed for $VARIANT_NAME; cursor not advanced"; exit 1; }
+_EXPECTED_TYPES=$(printf '%s\n' "$REVERT_COMMITS_RAW" | sed 's/.*/commit/') || exit 1
+[ "$_TYPES" = "$_EXPECTED_TYPES" ] || { echo "⚠ revert_commits do not resolve to commits for $VARIANT_NAME — skipping"; echo "FORTIFY_SKIP_VARIANT=1"; exit 0; }
 # --no-walk keeps input order on equal commit dates → take the same set from a real walk: children before parents
-_PICKED=$(printf '%s' "$REVERT_COMMITS_SORTED" | tr ' ' '\n')
-[ -z "$_PICKED" ] || REVERT_COMMITS_SORTED=$(printf '%s\n' "$_PICKED" | git rev-list --topo-order --stdin 2>/dev/null | grep -Fx "$_PICKED" | tr '\n' ' ')  # timeout: 15000
-[ -z "$REVERT_COMMITS_SORTED" ] && { echo "⚠ revert_commits do not resolve for $VARIANT_NAME — skipping"; echo '{"variant":"'$VARIANT_NAME'","status":"revert-missing"}' >> "$FORTIFY_DIR/results.jsonl"; echo "FORTIFY_SKIP_VARIANT=1"; exit 0; }
+_PICKED=$(printf '%s\n' "$REVERT_COMMITS_RAW" | git rev-list --topo-order --no-walk --stdin) &&
+[ -n "$_PICKED" ] && REVERT_COMMITS_SORTED=$(printf '%s\n' "$_PICKED" | git rev-list --topo-order --stdin | grep -Fx "$_PICKED" | tr '\n' ' ') &&
+[ -n "$REVERT_COMMITS_SORTED" ] || { echo "! BLOCKED — Git history traversal failed for $VARIANT_NAME; cursor not advanced"; exit 1; }  # timeout: 15000
+# Different abbreviations can name the same commit, which the history walk emits only once.
+_INPUT_COUNT=$(printf '%s\n' "$REVERT_COMMITS_RAW" | wc -l) && _SORTED_COUNT=$(printf '%s\n' "$REVERT_COMMITS_SORTED" | wc -w) || exit 1
+[ "$_SORTED_COUNT" -eq "$_INPUT_COUNT" ] || { echo "⚠ incomplete revert set for $VARIANT_NAME — skipping"; echo "FORTIFY_SKIP_VARIANT=1"; exit 0; }
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/fortify-revert-sorted-${CSID}" "$REVERT_COMMITS_SORTED" || exit $?;  # for git-revert (Check 41)
 ```
+
+If call 1 reports `Revert input extraction failed` or `Git history traversal failed`, skip call 2 and measurement. Run 4f, report the error and pause F4 before 4g. Leave the result and cursor untouched. Do not start the post-loop sweep, compaction or ranking during this pause. Once the input and history are available, resume the same run directly at 4a-init without repeating F1 or the F4 cursor initialization.
 
 **Bash call 2 — apply revert** (separated so first-token allow-list matches `git`):
 
@@ -405,7 +412,7 @@ _OWNED=$(git rev-parse --verify HEAD) || exit 1
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_ADMIN/fortify-owned-head" "$_OWNED" || exit $?
 ```
 
-`FORTIFY_SKIP_VARIANT=1` printed by the revert-setup block → jump to 4f (cleanup), skipping 4d/4e. The block already wrote this variant's `results.jsonl` line, so 4g has nothing to stage: after 4f run 4g's block (it finds that line in the ledger and only advances) to avoid repeating the variant.
+`FORTIFY_SKIP_VARIANT=1` printed by the revert-setup block → skip call 2 and 4d/4e. Run 4f (cleanup), then use the Write tool to stage `{"variant":"<name>","status":"revert-missing"}` in `$FORTIFY_DIR/results.jsonl.rec` and run 4g to append and advance.
 
 If revert produces merge conflicts: jump to 4f (cleanup) first, then Write `{"variant":"<name>","status":"revert-conflict",...}` to `$FORTIFY_DIR/results.jsonl.rec` with the Write tool and run 4g's block (it appends the record and advances the cursor). Never 4g before 4f: an interruption between them would resume at the next variant and leave this checkout behind.
 
@@ -574,7 +581,7 @@ git worktree remove -- "$_WT" || echo "⚠ $_WT: kept — Git refused worktree r
 **4g. Record result** — stage one JSON line for `$FORTIFY_DIR/results.jsonl`: Write it alone to `$FORTIFY_DIR/results.jsonl.rec` with the Write tool, then run the fixed append block below. The line carries model-decided values (metric, guard, status), so an `echo`/`printf` with those values inline would differ every variant and never match a blueprint digest; staging the values in `.rec` keeps the bash text fixed, and `append_ledger.py` (allowed via `python`) appends it without rewriting earlier lines:
 
 ```json
-{"variant":"<name>","component_removed":"<name or null>","metric":0.0,"sigma":0.0,"runs":3,"guard":"pass|fail","status":"completed|revert-conflict|metric-failed|diverged|timeout","timestamp":"<ISO>"}
+{"variant":"<name>","component_removed":"<name or null>","metric":0.0,"sigma":0.0,"runs":3,"guard":"pass|fail","status":"completed|revert-missing|revert-conflict|metric-failed|diverged|timeout","timestamp":"<ISO>"}
 ```
 
 `metric`/`sigma` = the `mean`/`sigma` printed by 4d-record's `FORTIFY_METRIC_DONE` line (`null` when not done; `sigma` `null` for one run). The per-run values stay in `metric-runs.jsonl`, which the post-loop `rank` step reads.
@@ -593,51 +600,11 @@ _IDX=1
 if [ -e "$_IDX_FILE" ]; then IFS= read -r _IDX < "$_IDX_FILE" || exit 1; fi
 case "$_IDX" in ''|0*|*[!0-9]*) echo "! BLOCKED — invalid variant cursor"; exit 1;; esac
 python -I "$PLUGIN_ROOT/bin/fortify_next_variant.py" --cursor check -- "$_FDIR" || exit 1  # timeout: 5000
-_REC="$_FDIR/results.jsonl.rec"; _LEDGER="$_FDIR/results.jsonl"
+_LEDGER="$_FDIR/results.jsonl"
 # append_ledger.py exits 0 with nothing staged and appends every staged line: one staged record, or a variant the ledger already finished
 # a last ledger line without its newline would swallow the record into one malformed line
 [ ! -s "$_LEDGER" ] || [ "$(tail -c 1 "$_LEDGER" | wc -l)" -eq 1 ] || { echo "! fortify: BLOCKED — results.jsonl does not end with a newline; repair its last line, then re-run this block; cursor not advanced"; exit 1; }
-_EXPECTED=$(python -I -c '
-import hashlib, json, sys
-from pathlib import Path
-sys.path.insert(0, sys.argv[4])
-from append_ledger import MAX_INPUT_BYTES, _read_source, _validate_paths, terminated
-ledger, record = map(Path, sys.argv[1:3])
-try:
-    _validate_paths(ledger, [], None, [], [])
-except OSError as error:
-    print(error, file=sys.stderr)
-    sys.exit(2)
-variant = sys.argv[3].removeprefix("variant-")
-if any(ledger.parent.glob(ledger.name + ".*.rec")) or record.is_symlink() or ledger.is_symlink():
-    sys.exit("unexpected result writer")
-digest = hashlib.sha256()
-result = {}
-if ledger.exists():
-    with ledger.open("rb") as history:
-        for line in history:
-            digest.update(line)
-            row = json.loads(line.decode("utf-8"))
-            if row.get("variant", "").removeprefix("variant-") == variant:
-                result = row
-allowed = {"completed", "revert-conflict", "metric-failed", "diverged"}
-staged = record.is_file()
-if staged:
-    if result.get("status") == "revert-missing":
-        sys.exit("staged result conflicts with recorded skip")
-    data = _read_source(record, MAX_INPUT_BYTES)
-    rows = data.splitlines()
-    result = json.loads(rows[0].decode("utf-8")) if len(rows) == 1 else {}
-    allowed.add("timeout")
-    digest.update(terminated(data))
-elif record.exists():
-    sys.exit("invalid result file")
-else:
-    allowed.add("revert-missing")
-if result.get("variant", "").removeprefix("variant-") != variant or result.get("status") not in allowed:
-    sys.exit("mismatched result")
-sys.stdout.write(("append:" if staged else "logged:") + digest.hexdigest())
-' "$_LEDGER" "$_REC" "$_VNAME" "$PLUGIN_ROOT/bin") || {  # timeout: 5000
+_EXPECTED=$(python -I "$PLUGIN_ROOT/bin/fortify_result.py" -- "$_FDIR" "$_VNAME") || {  # timeout: 5000
     [ "$?" -ne 2 ] || { echo "! fortify: BLOCKED — unauthorized result ledger; cursor not advanced"; exit 1; }
     echo "! fortify: BLOCKED — no one-line result with a valid status for $_VNAME in results.jsonl.rec; cursor not advanced"
     exit 1
@@ -648,48 +615,16 @@ case "$_EXPECTED" in
     *) exit 1 ;;
 esac
 # Only advance the index validated before append, even if a resume selected another variant meanwhile.
-python -I -c '
-import hashlib, sys
-from pathlib import Path
-sys.stderr.reconfigure(encoding="utf-8", newline="\n")
-sys.path.insert(0, sys.argv[1])
-from append_ledger import _validate_paths
-from fortify_next_variant import bind_cursor, normalise_variant_name, read_variant_name
-ledger = Path(sys.argv[2]) / "results.jsonl"
-digest = hashlib.sha256()
-_validate_paths(ledger, [], None, [], [])
-if not ledger.is_file():
-    sys.exit("! BLOCKED — missing result ledger")
-with ledger.open("rb") as stream:
-    for chunk in iter(lambda: stream.read(65536), b""):
-        digest.update(chunk)
-if digest.hexdigest() != sys.argv[7]:
-    sys.exit("! BLOCKED — result ledger differs from validated append")
-directory, expected, index_file, name_file = sys.argv[2:6]
-index = int(sys.argv[6])
-cursor = Path(index_file)
-current = int(cursor.read_text(encoding="utf-8")) if cursor.exists() else 1
-selected = read_variant_name(Path(directory) / "variants.jsonl", index)
-if current != index or not selected or normalise_variant_name(selected) != expected:
-    sys.exit("! BLOCKED — variant selection changed after append")
-sys.exit(bind_cursor(directory, index, Path(name_file), cursor, advance=True))
-' "$PLUGIN_ROOT/bin" "$_FDIR" "$_VNAME" "$_IDX_FILE" "${TMPDIR:-/tmp}/fortify-variant-name-${CSID}" "$_IDX" "${_EXPECTED#*:}" || exit 1  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/fortify_result.py" --advance "$_IDX" "${_EXPECTED#*:}" -- "$_FDIR" "$_VNAME" || exit 1  # timeout: 5000
 ```
 
 Deltas are not part of this record — the post-loop step writes them to the `results-deltas.jsonl` sidecar once the `full` baseline is known.
 
-**4g-advance** — the last line of 4g's block moves the cursor to the next variant only after the append succeeded (`|| exit 1`), so cursor and record advance together. `fortify_next_variant.py --cursor check` first requires the cursor to still point at the variant the record names, and `bind_cursor` advances only the captured index after rechecking the original variant and cursor, so a cursor that moved while the variant ran never skips the variant it points at. `append_ledger.py` exits 0 when nothing is staged and appends every staged line, so the block first requires exactly one staged line, valid JSON naming this variant, after a `results.jsonl` line that ends in a newline; with nothing staged, a finished record for this variant already in the ledger (4c call 1 writes `revert-missing` there itself). The resulting ledger must match the validated history plus the staged row byte for byte. Conflicting staging after a recorded skip blocks advancement. A lost, empty, linked, foreign or multi-line record never advances. `no one-line result` printed → Write the record again and re-run this block once. Any other non-zero exit or `! BLOCKED`, or that one twice, leaves the cursor in place: halt the loop, report it and continue at the post-loop sweep, never re-run the variant. 4f ran before 4g on every path, so that sweep starts from the original directory. Only a clean exit returns to 4a-init.
+**4g-advance** — the last line of 4g's block moves the cursor to the next variant only after the append succeeded (`|| exit 1`), so cursor and record advance together. `fortify_next_variant.py --cursor check` first requires the run directory to match the physical directory saved by 4a-init in `fortify-variant-run-${CSID}` and the cursor to still point at the variant the record names, and `fortify_result.py --advance` calls `bind_cursor` to advance only the captured index after rechecking the original variant and cursor, so a cursor that moved while the variant ran never skips the variant it points at. `append_ledger.py` exits 0 when nothing is staged and appends every staged line, so the block first requires exactly one staged line, valid JSON naming this variant, after a `results.jsonl` line that ends in a newline; with nothing staged, a finished record for this variant already in the ledger. The resulting ledger must match the validated history plus the staged row byte for byte. After an interrupted append, 4g consumes an identical staged copy of a terminal row without appending again. Conflicting staging blocks advancement. A missing, empty, linked, foreign or multi-line record never advances an unfinished variant. `no one-line result` printed without a conflict → Write the record again and re-run this block once. Any other non-zero exit or `! BLOCKED`, or that one twice, leaves the cursor in place: halt the loop, report it and continue at the post-loop sweep, never re-run the variant. 4f ran before 4g on every path, so that sweep starts from the original directory. Only a clean exit returns to 4a-init.
 
 **Full-first gate** — `full` is `variants.jsonl` line 1, so its 4g record exists before any ablation ran. A worktree holds tracked files only: gitignored inputs (data, venv, `.env`) are absent. Absolute paths in `metric_cmd` can still measure the main tree even when the baseline matches; 4d's source inspection and per-run checkout evidence are separate requirements. The `full` mean over its N runs must reproduce `best_metric` within `max(SANITY_DIVERGENCE_PCT, 2σ_full)` — the 2σ term (not σ/√N: `best_metric` is one draw) keeps a legitimately noisy metric from aborting. 4d-record decides it in code: `FORTIFY_FULL_DIVERGED=1` → record `diverged`. Any full status but `completed` → print `⚠ fortify: full variant <status> — worktree does not reproduce the source run`, halt the loop at once and continue at the post-loop step (its guard reports `full-variant-failed`); no ablation compute is spent on an unreproduced baseline. 4a-init enforces the same gate if the loop is resumed past line 1.
 
-After all variants are processed (4a-init printed `FORTIFY_LOOP_DONE=1`) or the loop stops early, sweep only the run's variant root:
-
-```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-rm -f "${TMPDIR:-/tmp}/fortify-variant-idx-${CSID}"
-```
-
-Sweep the variant root, then write the boundary-2 compaction contract in the same call.
+After all variants are processed (4a-init printed `FORTIFY_LOOP_DONE=1`) or the loop stops early, sweep only the run's variant root, then write the boundary-2 compaction contract in the same call. Keep the cursor in place through cleanup so a resume starts at the saved position. F4 initializes the cursor to 1 for a fresh run.
 
 > `--managed-prefix 'variant-'` matches every fortify variant dir (all named `variant-<slug>`) under `--root`, fortify's own variant directory. Never widen it to a shared root; `'*'` is rejected. `--include-orphans` keeps the unregistered-dir sweep this step exists for — without it those dirs are only reported. Variants holding uncommitted work are reported and kept; symlinks are never followed. The unattended sweep previews its own variants and applies only those candidate IDs. Eligible registered variants are locked and detached in place, and eligible empty orphans are removed. A retired checkout still occupies its path. To reclaim disk, review the files, run `git worktree unlock <path>`, then `git worktree remove <path>`. Legacy `retired-*` folders remain recognized. Print the sweep output verbatim whenever it retires or removes anything.
 
@@ -912,7 +847,8 @@ Full artifacts: <FORTIFY_DIR>/
 ## Step F8: Terminal summary
 
 ```bash
-rm -f .temp/state/skill-contract.md  # contract done (compaction-contract.md §Lifecycle)  # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --clear || exit $?  # contract done (compaction-contract.md §Lifecycle)  # timeout: 5000
 ```
 
 Print compact terminal summary:

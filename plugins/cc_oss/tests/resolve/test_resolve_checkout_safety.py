@@ -12,6 +12,12 @@ import resolve_pr_refs as rpr
 import resolve_preflight as rp
 
 
+@pytest.fixture(autouse=True)
+def _bare_program_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep ``gh``/``git`` as bare names, so the replies match by name on any host; the lookup is tested elsewhere."""
+    monkeypatch.setattr(rpr, "program_command", lambda program, arguments: [program, *arguments])
+
+
 def _metadata(**overrides: object) -> dict:
     """Return an editable open fork targeting the origin repository."""
     return {
@@ -44,12 +50,12 @@ def _wire(
         **(api_responses or {}),
     }
 
-    def reply(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    def reply(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
         """Serve known local reads and the PR JSON payload."""
         text = json.dumps(meta) if args[:3] == ["gh", "pr", "view"] else answers.get(tuple(args), "")
         if isinstance(text, Exception):
             raise text
-        return subprocess.CompletedProcess(args, 0 if text else 1, text, "")
+        return subprocess.CompletedProcess(args, 0 if text else 1, text.encode(), b"")
 
     run.side_effect = reply
 
@@ -61,7 +67,7 @@ def _assert_only_cleared_cross_repo(sentinels: Path) -> None:
 
 
 @pytest.mark.parametrize("state", ["CLOSED", "MERGED", ""])
-@mock.patch.object(rpr.subprocess, "run", autospec=True)
+@mock.patch.object(rpr, "run_bounded", autospec=True)
 def test_non_open_pr_is_blocked_before_sentinels(run: mock.Mock, tmp_sentinels: Path, state: str) -> None:
     """Only explicitly open PRs can enter the checkout pipeline."""
     _wire(run, _metadata(state=state))
@@ -78,7 +84,7 @@ def test_non_open_pr_is_blocked_before_sentinels(run: mock.Mock, tmp_sentinels: 
         pytest.param(OSError("unavailable"), id="lookup-unavailable"),
     ],
 )
-@mock.patch.object(rpr.subprocess, "run", autospec=True)
+@mock.patch.object(rpr, "run_bounded", autospec=True)
 def test_non_editable_fork_is_blocked(run: mock.Mock, tmp_sentinels: Path, permission: str | Exception) -> None:
     """A fork without verified push access is refused before checkout."""
     _wire(
@@ -90,7 +96,7 @@ def test_non_editable_fork_is_blocked(run: mock.Mock, tmp_sentinels: Path, permi
     _assert_only_cleared_cross_repo(tmp_sentinels)
 
 
-@mock.patch.object(rpr.subprocess, "run", autospec=True)
+@mock.patch.object(rpr, "run_bounded", autospec=True)
 def test_fork_with_push_access_is_admitted(run: mock.Mock, tmp_sentinels: Path) -> None:
     """The caller's push access admits a fork even when maintainer edits are disabled."""
     _wire(
@@ -102,10 +108,7 @@ def test_fork_with_push_access_is_admitted(run: mock.Mock, tmp_sentinels: Path) 
     assert (tmp_sentinels / "resolve-head-ref-shared").read_text(encoding="utf-8") == "feature\n"
     run.assert_any_call(
         ["gh", "api", "repos/contributor/project", "--jq", ".permissions.push"],
-        capture_output=True,
-        text=True,
         timeout=7,
-        check=False,
     )
 
 
@@ -117,7 +120,7 @@ def test_fork_with_push_access_is_admitted(run: mock.Mock, tmp_sentinels: Path) 
         "https://github.com/upstream/other.git",
     ],
 )
-@mock.patch.object(rpr.subprocess, "run", autospec=True)
+@mock.patch.object(rpr, "run_bounded", autospec=True)
 def test_origin_must_match_pr_base_repository(run: mock.Mock, tmp_sentinels: Path, origin: str) -> None:
     """The hardcoded origin merge base cannot refer to a fork or an unverifiable repository."""
     _wire(run, _metadata(), origin)
@@ -137,7 +140,7 @@ def test_origin_must_match_pr_base_repository(run: mock.Mock, tmp_sentinels: Pat
         pytest.param("https://github.com/oldowner/project.git", "Upstream/Project", id="redirected"),
     ],
 )
-@mock.patch.object(rpr.subprocess, "run", autospec=True)
+@mock.patch.object(rpr, "run_bounded", autospec=True)
 def test_matching_origin_is_admitted(run: mock.Mock, tmp_sentinels: Path, origin: str, canonical_name: str) -> None:
     """Aliases and redirected names identify the same origin/base repository."""
     _wire(
@@ -159,7 +162,7 @@ def test_matching_origin_is_admitted(run: mock.Mock, tmp_sentinels: Path, origin
         pytest.param(OSError("unavailable"), id="lookup-unavailable"),
     ],
 )
-@mock.patch.object(rpr.subprocess, "run", autospec=True)
+@mock.patch.object(rpr, "run_bounded", autospec=True)
 def test_unverified_canonical_origin_is_blocked(
     run: mock.Mock, tmp_sentinels: Path, canonical_name: str | Exception
 ) -> None:
@@ -174,17 +177,14 @@ def test_unverified_canonical_origin_is_blocked(
     _assert_only_cleared_cross_repo(tmp_sentinels)
     run.assert_any_call(
         ["gh", "api", "repos/oldowner/project", "--jq", ".full_name"],
-        capture_output=True,
-        text=True,
         timeout=7,
-        check=False,
     )
 
 
-@mock.patch.object(rp.subprocess, "run", autospec=True)
+@mock.patch.object(rp, "run_bounded", autospec=True)
 def test_preflight_fetch_never_pulls_current_branch(run: mock.Mock) -> None:
     """An upstream-ahead response must never trigger a merge or pull during preflight."""
-    run.return_value = subprocess.CompletedProcess([], 0, "ahead\n", "")
+    run.return_value = subprocess.CompletedProcess([], 0, b"ahead\n", b"")
     assert rp._sync_git_state("/fake/git") is None
     assert [call.args[0][1:] for call in run.call_args_list] == [["remote", "-v"], ["fetch", "origin"]]
 
@@ -197,12 +197,12 @@ def test_preflight_fetch_never_pulls_current_branch(run: mock.Mock) -> None:
         pytest.param(OSError("unavailable"), id="fetch-os-error"),
     ],
 )
-@mock.patch.object(rp.subprocess, "run", autospec=True)
+@mock.patch.object(rp, "run_bounded", autospec=True)
 def test_fetch_failure_blocks_preflight(run: mock.Mock, failure: int | Exception) -> None:
     """Failure to refresh origin cannot leave a successful preflight over stale base refs."""
     run.side_effect = [
-        subprocess.CompletedProcess([], 0, "", ""),
-        failure if isinstance(failure, Exception) else subprocess.CompletedProcess([], failure, "", ""),
+        subprocess.CompletedProcess([], 0, b"", b""),
+        failure if isinstance(failure, Exception) else subprocess.CompletedProcess([], failure, b"", b""),
     ]
     assert rp._sync_git_state("/fake/git") == 1
 

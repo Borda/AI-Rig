@@ -47,6 +47,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import program_command, run_bounded  # noqa: E402
 from _sentinel_io import sentinel_dir, write_private_text  # noqa: E402
 
 #: Matches a bare ``owner/repo`` slug.
@@ -147,17 +148,17 @@ def _run(cmd: list[str], timeout: int) -> str:
     """Run ``cmd`` and return its stripped stdout, or an empty string on any failure.
 
     Args:
-        cmd: Argument vector to execute.
+        cmd: Argument vector to execute; a bare program name is looked up on ``PATH`` alone, never in the checkout.
         timeout: Maximum wait in seconds.
 
     Returns:
         Stripped stdout when the command succeeds, otherwise an empty string.
     """
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)  # noqa: S603 - argv list, no shell
+        proc = run_bounded(program_command(cmd[0], cmd[1:]), timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return ""
-    return proc.stdout.strip() if proc.returncode == 0 else ""
+    return proc.stdout.decode("utf-8").strip() if proc.returncode == 0 else ""
 
 
 def cut_field(value: str, field: int) -> str:

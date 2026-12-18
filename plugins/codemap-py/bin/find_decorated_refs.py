@@ -50,8 +50,10 @@ import os
 import stat
 import sys
 import tokenize
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
 
 _SCRIPT_NAME = "find_decorated_refs"
 _KINDS = ("property", "overload")
@@ -59,12 +61,17 @@ _KINDS = ("property", "overload")
 _ACCESSORS = ("getter", "setter", "deleter")
 #: Modules that define ``overload``.
 _TYPING_MODULES = ("typing", "typing_extensions")
+_OVERLOADS = frozenset(f"{module}.overload" for module in _TYPING_MODULES)
 #: Statements that bind names in their own scope; their bodies are other scopes.
 _DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+_TryStar = getattr(ast, "TryStar", ast.Try)
 #: Children that can hold statements of the same scope: nested blocks, ``except`` clauses, ``case`` clauses.
 _SAME_SCOPE = (ast.stmt, ast.excepthandler, *((ast.match_case,) if hasattr(ast, "match_case") else ()))
 
 _Function = ast.FunctionDef | ast.AsyncFunctionDef
+_Definition = _Function | ast.ClassDef
+_Bindings = dict[str, frozenset[str]]
+_UNKNOWN = frozenset({"<unknown>"})
 _Scope = ast.Module | ast.ClassDef
 
 
@@ -82,6 +89,7 @@ class Source:
 
     tree: ast.Module
     lines: list[str]
+    path: Path | None = None
 
 
 def parse_class_range(raw: str) -> LineRange | None:
@@ -148,7 +156,7 @@ def read_source(path: str) -> Source:
     with open(path, "rb") as handle:
         data = handle.read()
     tree = _reachable_tree(ast.parse(data, filename=path))
-    return Source(tree, importlib.util.decode_source(data).split("\n"))
+    return Source(tree, importlib.util.decode_source(data).split("\n"), Path(path))
 
 
 def _reachable_tree(tree: ast.Module) -> ast.Module:
@@ -222,6 +230,141 @@ def select_scopes(tree: ast.Module, class_name: str, bound: LineRange | None) ->
     return found
 
 
+@dataclass(frozen=True)
+class _BindingScan:
+    """Share the definition visitor and enclosing exception handlers across a suite."""
+
+    visit: Callable[[_Definition, _Bindings], None] | None
+    handler_inputs: tuple[_Bindings, ...] = ()
+    uncertain: frozenset[str] = frozenset()
+
+    def scan_scope(self, scope: _Scope, bindings: _Bindings) -> _Bindings:
+        """Refuse bindings that another scope can change at an unknown point, including through nested classes."""
+        names = frozenset(
+            name for node in ast.walk(scope) if isinstance(node, (ast.Global, ast.Nonlocal)) for name in node.names
+        )
+        return _BindingScan(self.visit, uncertain=self.uncertain | names).scan(scope.body, bindings)
+
+    def invalidate(self, bindings: _Bindings) -> None:
+        """Prevent an unknown binding from being copied into an alias or confirmed at a later definition."""
+        for name in self.uncertain:
+            bindings.pop(name, None)
+
+    def scan(self, body: Iterable[ast.AST], bindings: _Bindings) -> _Bindings:
+        """Visit definitions in execution order, keeping alternatives until a later statement replaces them."""
+        for node in body:
+            self.invalidate(bindings)
+            # A statement can fail before it binds anything, even inside a nested suite or another try.
+            for entry in self.handler_inputs:
+                _merge_bindings(entry, bindings)
+            if isinstance(node, (ast.If, ast.While)):
+                _expression_bindings(node.test, bindings)
+            elif isinstance(node, (ast.Expr, ast.Assign, ast.AnnAssign, ast.AugAssign)) and node.value is not None:
+                _expression_bindings(node.value, bindings)
+
+            if isinstance(node, _DEFINITIONS):
+                if self.visit is None:
+                    bindings.pop(node.name, None)
+                else:
+                    self.visit(node, bindings)
+                continue
+
+            for kind, handler in _BLOCK_SCANS.items():
+                if isinstance(node, kind):
+                    bindings = handler(self, node, bindings)
+                    break
+            else:
+                _update_bindings(node, bindings)
+                children = (child for child in ast.iter_child_nodes(node) if isinstance(child, _SAME_SCOPE))
+                bindings = self.scan(children, bindings)
+        self.invalidate(bindings)
+        return bindings
+
+    def conditional(self, node: ast.If, bindings: _Bindings) -> _Bindings:
+        """Visit both alternatives unless the test selects a single suite."""
+        if isinstance(node.test, ast.Constant):
+            return self.scan(node.body if node.test.value else node.orelse, bindings)
+        left = self.scan(node.body, bindings.copy())
+        bindings = self.scan(node.orelse, bindings)
+        _merge_bindings(bindings, left)
+        return bindings
+
+    def loop(self, node: ast.While | ast.For | ast.AsyncFor, bindings: _Bindings) -> _Bindings:
+        """Account for zero iterations, repeated bindings and breaks that bypass the else suite."""
+        entered = bindings.copy()
+        _update_bindings(node, entered)
+        if self.visit is not None:
+            # A later iteration may reach a decorator after a rebind. Preview without reporting hits.
+            repeated = _BindingScan(None, uncertain=self.uncertain).scan(node.body, entered.copy())
+            _merge_bindings(entered, repeated)
+        entered = self.scan(node.body, entered)
+        _merge_bindings(bindings, entered)
+        bindings = self.scan(node.orelse, bindings)
+        if node.orelse:
+            _merge_bindings(bindings, entered)
+        return bindings
+
+    def match_cases(self, node: ast.Match, bindings: _Bindings) -> _Bindings:
+        """Merge case outcomes, omitting the unmatched path after an unconditional capture."""
+        _expression_bindings(node.subject, bindings)
+        # Cases are alternatives. A failed guard can still leave captures visible to the next arm.
+        arms = []
+        for case in node.cases:
+            arm = bindings.copy()
+            for pattern in ast.walk(case.pattern):
+                if isinstance(pattern, (ast.MatchAs, ast.MatchStar)) and pattern.name:
+                    arm.pop(pattern.name, None)
+                elif isinstance(pattern, ast.MatchMapping) and pattern.rest:
+                    arm.pop(pattern.rest, None)
+            if case.guard:
+                _expression_bindings(case.guard, arm)
+                _merge_bindings(bindings, arm)
+            arms.append(self.scan(case.body, arm))
+        last = node.cases[-1]
+        if not last.guard and isinstance(last.pattern, ast.MatchAs) and last.pattern.pattern is None:
+            bindings = arms.pop()
+        for arm in arms:
+            _merge_bindings(bindings, arm)
+        return bindings
+
+    def try_block(self, node: ast.Try | _TryStar, bindings: _Bindings) -> _Bindings:
+        """Route normal completion through else and all exits through finally."""
+        protected = _BindingScan(self.visit, (*self.handler_inputs, bindings), self.uncertain)
+        normal = protected.scan(node.body, bindings.copy())
+        exits = self.scan(node.orelse, normal)
+        # A later except* can run even if an earlier handler raises partway through its suite.
+        sequential = not isinstance(node, ast.Try)
+        handler_scan = protected if sequential else self
+        for handler in node.handlers:
+            handled = bindings.copy()
+            if handler.name:
+                handled.pop(handler.name, None)
+            handled = handler_scan.scan(handler.body, handled)
+            if handler.name:
+                handled.pop(handler.name, None)
+            _merge_bindings(exits, handled)
+            if sequential:
+                _merge_bindings(bindings, handled)
+        return self.scan(node.finalbody, exits)
+
+
+_BLOCK_SCANS = {
+    ast.If: _BindingScan.conditional,
+    ast.While: _BindingScan.loop,
+    ast.For: _BindingScan.loop,
+    ast.AsyncFor: _BindingScan.loop,
+    ast.Match: _BindingScan.match_cases,
+    ast.Try: _BindingScan.try_block,
+    _TryStar: _BindingScan.try_block,
+}
+
+
+def _merge_bindings(bindings: _Bindings, other: _Bindings) -> None:
+    """Keep missing and invalidated alternatives visible until a definite assignment replaces them."""
+    for key in bindings.keys() | other.keys():
+        bindings[key] = bindings.get(key, _UNKNOWN) | other.get(key, _UNKNOWN)
+
+
 def property_lines(scopes: list[_Scope], name: str) -> list[int]:
     """Return the lines holding ``NAME`` in the ``@NAME.getter`` / ``.setter`` / ``.deleter`` decorators of the members.
 
@@ -235,37 +378,30 @@ def property_lines(scopes: list[_Scope], name: str) -> list[int]:
     """
     found = []
 
-    def scan(body: list[ast.AST], live: bool) -> bool:
-        """Track whether the original property can reach the next statement on any path."""
-        for node in body:
-            if isinstance(node, ast.If):
-                if isinstance(node.test, ast.Constant):
-                    live = scan(node.body if node.test.value else node.orelse, live)
-                else:
-                    # Visit both suites even when the first one preserves the getter.
-                    left = scan(node.body, live)
-                    right = scan(node.orelse, live)
-                    live = left or right
-                continue
-            if isinstance(node, _DEFINITIONS) and live:
-                found.extend(
-                    decorator.value.lineno
-                    for decorator in node.decorator_list
-                    if isinstance(decorator, ast.Attribute)
-                    and decorator.attr in _ACCESSORS
-                    and isinstance(decorator.value, ast.Name)
-                    and decorator.value.id == name
-                )
-            bindings = {name: "<local>"} if live else {}
-            _update_bindings(node, bindings)
-            live = bindings.get(name) == "<local>" or (isinstance(node, _Function) and node.name == name)
-            if not isinstance(node, _DEFINITIONS):
-                children = [child for child in ast.iter_child_nodes(node) if isinstance(child, _SAME_SCOPE)]
-                live = scan(children, live)
-        return live
+    def visit(node: _Definition, bindings: _Bindings) -> None:
+        """Only report accessors when every path retains the same getter."""
+        accessors = [
+            decorator.value.lineno
+            for decorator in node.decorator_list
+            if isinstance(decorator, ast.Attribute)
+            and decorator.attr in _ACCESSORS
+            and isinstance(decorator.value, ast.Name)
+            and decorator.value.id == name
+        ]
+        if accessors:
+            values = bindings.get(name, _UNKNOWN)
+            if len(values) == 1 and next(iter(values)).startswith("<getter:"):
+                found.extend(accessors)
+            # An accessor continues the existing chain, even when its argument is a class.
+            return
+        if node.name == name:
+            if isinstance(node, _Function):
+                bindings[name] = frozenset({f"<getter:{node.lineno}>"})
+            else:
+                bindings.pop(name, None)
 
     for scope in scopes:
-        scan(scope.body, False)
+        _BindingScan(visit).scan_scope(scope, {})
     return sorted(found)
 
 
@@ -283,54 +419,129 @@ def overload_lines(source: Source, scopes: list[_Scope], name: str) -> list[int]
         [8]
     """
     found = []
-    for scope in scopes:
-        # Plain spellings can come from wildcard imports. Explicit bindings replace them in source order.
-        bindings = {module: module for module in _TYPING_MODULES}
-        bindings["overload"] = "typing.overload"
-        if isinstance(scope, ast.ClassDef):
-            for node in _scope_statements(source.tree.body):
-                if node.lineno >= scope.lineno:
-                    break
-                _update_bindings(node, bindings)
-        for node in _scope_statements(scope.body):
-            if isinstance(node, _Function) and node.name == name:
-                if any(_is_overload(decorator, bindings) for decorator in node.decorator_list):
-                    found.append(_name_line(source.lines, node))
-            _update_bindings(node, bindings)
+
+    @cache
+    def is_overload(value: str) -> bool:
+        """Check each distinct decorator once, including explicit local re-exports."""
+        if value in _OVERLOADS:
+            return True
+        if source.path is None or not value.endswith(".overload"):
+            return False
+        return _reexports_overload(source.path, value.removesuffix(".overload"))
+
+    def visit(node: _Definition, bindings: _Bindings) -> None:
+        """Check decorators before their definition replaces a binding."""
+        if isinstance(node, _Function) and node.name == name:
+            if any(all(map(is_overload, _binding_values(dec, bindings))) for dec in node.decorator_list):
+                found.append(_name_line(source.lines, node))
+        bindings.pop(node.name, None)
+
+    def visit_module(node: _Definition, bindings: _Bindings) -> None:
+        """Nested classes also see module globals as of their outermost class definition."""
+        if isinstance(node, ast.ClassDef):
+            for scope in scopes:
+                if isinstance(scope, ast.ClassDef) and node.lineno <= scope.lineno <= node.end_lineno:
+                    _BindingScan(visit).scan_scope(scope, bindings.copy())
+        bindings.pop(node.name, None)
+
+    # Plain spellings can come from wildcard imports. Explicit bindings replace them in source order.
+    bindings = {module: frozenset({module}) for module in _TYPING_MODULES}
+    bindings["overload"] = frozenset({"typing.overload"})
+    _BindingScan(visit if source.tree in scopes else visit_module).scan_scope(source.tree, bindings)
     return sorted(found)
 
 
-def _is_overload(decorator: ast.expr, bindings: dict[str, str]) -> bool:
-    """Check the decorator against imports visible before its definition binds its name."""
-    if isinstance(decorator, ast.Name):
-        return bindings.get(decorator.id) in ("typing.overload", "typing_extensions.overload")
-    return (
-        isinstance(decorator, ast.Attribute)
-        and decorator.attr == "overload"
-        and isinstance(decorator.value, ast.Name)
-        and bindings.get(decorator.value.id) in _TYPING_MODULES
-    )
+def _reexports_overload(source: Path, module: str) -> bool:
+    """Verify a local compatibility module's final binding without importing project code."""
+    directory = source.absolute().parent
+    # In "from . import overload" the final dot already belongs to the removed suffix.
+    if not module:
+        module = "__init__"
+    if module.startswith("."):
+        module = module[1:]
+    elif module.startswith(directory.name + "."):
+        module = module[len(directory.name) + 1 :]
+    if not module or module.startswith("."):
+        return False
+    base = directory.joinpath(*module.split("."))
+    suffixes = (".pyi", ".py") if source.suffix == ".pyi" else (".py", ".pyi")
+
+    for stem in (base / "__init__", base):
+        for suffix in suffixes:
+            try:
+                path = stem.with_suffix(suffix)
+                if not path.is_file():
+                    continue
+                tree = read_source(str(path)).tree
+                exports = _BindingScan(None).scan_scope(tree, {})
+            except (OSError, SyntaxError, ValueError, RecursionError):
+                # Only the selected source and its stub are required to parse.
+                return False
+            return exports.get("overload", _UNKNOWN) <= _OVERLOADS
+    return False
 
 
-def _update_bindings(node: ast.AST, bindings: dict[str, str]) -> None:
+def _binding_values(expr: ast.expr, bindings: _Bindings) -> frozenset[str]:
+    """Resolve direct references without evaluating arbitrary expressions."""
+    if isinstance(expr, ast.Name):
+        return bindings.get(expr.id, _UNKNOWN)
+    if isinstance(expr, ast.Attribute) and isinstance(expr.value, ast.Name):
+        modules = bindings.get(expr.value.id, _UNKNOWN)
+        if modules.isdisjoint(_UNKNOWN):
+            return frozenset(f"{module}.{expr.attr}" for module in modules)
+    return _UNKNOWN
+
+
+def _expression_bindings(expression: ast.expr, bindings: _Bindings) -> None:
+    """Apply a direct assignment expression and invalidate aliases affected by possible short-circuiting."""
+    for expr in ast.walk(expression):
+        if isinstance(expr, ast.NamedExpr):
+            bindings[expr.target.id] = _binding_values(expr.value, bindings) if expr is expression else _UNKNOWN
+
+
+def _bind_from_import(node: ast.ImportFrom, bindings: _Bindings) -> None:
+    """Bind explicit imports and discard aliases a wildcard import could replace."""
+    prefix = "." * node.level + (f"{node.module}." if node.module else "")
+    for alias in node.names:
+        if alias.name == "*":
+            # Even typing can overwrite an alias with another decorator such as final.
+            bindings.clear()
+            if not node.level and node.module in _TYPING_MODULES:
+                bindings["overload"] = frozenset({prefix + "overload"})
+            continue
+        bindings[alias.asname or alias.name] = frozenset({prefix + alias.name})
+
+
+def _update_bindings(node: ast.AST, bindings: _Bindings) -> None:
     """Record imports and invalidate aliases shadowed by definitions or assignments in this scope."""
     if isinstance(node, ast.AnnAssign) and node.value is None:
+        return
+    if isinstance(node, getattr(ast, "TypeAlias", ())):
+        bindings.pop(node.name.id, None)
         return
     if isinstance(node, ast.Import):
         for alias in node.names:
             root = alias.name.partition(".")[0]
-            bindings[alias.asname or root] = alias.name if alias.asname else root
+            bindings[alias.asname or root] = frozenset({alias.name if alias.asname else root})
     elif isinstance(node, ast.ImportFrom):
-        for alias in node.names:
-            bindings[alias.asname or alias.name] = "." * node.level + f"{node.module}.{alias.name}"
-    elif isinstance(node, _DEFINITIONS):
-        bindings.pop(node.name, None)
+        _bind_from_import(node, bindings)
+    elif isinstance(node, (ast.With, ast.AsyncWith)):
+        for item in node.items:
+            _update_bindings(item, bindings)
     else:
-        for child in ast.iter_child_nodes(node):
-            if isinstance(child, (ast.Name, ast.Tuple, ast.List)):
-                for target in ast.walk(child):
-                    if isinstance(target, ast.Name) and isinstance(target.ctx, (ast.Store, ast.Del)):
-                        bindings.pop(target.id, None)
+        _update_targets(node, bindings)
+
+
+def _update_targets(node: ast.AST, bindings: _Bindings) -> None:
+    """Evaluate the right-hand side once, before any assignment target can shadow its source."""
+    values = _binding_values(node.value, bindings) if isinstance(node, (ast.Assign, ast.AnnAssign)) else frozenset()
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Store) and values:
+            bindings[child.id] = values
+        elif isinstance(child, (ast.Name, ast.Tuple, ast.List)):
+            for target in ast.walk(child):
+                if isinstance(target, ast.Name) and isinstance(target.ctx, (ast.Store, ast.Del)):
+                    bindings.pop(target.id, None)
 
 
 def _name_line(lines: list[str], node: _Function) -> int:

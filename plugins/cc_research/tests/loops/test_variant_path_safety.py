@@ -7,6 +7,7 @@ from pathlib import Path
 
 import fortify_next_variant
 import pytest
+from _research_marks import skip_no_symlink
 
 
 def _symlinks_supported() -> bool:
@@ -34,6 +35,21 @@ def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return run_dir
 
 
+@skip_no_symlink
+def test_linked_result_cannot_advance_resume_cursor(run: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A completed full variant from another run is not evidence that this run finished."""
+    other = run.parent / "other.jsonl"
+    other.write_bytes(b'{"variant":"full","status":"completed"}\n')
+    (run / "results.jsonl").symlink_to(other)
+    cursor = run.parent / "fortify-variant-idx-variant-path"
+    cursor.write_bytes(b"1\n")
+    assert fortify_next_variant.main([str(run)]) == 1
+    assert "! BLOCKED" in capsys.readouterr().out
+    assert cursor.read_bytes() == b"1\n"
+    assert not fortify_next_variant.is_already_terminal(run / "results.jsonl", "full")
+    assert fortify_next_variant.full_variant_status(run / "results.jsonl") == ""
+
+
 def test_ambient_worktree_override_cannot_redirect_selection(
     run: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -44,6 +60,30 @@ def test_ambient_worktree_override_cannot_redirect_selection(
     assert fortify_next_variant.main([str(run)]) == 0
     assert "FORTIFY_STALE_WORKTREE" not in capsys.readouterr().out
     assert (run.parent / "fortify-variant-name-variant-path").read_text(encoding="utf-8") == "variant-full\n"
+
+
+@pytest.mark.parametrize("operation", ["check", "advance"])
+def test_project_cursor_rejects_sibling_with_same_variant(
+    run: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    """The selected run owns the cursor even when its neighbor has an identical variant at the same index."""
+    project = run.parent / "project"
+    selected = project / ".experiments" / "selected"
+    sibling = selected.with_name("sibling")
+    selected.mkdir(parents=True)
+    sibling.mkdir()
+    (selected / "variants.jsonl").write_bytes((run / "variants.jsonl").read_bytes())
+    (sibling / "variants.jsonl").write_bytes((run / "variants.jsonl").read_bytes())
+    monkeypatch.chdir(project)
+    cursor = run.parent / "fortify-variant-idx-variant-path"
+    cursor.write_bytes(b"1\n")
+    assert fortify_next_variant.main(["--", str(selected.relative_to(project))]) == 0
+
+    assert fortify_next_variant.main(["--cursor", operation, "--", str(sibling)]) == 1
+    assert cursor.read_bytes() == b"1\n"
+    assert fortify_next_variant.main(["--cursor", "check", "--", str(selected)]) == 0
+    assert fortify_next_variant.main(["--cursor", "advance", "--", str(selected)]) == 0
+    assert cursor.read_bytes() == b"2\n"
 
 
 @pytest.mark.parametrize("operation", ["check", "advance"])
@@ -64,6 +104,26 @@ def test_cursor_rejects_matching_variant_outside_allowed_roots(
     assert cursor.read_bytes() == b"1\n"
     assert code == 1
     assert "! BLOCKED — fortify_dir outside allowed roots" in capsys.readouterr().out
+
+
+@_skip_no_symlink
+def test_cursor_stages_beside_physical_sentinel(run: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A parent segment after a symlink must not redirect or leak cursor staging."""
+    physical = run.parent / "physical"
+    target = physical / "child"
+    target.mkdir(parents=True)
+    link = run.parent / "link"
+    link.symlink_to(target, target_is_directory=True)
+    monkeypatch.setenv("TMPDIR", str(link / ".."))
+    cursor = physical / "fortify-variant-idx-variant-path"
+    cursor.write_bytes(b"1\n")
+    assert fortify_next_variant.main([str(run)]) == 0
+    before = set(physical.iterdir())
+
+    assert fortify_next_variant.main(["--cursor", "advance", str(run)]) == 0
+    assert cursor.read_bytes() == b"2\n"
+    assert set(physical.iterdir()) == before
+    assert not (run.parent / cursor.name).exists()
 
 
 @_skip_no_symlink
@@ -106,6 +166,7 @@ def test_worktree_cursor_requires_matching_project_and_run(
     (target / "variants.jsonl").write_bytes((run / "variants.jsonl").read_bytes())
     (root / "fortify-orig-dir-variant-path").write_text((root / origin).as_posix(), encoding="utf-8", newline="\n")
     (root / "fortify-variant-name-variant-path").write_bytes(b"variant-full\n")
+    (root / "fortify-variant-run-variant-path").write_bytes(f"{worktree.parent.parent.resolve().as_posix()}\n".encode())
     cursor = root / "fortify-variant-idx-variant-path"
     cursor.write_bytes(b"1\n")
     monkeypatch.chdir(worktree)

@@ -25,28 +25,15 @@ from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
 
-def _resolve(cmd: str) -> str:
-    """Return full path to *cmd* via PATH lookup; raises if absent.
-
-    Args:
-        cmd: Executable name (e.g. ``"git"``).
-
-    Returns:
-        Absolute path string suitable for ``subprocess.run``.
-
-    Raises:
-        FileNotFoundError: When *cmd* is not on PATH.
-    """
-    p = shutil.which(cmd)
-    if not p:
-        raise FileNotFoundError(f"{cmd!r} not on PATH")
-    return p
+from codemap_py._process import run_text  # noqa: E402
 
 
 def compute_proj_index(cwd: Path | None = None) -> tuple[str, Path]:
@@ -70,16 +57,14 @@ def compute_proj_index(cwd: Path | None = None) -> tuple[str, Path]:
     git_root: Path | None = None
     try:
         # timeout=5 — Bound git subprocess to fail fast on hung repos / FUSE mounts.
-        result = subprocess.run(  # noqa: S603 - argv list, no shell; tool resolved via PATH on purpose
-            [_resolve("git"), "rev-parse", "--show-toplevel"],
-            capture_output=True,
-            text=True,
+        result = run_text(
+            ["git", "rev-parse", "--show-toplevel"],
             cwd=str(work_dir),
             check=True,
             timeout=5,
         )
         git_root = Path(result.stdout.strip())
-    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
+    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired, UnicodeError):
         pass
 
     base = git_root or work_dir

@@ -65,7 +65,6 @@ import json
 import os
 import re
 import secrets
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -88,7 +87,9 @@ SHARED_DIRECTORY = Path(__file__).resolve().parent
 if str(SHARED_DIRECTORY) not in sys.path:
     sys.path.insert(0, str(SHARED_DIRECTORY))
 
+from _path_executable import find_on_path  # noqa: E402
 from collect_diff import canonical_diff_arguments, canonical_diff_environment  # noqa: E402
+from create_run import PROMOTED_RUN_ID, TIMESTAMP_RUN_ID  # noqa: E402
 from github_read import (  # noqa: E402
     DEFAULT_RUN_COMMAND,
     GitHubReadError,
@@ -272,7 +273,9 @@ class _RemediationCheckoutStopped(CollectionError):
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse collector options without allowing a saved approval target to be overridden."""
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--out", required=True, type=Path, help="Artifact directory")
+    parser.add_argument(
+        "--out", required=True, type=Path, help="Review run root for review checkout, <run>/pr for remediation"
+    )
     parser.add_argument("--target", default="", help="PR number, canonical GitHub URL, or empty for current branch")
     operation = parser.add_mutually_exclusive_group()
     operation.add_argument("--checkout", action="store_true", help="Fetch and prepare verified local PR source")
@@ -2347,6 +2350,23 @@ def _clear_collector_artifacts(output: Path) -> None:
         (output / filename).unlink(missing_ok=True)
 
 
+def _enclosing_review_run(output: Path) -> Path | None:
+    """Locate a strict ancestor in the allocation or promotion layout under the nearest report root."""
+    for root in output.parents:
+        if not (root.match(".reports/codex") or root.match("codex-rig/reports")):
+            continue
+        skill = root / "code-review"
+        if not output.is_relative_to(skill):
+            return None
+        parts = output.relative_to(skill).parts
+        if len(parts) >= 2 and TIMESTAMP_RUN_ID.fullmatch(parts[0]):
+            return skill / parts[0]
+        if len(parts) >= 3 and re.fullmatch(r"pr-[1-9]\d*", parts[0]) and PROMOTED_RUN_ID.fullmatch(parts[1]):
+            return skill / parts[0] / parts[1]
+        return None
+    return None
+
+
 def collect_pr(
     *,
     target: str,
@@ -2357,6 +2377,12 @@ def collect_pr(
     run: RunCommand | None = None,
 ) -> int:
     """Collect one PR context pack and optionally update its verified checkout."""
+    # Promotion moves the run directory. The detached checkout must remain its sibling.
+    if checkout and checkout_mode == "review":
+        parent = _enclosing_review_run(output.resolve())
+        if parent is not None and (parent / "review-entry.json").is_file():
+            print(f"Review checkout requires the run root. Retry with --out set to {parent}", file=sys.stderr)
+            return 2
     output.mkdir(parents=True, exist_ok=True)
     prior_checkout = {}
     receipt_path = output / "local-checkout.json"
@@ -2383,7 +2409,7 @@ def collect_pr(
         )
         (output / "pr-target.txt").write_text(f"{normalized_target}\n", encoding="utf-8")
         for command in ("git", "gh"):
-            if shutil.which(command) is None:
+            if find_on_path(command) is None:
                 raise CollectionError(f"missing-command:{command}")
         status = _run(command_runner, ["git", "status", "--short"], timeout_seconds, "git-status")
         (output / "status.txt").write_bytes(status)

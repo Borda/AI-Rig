@@ -69,7 +69,7 @@ def test_comparison_base_bounds_git_runtime(monkeypatch: pytest.MonkeyPatch) -> 
     validator = _validator()
     base = "a" * 40
     run = Mock(return_value=subprocess.CompletedProcess([], 0, stdout=base.encode()))
-    monkeypatch.setattr(validator.subprocess, "run", run)
+    monkeypatch.setattr(validator, "run_bounded", run)
     assert validator._comparison_base({"schema_version": 3, "diff_base_oid": base}, Path.cwd()) == base
     assert 0 < run.call_args.kwargs["timeout"] <= 60
     argv = run.call_args.args[0]
@@ -80,7 +80,7 @@ def test_current_patch_bounds_git_runtime(monkeypatch: pytest.MonkeyPatch) -> No
     """Current-patch validation limits Git runtime while retaining its source recheck."""
     validator = _validator()
     run = Mock(return_value=subprocess.CompletedProcess([], 0, stdout=b"patch"))
-    monkeypatch.setattr(validator.subprocess, "run", run)
+    monkeypatch.setattr(validator, "run_bounded", run)
     monkeypatch.setattr(validator, "capture_source_snapshot", Mock(return_value={}))
     assert validator._current_scoped_diff(Path.cwd(), ["widget.py"], {}, "capture-failed") == b"patch"
     assert 0 < run.call_args.kwargs["timeout"] <= 60

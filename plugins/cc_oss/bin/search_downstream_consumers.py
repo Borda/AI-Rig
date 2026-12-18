@@ -22,7 +22,14 @@ import argparse
 import re
 import subprocess
 import sys
-from shutil import which
+from pathlib import Path
+
+# Make trusted bin siblings available when the entry point runs under python -I.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 
 #: GitHub code-search query strings must not carry quote/colon/.. or shell-special
 #: characters — those let an attacker pollute the search operators or break out
@@ -74,7 +81,7 @@ def _sanitize_query_arg(value: str, label: str) -> str:
 
 
 def _resolve(cmd: str) -> str:
-    """Resolve a CLI tool to its absolute path.
+    """Resolve a CLI tool to its absolute path, never to a same-named file that merely sits in the current directory.
 
     Args:
         cmd: Bare executable name (e.g. ``"gh"``).
@@ -86,11 +93,10 @@ def _resolve(cmd: str) -> str:
         FileNotFoundError: If ``cmd`` is not present on ``PATH``.
 
     Examples:
-        >>> import shutil
-        >>> _resolve(sys.executable) == shutil.which(sys.executable)
+        >>> _resolve(sys.executable) == find_on_path(sys.executable)
         True
     """
-    p = which(cmd)
+    p = find_on_path(cmd)
     if p is None:
         raise FileNotFoundError(f"executable not found on PATH: {cmd}")
     return p
@@ -117,29 +123,28 @@ def search_consumers(package: str, symbols: list[str]) -> tuple[int, set[str]]:
     successes = 0
     for sym in symbols:
         try:
-            proc = subprocess.run(  # noqa: S603
-                [
+            proc = run_bounded(
+                program_command(
                     gh,
-                    "api",
-                    "search/code",
-                    "--method",
-                    "GET",
-                    "--field",
-                    f"q=from {package} import {sym} language:python",
-                    "--paginate",
-                    "--jq",
-                    ".items[].repository.full_name",
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
+                    [
+                        "api",
+                        "search/code",
+                        "--method",
+                        "GET",
+                        "--field",
+                        f"q=from {package} import {sym} language:python",
+                        "--paginate",
+                        "--jq",
+                        ".items[].repository.full_name",
+                    ],
+                ),
                 timeout=60,
             )
         except subprocess.TimeoutExpired:
             print(f"⚠ search timed out after 60s for symbol {sym!r} (non-fatal)", file=sys.stderr)
             continue
         if proc.returncode == 0:
-            for line in proc.stdout.splitlines():
+            for line in proc.stdout.decode("utf-8").splitlines():
                 stripped = line.strip()
                 if stripped:
                     repos.add(stripped)

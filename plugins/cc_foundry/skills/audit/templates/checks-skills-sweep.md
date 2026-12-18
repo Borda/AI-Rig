@@ -26,7 +26,7 @@ if [ -z "$_BG" ]; then
 else
     # Preserve non-UTF-8 bytes within each line of the path inventory.
     set -o pipefail
-    printf '%s\n' "$_BG" | iconv -f ISO-8859-1 -t UTF-8 | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/audit-state-${CSID}/c35-bg-skills" - || exit $?
+    printf '%s\n' "$_BG" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/audit-state-${CSID}/c35-bg-skills" - || exit $?
     printf '%s\n' "$_BG"
 fi  # timeout: 5000
 ```
@@ -38,7 +38,6 @@ Step 1's list is re-read from the state file — a variable set in Step 1's bloc
 ```bash
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 while IFS= read -r f; do  # timeout: 5000
-    f=$(printf '%s' "$f" | iconv -f UTF-8 -t ISO-8859-1) || exit $?
     [ -f "$f" ] || continue
     owner_dir=$(dirname "$f")
     while [ ! -f "$owner_dir/SKILL.md" ] && [ "$owner_dir" != "." ] && [ "$owner_dir" != "/" ]; do owner_dir=$(dirname "$owner_dir"); done

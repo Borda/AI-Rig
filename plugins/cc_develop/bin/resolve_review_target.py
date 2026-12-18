@@ -41,6 +41,13 @@ import tempfile
 from pathlib import Path
 from typing import NamedTuple
 
+# Isolated Python omits the script directory.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import program_command, run_bounded  # noqa: E402
+
 #: Directory entries examined before the presence probe stops or scope capture refuses a partial list.
 _MAX_SCAN_ENTRIES = 200_000
 
@@ -82,12 +89,7 @@ def _git_answer(arguments: list[str], timeout: int, *, exit_one_means_none: bool
     Only ``merge-base`` and ``config --get`` document exit 1 as "none"; for any other command it is a failure.
     """
     try:
-        done = subprocess.run(  # noqa: S603 - fixed argv, git resolved via PATH on purpose
-            ["git", *arguments],  # noqa: S607
-            capture_output=True,
-            timeout=timeout,
-            check=False,
-        )
+        done = run_bounded(program_command("git", arguments), timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return None
     if done.returncode == 0:
@@ -186,14 +188,11 @@ def changed_files(
     revisions = [base or f"{head}~1", head] if committed else [base or head]
     if committed or base:
         revisions.insert(0, "--no-renames")
-    cmd = ["git", "diff", "--name-only", "-z", "--no-relative", *revisions, "--"]
+    arguments = ["diff", "--name-only", "-z", "--no-relative", *revisions, "--"]
     try:
-        out = subprocess.run(  # noqa: S603 - fixed argv, git resolved via PATH on purpose
-            cmd,
-            capture_output=True,
-            timeout=timeout,
-            check=True,
-        ).stdout
+        result = run_bounded(program_command("git", arguments), timeout=timeout)
+        result.check_returncode()
+        out = result.stdout
     except (OSError, subprocess.SubprocessError):
         return None
     return [path for path in os.fsdecode(out).split("\0") if path]

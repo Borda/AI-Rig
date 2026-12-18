@@ -14,6 +14,8 @@ cache-scan fallback and validation gates so callers get a single
 trusted path on stdout, or a non-zero exit and a diagnostic on stderr.
 Source fallback is available only inside the checkout containing this executing
 resolver; environment variables and copied cwd manifests confer no authority.
+For local calibration a loader can require that same verified source root via
+``FOUNDRY_CALIBRATION_ROOT``. A mismatch fails before any installed lookup.
 
 Usage:
     python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry
@@ -287,6 +289,24 @@ def _source_marketplace(root: Path) -> str | None:
     return name if isinstance(name, str) else None
 
 
+def _calibration_root(
+    plugin_name: str, marketplace: str = "borda-ai-rig", *, resolver_file: Path | None = None
+) -> Path | None:
+    """Require the executing plugin's own verified checkout when a bound loader requests it."""
+    expected = os.environ.get("FOUNDRY_CALIBRATION_ROOT")
+    if expected is None:
+        return None
+    source = source_root(plugin_name, resolver_file=resolver_file)
+    if (
+        source is None
+        or source != (resolver_file or Path(__file__)).resolve().parent.parent
+        or source != Path(expected)
+        or _source_marketplace(source) != marketplace
+    ):
+        raise ValueError(f"calibration root does not match the source checkout for {plugin_name}")
+    return source
+
+
 def resolve(home: Path, marketplace: str, plugin_name: str, *, resolver_file: Path | None = None) -> str | None:
     """Resolve a validated root through registry, cache, then the own checkout.
 
@@ -302,6 +322,9 @@ def resolve(home: Path, marketplace: str, plugin_name: str, *, resolver_file: Pa
     cache_root = home / ".claude" / "plugins" / "cache"
     _validate_token(marketplace, "marketplace")
     _validate_token(plugin_name, "plugin")
+    calibration = _calibration_root(plugin_name, marketplace, resolver_file=resolver_file)
+    if calibration is not None:
+        return calibration.as_posix()
     for entry in _registry_entries(_registry_path(home), marketplace, plugin_name):
         candidate = Path(entry["installPath"])
         validate_root(str(candidate), cache_root, plugin_name, marketplace=marketplace)

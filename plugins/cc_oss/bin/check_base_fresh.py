@@ -29,7 +29,16 @@ import argparse
 import subprocess
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Final
+
+#: Sibling import: bin/ is not a package. Putting it on the path resolves the shared executable lookup whether this
+#: file runs as a script, under ``python -I``, under the test conftest, or as a doctest module.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import program_command, run_bounded  # noqa: E402
 
 #: Maximum number of upstream commit subjects reported when the base branch has moved ahead.
 _MAX_SUBJECTS: Final = 10
@@ -88,10 +97,10 @@ def _git(args: list[str], timeout: int) -> tuple[int, str]:
         ``(returncode, stdout)``; the code is 1 and stdout empty when git cannot be run at all.
     """
     try:
-        proc = subprocess.run(["git", *args], capture_output=True, text=True, timeout=timeout, check=False)  # noqa: S603, S607 - argv list, no shell; git resolved via PATH on purpose
+        proc = run_bounded(program_command("git", args), timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return 1, ""
-    return proc.returncode, proc.stdout.strip()
+    return proc.returncode, proc.stdout.decode("utf-8").strip()
 
 
 def check(base_ref: str, remote: str, fetch: bool, timeout: int) -> Freshness:

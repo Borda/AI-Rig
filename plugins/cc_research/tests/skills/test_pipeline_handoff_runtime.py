@@ -37,7 +37,7 @@ def _block(relative: str, language: str, marker: str) -> str:
     ("active", "substitution", "expected"),
     [
         pytest.param("stale", None, "direct.md|", id="standalone-ignores-stale-files"),
-        pytest.param("current", "current", "swept.md|--inlined", id="active-sweep-handoff"),
+        pytest.param("current", "current", '--keep "metric"|--inlined', id="active-sweep-handoff"),
         pytest.param("stale", "current", "direct.md|", id="mismatching-token"),
     ],
 )
@@ -47,6 +47,7 @@ def test_keep_arguments_require_active_invocation_token(
     """Leftover sweep files cannot override a standalone invocation's arguments."""
     (tmp_path / "sweep-active-token-session").write_text(active + "\n", encoding="utf-8", newline="\n")
     (tmp_path / "sweep-run-args-session").write_text("swept.md\n", encoding="utf-8", newline="\n")
+    (tmp_path / "sweep-run-keep-session").write_bytes(b'--keep "metric"\n')
     body = _block("skills/run/SKILL.md", "bash", "bin/extract-keep-flag.py")
     prefix = body.split('python -I "$PLUGIN_ROOT/bin/extract-keep-flag.py', 1)[0]
     prefix = prefix.replace("'<active-sweep-token>'", repr(substitution)) if substitution else prefix
@@ -56,7 +57,7 @@ def test_keep_arguments_require_active_invocation_token(
             _BASH,
             "-c",
             render_shell(
-                prefix + '\nprintf "%s|%s" "$_RUN_ARGS" "$_INL"',
+                prefix + '\nprintf "%s|%s" "$_KEEP_ARGS" "$_INL"',
                 Path(env.get("CLAUDE_PLUGIN_ROOT", str(_PLUGIN))),
                 "research",
             ),

@@ -31,7 +31,16 @@ from __future__ import annotations
 import ast
 import subprocess
 import sys
+from pathlib import Path
 from typing import Final
+
+#: Sibling import: bin/ is not a package. Putting it on the path resolves the shared executable lookup whether this
+#: file runs as a script, under ``python -I``, under the test conftest, or as a doctest module.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import program_command  # noqa: E402
 
 #: Exit status when a candidate binding is present.
 EXIT_FOUND: Final = 0
@@ -118,9 +127,9 @@ def probe(ref: str, symbol: str, path: str) -> int:
     if not ref or ref.startswith("-") or not is_valid_path(path):
         return EXIT_INCONCLUSIVE
     try:
-        # argv list, no shell; git resolved via PATH on purpose, ref/path are data after `show`
+        # argv list, no shell; git found on PATH alone, never in the checkout; ref/path are data after `show`
         source = subprocess.run(  # noqa: S603
-            ["git", "show", "--end-of-options", f"{ref}:{path}"],  # noqa: S607
+            program_command("git", ["show", "--end-of-options", f"{ref}:{path}"]),
             capture_output=True,
             check=False,
         )

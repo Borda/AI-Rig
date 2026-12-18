@@ -5,12 +5,16 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+from _oss_shell_plugin import render_shell
+from _process import run_shell_script
 from _text_io import write_lf
 
-_PHASE3 = Path(__file__).resolve().parents[3] / "skills/resolve/modes/dispatch-phase3.md"
+_PLUGIN = Path(__file__).resolve().parents[3]
+_PHASE3 = _PLUGIN / "skills/resolve/modes/dispatch-phase3.md"
 _BASH = shutil.which("bash")
 _SESSION = "resolve-recovery-record-test"
 pytestmark = pytest.mark.skipif(_BASH is None or shutil.which("git") is None, reason="the cleanup fence is Bash")
@@ -23,15 +27,16 @@ _ENV = {
     "GIT_AUTHOR_EMAIL": "t@example.com",
     "GIT_COMMITTER_NAME": "t",
     "GIT_COMMITTER_EMAIL": "t@example.com",
+    "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}",
 }
 
 
 def _cleanup_fence() -> str:
-    """Return the shipped worktree cleanup fence of the merge-back."""
+    """Return the shipped worktree cleanup fence of the merge-back, its plugin root resolved to this source tree."""
     text = _PHASE3.read_text(encoding="utf-8")
     position = text.index('done < "$IMPL_DIR/specialist-worktrees.txt"')
     start = text.rindex("```bash\n", 0, position) + len("```bash\n")
-    return text[start : text.index("```", position)]
+    return render_shell(text[start : text.index("```", position)], _PLUGIN, "oss")
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -65,8 +70,9 @@ def test_kept_branch_is_recorded_with_its_reason(tmp_path: Path, mode: str, reas
     write_lf(tmp / f"resolve-commit-mode-{_SESSION}", f"{mode}\n")
 
     assert _BASH is not None
-    result = subprocess.run(
-        [_BASH, "-c", _cleanup_fence()],
+    result = run_shell_script(
+        _BASH,
+        _cleanup_fence(),
         cwd=repo,
         env=_ENV | {"TMPDIR": str(tmp)},
         capture_output=True,
@@ -99,8 +105,9 @@ def test_cleanup_preserves_hidden_work(tmp_path: Path, flag: str) -> None:
     write_lf(tmp_path / "specialist-worktrees.txt", f"{worktree.as_posix()}\n")
     write_lf(tmp_path / f"resolve-impl-dir-{_SESSION}", f"{tmp_path.as_posix()}\n")
 
-    result = subprocess.run(
-        [_BASH, "-c", _cleanup_fence()],
+    result = run_shell_script(
+        _BASH,
+        _cleanup_fence(),
         cwd=repo,
         env=_ENV | {"TMPDIR": str(tmp_path)},
         capture_output=True,

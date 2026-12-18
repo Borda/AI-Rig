@@ -42,7 +42,8 @@ file named by the caller. Target lists are plain UTF-8 files, one path per line,
 
 ``revert`` runs without a permission prompt, so it acts only on what this run's ``snapshot`` recorded. A path outside
 the record stops the whole revert. A recorded target is restored only while its path still resolves to the recorded
-file, that file is regular or deleted, and the backup still has the recorded hash. The restore writes a new file beside
+file, that file is regular or deleted, and the backup still has the recorded hash. An original inode still shared
+by hard links is restored in place to keep its aliases intact. Otherwise the restore writes a new file beside
 the target and renames it into place, so a hard link put there since the snapshot is replaced, never written through.
 These checks catch mix-ups and swapped files; they do not authenticate the record, which is a plain file in the run dir.
 
@@ -79,6 +80,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import program_command  # noqa: E402
 from _sentinel_io import physical_path, write_private_text  # noqa: E402
 from _sentinel_io import sentinel_dir as _tmp_dir  # noqa: E402
 from agent_watch import msys_to_native  # noqa: E402
@@ -423,7 +425,7 @@ def _copy_file(handle: int, source: str | Path, destination: str | Path, data: b
     if sys.platform == "darwin":
         os.close(handle)
         # Only native cp preserves macOS ACLs. It reopens the source, so verify the copy before publication.
-        command = ["/bin/cp", "-p", os.path.abspath(source), os.path.abspath(destination)]
+        command = program_command("/bin/cp", ["-p", os.path.abspath(source), os.path.abspath(destination)])
         if subprocess.run(command, check=False).returncode:  # noqa: S603 - fixed executable, absolute operands
             raise _Unusable("cannot preserve macOS file metadata")
         if _read_regular(Path(destination)) != data:
@@ -610,10 +612,16 @@ def _diff(saved: Path, target: str, before: bytes, after: bytes) -> str:
     """Return the unified diff between a backup and the target's current bytes; empty when they are identical."""
     if before == after:
         return ""
-    old, new = _text(before), _text(after)
-    if old == new:
-        return f"files differ (non-UTF-8 bytes): {target}\n"
-    return "".join(difflib.unified_diff(_diff_lines(old), _diff_lines(new), fromfile=str(saved), tofile=target))
+    notice = ""
+    try:
+        old, new = before.decode("utf-8"), after.decode("utf-8")
+    except UnicodeDecodeError:
+        # Escape literal backslashes on both sides so a typed \x80 cannot match the byte 0x80.
+        notice = f"files differ (non-UTF-8 bytes): {target}\n"
+        old, new = (raw.replace(b"\\", b"\\\\").decode("utf-8", errors="backslashreplace") for raw in (before, after))
+    return notice + "".join(
+        difflib.unified_diff(_diff_lines(old), _diff_lines(new), fromfile=str(saved), tofile=target)
+    )
 
 
 def _target_report(run: Path, entry: Snapshot) -> str:
@@ -684,22 +692,64 @@ def run_delta(kind: str) -> tuple[list[str], int]:
     return ["".join(report) + DELTA_END], code
 
 
+def _restore_linked(entry: Snapshot, backup: Path, data: bytes, current: os.stat_result) -> None:
+    """Restore a shared original without detaching its other names or truncating a substituted file."""
+    saved = backup.stat()
+    flags = os.O_RDWR | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(entry.resolved, flags), "r+b") as stream:
+        fd = stream.fileno()
+        if not os.path.samestat(current, os.fstat(fd)):
+            raise _Unusable("target changed while opening")
+        previous = stream.read()
+
+        def overwrite(content: bytes, metadata: os.stat_result) -> None:
+            """Restore bytes and metadata on the checked inode, including after a failed write."""
+            stream.seek(0)
+            stream.write(content)
+            stream.truncate()
+            stream.flush()
+            if not os.path.samestat(current, os.lstat(entry.resolved)):
+                raise _Unusable("target changed during restore")
+            if stat.S_IMODE(os.fstat(fd).st_mode) != stat.S_IMODE(metadata.st_mode):
+                os.chmod(fd if os.chmod in os.supports_fd else entry.resolved, stat.S_IMODE(metadata.st_mode))
+            times = metadata.st_atime_ns, metadata.st_mtime_ns
+            os.utime(fd if os.utime in os.supports_fd else entry.resolved, ns=times)
+
+        # A rename would split the links. Keep the prior contents for recovery from ordinary I/O failures.
+        try:
+            overwrite(data, saved)
+        except OSError as error:
+            try:
+                overwrite(previous, current)
+            except OSError as recovery:
+                raise _Unusable(f"{_reason(error)}; in-place recovery failed: {_reason(recovery)}") from error
+            raise
+
+
 def _restore(run: Path, entry: Snapshot) -> None:
     """Put a recorded target back to its backed-up bytes, mode and times.
 
-    The bytes go to a new file beside the target that is then renamed over it: nothing is ever written through the entry
-    found there, and an interrupted restore leaves the target as it was.
+    Unless the original file is still shared, the bytes go to a new file beside the target that is then renamed over
+    it: nothing is ever written through a replacement entry found there, and an interrupted staged restore leaves the
+    target as it was. Restoring a shared inode in place cannot be atomic across process interruption.
 
     Raises:
-        OSError: The backup or the target is not what the snapshot recorded, or the write failed; the target is
-            untouched.
+        OSError: The backup or the target is not what the snapshot recorded, or the write failed. A failure to
+            recover the previous contents of a shared inode is reported explicitly.
     """
     data = _saved_bytes(run, entry)
     _check_identity(entry)
-    with contextlib.suppress(FileNotFoundError):  # a deleted target is recreated
-        if not stat.S_ISREG(os.lstat(entry.resolved).st_mode):
-            raise _Unusable("target is no longer a regular file")
     backup = _backup_dir(run) / entry.saved
+    try:
+        current = os.lstat(entry.resolved)
+    except FileNotFoundError:  # a deleted target is recreated
+        pass
+    else:
+        if not stat.S_ISREG(current.st_mode):
+            raise _Unusable("target is no longer a regular file")
+        if current.st_nlink > 1 and entry.file_id == f"{current.st_dev}:{current.st_ino}":
+            _restore_linked(entry, backup, data, current)
+            return
     handle, staged = tempfile.mkstemp(prefix=".distill-restore-", dir=os.path.dirname(entry.resolved))
     try:
         _copy_file(handle, backup, staged, data)

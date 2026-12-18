@@ -328,6 +328,8 @@ Operator rollback is deliberately procedural:
 
 ## 📊 Quality gates and artifacts
 
+For user-visible changes in a repository with a changelog, the lead records the intent as a `- TODO:` entry when the plan is known, switches it to `- WIP:` when implementation starts and finalizes it after verification. Review static content in the diff or run its consumer. Do not add tests or hooks that only check for literal text or keys visible in the diff.
+
 Workflow artifacts commonly use this shape; exact files vary by workflow:
 
 ```text
@@ -543,7 +545,7 @@ Plugin layout discovers package assets from the runner's own location; `--root` 
 | [`session_start.py`](hooks/session_start.py) | Supplies the reply style on session start and runs the health diagnostic on startup and resume.            |
 | [`review_stop.py`](hooks/review_stop.py)     | Advisory Stop hook for unfinished review or remediation, with a bounded follow-up for a recovered PR slot. |
 
-Both are registered in [`hooks/hooks.json`](hooks/hooks.json).
+Both are registered in [`hooks/hooks.json`](hooks/hooks.json). During `+review`, the Stop hook uses the matching remediation start receipt and PR claim to recognize an unfinished review before the delivery worktree exists. A pending user decision still pauses the workflow.
 
 `hooks/hooks.json` defines a read-only diagnostic for `startup` and `resume`. It runs the same shim doctor used by the manager, installs, updates and removes nothing, and warns when the managed `CODEX_HOME/AGENTS.md` block names another Codex Rig root than the running plugin. An invalid event or unverifiable plugin root produces a warning and omits reply guidance for that event. A shim doctor failure leaves reply guidance available. Review the hook command before trusting it. Direct installs rely on the trusted hook for ordinary conversations. Managed installs also load the reply style from the installed global instructions.
 

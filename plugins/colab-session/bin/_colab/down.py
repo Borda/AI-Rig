@@ -38,12 +38,16 @@ from .text import _field_text, visible_name
 
 
 def _cleanup_failure(ctx: Ctx) -> tuple[Fail, list[str]]:
-    """Tell an expired sign-in apart from an unreachable Colab after a release could not be verified."""
+    """Keep the exit-4 failure class separate from the evidence for an unverified release.
+
+    The non-auth class also covers pending attempts and unproven ownership after a successful listing. The registry
+    report names those holdings, so no connectivity advice follows from the class alone.
+    """
     if ctx.account_switched:
         return Fail.AUTH, _account_lines(ctx.host)
-    if not ctx.sign_in_failed:
-        return Fail.TRANSPORT, []
-    return Fail.AUTH, guidance(Reason.AUTH, _shown_auth(ctx.host))
+    if ctx.sign_in_failed:
+        return Fail.AUTH, guidance(Reason.AUTH, _shown_auth(ctx.host))
+    return Fail.TRANSPORT, []
 
 
 def cmd_down(ctx: Ctx, args: argparse.Namespace) -> Exit:
@@ -73,6 +77,8 @@ def cmd_down(ctx: Ctx, args: argparse.Namespace) -> Exit:
         skipped = any(line.startswith("REGISTRY_SKIPPED=") for line in lines)
         unsaved = ctx.release.unsaved if ctx.release is not None else []
         why = "release not verified; records kept"
+        if any(line.startswith("CANDIDATE=") for line in lines):
+            why += " because ownership of the listed candidates is unproven"
         if skipped:
             why += f" (an unreadable registry record keeps it unverified; {_repair_note(state.block.run)})"
         fail, sign_in = _cleanup_failure(ctx)

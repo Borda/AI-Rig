@@ -59,6 +59,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from _path_executable import program_command, run_bounded
 from build_blueprint_manifest import normalize, sha256_text
 
 #: Directory holding the installed borda-ai-rig plugin versions that are scanned for hooks and skills.
@@ -247,22 +248,12 @@ class Classifier:
             return False
         payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
         try:
-            result = subprocess.run(  # noqa: S603 - argv list, no shell; resolved node and fixed hook path
-                [self._resolve_node(), str(self._shape_hook)],
-                input=payload,
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=30.0,
+            result = run_bounded(
+                program_command("node", [str(self._shape_hook)]), input=payload.encode("utf-8"), timeout=30.0
             )
-        except subprocess.TimeoutExpired:
+        except (OSError, subprocess.TimeoutExpired):
             return False
-        return '"allow"' in result.stdout
-
-    @staticmethod
-    def _resolve_node() -> str:
-        """Node executable name; kept a seam so tests can stub the runtime."""
-        return "node"
+        return '"allow"' in result.stdout.decode("utf-8", "replace")
 
     def verdict(self, command: str) -> str:
         """Classify a command, memoized on its exact text.

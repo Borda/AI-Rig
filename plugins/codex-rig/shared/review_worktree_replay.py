@@ -47,6 +47,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
+from _path_executable import program_command, run_bounded
 from create_run import PR_URL_PATTERN, PROMOTED_RUN_ID, same_pr_url
 from review_workspace import _check_path, report_root_caller, workspace_caller, workspace_namespace
 
@@ -136,14 +137,15 @@ def _git(source: Path, *args: str, data: bytes | None = None, check: bool = True
         str(source),
         *args,
     ]
-    return subprocess.run(  # noqa: S603 - only fixed plumbing and validated path/object identifiers
-        command,
+    result = run_bounded(
+        program_command(command[0], command[1:]),
         input=data,
         env={k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")},
-        capture_output=True,
-        check=check,
         timeout=30,
     )
+    if check:
+        result.check_returncode()
+    return result
 
 
 def _report_repository(run: Path) -> Path | None:

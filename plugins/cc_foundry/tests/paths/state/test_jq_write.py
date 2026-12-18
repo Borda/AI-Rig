@@ -1,7 +1,7 @@
 """Tests for ``bin/jq_write.py``.
 
-Happy path uses real ``jq`` against ``tmp_path`` JSON files; failure paths mock ``subprocess.run`` to assert exit codes
-without depending on jq's exact error messages.
+Happy path uses real ``jq`` against ``tmp_path`` JSON files. Failure paths simulate bounded child results without
+depending on jq's exact error messages.
 """
 
 from __future__ import annotations
@@ -14,7 +14,6 @@ import subprocess
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 from unittest import mock
 
 import jq_write
@@ -34,24 +33,9 @@ def _dir_names(directory: Path) -> list[str]:
 _requires_symlink = pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
 
 
-def _fake_jq(
-    payload: str, temp_names: list[str] | None = None, returncode: int = 0, stderr: str = ""
-) -> Callable[..., subprocess.CompletedProcess[str]]:
-    """Build a ``subprocess.run`` stand-in that writes ``payload`` into the temp file jq was handed.
-
-    Records the temp file's name in ``temp_names`` when given, so a test can inspect where and how it was named, and
-    reports ``returncode`` with ``stderr`` the way jq would.
-    """
-
-    def _run(*args: Any, stdout: Any, **_kw: Any) -> subprocess.CompletedProcess[str]:
-        """Emit the payload on the supplied stdout handle and report the configured result."""
-        if temp_names is not None:
-            temp_names.append(stdout.name)
-        stdout.write(payload)
-        stdout.flush()
-        return subprocess.CompletedProcess(args=args, returncode=returncode, stdout="", stderr=stderr)
-
-    return _run
+def _fake_jq(payload: str, returncode: int = 0, stderr: str = "") -> subprocess.CompletedProcess[bytes]:
+    """Report the bytes jq produced, including any partial result before failure."""
+    return subprocess.CompletedProcess([], returncode, payload.encode(), stderr.encode())
 
 
 def _jq_write_adds_rule(settings: Path, tmp_path: Path) -> int:
@@ -252,7 +236,9 @@ class TestRunJqWriteErrorPaths:
         beside the target and the user must see that the filter failed.
         """
         target = json_target({})
-        monkeypatch.setattr(jq_write.subprocess, "run", _fake_jq(partial, returncode=returncode, stderr=stderr))
+        result = _fake_jq(partial, returncode, stderr)
+        monkeypatch.setattr(jq_write, "run_bounded", mock.Mock(return_value=result))
+        monkeypatch.setattr("_path_executable.find_on_path", lambda name: str(target.parent / name))
 
         rc = jq_write.run_jq_write(target, ".bad(", [])
 
@@ -261,14 +247,11 @@ class TestRunJqWriteErrorPaths:
         assert target.read_text(encoding="utf-8") == "{}"
         assert "jq filter failed" in capsys.readouterr().err
 
-    @mock.patch("jq_write.subprocess.run", autospec=True, side_effect=FileNotFoundError("jq"))
+    @mock.patch("_path_executable.find_on_path", autospec=True, return_value=None)
     def test_jq_not_installed_returns_2(
         self, mock_run: mock.MagicMock, json_target: Callable[[object], Path], capsys: pytest.CaptureFixture[str]
     ) -> None:
-        """A jq binary absent from PATH (``FileNotFoundError``) exits 2 and leaves the directory clean.
-
-        The temp file is created before jq is launched, so the failure to launch must still remove it.
-        """
+        """A missing jq executable exits 2 and leaves the directory clean."""
         target = json_target({})
 
         rc = jq_write.run_jq_write(target, ".", [])
@@ -276,6 +259,16 @@ class TestRunJqWriteErrorPaths:
         assert rc == 2
         assert _dir_names(target.parent) == [".obj.json.lock", "obj.json"]
         assert "jq invocation failed" in capsys.readouterr().err
+
+    @mock.patch("_path_executable.find_on_path", autospec=True, return_value=str(Path.cwd() / "jq.cmd"))
+    @mock.patch("jq_write.run_bounded", autospec=True, side_effect=subprocess.TimeoutExpired("jq", 30))
+    def test_windows_batch_timeout_preserves_target(self, run, lookup, json_target, monkeypatch) -> None:
+        """A batch launch receives quoted arguments and a timeout cannot publish partial output."""
+        target = json_target({})
+        monkeypatch.setattr(jq_write.sys, "platform", "win32")
+        assert jq_write._run_jq_into(target, target, ".", []) == 2
+        assert run.call_args.args[0] == f'"{lookup.return_value}" "." "{target}"'
+        assert target.read_bytes() == b"{}"
 
 
 class TestMain:
@@ -495,11 +488,12 @@ class TestSettingsWriteSupport:
         assert json.loads(target.read_text(encoding="utf-8")) == -1
 
 
+@mock.patch("_path_executable.find_on_path", autospec=True, return_value="/tools/jq")
 class TestTempFileIsPrivate:
     """Each call writes its own temp file, so two concurrent writers cannot truncate each other's output."""
 
-    @mock.patch.object(jq_write.subprocess, "run", _fake_jq('{"x": 2}\n'))
-    def test_foreign_target_tmp_is_left_alone(self, json_target: Callable[[object], Path]) -> None:
+    @mock.patch.object(jq_write, "run_bounded", autospec=True, return_value=_fake_jq('{"x": 2}\n'))
+    def test_foreign_target_tmp_is_left_alone(self, run, lookup, json_target: Callable[[object], Path]) -> None:
         """A file named ``<target>.tmp`` (the old fixed temp name) survives a run untouched.
 
         Two writers sharing that name was the collision: the second ``open("w")`` truncated the first writer's output,
@@ -514,41 +508,37 @@ class TestTempFileIsPrivate:
         assert foreign.read_text(encoding="utf-8") == "other writer"
         assert json.loads(target.read_text(encoding="utf-8")) == {"x": 2}
 
+    @mock.patch.object(jq_write, "run_bounded", autospec=True, return_value=_fake_jq("{}\n"))
     def test_temp_file_sits_beside_target_under_another_name(
-        self, json_target: Callable[[object], Path], monkeypatch: pytest.MonkeyPatch
+        self, run, lookup, json_target: Callable[[object], Path]
     ) -> None:
         """The temp file shares the target's directory (same filesystem for the rename) but not its fixed ``.tmp`` name.
 
         Staying on the target's filesystem keeps the final replace atomic.
         """
         target = json_target({})
-        names: list[str] = []
-        monkeypatch.setattr(jq_write.subprocess, "run", _fake_jq("{}\n", names))
-
-        rc = jq_write.run_jq_write(target, ".", [])
+        with mock.patch.object(os, "replace", wraps=os.replace) as replace:
+            rc = jq_write.run_jq_write(target, ".", [])
+        names = [str(call.args[0]) for call in replace.call_args_list]
 
         assert rc == 0
         assert [Path(name).parent for name in names] == [target.parent]
         assert names[0] != str(target.parent / "obj.json.tmp")
 
-    def test_two_calls_use_different_temp_names(
-        self, json_target: Callable[[object], Path], monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @mock.patch.object(jq_write, "run_bounded", autospec=True, return_value=_fake_jq("{}\n"))
+    def test_two_calls_use_different_temp_names(self, run, lookup, json_target: Callable[[object], Path]) -> None:
         """Back-to-back calls on one target never reuse a temp name, which is what keeps concurrent calls apart.
 
         Two calls stand in for two concurrent writers: a name collision here is the truncation race.
         """
         target = json_target({})
-        names: list[str] = []
-        monkeypatch.setattr(jq_write.subprocess, "run", _fake_jq("{}\n", names))
+        with mock.patch.object(os, "replace", wraps=os.replace) as replace:
+            assert jq_write.run_jq_write(target, ".", []) == 0
+            assert jq_write.run_jq_write(target, ".", []) == 0
+        assert len({call.args[0] for call in replace.call_args_list}) == 2
 
-        jq_write.run_jq_write(target, ".", [])
-        jq_write.run_jq_write(target, ".", [])
-
-        assert len(set(names)) == 2
-
-    @mock.patch.object(jq_write.subprocess, "run", _fake_jq("{}\n"))
-    def test_file_mode_is_kept(self, json_target: Callable[[object], Path]) -> None:
+    @mock.patch.object(jq_write, "run_bounded", autospec=True, return_value=_fake_jq("{}\n"))
+    def test_file_mode_is_kept(self, run, lookup, json_target: Callable[[object], Path]) -> None:
         """The replace keeps the target's permission bits instead of the temp file's owner-only 0600.
 
         A settings file shared with a group would otherwise silently become unreadable after the next write.

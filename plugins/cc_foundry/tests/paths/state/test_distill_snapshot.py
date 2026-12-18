@@ -7,7 +7,8 @@ Covers:
 * Delta shows only this run's change: identical, changed, new, deleted, binary and newline-less targets
 * Missing evidence (unreadable, replaced, never created, unrecorded) is reported and fails the delta
 * Revert restores from snapshots, never deletes, and is refused for ``external``
-* Snapshot and revert never write through a symlink or hard link, and revert refuses what the run did not snapshot
+* Snapshot and revert never write through a substituted symlink or hard link, and revert refuses what the run did
+  not snapshot
 * Real subprocess runs under ``python -I``: byte-exact LF output and the ``--help`` contract
 """
 
@@ -473,6 +474,26 @@ def test_delta_survives_binary_targets(work: Path, run_dir: Path, capsys: pytest
     assert out.endswith(f"{_END}\n")
 
 
+@pytest.mark.parametrize(
+    ("replacement", "rendered"),
+    [
+        pytest.param(b"\xa3", r"\xa3", id="different-currency-byte"),
+        pytest.param(b"\\x80", r"\\x80", id="literal-byte-escape"),
+    ],
+)
+def test_delta_shows_non_utf8_change_alongside_text_edit(work, run_dir, capsys, replacement, rendered):
+    """A later ASCII edit must not hide a changed byte or conflate it with literal escape text."""
+    rule = work / "rule.md"
+    unchanged = b"\nsecond\nthird\nfourth\nfifth\n"
+    rule.write_bytes(b"price \x80" + unchanged + b"before\n")
+    _snapshotted(run_dir, capsys, rule.name)
+    rule.write_bytes(b"price " + replacement + unchanged + b"after\n")
+    code, report = _call(capsys, "delta", "--kind", "memory")
+    assert code == 0
+    assert f"-price \\x80\n+price {rendered}\n" in report
+    assert "-before\n+after\n" in report
+
+
 def test_delta_blocks_without_a_snapshot(work: Path, run_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """No pre/ directory means no baseline: the report refuses and nothing is reverted."""
     _list(run_dir, "targets.txt", "a.md")
@@ -611,6 +632,50 @@ def test_revert_never_follows_link_that_replaced_target(
     code, out = _call(capsys, "revert", "--kind", "memory")
     assert (code, out) == (1, "restore FAILED: sub/rule.md (path now leads to another file)\n")
     assert victim.read_bytes() == b"unrelated\n"
+
+
+def test_revert_preserves_preexisting_hardlink(work: Path, run_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Reverting an in-place edit also restores the original file under an unlisted name."""
+    rule = work / "rule.md"
+    alias = work / "dotfiles.md"
+    rule.write_bytes(b"original\n")
+    alias.hardlink_to(rule)
+    rule.chmod(0o640)
+    os.utime(rule, (1600000000, 1600000000))
+    original = rule.stat()
+    _snapshotted(run_dir, capsys, rule.name)
+    rule.write_bytes(b"longer rejected edit\n")
+    rule.chmod(0o600)
+    _list(run_dir, "revert.txt", rule.name)
+    assert _call(capsys, "revert", "--kind", "memory") == (0, "restored: rule.md\n")
+    assert alias.read_bytes() == rule.read_bytes() == b"original\n"
+    assert alias.samefile(rule)
+    assert rule.stat().st_mtime_ns == original.st_mtime_ns
+    assert stat.S_IMODE(rule.stat().st_mode) == stat.S_IMODE(original.st_mode)
+
+
+def test_hardlink_revert_recovers_after_metadata_failure(work, run_dir, capsys, monkeypatch):
+    """A failed metadata update puts the previous contents back under both names."""
+    rule = work / "rule.md"
+    alias = work / "alias.md"
+    rule.write_bytes(b"original\n")
+    alias.hardlink_to(rule)
+    _snapshotted(run_dir, capsys, rule.name)
+    rule.write_bytes(b"edited\n")
+    _list(run_dir, "revert.txt", rule.name)
+    utime = os.utime
+
+    def fail_on_restored_bytes(path, *args, **kwargs):
+        """Refuse the initial timestamp update but allow recovery."""
+        if alias.read_bytes() == b"original\n":
+            raise OSError("timestamp update failed")
+        return utime(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "utime", fail_on_restored_bytes)
+    code, report = _call(capsys, "revert", "--kind", "memory")
+    assert (code, report) == (1, "restore FAILED: rule.md (timestamp update failed)\n")
+    assert alias.samefile(rule)
+    assert rule.read_bytes() == b"edited\n"
 
 
 def test_revert_never_writes_through_hard_link(work: Path, run_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:

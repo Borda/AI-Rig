@@ -71,6 +71,11 @@ sys.pycache_prefix = (not sys.flags.ignore_environment and os.environ.get("CODEX
     Path(__file__).resolve()
 )
 
+
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _path_executable import kill_tree, program_command, run_bounded  # noqa: E402
+
 #: Current schema revision of the local reviewer-wave plan.
 SCHEMA_VERSION = 3
 PREVIOUS_PLAN_SCHEMA_VERSION = 2
@@ -1256,6 +1261,7 @@ def _wait_for_posix_group_exit(process: subprocess.Popen[str], deadline: float) 
         if remaining <= 0:
             return not _posix_group_exists(process.pid)
         try:
+            # launch-ok: bounded polling during POSIX group termination.
             process.wait(timeout=min(remaining, 0.05))
         except subprocess.TimeoutExpired:
             pass
@@ -1267,24 +1273,7 @@ def _wait_for_posix_group_exit(process: subprocess.Popen[str], deadline: float) 
 def _terminate(process: subprocess.Popen[str]) -> None:
     """Stop the owned process group or Windows tree and prove it is gone after a bounded grace period."""
     if sys.platform == "win32":
-        try:
-            completed = subprocess.run(  # noqa: S603 - argv list, no shell
-                ["taskkill", "/PID", str(process.pid), "/T", "/F"],  # noqa: S607 - argv list, no shell; tool resolved via PATH on purpose
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=2,
-                check=False,
-            )
-        except OSError as error:
-            raise ReviewRouteError("app-server-windows-tree-cleanup-unproven") from error
-        if completed.returncode != 0:
-            raise ReviewRouteError("app-server-windows-tree-cleanup-unproven")
-        try:
-            process.wait(timeout=2)
-        except subprocess.TimeoutExpired as error:
-            raise ReviewRouteError("app-server-windows-tree-cleanup-unproven") from error
-        if process.poll() is None:
+        if not kill_tree(process):
             raise ReviewRouteError("app-server-windows-tree-cleanup-unproven")
         return
     try:
@@ -1347,19 +1336,10 @@ def _server_command(codex: Path, disabled_servers: list[str]) -> list[str]:
 def _codex_version(codex: Path, cwd: Path) -> str:
     """Return the bounded installed CLI version without retaining diagnostics or configuration."""
     try:
-        completed = subprocess.run(  # noqa: S603 - argv list, no shell
-            [str(codex), "--version"],
-            cwd=cwd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            timeout=10,
-            check=False,
-        )
+        completed = run_bounded(program_command(str(codex), ["--version"]), cwd=cwd, timeout=10)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise ReviewRouteError("codex-version-unavailable") from error
-    version = re.search(r"\b\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?\b", completed.stdout)
+    version = re.search(r"\b\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?\b", completed.stdout.decode("utf-8", "replace"))
     if completed.returncode != 0 or version is None:
         raise ReviewRouteError("codex-version-unavailable")
     return version.group(0)
@@ -1368,8 +1348,9 @@ def _codex_version(codex: Path, cwd: Path) -> str:
 def _start_server(command: list[str], cwd: Path, deadline: float) -> tuple[subprocess.Popen[str], _JsonRpcStdio]:
     """Start one local reviewer wave with inherited opaque authentication and no stderr capture."""
     creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) if sys.platform == "win32" else 0
+    # launch-ok: interactive JSON-RPC requires live pipes and _terminate owns the tree.
     process = subprocess.Popen(  # noqa: S603 - argv list, no shell
-        command,
+        program_command(command[0], command[1:]),
         cwd=cwd,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -1397,22 +1378,15 @@ def _discover_mcp_servers(codex: Path, cwd: Path, deadline: float) -> list[str]:
     if remaining <= 0:
         raise ReviewRouteError("app-server-timeout")
     try:
-        completed = subprocess.run(  # noqa: S603 - local configuration listing, no MCP startup
-            # Plugin-provided servers can disappear under review restrictions. A denial for an absent server
-            # creates a transportless entry, which the CLI rejects before it can verify the effective controls.
-            [str(codex), "mcp", "list", "--json", *_review_config_args()],
+        completed = run_bounded(
+            program_command(str(codex), ["mcp", "list", "--json", *_review_config_args()]),
             cwd=cwd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
             timeout=min(10, remaining),
-            check=False,
         )
-        if completed.returncode != 0 or len(completed.stdout.encode("utf-8")) > MAX_FILE_BYTES:
+        if completed.returncode != 0 or len(completed.stdout) > MAX_FILE_BYTES:
             raise ReviewRouteError("app-server-mcp-discovery-unavailable")
-        servers = json.loads(completed.stdout)
-    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as error:
+        servers = json.loads(completed.stdout.decode("utf-8"))
+    except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ReviewRouteError("app-server-mcp-discovery-unavailable") from error
     if not isinstance(servers, list) or any(not isinstance(server, Mapping) for server in servers):
         raise ReviewRouteError("app-server-mcp-servers-invalid")

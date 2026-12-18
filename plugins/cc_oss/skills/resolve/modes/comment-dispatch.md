@@ -1,6 +1,6 @@
 # Comment Dispatch — oss:resolve independent entry point
 
-Reached when `$ARGUMENTS` = bare comment text (not PR number or URL). File read, executed by `/oss:resolve` Step 12.
+Reached when `$ARGUMENTS` = bare comment text (not PR number or URL). Loaded and executed by `resolve/SKILL.md` at `/oss:resolve` Step 12.
 
 <workflow>
 
@@ -82,8 +82,10 @@ IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null |
 # harness incident fault only; a peer-authored blocked reply carries incident null
 _FAULT=$(python -I "$PLUGIN_ROOT/bin/bridge_quota_check.py" "$IMPL_DIR/comment-bridge-reply.json") || _FAULT=none  # timeout: 15000
 [ "$_FAULT" != unresolved ] || { echo "COMMENT_QUOTA=unresolved — recheck the original reply and incident from the launch directory before any paid retry"; exit 0; }
-[ "$_FAULT" = quota-exhausted ] && echo codex-blocked:quota > "$IMPL_DIR/codex-quota-blocked.txt"
-if [ -e "$IMPL_DIR/codex-quota-blocked.txt" ]; then echo "COMMENT_QUOTA=codex-blocked:quota — Codex quota exhausted; no further bridge call this run"; else echo "COMMENT_QUOTA=none"; fi
+_QUOTA_RC=0
+[ "$_FAULT" != quota-exhausted ] || python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/codex-quota-blocked.txt" codex-blocked:quota || { _QUOTA_RC=$?; echo "! BLOCKED — cannot record the Codex quota stop"; }
+if [ "$_FAULT" = quota-exhausted ] || [ -e "$IMPL_DIR/codex-quota-blocked.txt" ]; then echo "COMMENT_QUOTA=codex-blocked:quota — Codex quota exhausted; no further bridge call this run"; else echo "COMMENT_QUOTA=none"; fi
+[ "$_QUOTA_RC" -eq 0 ] || exit "$_QUOTA_RC"
 ```
 
 ### 12a: Dispatch

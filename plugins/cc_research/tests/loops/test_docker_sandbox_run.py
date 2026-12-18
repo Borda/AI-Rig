@@ -9,7 +9,7 @@ Covers:
     - ``--state-json``/``--kind``: the guard or metric command read from ``state.json`` flows through the same
       verify-mode filters and docker argv as the positional command, and an unusable state exits 2 before docker.
 
-Docker is never started: ``subprocess.run`` is mocked at the boundary the wrapper calls it through.
+Docker is never started: ``run_inherited`` is mocked at the boundary the wrapper calls it through.
 """
 
 from __future__ import annotations
@@ -27,16 +27,8 @@ from unittest import mock
 import docker_sandbox_run as ds
 import pytest
 
-_RUN = "docker_sandbox_run.subprocess.run"
+_RUN = "run_config_command.run_inherited"
 _BUILDERS = [pytest.param(ds.build_explore_command, id="explore"), pytest.param(ds.build_verify_command, id="verify")]
-
-
-class _FakeCompleted:
-    """Minimal completed-process stand-in for Docker command tests."""
-
-    def __init__(self, returncode: int = 0) -> None:
-        """Store the Docker command status exposed to the wrapper."""
-        self.returncode = returncode
 
 
 def _split_cidfile(argv: list[str]) -> tuple[list[str], str]:
@@ -50,34 +42,38 @@ def _split_cidfile(argv: list[str]) -> tuple[list[str], str]:
     return argv[:i] + argv[i + 2 :], argv[i + 1]
 
 
-def _hardening_prefix() -> list[str]:
+def _hardening_prefix(client: Path) -> list[str]:
     """Return the argv every sandbox run starts with: isolation flags, default quotas and the host user mapping."""
     user = ["--user", f"{os.getuid()}:{os.getgid()}"] if hasattr(os, "getuid") else []
     return [
-        *["docker", "run", "--rm", "--network", "none", "--cap-drop=ALL", "--security-opt=no-new-privileges"],
+        *[str(client), "run", "--rm", "--network", "none", "--cap-drop=ALL", "--security-opt=no-new-privileges"],
         *["--read-only", "--cpus", "2", "--memory", "2g", "--pids-limit", "512", *user],
     ]
 
 
-def _timeout_after_writing_cid(cmd: list[str], **kwargs: Any) -> _FakeCompleted:
+def _timeout_after_writing_cid(cmd: list[str], **kwargs: Any) -> int:
     """Mirror docker: the container id lands in the cidfile before the client is killed off by the timeout."""
     if cmd[1] == "run":
         Path(cmd[cmd.index("--cidfile") + 1]).write_text("c0ffee\n", encoding="utf-8")
         raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
-    return _FakeCompleted(returncode=0)
+    return 0
 
 
-def _timeout_without_cid(cmd: list[str], **kwargs: Any) -> _FakeCompleted:
+def _timeout_without_cid(cmd: list[str], **kwargs: Any) -> int:
     """Raise the wall-clock timeout before docker wrote any container id."""
     raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
 
 
 @pytest.fixture(name="captured_run")
-def _captured_run() -> Iterator[list[list[str]]]:
-    """Mock ``subprocess.run`` as the wrapper sees it; yield the argv list recorded for each call."""
+def _captured_run(docker_on_path: Path) -> Iterator[list[list[str]]]:
+    """Mock ``run_inherited`` as the wrapper sees it; yield the argv list recorded for each call.
+
+    ``docker_on_path`` supplies an installed Docker path, so a host without a ``docker`` binary runs the same cases.
+    """
+    assert docker_on_path.is_file()
     calls: list[list[str]] = []
     with mock.patch(_RUN, autospec=True) as mock_run:
-        mock_run.side_effect = lambda cmd, **_kw: calls.append(cmd) or _FakeCompleted(returncode=0)
+        mock_run.side_effect = lambda cmd, **_kw: calls.append(cmd) or 0
         yield calls
 
 
@@ -92,7 +88,7 @@ class TestBuilders:
         cmd = ds.build_explore_command("./scripts/x.py", "none", "/proj")
 
         assert cmd[-2] == "python"
-        assert cmd[0:3] == ["docker", "run", "--rm"]
+        assert cmd[:2] == ["run", "--rm"]
         assert "--network" in cmd
         assert "none" in cmd
         assert f"type=bind,source={Path('/proj').resolve()},target=/workspace,readonly" in cmd
@@ -220,6 +216,7 @@ class TestDestructiveTokens:
         assert ds.find_destructive_tokens(arg) == expected
 
 
+@pytest.mark.usefixtures("docker_on_path")
 class TestMain:
     """``main()`` dispatch, validation, return codes and the wall-clock backstop."""
 
@@ -233,7 +230,7 @@ class TestMain:
         assert exc.value.code == 0
         mock_run.assert_not_called()
 
-    def test_golden_explore_argv(self, captured_run: list[list[str]]) -> None:
+    def test_golden_explore_argv(self, captured_run: list[list[str]], docker_on_path: Path) -> None:
         """Exact compute-docker.md explore call-site argv → pre-argparse baseline plus the timeout kill handle."""
         rc = ds.main(["--mode", "explore", ".experiments/state/RID/scripts/probe.py"], env={}, cwd="/proj")
 
@@ -242,13 +239,13 @@ class TestMain:
         argv, cidfile = _split_cidfile(captured_run[0])
         assert cidfile.endswith(".cid")
         assert argv == [
-            *_hardening_prefix(),
+            *_hardening_prefix(docker_on_path),
             *["--mount", f"type=bind,source={Path('/proj').resolve()},target=/workspace,readonly"],
             *["--tmpfs", ds.TMPFS_MOUNT, "-w", "/workspace", ds.IMAGE],
             *["python", "/workspace/.experiments/state/RID/scripts/probe.py"],
         ]
 
-    def test_golden_verify_argv(self, captured_run: list[list[str]], tmp_path: Path) -> None:
+    def test_golden_verify_argv(self, captured_run: list[list[str]], tmp_path: Path, docker_on_path: Path) -> None:
         """Exact phase5-metric.md verify call-site argv → pre-argparse baseline plus the timeout kill handle."""
         rc = ds.main(["--mode", "verify", "pytest -q metric.py"], env={}, cwd=str(tmp_path))
 
@@ -257,7 +254,7 @@ class TestMain:
         argv, cidfile = _split_cidfile(captured_run[0])
         assert cidfile.endswith(".cid")
         assert argv == [
-            *_hardening_prefix(),
+            *_hardening_prefix(docker_on_path),
             *["--mount", f"type=bind,source={tmp_path.resolve()},target=/workspace,readonly"],
             *["--mount", f"type=bind,source={tmp_path.resolve() / '.experiments'},target=/workspace/.experiments"],
             *["--tmpfs", ds.TMPFS_MOUNT, "-w", "/workspace", ds.IMAGE],
@@ -284,13 +281,15 @@ class TestMain:
             pytest.param(["--mode=explore", "./scripts/x.py"], id="equals-mode"),
         ],
     )
-    def test_explore_mode_dispatches(self, captured_run: list[list[str]], argv: list[str]) -> None:
+    def test_explore_mode_dispatches(
+        self, captured_run: list[list[str]], argv: list[str], docker_on_path: Path
+    ) -> None:
         """Explore mode runs the script under ``python`` with the default ``none`` network, in either flag spelling."""
         assert ds.main(argv, env={}, cwd="/proj") == 0
 
         assert len(captured_run) == 1
         cmd = captured_run[0]
-        assert cmd[0:3] == ["docker", "run", "--rm"]
+        assert cmd[0:3] == [str(docker_on_path), "run", "--rm"]
         assert cmd[-2:] == ["python", "/workspace/scripts/x.py"]
         assert "none" in cmd
 
@@ -344,7 +343,7 @@ class TestMain:
         cmd = captured_run[0]
         assert cmd[cmd.index("--network") + 1] == expected
 
-    @mock.patch(_RUN, autospec=True, return_value=_FakeCompleted(returncode=42))
+    @mock.patch(_RUN, autospec=True, return_value=42)
     def test_forwards_docker_return_code(self, mock_run: mock.MagicMock) -> None:
         """The wrapper exits with the container command's own status."""
         assert ds.main(["--mode", "explore", "x.py"], env={}, cwd="/proj") == 42
@@ -363,7 +362,7 @@ class TestMain:
             pytest.param({"SANDBOX_TIMEOUT_SEC": "bogus"}, 600.0, id="malformed-falls-back"),
         ],
     )
-    @mock.patch(_RUN, autospec=True, return_value=_FakeCompleted(returncode=0))
+    @mock.patch(_RUN, autospec=True, return_value=0)
     def test_caps_docker_run_with_resolved_timeout(
         self, mock_run: mock.MagicMock, env: dict[str, str], expected: float
     ) -> None:
@@ -372,16 +371,17 @@ class TestMain:
 
         assert mock_run.call_args.kwargs["timeout"] == expected
 
+    @mock.patch("docker_sandbox_run.run_bounded", autospec=True)
     @mock.patch(_RUN, autospec=True, side_effect=_timeout_after_writing_cid)
     def test_timeout_kills_container_and_returns_124(
-        self, mock_run: mock.MagicMock, capsys: pytest.CaptureFixture[str], tmp_path: Path
+        self, mock_run: mock.MagicMock, kill: mock.Mock, capsys: pytest.CaptureFixture[str], tmp_path: Path
     ) -> None:
         """A hung container is killed via its cidfile, the cidfile removed, and exit 124 returned."""
         rc = ds.main(["--mode", "verify", "pytest -q"], env={"SANDBOX_TIMEOUT_SEC": "1"}, cwd=str(tmp_path))
 
-        run_cmd, kill_cmd = (call.args[0] for call in mock_run.call_args_list)
+        run_cmd = mock_run.call_args.args[0]
         assert rc == 124
-        assert kill_cmd == ["docker", "kill", "c0ffee"]
+        kill.assert_called_once_with([run_cmd[0], "kill", "c0ffee"], timeout=ds._KILL_TIMEOUT_SEC)
         assert not Path(run_cmd[run_cmd.index("--cidfile") + 1]).exists()
         assert "exceeded 1s timeout" in capsys.readouterr().err
 
@@ -406,6 +406,7 @@ def _write_state(directory: Path, config: object) -> str:
     return relative
 
 
+@pytest.mark.usefixtures("docker_on_path")
 class TestStateCommand:
     """The ``--state-json``/``--kind`` form: the command is read from run state, never from the caller's shell."""
 

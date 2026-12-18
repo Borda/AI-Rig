@@ -26,7 +26,7 @@ def _installed_claude_plugins() -> None:
         pytest.param(KeyboardInterrupt, pytest.raises(KeyboardInterrupt), None, id="interrupted-before-receipt"),
     ],
 )
-@mock.patch.object(replay, "which", autospec=True, return_value="git")
+@mock.patch.object(replay, "find_on_path", autospec=True, return_value="/fake/git")
 def test_rewritten_group_commit_is_recovered_without_a_second_commit(
     mock_which: mock.MagicMock,
     tmp_path: Path,
@@ -71,7 +71,7 @@ def test_rewritten_group_commit_is_recovered_without_a_second_commit(
 
     def run_git(argv: list[str], **_options: object) -> subprocess.CompletedProcess[bytes]:
         """Answer Git plumbing requests from the synthetic repository."""
-        assert argv[:2] == ["git", "--literal-pathspecs"], _SIGNATURE
+        assert argv[:2] == ["/fake/git", "--literal-pathspecs"], _SIGNATURE
         command = tuple(argv[2:])
         if command == ("rev-parse", "--verify", "HEAD"):
             stdout = (landed if body else before).encode("ascii")
@@ -105,7 +105,7 @@ def test_rewritten_group_commit_is_recovered_without_a_second_commit(
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("RESOLVE_APPROVED_HOOKS", "approved")
-    monkeypatch.setattr(replay.subprocess, "run", run_git)
+    monkeypatch.setattr(replay, "run_bounded", run_git)
     monkeypatch.setattr(replay, "commit_with_hooks", stop_after_commit)
 
     with commit_context:
@@ -136,7 +136,7 @@ def test_rewritten_group_commit_is_recovered_without_a_second_commit(
         pytest.param("1" * 40, "Refresh notes\n", "unrelated.txt", id="rewrite-outside-group"),
     ],
 )
-@mock.patch.object(replay, "which", autospec=True, return_value="git")
+@mock.patch.object(replay, "find_on_path", autospec=True, return_value="/fake/git")
 def test_close_out_refuses_to_attribute_an_unrelated_commit(
     mock_which: mock.MagicMock,
     tmp_path: Path,
@@ -172,12 +172,12 @@ def test_close_out_refuses_to_attribute_an_unrelated_commit(
     def run_git(argv: list[str], **_options: object) -> subprocess.CompletedProcess[bytes]:
         """Return the commit advertised by HEAD without launching Git."""
         command = tuple(argv[2:])
-        assert argv[:2] == ["git", "--literal-pathspecs"], _SIGNATURE
+        assert argv[:2] == ["/fake/git", "--literal-pathspecs"], _SIGNATURE
         assert command in replies, _SIGNATURE
         return subprocess.CompletedProcess(argv, 0, replies[command], b"")
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(replay.subprocess, "run", run_git)
+    monkeypatch.setattr(replay, "run_bounded", run_git)
 
     assert replay.main(["--close-out", str(tmp_path)]) == 1, _SIGNATURE
     output = capsys.readouterr()

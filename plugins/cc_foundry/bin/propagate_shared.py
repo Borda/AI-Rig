@@ -558,10 +558,17 @@ MANIFEST: list[dict[str, object]] = [
         # PATH-only executable lookup and Windows .cmd argument quoting: review_impact_tier.py runs codemap-py
         # through it, and develop ships its own copy of that script, so it needs the helper beside it.
         # research resolves git and bash through it so a native Windows run never picks them from the cwd.
+        # foundry's heal_git_artifacts.py (canonical, copied to every cc_* plugin) starts git through it.
+        # The contributor-code guard needs it beside each copy, including the Codex canonical source.
         "canonical": "plugins/cc_oss/bin/_path_executable.py",
         "copies": [
+            "plugins/bridge_cc-codex/bin/_path_executable.py",
             "plugins/cc_develop/bin/_path_executable.py",
             "plugins/cc_research/bin/_path_executable.py",
+            "plugins/cc_foundry/bin/_path_executable.py",
+            "plugins/codemap-py/bin/_path_executable.py",
+            "plugins/codex-rig/shared/_path_executable.py",
+            "plugins/colab-session/bin/_colab/_path_executable.py",
         ],
     },
     {

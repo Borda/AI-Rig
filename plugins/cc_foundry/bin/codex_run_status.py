@@ -41,7 +41,9 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import program_command, run_bounded  # noqa: E402
 from _sentinel_io import sentinel_dir, write_private_text  # noqa: E402
+from session_store import _mutation_lock  # noqa: E402
 
 #: Sibling probe that reports the installed and enabled state of the bridge plugin.
 _PROBE_SCRIPT = Path(__file__).resolve().parent / "check_bridge.py"
@@ -80,13 +82,9 @@ def probe_status(probe: Path = _PROBE_SCRIPT, timeout: float = _PROBE_TIMEOUT_SE
     """
     absent = _STATUS_ABSENT
     try:
-        result = subprocess.run(  # noqa: S603 - argv list, no shell; fixed sibling script
-            [sys.executable, "-I", str(probe), "--status"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+        result = run_bounded(
+            program_command(sys.executable, ["-I", str(probe), "--status"]),
             timeout=timeout,
-            check=False,
         )
     except (OSError, subprocess.SubprocessError):
         return absent
@@ -192,11 +190,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"codex_run_status: state directory missing: {args.state_dir}", file=sys.stderr)
     else:
         status = probe_status()
-        if quota_stopped(state_dir):  # read after the probe: a stop recorded while it ran still overrides it
-            status = _STATUS_QUOTA
         try:
-            write_private_text(state_dir / "codex-status", f"{status}\n")
-        except OSError as error:
+            # Serialize the decision and publication so no delayed probe overwrites a peer's quota verdict.
+            with _mutation_lock(state_dir):
+                if quota_stopped(state_dir):  # read after the probe: a stop recorded while it ran still overrides it
+                    status = _STATUS_QUOTA
+                status_path = state_dir / "codex-status"
+                write_private_text(status_path, f"{status}\n")
+                # The marker writer runs independently of the probes and can stop the run during publication.
+                if status != _STATUS_QUOTA and quota_stopped(state_dir):
+                    status = _STATUS_QUOTA
+                    write_private_text(status_path, f"{status}\n")
+        except (OSError, ValueError) as error:
             print(f"codex_run_status: cannot save the status in {state_dir}: {error}", file=sys.stderr)
             if status == _STATUS_AVAILABLE:
                 status = "status-write-failed"

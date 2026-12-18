@@ -9,6 +9,7 @@ Subcommands (``colab_run.py <subcommand> --help`` lists the flags):
 
 - ``local-accel``, ``available``, ``resolve-compute``: decide whether Colab is needed and usable.
 - ``hardware``: list supported GPU and TPU types without contacting Colab.
+- ``status``: report account usage, sessions and checkout records without changing them, ending with ``NEXT=``.
 - ``preflight``, ``request``: check the repository and write the approval question.
 - ``up``, ``sync``, ``setup``, ``job``, ``fetch``: billable steps; each needs the user's ``Approve`` to the newest
   question, found in this session's transcript.
@@ -65,6 +66,7 @@ from .probe import cmd_available, cmd_hardware, cmd_local_accel, cmd_resolve_com
 from .records import _provably_absent
 from .release import ReleaseVerdict, _begin_release, release_state
 from .scope import _NUMERIC_LIMITS, ScopeLimits, _limit_value
+from .status import cmd_status
 from .sync import cmd_sync
 from .text import _field_text, visible_name
 from .up import cmd_up
@@ -197,6 +199,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("batch", cmd_batch, "run or resume an approved profile batch (gated)"),
         ("down", cmd_down, "release this run's runtimes, verified by endpoint"),
         ("orphans", cmd_orphans, "name runtimes and candidates the registry still holds"),
+        ("status", cmd_status, "show account usage, active sessions and checkout records without changing them"),
         ("available", cmd_available, "print AVAILABLE=1 hw=<default> or AVAILABLE=0 reason=<reason>"),
         ("resolve-compute", cmd_resolve_compute, "resolve where the work runs"),
         ("request", cmd_request, "write the approval request and question"),
@@ -375,12 +378,16 @@ def _record_error(outcome: _Outcome, error: ColabError) -> None:
     outcome.state_unreadable = isinstance(error, ReleaseStateError)
     outcome.code = int(error.exit_code)
     outcome.action = _failure_action(error)
-    outcome.diagnostics = (*error.lines, *_sandbox_hint(outcome.ctx, error), error.message)
+    outcome.diagnostics = (*error.lines, *_sandbox_hint(outcome, error), error.message)
 
 
-def _sandbox_hint(ctx: Ctx | None, error: ColabError) -> tuple[str, ...]:
+def _sandbox_hint(outcome: _Outcome, error: ColabError) -> tuple[str, ...]:
     """Name the Codex sandbox beside a failure to reach Colab, on whichever subcommand it happened."""
+    ctx = outcome.ctx
     if ctx is None or not (isinstance(error, InfraFailure) and error.fail is Fail.TRANSPORT):
+        return ()
+    if outcome.handler is cmd_down and ctx.release is not None and ctx.release.counted:
+        # A counting listing reached Colab even when it could not settle every record.
         return ()
     if not _codex_sandboxed(ctx.host):
         return ()

@@ -39,7 +39,6 @@ import contextlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -50,6 +49,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 from get_plugin_install_path import resolve_install_path  # noqa: E402
 
 TOOL_LABEL = "codemap-py"  # binary name, warn prefix, and plugin name — all one label
@@ -113,16 +113,10 @@ def _canonical_root() -> Path:
     falls back to the CWD like any other unusable git answer.
     """
     try:
-        out = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"],  # noqa: S607 - git resolved via PATH on purpose
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=_GIT_TIMEOUT_S,
-            check=False,
-        )
-        if out.returncode == 0 and out.stdout.strip():
-            return Path(out.stdout.strip()).resolve()
+        out = run_bounded(program_command("git", ["rev-parse", "--show-toplevel"]), timeout=_GIT_TIMEOUT_S)
+        root = out.stdout.decode("utf-8").strip()
+        if out.returncode == 0 and root:
+            return Path(root).resolve()
     except (OSError, subprocess.SubprocessError, ValueError):
         pass
     return Path.cwd().resolve()
@@ -138,11 +132,9 @@ def _index_path(root: Path) -> Path:
 def _currency(cic: str, index: Path) -> tuple[str, str]:
     """Read the bounded checker verdict, including stale and missing-index results with nonzero exits."""
     try:
-        out = subprocess.run(  # noqa: S603 - fixed interpreter and registered checker, no shell
-            [sys.executable, cic, "--index-path", str(index)],
-            capture_output=True,
+        out = run_bounded(
+            program_command(sys.executable, [cic, "--index-path", str(index)]),
             timeout=_CURRENCY_TIMEOUT_S,
-            check=False,
         )
         data = json.loads(out.stdout.decode("utf-8"))
     except subprocess.TimeoutExpired:
@@ -220,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
         print("true")
         return 0
 
-    if not shutil.which(TOOL_LABEL):
+    if not find_on_path(TOOL_LABEL):
         return _unavailable(prefix, mode, f"{TOOL_LABEL} query not found. Install {TOOL_LABEL} plugin.", "")
 
     root = _canonical_root()

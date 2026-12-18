@@ -1,4 +1,4 @@
-<!-- Consumer: plugins/cc_oss/skills/review/SKILL.md (Step 1); fragment executed inline. -->
+<!-- Consumers: plugins/cc_oss/skills/review/SKILL.md (Step 1), plugins/cc_oss/skills/review/modes/scope-context.md; fragment executed inline. -->
 
 ### Acceptance gate (PR mode only) — validate reject, then block
 
@@ -29,7 +29,7 @@ _REPO=$(jq -r '.url | split("/")[4]' "$SNAP_DIR/pr-meta.json")
 _PR_URL=$(jq -r '.url' "$SNAP_DIR/pr-meta.json")
 while IFS= read -r N; do
     [ -n "$N" ] || continue
-    if gh api graphql --paginate -f owner="$_OWNER" -f repo="$_REPO" -F number="$N" -f query='query($owner:String!,$repo:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$repo){issue(number:$number){url state closedByPullRequestsReferences(first:100,after:$endCursor,includeClosedPrs:true){nodes{url state mergeCommit{oid}} pageInfo{hasNextPage endCursor}}}}}' > "$SNAP_DIR/issue-$N-closers.json"; then  # timeout: 6000
+    if ( set -o pipefail; gh api graphql --paginate -f owner="$_OWNER" -f repo="$_REPO" -F number="$N" -f query='query($owner:String!,$repo:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$repo){issue(number:$number){url state closedByPullRequestsReferences(first:100,after:$endCursor,includeClosedPrs:true){nodes{url state mergeCommit{oid}} pageInfo{hasNextPage endCursor}}}}}' | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$SNAP_DIR/issue-$N-closers.json" - ); then  # timeout: 6000
         _CLOSERS=$(jq -r --arg self "$_PR_URL" '.data.repository.issue | select(.state=="CLOSED" and .url) | .url as $issue | .closedByPullRequestsReferences.nodes[] | select(.state=="MERGED" and .url and .url!=$self) | [$issue,.url,.mergeCommit.oid] | @tsv' "$SNAP_DIR/issue-$N-closers.json")
         [ -n "$_CLOSERS" ] && { DUPLICATE_HIT=true; printf '%s\n' "$_CLOSERS"; }
     else

@@ -17,8 +17,8 @@ class TestParseScanArgs:
     """Extract the ``--root`` and ``--incremental`` flags from an ``$ARGUMENTS`` string into unquoted tokens.
 
     All three quoting styles are stripped and the root value is returned raw; the output order is fixed (``--root``
-    first, then ``--incremental``); unrecognised or empty input yields no tokens; and the root option is found
-    regardless of its position among surrounding noise.
+    first, then ``--incremental``); unrecognised or empty input yields no tokens; and the root option is found even
+    after unrelated leading tokens.
     """
 
     @pytest.mark.parametrize(
@@ -55,20 +55,72 @@ class TestParseScanArgs:
             pytest.param("prefix-noise --root /abs/path", ["--root", "/abs/path"], id="leading-noise"),
             pytest.param("--root .", [], id="root-dot-means-default-root"),
             pytest.param("--root ./ --incremental", ["--incremental"], id="root-dot-slash-means-default-root"),
-            pytest.param("--root /abs/path trailing-noise", ["--root", "/abs/path"], id="trailing-noise"),
+            pytest.param('--root ".\u00a0pkg"', ["--root", ".\u00a0pkg"], id="quoted-nonbreaking-space"),
+            pytest.param(r'--root "C:\project files\src"', ["--root", r"C:\project files\src"], id="windows-root"),
         ],
     )
     def test_returns_unquoted_tokens(self, arguments: str, expected: list[str]) -> None:
-        """Recognised flags come back as unquoted tokens in fixed order; everything else is dropped.
-
-        A skill passes the raw ``$ARGUMENTS`` blob, so quoting, whitespace-only input and unrelated words around the
-        flags must neither leak into the result nor change which tokens are returned.
-        """
+        """Recognised flags come back as unquoted tokens in fixed order."""
         assert parse(arguments) == expected
+
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            '--root ."src',
+            "--root .\u00a0pkg",
+            "--root . pkg",
+            "--root /abs/path trailing-noise",
+            "--root . --root src",
+            "--root . --incremental pkg",
+        ],
+    )
+    def test_incomplete_root_rejected_before_output(self, arguments: str, capsys) -> None:
+        """Setup, token extraction and reporting all refuse a partial root."""
+        assert validate_scan_args(arguments) is not None
+        with pytest.raises(
+            ValueError,
+            match=r"^(No closing quotation|unexpected argument after --root|--root may only be specified once)$",
+        ):
+            parse(arguments)
+        assert main([arguments, "--print-root"]) == 1
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err.startswith("! ")
 
 
 class TestNamelessRoot:
     """The scanner names its index after the root's last component, so every output must agree on that root."""
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            pytest.param(['--root ""'], id="empty-shell-word"),
+            pytest.param(["--root '' --incremental", "--print-root"], id="empty-report-root"),
+            pytest.param(["--root", ""], id="empty-separate-argument"),
+        ],
+    )
+    def test_empty_root_rejected_before_output(self, capsys, argv: list[str]) -> None:
+        """An explicit empty root must never select the default scan scope."""
+        assert main(argv) == 1
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "--root requires a value" in captured.err
+
+    @pytest.mark.parametrize("arguments", ['--root=""', "--root=src"])
+    def test_equals_root_rejected_before_output(self, capsys, arguments: str) -> None:
+        """An unsupported root spelling must report the validator error instead of printing the git root."""
+        assert main([arguments, "--print-root"]) == 1
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err == f"{validate_scan_args(arguments)}\n"
+
+    def test_empty_root_preserves_token_file(self, tmp_path: Path, capsys) -> None:
+        """Reject empty roots before opening the NUL-delimited output."""
+        target = tmp_path / "scan-args"
+        target.write_bytes(b"prior")
+        assert main(['--root ""', "--nul-output", str(target)]) == 1
+        assert target.read_bytes() == b"prior"
+        assert "--root requires a value" in capsys.readouterr().err
 
     @pytest.mark.parametrize("root", [".", "./"])
     def test_dot_root_prints_default_root(self, capsys: pytest.CaptureFixture[str], root: str) -> None:

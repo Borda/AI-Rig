@@ -104,7 +104,6 @@ import os
 import re
 import secrets
 import shlex
-import shutil
 import signal
 import socket
 import stat
@@ -128,6 +127,7 @@ sys.pycache_prefix = (not sys.flags.ignore_environment and os.environ.get("CODEX
 
 import collect_diff  # noqa: E402
 import worktree_sandbox  # noqa: E402
+from _path_executable import find_on_path, program_command, run_bounded, system_program  # noqa: E402
 
 try:
     import tomllib
@@ -706,12 +706,10 @@ def default_commands(platform: str) -> dict[str, str]:
 def _taskkill_tree(pid: int) -> subprocess.CompletedProcess[bytes]:
     """Run one bounded ``taskkill`` tree kill and refuse to claim cleanup when it cannot report."""
     try:
-        return subprocess.run(  # noqa: S603 - argv list, no shell
-            ["taskkill", "/PID", str(pid), "/T", "/F"],  # noqa: S607 - native system tool
-            capture_output=True,
-            timeout=2,
-            check=False,
-        )
+        taskkill = system_program("taskkill.exe")
+        if not taskkill:
+            raise RuntimeError("windows-process-tree-cleanup-unproven: taskkill unavailable")
+        return run_bounded(program_command(taskkill, ["/PID", str(pid), "/T", "/F"]), timeout=30)
     except subprocess.TimeoutExpired as error:
         raise RuntimeError(
             "windows-process-tree-cleanup-unproven: "
@@ -738,17 +736,17 @@ def terminate_process(process: subprocess.Popen[str], platform: str) -> None:
                 f"stdout={(completed.stdout or b'')[:256]!r} stderr={(completed.stderr or b'')[:256]!r}"
             )
         try:
-            process.wait(timeout=2)
+            process.wait(timeout=2)  # launch-ok: bounded reap inside tree termination.
         except subprocess.TimeoutExpired:
             process.kill()
-            process.wait()
+            process.wait(timeout=5)  # launch-ok: final bounded reap after group termination.
         return
 
     # Keep the leader unreaped while signaling its group, preventing its PID from being reused.
     try:
         os.killpg(process.pid, signal.SIGTERM)
     except ProcessLookupError:
-        process.wait()
+        process.wait(timeout=5)  # launch-ok: final bounded reap after group termination.
         return
     time.sleep(0.2)
     try:
@@ -758,13 +756,13 @@ def terminate_process(process: subprocess.Popen[str], platform: str) -> None:
     except PermissionError:
         # Some hosts reject signals to a group containing only an exited leader.
         # Reap it, then accept the denial only if the group no longer exists.
-        process.wait(timeout=2)
+        process.wait(timeout=2)  # launch-ok: bounded reap inside tree termination.
         try:
             os.killpg(process.pid, 0)
         except ProcessLookupError:
             return
         raise RuntimeError("process-group-cleanup-unproven") from None
-    process.wait()
+    process.wait(timeout=5)  # launch-ok: final bounded reap after group termination.
 
 
 def gate_environment(environment: dict[str, str] | None = None) -> dict[str, str]:
@@ -895,6 +893,19 @@ def _pytest_report_environment(environment: dict[str, str], directory: str) -> N
     environment["PYTEST_ADDOPTS"] = _REPORT_OPTION + environment.get("PYTEST_ADDOPTS", "")
 
 
+def _gate_program(program: str, environment: dict[str, str], worktree: Path | None) -> str | None:
+    """Preserve project PATH selection for a gate while binding Windows PowerShell to the system directory."""
+    if program.lower() == "powershell.exe":
+        return system_program(program)
+    if os.path.dirname(program):
+        return program
+    base = worktree or Path.cwd()
+    search = environment.get("PATH", os.defpath)
+    if os.name != "nt":
+        search = os.pathsep.join(str(base / entry) for entry in search.split(os.pathsep))
+    return find_on_path(program, path=search)
+
+
 def execute_command(
     command: str | list[str],
     timeout: int,
@@ -907,6 +918,7 @@ def execute_command(
     *,
     prepared_environment: dict[str, str] | None = None,
     pytest_report_dir: Path | None = None,
+    temporary_alias: Path | None = None,
 ) -> tuple[int, float]:
     """Execute one command with a shared deadline for exit and bounded stream capture."""
     started = time.monotonic()
@@ -924,12 +936,18 @@ def execute_command(
             child_scratch,
         )
     )
+    if temporary_alias is not None:
+        child_environment.update(TMPDIR=str(temporary_alias), TMP=str(temporary_alias), TEMP=str(temporary_alias))
     if pytest_report_dir is not None:
         pytest_report_dir.mkdir(mode=0o700)
         _pytest_report_environment(child_environment, str(pytest_report_dir.resolve()))
     try:
+        executable = _gate_program(argv[0], child_environment, worktree)
+        if not executable:
+            raise FileNotFoundError(argv[0])
+        # launch-ok: live head/tail capture stays capped, terminate_process supervises the tree.
         process = subprocess.Popen(  # noqa: S603 - argv list, no shell
-            argv,
+            program_command(executable, argv[1:]),
             stdin=subprocess.DEVNULL if prepared_environment is not None else None,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -988,6 +1006,7 @@ def execute_command(
             thread.join(timeout=max(0, deadline - time.monotonic()))
         if any(thread.is_alive() for thread in threads):
             raise subprocess.TimeoutExpired(argv, timeout)
+        # launch-ok: this deadline covers both live readers and the leader.
         exit_code = process.wait(timeout=max(0, deadline - time.monotonic()))
     except subprocess.TimeoutExpired:
         terminate_process(process, platform)
@@ -1048,13 +1067,10 @@ def _tracked_source_paths(
         # Standalone validators inspect one origin; avoid expanding every call into a whole-index read.
         arguments.append(f":(literal){relative}")
     try:
-        completed = subprocess.run(  # noqa: S603 - fixed Git argv with a literal pathspec after --
-            arguments,
+        completed = run_bounded(
+            program_command(arguments[0], arguments[1:]),
             cwd=worktree,
             env=environment,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            check=False,
             timeout=SOURCE_INSPECTION_TIMEOUT_SECONDS,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -1745,23 +1761,25 @@ def _reachable_ignored_paths(paths: Sequence[str]) -> tuple[list[str], list[str]
 def _ignored_source_inventory(worktree: Path | None) -> str:
     """Record ignored source paths outside tool caches, artifact roots and environments, apart from Git status."""
     caches = (".venv", "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache")
-    ignored = subprocess.run(  # noqa: S603 - fixed local Git inspection with cache exclusions
-        [
-            *SOURCE_GIT,
-            "ls-files",
-            "--others",
-            "--ignored",
-            "--exclude-standard",
-            "-z",
-            "--",
-            ".",
-            *(f":(exclude,glob)**/{cache}/**" for cache in caches),
-        ],
+    ignored = run_bounded(
+        program_command(
+            SOURCE_GIT[0],
+            [
+                *SOURCE_GIT[1:],
+                "ls-files",
+                "--others",
+                "--ignored",
+                "--exclude-standard",
+                "-z",
+                "--",
+                ".",
+                *(f":(exclude,glob)**/{cache}/**" for cache in caches),
+            ],
+        ),
         cwd=worktree,
-        capture_output=True,
-        check=True,
         timeout=SOURCE_INSPECTION_TIMEOUT_SECONDS,
     )
+    ignored.check_returncode()
     reachable, _ = _reachable_ignored_paths([os.fsdecode(path) for path in ignored.stdout.split(b"\0") if path])
     return json.dumps(reachable)
 
@@ -1771,25 +1789,23 @@ def _concealed_source_error(flags: str, worktree: Path | None) -> str | None:
     concealed = [row for row in flags.split("\0") if row and (row[0].islower() or row[0] == "S")]
     if not concealed:
         return None
-    staged = subprocess.run(  # noqa: S603 - fixed local Git inspection
-        [*SOURCE_GIT, "ls-files", "-s", "-z"],
+    staged = run_bounded(
+        program_command(SOURCE_GIT[0], [*SOURCE_GIT[1:], "ls-files", "-s", "-z"]),
         cwd=worktree,
-        capture_output=True,
-        check=True,
         timeout=SOURCE_INSPECTION_TIMEOUT_SECONDS,
     )
+    staged.check_returncode()
     index = dict(os.fsdecode(row).split("\t", 1)[::-1] for row in staged.stdout.split(b"\0") if row)
-    configuration = subprocess.run(  # noqa: S603 - fixed local Git inspection
-        [*SOURCE_GIT, "config", "--bool", "--get-regexp", r"^core\.(filemode|symlinks)$"],
+    configuration = run_bounded(
+        program_command(
+            SOURCE_GIT[0], [*SOURCE_GIT[1:], "config", "--bool", "--get-regexp", r"^core\.(filemode|symlinks)$"]
+        ),
         cwd=worktree,
-        capture_output=True,
-        text=True,
-        check=False,
         timeout=SOURCE_INSPECTION_TIMEOUT_SECONDS,
     )
     if configuration.returncode not in {0, 1}:
         raise subprocess.CalledProcessError(configuration.returncode, configuration.args)
-    settings = dict(line.split(None, 1) for line in configuration.stdout.splitlines())
+    settings = dict(line.split(None, 1) for line in configuration.stdout.decode("utf-8").splitlines())
     symlinks = settings.get("core.symlinks", "true") == "true"
     filemode = settings.get("core.filemode", "true") == "true"
 
@@ -1822,12 +1838,10 @@ def _concealed_source_error(flags: str, worktree: Path | None) -> str | None:
         )
         if not kind_matches or not executable_matches:
             return True
-        observed = subprocess.run(  # noqa: S603 - index-derived path after the option terminator
-            [*SOURCE_GIT, "hash-object", "--stdin"] if link else [*SOURCE_GIT, "hash-object", "--", path],
+        observed = run_bounded(
+            program_command(SOURCE_GIT[0], [*SOURCE_GIT[1:], "hash-object", *(["--stdin"] if link else ["--", path])]),
             cwd=worktree,
             input=os.fsencode(os.readlink(target)) if link else None,
-            capture_output=True,
-            check=False,
             timeout=SOURCE_INSPECTION_TIMEOUT_SECONDS,
         )
         observed.check_returncode()
@@ -1870,11 +1884,9 @@ def _observe_source(worktree: Path | None, expected_head: str | None = None) -> 
     try:
         collect_diff.reject_executable_filters(worktree or Path.cwd())
         if worktree is not None:
-            root = subprocess.run(  # noqa: S603 - argv list, no shell; tool resolved via PATH on purpose
-                [*SOURCE_GIT, "rev-parse", "--show-toplevel"],
+            root = run_bounded(
+                program_command(SOURCE_GIT[0], [*SOURCE_GIT[1:], "rev-parse", "--show-toplevel"]),
                 cwd=worktree,
-                capture_output=True,
-                check=False,
                 timeout=SOURCE_INSPECTION_TIMEOUT_SECONDS,
             )
             root_path = os.fsdecode(root.stdout.rstrip(b"\r\n"))
@@ -1883,38 +1895,34 @@ def _observe_source(worktree: Path | None, expected_head: str | None = None) -> 
             if Path(root_path).resolve() != worktree:
                 snapshot["error"] = "selected-worktree-is-not-checkout-root"
                 return snapshot, source_guard_error(snapshot, expected_head) if expected_head else None
-        head = subprocess.run(  # noqa: S603 - argv list, no shell; tool resolved via PATH on purpose
-            [*SOURCE_GIT, "rev-parse", "HEAD"],
+        head = run_bounded(
+            program_command(SOURCE_GIT[0], [*SOURCE_GIT[1:], "rev-parse", "HEAD"]),
             cwd=worktree,
-            capture_output=True,
-            text=True,
-            check=False,
             timeout=SOURCE_INSPECTION_TIMEOUT_SECONDS,
         )
         if head.returncode != 0:
-            detail = head.stderr.strip() or f"exit {head.returncode}"
+            detail = head.stderr.decode("utf-8", "replace").strip() or f"exit {head.returncode}"
             return unavailable(f"git-rev-parse-failed:{detail}")
-        revision = head.stdout.strip()
+        revision = head.stdout.decode("utf-8").strip()
         if not GIT_OBJECT_ID.fullmatch(revision):
             return unavailable("git-rev-parse-invalid-head")
         snapshot["head"] = revision
         # Repository ignore settings must not conceal changed release dependencies.
-        status = subprocess.run(  # noqa: S603 - argv list, no shell; tool resolved via PATH on purpose
-            [*SOURCE_GIT, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"],
+        status = run_bounded(
+            program_command(
+                SOURCE_GIT[0],
+                [*SOURCE_GIT[1:], "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"],
+            ),
             cwd=worktree,
-            capture_output=True,
-            check=False,
             timeout=SOURCE_INSPECTION_TIMEOUT_SECONDS,
         )
         if status.returncode != 0:
             detail = os.fsdecode(status.stderr).strip() or f"exit {status.returncode}"
             return unavailable(f"git-status-failed:{detail}")
         snapshot["status"] = _source_status(os.fsdecode(status.stdout).rstrip("\r\n"))
-        flags = subprocess.run(  # noqa: S603 - argv list, no shell; tool resolved via PATH on purpose
-            [*SOURCE_GIT, "ls-files", "-v", "-z"],
+        flags = run_bounded(
+            program_command(SOURCE_GIT[0], [*SOURCE_GIT[1:], "ls-files", "-v", "-z"]),
             cwd=worktree,
-            capture_output=True,
-            check=False,
             timeout=SOURCE_INSPECTION_TIMEOUT_SECONDS,
         )
         if flags.returncode != 0:
@@ -1960,13 +1968,11 @@ def _ruff_configuration_reason(worktree: Path, environment: dict[str, str], lint
     parent_env["PATH"] = os.defpath
 
     def git(*arguments: str, data: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
-        return subprocess.run(  # noqa: S603 - fixed system Git and repository observations
-            ["/usr/bin/git", *SOURCE_GIT[1:], *arguments],
+        return run_bounded(
+            program_command("/usr/bin/git", [*SOURCE_GIT[1:], *arguments]),
             cwd=worktree,
             env=parent_env,
             input=data,
-            capture_output=True,
-            check=False,
             timeout=SOURCE_INSPECTION_TIMEOUT_SECONDS,
         )
 
@@ -2196,7 +2202,7 @@ def _prepare_gate_profile(
         child = _child_environment(checks, worktree, environment, out_dir, scratch)
         # Shell PATH components are relative to the child's checkout, including empty entries.
         search = os.pathsep.join(str(worktree / entry) for entry in child.get("PATH", os.defpath).split(os.pathsep))
-        executable = shutil.which("ruff", path=search)
+        executable = find_on_path("ruff", path=search)
         if executable is None:
             return "standalone Ruff was not resolved; original command owns tool selection"
         lint = gate_id == "lint"
@@ -2269,6 +2275,23 @@ def _launch_gate(
                 reason = f"sandbox required: {prepared}"
                 paths["stderr"].write_text(reason + "\n", encoding="utf-8")
                 return 1, 0.0, {"mode": "not-started", "reason": reason}
+            temporary_alias = None
+            if sys.platform == "darwin" and scratch is not None:
+                # PyTorch's Unix socket exceeds macOS's limit under long report paths. Keep the actual
+                # receipt-bound scratch in place and provide only a short-lived alias for temporary files.
+                try:
+                    alias_directory = Path(
+                        stack.enter_context(tempfile.TemporaryDirectory(prefix="rig-", dir=tempfile.gettempdir()))
+                    )
+                    temporary_alias = alias_directory / "t"
+                    # Darwin's 104-byte socket path must also hold PyTorch's manager directory and socket name.
+                    if len(os.fsencode(temporary_alias)) + len(b"/torch-shm-dir-XXXXXX/manager.sock") >= 104:
+                        raise OSError("temporary directory path is too long for macOS shared-memory sockets")
+                    temporary_alias.symlink_to(scratch, target_is_directory=True)
+                except OSError as error:
+                    # Most gates never open a socket. Let the child report an actual socket failure.
+                    temporary_alias = None
+                    prepared += f" (warning: using unaliased scratch for temporary files: {error})"
             outcome = execute_command(
                 command,
                 timeout,
@@ -2278,12 +2301,22 @@ def _launch_gate(
                 environment,
                 out_dir,
                 scratch,
+                **({"temporary_alias": temporary_alias} if temporary_alias is not None else {}),
                 **(
                     {"pytest_report_dir": paths["stdout"].with_suffix(".pytest")}
                     if gate_id == "tests" and isinstance(command, str)
                     else {}
                 ),
             )
+            if temporary_alias is not None:
+                try:
+                    alias_valid = temporary_alias.is_symlink() and temporary_alias.resolve() == scratch.resolve()
+                except (OSError, RuntimeError):
+                    alias_valid = False
+                if not alias_valid:
+                    append_stderr(paths["stderr"], "source-gate-temporary-alias-changed")
+                    if outcome[0] == 0:
+                        outcome = (1, outcome[1])
             route = {"mode": "standard", "reason": prepared}
         else:
             argv, isolated = prepared

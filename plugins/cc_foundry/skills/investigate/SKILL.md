@@ -52,7 +52,7 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags fast --keep-state investigate -- "$ARGUMENTS" >/dev/null;  # timeout: 5000 — no eval; investigate-{fast,clean-args,keep-items}-${CSID}, clears stale contract
 IFS= read -r ARGUMENTS < "${TMPDIR:-/tmp}/investigate-clean-args-${CSID}" 2>/dev/null || ARGUMENTS=""
-rm -f "${TMPDIR:-/tmp}/investigate-verdicts-${CSID}"  # stale probe ledger  # timeout: 3000
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/investigate-verdicts-${CSID}" || exit $?  # reset probe ledger  # timeout: 3000
 INVESTIGATE_RUN=".temp/investigate/$(date -u +%Y-%m-%dT%H-%M-%SZ)"
 mkdir -p "$INVESTIGATE_RUN"
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/investigate-run-path-${CSID}" "$INVESTIGATE_RUN" || exit $?  # persist; re-read in later steps
@@ -249,7 +249,7 @@ IFS= read -r _IR < "${TMPDIR:-/tmp}/investigate-run-path-${CSID}" 2>/dev/null ||
 [ -n "$_IR" ] && [ -d "$_IR" ] || { printf '%s\n' '! BLOCKED — investigate run directory missing'; exit 1; }
 _VERDICT='<hypothesis> :: <Confirmed|Ruled-out|Inconclusive>'
 case "$_VERDICT" in *'<hypothesis>'*|*'<Confirmed|Ruled-out|Inconclusive>'*) printf '%s\n' '! BLOCKED — substitute probe verdict placeholders'; exit 1 ;; esac
-printf '%s\n' "$_VERDICT" >> "${TMPDIR:-/tmp}/investigate-verdicts-${CSID}"
+printf '%s\n' "$_VERDICT" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --append "${TMPDIR:-/tmp}/investigate-verdicts-${CSID}" - || exit $?
 _VERDICTS=$(tail -8 "${TMPDIR:-/tmp}/investigate-verdicts-${CSID}" 2>/dev/null)  # cap keeps contract compact; tail keeps most-recent verdicts
 _REVIEW=""; [ -f "$_IR/codex-review.md" ] && _REVIEW="$_IR/codex-review.md"; [ -f "$_IR/challenger-review.md" ] && _REVIEW="$_IR/challenger-review.md"
 python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel investigate-keep-items "foundry:investigate" "probe (Step 5)" "$_IR" "hypotheses=$_IR/hypotheses.md${_REVIEW:+, review=$_REVIEW}" "probe remaining pending hypotheses → confirm root cause → report (Step 6). Skip Confirmed/Ruled-out in the probed list below." "probed (do NOT re-probe)" "$_VERDICTS"  # timeout: 5000
@@ -298,8 +298,12 @@ End with a `## Confidence` block:
 Print the recommended next action as a plain-text command first: `/develop:fix`, `/foundry:manage` and `/foundry:audit` are `disable-model-invocation: true` — user-run, never `Skill()`-chained, so no option may claim to invoke them. Then invoke `AskUserQuestion` as follow-up gate: (a) Invoke recommended next action (from Recommended next action field above) — offer only when its target is model-invocable (check its frontmatter, e.g. `/foundry:setup`); otherwise omit (a), keep letters (b) Run additional investigation with narrowed hypothesis (c) Skip — diagnosis complete
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-rm -f .temp/state/skill-contract.md ${TMPDIR:-/tmp}/investigate-verdicts-${CSID} ${TMPDIR:-/tmp}/investigate-codex-${CSID}  # clear contract, probe ledger, bridge status — skill complete (compaction-contract.md §Lifecycle)  # timeout: 5000
+# both clears always run, as one rm did; either failing fails the block
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "${TMPDIR:-/tmp}/investigate-verdicts-${CSID}" "${TMPDIR:-/tmp}/investigate-codex-${CSID}"; _RM_EXIT=$?
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --clear || exit $?  # clear contract, probe ledger, bridge status — skill complete (compaction-contract.md §Lifecycle)  # timeout: 5000
+exit "$_RM_EXIT"
 ```
 
 </workflow>

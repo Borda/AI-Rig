@@ -68,6 +68,7 @@ else:
     sys.dont_write_bytecode = True
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _path_executable import program_command, run_bounded  # noqa: E402
 from create_run import PR_URL_PATTERN  # noqa: E402
 
 SLOT_NAME = "codex-review-slot"
@@ -78,13 +79,15 @@ OWNER_PATTERN = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}")
 
 def _checkout_slot(checkout: Path, target: str | None = None, *, writer: bool = False, local: bool = False) -> Path:
     """Resolve the shared Git directory without inheriting repository-selection overrides."""
-    result = subprocess.run(  # noqa: S603 - fixed Git operation, no shell
-        ["git", "-C", str(checkout), "rev-parse", "--path-format=absolute", "--git-common-dir", "--absolute-git-dir"],  # noqa: S607
+    result = run_bounded(
+        program_command(
+            "git",
+            ["-C", str(checkout), "rev-parse", "--path-format=absolute", "--git-common-dir", "--absolute-git-dir"],
+        ),
         env={key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")},
-        capture_output=True,
-        check=True,
         timeout=10,
     )
+    result.check_returncode()
     common, git_dir = (Path(os.fsdecode(line)) for line in result.stdout.splitlines())
     if not common.is_absolute() or not common.is_dir():
         raise ValueError("invalid Git common directory")

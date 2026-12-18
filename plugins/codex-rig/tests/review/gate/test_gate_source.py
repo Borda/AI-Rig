@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -53,6 +54,11 @@ from _platform import DIRECTORY_SYMLINKS_AVAILABLE, FILE_SYMLINKS_AVAILABLE, HAR
 SOURCE_DIRTY_STATUS = "source-dirty"
 HEAD_MISMATCH = "source-head-mismatch"
 INVALID_FAIL_EXIT_CODE = "gate-check-invalid-fail-exit-code"
+_requires_short_tempdir = pytest.mark.skipif(
+    len(os.fsencode(Path(tempfile.gettempdir()) / "rig-12345678" / "t")) + len(b"/torch-shm-dir-XXXXXX/manager.sock")
+    >= 104,
+    reason="needs a temporary path short enough for macOS shared-memory sockets",
+)
 
 
 @pytest.mark.parametrize("absolute", [pytest.param(False, id="ancestor"), pytest.param(True, id="absolute")])
@@ -732,6 +738,7 @@ class TestProjectEnvironment:
         command = _python_command(
             f"import os; from pathlib import Path; "
             f"assert os.environ['PATH'].split(os.pathsep)[0] == {str(scripts)!r}; "
+            f"assert Path(os.environ['UV_PROJECT_ENVIRONMENT']).samefile({str(environment)!r}); "
             f"Path({str(marker)!r}).write_text(str(Path.cwd()), encoding='utf-8')"
         )
         arguments = [
@@ -2355,6 +2362,8 @@ def test_gate_timeout_default_and_overrides(monkeypatch: pytest.MonkeyPatch, tmp
     assert runner.parse_args().timeout_seconds == 60
 
 
+@pytest.mark.integration
+@pytest.mark.skipif(shutil.which("uv") is None, reason="nested offline uv run requires the uv executable")
 def test_project_environment_binds_nested_uv_run(tmp_path: Path) -> None:
     """A nested uv hook must use the selected disposable environment instead of a worktree default."""
     repository = tmp_path / "project"
@@ -2461,19 +2470,16 @@ def test_source_inventory_matches_exact_nul_delimited_names(
     gates = _load_run_gates(monkeypatch)
     inventory = b"test_line\nbreak.py\0" + os.fsencode("test_žluťoučký.py") + b"\0"
     git = mock.Mock(spec=subprocess.run, return_value=subprocess.CompletedProcess([], 0, stdout=inventory))
-    monkeypatch.setattr(gates.subprocess, "run", git)
+    monkeypatch.setattr(gates, "run_bounded", git)
 
     result = gates.inspect_collected_test(tmp_path / filename, tmp_path)
 
     assert result["tracked"] is tracked
     assert result["status"] == ("pass" if tracked else "fail")
     git.assert_called_once_with(
-        ["git", "ls-files", "-z", "--", f":(literal){filename}"],
+        [shutil.which("git"), "ls-files", "-z", "--", f":(literal){filename}"],
         cwd=tmp_path,
         env=None,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        check=False,
         timeout=gates.SOURCE_INSPECTION_TIMEOUT_SECONDS,
     )
 
@@ -2492,7 +2498,7 @@ def test_source_inventory_failure_rejects_clean_tracking(
     """An unsuccessful Git inventory cannot certify a collected file even when it emitted that file's name."""
     gates = _load_run_gates(monkeypatch)
     git = mock.Mock(spec=subprocess.run, side_effect=[git_result])
-    monkeypatch.setattr(gates.subprocess, "run", git)
+    monkeypatch.setattr(gates, "run_bounded", git)
 
     result = gates.inspect_collected_test(tmp_path / "test_file.py", tmp_path)
 
@@ -2543,9 +2549,9 @@ def test_parent_rejects_changed_index_membership_after_passing_pytest(
     checkout = editable_checkout
     checkout.link_editable(checkout.selected)
     gates = _load_run_gates(monkeypatch)
-    index = ["git", "ls-files", "-z", "--"]
-    run = subprocess.run
-    original = run(index, cwd=checkout.selected, capture_output=True, check=True).stdout
+    index = [shutil.which("git"), "ls-files", "-z", "--"]
+    run = gates.run_bounded
+    original = subprocess.run(index, cwd=checkout.selected, capture_output=True, check=True).stdout
     test_marker = checkout.selected.parent / "selected-test-ran.txt"
     review_marker = checkout.selected.parent / "review-started"
     plugin = Path(checkout.environment["PYTHONPATH"]) / "fixture_progress.py"
@@ -2592,7 +2598,7 @@ def test_parent_rejects_changed_index_membership_after_passing_pytest(
     for key, value in checkout.environment.items():
         monkeypatch.setenv(key, value)
     with monkeypatch.context() as patch:
-        patch.setattr(subprocess, "run", observe_postrun_index)
+        patch.setattr(gates, "run_bounded", observe_postrun_index)
         assert gates.main() == 1
     assert changes == [True]
     assert test_marker.exists()
@@ -2779,7 +2785,7 @@ def test_structured_retry_preserves_colliding_inventory_from_an_older_attempt(
     gates = _load_run_gates(monkeypatch)
     monkeypatch.setenv("PYTHONPATH", editable_checkout.environment["PYTHONPATH"])
     monkeypatch.setattr(sys, "argv", command[1:])
-    run = subprocess.run
+    run = gates.run_bounded
     prelaunch_reads = []
 
     def read_committed_paths(arguments, *args, **kwargs):
@@ -2796,7 +2802,7 @@ def test_structured_retry_preserves_colliding_inventory_from_an_older_attempt(
         return run(arguments, *args, **kwargs)
 
     with monkeypatch.context() as patch:
-        patch.setattr(subprocess, "run", read_committed_paths)
+        patch.setattr(gates, "run_bounded", read_committed_paths)
         assert gates.main() == 2
     assert error in capsys.readouterr().err
     assert not lint_marker.exists()
@@ -2810,7 +2816,7 @@ def test_structured_retry_preserves_colliding_inventory_from_an_older_attempt(
     prelaunch_reads.clear()
     failed_reads = min(failed_reads, 1)
     with monkeypatch.context() as patch:
-        patch.setattr(subprocess, "run", read_committed_paths)
+        patch.setattr(gates, "run_bounded", read_committed_paths)
         assert gates.main() == 0, capsys.readouterr().err
     assert len(prelaunch_reads) == failed_reads + 1
     assert lint_marker.exists()
@@ -2839,7 +2845,7 @@ def test_inventory_collision_with_unavailable_checkout_never_launches_gates(
     gates = _load_run_gates(monkeypatch)
     monkeypatch.setenv("PYTHONPATH", editable_checkout.environment["PYTHONPATH"])
     monkeypatch.setattr(sys, "argv", command[1:])
-    run = subprocess.run
+    run = gates.run_bounded
     status_reads = []
 
     def inspect_status(arguments, *args, **kwargs):
@@ -2851,7 +2857,7 @@ def test_inventory_collision_with_unavailable_checkout_never_launches_gates(
         return run(arguments, *args, **kwargs)
 
     with monkeypatch.context() as patch:
-        patch.setattr(subprocess, "run", inspect_status)
+        patch.setattr(gates, "run_bounded", inspect_status)
         assert gates.main() == 2
     assert diagnostic in capsys.readouterr().err
     assert not lint_marker.exists()
@@ -2893,7 +2899,7 @@ def test_confirmed_checkout_mismatch_records_every_applicable_gate_without_execu
     gates = _load_run_gates(monkeypatch)
     monkeypatch.setenv("PYTHONPATH", editable_checkout.environment["PYTHONPATH"])
     monkeypatch.setattr(sys, "argv", command[1:])
-    run = subprocess.run
+    run = gates.run_bounded
 
     def read_then_clean(arguments, *args, **kwargs):
         """Restore the fixture only after Git has observed the dirty checkout in the cleanup case."""
@@ -2903,7 +2909,7 @@ def test_confirmed_checkout_mismatch_records_every_applicable_gate_without_execu
         return result
 
     with monkeypatch.context() as patch:
-        patch.setattr(subprocess, "run", read_then_clean)
+        patch.setattr(gates, "run_bounded", read_then_clean)
         assert gates.main() == 1
     assert not lint_marker.exists()
     assert not test_marker.exists()
@@ -2940,14 +2946,21 @@ def test_conflicting_committed_inventory_prevents_dispatch_after_staged_membersh
     gates = _load_run_gates(monkeypatch)
     monkeypatch.setenv("PYTHONPATH", editable_checkout.environment["PYTHONPATH"])
     monkeypatch.setattr(sys, "argv", command[1:])
-    index = ("git", "ls-files", "-z", "--")
-    status = (*gates.SOURCE_GIT, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none")
-    run = subprocess.run
-    clean = {args: run(args, cwd=checkout, capture_output=True, check=True) for args in (index, status)}
+    index = (shutil.which("git"), "ls-files", "-z", "--")
+    status = (
+        index[0],
+        *gates.SOURCE_GIT[1:],
+        "status",
+        "--porcelain=v1",
+        "--untracked-files=all",
+        "--ignore-submodules=none",
+    )
+    run = gates.run_bounded
+    clean = {args: subprocess.run(args, cwd=checkout, capture_output=True, check=True) for args in (index, status)}
     note = checkout / "fixture-notes.txt"
     note.write_bytes(b"fixture notes\n")
     _git(checkout, "add", "--", note.name)
-    staged = {args: run(args, cwd=checkout, capture_output=True, check=True) for args in (index, status)}
+    staged = {args: subprocess.run(args, cwd=checkout, capture_output=True, check=True) for args in (index, status)}
     assert set(staged[index].stdout.split(b"\0")) - set(clean[index].stdout.split(b"\0")) == {note.name.encode()}
     assert staged[status].stdout.strip() == b"A  fixture-notes.txt"
     assert clean[status].stdout == b""
@@ -2968,7 +2981,7 @@ def test_conflicting_committed_inventory_prevents_dispatch_after_staged_membersh
         pytest.fail("workload requested after observing conflicting membership")
 
     with monkeypatch.context() as patch:
-        patch.setattr(subprocess, "run", replay_observation)
+        patch.setattr(gates, "run_bounded", replay_observation)
         patch.setattr(gates, "execute_command", unexpected_workload)
         assert gates.main() == 1
     assert observations[0] == staged[status].stdout
@@ -3011,15 +3024,22 @@ def test_post_command_drift_preserves_completed_gate_and_stops_remaining_workloa
     position = command.index("--skip-review")
     command[position : position + 2] = ["--review", _marker_command(review_marker)]
     gates = _load_run_gates(monkeypatch)
-    index = ["git", "ls-files", "-z", "--"]
-    status = [*gates.SOURCE_GIT, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"]
+    index = [shutil.which("git"), "ls-files", "-z", "--"]
+    status = [
+        shutil.which("git"),
+        *gates.SOURCE_GIT[1:],
+        "status",
+        "--porcelain=v1",
+        "--untracked-files=all",
+        "--ignore-submodules=none",
+    ]
     selected = {"membership": index, "checkout": status}[observation]
-    run = subprocess.run
+    run = gates.run_bounded
     # Capture a genuine local change and restore the fixture before starting any gate.
     note = checkout / "fixture-notes.txt"
     note.write_bytes(b"fixture notes\n")
     _git(checkout, "add", "--", note.name)
-    changed = run(selected, cwd=checkout, capture_output=True, check=True)
+    changed = subprocess.run(selected, cwd=checkout, capture_output=True, check=True)
     assert note.name.encode() in changed.stdout
     _git(checkout, "restore", "--staged", "--", note.name)
     note.rename(tmp_path / "retained-fixture-notes.txt")
@@ -3043,7 +3063,7 @@ def test_post_command_drift_preserves_completed_gate_and_stops_remaining_workloa
     monkeypatch.setenv("PYTHONPATH", editable_checkout.environment["PYTHONPATH"])
     monkeypatch.setattr(sys, "argv", command[1:])
     with monkeypatch.context() as patch:
-        patch.setattr(subprocess, "run", observe_after_format)
+        patch.setattr(gates, "run_bounded", observe_after_format)
         patch.setattr(gates, "execute_command", observe_workload)
         assert gates.main() == 1
     assert lint_marker.exists()
@@ -3095,11 +3115,11 @@ def test_clean_status_with_different_index_membership_stops_before_lint(
     prior = (output / "gates.json").read_bytes()
     assert not _git(checkout, "status", "--porcelain")
     gates = _load_run_gates(monkeypatch)
-    run = subprocess.run
+    run = gates.run_bounded
 
     def read_alternate_index(arguments, *args, **kwargs):
         """Model the alternate live membership while the commit lookup and checkout observation remain real."""
-        if list(arguments) == ["git", "ls-files", "-z", "--"] and kwargs.get("cwd") == checkout:
+        if list(arguments) == [shutil.which("git"), "ls-files", "-z", "--"] and kwargs.get("cwd") == checkout:
             return subprocess.CompletedProcess(arguments, 0, stdout=b"\0".join(alternate_names) + b"\0")
         return run(arguments, *args, **kwargs)
 
@@ -3109,7 +3129,7 @@ def test_clean_status_with_different_index_membership_stops_before_lint(
     monkeypatch.setenv("PYTHONPATH", editable_checkout.environment["PYTHONPATH"])
     monkeypatch.setattr(sys, "argv", command[1:])
     with monkeypatch.context() as patch:
-        patch.setattr(subprocess, "run", read_alternate_index)
+        patch.setattr(gates, "run_bounded", read_alternate_index)
         patch.setattr(gates, "execute_command", unexpected_workload)
         assert gates.main() == 1
     assert not lint_marker.exists()
@@ -3141,9 +3161,16 @@ def test_postrun_checkout_and_index_reads_recover_independently(
     checkout = editable_checkout.selected
     gates = _load_run_gates(monkeypatch)
     reads = []
-    run = subprocess.run
-    status = [*gates.SOURCE_GIT, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"]
-    index = ["git", "ls-files", "-z", "--"]
+    run = gates.run_bounded
+    status = [
+        shutil.which("git"),
+        *gates.SOURCE_GIT[1:],
+        "status",
+        "--porcelain=v1",
+        "--untracked-files=all",
+        "--ignore-submodules=none",
+    ]
+    index = [shutil.which("git"), "ls-files", "-z", "--"]
 
     def read_after_lint(arguments, *args, **kwargs):
         """Fail the first read at each Git boundary after lint has really run."""
@@ -3158,7 +3185,7 @@ def test_postrun_checkout_and_index_reads_recover_independently(
     monkeypatch.setenv("PYTHONPATH", editable_checkout.environment["PYTHONPATH"])
     monkeypatch.setattr(sys, "argv", command[1:])
     with monkeypatch.context() as patch:
-        patch.setattr(subprocess, "run", read_after_lint)
+        patch.setattr(gates, "run_bounded", read_after_lint)
         assert gates.main() == 0
     assert reads[:4] == [
         ("status", "unavailable"),
@@ -3222,7 +3249,7 @@ def tracked_file_comparison(request, editable_checkout, structured_inventory_ret
     recorded_flags = b"".join(f"h {name}\0".encode() for name in names)
     recorded_index = b"".join(f"{mode} {indexed_hash} 0\t{name}\0".encode() for name in names)
     inspections, comparisons = [], []
-    run = subprocess.run
+    run = _load_run_gates(monkeypatch).run_bounded
 
     def read_tracked_file(arguments, *args, **kwargs):
         """Replay the selected index rows while using the filesystem and Git for all other observations."""
@@ -3241,7 +3268,7 @@ def tracked_file_comparison(request, editable_checkout, structured_inventory_ret
                     return failed
         return run(arguments, *args, **kwargs)
 
-    monkeypatch.setattr(subprocess, "run", read_tracked_file)
+    monkeypatch.setattr(sys.modules["_path_executable"], "run_bounded", read_tracked_file)
     diagnostic = (
         SOURCE_DIRTY_STATUS
         if state == "dirty-with-unavailable-comparison"
@@ -3367,7 +3394,7 @@ def test_successful_empty_git_listing_retains_ordinary_failed_tests_receipt(
     identity = other.stat()
     gates = _load_run_gates(monkeypatch)
     monkeypatch.setattr(sys, "argv", command[1:])
-    run = subprocess.run
+    run = gates.run_bounded
     observed = []
 
     def observe_membership(arguments, *args, **kwargs):
@@ -3376,12 +3403,12 @@ def test_successful_empty_git_listing_retains_ordinary_failed_tests_receipt(
         if kwargs.get("cwd") == repository:
             if "ls-tree" in arguments:
                 observed.append(("commit", lint.exists(), result.returncode, result.stdout))
-            elif list(arguments) == ["git", "ls-files", "-z", "--"]:
+            elif list(arguments) == [shutil.which("git"), "ls-files", "-z", "--"]:
                 observed.append(("index", lint.exists(), result.returncode, result.stdout))
         return result
 
     with monkeypatch.context() as patch:
-        patch.setattr(subprocess, "run", observe_membership)
+        patch.setattr(gates, "run_bounded", observe_membership)
         assert gates.main() == 1
     assert lint.exists()
     assert observed == [
@@ -3586,7 +3613,9 @@ def test_invalid_pytest_scratch_proof_cannot_certify_gate(
     if replacement == "prior-collision":
         canonical.write_text("unexpected", encoding="utf-8")
 
-    def submit(argv: list[str], timeout: int, stdout: Path, stderr: Path, *settings: Any) -> tuple[int, float]:
+    def submit(
+        argv: list[str], timeout: int, stdout: Path, stderr: Path, *settings: Any, **kwargs: Any
+    ) -> tuple[int, float]:
         stdout.write_bytes(b"")
         stderr.write_bytes(b"")
         submitted = Path(argv[5])
@@ -3708,7 +3737,9 @@ def test_passing_proof_is_never_published_into_a_replaced_checks_directory(
     checks.mkdir(parents=True)
     swap = arrange(monkeypatch, checks)
 
-    def submit(argv: list[str], timeout: int, stdout: Path, stderr: Path, *settings: Any) -> tuple[int, float]:
+    def submit(
+        argv: list[str], timeout: int, stdout: Path, stderr: Path, *settings: Any, **kwargs: Any
+    ) -> tuple[int, float]:
         stdout.write_bytes(b"")
         stderr.write_bytes(b"")
         Path(argv[5]).write_bytes(_passing_proof(repository))
@@ -3734,7 +3765,9 @@ def test_proof_in_a_replaced_pytest_scratch_cannot_certify_gate(
     gates = _load_run_gates(monkeypatch)
     (output / "checks").mkdir(parents=True)
 
-    def submit(argv: list[str], timeout: int, stdout: Path, stderr: Path, *settings: Any) -> tuple[int, float]:
+    def submit(
+        argv: list[str], timeout: int, stdout: Path, stderr: Path, *settings: Any, **kwargs: Any
+    ) -> tuple[int, float]:
         stdout.write_bytes(b"")
         stderr.write_bytes(b"")
         scratch = Path(argv[5]).parent
@@ -3848,7 +3881,7 @@ def test_contributor_gate_routes_only_once(
     ]
     monkeypatch.setattr(sys, "argv", invocation)
     monkeypatch.setattr(gates, "sys", mock.Mock(wraps=sys, platform="darwin"))
-    monkeypatch.setattr(gates.shutil, "which", lambda *args, **kwargs: sys.executable)
+    monkeypatch.setattr(gates, "find_on_path", lambda *args, **kwargs: sys.executable)
     monkeypatch.setattr(gates, "_ruff_configuration_reason", lambda *args: None)
     legacy_invocations = []
     prepared = []
@@ -3938,7 +3971,7 @@ def test_single_process_declaration_requires_clean_import_bound_tests(repository
 def simulated_system_git(monkeypatch: pytest.MonkeyPatch) -> list:
     """Run the fixed macOS system Git probe with this host's Git, checking the parent's command and PATH."""
     executable = shutil.which("git")
-    original = subprocess.run
+    original = _load_run_gates(monkeypatch).run_bounded
     probes = []
 
     def system_git(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
@@ -3947,7 +3980,7 @@ def simulated_system_git(monkeypatch: pytest.MonkeyPatch) -> list:
         probes.append(argv)
         return original([executable, *argv[1:]], **kwargs)
 
-    monkeypatch.setattr(subprocess, "run", system_git)
+    monkeypatch.setattr(sys.modules["_path_executable"], "run_bounded", system_git)
     return probes
 
 
@@ -4224,3 +4257,88 @@ def test_malformed_pytest_table_keeps_standard_route(
     gates = _load_run_gates(monkeypatch)
     (tmp_path / filename).write_text(document, encoding="utf-8")
     assert gates._pytest_configuration_reason(tmp_path, []) == "pytest configuration cannot be verified"
+
+
+@_requires_short_tempdir
+@pytest.mark.skipif(not DIRECTORY_SYMLINKS_AVAILABLE, reason="needs directory symlinks")
+def test_macos_scratch_alias_resolves_to_receipt_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The macOS standard route gives the child an alias to the receipt-bound scratch and removes it."""
+    gates = _load_run_gates(monkeypatch)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    paths = {"stdout": tmp_path / "stdout", "stderr": tmp_path / "stderr"}
+    seen = []
+
+    def execute(*args: Any, temporary_alias: Path, **kwargs: Any) -> tuple[int, float]:
+        assert temporary_alias.samefile(scratch)
+        seen.append(temporary_alias)
+        return 0, 0.0
+
+    monkeypatch.setattr(gates.sys, "platform", "darwin")
+    monkeypatch.setattr(gates, "execute_command", execute)
+    result = gates._launch_gate("tests", ["unused"], 30, paths, tmp_path, None, None, None, scratch, False)
+    assert result[0] == 0
+    assert len(seen) == 1
+    assert not seen[0].exists()
+    assert not seen[0].parent.exists()
+
+
+@_requires_short_tempdir
+@pytest.mark.skipif(not DIRECTORY_SYMLINKS_AVAILABLE, reason="needs directory symlinks")
+@pytest.mark.parametrize(("code", "expected"), [pytest.param(0, 1, id="pass"), pytest.param(124, 124, id="timeout")])
+def test_macos_scratch_alias_loop_fails_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int, expected: int
+) -> None:
+    """A child replacing the scratch alias with a symlink loop cannot pass the gate."""
+    gates = _load_run_gates(monkeypatch)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    paths = {"stdout": tmp_path / "stdout", "stderr": tmp_path / "stderr"}
+    paths["stderr"].write_text("", encoding="utf-8")
+
+    def execute(*args: Any, temporary_alias: Path, **kwargs: Any) -> tuple[int, float]:
+        temporary_alias.unlink()
+        temporary_alias.symlink_to(temporary_alias, target_is_directory=True)
+        return code, 0.0
+
+    monkeypatch.setattr(gates.sys, "platform", "darwin")
+    monkeypatch.setattr(gates, "execute_command", execute)
+    result = gates._launch_gate("tests", ["unused"], 30, paths, tmp_path, None, None, None, scratch, False)
+    assert result[0] == expected
+    assert "source-gate-temporary-alias-changed" in paths["stderr"].read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("platform", "exit_code"),
+    [
+        pytest.param("darwin", 0, id="macos-pass"),
+        pytest.param("darwin", 7, id="macos-child-failure"),
+        pytest.param("win32", 0, id="windows-no-alias"),
+    ],
+)
+def test_long_temporary_parent_preserves_gate_scratch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str, exit_code: int
+) -> None:
+    """Run a socket-free gate in its original scratch and record only the macOS alias warning."""
+    gates = _load_run_gates(monkeypatch)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    long_parent = tmp_path / ("long-" * 14)
+    long_parent.mkdir()
+    paths = {"stdout": tmp_path / "stdout", "stderr": tmp_path / "stderr"}
+    monkeypatch.setattr(gates, "sys", mock.Mock(wraps=sys, platform=platform))
+    monkeypatch.setattr(gates.tempfile, "gettempdir", lambda: str(long_parent))
+    probe = (
+        "import json, os, sys\n"
+        "print(json.dumps([os.environ[k] for k in ('TMPDIR', 'TMP', 'TEMP')]))\n"
+        "print('child diagnostic', file=sys.stderr)\n"
+        f"sys.exit({exit_code})"
+    )
+    command = [sys.executable, "-c", probe]
+    code, _, route = gates._launch_gate("lint", command, 30, paths, tmp_path, None, None, None, scratch, False)
+    assert code == exit_code
+    assert route["mode"] == "standard"
+    assert ("warning" in route["reason"] and "socket" in route["reason"]) == (platform == "darwin")
+    assert json.loads(paths["stdout"].read_bytes()) == [str(scratch)] * 3
+    assert paths["stderr"].read_text(encoding="utf-8") == "child diagnostic\n"
+    assert not list(long_parent.iterdir())

@@ -15,7 +15,7 @@ Failure: Exit 1 for failed, malformed, cyclic or capped pagination, retaining av
 ``incomplete`` status. Exit 0 means every requested conversation page completed. Invalid arguments exit 2; an output
 write failure exits 1 and prints an error to stderr. No network retry or fallback conceals missing evidence.
 
-Used by: ``skills/analyse/modes/thread.md`` on discussion cache misses. Offline regressions mock only subprocess.run.
+Used by: ``skills/analyse/modes/thread.md`` on discussion cache misses. Offline regressions replace the bounded launch.
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import program_command, run_bounded  # noqa: E402
 from _sentinel_io import write_private_text  # noqa: E402
 
 _CAP = 200
@@ -76,19 +77,19 @@ query($commentId: ID!, $after: String) {
 
 def _request(query: str, variables: dict[str, str | int], errors: list[str], label: str) -> dict[str, Any]:
     """Request one page and preserve partial GraphQL data while recording every transport failure."""
-    command = ["gh", "api", "graphql", "-f", f"query={query}"]
+    arguments = ["api", "graphql", "-f", f"query={query}"]
     for key, value in variables.items():
-        command.extend(["-F" if isinstance(value, int) else "-f", f"{key}={value}"])
+        arguments.extend(["-F" if isinstance(value, int) else "-f", f"{key}={value}"])
     try:
-        result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=15)  # noqa: S603
+        result = run_bounded(program_command("gh", arguments), timeout=15)
     except (OSError, subprocess.TimeoutExpired):
         errors.append(f"{label}: request unavailable or timed out")
         return {}
     if result.returncode != 0:
         errors.append(f"{label}: gh request failed")
     try:
-        payload = json.loads(result.stdout)
-    except (json.JSONDecodeError, TypeError):
+        payload = json.loads(result.stdout.decode("utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError, TypeError):
         errors.append(f"{label}: invalid JSON response")
         return {}
     if not isinstance(payload, dict):

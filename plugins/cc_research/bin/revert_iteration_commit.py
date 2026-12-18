@@ -43,7 +43,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
-from _path_executable import find_on_path  # noqa: E402
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 
 #: Subject prefix of an iteration's experiment commit; ``{iteration}`` is substituted before comparison.
 _SUBJECT_PREFIX = "experiment(optimize/i{iteration}):"
@@ -71,20 +71,12 @@ def head_subject(git: str) -> str | None:
         The subject, decoded with replacement characters for non-UTF-8 bytes, or ``None``.
     """
     try:
-        result = subprocess.run(  # noqa: S603 - fixed argv, git resolved via find_on_path
-            [git, "log", "-1", "--format=%s"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",  # a non-UTF-8 subject must not raise; the compared prefix is ASCII
-            check=False,
-            timeout=_LOG_TIMEOUT_S,
-        )
+        result = run_bounded(program_command(git, ["log", "-1", "--format=%s"]), timeout=_LOG_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if result.returncode != 0:
         return None
-    return result.stdout
+    return result.stdout.decode("utf-8", "replace")
 
 
 def head_is_iteration_commit(git: str, iteration: str) -> bool:
@@ -157,7 +149,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     subject = head_subject(git)
     if subject is not None and subject.startswith(_SUBJECT_PREFIX.format(iteration=args.iteration)):
-        return subprocess.run([git, "revert", "HEAD", "--no-edit"], check=False).returncode  # noqa: S603
+        command = program_command(git, ["revert", "HEAD", "--no-edit"])
+        return subprocess.run(command, check=False).returncode  # noqa: S603
     stray = other_iteration(subject, args.iteration)
     if stray is not None:
         print(

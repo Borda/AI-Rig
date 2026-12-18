@@ -21,6 +21,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+#: Sibling import: bin/ is not a package. Putting it on the path resolves the shared executable lookup whether this
+#: file runs as a script, under ``python -I``, under the test conftest, or as a doctest module.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import program_command, run_bounded  # noqa: E402
+
 _OID = re.compile(r"(?:[0-9a-f]{7,40}|[0-9a-f]{64})", re.IGNORECASE | re.ASCII)
 _DIFF_OPTIONS = (
     "--no-color",
@@ -39,14 +47,10 @@ def _git(*args: str, input_data: bytes | None = None, check: bool = True) -> byt
     env = {**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "", "GIT_OPTIONAL_LOCKS": "0"}
     # GIT_DIFF_OPTS can replace the explicit zero-context setting used for line evidence.
     env.pop("GIT_DIFF_OPTS", None)
-    return subprocess.run(  # noqa: S603 - fixed git argv, no shell
-        ["git", "--no-replace-objects", *args],  # noqa: S607
-        input=input_data,
-        capture_output=True,
-        env=env,
-        check=check,
-        timeout=5,
-    ).stdout
+    proc = run_bounded(program_command("git", ["--no-replace-objects", *args]), env=env, input=input_data, timeout=5)
+    if check:
+        proc.check_returncode()
+    return proc.stdout
 
 
 def _commit_ids(review: str, current: str) -> tuple[str, str]:

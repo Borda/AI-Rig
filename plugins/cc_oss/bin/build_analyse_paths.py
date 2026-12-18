@@ -51,6 +51,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import program_command, run_bounded  # noqa: E402
 from _sentinel_io import write_private_text  # noqa: E402
 
 #: Project-relative directory where analyse caches fetched GitHub data as JSON files.
@@ -135,12 +136,12 @@ def _gh_slug(timeout: int) -> str:
     Returns:
         The raw ``nameWithOwner`` value, or an empty string on any failure.
     """
-    cmd = ["gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"]
+    arguments = ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)  # noqa: S603 - argv list, no shell
+        proc = run_bounded(program_command("gh", arguments), timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return ""
-    return proc.stdout.strip() if proc.returncode == 0 else ""
+    return proc.stdout.decode("utf-8").strip() if proc.returncode == 0 else ""
 
 
 def report_slug(raw: str) -> str:

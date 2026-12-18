@@ -119,7 +119,7 @@ def test_source_and_scratch_access():
 def test_capability_probe_executes_only_system_true(exit_code: int, diagnostic: bytes, available: bool) -> None:
     """Positive and known nested results come only from a credential-free system executable."""
     result = subprocess.CompletedProcess([], exit_code, stderr=diagnostic)
-    with mock.patch.object(builder.subprocess, "run", autospec=True, return_value=result) as probe:
+    with mock.patch.object(builder, "run_bounded", autospec=True, return_value=result) as probe:
         assert builder._probe("fixture-profile") is available
     assert probe.call_args.args[0] == [str(builder._SANDBOX), "-p", "fixture-profile", "/usr/bin/true"]
     assert probe.call_args.kwargs["env"] == {}
@@ -129,7 +129,7 @@ def test_unexpected_probe_failure_stops_route_selection() -> None:
     """An unexpected sandbox policy refusal must never become a standard-route fallback."""
     result = subprocess.CompletedProcess([], 71, stderr=b"sandbox-exec: unexpected refusal")
     with (
-        mock.patch.object(builder.subprocess, "run", autospec=True, return_value=result),
+        mock.patch.object(builder, "run_bounded", autospec=True, return_value=result),
         pytest.raises(RuntimeError, match="worktree-sandbox-probe-failed"),
     ):
         builder._probe("fixture-profile")
@@ -192,7 +192,7 @@ def native_probe_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tupl
     )
     monkeypatch.setattr(runner, "sys", macos)
     monkeypatch.setattr(runner, "worktree_sandbox", builder)
-    monkeypatch.setattr(runner.shutil, "which", lambda *args, **kwargs: str(ruff))
+    monkeypatch.setattr(runner, "find_on_path", lambda *args, **kwargs: str(ruff))
     monkeypatch.setattr(runner, "_ruff_configuration_reason", lambda *args: None)
     monkeypatch.setattr(builder, "sys", macos)
     monkeypatch.setattr(builder, "_CELLARS", (cellar,))
@@ -221,7 +221,7 @@ def test_final_probe_launch_errors_stop_the_selected_gate(
     runner, root, head, worktree, scratch, paths, commands = native_probe_inputs
     command, _ = commands[gate]
     with (
-        mock.patch.object(builder.subprocess, "run", autospec=True, side_effect=probe_error) as probe,
+        mock.patch.object(builder, "run_bounded", autospec=True, side_effect=probe_error) as probe,
         mock.patch.object(runner, "execute_command", autospec=True, return_value=(0, 0.0)) as workload,
     ):
         code, _, route = runner._launch_gate(
@@ -238,7 +238,7 @@ def test_final_probe_launch_errors_stop_the_selected_gate(
 
 
 @pytest.mark.parametrize("gate", ["lint", "tests"])
-@mock.patch.object(builder.subprocess, "run", autospec=True)
+@mock.patch.object(builder, "run_bounded", autospec=True)
 def test_missing_optional_native_input_uses_one_standard_launch(
     mock_probe: mock.Mock, native_probe_inputs: tuple, gate: str
 ) -> None:
@@ -481,7 +481,7 @@ def test_launch_profile_scopes_metadata_to_grants_and_lookup_ancestors(native_pr
     _, root, _, worktree, scratch, _, commands = native_probe_inputs
     _, ruff = commands["lint"]
     success = subprocess.CompletedProcess([], 0, stderr=b"")
-    with mock.patch.object(builder.subprocess, "run", autospec=True, return_value=success):
+    with mock.patch.object(builder, "run_bounded", autospec=True, return_value=success):
         prepared = builder.prepare_ruff(ruff, ["check", "--no-fix", "."], worktree, scratch, {})
     assert prepared is not None
     lines = prepared[0][2].splitlines()
@@ -566,7 +566,7 @@ def test_checkout_inputs_that_decline_confinement_keep_one_named_standard_launch
     command, _ = commands[gate]
     arrange(worktree)
     with (
-        mock.patch.object(builder.subprocess, "run", autospec=True) as probe,
+        mock.patch.object(builder, "run_bounded", autospec=True) as probe,
         mock.patch.object(runner, "execute_command", autospec=True, return_value=(0, 0.0)) as workload,
     ):
         code, _, route = runner._launch_gate(
@@ -651,7 +651,7 @@ def test_project_addopts_naming_locations_keep_the_standard_route(
     (worktree / filename).write_text(document, encoding="utf-8")
     success = subprocess.CompletedProcess([], 0, stderr=b"")
     with (
-        mock.patch.object(builder.subprocess, "run", autospec=True, return_value=success) as probe,
+        mock.patch.object(builder, "run_bounded", autospec=True, return_value=success) as probe,
         mock.patch.object(runner, "execute_command", autospec=True, return_value=(0, 0.0)) as workload,
     ):
         code, _, observed = runner._launch_gate(
@@ -827,7 +827,7 @@ def test_pytest_profile_declines_with_the_failed_precondition(
     """
     argv = arrange(profile_inputs)
     success = subprocess.CompletedProcess([], 0, stderr=b"")
-    with mock.patch.object(builder.subprocess, "run", autospec=True, return_value=success):
+    with mock.patch.object(builder, "run_bounded", autospec=True, return_value=success):
         prepared = builder.prepare_pytest(argv, profile_inputs.worktree, profile_inputs.scratch, {})
     if reason is None:
         assert isinstance(prepared, tuple), prepared
@@ -902,7 +902,7 @@ def test_ruff_profile_declines_with_the_failed_precondition(
     """Each unmet Ruff profile precondition returns its own fixed reason instead of a confined launch."""
     executable, arguments = arrange(profile_inputs)
     success = subprocess.CompletedProcess([], 0, stderr=b"")
-    with mock.patch.object(builder.subprocess, "run", autospec=True, return_value=success):
+    with mock.patch.object(builder, "run_bounded", autospec=True, return_value=success):
         prepared = builder.prepare_ruff(executable, arguments, profile_inputs.worktree, profile_inputs.scratch, {})
     if reason is None:
         assert isinstance(prepared, tuple), prepared
@@ -916,7 +916,7 @@ def test_nested_sandbox_at_the_final_probe_declines_as_unavailable(profile_input
     """A nested sandbox that refuses the final policy probe declines the profile rather than failing the gate."""
     nested = subprocess.CompletedProcess([], 71, stderr=b"sandbox-exec: sandbox_apply: Operation not permitted\n")
     inputs = profile_inputs
-    with mock.patch.object(builder.subprocess, "run", autospec=True, return_value=nested) as probe:
+    with mock.patch.object(builder, "run_bounded", autospec=True, return_value=nested) as probe:
         if tool == "pytest":
             prepared = builder.prepare_pytest(inputs.argv, inputs.worktree, inputs.scratch, {})
         else:

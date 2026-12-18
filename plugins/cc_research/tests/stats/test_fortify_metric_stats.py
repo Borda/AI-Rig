@@ -17,6 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from _research_marks import skip_no_symlink
 from _research_text import load_module
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "bin" / "fortify_metric_stats.py"
@@ -193,6 +194,17 @@ class TestClassify:
 
 class TestRank:
     """``rank`` compares each completed ablation against the full variant and writes the deltas file."""
+
+    @skip_no_symlink
+    def test_linked_completion_cannot_authorize_ranking(self, tmp_path: Path) -> None:
+        """A different run's completed status must not authorize deltas from this run's metrics."""
+        _runs(tmp_path, "full", [1.0])
+        _results(tmp_path, [("full", "completed")])
+        ledger = tmp_path / "results.jsonl"
+        other = ledger.rename(tmp_path / "other.jsonl")
+        ledger.symlink_to(other)
+        assert main(["rank", str(tmp_path), "--runs", "1"]) == 1
+        assert not (tmp_path / "results-deltas.jsonl").exists()
 
     def test_writes_deltas_with_noise_threshold(self, tmp_path: Path) -> None:
         """A clear drop is SIGNIFICANT; a delta inside 2 sigma_delta is BORDERLINE, not MARGINAL.

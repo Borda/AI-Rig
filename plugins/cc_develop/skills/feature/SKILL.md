@@ -510,6 +510,10 @@ If issue found: revise demo, re-run gate. Never proceed to Step 3 with flawed AP
 
 ## Step 3: TDD implementation loop
 
+**CHANGELOG first**: repository has a changelog with an `Unreleased` section → add `- TODO: <feature — intended user impact>` under it once the plan is approved and switch it to `- WIP:` before the first source edit (Edit tool, lead only). Step 5 replaces it with the final entry.
+
+**No test of static content**: before writing a test ask whether anything could break undetected without it; if not, write none. Never assert that CI YAML, config, manifest, Markdown or source holds given lines, keys or keywords; verify such an edit by reading the diff or running what consumes the file.
+
 **Test-run policy** — inside the Step 3 TDD loop and the Step 4 review loop, tests run targeted only (`dev_test_targets.py`), never the full directory. The full suite runs at the final gate once the loops are clean, and again after any fix to a full-suite failure (§Final gate).
 
 **TDD test ownership**: lead (or foundry:sw-engineer if delegated) writes all red-green demo and TDD tests in Steps 2–3. foundry:qa-specialist must NOT write primary demo or red-green tests in any mode — qa-specialist adds edge-case, boundary, regression tests only after implementation is complete — team mode Wave 2, or the quality stack's Progressive Review when it flags test gaps; solo Step 4 spawns no qa-specialist. Rule applies in both solo and team mode.
@@ -708,7 +712,7 @@ Spawn doc-scribe with context:
 
 Agent must Read each affected source file before writing docstrings — never write placeholder content.
 
-**CHANGELOG update** (separate from doc-scribe): after doc-scribe completes, detect the repository's existing changelog convention from contributor guidance, release configuration and existing files. If `CHANGELOG.md` has an `Unreleased` section, lead appends the one-line entry to `CHANGELOG.md` under `Unreleased` directly via the Edit tool — feature name plus one-line description of new capability. If the repository uses release fragments or another changelog convention, follow that convention instead. If no convention or suitable section exists, do not create a changelog or section; note the missing convention in the Final Report's Follow-up. Never spawn an agent for this: a spawn costs ~120,851 tok fixed overhead to write one line.
+**CHANGELOG update** (separate from doc-scribe): after doc-scribe completes, detect the repository's existing changelog convention from contributor guidance, release configuration and existing files. If `CHANGELOG.md` has an `Unreleased` section, lead replaces the task's `- WIP:` line with the one-line final entry (adds the entry when none was written) directly via the Edit tool — feature name plus one-line description of new capability. If the repository uses release fragments or another changelog convention, follow that convention instead. If no convention or suitable section exists, do not create a changelog or section; note the missing convention in the Final Report's Follow-up. Never spawn an agent for this: a spawn costs ~120,851 tok fixed overhead to write one line.
 
 ```bash
 # timeout: 600000
@@ -762,7 +766,8 @@ cat "$_TPL"
 Clear the contract in the current worktree before calling `ExitWorktree`. The contract reader in `rule-inject.js` resolves `.temp/state` from `process.cwd()`.
 
 ```bash
-rm -f .temp/state/skill-contract.md  # clear contract — skill complete (compaction-contract.md §Lifecycle)  # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name develop) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --clear  # clear contract — skill complete (compaction-contract.md §Lifecycle)  # timeout: 5000
 ```
 
 **Worktree exit** — `WORKTREE_ENABLED=true` → follow `worktree-isolation.md` §Exit — capture branch, call `ExitWorktree(action="keep")`, append `Worktree` block (path · branch · merge hint) to report. Never auto-merge, never `remove`.

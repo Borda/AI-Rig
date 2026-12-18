@@ -70,11 +70,16 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 import sys
 from pathlib import Path
-from shutil import which
 from urllib.parse import quote
+
+# Make trusted bin siblings available when the entry point runs under python -I.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 
 #: git argv guard: sha reaches `git merge-base --is-ancestor <sha> ...` argv,
 #: so a value starting with '-' would be parsed as an option. Not applied to
@@ -189,13 +194,11 @@ def _is_valid_commit(sha: str) -> bool:
         return False
     if not _SHA_RE.fullmatch(sha):
         return False
-    git = which("git")
+    git = find_on_path("git")
     if git is None:
         return False
-    result = subprocess.run(  # noqa: S603
-        [git, "merge-base", "--is-ancestor", "--end-of-options", sha, "HEAD"],
-        capture_output=True,
-        check=False,
+    result = run_bounded(
+        program_command(git, ["merge-base", "--is-ancestor", "--end-of-options", sha, "HEAD"]),
         timeout=5,
     )
     return result.returncode == 0
@@ -226,13 +229,11 @@ def _tag_advanced_past(marker_sha: str, last_tag: str) -> bool:
         return False
     if not _SHA_RE.fullmatch(marker_sha):
         return False
-    git = which("git")
+    git = find_on_path("git")
     if git is None:
         return False
-    result = subprocess.run(  # noqa: S603
-        [git, "merge-base", "--is-ancestor", "--end-of-options", marker_sha, last_tag],
-        capture_output=True,
-        check=False,
+    result = run_bounded(
+        program_command(git, ["merge-base", "--is-ancestor", "--end-of-options", marker_sha, last_tag]),
         timeout=5,
     )
     return result.returncode == 0
@@ -315,20 +316,15 @@ def cmd_resolve(args: argparse.Namespace) -> int:
 
 def _range_start_on_endpoint(git: str, start: str, endpoint: str) -> str | None:
     """Resolve a range start and require it to precede the completed endpoint."""
-    resolved = subprocess.run(  # noqa: S603
-        [git, "rev-parse", "--verify", "--end-of-options", f"{start}^{{commit}}"],
-        capture_output=True,
-        text=True,
-        check=False,
+    resolved = run_bounded(
+        program_command(git, ["rev-parse", "--verify", "--end-of-options", f"{start}^{{commit}}"]),
         timeout=5,
     )
     if resolved.returncode != 0:
         return None
-    start_sha = resolved.stdout.strip()
-    ancestor = subprocess.run(  # noqa: S603
-        [git, "merge-base", "--is-ancestor", "--end-of-options", start_sha, endpoint],
-        capture_output=True,
-        check=False,
+    start_sha = resolved.stdout.decode("utf-8").strip()
+    ancestor = run_bounded(
+        program_command(git, ["merge-base", "--is-ancestor", "--end-of-options", start_sha, endpoint]),
         timeout=5,
     )
     return start_sha if ancestor.returncode == 0 else None
@@ -336,15 +332,8 @@ def _range_start_on_endpoint(git: str, start: str, endpoint: str) -> str | None:
 
 def unique_root_commit(root: Path, git: str) -> str:
     """Require one root commit as the first release baseline without marker or tag."""
-    roots = subprocess.run(  # noqa: S603
-        [git, "rev-list", "--max-parents=0", "HEAD"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=5,
-    )
-    values = roots.stdout.splitlines()
+    roots = run_bounded(program_command(git, ["rev-list", "--max-parents=0", "HEAD"]), cwd=root, timeout=5)
+    values = roots.stdout.decode("utf-8").splitlines()
     if roots.returncode != 0 or len(values) != 1 or not _SHA_RE.fullmatch(values[0]):
         raise ValueError("first release baseline needs one reachable root commit")
     return values[0]
@@ -360,16 +349,13 @@ def _live_baseline(branch: str, last_tag: str, endpoint: str, git: str) -> tuple
     saved_sha = saved if _is_valid_commit(saved) else None
     tag_sha = None
     if last_tag:
-        tag = subprocess.run(  # noqa: S603
-            [git, "rev-parse", "--verify", "--end-of-options", f"{last_tag}^{{commit}}"],
-            capture_output=True,
-            text=True,
-            check=False,
+        tag = run_bounded(
+            program_command(git, ["rev-parse", "--verify", "--end-of-options", f"{last_tag}^{{commit}}"]),
             timeout=5,
         )
-        if tag.returncode != 0 or not _is_valid_commit(tag.stdout.strip()):
+        tag_sha = tag.stdout.decode("utf-8").strip() if tag.returncode == 0 else ""
+        if not _is_valid_commit(tag_sha):
             raise ValueError("selected release tag is unavailable on HEAD")
-        tag_sha = tag.stdout.strip()
     baseline = tag_sha if saved_sha and tag_sha and _range_start_on_endpoint(git, saved_sha, tag_sha) else saved_sha
     baseline = baseline or tag_sha or unique_root_commit(Path.cwd(), git)
     if baseline and _range_start_on_endpoint(git, baseline, endpoint) is None:
@@ -394,24 +380,19 @@ def _read_range_and_draft(range_file: str, draft_path: str) -> tuple[str, str, b
 
 def _resolve_head_and_endpoint(git: str, branch: str, end: str) -> tuple[str, str] | str:
     """Resolve HEAD and the completed-range endpoint, requiring the current attached branch."""
-    branch_proc = subprocess.run(  # noqa: S603
-        [git, "symbolic-ref", "--quiet", "--short", "HEAD"], capture_output=True, text=True, check=False, timeout=5
-    )
-    head = subprocess.run(  # noqa: S603
-        [git, "rev-parse", "--verify", "HEAD^{commit}"], capture_output=True, text=True, check=False, timeout=5
-    )
-    endpoint = subprocess.run(  # noqa: S603
-        [git, "rev-parse", "--verify", "--end-of-options", f"{end}^{{commit}}"],
-        capture_output=True,
-        text=True,
-        check=False,
+    branch_proc = run_bounded(program_command(git, ["symbolic-ref", "--quiet", "--short", "HEAD"]), timeout=5)
+    head = run_bounded(program_command(git, ["rev-parse", "--verify", "HEAD^{commit}"]), timeout=5)
+    endpoint = run_bounded(
+        program_command(git, ["rev-parse", "--verify", "--end-of-options", f"{end}^{{commit}}"]),
         timeout=5,
     )
-    if branch_proc.returncode or branch_proc.stdout.strip() != branch or head.returncode or endpoint.returncode:
+    current_branch = branch_proc.stdout.decode("utf-8").strip()
+    if branch_proc.returncode or current_branch != branch or head.returncode or endpoint.returncode:
         return "completed notes source is unavailable or on another branch"
-    if not _is_valid_commit(endpoint.stdout.strip()):
+    endpoint_sha = endpoint.stdout.decode("utf-8").strip()
+    if not _is_valid_commit(endpoint_sha):
         return "completed notes endpoint is not on HEAD"
-    return head.stdout.strip(), endpoint.stdout.strip()
+    return head.stdout.decode("utf-8").strip(), endpoint_sha
 
 
 def cmd_receipt(args: argparse.Namespace) -> int:
@@ -421,7 +402,7 @@ def cmd_receipt(args: argparse.Namespace) -> int:
         print(f"Error: {read}", file=sys.stderr)
         return 1
     start, end, draft_bytes = read
-    git = which("git")
+    git = find_on_path("git")
     if git is None:
         print("Error: git unavailable for release marker receipt", file=sys.stderr)
         return 1
@@ -484,30 +465,19 @@ def _load_and_validate_receipt(
 
 def _verify_marker_matches_head(git: str, branch: str, receipt: dict, end: str, sha: str) -> str | None:
     """Confirm the attached branch, HEAD, and completed-range endpoint agree with the marker sha."""
-    branch_proc = subprocess.run(  # noqa: S603
-        [git, "symbolic-ref", "--quiet", "--short", "HEAD"],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=5,
-    )
-    if branch_proc.returncode != 0 or branch_proc.stdout.strip() != branch:
+    branch_proc = run_bounded(program_command(git, ["symbolic-ref", "--quiet", "--short", "HEAD"]), timeout=5)
+    if branch_proc.returncode != 0 or branch_proc.stdout.decode("utf-8").strip() != branch:
         return "release marker requires the current attached branch"
-    head = subprocess.run(  # noqa: S603
-        [git, "rev-parse", "--verify", "HEAD^{commit}"], capture_output=True, text=True, check=False, timeout=5
-    )
-    endpoint = subprocess.run(  # noqa: S603
-        [git, "rev-parse", "--verify", "--end-of-options", f"{end}^{{commit}}"],
-        capture_output=True,
-        text=True,
-        check=False,
+    head = run_bounded(program_command(git, ["rev-parse", "--verify", "HEAD^{commit}"]), timeout=5)
+    endpoint = run_bounded(
+        program_command(git, ["rev-parse", "--verify", "--end-of-options", f"{end}^{{commit}}"]),
         timeout=5,
     )
     if (
         head.returncode != 0
-        or head.stdout.strip() != receipt.get("head")
+        or head.stdout.decode("utf-8").strip() != receipt.get("head")
         or endpoint.returncode != 0
-        or endpoint.stdout.strip() != sha
+        or endpoint.stdout.decode("utf-8").strip() != sha
         or not _is_valid_commit(sha)
     ):
         return "marker SHA is not the completed range endpoint on HEAD"
@@ -573,7 +543,7 @@ def cmd_write(args: argparse.Namespace) -> int:
         print(f"Error: {loaded}", file=sys.stderr)
         return 1
     receipt, _draft_bytes, start, end = loaded
-    git = which("git")
+    git = find_on_path("git")
     if git is None:
         print("Error: git unavailable for release marker write", file=sys.stderr)
         return 1
@@ -665,13 +635,18 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if args.command == "guard":
         return 0
-    if args.command == "is-valid":
-        return cmd_is_valid(args)
-    if args.command == "resolve":
-        return cmd_resolve(args)
-    if args.command == "receipt":
-        return cmd_receipt(args)
-    return cmd_write(args)
+    try:
+        if args.command == "is-valid":
+            return cmd_is_valid(args)
+        if args.command == "resolve":
+            return cmd_resolve(args)
+        if args.command == "receipt":
+            return cmd_receipt(args)
+        return cmd_write(args)
+    except FileNotFoundError as error:
+        # A batch launcher may refuse a ref. Never infer ancestry from a command that could not start.
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

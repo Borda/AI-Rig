@@ -12,6 +12,7 @@ Covers:
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,7 @@ from pathlib import Path
 import dev_invocation_input
 import dev_run_dir
 import pytest
+from _develop_shell_plugin import render_shell
 from _develop_symlinks import requires_symlinks
 from _develop_text import bash_blocks
 
@@ -328,28 +330,34 @@ class TestCommandLine:
         assert result.stdout.decode("utf-8") == _BLOCKED_CSID
 
 
-class TestSkillWiring:
-    """Every develop skill creates its file through the helper; the six-line shell form is gone."""
-
-    @pytest.mark.parametrize("skill", dev_invocation_input.SKILLS)
-    def test_skill_calls_helper_with_own_name(self, skill: str) -> None:
-        """Each entrypoint runs ``init <skill>`` and aborts on failure, because later lines use ``${CSID}``."""
-        text = (_SKILLS_DIR / skill / "SKILL.md").read_text(encoding="utf-8")
-        call = f'python -I "$PLUGIN_ROOT/bin/dev_invocation_input.py" init {skill} --temp-dir "${{TMPDIR:-/tmp}}" || exit $?'
-        assert text.count(call) == 1
-
-    @pytest.mark.parametrize("skill", dev_invocation_input.SKILLS)
-    def test_skill_reads_the_file_the_helper_creates(self, skill: str) -> None:
-        """The skill's own ``INPUT_FILE=`` line names the exact file the helper creates, so the two cannot drift."""
-        text = (_SKILLS_DIR / skill / "SKILL.md").read_text(encoding="utf-8")
-        name = dev_invocation_input.invocation_input_path(skill, "SESSION").name.replace("SESSION", "${CSID}")
-        assert f'INPUT_FILE="${{TMPDIR:-/tmp}}/{name}"' in text
-
-    @pytest.mark.parametrize("skill", dev_invocation_input.SKILLS)
-    def test_skill_keeps_no_inline_input_file_creation(self, skill: str) -> None:
-        """No block still validates ``CSID`` or creates the input file by hand: that is the helper's job now."""
-        text = (_SKILLS_DIR / skill / "SKILL.md").read_text(encoding="utf-8")
-        for block in bash_blocks(text):
-            assert 'rm -f "$INPUT_FILE"' not in block
-            assert '(umask 077; set -C; : > "$INPUT_FILE")' not in block
-            assert "invalid session identifier" not in block
+@pytest.mark.integration
+@pytest.mark.skipif(shutil.which("bash") is None, reason="invocation setup requires Bash")
+@pytest.mark.parametrize("skill", dev_invocation_input.SKILLS)
+@pytest.mark.parametrize("blocked", [False, True])
+def test_invocation_setup_creates_private_input_or_stops(skill: str, blocked: bool, tmp_path: Path) -> None:
+    """A fresh shell publishes this skill's input path and cannot advance past a failed initialization."""
+    session = "invocation"
+    target = tmp_path / f"dev-{skill}-arguments-{session}.txt"
+    if blocked:
+        target.mkdir()
+    else:
+        target.write_bytes(b"prior run")
+    text = (_SKILLS_DIR / skill / "SKILL.md").read_text(encoding="utf-8")
+    block = next(block for block in bash_blocks(text) if "dev_invocation_input.py" in block)
+    # Isolate the subsequent installation lookup from the invoking user's plugin cache.
+    boundary = 'python() { case "$2" in */dev_shared_resolve.py) return 0;; esac; command python "$@"; }\n'
+    script = tmp_path / "setup.sh"
+    script.write_text(render_shell(boundary + block, _PLUGIN, "develop"), encoding="utf-8", newline="\n")
+    env = dict(os.environ, TMPDIR=str(tmp_path), CLAUDE_CODE_SESSION_ID=session, CLAUDE_PLUGIN_ROOT=str(_PLUGIN))
+    env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
+    result = subprocess.run(
+        [shutil.which("bash"), script.name], cwd=tmp_path, env=env, capture_output=True, encoding="utf-8", timeout=30
+    )
+    assert result.returncode == int(blocked), result.stdout + result.stderr
+    if blocked:
+        assert target.is_dir()
+        assert "BLOCKED" in result.stdout
+        assert not (tmp_path / f"dev-agent-watch-dir-{session}").exists()
+    else:
+        assert target.read_bytes() == b""
+        assert target.name in result.stdout

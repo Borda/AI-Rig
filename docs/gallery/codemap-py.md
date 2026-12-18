@@ -2,9 +2,13 @@
 
 How well does `codemap-py` answer structural questions about Flask 3.1.0 compared with text search? We ran both tools against the same source tree.
 
-## Rerun with codemap-py 0.48.0
+## Rerun with codemap-py 0.48.1
 
-<!-- gallery-record: codemap-py 0.48.0 -->
+<!-- gallery-record: codemap-py 0.48.1 -->
+
+On 2026-12-18 UTC, we rebuilt the index from the same Flask commit with a source checkout of this repository and CPython 3.12.16, then repeated all eight queries and twelve `rg` searches with ripgrep 16.0.0. All 83 modules indexed without degradation. The answers and completeness flags matched the 0.48.0 rerun. Only `test-impact flask.json.tag` reported `query_complete: false`, with 27 test files and `completeness_reason: unresolved_fixtures`. The searches returned the line and file counts shown below. No Flask code ran.
+
+## Rerun with codemap-py 0.48.0
 
 On 2026-12-16 UTC, we rebuilt the index from the same Flask commit with a source checkout of this repository and CPython 3.12.16, then repeated all eight queries and twelve `rg` searches with ripgrep 16.0.0. All 83 Python files indexed without degradation. The queries returned the same answers and completeness flags as the 0.47.0 rerun below, and the searches returned the line and file counts shown on this page. No Flask code ran.
 

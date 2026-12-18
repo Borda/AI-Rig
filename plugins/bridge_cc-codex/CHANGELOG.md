@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.20.1
+
+- Split review runs its Git listing from the system `PATH` only, resolved to a full path and stopped with its child processes at the review budget, so a same-named program in the workspace is never run and a stalled listing cannot outlive the budget. A timed-out split review child is stopped through the same process-tree helper.
+
 ## 0.20.0
 
 - Bridge blocks unfinished Codex turns even when the child exits cleanly. Background results and split reviews must match the original request. Invalid identifiers fail before dispatch.

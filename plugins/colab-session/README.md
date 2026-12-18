@@ -24,6 +24,30 @@ Then run `/colab-session:setup` (Codex: `$colab-session:setup`) once per machine
 
 A free account works as best effort; paid units unlock larger GPUs. Linux and macOS are supported; native Windows is refused.
 
+## Check what you hold
+
+Run `/colab-session:status` in Claude Code or `$colab-session:status` in Codex to see the signed-in account's sessions, hardware, compute-unit balance and hourly rate. The report lists this checkout's records separately, so you can see an unresolved allocation even if Colab lists no active sessions. It shows available stop commands without running them and leaves the records unchanged.
+
+Runway estimates how long a positive balance will last at the current rate. A matching checkout record adds the runtime's age, run name and state file. In this example with fictional values, the runtime has no local record.
+
+```text
+Colab status
+
+ ┌────────────┬─────────┬────────┬───────────┬───────────┐
+ │ Balance    │ Rate    │ Runway │ Active    │ Held here │
+ ├────────────┼─────────┼────────┼───────────┼───────────┤
+ │ 8.00 units │ 0.16 /h │ ≈ 50 h │ 1 runtime │ 0 records │
+ └────────────┴─────────┴────────┴───────────┴───────────┘
+
+ ┌─────────┬───────┬──────────┬─────────┬─────┬───────────────────┐
+ │ Session │ Accel │ Shape    │ Variant │ Age │ Owner             │
+ ├─────────┼───────┼──────────┼─────────┼─────┼───────────────────┤
+ │ demo    │ L4    │ Standard │ GPU     │     │ not recorded here │
+ └─────────┴───────┴──────────┴─────────┴─────┴───────────────────┘
+ demo
+   endpoint  gpu-l4-s-ep1
+```
+
 ## Use
 
 ![One run: detect, request, get approval, run the batch and verify release](assets/images/run-arch.svg)
@@ -95,17 +119,19 @@ Edge cases found by reading the code, with no test that reproduces them:
 
 ## What is inside
 
-| Part                           | Purpose                                                                                             |
-| ------------------------------ | --------------------------------------------------------------------------------------------------- |
-| `claude-skills/run/SKILL.md`   | the protocol: detect, ask, allocate, run, release                                                   |
-| `claude-skills/setup/SKILL.md` | check the machine, guide the sign-in, add the permission rule                                       |
-| `codex-skills/`                | the same two skills for Codex                                                                       |
-| `bin/colab_run.py`             | the only caller of the pinned [`google-colab-cli`](https://github.com/googlecolab/google-colab-cli) |
-| `bin/_colab/`                  | the helper's code, one module per concern; `colab_run.py` is the entry point                        |
-| `bin/_colab/cli-pin.json`      | the pinned CLI command and endpoint pattern, shared by the helper and the session-end warning       |
-| `bin/codex_approval.py`        | reads your answer from a Codex thread's record                                                      |
-| `bin/colab_vm_runner.py`       | runs on the Colab VM: executes jobs, redacts output, writes the result                              |
-| `hooks/colab-orphans.js`       | session-end warning; on Codex also the turn-end warning, once per change in what it reports         |
-| `hooks/colab-announce.js`      | tells each spawned agent how to reach Colab                                                         |
-| `references/perf-profiling.md` | handoff between a spawned agent and its lead                                                        |
-| `references/gpu-tests.md`      | choosing and reporting a repository's GPU tests                                                     |
+| Part                            | Purpose                                                                                             |
+| ------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `claude-skills/run/SKILL.md`    | the protocol: detect, ask, allocate, run, release                                                   |
+| `claude-skills/setup/SKILL.md`  | check the machine, guide the sign-in, add the permission rule                                       |
+| `claude-skills/status/SKILL.md` | report account usage, sessions and checkout records without changing them                           |
+| `codex-skills/`                 | the same three skills for Codex                                                                     |
+| `codex-skills/status/SKILL.md`  | check the account and checkout through the Codex launcher                                           |
+| `bin/colab_run.py`              | the only caller of the pinned [`google-colab-cli`](https://github.com/googlecolab/google-colab-cli) |
+| `bin/_colab/`                   | the helper's code, one module per concern; `colab_run.py` is the entry point                        |
+| `bin/_colab/cli-pin.json`       | the pinned CLI command and endpoint pattern, shared by the helper and the session-end warning       |
+| `bin/codex_approval.py`         | reads your answer from a Codex thread's record                                                      |
+| `bin/colab_vm_runner.py`        | runs on the Colab VM: executes jobs, redacts output, writes the result                              |
+| `hooks/colab-orphans.js`        | session-end warning; on Codex also the turn-end warning, once per change in what it reports         |
+| `hooks/colab-announce.js`       | tells each spawned agent how to reach Colab                                                         |
+| `references/perf-profiling.md`  | handoff between a spawned agent and its lead                                                        |
+| `references/gpu-tests.md`       | choosing and reporting a repository's GPU tests                                                     |

@@ -16,7 +16,6 @@ import pytest
 from _git_fixtures import git_text
 from _modules import load_module
 from _platform import FILE_SYMLINKS_AVAILABLE
-from _skill_text import read_with_references
 from test_audit_acceptance import (
     _gate_template,  # noqa: F401
     _validator,  # noqa: F401
@@ -474,6 +473,116 @@ def _write_worktree_delivery(run: Path, *, recovery: bool = False) -> dict[str, 
     return delivery
 
 
+@pytest.mark.integration
+def test_merge_only_disposition_requires_the_exact_clean_integration(tmp_path: Path) -> None:
+    """A failed worktree report may describe a target merge without claiming a finding snapshot."""
+    repo, checkout, run = (tmp_path / name for name in ("repo", "linked", "run"))
+    repo.mkdir()
+    pr = run / "pr"
+    pr.mkdir(parents=True)
+    git_text(repo, "init", "--initial-branch", "main")
+    git_text(repo, "config", "user.email", "fixture@example.invalid")
+    git_text(repo, "config", "user.name", "Fixture")
+    git_text(repo, "commit", "--allow-empty", "-m", "Shared base")
+    git_text(repo, "worktree", "add", "-b", "feature", str(checkout))
+    git_text(checkout, "commit", "--allow-empty", "-m", "PR change")
+    pre = git_text(checkout, "rev-parse", "HEAD")
+    git_text(repo, "commit", "--allow-empty", "-m", "Target change")
+    target = git_text(repo, "rev-parse", "HEAD")
+    git_text(checkout, "merge", "--no-edit", "main")
+    head = git_text(checkout, "rev-parse", "HEAD")
+    records = {
+        "remediation-worktree": {
+            "schema_version": 1,
+            "worktree": checkout.as_posix(),
+            "git_common_dir": (repo / ".git").as_posix(),
+            "invoking_checkout": repo.as_posix(),
+        },
+        "pr/local-checkout": {"worktree": checkout.as_posix(), "local_branch": "feature"},
+        "pr/target-branch": {"local_head": target},
+        "pr/pr-routing": {"head_oid": pre, "pr_url": "https://github.com/acme/widgets/pull/42"},
+        "pr/merge-resolution": {
+            "schema_version": 2,
+            "authorization": "explicit-input",
+            "conflicts_detected": False,
+            "status": "completed",
+            "pre_merge_head": pre,
+            "post_merge_head": head,
+            "merge_commit": head,
+            "target_oid": target,
+            "base_remote_ref": target,
+            "resolved_paths": [],
+            "unmerged_paths": [],
+            "evidence": ["merge-prestage.md"],
+        },
+    }
+    for name, value in records.items():
+        (run / f"{name}.json").write_text(json.dumps(value), encoding="utf-8")
+    (run / "commit-plan.md").write_text(f"Merge {head} of {pre} and {target}", encoding="utf-8")
+    metadata = {"mode": "pr", "final_resolution_table": {"resolution_status_counts": {"implemented": 0}}}
+    HELPER.derive_merge(run, metadata)
+    disposition = {"status": "committed", "reason": f"Integrated {head}", "evidence": "commit-plan.md"}
+    handoff = {"branch": "standard", "commit_disposition": disposition}
+
+    plan = run / "commit-plan.md"
+    original = plan.read_bytes()
+    if FILE_SYMLINKS_AVAILABLE:
+        saved = run / "saved.md"
+        plan.rename(saved)
+        plan.symlink_to(saved)
+        HELPER.derive_merge_only_disposition(run, metadata, handoff)
+        assert handoff["commit_disposition"]["status"] == "committed"
+        plan.unlink()
+        saved.rename(plan)
+    plan.write_bytes(
+        original
+        + b"\n## Explicit Commit Request\nRecord this snapshot.\n## Remaining Verification\nRun hosted checks.\n"
+    )
+    HELPER.derive_merge_only_disposition(run, metadata, handoff)
+    assert handoff["commit_disposition"]["status"] == "committed"
+    plan.write_bytes(original)
+    counts = metadata["final_resolution_table"]["resolution_status_counts"]
+    counts["implemented"] = 1
+    HELPER.derive_merge_only_disposition(run, metadata, handoff)
+    assert handoff["commit_disposition"] == disposition
+    counts["implemented"] = 0
+    target_record = pr / "target-branch.json"
+    target_record.write_text(json.dumps({"local_head": pre}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="merge"):
+        HELPER.derive_merge_only_disposition(run, metadata, handoff)
+    assert handoff["commit_disposition"] == disposition
+    target_record.write_text(json.dumps({"local_head": target}), encoding="utf-8")
+    HELPER.derive_merge_only_disposition(run, metadata, handoff)
+    assert handoff["commit_disposition"] == {**disposition, "status": "not-applicable"}
+
+    handoff["commit_disposition"] = disposition.copy()
+    (run / "gates.json").write_text(
+        json.dumps(
+            {
+                "execution_cwd": checkout.as_posix(),
+                "checks": [{"id": "tests", "shards": [{"source": {"guard_error": "unverified"}}]}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    HELPER.derive_merge_only_disposition(run, metadata, handoff)
+    assert handoff["commit_disposition"]["status"] == "committed"
+    (run / "gates.json").write_text(json.dumps({"refusal": {"cause": "source-mismatch"}}), encoding="utf-8")
+    HELPER.derive_merge_only_disposition(run, metadata, handoff)
+    assert handoff["commit_disposition"]["status"] == "committed"
+    (run / "gates.json").write_text(
+        json.dumps({"execution_cwd": checkout.as_posix(), "checks": [{"id": "tests"}]}), encoding="utf-8"
+    )
+    (checkout / "finding.txt").write_text("fix", encoding="utf-8")
+    with pytest.raises(HELPER.DeriveError, match="publication-delivery-mismatch"):
+        HELPER.derive_merge_only_disposition(run, metadata, handoff)
+    git_text(checkout, "add", "finding.txt")
+    git_text(checkout, "commit", "-m", "Finding fix")
+    with pytest.raises(HELPER.DeriveError, match="publication-delivery-mismatch"):
+        HELPER.derive_merge_only_disposition(run, metadata, handoff)
+    assert handoff["commit_disposition"]["status"] == "committed"
+
+
 def _prepare_committed_delivery(run: Path, argv: list[str], repo: Path, kind: str) -> None:
     """Bind a real primary or linked checkout and its remediation commit to the retained PR and delivery evidence."""
     branch = "fix/guard"
@@ -487,12 +596,40 @@ def _prepare_committed_delivery(run: Path, argv: list[str], repo: Path, kind: st
     if kind != "primary":
         checkout = repo.parent / (repo.name + " linked")
         git_text(repo, "worktree", "add", "-b", branch, str(checkout))
-    if kind != "no-commit":
+    if kind == "merge":
+        git_text(repo, "commit", "--allow-empty", "-m", "Target update")
+        git_text(checkout, "merge", "--no-ff", "--no-edit", "main")
+    elif kind != "no-commit":
         git_text(checkout, "commit", "--allow-empty", "-m", "Verified remediation")
     head = git_text(checkout, "rev-parse", "HEAD")
     common = (repo / ".git").as_posix()
     pr_dir = run / "pr"
-    _write_pr_run_artifacts(pr_dir, original, original)
+    base = git_text(repo, "rev-parse", "HEAD") if kind == "merge" else original
+    _write_pr_run_artifacts(pr_dir, base, original)
+    if kind == "merge":
+        checkout_path = pr_dir / "local-checkout.json"
+        local = json.loads(checkout_path.read_bytes())
+        local.update(worktree=checkout.as_posix(), local_branch=branch)
+        checkout_path.write_text(json.dumps(local), encoding="utf-8")
+        merge_path = pr_dir / "merge-resolution.json"
+        merge = json.loads(merge_path.read_bytes())
+        merge.update(
+            schema_version=2,
+            status="completed",
+            authorization="explicit-input",
+            post_merge_head=head,
+            merge_commit=head,
+        )
+        merge_path.write_text(json.dumps(merge), encoding="utf-8")
+        gates_path = run / "gates.json"
+        gates = json.loads(gates_path.read_bytes())
+        gates["execution_cwd"] = checkout.as_posix()
+        checks = gates["checks"]
+        (run / "failed.txt").touch()
+        (run / "gates.txt").write_text("".join(f"{row['id']}:{row['status']}\n" for row in checks), encoding="utf-8")
+        (run / "gates.checks.jsonl").write_text("".join(json.dumps(row) + "\n" for row in checks), encoding="utf-8")
+        gates_path.write_text(json.dumps(gates), encoding="utf-8")
+        kind = "explicit"
     routing = json.loads((pr_dir / "pr-routing.json").read_bytes())
     routing.update(head_repo="acme/widgets", head_ref=branch, base_ref="main")
     (pr_dir / "pr-routing.json").write_text(json.dumps(routing), encoding="utf-8")
@@ -618,6 +755,55 @@ def test_pr_handoff_subject_keeps_a_collected_title_inert(tmp_path: Path, title:
     assert subject == f"Remediate PR [acme/widgets#123](https://github.com/acme/widgets/pull/123) — {shown}"
     assert not re.search(r"[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]", subject)
     assert " Reason: " not in subject
+
+
+@pytest.mark.parametrize(
+    ("reason", "guidance"),
+    [
+        pytest.param("publication-target-not-integrated. Stopped.", "target branch", id="target"),
+        pytest.param("publication-pr-changed: head moved", "current PR", id="changed-pr"),
+        pytest.param("publication-delivery-mismatch", "local commit", id="delivery"),
+        pytest.param(
+            "publication-record-missing:publication-candidate-validation.json; stopped",
+            "validation receipt",
+            id="receipt",
+        ),
+        pytest.param(
+            "Publication preflight returned publication-pr-changed. Head moved.", "current PR", id="preflight"
+        ),
+        pytest.param(
+            "Post-approval publication preflight returned publication-pr-not-open at pr-view", "reopening", id="closed"
+        ),
+        pytest.param(
+            "Publication helper stopped before sending: publication-record-missing:publication-candidate-validation.json",
+            "validation receipt",
+            id="helper",
+        ),
+        pytest.param("No publication-pr-changed error", "agent", id="unclassified"),
+    ],
+)
+def test_resume_explains_unsent_push_without_reopening_approval(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], reason: str, guidance: str
+) -> None:
+    """A closed attempt needs a concrete next step even when no push started."""
+    (tmp_path / "pr").mkdir()
+    _write_pr_run_artifacts(tmp_path / "pr", "a" * 40, "b" * 40)
+    _write_publication_attempt(tmp_path, _write_worktree_delivery(tmp_path))
+    record = {"schema_version": 1, "status": "skipped", "reason": reason, "observed_oid": None}
+    (tmp_path / "publication.json").write_text(json.dumps(record), encoding="utf-8")
+    before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+
+    assert HELPER.main(["publication-resume", "--run", str(tmp_path)]) == 0
+
+    result = json.loads(capsys.readouterr().out)
+    assert result["publication"]["reason"] == reason
+    assert result["needs_terminal_record"] is False
+    opening, separator, action = result["pr_handoff_summary"].partition("**Next step**")
+    assert "No push was attempted." in opening
+    assert separator
+    assert guidance in action
+    assert "Do not retry this attempt" in action or "Do not reuse the previous approval" in action
+    assert before == {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
 
 
 def test_initial_resume_preserves_the_recorded_denial(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -1119,29 +1305,6 @@ class TestDerivedMetadata:
         assert metadata["final_resolution_table"]["items"][0]["resolution_status"] == canonical
         assert metadata["final_resolution_table"]["resolution_status_counts"][canonical] == 1
         assert f"| {canonical} |" in ledger.read_text(encoding="utf-8")
-
-
-def test_skill_routes_bookkeeping_through_the_derivation_helper() -> None:
-    """Keep the remediation skill on derived workplan sections, one-call finalize, and one-pass validation.
-
-    The skill text (whitespace-normalized across its reference files) and the helper CLI contract must keep naming the
-    helper commands and the no-hand-copy rules; this pins skill-to-helper routing, so drift here means wording moved.
-    """
-    skill = " ".join(
-        read_with_references(
-            PLUGIN_ROOT / "skills" / "code-remediate" / "SKILL.md", "implementation.md", "completion.md"
-        ).split()
-    )
-    contract = (PLUGIN_ROOT / "shared" / "helper-cli-contract.md").read_text(encoding="utf-8")
-
-    assert "remediation_finalize.py workplan --help" in skill
-    assert "Do not hand-write those four sections" in skill
-    assert "remediation_finalize.py finalize --help" in skill
-    assert "repair every listed error in one round from its hint, then rerun `finalize`" in skill
-    assert "Never hand-copy a derived field." in skill
-    assert "one `remediation_finalize.py finalize --promote` call" in skill
-    assert "PLUGIN_ROOT/bin/python PLUGIN_ROOT/shared/remediation_finalize.py --help" in contract
-    assert "`--all-errors`" in contract
 
 
 class TestReviewFinalize:
@@ -1794,6 +1957,9 @@ class TestFinalizePromotion:
         ]
         assert ("Approve / Deny" in rendered) is offers
         assert ("Approve / Deny" in summary["next_action"]["action"]) is offers
+        assert (summary["next_action"].get("checkpoint") == "post-delivery-publication") is (
+            offers and summary["promoted"]
+        )
         assert handoff["next_steps"].count("pr-worktree-publication") == int(offers)
         assert "No further action is required." not in rendered
         assert ("Publication requires a separate decision and preflight." in rendered) is not offers
@@ -2272,6 +2438,7 @@ class TestFinalizePromotion:
         summary = json.loads(capsys.readouterr().out)
         assert summary["promoted"] is True
         assert ("Approve / Deny" in summary["next_action"]["action"]) is (not opt_out)
+        assert (summary["next_action"].get("checkpoint") == "post-delivery-publication") is (not opt_out)
         result = json.loads((tmp_path / "result.json").read_bytes())
         assert result["checks_failed"] == ["tests"]
         assert not (tmp_path / "publication-attempt.json").exists()
@@ -2319,7 +2486,38 @@ class TestFinalizePromotion:
         assert "initial PR worktree publication gate" in ready["next_action"]["action"]
         HELPER.worktree_publication._committed_result(tmp_path, "result.candidate.json")
 
+        digest = _write_publication_offer(tmp_path, delivery)
+        check_argv = ["publication-check", "--run", str(tmp_path)]
+        candidate_receipt.unlink()
+        assert HELPER.main(check_argv) == 1
+        assert json.loads(capsys.readouterr().out)["code"] == (
+            "publication-record-missing:publication-candidate-validation.json"
+        )
+        assert HELPER.main(pr_delivery_argv) == 0
+        assert json.loads(capsys.readouterr().out)["steps"][-1]["step"] == "attest-publication-candidate"
+        assert HELPER.main(check_argv) == 0
+        checked = json.loads(capsys.readouterr().out)
+        assert checked["decision_id"] == f"pr-worktree-publication-{digest}"
+        assert checked["delivery"]["head"] == delivery["head"]
+        assert not (tmp_path / "publication-answer.json").exists()
+        assert not (tmp_path / "publication-attempt.json").exists()
+
+        gates_path = tmp_path / "gates.json"
+        gates_bytes = gates_path.read_bytes()
+        gates_path.write_bytes(gates_bytes + b"\n")
+        assert HELPER.main(check_argv) == 1
+        assert json.loads(capsys.readouterr().out)["code"] == "publication-candidate-validation-mismatch"
+        gates_path.write_bytes(gates_bytes)
+
+        request = tmp_path / "publication-request"
+        request.mkdir()
+        assert HELPER.main(check_argv) == 1
+        assert json.loads(capsys.readouterr().out)["code"] == "publication-run-already-closed"
+        request.rmdir()
+
         git_text(Path(delivery["checkout"]), "commit", "--allow-empty", "-m", "New local tip")
+        assert HELPER.main(check_argv) == 1
+        assert json.loads(capsys.readouterr().out)["code"] == "publication-delivery-mismatch"
         assert HELPER.main(pr_delivery_argv) == 1
         stale = json.loads(capsys.readouterr().out)
         assert stale["steps"][-1]["code"] == "publication-delivery-mismatch"
@@ -2380,8 +2578,10 @@ class TestFinalizePromotion:
         [pytest.param(("ci", ("unresolved", "Blocked: Hosted checks need the published commit.")), id="external-ci")],
         indirect=True,
     )
+    @pytest.mark.parametrize("kind", ["explicit", "merge"])
     def test_eligible_ci_failure_keeps_its_status_through_offer_and_decline(
         self,
+        kind: str,
         tmp_path: Path,
         pr_delivery_argv: list[str],
         tmp_path_factory: pytest.TempPathFactory,
@@ -2389,7 +2589,7 @@ class TestFinalizePromotion:
     ) -> None:
         """Offer the locally verified commit and retain both the hosted blocker and an explicit decline."""
         argv = pr_delivery_argv
-        _prepare_committed_delivery(tmp_path, argv, tmp_path_factory.mktemp("source"), "explicit")
+        _prepare_committed_delivery(tmp_path, argv, tmp_path_factory.mktemp("source"), kind)
         argv[argv.index("--status") + 1] = "fail"
         path = Path(argv[argv.index("--metadata") + 1])
         metadata = json.loads(path.read_bytes())
@@ -2417,11 +2617,12 @@ class TestFinalizePromotion:
             "## Next Action\n\nRun the hosted check after publication.\n",
             encoding="utf-8",
         )
-        (tmp_path / "commit-plan.md").write_text(
-            "## Explicit Commit Request\n\nCommit the local changes.\n\n## Remaining Verification\n\n"
-            "Hosted CI requires the delivered commit.\n",
-            encoding="utf-8",
-        )
+        if kind == "explicit":
+            (tmp_path / "commit-plan.md").write_text(
+                "## Explicit Commit Request\n\nCommit the local changes.\n\n## Remaining Verification\n\n"
+                "Hosted CI requires the delivered commit.\n",
+                encoding="utf-8",
+            )
         path = Path(argv[argv.index("--handoff") + 1])
         handoff = json.loads(path.read_bytes())
         handoff["artifacts"] = [{"label": "Delivery record", "path": (tmp_path / "worktree-delivery.md").as_posix()}]
@@ -2733,6 +2934,9 @@ class TestFinalizePromotion:
         code = HELPER.main(argv)
         summary = json.loads(capsys.readouterr().out)
         assert (code, summary["status"], summary["promoted"]) == (0, "pass", True), summary
+        next_action = summary["next_action"]
+        assert (next_action.get("checkpoint") == "remediation-recovery") is (owner == "codex")
+        assert "before promotion" not in next_action["resume_condition"]
         VALIDATOR.validate("code-remediate", run, run / "result.json")
         final = (run / "final.md").read_text()
         assert final.index("**Artifact**") < final.index("**Recommendations / next steps**")

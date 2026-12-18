@@ -26,10 +26,15 @@ from __future__ import annotations
 import argparse
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 
 #: Matches the start of the ``SAFE_PREFIXES = [...]`` or ``GUARDED_PREFIXES = [...]`` array in the hook source.
 _PREFIX_ARRAYS = (
@@ -77,17 +82,12 @@ def invalid_prefixes(prefixes: list[str], help_text: str) -> list[str]:
 def resolve_rtk() -> str | None:
     """Find an absolute RTK executable outside the checkout without implicit cwd lookup."""
     root = Path.cwd().resolve()
-    extensions = [""]
-    if sys.platform == "win32":
-        extensions.extend(ext for ext in os.environ.get("PATHEXT", "").split(os.pathsep) if ext)
     for entry in os.get_exec_path():
         directory = Path(entry or os.curdir).resolve()
         if directory.is_relative_to(root):
             continue
-        for extension in extensions:
-            found = shutil.which(str(directory / ("rtk" + extension)))
-            if found is None:
-                continue
+        found = find_on_path("rtk", path=str(directory))
+        if found is not None:
             candidate = Path(found).resolve()
             if not candidate.is_relative_to(root):
                 return str(candidate)
@@ -117,20 +117,14 @@ def main() -> int:
         return 0
 
     try:
-        result = subprocess.run(  # noqa: S603 - absolute executable resolved outside the checkout
-            [executable, "--help"],
-            capture_output=True,
-            text=True,
-            timeout=args.timeout,
-            check=False,
-        )
+        result = run_bounded(program_command(executable, ["--help"]), timeout=args.timeout)
     except (OSError, subprocess.SubprocessError):
         # Includes TimeoutExpired. The shell original could not crash here, so an
         # unhandled traceback would be a regression, not a finding.
         print("⚠ SKIPPED: Check 10 — `rtk --help` failed or timed out")
         return 0
 
-    invalid = invalid_prefixes(prefixes, result.stdout + result.stderr)
+    invalid = invalid_prefixes(prefixes, (result.stdout + result.stderr).decode("utf-8", "replace"))
     for prefix in invalid:
         print(f"! INVALID hook prefix: '{prefix}' — not a recognized RTK subcommand")
     if not invalid:

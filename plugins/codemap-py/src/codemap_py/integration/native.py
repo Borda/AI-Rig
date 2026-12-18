@@ -5,10 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shutil
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+
+from codemap_py._process import find_on_path, program_command, run_bounded
 
 from .managed_block import _CODEX_RIG_AGENTS_BEGIN_RE, _CODEX_RIG_AGENTS_END
 from .types import MARKETPLACE_NAME, IntegrationError, Runtime
@@ -68,8 +69,8 @@ def _unsafe_windows_batch_argv(executable: str, arguments: Sequence[str]) -> boo
     )
 
 
-def _resolve_native_command(command: Sequence[str], *, windows: bool) -> tuple[list[str] | str, bool]:
-    """Resolve one argv to its executable; return a batch-safe shell line on Windows when needed.
+def _resolve_native_command(command: Sequence[str], *, windows: bool) -> list[str] | str:
+    """Resolve one argv to its executable; return a fully quoted command line on Windows when needed.
 
     Examples:
         >>> _resolve_native_command(["definitely-not-a-real-binary-xyz"], windows=False)
@@ -77,39 +78,31 @@ def _resolve_native_command(command: Sequence[str], *, windows: bool) -> tuple[l
             ...
         codemap_py.integration.types.IntegrationError: command unavailable: definitely-not-a-real-binary-xyz
     """
-    executable = shutil.which(command[0])
+    executable = find_on_path(command[0])
     if executable is None:
         raise IntegrationError(
             "native_command_missing", f"command unavailable: {command[0]}", detail={"argv": list(command)}
         )
-    resolved = [executable, *command[1:]]
-    if windows and Path(executable).suffix.lower() in {".bat", ".cmd"}:
-        if _unsafe_windows_batch_argv(executable, command[1:]):
-            raise IntegrationError(
-                "unsafe_windows_argv", "argv is unsafe for a Windows batch launcher", detail={"argv": list(command)}
-            )
-        line = f'"{executable}"'
-        if command[1:]:
-            line = f"{line} {' '.join(command[1:])}"
-        return line, True
-    return resolved, False
+    if (
+        windows
+        and Path(executable).suffix.lower() in {".bat", ".cmd"}
+        and _unsafe_windows_batch_argv(executable, command[1:])
+    ):
+        raise IntegrationError(
+            "unsafe_windows_argv", "argv is unsafe for a Windows batch launcher", detail={"argv": list(command)}
+        )
+    return program_command(executable, command[1:])
 
 
 def _run_native(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
     """Run one resolved native command (argv-only; Windows batch launchers quoted safely)."""
-    resolved, shell = _resolve_native_command(argv, windows=os.name == "nt")
     try:
-        return subprocess.run(  # noqa: S603 - argv list, no shell; tool resolved via PATH on purpose
-            resolved,
-            shell=shell,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=_NATIVE_TIMEOUT_S,
-            check=False,
-            stdin=subprocess.DEVNULL,
+        command = _resolve_native_command(argv, windows=os.name == "nt")
+        result = run_bounded(command, timeout=_NATIVE_TIMEOUT_S)
+        return subprocess.CompletedProcess(
+            result.args, result.returncode, result.stdout.decode("utf-8"), result.stderr.decode("utf-8")
         )
-    except (OSError, subprocess.SubprocessError) as exc:
+    except (OSError, subprocess.SubprocessError, UnicodeError) as exc:
         raise IntegrationError(
             "native_command_failed", f"{argv[0]} failed to start: {exc}", detail={"argv": list(argv)}
         ) from exc
@@ -130,21 +123,8 @@ def _run_native_required(argv: Sequence[str]) -> None:
 def _native_json_probe(argv: Sequence[str]) -> object | None:
     """Best-effort JSON probe: ``None`` on any failure — absence is a valid, non-fatal state."""
     try:
-        resolved, shell = _resolve_native_command(argv, windows=os.name == "nt")
+        completed = _run_native(argv)
     except IntegrationError:
-        return None
-    try:
-        completed = subprocess.run(  # noqa: S603 - argv list, no shell; tool resolved via PATH on purpose
-            resolved,
-            shell=shell,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=_NATIVE_TIMEOUT_S,
-            check=False,
-            stdin=subprocess.DEVNULL,
-        )
-    except (OSError, subprocess.SubprocessError):
         return None
     if completed.returncode != 0 or not completed.stdout:
         return None

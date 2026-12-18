@@ -39,7 +39,7 @@ def _run(block: str, root: Path) -> subprocess.CompletedProcess[str]:
     """Run a shipped snippet in an isolated project with stable session state."""
     state = root / "audit-state-sweep"
     state.mkdir(exist_ok=True)
-    (state / "local-mode").write_text("true\n", encoding="utf-8")
+    (state / "local-mode").write_bytes(b"true\n")
     return subprocess.run(
         ["bash", "-c", block],
         cwd=root,
@@ -64,11 +64,39 @@ def test_health_sweep_reports_dispatch_inside_mode_file(tmp_path: Path, dispatch
     (skill / "SKILL.md").write_text(f"# Inspect\nRead {relative} and execute it.\n", encoding="utf-8")
     child.write_text(dispatch + "\n", encoding="utf-8")
     blocks = _blocks("templates/checks-skills-sweep.md", "## Check C35")
-    _run_with_helpers(blocks[0], tmp_path)
-    checked = _run(blocks[1], tmp_path)
+    no_converter = "iconv() { return 127; }\n"
+    saved = _run_with_helpers(no_converter + blocks[0], tmp_path)
+    assert saved.returncode == 0, saved.stderr
+    checked = _run(no_converter + blocks[1], tmp_path)
     assert "C35a:" in checked.stdout
     assert "inspect/SKILL.md" in checked.stdout
     assert relative in checked.stdout
+
+
+@pytest.mark.skipif(not _bash_runs_posix_script(), reason="POSIX Bash is unavailable")
+def test_efficiency_warning_isolates_linked_report_after_write_failure(tmp_path: Path) -> None:
+    """A failed initial publication cannot redirect the warning into another file."""
+    state = tmp_path / "audit-state-sweep"
+    state.mkdir()
+    (state / "run-dir").write_bytes(b".\n")
+    target = tmp_path / "unrelated"
+    target.write_bytes(b"untouched\n")
+    report = tmp_path / "size-importance.md"
+    report.hardlink_to(target)
+    block = _blocks("modes/efficiency.md", "**Phase B4")[0]
+    fail_write = """
+python() {
+    case "$2:$3" in
+        */write_sentinel.py:./size-importance.md) return 1 ;;
+        *) command python "$@" ;;
+    esac
+}
+"""
+    result = _run_with_helpers(fail_write + block, tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert target.read_bytes() == b"untouched\n"
+    assert b"Phase B4 failed" in result.stdout
+    assert report.read_bytes() == result.stdout
 
 
 @pytest.mark.skipif(not _bash_runs_posix_script(), reason="POSIX Bash is unavailable")
@@ -85,17 +113,16 @@ def test_health_sweep_accepts_owner_protocol_for_child(tmp_path: Path) -> None:
     assert "C35a:" not in checked.stdout
 
 
-def _run_with_helpers(block: str, root: Path) -> subprocess.CompletedProcess[str]:
+def _run_with_helpers(block: str, root: Path) -> subprocess.CompletedProcess[bytes]:
     """Run a shipped snippet that resolves ``PLUGIN_ROOT``, inside a throwaway checkout holding its helper."""
     plugin = install_checkout(root, "agent_frontmatter.py")
     state = root / "audit-state-sweep"
     state.mkdir(exist_ok=True)
-    (state / "local-mode").write_text("true\n", encoding="utf-8")
+    (state / "local-mode").write_bytes(b"true\n")
     return subprocess.run(
         ["bash", "-c", bind_plugin_root(block, plugin)],
         cwd=root,
         env=isolated_env(root, "sweep"),
-        text=True,
         capture_output=True,
         timeout=30,
         check=False,
@@ -110,8 +137,8 @@ def test_model_check_reads_nested_local_agents(tmp_path: Path) -> None:
     (agents / "worker.md").write_text("---\nmodel: sonnet\n---\n", encoding="utf-8")
     checked = _run_with_helpers(_blocks("templates/checks-agents.md", "## Check 19")[0], tmp_path)
     assert checked.returncode == 0, checked.stderr
-    assert checked.stderr == ""
-    assert checked.stdout.splitlines() == [f"{'AGENT':<30} MODEL", f"{'worker':<30} sonnet"]
+    assert checked.stderr == b""
+    assert checked.stdout.decode("utf-8").splitlines() == [f"{'AGENT':<30} MODEL", f"{'worker':<30} sonnet"]
 
 
 @pytest.mark.skipif(not _bash_runs_posix_script(), reason="POSIX Bash is unavailable")
@@ -122,8 +149,11 @@ def test_description_check_reads_nested_local_agents(tmp_path: Path) -> None:
     (agents / "worker.md").write_text("---\ndescription: Routes nested work\n---\n", encoding="utf-8")
     checked = _run_with_helpers(_blocks("templates/checks-agents.md", "## Check 20")[0], tmp_path)
     assert checked.returncode == 0, checked.stderr
-    assert checked.stderr == ""
-    assert checked.stdout.splitlines() == [f"{'AGENT':<25} DESCRIPTION", f"{'worker':<25} Routes nested work"]
+    assert checked.stderr == b""
+    assert checked.stdout.decode("utf-8").splitlines() == [
+        f"{'AGENT':<25} DESCRIPTION",
+        f"{'worker':<25} Routes nested work",
+    ]
 
 
 @pytest.mark.skipif(not _bash_runs_posix_script(), reason="POSIX Bash is unavailable")

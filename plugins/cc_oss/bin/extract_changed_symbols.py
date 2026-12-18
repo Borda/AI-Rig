@@ -26,10 +26,15 @@ from __future__ import annotations
 
 import argparse
 import re
-import subprocess
 import sys
 from pathlib import Path
-from shutil import which
+
+# Make trusted bin siblings available when the entry point runs under python -I.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 
 #: Captures the name of a Python ``class`` or ``def`` declared on a diff line.
 _SYMBOL_RE: re.Pattern[str] = re.compile(r"(?:class|def)\s+([A-Za-z_][A-Za-z0-9_]*)")
@@ -38,7 +43,7 @@ _MAX_INIT_FILES = 50
 
 
 def _resolve(cmd: str) -> str:
-    """Resolve a CLI tool to its absolute path.
+    """Resolve a CLI tool to its absolute path, never to a same-named file that merely sits in the current directory.
 
     Args:
         cmd: Bare executable name (e.g. ``"git"``).
@@ -50,11 +55,10 @@ def _resolve(cmd: str) -> str:
         FileNotFoundError: If ``cmd`` is not present on ``PATH``.
 
     Examples:
-        >>> import shutil
-        >>> _resolve("git") == shutil.which("git")
+        >>> _resolve("git") == find_on_path("git")
         True
     """
-    p = which(cmd)
+    p = find_on_path(cmd)
     if p is None:
         raise FileNotFoundError(f"executable not found on PATH: {cmd}")
     return p
@@ -73,12 +77,7 @@ def _rev_parse_ok(git: str, ref: str) -> bool:
     Examples:
         No doctest — subprocess-dependent; covered by pytest.
     """
-    result = subprocess.run(  # noqa: S603
-        [git, "rev-parse", ref],
-        capture_output=True,
-        check=False,
-        timeout=3,
-    )
+    result = run_bounded(program_command(git, ["rev-parse", ref]), timeout=3)
     return result.returncode == 0
 
 
@@ -122,14 +121,8 @@ def _extract_from_diff(git: str, init_files: list[Path], range_arg: str) -> set[
     """
     symbols: set[str] = set()
     for path in init_files:
-        result = subprocess.run(  # noqa: S603
-            [git, "diff", range_arg, "--", str(path)],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=10,
-        )
-        for line in result.stdout.splitlines():
+        result = run_bounded(program_command(git, ["diff", range_arg, "--", str(path)]), timeout=10)
+        for line in result.stdout.decode("utf-8").splitlines():
             if not line or line[0] not in ("+", "-"):
                 continue
             if len(line) > 1 and line[1] in ("+", "-"):

@@ -9,13 +9,16 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import ClassVar
 
 import pytest
 import untrusted_code_guard as guard
+from _fence_harness import HEAD, FenceHarness, fence_containing, needs_shell_tools
 
 _SKILLS = Path(__file__).resolve().parents[2] / "skills"
 _REVIEW = _SKILLS / "review"
@@ -38,6 +41,18 @@ _GUARDED_REVIEW = (
     "not run: report a gap, never run it bare."
 )
 _BASH = shutil.which("bash")
+_WRITER = Path(__file__).resolve().parents[2] / "bin/write_sentinel.py"
+_WRITER_CASE = (
+    f"        -I:*/write_sentinel.py) shift 2; {shlex.quote(Path(sys.executable).as_posix())} -I "
+    f'{shlex.quote(_WRITER.as_posix())} "$@" ;;\n'
+)
+
+
+def _with_writer(mock: str) -> str:
+    """Hand the block's state writes to the shipped writer inside a mocked ``python``, so they run the real code."""
+    head, sep, tail = mock.partition('    case "$1:$2" in\n')
+    assert sep, "mock must dispatch on its first two arguments"
+    return head + sep + _WRITER_CASE + tail
 
 
 def _lines(path: Path) -> list[str]:
@@ -57,6 +72,23 @@ def _block_after(path: Path, marker: str) -> list[str]:
     lines = _lines(path)
     start = lines.index("```bash", lines.index(marker)) + 1
     return lines[start : lines.index("```", start)]
+
+
+@needs_shell_tools
+def test_failed_head_publication_still_records_fork_scan(tmp_path: Path) -> None:
+    """A fork scan carries its own head even when the intermediate head file cannot be published."""
+    harness = FenceHarness(tmp_path, crlf_jq=True)
+    harness.sentinel("oss-review-snap-dir", tmp_path)
+    harness.sentinel("oss-review-run-dir", tmp_path)
+    harness.sentinel("oss-review-report-dir", tmp_path)
+    shutil.copy2(_WRITER.with_name("code_safety_status.py"), harness.root / "bin")
+    (tmp_path / "pr-meta.json").write_bytes(json.dumps({"headRefOid": HEAD, "isCrossRepository": True}).encode())
+    (tmp_path / "code-scan.json").write_bytes(json.dumps({"head": HEAD, "risk": {"level": "none"}}).encode())
+    (tmp_path / "pr-head-oid.txt").mkdir()
+    done = harness.run(fence_containing(_REVIEW / "templates/agent-prompts.md", 'code_safety_status.py" write'))
+    assert done.returncode == 0, done.stdout + done.stderr
+    record = json.loads((tmp_path / "code-safety.json").read_bytes())
+    assert (record["origin"], record["head"], record["scanned"]) == ("fork", HEAD, True)
 
 
 class TestReviewClause:
@@ -125,7 +157,6 @@ class TestReviewClause:
         bind = next(line for line in auto_path if 'untrusted_code_guard.py" record' in line)
         assert '--tier env-only --decision unsandboxed --decision exact-head --out "$RUN_DIR/code-approval.txt"' in bind
         assert ' -- "${PR_CODE_COMMAND[@]}"' in bind
-        assert bind.endswith('&& { echo auto > "$RUN_DIR/pr-code-decision.txt"; exit 0; }')
         assert all("AskUserQuestion" not in line for line in auto_path)
 
     def test_a_differing_checkout_routes_the_auto_bind_to_the_ask_path(self) -> None:
@@ -192,25 +223,25 @@ class TestReviewClause:
         )
         return done.stdout + "|rc=" + str(done.returncode)
 
-    _BIND_MOCK = r"""python() {
+    _BIND_MOCK = _with_writer(r"""python() {
     case "$1:$2" in
         -I:*/resolve_plugin_root.py) printf '/plugin\n' ;;
         -I:*/code_safety_status.py) printf '%s\n' "${CHECK_LINE:-auto}"; return "${CHECK_EXIT:-0}" ;;
         *) printf '%s\0' "$@" ;;
     esac
 }
-"""
+""")
 
-    _REFUSE_MOCK = r"""python() {
+    _REFUSE_MOCK = _with_writer(r"""python() {
     case "$1:$2" in
         -I:*/resolve_plugin_root.py) printf '/plugin\n' ;;
         -I:*/code_safety_status.py) printf '%s\n' "${CHECK_LINE:-auto}"; return "${CHECK_EXIT:-0}" ;;
         *) printf bound ;;
     esac
 }
-"""
+""")
 
-    _SCAN_MOCK = r"""python() {
+    _SCAN_MOCK = _with_writer(r"""python() {
     case "$1:$2" in
         -I:*/resolve_plugin_root.py) printf '/plugin\n' ;;
         -I:*/untrusted_code_guard.py) [ "${SCAN_FAILS:-}" = 1 ] && return 2; printf '%s ' "$@" >> "$TMPDIR/scan-args"; printf 'summary\n' ;;
@@ -218,7 +249,7 @@ class TestReviewClause:
     esac
 }
 git() { return "${GIT_BASE_STATUS:-0}"; }
-"""
+""")
 
     @pytest.mark.skipif(_BASH is None or shutil.which("jq") is None, reason="The scan block uses Bash and jq")
     @pytest.mark.parametrize("sandbox", ["false", None, "invalid"])
@@ -448,14 +479,14 @@ git() { return "${GIT_BASE_STATUS:-0}"; }
         assert "bound" not in out
         assert not (tmp_path / "pr-code-decision.txt").exists()
 
-    _BIND_STATUS_MOCK = r"""python() {
+    _BIND_STATUS_MOCK = _with_writer(r"""python() {
     case "$1:$2" in
         -I:*/resolve_plugin_root.py) printf '/plugin\n' ;;
         -I:*/code_safety_status.py) printf 'auto\n' ;;
         *) return "${BIND_RC:-0}" ;;
     esac
 }
-"""
+""")
 
     @pytest.mark.skipif(_BASH is None or shutil.which("jq") is None, reason="The auto bind block uses Bash and jq")
     @pytest.mark.parametrize(
@@ -893,7 +924,6 @@ class TestCheckoutCodeLoadsAreGated:
         read = next(i for i, line in enumerate(block) if "code-command.json" in line)
         assert read < bind
         assert ' -- "${PR_CODE_COMMAND[@]}" && ' in block[bind]
-        assert block[bind].endswith('&& { echo sandbox > "$RUN_DIR/pr-code-decision.txt"; exit 0; }')
 
     @pytest.mark.skipif(_BASH is None or shutil.which("jq") is None, reason="the block needs bash and jq")
     @pytest.mark.skipif(guard.probe_isolation(".") != "sandbox", reason="this host cannot start the sandbox")

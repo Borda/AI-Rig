@@ -35,14 +35,19 @@ import re
 import stat
 import subprocess
 import sys
-import tempfile
 from collections.abc import Iterator
 from importlib.util import resolve_name
 from io import BytesIO
 from pathlib import Path, PurePosixPath
-from shutil import which
 from tokenize import detect_encoding
 from unicodedata import normalize
+
+# Make trusted bin siblings available when the entry point runs under python -I.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 
 _REMOVAL_KEYWORD = "remove_in"
 _SOURCE_VERDICTS = {"APPROVE", "MINOR_EDITS", "MAJOR_REVISION", "INSUFFICIENT_BUT_PROMISING", "REJECT", "null"}
@@ -122,17 +127,16 @@ def _could_mention(source: bytes, name: str) -> bool:
 
 def _read_pinned_python(git: str, root: str, commit: str, name: str) -> Iterator[tuple[str, ast.Module | str]]:
     """Yield parsed regular Python blobs or uncertainty that could affect the audit."""
-    command = [git, "--no-replace-objects", "-C", root]
+    command = ["--no-replace-objects", "-C", root]
     env = {**os.environ, "GIT_NO_LAZY_FETCH": "1"}
-    listing = subprocess.run(  # noqa: S603
-        [*command, "ls-tree", "-rz", "--full-tree", f"{commit}^{{commit}}"],
-        capture_output=True,
-        check=True,
-        timeout=30,
+    listing = run_bounded(
+        program_command(git, [*command, "ls-tree", "-rz", "--full-tree", f"{commit}^{{commit}}"]),
         env=env,
-    ).stdout
+        timeout=30,
+    )
+    listing.check_returncode()
     candidates: list[tuple[bytes, bytes]] = []
-    for entry in listing.split(b"\0")[:-1]:
+    for entry in listing.stdout.split(b"\0")[:-1]:
         metadata, path = entry.split(b"\t", 1)
         mode, _, oid = metadata.split()
         if mode.startswith(b"100") and path.endswith(b".py"):
@@ -141,17 +145,14 @@ def _read_pinned_python(git: str, root: str, commit: str, name: str) -> Iterator
         return
 
     # Batch by object ID to avoid spawning Git per file and to keep path and source encodings out of the protocol.
-    with tempfile.TemporaryFile() as blobs:
-        subprocess.run(  # noqa: S603
-            [*command, "cat-file", "--batch"],
-            input=b"".join(oid + b"\n" for oid, _ in candidates),
-            stdout=blobs,
-            stderr=subprocess.PIPE,
-            check=True,
-            timeout=30,
-            env=env,
-        )
-        blobs.seek(0)
+    batch = run_bounded(
+        program_command(git, [*command, "cat-file", "--batch"]),
+        env=env,
+        input=b"".join(oid + b"\n" for oid, _ in candidates),
+        timeout=30,
+    )
+    batch.check_returncode()
+    with BytesIO(batch.stdout) as blobs:
         for oid, path in candidates:
             filename = path.decode("utf-8", errors="backslashreplace")
             header = blobs.readline().split()
@@ -623,7 +624,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     prefix = "scheduled-removal-scan" if args.discover else "scheduled-removal"
-    git = which("git")
+    git = find_on_path("git")
     if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", args.commit):
         status = "inconclusive (pinned end commit missing or invalid)"
     elif not args.discover and not all(part.isidentifier() for part in args.symbol.split(".")):
@@ -638,10 +639,11 @@ def main(argv: list[str] | None = None) -> int:
                 _print_candidates(blobs)
                 return 0
             status = _status(blobs, name)
-        except subprocess.CalledProcessError as exc:
-            status = f"inconclusive (git {exc.cmd[4]} exit {exc.returncode})"
-        except subprocess.TimeoutExpired as exc:
-            status = f"inconclusive (git {exc.cmd[4]} timed out)"
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+            # A batch launcher receives one quoted command line, not an indexable argument list.
+            operation = "git" if isinstance(exc.cmd, str) else f"git {exc.cmd[4]}"
+            reason = "timed out" if isinstance(exc, subprocess.TimeoutExpired) else f"exit {exc.returncode}"
+            status = f"inconclusive ({operation} {reason})"
         except (OSError, ValueError) as exc:
             status = f"inconclusive (lookup failed: {str(exc)!a})"
     print(f"{prefix}: {status}")

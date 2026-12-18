@@ -86,6 +86,7 @@ if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
 import run_record  # noqa: E402
+from _path_executable import kill_tree, program_command, run_bounded  # noqa: E402
 from _sentinel_io import write_private_text  # noqa: E402
 
 _PLUMBING_TIMEOUT = 30
@@ -231,17 +232,19 @@ def _within_budget(budget: CallBudget | None) -> None:
 
 def _merge_in_progress(git: str, budget: CallBudget | None = None) -> bool:
     """Tell whether a merge is pending (``MERGE_HEAD`` exists), i.e. the index may hold base-side staged content."""
-    done = subprocess.run(  # noqa: S603
-        [git, "rev-parse", "-q", "--verify", "MERGE_HEAD"], capture_output=True, timeout=_timeout(budget)
-    )
+    done = run_bounded(program_command(git, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]), timeout=_timeout(budget))
     return done.returncode == 0
 
 
 def _git_output(git: str, *args: str, budget: CallBudget | None = None) -> bytes:
-    """Read bounded Git plumbing output without executing external diff commands."""
-    return subprocess.run(  # noqa: S603
-        [git, *args], check=True, capture_output=True, timeout=_timeout(budget)
-    ).stdout
+    """Read bounded Git plumbing output without executing external diff commands.
+
+    ``git`` is a path, or a bare name looked up on ``PATH`` alone, never in the current directory; every launch in this
+    module goes through the same lookup.
+    """
+    proc = run_bounded(program_command(git, args), timeout=_timeout(budget))
+    proc.check_returncode()
+    return proc.stdout
 
 
 def _file_record(path: Path, label: str) -> dict[str, str | int]:
@@ -265,10 +268,8 @@ def inspect_repository_hooks(git: str, budget: CallBudget | None = None) -> dict
     each git call when the inspection runs inside a commit (see :class:`CallBudget`).
     """
     hooks_path = os.fsdecode(_git_output(git, "rev-parse", "--git-path", "hooks", budget=budget)).strip()
-    config = subprocess.run(  # noqa: S603
-        [git, "config", "--show-origin", "--get-all", "core.hooksPath"],
-        check=False,
-        capture_output=True,
+    config = run_bounded(
+        program_command(git, ["config", "--show-origin", "--get-all", "core.hooksPath"]),
         timeout=_timeout(budget),
     )
     if config.returncode not in (0, 1):
@@ -658,6 +659,21 @@ def _working_files(git: str, budget: CallBudget | None = None) -> dict[str, tupl
     return state
 
 
+def run_inherited(
+    command: list[str] | str, *, timeout: float, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[bytes]:
+    """Run Git with live terminal output and stop its tree before returning a timeout to the caller."""
+    # launch-ok: inherited stdio needs a dedicated group and kill_tree on expiry.
+    process = subprocess.Popen(command, env=env, start_new_session=os.name != "nt")  # noqa: S603
+    try:
+        code = process.wait(timeout=timeout)  # launch-ok: kill_tree bounds cleanup below.
+    except BaseException:
+        if not kill_tree(process):
+            print("Git interrupted, process tree cleanup unconfirmed", file=sys.stderr)
+        raise
+    return subprocess.CompletedProcess(command, code)
+
+
 def commit_with_hooks(
     git: str, args: list[str], files: list[str] | None, timeout: float, approval: str | None = None
 ) -> int:
@@ -688,8 +704,10 @@ def commit_with_hooks(
     if not approval:
         # one process: it gets the whole budget
         with tempfile.TemporaryDirectory(prefix="resolve-no-hooks-") as empty:
-            return subprocess.run(  # noqa: S603
-                [git, "-c", f"core.hooksPath={empty}", *args], check=False, timeout=timeout, env=env
+            return run_inherited(
+                program_command(git, ["-c", f"core.hooksPath={empty}", *args]),
+                env=env,
+                timeout=timeout,
             ).returncode
     try:
         return _commit_approved(git, args, files, CallBudget.starting_now(timeout), approval, env)
@@ -727,7 +745,7 @@ def _commit_approved(
         selected = [os.fsdecode(name) for name in raw.split(b"\0") if name]
     before = _working_files(git, budget)
     staged_before = _index_entries(git, budget)
-    result = subprocess.run([git, *args], check=False, timeout=budget.remaining(), env=env)  # noqa: S603
+    result = run_inherited(program_command(git, args), env=env, timeout=budget.remaining())
     if result.returncode == 0:
         return 0
     after = _working_files(git, budget)
@@ -745,11 +763,14 @@ def _commit_approved(
         raise RuntimeError("hook changed paths outside the selected files; inspect the tree before continuing")
     if inspect_repository_hooks(git, budget)["sha256"] != approval:
         raise RuntimeError("hook commands/configuration changed during execution; show them and ask again")
-    subprocess.run(  # noqa: S603
-        [git, "--literal-pathspecs", "add", "--", *sorted(changed)], check=True, timeout=_timeout(budget), env=env
+    restage = run_inherited(
+        program_command(git, ["--literal-pathspecs", "add", "--", *sorted(changed)]),
+        env=env,
+        timeout=_timeout(budget),
     )
+    restage.check_returncode()
     print("resolve hooks: restaged hook-modified selected files; retrying commit once", file=sys.stderr)
-    retry = subprocess.run([git, *args], check=False, timeout=budget.remaining(), env=env)  # noqa: S603
+    retry = run_inherited(program_command(git, args), env=env, timeout=budget.remaining())
     if retry.returncode:
         print("resolve hooks: second commit attempt failed; inspect hook output and working tree", file=sys.stderr)
     return retry.returncode

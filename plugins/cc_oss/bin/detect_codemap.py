@@ -54,7 +54,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
-from _path_executable import find_on_path  # noqa: E402
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 from _sentinel_io import write_private_text  # noqa: E402
 
 
@@ -78,13 +78,8 @@ def _check_currency(index_path: Path) -> tuple[str, str]:
         )
         if not currency_bin:
             raise FileNotFoundError("currency probe unavailable")
-        result = subprocess.run(  # noqa: S603 - argv list, no shell
-            [sys.executable, currency_bin, "--index-path", str(index_path)],
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-        data = json.loads(result.stdout.strip())
+        result = run_bounded([sys.executable, currency_bin, "--index-path", str(index_path)], timeout=15)
+        data = json.loads(result.stdout.decode("utf-8").strip())
         if not isinstance(data, dict):
             raise ValueError("currency probe response must be an object")
         status = data.get("status")
@@ -112,15 +107,10 @@ def _project_root() -> Path:
         Absolute project root path (git top-level, else the current directory).
     """
     try:
-        result = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"],  # noqa: S607 - git resolved via PATH on purpose
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
+        result = run_bounded(program_command("git", ["rev-parse", "--show-toplevel"]), timeout=5)
     except (OSError, subprocess.SubprocessError):
         return Path.cwd()
-    top = result.stdout.strip() if result.returncode == 0 else ""
+    top = result.stdout.decode("utf-8").strip() if result.returncode == 0 else ""
     return Path(top) if top else Path.cwd()
 
 

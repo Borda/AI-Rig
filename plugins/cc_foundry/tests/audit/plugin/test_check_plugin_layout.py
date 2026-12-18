@@ -199,17 +199,17 @@ class TestCheckCliValidate:
     The ``claude`` CLI is mocked in both cases: only the decision logic around its presence and timeout is under test.
     """
 
-    @mock.patch("check_plugin_layout.shutil.which", autospec=True, return_value=None)
+    @mock.patch("check_plugin_layout.find_on_path", autospec=True, return_value=None)
     def test_claude_absent_skips(self, mock_which: mock.Mock, tmp_path: Path) -> None:
         """No CLI on PATH is a skip, not a finding."""
         assert cpl.check_cli_validate(tmp_path, timeout=1.0) == 0
 
     @mock.patch(
-        "check_plugin_layout.subprocess.run",
+        "check_plugin_layout.run_bounded",
         autospec=True,
         side_effect=subprocess.TimeoutExpired(cmd="claude", timeout=1.0),
     )
-    @mock.patch("check_plugin_layout.shutil.which", autospec=True, return_value="/usr/bin/claude")
+    @mock.patch("check_plugin_layout.find_on_path", autospec=True, return_value="/usr/bin/claude")
     def test_timeout_degrades_to_skip(
         self, mock_which: mock.Mock, mock_run: mock.Mock, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -256,7 +256,7 @@ class TestCli:
         assert cpl.main() == 0
         assert "⚠ SKIPPED: Check 8" in capsys.readouterr().out
 
-    @mock.patch("check_plugin_layout.shutil.which", autospec=True, return_value=None)
+    @mock.patch("check_plugin_layout.find_on_path", autospec=True, return_value=None)
     def test_broken_plugin_reports_issue_count(
         self, mock_which: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:

@@ -59,7 +59,6 @@ import subprocess
 import sys
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from shutil import which
 from tempfile import NamedTemporaryFile
 
 # Make trusted bin siblings available when the entry point runs under python -I.
@@ -67,6 +66,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 from commit_action_item import GroupMessageFields, build_group_message  # noqa: E402
 from resolve_commit_hooks import CallBudget, commit_with_hooks  # noqa: E402
 
@@ -329,13 +329,11 @@ class Git:
         env = dict(os.environ)
         if index is not None:
             env["GIT_INDEX_FILE"] = str(index)
-        return subprocess.run(  # noqa: S603 - argv list, no shell
-            [self.executable, "--literal-pathspecs", *args],
-            input=stdin,
-            capture_output=True,
-            timeout=self.budget.cap(_PLUMBING_TIMEOUT) if timeout is None else timeout,
-            check=False,
+        return run_bounded(
+            program_command(self.executable, ["--literal-pathspecs", *args]),
             env=env,
+            input=stdin,
+            timeout=self.budget.cap(_PLUMBING_TIMEOUT) if timeout is None else timeout,
         )
 
     def text(self, *args: str, index: Path | None = None, timeout: float | None = None) -> str:
@@ -1191,7 +1189,7 @@ def main(argv: list[str] | None = None) -> int:
         Exit code (see the module docstring).
     """
     args = sys.argv[1:] if argv is None else argv
-    executable = which("git")
+    executable = find_on_path("git")
     if executable is None:
         print("resolve_group_replay: git not found on PATH — no commit created")
         return 1

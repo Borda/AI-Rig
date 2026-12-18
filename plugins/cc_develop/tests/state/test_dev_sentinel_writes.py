@@ -128,7 +128,7 @@ class TestWrapperSentinelsAreLinkSafe:
 class TestSubprocessTimeouts:
     """A child that never returns ends the wrapper with a failure instead of hanging the skill."""
 
-    @mock.patch("dev_codemap_gate.subprocess.run", autospec=True, side_effect=_HUNG)
+    @mock.patch("dev_codemap_gate.run_bounded", autospec=True, side_effect=_HUNG)
     def test_codemap_resolver_timeout_fails_closed(self, mock_run) -> None:
         """A timed-out codemap resolver reports exit 124 so the gate blocks rather than assuming codemap is usable.
 
@@ -138,7 +138,7 @@ class TestSubprocessTimeouts:
 
         assert (result, mock_run.call_args.kwargs["timeout"] > 0) == (("", 124), True)
 
-    @mock.patch("dev_issue_fetch_wrap.subprocess.run", autospec=True, side_effect=_HUNG)
+    @mock.patch("dev_issue_fetch_wrap.run_bounded", autospec=True, side_effect=_HUNG)
     def test_issue_fetch_timeout_returns_exit_124(self, mock_run) -> None:
         """A stalled ``gh`` fetch yields an empty body and exit 124 so callers warn and proceed without context.
 
@@ -148,7 +148,7 @@ class TestSubprocessTimeouts:
 
         assert (result, mock_run.call_args.kwargs["timeout"] > 0) == (("", 124), True)
 
-    @mock.patch("dev_setup_worktree_wrap.subprocess.run", autospec=True, side_effect=_HUNG)
+    @mock.patch("dev_setup_worktree_wrap.run_bounded", autospec=True, side_effect=_HUNG)
     def test_worktree_setup_timeout_returns_no_output(self, mock_run) -> None:
         """A hung worktree setup yields no timestamp, which the wrapper turns into its exit-1 guard.
 

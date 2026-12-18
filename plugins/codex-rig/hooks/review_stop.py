@@ -87,8 +87,14 @@ CONTROLLING_STOP = re.compile(
     r"(?:your|user) (?:decision|answer|approval) is pending|"
     r"(?<!\breviewer )(?:retry|attempt) (?:limit|budget).{0,30}exhaust|"
     r"(?:closed|merged) (?:PR|pull request)|(?:PR|pull request) is (?:closed|merged)|"
-    r"(?:unverified|unavailable|missing) source|source identity is (?:unverified|unavailable)|"
-    r"user.{0,20}(?:stop|pause|cancel)",
+    r"(?:unverified|unavailable|missing) source|source identity is (?:unverified|unavailable)",
+    re.IGNORECASE,
+)
+_PAUSE_ACTION = r"\b(?:stop(?:ped|ping)?|paus(?:e|ed|ing)|cancel(?:led|ed|ling)?|hold|wait(?:ing)?)\b"
+_PAUSE_REQUEST = r"\b(?:at your request|(?:as )?you asked)\b"
+USER_PAUSE = re.compile(
+    rf"\buser.{{0,20}}(?:stop|pause|cancel)|{_PAUSE_ACTION}.{{0,50}}{_PAUSE_REQUEST}|"
+    rf"{_PAUSE_REQUEST}.{{0,50}}{_PAUSE_ACTION}",
     re.IGNORECASE,
 )
 CHECKOUT_WAIT = re.compile(
@@ -103,9 +109,7 @@ DECISION_WAIT = re.compile(
 )
 SELECTION_STATUS = re.compile(r"\bawaiting selection(?=[.,;:*\n]|$)", re.IGNORECASE)
 # The documented blocked or user-stopped remediation handoff also reports findings awaiting selection.
-INCOMPLETE_HANDOFF = re.compile(
-    r"\bremediation remains incomplete\b|\bfirst unmet checkpoint\b|\bat your request\b", re.IGNORECASE
-)
+INCOMPLETE_HANDOFF = re.compile(r"\bremediation remains incomplete\b|\bfirst unmet checkpoint\b", re.IGNORECASE)
 REPLY_INSTRUCTION = re.compile(r"(?:^|[?!.]\s+)(?:please\s+)?(?:reply|choose|select|enter)\s+\S", re.IGNORECASE | re.M)
 ACTION_LABEL = r"approve(?: always)?|deny|hold|continue|skip|stop|resume last(?: one)?|start fresh|new review"
 CHOICE_LINE = re.compile(
@@ -443,15 +447,31 @@ def _enclosing_checkout(cwd: str) -> str:
     return _coordinate(cwd, cwd)
 
 
-def _argv(item: dict, plugin_root: str) -> list[str]:
-    """Recognize only direct packaged launcher calls in known host shell envelopes."""
+def _command_cwd(item: dict, cwd: str) -> str:
+    """Resolve the host directory of a command, including local file URIs."""
+    command_cwd = item.get("cwd")
+    if not isinstance(command_cwd, str):
+        return ""
+    if command_cwd.startswith("file://"):
+        uri = urlsplit(command_cwd)
+        if uri.netloc:
+            return ""
+        command_cwd = unquote(uri.path)
+        if re.match(r"^/[A-Za-z]:/", command_cwd):
+            command_cwd = command_cwd[1:]
+    return _coordinate(command_cwd, cwd)
+
+
+def _shell_words(item: dict, windows: bool, *, handover: bool = False) -> list[str]:
+    """Parse literal arguments only in the expected host shell."""
     command = item.get("command")
     if not isinstance(command, list) or not all(isinstance(part, str) for part in command):
         return []
     if len(command) != 3:
         return []
     shell = command[0].replace("\\", "/").rsplit("/", 1)[-1].lower()
-    windows = shell in {"pwsh", "pwsh.exe", "powershell", "powershell.exe"}
+    if windows != (shell in {"pwsh", "pwsh.exe", "powershell", "powershell.exe"}):
+        return []
     if (windows and command[1].lower() != "-command") or (
         not windows and (shell not in {"bash", "sh", "zsh"} or command[1] not in {"-c", "-lc"})
     ):
@@ -460,7 +480,11 @@ def _argv(item: dict, plugin_root: str) -> list[str]:
     if windows and source.startswith("& "):
         source = source[2:]
     # Only a literal direct call is understood; shell evaluation is never attempted.
-    if any(character in source for character in ";&|<>`$\n\r"):
+    literal = source
+    if handover:
+        # A quoted directory may include shell punctuation. Never accept expansion or a second command.
+        literal = re.sub(r"'[^'\r\n]*'|\"[^\"$`\r\n]*\"", "", source)
+    if any(character in literal for character in ";&|<>`$\n\r"):
         return []
     if windows:
         # Keep a quoted PowerShell option value attached to its equals-form key
@@ -480,6 +504,13 @@ def _argv(item: dict, plugin_root: str) -> list[str]:
         args = [
             part[1:-1] if len(part) >= 2 and part[0] in {'"', "'"} and part[-1] == part[0] else part for part in args
         ]
+    return args
+
+
+def _argv(item: dict, plugin_root: str) -> list[str]:
+    """Recognize only direct packaged launcher calls in known host shell envelopes."""
+    windows = bool(PureWindowsPath(plugin_root).drive)
+    args = _shell_words(item, windows)
     if len(args) < 2:
         return []
     path_type = PureWindowsPath if windows else PurePosixPath
@@ -547,6 +578,12 @@ def _linked_worktree_batch(item: dict, output: str, plugin_root: str, review_sco
     run = _coordinate(first[4], plugin_root)
     if _coordinate(last[4], plugin_root) != run + "/remediation-worktree.json":
         return [], ""
+    remainder = _after_remediation_start(output, run, plugin_root)
+    return (last, remainder) if remainder is not None else ([], "")
+
+
+def _after_remediation_start(output: str, run: str, cwd: str) -> str | None:
+    """Return any batched output after a verified parent allocation receipt."""
     try:
         raw = _host_output(output).strip()
         receipt, end = json.JSONDecoder().raw_decode(raw)
@@ -556,13 +593,12 @@ def _linked_worktree_batch(item: dict, output: str, plugin_root: str, review_sco
             and receipt.get("state") == "incomplete"
             and receipt.get("checkpoint") == "allocated"
             and isinstance(receipt.get("run_state"), str)
-            and _coordinate(receipt["run_state"], plugin_root) == run + "/run-state.json"
+            and _coordinate(receipt["run_state"], cwd) == run + "/run-state.json"
         ):
-            # The normal allocation branch still checks the exact active run, checkout and claim.
-            return last, raw[end:].strip()
+            return raw[end:].strip()
     except ValueError:
         pass
-    return [], ""
+    return None
 
 
 def _checkout_slot_receipt(
@@ -824,7 +860,7 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
     if not all(isinstance(value, str) and value for value in (session, turn, cwd, message, plugin_root)):
         return {}
     message = _question_body(message)
-    if message is None:
+    if message is None or USER_PAUSE.search(message):
         return {}
     delivery_only = DECISION_WAIT.search(message) is not None
     stop_prose = DECISION_WAIT.sub("", message)
@@ -832,6 +868,12 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
     # A stop handoff keeps its status wording, so the wait stays controlling as before selection recovery existed.
     if not INCOMPLETE_HANDOFF.search(message):
         stop_prose, selection_status = SELECTION_STATUS.subn("", stop_prose)
+    # Only a standalone status can defer to a joined review. Other prose may report a user pause.
+    result_wait = re.fullmatch(
+        r"(?:(?:I am|I['’]m|the remediation run is) )?waiting for its result[.!]?", message.strip(), re.I
+    )
+    if result_wait:
+        stop_prose = ""
     # A typed fallback can end a turn independently of any wait-status wording.
     # Inspect the terminal block so earlier evidence and ordinary lists of checks do not become a menu.
     terminal_block = message.rstrip().rsplit("\n\n", 1)[-1]
@@ -854,6 +896,7 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
     unconfirmed_remediation = ""
     checked_run = checked_scope_digest = ""
     active = False
+    pending_delivery = None
     runs: dict[str, str] = {}
     superseded_reviews: set[str] = set()
     owner = ""
@@ -1049,6 +1092,7 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
         kind = data.get("type")
         if record.get("type") == "event_msg" and kind == "task_started":
             active = data.get("turn_id") == turn
+            pending_delivery = None
             runs.clear()
             superseded_reviews.clear()
             review_cwd = checkout_root
@@ -1292,6 +1336,21 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
         ):
             # A completed read-only lookup supplies no workflow receipt or user decision.
             continue
+        # Reading the validated handover is part of delivery. Other subsequent work may have already
+        # handled or blocked the decision, so only retain it across an exact read of this run's report.
+        if pending_delivery and item_type == "CommandExecution" and item.get("exit_code") == 0:
+            run = pending_delivery[0]
+            windows = bool(PureWindowsPath(run).drive)
+            words = _shell_words(item, windows, handover=True)
+            read = ["Get-Content", "-LiteralPath"] if windows else ["cat"]
+            directory = _command_cwd(item, cwd)
+            if (
+                directory
+                and words[:-1] == read
+                and _coordinate(words[-1], directory) == _coordinate(f"{run}/final.md", directory)
+            ):
+                continue
+        pending_delivery = None
         if item_type == "FileChange":
             # Artifact writes (for example the review blueprint) emit this receipt.
             # A completed edit neither finishes the workflow nor requests a pause.
@@ -1395,17 +1454,9 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
             if not args:
                 continue
             batched_creation = True
-        command_cwd = item.get("cwd")
-        if not isinstance(command_cwd, str):
+        command_cwd = _command_cwd(item, cwd)
+        if not command_cwd:
             return {}
-        if command_cwd.startswith("file://"):
-            uri = urlsplit(command_cwd)
-            if uri.netloc:
-                return {}
-            command_cwd = unquote(uri.path)
-            if re.match(r"^/[A-Za-z]:/", command_cwd):
-                command_cwd = command_cwd[1:]
-        command_cwd = _coordinate(command_cwd, cwd)
         command_checkout = checkout_for(command_cwd)
         helper = _coordinate(args[1], plugin_root)
         finder = helper == _coordinate("shared/find-review-report.py", plugin_root)
@@ -1972,6 +2023,22 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
                     ):
                         diagnostic_run = ""
         elif helper == _coordinate("shared/remediation_finalize.py", plugin_root):
+            # Joined review precedes the delivery checkout and parent promotion.
+            if (
+                admitted_pr
+                and owner == "code-remediate"
+                and remediation_pr is not None
+                and len(args) == 7
+                and args[2:4] == ["start", "--run"]
+                and _coordinate(args[4], command_cwd) == remediation_pr[0]
+                and args[5] == "--joined-review"
+                and args[6].lower() == review_scope
+                and item["status"] == "completed"
+                and exit_code == 0
+                and _after_remediation_start(output, remediation_pr[0], command_cwd) == ""
+            ):
+                linked_remediation_run = remediation_pr[0]
+                continue
             if args[2:3] != ["finalize"] or "--promote" not in args or args.count("--run") != 1:
                 continue
             index = args.index("--run") + 1
@@ -1985,6 +2052,27 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
                 if args.count("--skill") != 1 or index >= len(args) or args[index] != "code-remediate":
                     continue
             if runs.get(run) == "code-remediate":
+                # Only the owning finalizer can report an outstanding post-promotion checkpoint.
+                try:
+                    receipt = json.loads(_host_output(output))
+                except ValueError:
+                    receipt = None
+                if isinstance(receipt, dict) and isinstance(receipt.get("next_action"), dict):
+                    if (
+                        item["status"] == "completed"
+                        and "--no-publication-offer" not in args
+                        and receipt.get("status") == "pass"
+                        and receipt.get("promoted") is True
+                        and isinstance(receipt.get("result"), str)
+                        and _coordinate(receipt["result"], command_cwd) == f"{run}/result.json"
+                        and receipt["next_action"].get("owner") == "code-remediate"
+                        and receipt["next_action"].get("checkpoint")
+                        in ("post-delivery-publication", "remediation-recovery")
+                    ):
+                        pending_delivery = (
+                            receipt["result"].replace("\\", "/").rsplit("/", 1)[0],
+                            receipt["next_action"]["checkpoint"],
+                        )
                 del runs[run]
     # A later helper invocation cannot transfer ownership of the original workflow.
     if not active or pending_questions:
@@ -1993,6 +2081,8 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
         terminal_block.strip("`* ").startswith(REMEDIATION_QUESTIONS)
         or len(set(REMEDIATION_MENU_OPTION.findall(terminal_block.lower()))) >= 2
     ):
+        return {}
+    if result_wait and (owner != "code-remediate" or runs.get(linked_review_run) != "code-review"):
         return {}
     checkout_state = checkout.state if checkout is not None else ""
     if checkout_state == "stop" or (
@@ -2036,6 +2126,34 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
                 "Follow intake's checkout and PR state requirements before dependent work. Finish reconciling the "
                 "authorized findings inventory and present the scope question with its actionable choices. "
                 "Keep selection and implementation pending until an explicit answer."
+            ),
+        }
+    if (
+        pending_delivery
+        and not INCOMPLETE_HANDOFF.search(message)
+        and not continued
+        and owner == "code-remediate"
+        and not runs
+        and checkout_state not in {"peer", "available"}
+        and not delivery_only
+        and not TERMINAL_QUESTION.search(terminal_block)
+    ):
+        if pending_delivery[1] == "remediation-recovery":
+            return {
+                "decision": "block",
+                "reason": (
+                    f"{UNFINISHED_DIAGNOSTIC}{CONTROLLING_PAUSE} The promoted report lists agent-owned work. "
+                    "Check what is actually feasible within scope and continue it now using the owning recovery route. "
+                    "Preserve the report. If a boundary remains, explain who can clear it and what allows resumption."
+                ),
+            }
+        return {
+            "decision": "block",
+            "reason": (
+                f"{UNFINISHED_DIAGNOSTIC}{CONTROLLING_PAUSE} Local promotion left the publication gate pending. "
+                "Check the same delivery and any existing decision first. If eligible, show the validated handover "
+                "and open the standard Approve / Deny question once. Never repeat an offer or attempt. "
+                "If ineligible, explain the failed check and the next safe action."
             ),
         }
     writer_held = (

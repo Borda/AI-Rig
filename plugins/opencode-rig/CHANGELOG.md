@@ -2,6 +2,14 @@
 
 All notable changes to this package are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.21.1
+
+- **Review loop origin**: a finding is attributed to a resolver edit only with causal evidence, and the replacement-run guide relabels a carried regression so it does not stop the new run. A loop record is validated against the replayed history before it is appended, and a replacement run must list every open finding of the stopped run.
+- **Loop state**: a finding rejected with a replacement keeps its generation limit across replay rounds.
+- **Changelog entry comes first**: the intended change is recorded under `## Unreleased` as `- TODO:` once planned, becomes `- WIP:` when work starts and the final entry after verification, written before the scope check and the gates, and the plan lists the changelog as an in-scope surface, so delegated or interrupted work no longer ships without one.
+- **No tests of static content**: the builder and verifier no longer write or request tests that only check a CI YAML, config, manifest, Markdown or source file for lines or keywords; tests cover runtime behaviour.
+- **Deprecated APIs flagged**: the builder role no longer adds a deprecated API silently; when no current alternative exists it flags the use and asks you to approve it before keeping it.
+
 ## 0.21.0
 
 - Release handovers separate release-scope findings from pre-existing findings. Even nits in scope block readiness until fixed or explicitly waived by name in this run. A vulnerability in a shipped dependency is deferred without blocking only if the published baseline is a stable release tag, the release changes no declared requirement or locked package, no requirement moved between extras, and the range changes no `poetry.lock`, `requirements*.txt` or `setup.cfg`. Failed required gates always block, even at the baseline, count as open release-scope findings and cannot be waived or deferred.

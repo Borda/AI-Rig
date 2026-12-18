@@ -771,7 +771,7 @@ class TestMain:
         assert main(["--plugins-dir", str(project / "plugins"), "--cache-dir", str(cache_dir)]) == 0
         assert "SECURITY" not in capsys.readouterr().err
 
-    @mock.patch("check_routing_links.subprocess.run", autospec=True, side_effect=FileNotFoundError("git"))
+    @mock.patch("check_routing_links.run_bounded", autospec=True, side_effect=FileNotFoundError("git"))
     def test_project_root_falls_back_to_cwd_when_git_is_missing(
         self, mock_run: mock.MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

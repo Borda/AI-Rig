@@ -38,7 +38,6 @@ import sys
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from shutil import which
 
 #: Sibling import: bin/ is not a package. Putting it on the path resolves the private writer whether this file runs as
 #: a script, under the test conftest, or as a doctest module.
@@ -46,6 +45,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 from _sentinel_io import write_private_text  # noqa: E402
 
 
@@ -202,7 +202,7 @@ def compute_drift(updated_at: str, report_mtime: int | None) -> bool:
 
 
 def _resolve(cmd: str) -> str:
-    """Resolve a CLI tool to its absolute path.
+    """Resolve a CLI tool to its absolute path, never to a same-named file that merely sits in the current directory.
 
     Args:
         cmd: Bare executable name (e.g. ``"gh"``).
@@ -216,7 +216,7 @@ def _resolve(cmd: str) -> str:
     Examples:
         No doctest — environment-dependent; covered by pytest with monkeypatch.
     """
-    p = which(cmd)
+    p = find_on_path(cmd)
     if p is None:
         raise FileNotFoundError(f"executable not found on PATH: {cmd}")
     return p
@@ -240,19 +240,13 @@ def _gh_issue_lookup(gh: str, number: str, timeout: int, repo: str | None = None
     """
     target = repo or "{owner}/{repo}"  # gh expands the placeholders from the working directory
     try:
-        result = subprocess.run(  # noqa: S603
-            [gh, "api", f"repos/{target}/issues/{number}"],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=timeout,
-        )
+        result = run_bounded(program_command(gh, ["api", f"repos/{target}/issues/{number}"]), timeout=timeout)
     except subprocess.TimeoutExpired:
         return None
     if result.returncode != 0 or not result.stdout.strip():
         return None
     try:
-        return json.loads(result.stdout)
+        return json.loads(result.stdout.decode("utf-8"))
     except json.JSONDecodeError:
         return None
 
@@ -271,23 +265,22 @@ def _gh_discussion_lookup(gh: str, number: str, timeout: int, repo: str | None =
     """
     owner, _, name = (repo or "{owner}/{repo}").partition("/")
     try:
-        result = subprocess.run(  # noqa: S603
-            [
+        result = run_bounded(
+            program_command(
                 gh,
-                "api",
-                "graphql",
-                "-f",
-                f"query={_DISCUSSION_QUERY}",
-                "-f",
-                f"owner={owner}",
-                "-f",
-                f"repo={name}",
-                "-F",
-                f"number={number}",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
+                [
+                    "api",
+                    "graphql",
+                    "-f",
+                    f"query={_DISCUSSION_QUERY}",
+                    "-f",
+                    f"owner={owner}",
+                    "-f",
+                    f"repo={name}",
+                    "-F",
+                    f"number={number}",
+                ],
+            ),
             timeout=timeout,
         )
     except subprocess.TimeoutExpired:
@@ -295,7 +288,7 @@ def _gh_discussion_lookup(gh: str, number: str, timeout: int, repo: str | None =
     if result.returncode != 0 or not result.stdout.strip():
         return None
     try:
-        payload = json.loads(result.stdout)
+        payload = json.loads(result.stdout.decode("utf-8"))
     except json.JSONDecodeError:
         return None
     discussion = payload.get("data", {}).get("repository", {}).get("discussion")

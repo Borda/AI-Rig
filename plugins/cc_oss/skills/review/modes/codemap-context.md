@@ -1,4 +1,4 @@
-<!-- file: codemap-context.md — consumers: review/SKILL.md -->
+<!-- file: codemap-context.md — consumers: review/SKILL.md, review/modes/scope-context.md -->
 
 <!-- oss:review Step 1 — executed via: > loads: modes/codemap-context.md; gated on CODEMAP_ENABLED=true -->
 
@@ -53,11 +53,41 @@ if [ "$CODEMAP_ENABLED" = "true" ] && command -v codemap-py >/dev/null 2>&1; the
         _CONTEXT_RC=$?
         printf '%s\n' "$_CONTEXT_ERR_TEXT" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_CONTEXT_ERR" - || exit $?
         # review depth from code path, not diff size — overrides Step 1's fail-safe FULL default; stdout to sentinel, not stage. Unavailable record, error answer, stale/root-mismatch index → FULL with that cause named; text-search fallback is evidence only, never the tier
+        _CONTEXT_USE=""
         if [ -s "$_CONTEXT_JSON" ]; then
-            _DIFF_IMPACT_JSON=$(jq -c '.diff_impact // empty' "$_CONTEXT_JSON" 2>/dev/null)
-            printf '%s\n' "$_DIFF_IMPACT_JSON"
-            jq -c '{context: .status, cause, detail, index: .index.action, degraded_reasons}' "$_CONTEXT_JSON" 2>/dev/null
-            jq -e '.fallback != null' "$_CONTEXT_JSON" >/dev/null 2>&1 && echo "#### Text-search fallback (method: text-search, confidence: low — candidate files, not resolved edges; zero hits = unknown, never no impact)" && jq -c '.fallback | {modules: [(.modules // [])[] | {path, importer_files, importer_truncated}], symbols: [(.symbols // [])[] | {name, path, reference_files, reference_truncated}], not_covered}' "$_CONTEXT_JSON" 2>/dev/null
+            # Validate the single record before staging any evidence for the dimension agents.
+            # Non-Python scope is decided from the diff before the provider reads Git HEAD.
+            _CONTEXT_USE=$(jq -bsr --arg head "$_PR_HEAD_SHA" '
+                select(length == 1) | .[0] |
+                select(.schema == "codemap-py.structural-context"
+                    and ($head | test("^([0-9a-f]{40}|[0-9a-f]{64})$"))
+                    and .expected_head == $head) |
+                if .status == "not-applicable" and .cause == "non-python-scope" then "not-applicable"
+                elif .status == "unavailable" and .head == null then "unavailable"
+                elif .head != $head then empty
+                elif .status == "unavailable" then
+                    if .cause == "head-mismatch" then "head-mismatch"
+                    elif (.cause | IN("codemap-timeout", "index-missing", "index-stale", "index-root-mismatch",
+                                      "index-busy", "index-build-failed", "query-failed")) then "fallback"
+                    else "unavailable" end
+                elif (.status == "available" or .status == "degraded")
+                    and (.index.path | type == "string" and length > 0)
+                    and (.root | type == "string" and length > 0)
+                then "impact" else empty end
+            ' "$_CONTEXT_JSON" 2>/dev/null) || _CONTEXT_USE=""
+            _DIFF_IMPACT_JSON=""
+            if [ "$_CONTEXT_USE" = impact ]; then
+                _DIFF_IMPACT_JSON=$(jq -c '.diff_impact // empty' "$_CONTEXT_JSON" 2>/dev/null)
+                printf '%s\n' "$_DIFF_IMPACT_JSON"
+            fi
+            if [ -n "$_CONTEXT_USE" ]; then
+                jq -c '{context: .status, cause, detail, index: .index.action, degraded_reasons}' "$_CONTEXT_JSON" 2>/dev/null
+            else
+                echo "diff-impact unavailable: unverified structural-context record"
+            fi
+            if [ "$_CONTEXT_USE" = fallback ]; then
+                jq -e '.fallback != null' "$_CONTEXT_JSON" >/dev/null 2>&1 && echo "#### Text-search fallback (method: text-search, confidence: low — candidate files, not resolved edges; zero hits = unknown, never no impact)" && jq -c '.fallback | {modules: [(.modules // [])[] | {path, importer_files, importer_truncated}], symbols: [(.symbols // [])[] | {name, path, reference_files, reference_truncated}], not_covered}' "$_CONTEXT_JSON" 2>/dev/null
+            fi
             python -I "$PLUGIN_ROOT/bin/review_impact_tier.py" --context-record "$_CONTEXT_JSON" --expect-head "$_PR_HEAD_SHA" 2>/dev/null | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-review-impact-${CLEAN_ARGS}-${CSID}" - || exit $?
         elif [ "$_CONTEXT_RC" = 127 ]; then
             _DIFF_IMPACT_JSON=""
@@ -87,14 +117,7 @@ if [ "$CODEMAP_ENABLED" = "true" ] && command -v codemap-py >/dev/null 2>&1; the
         echo
         echo "### Changed-function callers (fn-rdeps/fn-blast)"
         # The context record supplies both the query targets and the index that verified their head.
-        if jq -be --arg head "$_PR_HEAD_SHA" '
-            .schema == "codemap-py.structural-context"
-            and ($head | test("^([0-9a-f]{40}|[0-9a-f]{64})$"))
-            and .head == $head and .expected_head == $head
-            and (.status == "available" or .status == "degraded")
-            and (.index.path | type == "string" and length > 0)
-            and (.root | type == "string" and length > 0)
-        ' "$_CONTEXT_JSON" >/dev/null 2>&1; then
+        if [ "$_CONTEXT_USE" = impact ]; then
             _REVIEWED_INDEX=$(jq -br '.index.path' "$_CONTEXT_JSON")
             _REVIEWED_INDEX_DIR=$(jq -br '.index.dir // empty' "$_CONTEXT_JSON")
             _REVIEWED_ROOT=$(jq -br '.root' "$_CONTEXT_JSON")
@@ -127,6 +150,12 @@ if [ "$CODEMAP_ENABLED" = "true" ] && command -v codemap-py >/dev/null 2>&1; the
             done
         elif [ ! -s "$_CONTEXT_JSON" ]; then
             echo "caller evidence unavailable: no structural-context record"
+        elif [ "$_CONTEXT_USE" = not-applicable ]; then
+            echo "caller evidence not applicable: non-Python scope"
+        elif [ "$_CONTEXT_USE" = fallback ] || [ "$_CONTEXT_USE" = unavailable ]; then
+            echo "caller evidence unavailable: structural index unavailable"
+        elif [ -z "$_CONTEXT_USE" ]; then
+            echo "caller evidence unavailable: unverified structural-context record"
         else
             echo "caller evidence unavailable: checkout not at reviewed head"
         fi
@@ -149,7 +178,7 @@ These query families feed exactly one dimension each; under default `FANOUT_MAX`
 - documentation dimension in the final lineup (merged lint+docs unit led by `foundry:linting-expert`, or standalone `foundry:doc-scribe`) → run the docs block
 - neither → skip both; the staged context is already complete
 
-The batch and its per-query fallbacks always use `--no-heal`. Stale answers are staged as unavailable.
+When both blocks apply, finish qa before starting docs. Each append replaces the same stage file, so concurrent writes can lose a section. The batch and its per-query fallbacks always use `--no-heal`. Stale answers are staged as unavailable.
 
 qa block (mock coverage v4.1 + test gaps v4.2):
 
@@ -166,7 +195,7 @@ IFS= read -r CODEMAP_CONTEXT_STAGE < "${TMPDIR:-/tmp}/oss-review-codemap-context
 IFS= read -r _SNAP_DIR 2>/dev/null < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" || _SNAP_DIR=""
 # helper: record must match the reviewed head, else stages the unavailable line; queries only that index; idempotent on resume
 # An empty operand cannot name a regular snapshot, so the helper stages unavailable evidence without a query.
-python -I "$PLUGIN_ROOT/bin/codemap_batch.py" supplement qa --context "${TMPDIR:-/tmp}/oss-review-codemap-structural-${CLEAN_ARGS}-${CSID}.json" --snapshot "${_SNAP_DIR:+$_SNAP_DIR/pr-meta.json}" --stage "$CODEMAP_CONTEXT_STAGE" >> "$CODEMAP_CONTEXT_STAGE";  # timeout: 330000
+( set -o pipefail; python -I "$PLUGIN_ROOT/bin/codemap_batch.py" supplement qa --context "${TMPDIR:-/tmp}/oss-review-codemap-structural-${CLEAN_ARGS}-${CSID}.json" --snapshot "${_SNAP_DIR:+$_SNAP_DIR/pr-meta.json}" --stage "$CODEMAP_CONTEXT_STAGE" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --append "$CODEMAP_CONTEXT_STAGE" - ) || exit $?;  # timeout: 330000
 ```
 
 docs block (stale doc refs v4.5 + doc coverage v4.4):
@@ -184,7 +213,7 @@ IFS= read -r CODEMAP_CONTEXT_STAGE < "${TMPDIR:-/tmp}/oss-review-codemap-context
 IFS= read -r _SNAP_DIR 2>/dev/null < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" || _SNAP_DIR=""
 # helper: record must match the reviewed head, else stages the unavailable line; queries only that index; idempotent on resume
 # An empty operand cannot name a regular snapshot, so the helper stages unavailable evidence without a query.
-python -I "$PLUGIN_ROOT/bin/codemap_batch.py" supplement docs --context "${TMPDIR:-/tmp}/oss-review-codemap-structural-${CLEAN_ARGS}-${CSID}.json" --snapshot "${_SNAP_DIR:+$_SNAP_DIR/pr-meta.json}" --stage "$CODEMAP_CONTEXT_STAGE" >> "$CODEMAP_CONTEXT_STAGE";  # timeout: 330000
+( set -o pipefail; python -I "$PLUGIN_ROOT/bin/codemap_batch.py" supplement docs --context "${TMPDIR:-/tmp}/oss-review-codemap-structural-${CLEAN_ARGS}-${CSID}.json" --snapshot "${_SNAP_DIR:+$_SNAP_DIR/pr-meta.json}" --stage "$CODEMAP_CONTEXT_STAGE" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --append "$CODEMAP_CONTEXT_STAGE" - ) || exit $?;  # timeout: 330000
 ```
 
 `codemap_available=true`: Step 2 copies `$CODEMAP_CONTEXT_STAGE` to `$RUN_DIR/codemap-context.md` after `$RUN_DIR` created. Every dimension-agent spawn prompt in Step 2 must then include a literal block (substituted from `$RUN_DIR/codemap-context.md`):

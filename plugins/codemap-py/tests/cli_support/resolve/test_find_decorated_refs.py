@@ -16,6 +16,7 @@ import find_decorated_refs
 import pytest
 
 _SCRIPT = Path(find_decorated_refs.__file__)
+_requires_except_star = pytest.mark.skipif(sys.version_info < (3, 11), reason="except* requires Python 3.11")
 
 #: Two classes: ``Other`` (lines 1-5) and ``Selected`` (lines 6-14); the bound ``"6 14"`` selects ``Selected``.
 _PROPERTY_SOURCE = (
@@ -82,8 +83,8 @@ def test_property_hits_follow_class_bound(tmp_path: Path, capsys, bound: str, na
     assert out.splitlines() == [f"{source}:{n}:{_PROPERTY_SOURCE.split(chr(10))[n - 1]}" for n in expected]
 
 
-def test_property_survives_optional_rebinding(tmp_path: Path, capsys) -> None:
-    """A branch-local replacement hides the getter only along paths taking that branch."""
+def test_property_requires_agreement_after_optional_rebinding(tmp_path: Path, capsys) -> None:
+    """A replacement on one reachable path makes the later setter ambiguous."""
     text = (
         "class C:\n    @property\n    def old(self): ...\n"
         "    if TYPE_CHECKING:\n        old = property()\n"
@@ -92,7 +93,7 @@ def test_property_survives_optional_rebinding(tmp_path: Path, capsys) -> None:
     )
     source = _write(tmp_path / "provider.py", text)
     result = _run(capsys, "--kind", "property", "--file", source, "--name", "old", "--class-name", "C")
-    assert result == (0, f"{source}:8:    @old.setter\n", "")
+    assert result == (0, "", "")
 
 
 def test_property_ignores_other_names_and_getters(tmp_path: Path, capsys) -> None:
@@ -140,6 +141,79 @@ def test_overload_hits_are_definition_lines_inside_bound(
     assert out.splitlines() == [f"{source}:{n}:{lines[n - 1]}" for n in expected]
 
 
+@pytest.mark.parametrize(
+    ("statement", "filename", "compat", "hit"),
+    [
+        pytest.param(
+            "from compat import overload", "compat.py", "from typing import overload\n", True, id="sibling-export"
+        ),
+        pytest.param(
+            "from . import overload", "__init__.py", "from typing import overload\n", True, id="package-export"
+        ),
+        pytest.param(
+            "from . import compat; overload = compat.overload",
+            "compat.py",
+            "from typing import overload\n",
+            True,
+            id="relative-module-export",
+        ),
+        pytest.param(
+            "from .compat import overload",
+            "compat.pyi",
+            "from typing_extensions import overload as overload\n",
+            True,
+            id="relative-export",
+        ),
+        pytest.param(
+            "from compat import overload", "compat.py", "def overload(fn): return fn\n", False, id="unrelated-decorator"
+        ),
+        pytest.param(
+            "from compat import overload",
+            "compat.py",
+            "if flag: from typing import overload\nelse: from custom import overload\n",
+            False,
+            id="ambiguous-reexport",
+        ),
+        pytest.param(
+            "from compat import overload",
+            "compat.py",
+            "from typing import overload\noverload = other\n",
+            False,
+            id="shadowed-export",
+        ),
+    ],
+)
+def test_stub_overload_reexport(tmp_path: Path, capsys, statement: str, filename: str, compat: str, hit: bool) -> None:
+    """Resolve local re-exports statically, keeping only the selected class's genuine overloads."""
+    source = _write(tmp_path / "module.py", "class C:\n    def new(self, x): return x\n")
+    _write(tmp_path / "__init__.py", "")
+    _write(tmp_path / filename, compat + "raise AssertionError('must never import the module')\n")
+    stub = _write(
+        tmp_path / "module.pyi",
+        f"{statement}\nclass C:\n    @overload\n    def old(self, x: int): ...\n"
+        "    @overload\n    def old(self, x: str): ...\nclass D:\n    @overload\n    def old(self): ...\n",
+    )
+    expected = f"{stub}:4:    def old(self, x: int): ...\n{stub}:6:    def old(self, x: str): ...\n" if hit else ""
+    result = _run(capsys, "--kind", "overload", "--file", source, "--name", "old", "--class-name", "C")
+    assert result == (0, expected, "")
+
+
+@pytest.mark.parametrize("module", ["compat", pytest.param("m" * 300, id="oversized-module-name")])
+def test_unusable_neighbor_preserves_direct_overload(tmp_path: Path, capsys, module: str) -> None:
+    """A failed re-export probe must leave unrelated, verifiable hits intact."""
+    _write(tmp_path / "compat.py", "print 'legacy'\n")
+    source = _write(
+        tmp_path / "provider.py",
+        f"import {module} as other\n@other.overload\ndef old(x: int): ...\n"
+        "from typing import overload\n@overload\ndef old(x: str): ...\n",
+    )
+    assert _run(capsys, "--kind", "overload", "--file", source, "--name", "old") == (
+        0,
+        f"{source}:6:def old(x: str): ...\n",
+        "",
+    )
+
+
 def test_range_selects_same_class_in_stub(tmp_path: Path, capsys) -> None:
     """Source line numbers identify the class whose name selects the stub scope."""
     source = _write(tmp_path / "provider.py", _OVERLOAD_SOURCE)
@@ -160,6 +234,23 @@ def test_range_selects_same_class_in_stub(tmp_path: Path, capsys) -> None:
 @pytest.mark.parametrize(
     ("prefix", "hit"),
     [
+        pytest.param(
+            "from typing import overload\ndef replace():\n    global overload\n    overload = print\nreplace()",
+            False,
+            id="global-write",
+        ),
+        pytest.param(
+            "from typing import overload\ndef replace():\n    global overload\n    del overload\n"
+            "replace()\nmark = overload\noverload = mark",
+            False,
+            id="global-delete-before-copy",
+        ),
+        pytest.param(
+            "from typing import overload\ntype overload = int",
+            False,
+            id="type-alias",
+            marks=pytest.mark.skipif(sys.version_info < (3, 12), reason="type statements require Python 3.12"),
+        ),
         pytest.param("from typing import overload\nif False: overload = None", True, id="dead-assignment"),
         pytest.param("from cache import overload\nif False: from typing import overload", False, id="dead-import"),
         pytest.param("from typing import overload\noverload: object", True, id="annotation"),
@@ -239,6 +330,107 @@ def test_stub_is_skipped_when_definition_file_is_not_py(tmp_path: Path, capsys) 
         pytest.param("import typing as t\n@t.overload\ndef old(x): ...\n", [3], id="module-alias"),
         pytest.param("from typing import overload as ov\n@ov\ndef old(x): ...\n", [3], id="name-alias"),
         pytest.param(
+            "if TYPE_CHECKING: from typing import overload as ov\nelse: from custom import deco as ov\n"
+            "@ov\ndef old(): ...\n",
+            [],
+            id="conflicting-branches",
+        ),
+        pytest.param(
+            "if flag: from typing import overload as mark\n@mark\ndef old(): ...\n",
+            [],
+            id="missing-branch-binding",
+        ),
+        pytest.param(
+            "if flag: from typing import overload as ov\nelse: from typing_extensions import overload as ov\n"
+            "@ov\ndef old(): ...\n",
+            [4],
+            id="agreeing-branches",
+        ),
+        pytest.param(
+            "mark = overload\nif (mark := deco): pass\n@mark\ndef old(): ...\n",
+            [],
+            id="condition-rebinds-alias",
+        ),
+        pytest.param("mark = overload\n(mark := deco)\n@mark\ndef old(): ...\n", [], id="expression-rebinds-alias"),
+        pytest.param("if (mark := overload):\n    @mark\n    def old(): ...\n", [3], id="test-binds-known-alias"),
+        pytest.param(
+            "match value:\n    case 1: mark = other\n    case _: mark = overload\n@mark\ndef old(): ...\n",
+            [],
+            id="conflicting-match-arms",
+        ),
+        pytest.param(
+            "mark = overload\nwhile (mark := deco):\n    @mark\n    def old(): ...\n    break\n",
+            [],
+            id="loop-test-before-body",
+        ),
+        pytest.param(
+            "while flag: mark = overload\n@mark\ndef old(): ...\n",
+            [],
+            id="zero-iterations",
+        ),
+        pytest.param("from custom import *\n@overload\ndef old(): ...\n", [], id="unknown-wildcard"),
+        pytest.param("from typing import *\n@overload\ndef old(): ...\n", [3], id="typing-wildcard"),
+        pytest.param(
+            "from typing import overload as final\nfrom typing import *\n@final\ndef old(): ...\n",
+            [],
+            id="typing-wildcard-replaces-alias",
+        ),
+        pytest.param(
+            "mark = overload\nfor i in range(2):\n    @mark\n    def old(): ...\n    mark = custom\n",
+            [],
+            id="loop-rebinds-before-next-iteration",
+        ),
+        pytest.param(
+            "import typing\noverload = typing.overload\n@overload\ndef old(x: int): ...\n"
+            "@overload\ndef old(x: str): ...\n",
+            [4, 6],
+            id="assigned-overload",
+        ),
+        pytest.param(
+            "import typing_extensions as t\nmark: object = t.overload\nalias = mark\nmark = None\n"
+            "@alias\ndef old(x): ...\n@mark\ndef old(y): ...\n",
+            [6],
+            id="assigned-alias-survives-rebinding",
+        ),
+        pytest.param(
+            "import registry as typing\noverload = typing.overload\n@overload\ndef old(x): ...\n",
+            [],
+            id="assigned-foreign-overload",
+        ),
+        pytest.param(
+            "try:\n    from typing import overload\nexcept ImportError:\n    def overload(fn): return fn\n"
+            "@overload\ndef old(x: int): ...\n@overload\ndef old(x: str): ...\n",
+            [],
+            id="overload-import-with-fallback",
+        ),
+        pytest.param(
+            "try:\n    from typing import overload as mark\nexcept ImportError:\n"
+            "    @mark\n    def old(): ...\nelse:\n    @mark\n    def old(): ...\nfinally:\n    mark = None\n"
+            "@mark\ndef old(): ...\n",
+            [8],
+            id="handler-excludes-successful-import",
+        ),
+        pytest.param(
+            "try:\n    from typing import overload as mark\n    import optional\nexcept ImportError:\n"
+            "    @mark\n    def old(): ...\n",
+            [],
+            id="handler-may-miss-earlier-import",
+        ),
+        pytest.param(
+            "try:\n    if True:\n        from typing import overload as mark\n        import optional\n"
+            "except ImportError:\n    @mark\n    def old(x: int): ...\n    @mark\n    def old(x: str): ...\n",
+            [],
+            id="handler-may-miss-nested-import",
+        ),
+        pytest.param(
+            "try:\n    raise ExceptionGroup('errors', [KeyError(), ValueError()])\n"
+            "except* KeyError:\n    from typing import overload as mark\n    int('bad')\n    mark = None\n"
+            "except* ValueError:\n    @mark\n    def old(x: int): ...\n",
+            [],
+            marks=_requires_except_star,
+            id="group-handler-raises-before-rebinding",
+        ),
+        pytest.param(
             "from functools import lru_cache as mark\n@mark\ndef old(): ...\nfrom typing import overload as mark\n",
             [],
             id="future-alias",
@@ -270,7 +462,40 @@ def test_overload_reports_exactly_decorated_definitions(tmp_path: Path, capsys, 
     ("text", "expected"),
     [
         pytest.param("def old(): ...\n@old.getter\ndef old(): ...\n", [2], id="getter"),
+        pytest.param(
+            "@property\ndef old(): ...\nwith manager() as old:\n    @old.setter\n    def other(v): ...\n",
+            [],
+            id="context-target-shadows-getter",
+        ),
+        pytest.param(
+            "if flag:\n    @property\n    def old(): ...\nelse:\n    @property\n    def old(): ...\n"
+            "@old.setter\ndef old(v): ...\n",
+            [],
+            id="different-getters",
+        ),
+        pytest.param(
+            "@property\ndef old(): ...\ntry:\n    import math\nexcept ImportError:\n    old = None\n"
+            "else:\n    @old.setter\n    def old(v): ...\nfinally:\n    @old.deleter\n    def old(): ...\n",
+            [8],
+            id="handler-rebinding-spares-else",
+        ),
+        pytest.param(
+            "@property\ndef old(): ...\ntry:\n    old = None\nexcept Exception:\n    pass\n"
+            "else:\n    @old.setter\n    def other(v): ...\nfinally:\n    old = None\n@old.deleter\ndef other(): ...\n",
+            [],
+            id="success-and-finally-rebind",
+        ),
         pytest.param("def old(): ...\n@old.setter\nclass Setter: ...\n", [2], id="callable-class"),
+        pytest.param(
+            "@property\ndef old(): ...\n@old.setter\nclass old: ...\n@old.deleter\ndef old(): ...\n",
+            [3, 5],
+            id="callable-class-preserves-chain",
+        ),
+        pytest.param(
+            "@property\ndef old(): ...\nclass old: ...\n@old.deleter\ndef other(): ...\n",
+            [],
+            id="plain-class-breaks-chain",
+        ),
         pytest.param("def old(): ...\n@ old . setter\ndef old(v): ...\n", [2], id="spaced-decorator"),
         pytest.param('usage = "@old.setter"\n', [], id="string-literal"),
         pytest.param("# @old.setter\n", [], id="comment"),
@@ -286,6 +511,25 @@ def test_property_reports_exactly_decorators(tmp_path: Path, capsys, text: str, 
 
     assert (code, err) == (0, "")
     assert out.splitlines() == [f"{source}:{n}:{text.split(chr(10))[n - 1]}" for n in expected]
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        "except",
+        pytest.param("except*", marks=_requires_except_star, id="optional-group-handler"),
+    ],
+)
+def test_property_requires_definite_getter_between_handlers(tmp_path: Path, capsys, clause: str) -> None:
+    """A later handler cannot assume the first handler ran and bound the getter."""
+    source = _write(
+        tmp_path / "provider.py",
+        "class C:\n    try:\n        run()\n"
+        f"    {clause} KeyError:\n        @property\n        def old(self): ...\n"
+        f"    {clause} ValueError:\n        @old.setter\n        def old(self, value): ...\n",
+    )
+    result = _run(capsys, "--kind", "property", "--file", source, "--name", "old", "--class-name", "C")
+    assert result == (0, "", "")
 
 
 @pytest.mark.parametrize("kind", ["property", "overload"])
@@ -339,6 +583,16 @@ def test_line_numbers_match_parser(tmp_path: Path, capsys) -> None:
 
 class TestSymbolScope:
     """Only the definitions sharing the renamed symbol's scope are hits; same-name members elsewhere stay untouched."""
+
+    def test_class_rejects_ambiguous_import_fallback(self, tmp_path: Path, capsys) -> None:
+        """A fallback decorator makes the module binding ambiguous when the class executes."""
+        source = _write(
+            tmp_path / "provider.py",
+            "try:\n    from typing import overload as mark\nexcept ImportError:\n    def mark(fn): return fn\n"
+            "class C:\n    @mark\n    def old(self): ...\n",
+        )
+        result = _run(capsys, "--kind", "overload", "--file", source, "--name", "old", "--class-name", "C")
+        assert result == (0, "", "")
 
     def test_nested_class_descriptor_is_not_hit(self, tmp_path: Path, capsys) -> None:
         """Renaming ``A.old`` never reports ``@old.getter`` of the nested ``A.B.old`` inside A's line range."""

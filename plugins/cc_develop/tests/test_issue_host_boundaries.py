@@ -7,8 +7,8 @@ import pytest
 
 
 @pytest.mark.parametrize("number", ["²3", "\uff11\uff12", "١٢"])
-@mock.patch("issue_fetch.subprocess.run", autospec=True)
-@mock.patch("issue_fetch.which", autospec=True, return_value="gh")
+@mock.patch("issue_fetch.subprocess.Popen", autospec=True)
+@mock.patch("_path_executable.find_on_path", autospec=True, return_value="gh")
 def test_non_ascii_issue_is_rejected(lookup: mock.MagicMock, run: mock.MagicMock, number: str) -> None:
     """Unicode digit characters must be refused before locating or starting gh."""
     assert issue_fetch.main([number]) == 1

@@ -9,10 +9,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ._path_executable import run_bounded
 from .constants import _GIT_STEER, _RUN_ID, GIT_TIMEOUT_S, GPU_TYPES, RESERVED_RUN_IDS, TPU_TYPES, Exit, Reason
 from .errors import ColabError, Refused, SignalGate, UsageError
 from .guidance import _auth_mode, guidance
-from .host import Host, _decode
+from .host import Host, _decode, _host_command
 from .records import BatchCursor, Snapshot, StateFile
 
 if TYPE_CHECKING:
@@ -71,13 +72,9 @@ class Ctx:
     def root(self) -> Path:
         """Return the resolved top level of the Git checkout."""
         if self._root is None:
-            proc = subprocess.run(  # noqa: S603 - argv list, no shell
-                ["git", "-C", str(self.repo_arg), "rev-parse", "--show-toplevel"],  # noqa: S607 - git via PATH
-                capture_output=True,
-                env=_git_env(self.host),
-                timeout=GIT_TIMEOUT_S,
-                check=False,
-            )
+            env = _git_env(self.host)
+            command = _host_command(["git", "-C", str(self.repo_arg), "rev-parse", "--show-toplevel"], env)
+            proc = run_bounded(command, env=env, timeout=GIT_TIMEOUT_S)
             if proc.returncode != 0:
                 raise UsageError(f"{self.repo_arg} is not inside a Git checkout", "ERROR=not-a-repository")
             self._root = Path(_decode(proc.stdout).strip()).resolve()
@@ -102,14 +99,9 @@ class Ctx:
 
     def git(self, *args: str, data: bytes | None = None, ok: tuple[int, ...] = (0,)) -> subprocess.CompletedProcess:
         """Run one git command in the checkout and return its completed process."""
-        proc = subprocess.run(  # noqa: S603 - argv list, no shell
-            ["git", "-C", str(self.root), *args],  # noqa: S607 - git resolved via PATH on purpose
-            input=data,
-            capture_output=True,
-            env=_git_env(self.host),
-            timeout=GIT_TIMEOUT_S,
-            check=False,
-        )
+        env = _git_env(self.host)
+        command = _host_command(["git", "-C", str(self.root), *args], env)
+        proc = run_bounded(command, input=data, env=env, timeout=GIT_TIMEOUT_S)
         if proc.returncode not in ok:
             raise UsageError(f"git {args[0]} failed: {_decode(proc.stderr).strip()[:300]}", "ERROR=git")
         return proc

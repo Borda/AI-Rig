@@ -10,7 +10,9 @@ rather than trusting a supplied total.
 ## Scope
 
 Validate one scoped ledger. Convergence halves the weighted score or better. Consecutive slow decreases, consecutive
-all-new batches after baseline, or an open resolver regression stop the loop even when the score falls.
+all-new batches after baseline, or an open resolver regression stop the loop even when the score falls. A regression the
+previous round already held open does not stop it again; for a linked continuation's baseline that previous round is the
+bound prior's final findings, so the continuation does not re-trip its prior's stop.
 It checks record shape and consistency, but does not establish that a named reviewer, revision, digest, or report
 really exists; those fields are traceability evidence for an external owner to inspect.
 
@@ -66,12 +68,15 @@ exit status are unaffected. A second record for the same round supersedes the fi
 warning. ``--append`` likewise warns, never refuses, when an open finding first reported after round 1 has no
 ``origin:`` entry naming ``original-change``, ``earlier-snapshot``, ``resolver-edit``, ``scope-added`` or ``undated``.
 ``--plateau-kind`` and ``--progress`` print ``stuck``, ``whack-a-mole``, ``mixed`` or ``none`` on stderr for the
-latest review without changing stdout or exit status. ``--brief-arm`` prints ``full`` or ``lean`` (stable per run
-directory name, ``full`` while a ``brief-arm-pause`` file sits beside the run directory) for the reviewer-brief pilot
-and exits; it cannot be combined with another action. ``--early-stop`` prints ``eligible`` or ``not-eligible`` with
-its reason on stderr: eligible means a current-schema ledger whose latest completed round, reviewed against the
-current snapshot, has no open security, critical, high or medium finding while some lower-tier finding remains. It
-never changes stdout, the summary reason or the exit status, and it is not a clean result.
+latest review after successful validation and any requested progress reconciliation. ``--brief-arm`` prints
+``full`` or ``lean`` for the reviewer-brief pilot and exits. The choice is stable per run directory name and stays
+``full`` while a ``brief-arm-pause`` file sits beside the run directory. It cannot be combined with another action.
+
+``--early-stop``, ``--require-clean`` and ``--append`` exit 1 with ``prior-signature-unresolved:<signature>`` if a
+linked finding is neither carried nor independently closed at its original tier and structural flag. After validation,
+``--early-stop`` prints ``eligible`` or ``not-eligible`` with its reason on stderr. Eligibility requires an active
+current-schema ledger reviewed against the current snapshot with only lower-than-medium findings open. The eligibility
+label alone leaves the summary and exit status unchanged and does not establish a clean result.
 
 Use ``--require-clean`` when an acceptance gate must reject every valid non-clean outcome. Add ``--progress`` after each
 completed round to print its cumulative severity table on stderr, leaving machine-readable stdout unchanged. Add
@@ -79,12 +84,14 @@ completed round to print its cumulative severity table on stderr, leaving machin
 current schema 3 names an ``invariant:`` on every action. Recurrence uses signature, invariant or class@component.
 Generation two or higher rules out another fix. Missing generation remains readable for older ledgers.
 Schema-1 and schema-2 action records stay readable under their own evidence rules.
+Other exit-1 causes are a rejected round append, unreadable or invalid ledger, prior link or actions, inconsistent
+progress totals, and schema 1 or a non-clean result with ``--require-clean``.
 
 ## Outputs
 
-The CLI prints one JSON object. A valid ledger yields its deterministic summary and exit status zero; an invalid ledger
-yields ``status=invalid``, error names, and exit status one. ``--require-clean`` preserves the valid JSON summary but
-exits one unless its reason is ``clean`` and its schema is current. Optional progress cells split old and new open
+Successful validation and progress reconciliation yield one JSON summary on stdout. Append, read and validation
+refusals yield ``status=invalid`` and error names on stderr with exit status one. ``--require-clean`` preserves the
+summary but exits one unless its reason is ``clean`` and its schema is current. Progress cells split old and new open
 findings, with security and critical in separate columns and their distinct weights; no table is printed before a
 completed round. After the legend, reconciliation lines separate previous dispositions and current carried, repeat-route
 and new counts for all tiers and security. Inconsistent sums exit one without a table or valid summary. Action
@@ -95,14 +102,30 @@ same way.
 
 ## Failure
 
+The CLI exits 1 in these cases:
+
+- ``append-rejected`` for a missing or invalid staged round, ledger read or validation failure, unsupported recording
+  schema, append after a stop, unresolved prior signature, oversized log or failed write.
+- ``ledger-read-failed`` for file, JSON, round-log or prior resolution errors.
+- ``invalid-ledger`` for ledger validation errors, unreadable actions (``actions-read-failed``), invalid actions or
+  ``prior-signature-unresolved:<signature>`` under ``--early-stop`` or ``--require-clean``. An author-only closure
+  cannot discharge an open finding, even in the direct prior.
+- ``progress-reconciliation-invalid`` when the requested table does not balance.
+- ``--require-clean`` on schema 1 (``require-clean-schema-not-current``) or any summary reason except ``clean``.
+
 The contract blocks clean acceptance without current-snapshot independent coverage, stops plateau and nonconverging
-loops, and rejects malformed records or history that loses a stable finding. Loading a linked ledger refuses a prior
+loops, and rejects malformed records or history that loses a stable finding. Validation of every schema replays
+strictly decreasing reviews recorded past a stop introduced after them (schema 3 shipped before the slow, whack-a-mole
+and resolver-edit stops), so such an archive stays valid and linkable; the summary, ``--require-clean``,
+``--early-stop`` and ``--append`` still end at today's stops. Loading a linked ledger refuses a prior
 ledger whose files no longer match the recorded digest (``prior-ledger-digest-mismatch``), that cannot be read or has
 a symlinked path component, a non-regular file or a file larger than the read cap (``prior-ledger-unreadable``), that
-does not validate (``prior-ledger-invalid``) or that exceeds the link-chain cap (``prior-ledger-chain-too-deep``).
+does not validate (``prior-ledger-invalid``), forms a cycle (``prior-ledger-cycle``) or exceeds the link-chain cap
+(``prior-ledger-chain-too-deep``).
 ``read_ledger`` and ``resolve_prior`` also refuse an evidence origin that names another digest than the link
 (``prior-ledger-digest-conflict``) before reading the round log. With origin binding, every outgoing link needs its own
-run's valid continuation origin. Scope and authority checks
+run's valid continuation origin (``prior-link-without-continuation``, ``prior-link-origin-invalid`` or
+``prior-ledger-caller-run-conflict``). Scope and authority checks
 for structural or severe fixes remain with the parent workflow. A repeated fix without root-cause evidence is rejected
 by the optional action validation.
 
@@ -240,11 +263,22 @@ def rounds_path(ledger_path: Path) -> Path:
 class _BoundPrior(dict[str, dict[str, Any]]):
     """Prior findings from a ledger verified against a matching continuation link."""
 
-    def __init__(self, link: tuple[str, str], payload: dict[str, Any]) -> None:
-        """Retain the verified link, payload, and final occurrences for downstream validation."""
+    def __init__(self, link: tuple[str, str], payload: dict[str, Any], earlier: "_BoundPrior | None") -> None:
+        """Keep acceptance obligations separate from the direct prior's replay and entry exemptions."""
         super().__init__(_final_occurrences(payload))
         self.link = link
         self.payload = payload
+        # A terminal self-review can hide an earlier open finding in the final occurrences.
+        obligations = {
+            finding["signature"]: (finding["tier"], finding["structural"])
+            for record in payload["rounds"]
+            for finding in record["findings"]
+            if finding["disposition"] in _OPEN_DISPOSITIONS
+        }
+        if earlier is not None:
+            # An archived omission or reclassification must not replace the original obligation.
+            obligations.update(earlier.obligations)
+        self.obligations = _unmet_obligations(payload, obligations, keep_open=True)
 
 
 @dataclass(frozen=True)
@@ -558,7 +592,7 @@ def _resolve_link(path: Path, link: tuple[str, str], chain: frozenset[Path]) -> 
         earlier = _resolve_link(identity, next_link, chain | {identity})
     if not isinstance(prior, dict) or validate_ledger(prior, earlier):
         raise ValueError("prior-ledger-invalid")
-    return _BoundPrior(link, prior)
+    return _BoundPrior(link, prior, earlier)
 
 
 def read_ledger(
@@ -769,11 +803,11 @@ def _round_append_errors(loaded: LoadedLedger, record: dict[str, Any]) -> list[s
         return ["schema-v3-required"]
     extended = {**ledger, "rounds": [*rounds, record]}
     errors = validate_ledger(extended, loaded.prior)
-    # Historical replay may read past a newly introduced stop. A fresh append never may.
-    if not errors and ledger["schema_version"] == _LAST_ENTRY_FREE_LEDGER:
-        if _summary_from_valid(ledger)["status"] == "stopped":
-            return ["round-after-stop"]
-    return errors
+    # Validation replays history past a stop introduced after it was recorded, on every schema. A fresh append never
+    # may: judge the recorded rounds by today's stops. An empty log summarizes as unavailable, never as a stop.
+    if not errors and rounds and _summary_from_valid(ledger, prior=loaded.prior)["status"] == "stopped":
+        return ["round-after-stop"]
+    return errors or _prior_acceptance_errors(extended, loaded.prior)
 
 
 def append_round(ledger_path: Path) -> list[str]:
@@ -1222,9 +1256,10 @@ def validate_ledger(payload: object, prior: Mapping[str, dict[str, Any]] | None 
         errors.extend(_link_errors(root))
     rounds = _validate_rounds(root, errors, _carried_for_link(root, prior, errors))
     if not errors:
-        # Older archives can contain further strictly decreasing reviews. Preserve the historical shape check
-        # while summary, acceptance and append always enforce today's stops.
-        summary = _summary_from_valid(root, historical=version < SCHEMA_VERSION)
+        # A ledger of any schema can hold further strictly decreasing reviews recorded before a later stop existed:
+        # schema 3 shipped before the slow, whack-a-mole and resolver-edit stops. Replay them under the score stops
+        # alone so the archive stays valid and linkable, while summary, acceptance and append enforce today's stops.
+        summary = _summary_from_valid(root, historical=True)
         reviewed_rounds = summary["rounds"]
         if not isinstance(reviewed_rounds, list):
             raise TypeError(f"reviewed_rounds must be list, got {type(reviewed_rounds).__name__}")
@@ -1283,11 +1318,67 @@ def _reading(scores: list[int], current: bool) -> str:
     return "slow" if 2 * score > previous_score else "converging"
 
 
-def _summary_from_valid(payload: dict[str, Any], *, historical: bool = False) -> dict[str, object]:
+def _linked_prior_round(payload: dict[str, Any], prior: Mapping[str, dict[str, Any]] | None) -> dict[str, Any] | None:
+    """Return the bound prior's final findings as the round before a linked continuation's baseline.
+
+    Only a prior bound to this header's own well-formed link qualifies, so an unlinked ledger, or a caller passing an
+    unbound mapping, gets no earlier round and its baseline is judged on its own.
+
+    Examples:
+        >>> _linked_prior_round({"schema_version": SCHEMA_VERSION}, {"carried": {}}) is None
+        True
+    """
+    link = _well_formed_link(payload)
+    if link is None or not isinstance(prior, _BoundPrior) or prior.link != link:
+        return None
+    return {"findings": list(prior.values())}
+
+
+def _unmet_obligations(
+    payload: dict[str, Any], obligations: dict[str, tuple[str, bool]], *, keep_open: bool
+) -> dict[str, tuple[str, bool]]:
+    """Keep carried findings for the next ledger, but accept them as accounted for in the current one."""
+    rounds = payload["rounds"]
+    if not rounds or not obligations:
+        return obligations
+    latest = rounds[-1]
+    independent = _is_independent_round(latest, payload["implementation_author"])
+    # A non-independent round is terminal in a valid ledger. Any preceding verdict was independent,
+    # so repeating it unchanged preserves the original review without authorizing a new closure.
+    previous = {}
+    if not independent and len(rounds) > 1:
+        previous = {item["signature"]: item for item in rounds[-2]["findings"]}
+    unmet = obligations.copy()
+    for finding in latest["findings"]:
+        signature = finding["signature"]
+        if unmet.get(signature) != (finding["tier"], finding["structural"]):
+            continue
+        if finding["disposition"] in _OPEN_DISPOSITIONS:
+            accounted = not keep_open
+        else:
+            accounted = independent or _carried_unchanged(finding, previous)
+        if accounted:
+            del unmet[signature]
+    return unmet
+
+
+def _prior_acceptance_errors(payload: dict[str, Any], prior: Mapping[str, dict[str, Any]] | None) -> list[str]:
+    """Check the latest verdict against the bound chain only at continuation acceptance."""
+    if not isinstance(prior, _BoundPrior) or prior.link != _well_formed_link(payload) or not payload["rounds"]:
+        return []
+    unmet = _unmet_obligations(payload, prior.obligations, keep_open=False)
+    return [f"prior-signature-unresolved:{signature}" for signature in unmet]
+
+
+def _summary_from_valid(
+    payload: dict[str, Any], *, historical: bool = False, prior: Mapping[str, dict[str, Any]] | None = None
+) -> dict[str, object]:
     """Infer a status from a structurally valid ledger without rerunning validation.
 
     A clean decision trusts the declared reviewer identity, independence, report path and recorded findings. It does not
     authenticate a reviewer or read and bind a report's contents; the accepting workflow must verify that evidence.
+    ``prior`` is the bound prior of a linked continuation: its final findings stand in for the round before the
+    baseline, so a resolver regression the prior already held open does not stop the continuation again.
     """
     rounds = payload["rounds"]
     if not isinstance(rounds, list):
@@ -1302,6 +1393,7 @@ def _summary_from_valid(payload: dict[str, Any], *, historical: bool = False) ->
     round_summaries: list[dict[str, object]] = []
     seen: set[str] = set()
     previous_kind = previous_reading = None
+    before_baseline = _linked_prior_round(payload, prior)
     for position, round_record in enumerate(rounds, start=1):
         if not isinstance(round_record, dict):
             raise TypeError(f"round_record must be dict, got {type(round_record).__name__}")
@@ -1325,7 +1417,7 @@ def _summary_from_valid(payload: dict[str, Any], *, historical: bool = False) ->
         round_summaries.append({"index": position, "score": score, "counts": counts, "decision": decision})
         if historical and decision in {"baseline", "converging", "slow"}:
             continue
-        mix = _open_mix(round_record, seen)
+        mix = _open_mix(round_record, seen, rounds[position - 2] if position > 1 else before_baseline)
         stop = mix.stop_reason(decision, previous_reading, previous_kind)
         if stop:
             return {"status": "stopped", "reason": stop, "scores": scores, "rounds": round_summaries}
@@ -1339,17 +1431,21 @@ def summarize_ledger(payload: object, prior: Mapping[str, dict[str, Any]] | None
     """Summarize a valid ledger or raise ValueError with its validation errors.
 
     ``prior`` is the linked prior ledger's final occurrence of each signature (``resolve_prior``), passed on to
-    ``validate_ledger``; it never changes the summary of a ledger that validates.
+    ``validate_ledger``. For a linked continuation it also stands in for the round before the baseline, so a resolver
+    regression the prior already held open does not stop the continuation's baseline again; it never changes the summary
+    of an unlinked ledger.
     """
     errors = validate_ledger(payload, prior)
     if errors:
         raise ValueError(";".join(errors))
     if not isinstance(payload, dict):
         raise TypeError(f"payload must be dict, got {type(payload).__name__}")
-    return _summary_from_valid(payload)
+    return _summary_from_valid(payload, prior=prior)
 
 
-def early_stop_eligibility(payload: dict[str, Any]) -> tuple[bool, str]:
+def early_stop_eligibility(
+    payload: dict[str, Any], prior: Mapping[str, dict[str, Any]] | None = None
+) -> tuple[bool, str]:
     """Say whether the latest completed round allows stopping reviews before a clean result.
 
     Eligible means the ledger uses a split-layout schema (2 or 3), the loop is still active, the latest round was
@@ -1360,6 +1456,7 @@ def early_stop_eligibility(payload: dict[str, Any]) -> tuple[bool, str]:
 
     Args:
         payload: Validated ledger with its rounds merged in.
+        prior: The bound prior of a linked continuation, read the way ``summarize_ledger`` reads it.
 
     Returns:
         ``(eligible, reason)``; the reason is ``no-medium-or-higher`` when eligible.
@@ -1370,7 +1467,9 @@ def early_stop_eligibility(payload: dict[str, Any]) -> tuple[bool, str]:
     """
     if payload["schema_version"] not in _RECORDING_SCHEMA_VERSIONS:
         return False, "schema-not-current"
-    summary = _summary_from_valid(payload)
+    if errors := _prior_acceptance_errors(payload, prior):
+        return False, errors[0]
+    summary = _summary_from_valid(payload, prior=prior)
     if summary["status"] == "stopped":
         return False, str(summary["reason"])
     latest = payload["rounds"][-1]
@@ -1687,13 +1786,41 @@ class _OpenMix:
         return ", ".join(parts)
 
 
-def _open_mix(record: dict[str, Any], seen: set[str]) -> _OpenMix:
-    """Classify open findings against earlier identities regardless of score direction.
+def _held_regressions(previous: dict[str, Any] | None) -> set[tuple[str, str, bool]]:
+    """Identify open resolver regressions by signature, tier and structural flag.
 
     Examples:
-        >>> _open_mix({"index": 1, "findings": []}, set()).kind is None
+        >>> _held_regressions(None)
+        set()
+        >>> held = dict(signature="a", tier="high", structural=False, disposition="open",
+        ...             evidence=["origin: resolver-edit"])
+        >>> closed = dict(held, signature="b", disposition="verified-fixed")
+        >>> _held_regressions({"findings": [held, closed]})
+        {('a', 'high', False)}
+    """
+    if previous is None:
+        return set()
+    return {
+        (finding["signature"], finding["tier"], finding["structural"])
+        for finding in previous["findings"]
+        if finding["disposition"] in _OPEN_DISPOSITIONS and "resolver-edit" in _origins(finding["evidence"])
+    }
+
+
+def _open_mix(record: dict[str, Any], seen: set[str], previous: dict[str, Any] | None) -> _OpenMix:
+    """Classify open findings against earlier identities regardless of score direction.
+
+    The regression trigger fires for an open finding with a resolver-edit origin unless the ``previous`` round already
+    held an open finding with that origin and the same signature, tier and structural flag. A carried regression
+    follows the recurrence rules for stuck findings. For a linked continuation's baseline, ``previous`` contains the
+    bound prior's final findings. A fresh loop's baseline has no previous round and fires on any such finding. A new
+    route, a closed finding that reopens, or an open one newly attributed to a resolver edit fires it in every round.
+
+    Examples:
+        >>> _open_mix({"index": 1, "findings": []}, set(), None).kind is None
         True
     """
+    held = _held_regressions(previous)
     repeated = set()
     regression = False
     old = induced = missed = unknown = excluded = 0
@@ -1704,7 +1831,8 @@ def _open_mix(record: dict[str, Any], seen: set[str]) -> _OpenMix:
         known = not seen.isdisjoint(_identity_keys(finding["signature"], evidence))
         repeated.add(known)
         origins = _origins(evidence)
-        regression |= "resolver-edit" in origins
+        if "resolver-edit" in origins:
+            regression |= (finding["signature"], finding["tier"], finding["structural"]) not in held
         if "original-change" in origins:
             excluded += 1
         elif known:
@@ -1740,7 +1868,7 @@ def plateau_kind(payload: dict[str, Any]) -> str | None:
     for round_record in rounds[:-1]:
         for keys in _history_keys(round_record):
             seen |= keys
-    return _open_mix(rounds[-1], seen).kind
+    return _open_mix(rounds[-1], seen, rounds[-2]).kind
 
 
 @dataclass(frozen=True)
@@ -1836,7 +1964,7 @@ def _render_progress(payload: dict[str, Any], completed_rounds: int) -> str:
             total = [sum(split[bucket] for split in counts.values()) for bucket in (0, 1)]
             counts_all = _reconciliation_counts(rounds[position - 1], round_record, seen)
             all_tiers = counts_all.render(*total)
-            mix = _open_mix(round_record, seen)
+            mix = _open_mix(round_record, seen, rounds[position - 1])
             reconciliation.append(f"Shares round {round_record['index']}: {mix.render(counts_all.previous_open)}")
             security = _reconciliation_counts(rounds[position - 1], round_record, seen, "security").render(
                 *counts["security"]
@@ -1864,15 +1992,13 @@ def _render_progress(payload: dict[str, Any], completed_rounds: int) -> str:
     return "\n".join(lines)
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Emit JSON validation and optionally a cumulative human-readable progress table.
-
-    Args:
-        argv: Command-line arguments; ``None`` reads ``sys.argv``. Claude plugins' ``bin/`` contract tests pass them.
-    """
+def _parse_args(argv: list[str] | None) -> argparse.Namespace:
+    """Parse ledger actions and enforce the standalone brief selection mode."""
     parser = argparse.ArgumentParser(description="Validate an adversarial-review convergence ledger.")
     parser.add_argument("--ledger", required=True, type=Path, help="Ledger header JSON path; rounds sit beside it.")
-    parser.add_argument("--require-clean", action="store_true", help="Exit nonzero unless the valid summary is clean.")
+    parser.add_argument(
+        "--require-clean", action="store_true", help="Require current schema, prior coverage and a clean summary."
+    )
     parser.add_argument("--progress", action="store_true", help="Repeat the cumulative progress table on stderr.")
     parser.add_argument("--actions", type=Path, help="Validate per-finding parent actions against the ledger.")
     parser.add_argument(
@@ -1893,7 +2019,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--early-stop",
         action="store_true",
-        help="Print eligible or not-eligible plus its reason on stderr for the latest round; informational only.",
+        help="Exit 1 for unresolved prior signatures. Otherwise print eligibility and its reason on stderr.",
     )
     parser.add_argument(
         "--brief-arm",
@@ -1912,6 +2038,17 @@ def main(argv: list[str] | None = None) -> int:
             or args.actions
         ):
             parser.error("--brief-arm cannot be combined with another action")
+    return args
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Emit JSON validation and optionally a cumulative human-readable progress table.
+
+    Args:
+        argv: Command-line arguments; ``None`` reads ``sys.argv``. Claude plugins' ``bin/`` contract tests pass them.
+    """
+    args = _parse_args(argv)
+    if args.brief_arm:
         print(brief_arm(args.ledger))
         return 0
     if args.append:
@@ -1939,21 +2076,34 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
-    errors = validate_ledger(payload, prior)
-    if not errors and args.actions is not None:
-        try:
-            with args.actions.open(encoding="utf-8") as handle:
-                actions = json.load(handle)
-        except (OSError, ValueError, RecursionError) as error:
-            errors.append(f"actions-read-failed:{error}")
-        else:
-            errors.extend(validate_actions(payload, actions, prior))
+    errors = _cli_validation_errors(args, loaded)
     if errors:
         print(
             json.dumps({"status": "invalid", "reason": "invalid-ledger", "errors": errors}, sort_keys=True),
             file=sys.stderr,
         )
         return 1
+    return _report_ledger(args, payload, prior)
+
+
+def _cli_validation_errors(args: argparse.Namespace, loaded: LoadedLedger) -> list[str]:
+    """Keep replay separate from acceptance and verify any requested action record before reporting."""
+    payload, prior = loaded.payload, loaded.prior
+    errors = validate_ledger(payload, prior)
+    if not errors and (args.require_clean or args.early_stop):
+        errors = _prior_acceptance_errors(payload, prior)
+    if errors or args.actions is None:
+        return errors
+    try:
+        with args.actions.open(encoding="utf-8") as handle:
+            actions = json.load(handle)
+    except (OSError, ValueError, RecursionError) as error:
+        return [f"actions-read-failed:{error}"]
+    return validate_actions(payload, actions, prior)
+
+
+def _report_ledger(args: argparse.Namespace, payload: dict[str, Any], prior: _BoundPrior | None) -> int:
+    """Report a validated ledger and apply the requested clean exit status."""
     summary = summarize_ledger(payload, prior)
     if args.progress and summary["rounds"]:
         try:
@@ -1966,7 +2116,7 @@ def main(argv: list[str] | None = None) -> int:
         completed = payload["rounds"][: len(summary["rounds"])]
         print(f"plateau-kind: {plateau_kind({'rounds': completed}) or 'none'}", file=sys.stderr)
     if args.early_stop:
-        eligible, early_reason = early_stop_eligibility(payload)
+        eligible, early_reason = early_stop_eligibility(payload, prior)
         print(f"early-stop: {'eligible' if eligible else 'not-eligible'} ({early_reason})", file=sys.stderr)
     print(json.dumps(summary, sort_keys=True))
     if args.require_clean and payload["schema_version"] not in _RECORDING_SCHEMA_VERSIONS:

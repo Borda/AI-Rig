@@ -73,6 +73,7 @@ sys.pycache_prefix = (not sys.flags.ignore_environment and os.environ.get("CODEX
 )
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 from gate_records import gate_evidence_file, has_required_gate_reason, pytest_call_evidence, shard_members  # noqa: E402
 from gate_test_approval import validate_pass, validate_tests  # noqa: E402
 
@@ -176,13 +177,8 @@ def read_offer(run: Path, digest: str) -> dict[str, str]:
 
 def _git(executable: str, cwd: Path, env: dict[str, str], *args: str) -> str:
     """Call one fixed Git operation without retaining output or credentials on failure."""
-    result = subprocess.run(  # noqa: S603 - pinned executable, argv, sanitized environment
-        [executable, "-C", str(cwd), *args],
-        env=env,
-        capture_output=True,
-        check=True,
-        timeout=120,
-    )
+    result = run_bounded(program_command(executable, ["-C", str(cwd), *args]), env=env, timeout=120)
+    result.check_returncode()
     return os.fsdecode(result.stdout).rstrip("\r\n")
 
 
@@ -346,8 +342,8 @@ def _verify_delivery_checkout(delivery: dict[str, str], *, historical: bool = Fa
         branch, head = delivery["branch"], delivery["head"]
         if not checkout.is_absolute() or not common.is_absolute() or not GIT_OID.fullmatch(head):
             raise ValueError("publication-delivery-mismatch")
-        git = shutil.which("git")
-        if git is None or not Path(git).is_absolute():
+        git = find_on_path("git")
+        if git is None:
             raise ValueError("publication-git-unavailable")
         env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
         env.update(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", GIT_NO_REPLACE_OBJECTS="1", GIT_OPTIONAL_LOCKS="0")
@@ -642,12 +638,17 @@ def _failed_quality_request_eligible(run: Path, result: dict, offer: dict[str, s
         return False
 
 
-def _explicit_result_eligible(run: Path, result: dict[str, Any]) -> bool:
-    """Allow incomplete quality checks without waiving review or open security and critical findings."""
+def retained_source_checks_allow_verification(run: Path) -> bool:
+    """Reject recorded source, import and review failures before reusing a worktree."""
     # Missing quality evidence is disclosed. A recorded integrity violation still blocks the request.
     if os.path.lexists(run / "gates.json"):
         gates = json.loads(_read_record(run, "gates.json", limit=REPORT_LIMIT))
-        if not isinstance(gates, dict) or gates.get("refusal") or not isinstance(gates.get("checks"), list):
+        if (
+            not isinstance(gates, dict)
+            or gates.get("refusal")
+            or gates.get("checks_refused")
+            or not isinstance(gates.get("checks"), list)
+        ):
             return False
         for check in gates["checks"]:
             if not isinstance(check, dict) or not isinstance(check.get("shards", []), list):
@@ -667,6 +668,13 @@ def _explicit_result_eligible(run: Path, result: dict[str, Any]) -> bool:
                     or (record.get("id") == "review" and record.get("status") not in {"pass", "not-applicable"})
                 ):
                     return False
+    return True
+
+
+def _explicit_result_eligible(run: Path, result: dict[str, Any]) -> bool:
+    """Allow incomplete quality checks without waiving review or open security and critical findings."""
+    if not retained_source_checks_allow_verification(run):
+        return False
     items = result["metadata"]["final_resolution_table"]["items"]
     failed = result["checks_failed"]
     return (
@@ -873,8 +881,8 @@ def requested_delivery(run: Path, offer: dict[str, str], *, verify_checkout: boo
         # This exception belongs to a retained worktree, never to a primary checkout or a combined cleanup offer.
         env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
         env.update(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", GIT_NO_REPLACE_OBJECTS="1")
-        git = shutil.which("git")
-        if git is None or not Path(git).is_absolute():
+        git = find_on_path("git")
+        if git is None:
             raise ValueError("publication-git-unavailable")
         checkout = Path(delivery["checkout"])
         common = Path(delivery["common_dir"]).resolve(strict=True)
@@ -924,6 +932,16 @@ def _publication_target(original: Path) -> tuple[str, str, str]:
     return target, f"refs/heads/{branch}", captured
 
 
+def initial_delivery(run: Path, offer: dict[str, str]) -> dict[str, str]:
+    """Verify the attested candidate and destination of an initial linked-worktree offer."""
+    if any(os.path.lexists(run / name) for name in POST_DELIVERY_DIRECTORIES):
+        raise ValueError("publication-run-already-closed")
+    if not os.path.lexists(run / "remediation-worktree.json"):
+        raise ValueError("publication-delivery-mismatch")
+    _, handoff = _committed_result(run, "result.candidate.json")
+    return _offered_destination(run, offer, handoff)
+
+
 def _require_open_run(run: Path, offer: dict[str, str], attempt: dict[str, str]) -> tuple[str, str, str]:
     """Require an open run eligible for publication, including at the final execution checkpoint."""
     if os.path.lexists(run / "recovery-worktree.json"):
@@ -937,10 +955,7 @@ def _require_open_run(run: Path, offer: dict[str, str], attempt: dict[str, str])
     if run.name in POST_DELIVERY_DIRECTORIES:
         requested_delivery(run, offer)
     else:
-        _, handoff = _committed_result(run, "result.candidate.json")
-        if not os.path.lexists(run / "remediation-worktree.json"):
-            raise ValueError("publication-delivery-mismatch")
-        _offered_destination(run, offer, handoff)
+        initial_delivery(run, offer)
     return _publication_target(run.parent if run.name in POST_DELIVERY_DIRECTORIES else run)
 
 
@@ -1326,8 +1341,8 @@ def main(argv: list[str] | None = None) -> int:
             "answer": "Approve",
         }:
             raise ValueError("publication-attempt-invalid")
-        git = shutil.which("git")
-        if git is None or not Path(git).is_absolute():
+        git = find_on_path("git")
+        if git is None:
             raise ValueError("publication-git-unavailable")
         base = _require_open_run(run, offer, attempt)
         if os.path.lexists(run / EXECUTED_FILE):

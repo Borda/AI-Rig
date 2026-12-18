@@ -47,6 +47,8 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import program_command, run_bounded  # noqa: E402
+
 #: The only options accepted in the jq argument list, each with its operand count, to block option injection.
 #: A token that is neither one of these nor an operand of one is rejected, dash-prefixed or not: single-dash
 #: options such as ``-f <file>`` (reads a program file, echoing it in the compile error) and ``-L <dir>`` (loads
@@ -62,7 +64,7 @@ _JQ_TIMEOUT_SECONDS = 30
 _JQ_MEMORY_LIMIT_BYTES = 256 * 1024 * 1024
 
 
-def _jq_preexec() -> None:  # pragma: no cover — runs in subprocess fork
+def _jq_preexec() -> None:  # pragma: no cover — runs in the isolated child
     """Attempt to cap the child address space on platforms that enforce resource limits.
 
     Unix-only (``resource`` module unavailable on Windows); on platforms where ``RLIMIT_AS`` is unsupported, the import
@@ -250,36 +252,32 @@ def _run_jq_into(target: Path, destination: Path, jq_filter: str, extras: list[s
     """
     # A leading space keeps a filter such as `-f` from being read as an option; jq ignores it in a program.
     program = f" {jq_filter}" if jq_filter.startswith("-") else jq_filter
-    # `preexec_fn` is POSIX-only and a no-op on Windows; pass it conditionally
-    # so we don't crash the spawn on platforms that don't support it.
-    spawn_kwargs: dict[str, object] = {}
-    if sys.platform != "win32":
-        spawn_kwargs["preexec_fn"] = _jq_preexec
     temporary: Path | None = None
     try:
-        with tempfile.NamedTemporaryFile(
-            "w", encoding="utf-8", dir=destination.parent, prefix=f".{destination.name}.", suffix=".tmp", delete=False
-        ) as fh:
-            temporary = Path(fh.name)
-            completed = subprocess.run(  # noqa: S603 - argv list, no shell
-                ["jq", *extras, program, str(target)],  # noqa: S607 - jq resolved via PATH on purpose
-                stdout=fh,
-                stderr=subprocess.PIPE,
-                check=False,
-                text=True,
-                timeout=_JQ_TIMEOUT_SECONDS,
-                **spawn_kwargs,
+        command = program_command("jq", [*extras, program, str(target)])
+        if sys.platform != "win32" and isinstance(command, list):
+            # Apply the memory limit only in the child. exec keeps jq in the bounded runner's process group.
+            bootstrap = (
+                "import os, sys; sys.path.insert(0, sys.argv[1]); "
+                "from jq_write import _jq_preexec; _jq_preexec(); os.execv(sys.argv[2], sys.argv[2:])"
             )
+            command = [sys.executable, "-I", "-c", bootstrap, _BIN_DIR, *command]
+        completed = run_bounded(command, timeout=_JQ_TIMEOUT_SECONDS)
         if completed.returncode != 0:
             if completed.stderr:
-                sys.stderr.write(completed.stderr)
+                sys.stderr.write(completed.stderr.decode("utf-8", "replace"))
             print(f"! jq filter failed for {target}", file=sys.stderr)
             return 2
         # A filter yielding `empty` exits 0 with no output; moving that over the target would
         # truncate it. The shell form this replaces guarded the same case with `[ -n "$_jq_result" ]`.
-        if not temporary.read_text(encoding="utf-8").strip():
+        if not completed.stdout.decode("utf-8").strip():
             print(f"! jq filter produced no output for {target} — target unchanged", file=sys.stderr)
             return 2
+        with tempfile.NamedTemporaryFile(
+            "wb", dir=destination.parent, prefix=f".{destination.name}.", suffix=".tmp", delete=False
+        ) as fh:
+            temporary = Path(fh.name)
+            fh.write(completed.stdout)
         try:
             _atomic_replace(temporary, destination)
         except OSError as exc:
@@ -290,7 +288,7 @@ def _run_jq_into(target: Path, destination: Path, jq_filter: str, extras: list[s
     except subprocess.TimeoutExpired:
         print(f"! jq filter exceeded {_JQ_TIMEOUT_SECONDS}s timeout for {target}", file=sys.stderr)
         return 2
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         print(f"! jq invocation failed for {target}: {exc}", file=sys.stderr)
         return 2
     finally:

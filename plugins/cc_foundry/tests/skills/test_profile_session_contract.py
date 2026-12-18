@@ -761,6 +761,24 @@ def test_sweep_keeps_conflicting_crlf_consumption_flags(session_plugin: tuple[Pa
 
 
 @_BASH
+@pytest.mark.integration
+@pytest.mark.parametrize("newline", [pytest.param(b"\n", id="lf"), pytest.param(b"\r\n", id="crlf")])
+def test_sweep_keeps_unclosed_frontmatter(session_plugin: tuple[Path, dict[str, str]], newline: bytes) -> None:
+    """Without a closing delimiter, body text cannot authorize expiry or supply listing fields."""
+    checkout, env = session_plugin
+    store = project_state_dir(checkout) / "session"
+    store.mkdir(parents=True)
+    doc = store / "notes.md"
+    original = newline.join([b"---", b"created: 2000-01-01T00:00:00Z", b"## Goal", b"consumed: true", b""])
+    doc.write_bytes(original)
+    block = _bash_block("session/SKILL.md", "### Substep 3a: Sweep expired handover docs (≥ 30 days)")
+    result = _run(block, checkout, **env)
+    assert result.returncode == 0, result.stderr
+    assert "handover|notes.md|||" in result.stdout.splitlines()
+    assert doc.read_bytes() == original
+
+
+@_BASH
 def test_session_list_reads_crlf_handovers(session_plugin: tuple[Path, dict[str, str]]) -> None:
     """Handovers saved with Windows line endings list their fields and expire like any other."""
     checkout, env = session_plugin
@@ -1037,6 +1055,7 @@ def test_session_status_cli_does_not_write_python_bytecode(tmp_path: Path) -> No
     plugin_bin.mkdir(parents=True)
     shutil.copyfile(_PLUGIN / "bin" / "session_status_evidence.py", plugin_bin / "session_status_evidence.py")
     shutil.copyfile(_PLUGIN / "bin" / "heal_git_artifacts.py", plugin_bin / "heal_git_artifacts.py")
+    shutil.copyfile(_PLUGIN / "bin" / "_path_executable.py", plugin_bin / "_path_executable.py")
     before = {path.name for path in plugin_bin.iterdir()}
 
     output = _run_status_cli(repo, env, plugin=plugin)

@@ -85,6 +85,7 @@ sys.pycache_prefix = (not sys.flags.ignore_environment and os.environ.get("CODEX
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from _path_executable import run_bounded  # noqa: E402
 from collect_diff import diff_sections, local_review_identity, review_file_digest  # noqa: E402
 from create_run import PR_URL_PATTERN, TIMESTAMP_RUN_ID, same_pr_url  # noqa: E402
 from review_workspace import (  # noqa: E402
@@ -256,7 +257,7 @@ def _default_pr_roots(target: str, caller: Path | None = None) -> tuple[str, lis
         caller = caller_root(caller)
     target = target.strip().rstrip("/")
     if is_checkout and target.lstrip("#").isdecimal():
-        resolved = subprocess.run(  # noqa: S603 - packaged local Git identity reader
+        resolved = run_bounded(
             [
                 sys.executable,
                 str(Path(__file__).with_name("select-git-remote.py")),
@@ -265,15 +266,12 @@ def _default_pr_roots(target: str, caller: Path | None = None) -> tuple[str, lis
                 "--cwd",
                 str(caller),
             ],
-            capture_output=True,
-            text=True,
-            check=False,
             timeout=30,
             env=_git_environment(),
         )
         if resolved.returncode == 0:
-            target = resolved.stdout.strip()
-        elif resolved.stderr.strip() not in {
+            target = resolved.stdout.decode("utf-8").strip()
+        elif resolved.stderr.decode("utf-8").strip() not in {
             "no-github-origin",
             "ambiguous-github-origin",
             "no-github-repository",
@@ -773,9 +771,9 @@ def validate_review_result(
     ]
     result_bytes = result_path.read_bytes()
     for command in (review_command, shared_command):
-        completed = subprocess.run(command, capture_output=True, text=True, check=False, timeout=120)  # noqa: S603 - argv list, no shell
+        completed = run_bounded(command, timeout=120)
         if completed.returncode:
-            diagnostic = (completed.stderr or completed.stdout).strip()
+            diagnostic = (completed.stderr or completed.stdout).decode("utf-8", "replace").strip()
             raise LookupError(f"review-validation-failed:{result_path}:{diagnostic}")
     payload = json.loads(result_bytes)
     if result_path.read_bytes() != result_bytes:

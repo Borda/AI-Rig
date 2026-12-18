@@ -58,13 +58,16 @@ import json
 import math
 import os
 import platform
-import shutil
 import statistics
 import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _path_executable import find_on_path, program_command, run_bounded
 
 #: Fewest samples per side that any verdict on the effect needs.
 MIN_SAMPLES = 3
@@ -93,13 +96,13 @@ _PROBE_TIMEOUT = 10
 
 def _command_output(argv: Sequence[str]) -> str | None:
     """Return a successful probe command's standard output, or ``None`` when it is absent or fails."""
-    if shutil.which(argv[0]) is None:
+    if find_on_path(argv[0]) is None:
         return None
     try:
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=_PROBE_TIMEOUT, check=False)  # noqa: S603
+        done = run_bounded(program_command(argv[0], argv[1:]), timeout=_PROBE_TIMEOUT)
     except (OSError, subprocess.SubprocessError):
         return None
-    return done.stdout if done.returncode == 0 else None
+    return done.stdout.decode("utf-8", "replace") if done.returncode == 0 else None
 
 
 def _native_arch(system: str, machine: str) -> str:
@@ -130,11 +133,11 @@ def host_spec() -> dict[str, Any]:
             pass
     evidence: dict[str, str] = {}
     listing = _command_output(["nvidia-smi", "-L"])
-    if shutil.which("nvidia-smi") is None:
+    if find_on_path("nvidia-smi") is None:
         evidence["cuda"] = "nvidia-smi not on PATH"
     else:
         evidence["cuda"] = "nvidia-smi lists a GPU" if "GPU " in (listing or "") else "nvidia-smi lists no GPU"
-    if shutil.which("rocm-smi") is None:
+    if find_on_path("rocm-smi") is None:
         evidence["rocm"] = "rocm-smi not on PATH"
     else:
         found = _command_output(["rocm-smi", "--showid"]) is not None

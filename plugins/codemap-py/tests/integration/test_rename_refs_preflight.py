@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import runpy
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -12,7 +13,7 @@ from unittest import mock
 
 import pytest
 from _codemap_shell_plugin import render_shell
-from _host_skips import needs_git_and_bash
+from _host_skips import needs_git_and_bash, skip_file_symlink_unavailable
 
 _PLUGIN = Path(__file__).resolve().parents[2]
 _SKILL = _PLUGIN / "claude-skills/rename-refs/SKILL.md"
@@ -564,8 +565,11 @@ def _comparison_python() -> str:
     return "\n".join(recipe[start + 1 : recipe.index("PY", start)])
 
 
-def _compare_symbol(recipe_env, monkeypatch, *, before, after, exhaustive="false") -> None:
-    """Run the shipped identity comparison with controlled external query JSON."""
+def _compare_symbol(recipe_env, monkeypatch, *, before, after, exhaustive="false", on_query=None) -> None:
+    """Run the shipped identity comparison with controlled external query JSON.
+
+    ``on_query`` runs when the recipe calls the query, after its stale-output removal and before it publishes.
+    """
     root, sentinels, _ = recipe_env
     _save(
         sentinels,
@@ -581,16 +585,123 @@ def _compare_symbol(recipe_env, monkeypatch, *, before, after, exhaustive="false
             "rdeps-json": {"called_by": before, "count": len(before)},
         },
     )
-    monkeypatch.setattr(sys, "argv", ["-", str(sentinels / "codemap-proj"), "recipe", str(root)])
+    monkeypatch.setattr(sys, "argv", ["-", str(sentinels / "codemap-proj"), "recipe", str(root), str(_PLUGIN / "bin")])
+    monkeypatch.setattr(sys, "path", list(sys.path))  # the recipe prepends its bin directory
+
+    def answer(*_args, **_kwargs) -> subprocess.CompletedProcess[str]:
+        """Return the controlled query answer, first running the caller's hook."""
+        if on_query is not None:
+            on_query()
+        return subprocess.CompletedProcess([], 0, json.dumps(after), "")
+
     with (
-        mock.patch("shutil.which", return_value="codemap-py.cmd", autospec=True),
-        mock.patch(
-            "subprocess.run", return_value=subprocess.CompletedProcess([], 0, json.dumps(after), ""), autospec=True
-        ),
+        mock.patch("codemap_py._process.find_on_path", return_value="codemap-py.cmd", autospec=True),
+        mock.patch("codemap_py._process.run_text", side_effect=answer, autospec=True),
     ):
         recipe = sentinels / "compare.py"
         recipe.write_text(_comparison_python(), encoding="utf-8")
         runpy.run_path(str(recipe))
+
+
+def _plant(kind: str, target: Path, victim: Path) -> None:
+    """Put a symbolic or hard link to ``victim`` at ``target``, the entry a plain text write would follow."""
+    if kind == "symlink":
+        target.symlink_to(victim)
+    else:
+        os.link(victim, target)
+
+
+_LINK_KINDS = [
+    pytest.param("symlink", marks=skip_file_symlink_unavailable, id="symlink"),
+    pytest.param("hardlink", id="hardlink"),
+]
+
+
+def _published_beside(target: Path, victim: Path) -> str:
+    """Return the target's text after checking the victim kept its bytes and the target is a fresh regular file."""
+    assert victim.read_text(encoding="utf-8") == "victim\n"
+    assert not target.is_symlink()
+    status = target.lstat()
+    assert stat.S_ISREG(status.st_mode)
+    assert status.st_nlink == 1
+    return target.read_bytes().decode("utf-8")
+
+
+@needs_git_and_bash
+@pytest.mark.integration
+@pytest.mark.parametrize("kind", _LINK_KINDS)
+@pytest.mark.parametrize(
+    ("source", "placeholder", "name", "path"),
+    [
+        pytest.param(_SKILL, "<exact path just edited or moved>", "edited-files", "pkg/my file.py", id="edited-path"),
+        pytest.param(_SYMBOL, "<caller_path>", "processed-import-files", "pkg/my file.py", id="import-path"),
+        pytest.param(_SYMBOL, "<caller_path>", "processed-import-files", "victim", id="linked-false-duplicate"),
+    ],
+)
+def test_recorded_path_replaces_link_without_copying_target(
+    recipe_env, tmp_path, kind, source, placeholder, name, path
+) -> None:
+    """A planted link is replaced, never written through; only a hard link to the user's own file keeps its records."""
+    root, sentinels, env = recipe_env
+    victim = tmp_path / "victim.txt"
+    victim.write_bytes(b"victim\n")
+    target = sentinels / f"codemap-proj-{name}-recipe"
+    _plant(kind, target, victim)
+    recipe = _block(source, placeholder).replace(placeholder, path)
+    result = _run(recipe, env, root)
+    assert result.returncode == 0, result.stderr
+    kept = "victim\n" if kind == "hardlink" and path != "victim" else ""
+    assert _published_beside(target, victim) == kept + path + "\n"
+
+
+@needs_git_and_bash
+@pytest.mark.integration
+def test_repeated_import_skips_append_without_failing(recipe_env) -> None:
+    """A second caller in one file leaves the recorded list intact and allows the loop to continue."""
+    root, sentinels, env = recipe_env
+    target = sentinels / "codemap-proj-processed-import-files-recipe"
+    target.write_bytes(b"first.py\ncaller.py\n")
+    recipe = _block(_SYMBOL, 'TARGET_FILE="<caller_path>"').replace("<caller_path>", "caller.py")
+    result = _run(recipe, env, root)
+    assert result.returncode == 0, result.stderr
+    assert target.read_bytes() == b"first.py\ncaller.py\n"
+
+
+@needs_git_and_bash
+@pytest.mark.integration
+@pytest.mark.parametrize("kind", _LINK_KINDS)
+def test_module_residual_replaces_planted_link_without_writing_through(recipe_env, tmp_path, kind) -> None:
+    """A link left at the residual file name is replaced; the file it points to keeps its content."""
+    root, sentinels, env = recipe_env
+    (root / "consumer.py").write_text("import pkg.old\n", encoding="utf-8")
+    _save(sentinels, {"rename-SUBCOMMAND": "module", "rename-OLD_REF": "pkg.old", "rename-NEW_REF": "pkg.new"})
+    victim = tmp_path / "victim.txt"
+    victim.write_text("victim\n", encoding="utf-8")
+    target = sentinels / "codemap-proj-module-residual-recipe"
+    _plant(kind, target, victim)
+
+    result = _run(_block(_SKILL, "MODULE_RESIDUAL_COUNT="), env, root)
+
+    assert result.returncode == 0, result.stderr
+    assert "MODULE_RESIDUAL_COUNT=1" in result.stdout
+    published = _published_beside(target, victim)
+    assert published.endswith("consumer.py:1:import pkg.old\n")
+    assert published.count("\n") == 1
+
+
+@pytest.mark.parametrize("kind", _LINK_KINDS)
+def test_identity_comparison_replaces_link_planted_before_publish(recipe_env, monkeypatch, tmp_path, kind) -> None:
+    """A link that appears at the output name while the query runs is replaced, never written through."""
+    _, sentinels, _ = recipe_env
+    victim = tmp_path / "victim.txt"
+    victim.write_text("victim\n", encoding="utf-8")
+    target = sentinels / "codemap-proj-new-rdeps-json-recipe"
+    before = [{"caller": "consumer::use", "path": "consumer.py"}]
+    after = {"called_by": before, "count": 1, "index": {}}
+
+    _compare_symbol(recipe_env, monkeypatch, before=before, after=after, on_query=lambda: _plant(kind, target, victim))
+
+    assert _published_beside(target, victim) == json.dumps(after) + "\n"
 
 
 def test_identity_comparison_rejects_same_count_wrong_caller(recipe_env, monkeypatch, capsys) -> None:
@@ -769,11 +880,14 @@ def _compare_module(recipe_env, monkeypatch, before, after) -> None:
             "rdeps-json": before,
         },
     )
-    monkeypatch.setattr(sys, "argv", ["-", str(sentinels / "codemap-proj"), "recipe", str(root)])
+    monkeypatch.setattr(sys, "argv", ["-", str(sentinels / "codemap-proj"), "recipe", str(root), str(_PLUGIN / "bin")])
+    monkeypatch.setattr(sys, "path", list(sys.path))  # the recipe prepends its bin directory
     with (
-        mock.patch("shutil.which", return_value="codemap-py.cmd", autospec=True),
+        mock.patch("codemap_py._process.find_on_path", return_value="codemap-py.cmd", autospec=True),
         mock.patch(
-            "subprocess.run", return_value=subprocess.CompletedProcess([], 0, json.dumps(after), ""), autospec=True
+            "codemap_py._process.run_text",
+            return_value=subprocess.CompletedProcess([], 0, json.dumps(after), ""),
+            autospec=True,
         ) as query,
     ):
         recipe = sentinels / "compare.py"

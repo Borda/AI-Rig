@@ -350,14 +350,15 @@ Invoke `AskUserQuestion` — do NOT write options as plain text. The `/compact` 
 **On (a)**: (a) branch runs after an `AskUserQuestion` turn boundary, i.e. fresh Bash call — rehydrate per the fresh shell rule above:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _VTAG < "${TMPDIR:-/tmp}/verify-latest-tag-${CSID}" 2>/dev/null || _VTAG=""
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/verify-${_VTAG}-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
 IFS= read -r OUT     < "${TMPDIR:-/tmp}/verify-${_VTAG}-out-${CSID}" 2>/dev/null || OUT=""
 [ -z "$OUT" ] && { echo "verify V4: report path unresolved — V1 state missing; partial report has no destination" >&2; exit 1; }
-cp "$RUN_DIR/partial-report.md" "$OUT"
-rm -f .temp/state/skill-contract.md
+cp "$RUN_DIR/partial-report.md" "$OUT" || exit 1
 echo "$OUT"
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --clear || exit $?  # after the path: a refused clear must not hide it
 ```
 
 Surface file path, exit. Full audit is available at `$RUN_DIR/audit.md`; retain `$RUN_DIR/audit-raw.md` only as the raw archive. Do NOT also dump mismatch table to terminal — already inside partial report.
@@ -365,10 +366,11 @@ Surface file path, exit. Full audit is available at `$RUN_DIR/audit.md`; retain 
 **On (b)**: staged partial report is deleted — superseded by the full report at `$OUT`:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _VTAG < "${TMPDIR:-/tmp}/verify-latest-tag-${CSID}" 2>/dev/null || _VTAG=""
 IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/verify-${_VTAG}-run-dir-${CSID}" 2>/dev/null || RUN_DIR=""
-rm -f "$RUN_DIR/partial-report.md"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$RUN_DIR/partial-report.md"
 ```
 
 Proceed directly to V5/V6 — V5 writes full report to `$OUT` (failed claims included).
@@ -461,9 +463,10 @@ cat "$RUN_DIR/report-header.md" "$RUN_DIR/report-body.md" > "$OUT" || exit 1
 Run this probe block before printing the summary below — it decides the tip line and clears the contract:
 
 ```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 { find ~/.claude/plugins/cache -maxdepth 5 -path "*/develop/*/skills/fix/SKILL.md" 2>/dev/null; ls plugins/cc_develop/skills/fix/SKILL.md 2>/dev/null; } | head -1 | grep -q . && DEVELOP_FIX_AVAILABLE=true || DEVELOP_FIX_AVAILABLE=false  # timeout: 5000 — marketplace-agnostic probe form of _shared/agent-resolution.md
 echo "DEVELOP_FIX_AVAILABLE=$DEVELOP_FIX_AVAILABLE"  # `|| ...=false` fallback makes block exit 0 either way — stdout only surviving channel
-rm -f .temp/state/skill-contract.md  # clear before V6 final output — skill ends there (compaction-contract.md §Lifecycle)
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --clear || exit $?  # clear before V6 final output — skill ends there (compaction-contract.md §Lifecycle)  # timeout: 5000
 ```
 
 Then Write the summary below to `$RUN_DIR/summary.raw.md`; title, Top issue and any paper/scope arguments remain data. Do not print the raw summary:

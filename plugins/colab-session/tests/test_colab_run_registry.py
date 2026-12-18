@@ -540,6 +540,73 @@ class TestStateRecordValidation:
 class TestAllocationNameOwnership:
     """A runtime listed under an allocation name is this run's only when the attempt could have made it."""
 
+    @pytest.mark.parametrize(
+        ("command", "key", "expected"),
+        [pytest.param("orphans", "ORPHANS", "0", id="orphans"), pytest.param("up", "RUNTIME", "airig-demo-2", id="up")],
+    )
+    def test_stale_intent_settles_with_other_run_listed(
+        self, harness: Harness, command: str, key: str, expected: str
+    ) -> None:
+        """A lost reply stays pending until a later counting scan rules out this attempt's allocation."""
+        harness.approve()
+        harness.fake.new_outcomes = ["lost"]
+        harness.fake.on_new = lambda _name: harness.fake.assign("airig-other-run-1-x012abc")
+        lost = harness.call("up")
+        assert (lost.value("COLAB_FAIL"), lost.value("RELEASE")) == ("transport", "unverified")
+        assert lost.value("CANDIDATE") is None
+        assert len(harness.fake.commands("new")) == 1
+        assert harness.registry()[0]["state"] == "open"
+
+        harness.fake.on_new = None
+        harness.clock.now += colab_run.INTENT_SETTLE_S
+        result = harness.call(command)
+        assert result.code == 0, result.text
+        assert result.value(key) == expected
+        closed = _read(harness, "airig-demo-1.json", closed=True)
+        assert (closed["state"], closed["refused"], closed["candidates"]) == ("closed", False, [])
+        assert harness.fake.commands("stop") == []
+
+    def test_earlier_attempt_keeps_own_endpoint(self, harness: Harness) -> None:
+        """A late allocation of the same run is adopted only by the attempt whose name it carries."""
+        harness.approve()
+        earlier = "airig-demo-1-xabcdef"
+        write_entry(harness, entry_record(earlier, harness.state_path, harness.clock.now))
+        write_entry(harness, entry_record("airig-demo-2", harness.state_path, harness.clock.now))
+        endpoint = harness.fake.assign(earlier)
+        result = harness.call("up")
+        assert (result.code, result.value("RUNTIME"), result.value("ENDPOINT")) == (0, earlier, endpoint)
+        first, later = harness.registry()
+        assert first["state"] == "active"
+        assert (later["state"], later["endpoint"], later["candidates"]) == ("open", None, [])
+        assert harness.fake.commands("new") == []
+
+    def test_adopted_endpoint_no_longer_reported_as_candidate(self, harness: Harness) -> None:
+        """A missing name restored by the CLI confirms ownership of the formerly unproven endpoint."""
+        harness.approve()
+        harness.fake.new_outcomes = ["timeout-leak"]
+        assert harness.call("up").value("CANDIDATE") is not None
+        harness.fake.assignments["gpu-t4-s-ep1"] = ("airig-demo-1", "T4")
+        adopted = harness.call("up")
+        assert (adopted.code, adopted.value("ENDPOINT")) == (0, "gpu-t4-s-ep1")
+        result = harness.call("orphans")
+        assert result.value("LIVE") == "airig-demo-1 endpoint=gpu-t4-s-ep1"
+        assert (result.value("ORPHANS"), result.value("CANDIDATE")) == ("0", None), result.text
+
+    def test_scan_resolves_candidate_once_other_attempt_named(self, harness: Harness) -> None:
+        """A delayed CLI name rules out a previously unnamed candidate without stopping its runtime."""
+        harness.approve()
+        harness.fake.new_outcomes = ["timeout-leak"]
+        assert harness.call("up").value("CANDIDATE") is not None
+        harness.fake.assignments["gpu-t4-s-ep1"] = ("airig-other-1", "T4")
+        pending = harness.call("orphans")
+        assert pending.value("CANDIDATE") is None
+        assert pending.value("PENDING") == f"airig-demo-1 check={colab_run.CLI_COMMAND} sessions"
+        harness.clock.now += colab_run.INTENT_SETTLE_S
+        result = harness.call("orphans")
+        assert (result.value("ORPHANS"), result.value("CANDIDATE")) == ("0", None), result.text
+        assert harness.registry()[0]["state"] == "closed"
+        assert harness.fake.commands("stop") == []
+
     def test_up_skips_name_another_checkout_lists(self, harness: Harness) -> None:
         """A name the listing before ``new`` already shows (another checkout's same run, an older helper) is skipped.
 

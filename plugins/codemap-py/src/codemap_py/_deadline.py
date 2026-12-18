@@ -6,7 +6,7 @@ module supplies the portable path while leaving the ``SIGALRM`` path to the engi
 * :func:`select_mechanism` picks ``SIGALRM`` whenever the host has it, evaluated at call time, so a Unix run never pays
   for a supervising process or a watchdog thread.
 * Index (:func:`run_supervised`): a parent process runs the scan worker under ``subprocess`` wait with a timeout, then
-  terminates and finally kills it. A killed worker cannot leave the shared-index gate wedged: the gate is OS-lock based
+  stops its process tree. A killed worker cannot leave the shared-index gate wedged: the gate is OS-lock based
   and reclaims a dead writer's intent by liveness. The worker learns that its parent owns the deadline through
   :data:`WORKER_ENV`, which :func:`claim_worker_role` removes on entry so it never leaks to grandchildren.
 * Query (:class:`InterruptDeadline`): the engine runs in-process (the ``codemap-py`` dispatcher calls it directly), so a
@@ -26,15 +26,18 @@ import _thread
 import os
 import signal
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, MutableMapping, Sequence
 from enum import Enum
 from typing import TypeVar
 
+from codemap_py._process import kill_tree, program_command
+
 #: Environment marker a supervising parent sets on its worker; the worker removes it on entry.
 WORKER_ENV = "_CODEMAP_DEADLINE_WORKER"
-#: Seconds a terminated worker gets to exit before it is killed.
+#: Seconds an interrupted worker gets to exit before its tree is killed.
 KILL_GRACE_SECONDS = 2.0
 #: Seconds the main thread gets to act on the watchdog's interrupt before an owned process exits hard.
 HARD_EXIT_GRACE_SECONDS = 2.0
@@ -103,18 +106,17 @@ def claim_worker_role(environ: MutableMapping[str, str] | None = None) -> bool:
 def run_supervised(command: Sequence[str], timeout: float, *, grace: float = KILL_GRACE_SECONDS) -> int | None:
     """Run a worker command with a wall-clock deadline that works on every host.
 
-    The worker inherits stdin, stdout and stderr, so its output is the run's output. On expiry the worker is terminated,
-    and killed if it is still alive after ``grace`` seconds. A Ctrl-C reaches the worker through the console as well;
-    the worker gets ``grace`` seconds to finish its own handling before it is stopped, then the interrupt propagates.
+    The worker inherits stdin, stdout and stderr. On expiry the supervisor stops the tree while the worker PID
+    still identifies it. On Ctrl-C the worker gets a grace period before cleanup and the interrupt propagates.
 
     Args:
         command: Worker argv, executed without a shell.
         timeout: Deadline in seconds; must be positive.
-        grace: Seconds between terminate and kill.
+        grace: Seconds allowed for interrupt handling.
 
     Returns:
         The worker's exit status (a signal death is mapped to the shell's ``128 + signal`` form), or ``None`` when the
-        deadline expired and the worker was stopped.
+        deadline expired. A diagnostic reports unconfirmed cleanup.
 
     Examples:
         >>> import sys
@@ -123,29 +125,31 @@ def run_supervised(command: Sequence[str], timeout: float, *, grace: float = KIL
         >>> run_supervised([sys.executable, "-c", "import time; time.sleep(30)"], 0.2) is None
         True
     """
-    process = subprocess.Popen(list(command), env={**os.environ, WORKER_ENV: "1"})  # noqa: S603 - argv list, no shell
+    argv = program_command(command[0], command[1:])
+    # launch-ok: worker inherits the terminal and kill_tree owns timeout cleanup
+    process = subprocess.Popen(  # noqa: S603 - resolved worker command, no shell
+        argv, env={**os.environ, WORKER_ENV: "1"}, start_new_session=os.name != "nt"
+    )
     try:
+        # launch-ok: the timeout handler below stops the process tree
         status = process.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
-        _stop(process, grace)
+        _stop_tree(process)
         return None
     except KeyboardInterrupt:
         try:
+            # launch-ok: interrupt grace is bounded and followed by tree cleanup on expiry
             process.wait(timeout=grace)
         except subprocess.TimeoutExpired:
-            _stop(process, grace)
+            _stop_tree(process)
         raise
     return 128 - status if status < 0 else status
 
 
-def _stop(process: subprocess.Popen, grace: float) -> None:
-    """Terminate a worker, escalating to kill when it outlives the grace period."""
-    process.terminate()
-    try:
-        process.wait(timeout=grace)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        process.wait()
+def _stop_tree(process: subprocess.Popen[bytes]) -> None:
+    """Keep the deadline result distinct from whether every descendant was stopped."""
+    if not kill_tree(process):
+        print(f"codemap: worker {process.pid} tree cleanup unconfirmed", file=sys.stderr)
 
 
 class InterruptDeadline:

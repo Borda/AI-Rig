@@ -37,9 +37,10 @@ from unittest import mock
 import pytest
 from _scan_helpers import index_path_for, init_repo, run_git, run_scan
 from codemap_py import query
+from codemap_py.scanner import discovery
 
 
-@mock.patch("codemap_py.query.subprocess.run", autospec=True, return_value=subprocess.CompletedProcess([], 0, "", ""))
+@mock.patch.object(query.index_io, "run_text", autospec=True, return_value=subprocess.CompletedProcess([], 0, "", ""))
 def test_incremental_self_heal_propagates_refresh_provenance(
     mock_run: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -286,7 +287,7 @@ class TestNonAsciiPathParity:
 class TestFileShaMemoization:
     """The tracked-blob read costs one git subprocess per invocation, not one per consumer."""
 
-    @mock.patch("codemap_py.query.subprocess.check_output", autospec=True, return_value="sha1")
+    @mock.patch.object(discovery, "checked_output", autospec=True, return_value=b"sha1")
     def test_repeated_reads_spawn_one_subprocess(
         self, mock_check_output: mock.Mock, reset_query_caches, monkeypatch, tmp_path
     ) -> None:
@@ -303,7 +304,7 @@ class TestFileShaMemoization:
 
         assert mock_check_output.call_count == 1
 
-    @mock.patch("codemap_py.query.subprocess.check_output", autospec=True, return_value="sha1")
+    @mock.patch.object(discovery, "checked_output", autospec=True, return_value=b"sha1")
     def test_object_format_read_is_anchored_at_git_root(
         self, mock_check_output: mock.Mock, reset_query_caches, monkeypatch, tmp_path
     ) -> None:
@@ -418,8 +419,8 @@ class TestGitFailureIsUndetermined:
         def _fail(exc: Exception) -> None:
             (tmp_path / ".git").mkdir()
             monkeypatch.setattr(query.index_io, "_get_git_root_cached", lambda: tmp_path)
-            failing = mock.create_autospec(subprocess.check_output, side_effect=exc)
-            monkeypatch.setattr(query.subprocess, "check_output", failing)
+            failing = mock.create_autospec(discovery.checked_output, side_effect=exc)
+            monkeypatch.setattr(discovery, "checked_output", failing)
 
         return _fail
 
@@ -543,7 +544,7 @@ class TestWriterReaderFileSetParity:
         assert actual == get_file_hashes(tmp_path, _load_exclusions(tmp_path))
 
     @mock.patch(
-        "codemap_py.query.subprocess.run", autospec=True, return_value=subprocess.CompletedProcess([], 0, "", "")
+        "codemap_py.query.index_io.run_text", autospec=True, return_value=subprocess.CompletedProcess([], 0, "", "")
     )
     @mock.patch.object(query.index_io, "_get_git_root_cached", autospec=True, side_effect=lambda: Path("/repo"))
     def test_timestamp_fallback_passes_the_shared_pathspec(

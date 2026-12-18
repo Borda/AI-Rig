@@ -279,15 +279,20 @@ Record the exact paths owned by this iteration before changing anything. Set `PE
 Checkpoint before each change, restore only on regression. The baseline is measured with the user's uncommitted edits in place, so the checkpoint must leave the working tree untouched: `git stash` removes those edits, strands them in the stash on accept, and pops onto the still-applied change on regression. `git stash create` records the tracked pre-change state as a dangling commit without touching the tree or `refs/stash` (nothing shared across worktrees); it prints nothing on a clean tree, where HEAD is the pre-change state. Untracked files are not recorded; snapshot their list only to identify newly generated artifacts:
 
 ```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 [ "${#PERF_PATHS[@]}" -gt 0 ] || { echo "! BLOCKED — no iteration paths"; exit 1; }
 git ls-files --error-unmatch -- "${PERF_PATHS[@]}" >/dev/null || { echo "! BLOCKED — targets must be tracked"; exit 1; }
-# Map each byte to one Latin-1 code point for the UTF-8 writer. NUL still separates paths.
+# The writer copies stdin verbatim. NUL separates paths even when names contain newlines.
 set -o pipefail
-printf '%s\0' "${PERF_PATHS[@]}" | iconv -f ISO-8859-1 -t UTF-8 | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/perf-paths-${CSID}" - || exit $?
+printf '%s\0' "${PERF_PATHS[@]}" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/perf-paths-${CSID}" - || exit $?
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/perf-candidate-${CSID}" || exit $?
-_REF=$(git stash create 2>/dev/null); [ -n "$_REF" ] || _REF=$(git rev-parse HEAD)
+_REF=$(git stash create 2>/dev/null) || { echo "! BLOCKED — checkpoint failed"; exit 1; }
+if [ -z "$_REF" ]; then
+    _STATUS=$(git status --porcelain -- "${PERF_PATHS[@]}") || { echo "! BLOCKED — cannot verify iteration paths"; exit 1; }
+    [ -z "$_STATUS" ] || { echo "! BLOCKED — checkpoint missed local changes"; exit 1; }
+    _REF=$(git rev-parse --verify HEAD) && [ -n "$_REF" ] || { echo "! BLOCKED — cannot resolve HEAD"; exit 1; }
+fi
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/perf-checkpoint-ref-${CSID}" "$_REF" || exit $?
 _UNTRACKED=$(git ls-files --others --exclude-standard) || exit $?
 { [ -z "$_UNTRACKED" ] || printf '%s\n' "$_UNTRACKED"; } | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/perf-checkpoint-untracked-${CSID}" - || exit $?
@@ -296,14 +301,12 @@ _UNTRACKED=$(git ls-files --others --exclude-standard) || exit $?
 After editing, record candidate hashes from the saved path list before measuring:
 
 ```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 PERF_PATHS=()
 n=1
 while IFS= read -r -d '' _PATH; do
-    # Protect trailing newlines from command substitution.
-    _PATH=$(printf '%s.' "$_PATH" | iconv -f UTF-8 -t ISO-8859-1) || exit $?
-    PERF_PATHS[n]=${_PATH%.}; n=$((n+1))
+    PERF_PATHS[n]="$_PATH"; n=$((n+1))
 done < "${TMPDIR:-/tmp}/perf-paths-${CSID}"
 [ "${#PERF_PATHS[@]}" -gt 0 ] || { echo "! BLOCKED — no iteration paths"; exit 1; }
 _HASHES=$(git hash-object -- "${PERF_PATHS[@]}") || { echo "! BLOCKED — cannot record candidate"; exit 1; }
@@ -319,9 +322,7 @@ IFS= read -r _REF < "${TMPDIR:-/tmp}/perf-checkpoint-ref-${CSID}" 2>/dev/null ||
 PERF_PATHS=()
 n=1
 while IFS= read -r -d '' _PATH; do
-    # Protect trailing newlines from command substitution.
-    _PATH=$(printf '%s.' "$_PATH" | iconv -f UTF-8 -t ISO-8859-1) || exit $?
-    PERF_PATHS[n]=${_PATH%.}; n=$((n+1))
+    PERF_PATHS[n]="$_PATH"; n=$((n+1))
 done < "${TMPDIR:-/tmp}/perf-paths-${CSID}"
 [ "${#PERF_PATHS[@]}" -gt 0 ] || { echo "! BLOCKED — no iteration paths"; exit 1; }
 _CANDIDATE="${TMPDIR:-/tmp}/perf-candidate-${CSID}"

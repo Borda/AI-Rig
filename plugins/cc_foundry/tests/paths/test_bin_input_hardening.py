@@ -274,15 +274,15 @@ class TestVersionSyncBoundedGit:
 
     @staticmethod
     def _hang(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess:
-        """Stand in for ``subprocess.run`` and time out, requiring the caller to have passed ``timeout=``."""
+        """Stand in for ``run_bounded`` and time out, requiring the caller to have passed ``timeout=``."""
         raise subprocess.TimeoutExpired(argv, kwargs["timeout"])  # type: ignore[arg-type]
 
     def test_timeout_reads_as_failed_call(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A Git call that exceeds its bound comes back as return code 124 rather than raising.
 
-        The stand-in ``subprocess.run`` times out, and fails if the caller passed no ``timeout=``.
+        The stand-in ``run_bounded`` times out, and fails if the caller passed no ``timeout=``.
         """
-        monkeypatch.setattr(cpvs.subprocess, "run", self._hang)
+        monkeypatch.setattr(cpvs, "run_bounded", self._hang)
         assert cpvs._git(["status"]).returncode == 124
 
     def test_timeout_fails_checkout_lookup_closed(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -290,7 +290,7 @@ class TestVersionSyncBoundedGit:
 
         A hung Git must turn into a failed check, not an indefinitely blocked pre-commit run.
         """
-        monkeypatch.setattr(cpvs.subprocess, "run", self._hang)
+        monkeypatch.setattr(cpvs, "run_bounded", self._hang)
         assert cpvs.find_removed_host_manifests(Path("plugins")) == [
             "cannot locate the Git checkout for tracked host manifests"
         ]

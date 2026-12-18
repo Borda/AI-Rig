@@ -83,6 +83,7 @@ SHARED_DIRECTORY = PLUGIN_ROOT / "shared"
 if str(SHARED_DIRECTORY) not in sys.path:
     sys.path.insert(0, str(SHARED_DIRECTORY))
 
+from _path_executable import program_command, run_bounded  # noqa: E402
 from adversarial_loop import (  # noqa: E402
     LoadedLedger,
     prior_link_errors,
@@ -319,10 +320,10 @@ def _comparison_base(evidence: dict[str, Any], repository: Path) -> str:
     ):
         raise ValueError("loop-evidence-diff-base-invalid")
     try:
-        resolved = (
-            subprocess.run(  # noqa: S603 - argv list, no shell
-                [  # noqa: S607 - tool resolved via PATH on purpose
-                    "git",
+        result = run_bounded(
+            program_command(
+                "git",
+                [
                     "-c",
                     "core.fsmonitor=false",
                     "-C",
@@ -331,13 +332,11 @@ def _comparison_base(evidence: dict[str, Any], repository: Path) -> str:
                     "--verify",
                     base + "^{commit}",
                 ],
-                capture_output=True,
-                check=True,
-                timeout=30,
-            )
-            .stdout.decode("ascii")
-            .strip()
+            ),
+            timeout=30,
         )
+        result.check_returncode()
+        resolved = result.stdout.decode("ascii").strip()
     except (OSError, subprocess.CalledProcessError, UnicodeError) as exc:
         raise ValueError("loop-evidence-diff-base-invalid") from exc
     if resolved != base:
@@ -350,21 +349,23 @@ def _current_scoped_diff(
 ) -> bytes:
     """Read the current tracked patch and reject a concurrent scoped source change."""
     try:
-        diff = subprocess.run(  # noqa: S603 - argv list, no shell
-            [  # noqa: S607 - argv list, no shell; tool resolved via PATH on purpose
+        patch = run_bounded(
+            program_command(
                 "git",
-                "-c",
-                "core.fsmonitor=false",
-                "-C",
-                os.fspath(repository_path),
-                "--literal-pathspecs",
-                *canonical_diff_arguments(("diff", base, "--binary", "--no-renames", "--", *scopes)),
-            ],
-            capture_output=True,
-            check=True,
+                [
+                    "-c",
+                    "core.fsmonitor=false",
+                    "-C",
+                    os.fspath(repository_path),
+                    "--literal-pathspecs",
+                    *canonical_diff_arguments(("diff", base, "--binary", "--no-renames", "--", *scopes)),
+                ],
+            ),
             timeout=30,
             env=canonical_diff_environment(),
-        ).stdout
+        )
+        patch.check_returncode()
+        diff = patch.stdout
         if capture_source_snapshot(repository_path, scopes) != expected_source:
             raise ValueError("loop-evidence-current-source-mismatch")
     except (OSError, RuntimeError, subprocess.CalledProcessError) as exception:
@@ -773,7 +774,7 @@ def preflight_review_plan(plan_path: Path, request_evidence_path: Path, supporti
 def _validate_manifest_only(review_run: Path, codex_home: Path, parent_thread_id: str) -> dict[str, Any]:
     """Delegate route and output provenance verification to Code Review's authoritative validator."""
     validator = PLUGIN_ROOT / "skills" / "code-review" / "validate_artifacts.py"
-    completed = subprocess.run(  # noqa: S603 - argv list, no shell
+    completed = run_bounded(
         [
             sys.executable,
             str(validator),
@@ -786,8 +787,6 @@ def _validate_manifest_only(review_run: Path, codex_home: Path, parent_thread_id
             "--parent-thread-id",
             parent_thread_id,
         ],
-        capture_output=True,
-        check=False,
         timeout=30,
     )
     if completed.returncode != 0:

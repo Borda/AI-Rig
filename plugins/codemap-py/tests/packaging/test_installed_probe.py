@@ -87,6 +87,8 @@ def _candidate_source(tmp_path: Path) -> Path:
             metadata, relative = record.split("\t", 1)
             modes[relative] = metadata.split()[0] == "100755"
     for relative in (
+        "bin/_path_executable.py",
+        "src/codemap_py/_process.py",
         "shared/codex-user-questions.md",
         "shared/codex-user-questions-details.md",
         "shared/user_questions_mcp.py",

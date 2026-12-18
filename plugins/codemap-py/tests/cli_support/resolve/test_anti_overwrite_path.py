@@ -1,7 +1,7 @@
 """Tests for ``bin/anti_overwrite_path.py`` — first free ``<dir>/<stem>[-<branch>-<date>][-N].md`` path.
 
-``git`` is mocked at the ``subprocess.run`` boundary wherever a test only checks slug or stem logic; one test keeps the
-real ``git`` call so the whole branch-and-date path shape is still proven against a real process.
+``git`` is mocked at the ``run_text`` boundary wherever a test only checks slug or stem logic; one test keeps the real
+``git`` call so the whole branch-and-date path shape is still proven against a real process.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import subprocess
 from pathlib import Path
 from unittest import mock
 
+import _path_executable
 import anti_overwrite_path
 import pytest
 
@@ -19,7 +20,7 @@ _FIXED_DAY = datetime.date(2026, 1, 2)
 
 
 def _git_result(stdout: str = "", returncode: int = 0) -> subprocess.CompletedProcess[str]:
-    """Return the ``git branch --show-current`` result a mocked ``subprocess.run`` hands back."""
+    """Return the ``git branch --show-current`` result a mocked ``run_text`` hands back."""
     return subprocess.CompletedProcess(args=["git"], returncode=returncode, stdout=stdout, stderr="")
 
 
@@ -82,7 +83,7 @@ class TestBranchSlug:
             pytest.param("feature\n", 128, "main", id="git-failed"),
         ],
     )
-    @mock.patch("anti_overwrite_path.subprocess.run", autospec=True)
+    @mock.patch("anti_overwrite_path.run_text", autospec=True)
     def test_slug(self, mock_run: mock.Mock, stdout: str, returncode: int, expected: str) -> None:
         """Slashes become dashes; empty output or a failed git falls back to ``main``.
 
@@ -100,15 +101,40 @@ class TestBranchSlug:
             pytest.param(subprocess.TimeoutExpired(cmd="git", timeout=5), id="git-hangs"),
         ],
     )
-    @mock.patch("anti_overwrite_path.subprocess.run", autospec=True)
+    @mock.patch("anti_overwrite_path.run_text", autospec=True)
     def test_unavailable_git_falls_back_to_main(self, mock_run: mock.Mock, error: Exception) -> None:
         """No git binary, or a git that hangs, must not break report-path selection.
 
-        Either failure surfaces from ``subprocess.run``; the slug must degrade to ``main`` instead of raising.
+        Either failure surfaces from ``run_text``; the slug must degrade to ``main`` instead of raising.
         """
         mock_run.side_effect = error
 
         assert anti_overwrite_path.branch_slug() == "main"
+
+
+@pytest.mark.parametrize("suffix", [".exe", ".cmd"])
+def test_branch_uses_installed_git_under_windows(tmp_path, monkeypatch, suffix):
+    """A checkout hit from Windows lookup cannot replace the installed Git or alter batch argument boundaries."""
+    monkeypatch.chdir(tmp_path)
+    tools = tmp_path / "R&D"
+    tools.mkdir()
+    git = tools / f"git{suffix}"
+    git.touch()
+    monkeypatch.setenv("PATH", str(tools))
+    monkeypatch.setenv("PATHEXT", ".exe;.cmd")
+    monkeypatch.setattr(_path_executable, "_WINDOWS", True)
+    with (
+        mock.patch("shutil.which", autospec=True, return_value=str(tmp_path / "git.exe")),
+        mock.patch("subprocess.Popen", autospec=True) as spawn,
+    ):
+        child = spawn.return_value
+        child.__enter__.return_value = child
+        child.communicate.return_value = (b"topic/branch\r\n", b"")
+        child.returncode = 0
+        assert anti_overwrite_path.branch_slug() == "topic-branch"
+    expected = [str(git), "branch", "--show-current"] if suffix == ".exe" else f'"{git}" "branch" "--show-current"'
+    assert spawn.call_args.args[0] == expected
+    assert child.communicate.call_args.kwargs["timeout"] > 0
 
 
 class TestMain:
@@ -122,7 +148,7 @@ class TestMain:
         assert capsys.readouterr().out == f"{tmp_path}/output-x.md\n"
 
     @mock.patch("anti_overwrite_path.datetime", autospec=True)
-    @mock.patch("anti_overwrite_path.subprocess.run", autospec=True)
+    @mock.patch("anti_overwrite_path.run_text", autospec=True)
     def test_branch_date_stem_and_counter(
         self, mock_run: mock.Mock, mock_datetime: mock.Mock, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:

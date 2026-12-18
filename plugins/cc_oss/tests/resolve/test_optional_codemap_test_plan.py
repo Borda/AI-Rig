@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from unittest import mock
 
+import _path_executable
 import pytest
 import resolve_test_plan
 
@@ -123,28 +124,33 @@ def make_project(tmp_path: Path):
 class TestCodemapLauncher:
     """How ``resolve_test_plan.codemap_tests`` locates and invokes the Codemap provider."""
 
+    @pytest.fixture
+    def batch_launcher(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+        """Offer only a batch provider, even if a native Codemap is installed on the host."""
+        provider = tmp_path / "codemap-py.cmd"
+        provider.touch()
+        monkeypatch.setattr(_path_executable, "_WINDOWS", True)
+        monkeypatch.setattr(shutil, "which", {"codemap-py": str(provider)}.get)
+        monkeypatch.setenv("PATH", str(tmp_path))
+        monkeypatch.setenv("PATHEXT", ".cmd")
+        return str(provider)
+
     @mock.patch("resolve_test_plan._run", autospec=True, return_value=(0, _TEST_IMPACT))
-    @mock.patch("_path_executable.shutil.which", autospec=True)
     def test_uses_the_resolved_windows_launcher(
-        self, mock_which: mock.MagicMock, mock_run: mock.MagicMock, tmp_path: Path
+        self, mock_run: mock.MagicMock, tmp_path: Path, batch_launcher: str
     ) -> None:
         """A provider discovered via PATHEXT must be executed by its resolved path.
 
         ``which`` returns ``codemap-py.cmd`` on Windows; running the bare name would miss the batch launcher, so the
         query must start with the path ``which`` resolved. Only the process boundary is mocked.
         """
-        executable = str(tmp_path / "codemap-py.cmd")
-        mock_which.side_effect = lambda name, *_: executable if name == "codemap-py" else None
-
         assert resolve_test_plan.codemap_tests("leaf", tmp_path) == ["tests/test_leaf.py"]
 
-        mock_run.assert_called_once_with([executable, "query", "test-impact", "leaf"], tmp_path, 120)
+        mock_run.assert_called_once_with([batch_launcher, "query", "test-impact", "leaf"], tmp_path, 120)
 
     @mock.patch("resolve_test_plan._run", autospec=True, return_value=(0, "{}"))
-    @mock.patch("_path_executable.shutil.which", autospec=True, return_value=r"C:\Tools\codemap-py.cmd")
-    def test_batch_query_rejects_shell_metacharacters(
-        self, mock_which: mock.MagicMock, mock_run: mock.MagicMock, tmp_path: Path
-    ) -> None:
+    @pytest.mark.usefixtures("batch_launcher")
+    def test_batch_query_rejects_shell_metacharacters(self, mock_run: mock.MagicMock, tmp_path: Path) -> None:
         """A filename-derived module cannot inject commands into a Windows batch launcher.
 
         A module name carrying ``&`` would be parsed by ``cmd.exe`` as a second command, so the lookup gives up without

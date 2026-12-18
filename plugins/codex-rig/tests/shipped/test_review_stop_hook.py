@@ -2092,6 +2092,45 @@ def linked_default_remediation(standalone_receipts, request: pytest.FixtureReque
     return payload, prefix, caller, target, slot, command, root
 
 
+def test_review_before_remediation_checkout(linked_default_remediation) -> None:
+    """Continue an admitted nested review before the parent can allocate its delivery checkout."""
+    payload, prefix, caller, target, _, command, root = linked_default_remediation
+    review_root = caller / ".reports/codex/code-review"
+    stage = review_root / "2026-01-02T03-05-05-123456Z-pr-12-child"
+    child = review_root / "pr-12/run-001"
+    # Stop at parent allocation, before worktree creation, collection and parent promotion.
+    run = Path(prefix[-4]["payload"]["item"]["aggregated_output"])
+    receipt = {
+        "status": "pass",
+        "state": "incomplete",
+        "checkpoint": "allocated",
+        "run_state": str(run / "run-state.json"),
+    }
+    start = command(
+        caller, "remediation_finalize", f'start --run "{run}" --joined-review {target}', json.dumps(receipt)
+    )
+    parent = [*prefix[:-3], start]
+    allocated = command(caller, "create_run", f"--skill code-review --pr-number 12 --pr-url {target}", str(stage))
+    promoted = command(caller, "create_run", f'--skill code-review --promote-pr-run "{stage}"', str(child))
+    transcript = [*parent, allocated, promoted]
+
+    assert HOOK.evaluate(payload, [*prefix[:-3], allocated], root) == {}
+    assert "--complete-run" in HOOK.evaluate(payload, transcript, root).get("reason", "")
+    payload["last_assistant_message"] = "The remediation run is waiting for its result."
+    assert HOOK.evaluate(payload, transcript, root).get("decision") == "block"
+    assert HOOK.evaluate(payload, parent, root) == {}
+    payload["last_assistant_message"] = "I am waiting for its result."
+    assert HOOK.evaluate(payload, transcript, root).get("decision") == "block"
+    payload["last_assistant_message"] = "As requested, I paused the review. I am waiting for its result."
+    assert HOOK.evaluate(payload, transcript, root) == {}
+    payload["last_assistant_message"] = "Per your request I paused the review. I am waiting for its result."
+    assert HOOK.evaluate(payload, transcript, root) == {}
+    payload["last_assistant_message"] = "Stopped at your request. The remediation run is waiting for its result."
+    assert HOOK.evaluate(payload, transcript, root) == {}
+    payload["last_assistant_message"] = "Waiting for your approval."
+    assert HOOK.evaluate(payload, transcript, root) == {}
+
+
 def test_linked_remediation_tracks_default_root_review_through_promotion(linked_default_remediation) -> None:
     """Retain the same promoted child through failed gates and clear it only on successful completion."""
     payload, prefix, caller, target, _, command, root = linked_default_remediation
@@ -3346,6 +3385,89 @@ def test_windows_completion_accepts_context_options(review_state, separator: str
     records.append(completed)
 
     assert HOOK.evaluate(payload, records, "C:\\plugin") == {}
+
+
+@pytest.mark.parametrize("platform", PLATFORM_CASES)
+def test_promoted_remediation_still_owes_publication_gate(review_state, platform: dict) -> None:
+    """The local result can be final while the same run still owes the native publication decision."""
+    payload, records = review_state
+    payload["last_assistant_message"] = "The local handover is complete. No push has been attempted."
+    root = platform["root"]
+    payload["cwd"] = platform["cwd"]
+    run = f"{platform['cwd']}/.reports/codex/code-remediate/run-a"
+    launcher = platform["prefix"] + f'"{root}/bin/{platform["launcher"]}"'
+    records[-1] = command_record(
+        f'{launcher} "{root}/shared/create_run.py" --skill code-remediate', run, platform=platform
+    )
+    command = f'{launcher} "{root}/shared/remediation_finalize.py" finalize --run "{run}" --promote'
+    receipt = {
+        "status": "pass",
+        "promoted": True,
+        "result": f"{run}/result.json",
+        "next_action": {"owner": "code-remediate", "checkpoint": "post-delivery-publication"},
+    }
+    finish = command_record(command, json.dumps(receipt), platform=platform)
+    active = [*records, finish]
+    response = HOOK.evaluate(payload, active, root)
+    assert response["decision"] == "block"
+    assert "publication gate" in response["reason"]
+    assert "not new authorization" in response["reason"]
+    recovery = receipt | {"next_action": {"owner": "code-remediate", "checkpoint": "remediation-recovery"}}
+    unresolved = [*records, command_record(command, json.dumps(recovery), platform=platform)]
+    assert HOOK.evaluate({**payload, "stop_hook_active": True}, unresolved, root) == {}
+    recovery_response = HOOK.evaluate(payload, unresolved, root)
+    assert recovery_response["decision"] == "block"
+    assert "agent-owned" in recovery_response["reason"]
+    assert "Approve / Deny" not in recovery_response["reason"]
+    assert HOOK.evaluate({**payload, "last_assistant_message": "Access denied."}, unresolved, root) == {}
+    assert HOOK.evaluate({**payload, "stop_hook_active": True}, active, root) == {}
+    assert HOOK.evaluate({**payload, "last_assistant_message": "The user declined."}, active, root) == {}
+    read = "Get-Content -LiteralPath" if platform["prefix"] else "cat"
+    handover = command_record(f'{read} "{run}/final.md"', platform=platform)
+    assert HOOK.evaluate(payload, [*active, handover], root) == response
+    relative = command_record(f'{read} ".reports/codex/code-remediate/run-a/final.md"', platform=platform)
+    assert HOOK.evaluate(payload, [*active, relative], root) == response
+    path = f"{run}/final.md"
+    native_path = path.swapcase().replace("/", "\\") if platform["prefix"] else path
+    native = command_record(f'{read} "{native_path}"', platform=platform)
+    assert HOOK.evaluate(payload, [*unresolved, native], root) == recovery_response
+    assert HOOK.evaluate(payload, [*active, command_record("git status", platform=platform)], root) == {}
+    for update in ({"result": "/other/result.json"}, {"promoted": False}, {"next_action": {}}):
+        assert (
+            HOOK.evaluate(
+                payload, [*records, command_record(command, json.dumps(receipt | update), platform=platform)], root
+            )
+            == {}
+        )
+
+
+@pytest.mark.parametrize("checkpoint", ["remediation-recovery", "post-delivery-publication"])
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Paused at your request.",
+        "You asked me to stop here.",
+        "Stopped as you asked.",
+        "Remediation remains incomplete.",
+    ],
+)
+def test_user_pause_overrides_pending_delivery(review_state, checkpoint: str, message: str) -> None:
+    """An explicit pause applies to both continuation decisions after promotion."""
+    payload, records = review_state
+    run = "/workspace/.reports/codex/code-remediate/run-a"
+    records[-1] = command_record('"/plugin/bin/python" "/plugin/shared/create_run.py" --skill code-remediate', run)
+    receipt = {
+        "status": "pass",
+        "promoted": True,
+        "result": f"{run}/result.json",
+        "next_action": {"owner": "code-remediate", "checkpoint": checkpoint},
+    }
+    command = f'"/plugin/bin/python" "/plugin/shared/remediation_finalize.py" finalize --run "{run}" --promote'
+    records.append(command_record(command, json.dumps(receipt)))
+    payload["last_assistant_message"] = "As you asked, I completed the local handover."
+    assert HOOK.evaluate(payload, records, "/plugin")["decision"] == "block"
+    payload["last_assistant_message"] = message
+    assert HOOK.evaluate(payload, records, "/plugin") == {}
 
 
 def test_promoted_run_completion_closes_original_identity(review_state) -> None:

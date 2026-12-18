@@ -36,7 +36,7 @@ def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def ready_runner(session: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Record ``pytest`` as the runner sentinel and resolve every executable name to the current interpreter."""
     dev_run_dir.write_sentinel("dev-pytest-cmd", "pytest")
-    monkeypatch.setattr(dev_run_tests, "which", lambda name: sys.executable)
+    monkeypatch.setattr(dev_run_tests, "find_on_path", lambda name: sys.executable)
     return session
 
 
@@ -98,7 +98,7 @@ class TestCommandValidation:
         """Invalid wrapper arguments fail before a sentinel command is launched."""
         assert dev_run_tests.main(args) == _NO_RUN
 
-    @mock.patch("dev_run_tests.which", autospec=True, return_value=None)
+    @mock.patch("dev_run_tests.find_on_path", autospec=True, return_value=None)
     def test_missing_executable_is_a_launch_error(self, mock_which, ready_runner, capsys):
         """Missing tools produce an actionable error and the no-run status rather than a shell exit 127."""
         assert dev_run_tests.main(["pytest"]) == _NO_RUN
@@ -136,7 +136,7 @@ class TestLaunch:
         ("tail", "streamed"),
         [pytest.param([], "1 failed in 0.01s\nfirst\n", id="stream"), pytest.param(["--tail", "2"], "", id="tail")],
     )
-    @mock.patch.object(dev_run_tests, "which", autospec=True, return_value=sys.executable)
+    @mock.patch.object(dev_run_tests, "find_on_path", autospec=True, return_value=sys.executable)
     def test_passes_argv_inertly_and_preserves_child_exit(
         self, mock_which, session, monkeypatch, capsys, tail, streamed
     ):
@@ -179,7 +179,7 @@ class TestLaunch:
         """
         dev_run_dir.write_sentinel("dev-test-cmd", command)
         resolved = (session / "launcher.cmd").as_posix()
-        monkeypatch.setattr(dev_run_tests, "which", lambda name: resolved)
+        monkeypatch.setattr(dev_run_tests, "find_on_path", lambda name: resolved)
         assert dev_run_tests.main(["suite", "--tail", "1"]) == 5
         assert mock_run_tail.call_args.args[0] == [resolved, *shlex.split(command)[1:]]
         assert capsys.readouterr().out == "done\n"
@@ -326,7 +326,7 @@ class TestVerdictSentinel:
         assert dev_run_dir.read_sentinel(dev_run_tests.VERDICT_SENTINEL) == "failed 123.45.67"
 
     @mock.patch("dev_run_tests.run_tail", autospec=True, return_value=(1, ["1 failed in 0.01s"]))
-    @mock.patch.object(dev_run_tests, "which", autospec=True, return_value=sys.executable)
+    @mock.patch.object(dev_run_tests, "find_on_path", autospec=True, return_value=sys.executable)
     def test_non_canonical_session_id_records_no_verdict(self, mock_which, mock_run_tail, session, monkeypatch):
         """A session id that Python would strip writes no verdict, so the gate (which uses the raw id) fails closed.
 

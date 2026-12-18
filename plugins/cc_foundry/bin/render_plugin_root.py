@@ -3,7 +3,8 @@
 
 Purpose: Bind emitted executable fragments to their owning plugin installation.
 Scope: Literal bootstrap-token rendering for Markdown and shell templates.
-Only ``${CLAUDE_PLUGIN_ROOT}`` is replaced. Shell quoting is preserved without
+Local calibration also binds nested loader and resolver commands to the verified source checkout.
+Otherwise only ``${CLAUDE_PLUGIN_ROOT}`` is replaced. Shell quoting is preserved without
 evaluating document text; other bytes, including line endings, pass through.
 The selected install must own the loaded document, so mixed install versions
 fail closed instead of emitting commands for another version.
@@ -19,7 +20,7 @@ SELECTOR keeps part of the rendered document and is at most one of:
 Anchors are literal strings, never patterns. Lines split on LF only, so a form feed or U+2028 inside a line never
 splits it; kept lines pass through byte for byte.
 
-Outputs: Document bytes on stdout, with only the bootstrap token rendered, cut by the selector when one is given.
+Outputs: Rendered document bytes on stdout, cut by the selector when one is given.
 Failure: Exit 1 for unreadable documents, untrusted roots or an anchor that is missing from the document; exit 2 for
 a usage error such as two selectors. Never partial output: stdout stays empty on any non-zero exit.
 Used by: Mode, shared-document and reference loaders, and explicit raw-file loads.
@@ -29,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shlex
 import sys
@@ -39,10 +41,84 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
-from resolve_plugin_root import resolve  # noqa: E402
+from resolve_plugin_root import _calibration_root, resolve  # noqa: E402
 
 BOOTSTRAP_ROOT = "${CLAUDE_PLUGIN_ROOT}"
 _FENCE = re.compile(r"^[ \t]*(?:`{3,}|~{3,})", re.MULTILINE)
+
+
+#: End on a name character to exclude punctuation after a subdirectory in prose.
+_SUBDIR = r"[A-Za-z0-9_./-]*[A-Za-z0-9_]"
+
+#: A lookup command as a complete simple command: interpreter, the resolver under the bootstrap token or under the
+#: ``PLUGIN_ROOT`` variable an own-plugin root lookup sets (bound below too), then its arguments.
+_COMMAND = r'(?P<python>python3?(?:[ \t]+-I)?[ \t]+)"(?:\$\{CLAUDE_PLUGIN_ROOT\}|\$\{PLUGIN_ROOT\}|\$PLUGIN_ROOT)/bin/'
+_RESOLVER_COMMAND = re.compile(
+    _COMMAND + rf"(?:resolve_shared_path\.py\"[ \t]+(?P<plugin>[A-Za-z0-9_-]+)[ \t]+(?P<subdir>{_SUBDIR})"
+    r"|resolve_plugin_root\.py\"[ \t]+--plugin-name[ \t]+(?P<root_plugin>[A-Za-z0-9_-]+))"
+    r"(?=[ \t;)|&\r\n]|$)"
+)
+
+# The last matching group names the owner. Only load_shared_doc takes a plugin operand.
+_LOADER_COMMAND = re.compile(
+    _COMMAND
+    + r'(?:(?P<foundry>load_mode|resolve_skill_subdir|load_shared_doc(?=\.py"[ \t]+(?:--optional[ \t]+)?foundry[ \t]+))'
+    r'|(?P<develop>dev_shared_resolve|dev_load_shared)|(?P<research>resolve_shared))\.py"(?=[ \t;)|&`\r\n]|$)'
+)
+
+
+class BindingError(ValueError):
+    """The file cannot be bound to a verified plugin of this checkout."""
+
+
+def _shared_dir(root: Path, subdir: str) -> Path:
+    """Return the verified directory ``root/subdir``.
+
+    Raises:
+        BindingError: ``subdir`` leaves the plugin root or is not an existing directory inside it.
+    """
+    relative = PurePosixPath(subdir)
+    if relative.is_absolute() or ".." in relative.parts:
+        raise BindingError(f"shared lookup {subdir!r} leaves the plugin root")
+    directory = root.joinpath(*relative.parts)
+    if not directory.is_dir() or not directory.resolve().is_relative_to(root):
+        raise BindingError(f"source sidecar directory missing: {directory}")
+    return directory
+
+
+def _single_quoted(value: str) -> str:
+    """Quote ``value`` as one shell word that expands nothing.
+
+    Examples:
+        >>> _single_quoted("/a/it's")
+        "'/a/it'\\\\''s'"
+    """
+    return "'" + value.replace("'", "'\\''") + "'"
+
+
+def render_calibration(text: str, root: Path, name: str, shared: dict[str, Path] | None = None) -> str:
+    """Bind commands in initial and loader-emitted documents to the same verified source plugin."""
+
+    def bound(match: re.Match[str]) -> str:
+        """Replace one own-plugin lookup command; leave any other plugin's lookup for token rendering."""
+        if match["root_plugin"] == name:
+            return "printf '%s\\n' " + _single_quoted(serialize_root(root))
+        if match["plugin"] == name:
+            # Embedded files already have verified paths. Nested loader output needs its own check.
+            directory = shared.get(match["subdir"]) if shared is not None else None
+            directory = directory or _shared_dir(root, match["subdir"])
+            return "printf '%s\\n' " + _single_quoted(serialize_root(directory))
+        return match[0]
+
+    def bind_loader(match: re.Match[str]) -> str:
+        """Pin only the owning plugin's loaders, leaving provider lookups and all arguments intact."""
+        if match.lastgroup != name:
+            return match[0]
+        loader = match[name]
+        return f'FOUNDRY_CALIBRATION_ROOT="{BOOTSTRAP_ROOT}" {match["python"]}"{BOOTSTRAP_ROOT}/bin/{loader}.py"'
+
+    commands = _LOADER_COMMAND.sub(bind_loader, _RESOLVER_COMMAND.sub(bound, text))
+    return render_document(commands, root)
 
 
 def serialize_root(root: str | Path) -> str:
@@ -164,7 +240,12 @@ def _owner(path: Path) -> tuple[Path, str]:
 
 
 def render_file(path: Path, *, plugin_name: str | None = None) -> bytes:
-    """Read bytes and render a token only when the selected install owns the file."""
+    """Render a loaded document for its selected install or verified calibration checkout."""
+    if "FOUNDRY_CALIBRATION_ROOT" in os.environ:
+        owner, name = _owner(path)
+        if owner != _calibration_root(plugin_name or name) or (plugin_name and plugin_name != name):
+            raise BindingError("document does not belong to the calibration source plugin")
+        return render_calibration(path.read_bytes().decode("utf-8"), owner, name).encode("utf-8")
     content = path.read_bytes()
     if BOOTSTRAP_ROOT.encode() not in content:
         return content

@@ -22,7 +22,7 @@ Nine packages serve three runtimes: seven marketplace plugins for Claude Code, f
 | Run evidence-first engineering workflows in Codex                              | [🤖 Codex Rig](codex-rig.md)             | 13 workflow skills, 1 lifecycle manager, and 15 role cards                                                            |
 | Run evidence-first workflows, gates, and Git guardrails in OpenCode            | [⚡ OpenCode Rig](opencode-rig.md)       | 11 workflow skills, 10 tools, 8 role agents, an adversarial loop, and an npm-installable TypeScript package           |
 | Hand bounded implement, advise, and review calls between Claude Code and Codex | [🌉 bridge_CC-Codex](bridge_cc-codex.md) | 3 bridge verbs in both directions with explicit models, budgets, compact envelopes, and recursion safety              |
-| Run GPU or TPU work on Google Colab when this machine has no accelerator       | [☁️ colab-session](colab-session.md)     | 2 skills: setup, and runs with your approval before allocation and a verified release                                 |
+| Run GPU or TPU work on Google Colab when this machine has no accelerator       | [☁️ colab-session](colab-session.md)     | 3 skills for setup, read-only status and approved runs with verified release                                          |
 
 ## Complete skill inventory
 
@@ -36,7 +36,7 @@ Nine packages serve three runtimes: seven marketplace plugins for Claude Code, f
 | 🤖 Codex Rig       | `assess`, `audit`, `calibrate`, `code-remediate`, `code-review`, `implement`, `investigate`, `kaggle`, `manage`, `optimize`, `release`, `research`, `sync`, `agent-shims`               |
 | ⚡ OpenCode Rig    | `/rig-plan`, `/rig-investigate`, `/rig-research`, `/rig-implement`, `/code-review`, `/code-remediate`, `/rig-challenge`, `/rig-optimize`, `/rig-distill`, `/rig-release`, `/rig-health` |
 | 🌉 bridge_CC-Codex | `implement`, `advise`, `review`, `setup`, plus Claude-side detached-job `status`, `result`, `cancel`                                                                                    |
-| ☁️ colab-session   | `setup`, `run`                                                                                                                                                                          |
+| ☁️ colab-session   | `setup`, `status`, `run`                                                                                                                                                                |
 
 The package pages document every skill's arguments, prerequisites, outputs, stopping conditions, fallbacks, and known boundaries. The repository's [Claude guide](../.claude/README.md) also inventories all Claude agents, rules, and hooks; the [Codex Rig role-card reference](../plugins/codex-rig/roles/README.md) inventories all Codex specialist roles.
 
@@ -68,7 +68,7 @@ Start a new session or run `/reload-plugins`. Then run setup for each installed 
 
 Codemap-py needs no setup skill. Build its first project index with `/codemap-py:scan-codebase`. bridge_CC-Codex ships no rules either; its `/bridge:setup` is a free static check of the local `codex` and `claude` CLIs.
 
-Run `/colab-session:setup` to check Colab readiness and get sign-in guidance.
+Run `/colab-session:setup` to check Colab readiness and get sign-in guidance. Use `/colab-session:status` to see active sessions, remaining compute units, the hourly rate and this checkout's records without changing them.
 
 Useful first commands:
 

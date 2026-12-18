@@ -19,11 +19,14 @@ plugin's ``bin/`` reached ``sys.path`` first answer for both.
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 from unittest import mock
 
+import _path_executable
+import codemap_scan
 import pytest
 from _develop_symlinks import requires_symlinks
 from _develop_text import load_module
@@ -34,6 +37,34 @@ _DEV_RESOLVER = _DEV_BIN / "codemap_resolve.py"
 
 
 resolver = load_module(_DEV_RESOLVER, "dev_codemap_resolve_under_test")
+
+
+@mock.patch.object(subprocess, "Popen", autospec=True, side_effect=OSError)
+def test_codemap_ignores_checkout_git(run: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Resolve both root probes and the diff through PATH even when Windows finds a local git.exe first."""
+    monkeypatch.chdir(tmp_path)
+    planted = tmp_path / "git.exe"
+    planted.touch()
+    git = tmp_path / "tools" / "git.exe"
+    git.parent.mkdir()
+    git.touch()
+    monkeypatch.setattr(_path_executable, "_WINDOWS", True)
+    monkeypatch.setattr(shutil, "which", lambda name: str(planted))
+    monkeypatch.setenv("PATHEXT", ".exe")
+    monkeypatch.setenv("PATH", str(git.parent))
+
+    resolver._canonical_root()
+    codemap_scan._git_root()
+    codemap_scan._git_diff_files()
+    root = [str(git), "rev-parse", "--show-toplevel"]
+    assert [call.args[0] for call in run.call_args_list] == [root, root, [str(git), "diff", "HEAD", "--name-only"]]
+
+    run.reset_mock()
+    monkeypatch.setenv("PATH", "")
+    assert resolver._canonical_root() == tmp_path.resolve()
+    assert codemap_scan._git_root() == tmp_path.resolve()
+    assert codemap_scan._git_diff_files() == []
+    run.assert_not_called()
 
 
 def _git_repo(tmp_path: Path, name: str) -> Path:
@@ -106,7 +137,7 @@ class TestIndexPath:
         assert resolver._index_path(resolver._canonical_root()) == (override / "proj.json").resolve()
 
     @mock.patch.object(
-        resolver.subprocess, "run", autospec=True, return_value=subprocess.CompletedProcess([], 128, stdout="")
+        resolver, "run_bounded", autospec=True, return_value=subprocess.CompletedProcess([], 128, stdout=b"")
     )
     def test_root_falls_back_to_cwd_outside_repository(self, mock_run, tmp_path, monkeypatch):
         """Outside a repo the root is the CWD, mirroring the provider, never a literal ``default``.
@@ -158,8 +189,8 @@ class TestCurrency:
         assert resolver._currency(str(fake), tmp_path / "index.json") == (status, reason)
 
     @mock.patch.object(
-        resolver.subprocess,
-        "run",
+        resolver,
+        "run_bounded",
         autospec=True,
         return_value=subprocess.CompletedProcess(
             ["cic"], 1, stdout=json.dumps({"status": "stale", "reason": "r"}).encode()
@@ -173,7 +204,7 @@ class TestCurrency:
         assert mock_run.call_args.kwargs["timeout"] == resolver._CURRENCY_TIMEOUT_S
         assert "--field" not in mock_run.call_args.args[0]
 
-    @mock.patch.object(resolver.subprocess, "run", autospec=True, side_effect=subprocess.TimeoutExpired("cic", 1))
+    @mock.patch.object(resolver, "run_bounded", autospec=True, side_effect=subprocess.TimeoutExpired("cic", 1))
     def test_probe_fails_open_when_check_hangs(self, mock_run, tmp_path):
         """A timed-out probe has no freshness evidence, even when the CLI is usable."""
         assert resolver._currency("cic", tmp_path / "index.json") == ("unknown", "checker timed out")
@@ -214,25 +245,25 @@ class TestCanonicalResolver:
         """The dead ``QUERY_LABEL`` constant is gone from this copy."""
         assert not hasattr(resolver, "QUERY_LABEL")
 
-    @mock.patch.object(resolver.shutil, "which", autospec=True, return_value=None)
+    @mock.patch.object(resolver, "find_on_path", autospec=True, return_value=None)
     def test_strict_mode_names_the_current_plugin(self, mock_which, capsys):
         """The retired bare ``codemap`` plugin name does not reappear in the user-facing install error."""
         assert resolver.main(["strict", "--currency-prefix", "dev-codemap-currency"]) == 1
         assert "Install codemap-py plugin" in capsys.readouterr().err
 
-    @mock.patch.object(
-        resolver.subprocess, "run", autospec=True, return_value=subprocess.CompletedProcess([], 0, stdout="true\n")
-    )
-    def test_dev_wrapper_supplies_develop_prefix(self, mock_run, tmp_path):
+    @pytest.mark.integration
+    def test_dev_wrapper_supplies_develop_prefix(self, tmp_path):
         """cc_develop's own wrapper owns develop's sentinel name and launches the resolver with this interpreter."""
         gate = load_module(_DEV_BIN / "dev_codemap_gate.py", "dev_codemap_gate_under_test")
 
-        gate._run_codemap_resolve(tmp_path, "auto")
-
-        argv = mock_run.call_args.args[0]
-        assert gate.CURRENCY_PREFIX == "dev-codemap-currency"
-        assert argv[argv.index("--currency-prefix") + 1] == "dev-codemap-currency"
-        assert argv[0] == sys.executable
+        (tmp_path / "codemap_resolve.py").write_text(
+            "import json, sys\nprint(json.dumps([sys.executable, *sys.argv[1:]]))\n", encoding="utf-8"
+        )
+        output, code = gate._run_codemap_resolve(tmp_path, "auto")
+        assert code == 0
+        interpreter, *args = json.loads(output)
+        assert Path(interpreter).samefile(sys.executable)
+        assert args == ["auto", "--currency-prefix", "dev-codemap-currency"]
 
 
 class TestCurrencySentinel:

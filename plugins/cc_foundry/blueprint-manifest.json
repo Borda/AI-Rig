@@ -44,10 +44,6 @@
       "kind": "block",
       "src": "skills/audit/modes/upgrade.md:86"
     },
-    "018f622828f7524adc6189b6fa797379e33d3da669d99a1fcaab37033f75a003": {
-      "kind": "command",
-      "src": "skills/setup/SKILL.md:584"
-    },
     "01a43720002e017bce4c926cb333ee4112713481a64a4e1b73a3e5dfac37f28c": {
       "kind": "command",
       "src": "skills/investigate/SKILL.md:97"
@@ -96,7 +92,7 @@
     },
     "045955b1d21bc8ff8e85695cee29aed2c032b366ec93044d28a1bccb4eee0d93": {
       "kind": "block",
-      "src": "skills/audit/SKILL.md:537",
+      "src": "skills/audit/SKILL.md:538",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r LOCAL_MODE < \"${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode\" 2>/dev/null || LOCAL_MODE=\"false\"\npython -I \"$PLUGIN_ROOT/bin/load_mode.py\" audit modes efficiency.md $( [ \"$LOCAL_MODE\" = true ] && echo \"--local\" )"
     },
     "048828f0c50e278ff13e10d00b86166f5381baaa8536c4f1ec07053881ad3ccc": {
@@ -151,7 +147,7 @@
     },
     "07995c7ef5c5ff92ff8cfa5cc49d17e44d5b93323cd6e4938973d55fafe8b991": {
       "kind": "block",
-      "src": "agents/qa-specialist.md:133",
+      "src": "agents/qa-specialist.md:134",
       "template": "python -I \"${CLAUDE_PLUGIN_ROOT}/bin/codemap_preflight.py\" --profile qa-specialist --module \"$TARGET_MODULE\" --fn \"$TARGET_FN\" --fixture \"$TARGET_FIXTURE\" --test-file=\"$TARGET_TEST_FILE\" --skip \"$SKIP_QUERIES\""
     },
     "079ef2f0824f1fe2006b60cda172d8a44e28569ea4255500c4cb7111ad4e237c": {
@@ -180,7 +176,7 @@
     },
     "09dc100409993bb0ac4e3deea5ba9c69605de4d4335bf8bf8fca5907945399e8": {
       "kind": "command",
-      "src": "agents/perf-optimizer.md:315"
+      "src": "agents/perf-optimizer.md:318"
     },
     "0a363dedc7f56420c0166e9aecd5de226c1c443d5c188c47f57dea176c4c77dd": {
       "kind": "command",
@@ -197,6 +193,10 @@
     "0a9020c18feca3eeb2495fb1a9691a59e62654245da31f68d4fc5f6182f57db4": {
       "kind": "command",
       "src": "skills/_shared/quality-stack.md:409"
+    },
+    "0b2cabd8a2ca75221dca5664c75f25f4ff95e733c3bb371170368f95c8f19e6c": {
+      "kind": "command",
+      "src": "skills/investigate/SKILL.md:300"
     },
     "0b4e7ae767c20610f6f879cb802da9bf699afe1d036b2e681d13a1e4e02403a2": {
       "kind": "command",
@@ -269,11 +269,6 @@
       "kind": "command",
       "src": "skills/_shared/bin-authoring-guide.md:432"
     },
-    "0df9150e5e91978a3b1994401625cb4b630ca44ff3a6b4ea60d7b4ff54d8c8bf": {
-      "kind": "block",
-      "src": "skills/investigate/SKILL.md:244",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\nIFS= read -r _IR < \"${TMPDIR:-/tmp}/investigate-run-path-${CSID}\" 2>/dev/null || _IR=\"\"\n[ -n \"$_IR\" ] && [ -d \"$_IR\" ] || { printf '%s\\n' '! BLOCKED \u2014 investigate run directory missing'; exit 1; }\n_VERDICT='<hypothesis> :: <Confirmed|Ruled-out|Inconclusive>'\ncase \"$_VERDICT\" in *'<hypothesis>'*|*'<Confirmed|Ruled-out|Inconclusive>'*) printf '%s\\n' '! BLOCKED \u2014 substitute probe verdict placeholders'; exit 1 ;; esac\nprintf '%s\\n' \"$_VERDICT\" >> \"${TMPDIR:-/tmp}/investigate-verdicts-${CSID}\"\n_VERDICTS=$(tail -8 \"${TMPDIR:-/tmp}/investigate-verdicts-${CSID}\" 2>/dev/null)\n_REVIEW=\"\"; [ -f \"$_IR/codex-review.md\" ] && _REVIEW=\"$_IR/codex-review.md\"; [ -f \"$_IR/challenger-review.md\" ] && _REVIEW=\"$_IR/challenger-review.md\"\npython -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" --keep-sentinel investigate-keep-items \"foundry:investigate\" \"probe (Step 5)\" \"$_IR\" \"hypotheses=$_IR/hypotheses.md${_REVIEW:+, review=$_REVIEW}\" \"probe remaining pending hypotheses \u2192 confirm root cause \u2192 report (Step 6). Skip Confirmed/Ruled-out in the probed list below.\" \"probed (do NOT re-probe)\" \"$_VERDICTS\""
-    },
     "0ea81eb8979e479fad05537a3469367b89d37ebaf8e434ca5c788fcdb4074299": {
       "kind": "command",
       "src": "skills/manage/modes/delete.md:25"
@@ -285,6 +280,11 @@
     "0f2adea56cefbbb04fdccc5b0617418c1101ee307331b8db79897aafbf09bdfc": {
       "kind": "command",
       "src": "skills/calibrate/modes/rules.md:39"
+    },
+    "0f7cbd1843414d4b1237b2303de23097a87ba72962925ec6fc0209f1b5eed927": {
+      "kind": "block",
+      "src": "skills/investigate/SKILL.md:244",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\nIFS= read -r _IR < \"${TMPDIR:-/tmp}/investigate-run-path-${CSID}\" 2>/dev/null || _IR=\"\"\n[ -n \"$_IR\" ] && [ -d \"$_IR\" ] || { printf '%s\\n' '! BLOCKED \u2014 investigate run directory missing'; exit 1; }\n_VERDICT='<hypothesis> :: <Confirmed|Ruled-out|Inconclusive>'\ncase \"$_VERDICT\" in *'<hypothesis>'*|*'<Confirmed|Ruled-out|Inconclusive>'*) printf '%s\\n' '! BLOCKED \u2014 substitute probe verdict placeholders'; exit 1 ;; esac\nprintf '%s\\n' \"$_VERDICT\" | python -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" --append \"${TMPDIR:-/tmp}/investigate-verdicts-${CSID}\" - || exit $?\n_VERDICTS=$(tail -8 \"${TMPDIR:-/tmp}/investigate-verdicts-${CSID}\" 2>/dev/null)\n_REVIEW=\"\"; [ -f \"$_IR/codex-review.md\" ] && _REVIEW=\"$_IR/codex-review.md\"; [ -f \"$_IR/challenger-review.md\" ] && _REVIEW=\"$_IR/challenger-review.md\"\npython -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" --keep-sentinel investigate-keep-items \"foundry:investigate\" \"probe (Step 5)\" \"$_IR\" \"hypotheses=$_IR/hypotheses.md${_REVIEW:+, review=$_REVIEW}\" \"probe remaining pending hypotheses \u2192 confirm root cause \u2192 report (Step 6). Skip Confirmed/Ruled-out in the probed list below.\" \"probed (do NOT re-probe)\" \"$_VERDICTS\""
     },
     "0fa1286fa50d11de9e3f18cfebba1582baca7005f1f7f206cbc3773c6e667009": {
       "kind": "command",
@@ -320,6 +320,10 @@
       "src": "skills/audit/templates/checks-setup.md:119",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\npython -I \"$PLUGIN_ROOT/bin/check_plugin_layout.py\" --plugin-dir plugins/cc_foundry --expect-name foundry"
     },
+    "11ef38dce1eb5dde6bfd9d7803a4eb17d3629f9051179ab356708b74bc2fcc28": {
+      "kind": "command",
+      "src": "skills/audit/modes/upgrade.md:178"
+    },
     "126ed86f2bd0b623e997f9ab45f58da87cb73397d7d677c5ce121da1fcad4676": {
       "kind": "command",
       "src": "skills/_shared/quality-stack.md:156"
@@ -330,7 +334,7 @@
     },
     "12944b3fb02703df1e478e25fd1bc1f68d6503f503869d93cfeefe762b66ebda": {
       "kind": "command",
-      "src": "skills/audit/templates/checks-skills-sweep.md:116"
+      "src": "skills/audit/templates/checks-skills-sweep.md:115"
     },
     "12a4fe6049764e11f17e0b65147d07e53ce2117210b709932cf26fc595317063": {
       "kind": "block",
@@ -453,7 +457,7 @@
     },
     "180049c3a2845ce713c37da355a3bf539da6cda65f4188b05e82541b1a87e94c": {
       "kind": "block",
-      "src": "skills/session/SKILL.md:375",
+      "src": "skills/session/SKILL.md:380",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\npython -I \"$PLUGIN_ROOT/bin/session_store.py\" put session/PARKED.md --from .temp/state/session-stage-PARKED.md"
     },
     "18288a988a8c7f9fcfed355bbc811fb2f4631a132483daa0665f931c5b602cd6": {
@@ -499,7 +503,7 @@
     },
     "19ea3afabdcbaaff4d02db2300e7a44300194eed619843c0e5af87973ce318c3": {
       "kind": "command",
-      "src": "skills/_shared/quality-stack.md:246"
+      "src": "skills/_shared/quality-stack.md:247"
     },
     "19fd79573892f12346e2a34d66f46a35b1d59c0bf29c8f37260aa7f88c657dce": {
       "kind": "block",
@@ -548,14 +552,9 @@
       "kind": "block",
       "src": "skills/_shared/progressive-review-loop.md:34"
     },
-    "1ca0152fa902f3c01e2581e87faedaf17b0fb4950079c4d89bcd9d31039e65b6": {
-      "kind": "block",
-      "src": "skills/session/SKILL.md:301",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nset -o pipefail\n_CR=$'\\r'; _NL=$'\\n'\nCUTOFF=$(date -u -v-30d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '30 days ago' +%Y-%m-%dT%H:%M:%SZ) || exit $?\npython -I \"$PLUGIN_ROOT/bin/session_store.py\" list session/ | while IFS= read -r NAME; do\n    NAME=${NAME%$_CR}\n    [[ \"$NAME\" =~ ^session/[a-z0-9][a-z0-9-]{0,63}\\.md$ ]] || continue\n    DOC=$(python -I \"$PLUGIN_ROOT/bin/session_store.py\" get \"$NAME\" --with-sha256 | sed $'s/\\r$//') || continue\n    DIGEST=${DOC%%$_NL*}\n    DOC=${DOC#*$_NL}\n    FRONTMATTER=$(printf '%s\\n' \"$DOC\" | sed -n '1{/^---$/!q;d;}; /^---$/q; p')\n    CREATED=$(printf '%s\\n' \"$FRONTMATTER\" | awk '/^created:/ { count++; sub(/^created: */, \"\"); value=$0 } END { if (count == 1) print value }' | sed \"s/^['\\\"]//; s/['\\\"]$//\")\n    CONSUMED=$(printf '%s\\n' \"$FRONTMATTER\" | awk '/^consumed:/ { count++; sub(/^consumed: */, \"\"); value=$0 } END { if (count == 1) print value }') || exit $?\n    BRANCH=$(printf '%s\\n' \"$FRONTMATTER\" | sed -n 's/^branch: *//p' | head -1)\n    if [ \"$CONSUMED\" = true ] && [[ \"$CREATED\" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] && [[ \"$CREATED\" < \"$CUTOFF\" ]]; then\n        python -I \"$PLUGIN_ROOT/bin/session_store.py\" remove \"$NAME\" --if-sha256 \"$DIGEST\" || exit $?\n        echo \"expired: $NAME\"\n        continue\n    fi\n    printf 'handover|%s|%s|%s|%s\\n' \"${NAME#session/}\" \"$CREATED\" \"$CONSUMED\" \"$BRANCH\"\ndone || exit $?\necho \"--- parked items ---\"; python -I \"$PLUGIN_ROOT/bin/session_store.py\" get session/PARKED.md || true"
-    },
     "1cd0da8ec9c2a5926e23b9284f86079668cd676bf83e63010376de6f9f1edfe2": {
       "kind": "command",
-      "src": "skills/_shared/quality-stack.md:246"
+      "src": "skills/_shared/quality-stack.md:247"
     },
     "1d158a22816345a9b1af442879028c0fd9af080724390f8c5afbe2f82640e7f2": {
       "kind": "command",
@@ -671,7 +670,7 @@
     },
     "2155599f92b055a88d6fa39792e8e320625d298c6d065be4cb823e1c1e3b1803": {
       "kind": "command",
-      "src": "agents/perf-optimizer.md:298"
+      "src": "agents/perf-optimizer.md:303"
     },
     "2191e5768cc580c2dda8fb30bdbdc8ac2eb19746a185bd7b8101777c8148ca04": {
       "kind": "command",
@@ -737,7 +736,7 @@
     },
     "2603325b5f0c387bbfaca57bde3970b0adea595a29f22648474fc92c59ba1a52": {
       "kind": "command",
-      "src": "agents/perf-optimizer.md:315"
+      "src": "agents/perf-optimizer.md:318"
     },
     "2619af5acbe7d3d7697abaf4689c0234b269c00e530389f13b426953e17ec03e": {
       "kind": "command",
@@ -879,7 +878,7 @@
     },
     "2cae42f7ca9bee5b9d713e252db29b1ebc2e8740747182df6748487147e873bd": {
       "kind": "block",
-      "src": "rules/_full/claude-config.md:98"
+      "src": "rules/_full/claude-config.md:106"
     },
     "2ccbe512fa7d233b2f568be5b5005abb4196485ba6e08880149a9678ce08d0e6": {
       "kind": "command",
@@ -919,6 +918,10 @@
       "kind": "command",
       "src": "skills/audit/SKILL.md:178"
     },
+    "2f5f1255d089c9c734a61f73d6e1e7140cc2dd46eda84909273a67abcad2237e": {
+      "kind": "command",
+      "src": "skills/audit/modes/efficiency.md:203"
+    },
     "2f85a3b494a501bfaf802df6396f1c01243d8e6524d95d2453fd8da47645e9cb": {
       "kind": "command",
       "src": "skills/_shared/codex-prepass.md:3"
@@ -937,7 +940,7 @@
     },
     "3071bce12e87bfc35d26b59f63de5d5fa0d35a5e378133cf8fe04b5fbcc18e4c": {
       "kind": "block",
-      "src": "skills/audit/templates/checks-skills-sweep.md:80",
+      "src": "skills/audit/templates/checks-skills-sweep.md:79",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nprintf \"=== Check 43: Shell variable persistence across Bash calls ===\\n\"\npython -I \"$PLUGIN_ROOT/bin/check_bash_persistence.py\" --scan-dir ."
     },
     "30d0001f65f668614aa14137c7e866140687a44f44cd426a4e770367460bc3ce": {
@@ -972,7 +975,7 @@
     },
     "32118fd148a09727921abb2b259ae0f7c3f8577ca5963d157ed48f3279e420a4": {
       "kind": "command",
-      "src": "skills/audit/templates/checks-skills-sweep.md:80"
+      "src": "skills/audit/templates/checks-skills-sweep.md:79"
     },
     "32161d737ec079504b511f751d7e12afd1b9847f6ab6d3e40f1ed04198168dc6": {
       "kind": "block",
@@ -982,6 +985,11 @@
     "32bf8fef9faf4ca24752160a843e47544cd742f85694094230fbbe1009251178": {
       "kind": "command",
       "src": "skills/audit/modes/fix.md:142"
+    },
+    "32c1ad0fdfcff174dc71eeddd462f4a54b8e441b329f30b2131149ff8be8d24b": {
+      "kind": "block",
+      "src": "skills/audit/SKILL.md:503",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\npython -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" --clear"
     },
     "33095d4449f0ee6697c53d769a71fd6108253e44d848de8926b29a5bb3c0fe84": {
       "kind": "command",
@@ -1017,7 +1025,7 @@
     },
     "360a99383c145b18d1727371cf57411b5d445d9e552e482a3af42d7de461a866": {
       "kind": "command",
-      "src": "agents/perf-optimizer.md:315"
+      "src": "agents/perf-optimizer.md:318"
     },
     "36a7e680a98c03f05114ae36239b8139d36b07573694ce85c5d77e6445d716fc": {
       "kind": "command",
@@ -1031,14 +1039,6 @@
       "kind": "command",
       "src": "skills/calibrate/modes/rules.md:58"
     },
-    "376b3c921d2eff86243755042a4d4e712a7e3baa6c772cb99e73f299da78a6e7": {
-      "kind": "command",
-      "src": "skills/session/SKILL.md:301"
-    },
-    "3784ec5362bf157aeefe3d756b06c7692c6860073dd3dc6532be329c7b077d90": {
-      "kind": "command",
-      "src": "skills/session/SKILL.md:301"
-    },
     "3787ee9a6f9faf247b7e827c2f131ec57a8c07e2f8c7fd0b41b5c486100b7ce8": {
       "kind": "block",
       "src": "skills/audit/templates/checks-skills-deadfiles.md:130",
@@ -1046,7 +1046,7 @@
     },
     "37b928f1ec7c94b49324a02c3ea31fe5062e7b522655b30b56093071b8198ace": {
       "kind": "block",
-      "src": "skills/audit/templates/checks-skills-sweep.md:98",
+      "src": "skills/audit/templates/checks-skills-sweep.md:97",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nprintf \"=== Check 42: Unexpanded variables in spawn prompt markdown blocks ===\\n\"\npython -I \"$PLUGIN_ROOT/bin/check_spawn_prompt_vars.py\" --scan-dir ."
     },
     "37d6917fffcbef4d05c95a44723a69c482b62af15f3b7caf90ace53c212387d9": {
@@ -1083,7 +1083,7 @@
     },
     "3a0adf3c2e8fae61fa8f60588326a7065cb4f2d759bfac949478e51c355cebd2": {
       "kind": "command",
-      "src": "skills/setup/SKILL.md:584"
+      "src": "skills/setup/SKILL.md:581"
     },
     "3a5a7bee3c58439b1c03e3e328284984d30790fe585a42143688cfb821c76e9a": {
       "kind": "command",
@@ -1160,7 +1160,7 @@
     },
     "3d7a26a24d213d90062a7499b8545e95fe96ee076db40a4060f2b8b9e1340b0b": {
       "kind": "command",
-      "src": "skills/_shared/quality-stack.md:246"
+      "src": "skills/_shared/quality-stack.md:247"
     },
     "3d7f0b10b40b616551fd8c243b8cff3b4e8bc868ded9f4b7da5898f71e4865a7": {
       "kind": "command",
@@ -1214,7 +1214,7 @@
     },
     "3ef4e3fc4c1f7df87f3316a7c2564e5cb780377e3d83a0edd171cbaa7528684b": {
       "kind": "command",
-      "src": "skills/_shared/quality-stack.md:246"
+      "src": "skills/_shared/quality-stack.md:247"
     },
     "3f2d3643f4ca6d1debb8e55fa9612331ec3a05b0c260eeec517dc34197913a3f": {
       "kind": "command",
@@ -1272,7 +1272,7 @@
     },
     "422f7f01caf811fa98dc1fea0008603478ce955660246418fd2cadc893b2b58b": {
       "kind": "command",
-      "src": "skills/setup/SKILL.md:584"
+      "src": "skills/setup/SKILL.md:581"
     },
     "4236802d87ce37c9455b01d8f52f7351d3ba74e607449410a9c4e2a8d465bd56": {
       "kind": "command",
@@ -1288,7 +1288,7 @@
     },
     "4343f8b3d1a867814b958f5f0cd083d852507c4cf8810e6092ff3a2f122ecaad": {
       "kind": "block",
-      "src": "skills/session/SKILL.md:462",
+      "src": "skills/session/SKILL.md:467",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nLIMIT=40\npython -I \"$PLUGIN_ROOT/bin/session_status_evidence.py\" --limit \"$LIMIT\""
     },
     "43cd48d807a6a5a3259b79b91992fd772099f1dc3faff3c95e7f1c231d758ca7": {
@@ -1302,7 +1302,7 @@
     },
     "43f6ce05119fe0f6b234ac6a24e42be131889b683b77744919de75b914c21f7b": {
       "kind": "command",
-      "src": "skills/session/SKILL.md:431"
+      "src": "skills/session/SKILL.md:436"
     },
     "44676a7f021bec8dda0a7b5e654a871a85e0396417b02be5bfe8b952b2c1f148": {
       "kind": "block",
@@ -1333,7 +1333,7 @@
     },
     "455ae53fa5385e0656d14ff2849c5e09646ddfdbf66ee281d5b3ea413d3885b1": {
       "kind": "command",
-      "src": "skills/setup/SKILL.md:559"
+      "src": "skills/setup/SKILL.md:557"
     },
     "4656cd29102468fd6116b1b85626852614d968ab3388d9f1e57a3683ac111fc0": {
       "kind": "command",
@@ -1508,6 +1508,11 @@
       "kind": "block",
       "src": "skills/audit/templates/checks-shared.md:295"
     },
+    "4dcbb66c44a08375c40b6c7d1bc16d69d2196e8ad24b63fa92a500a2dda9984a": {
+      "kind": "block",
+      "src": "skills/_shared/codemap-context.md:7",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\ncommand -v codemap-py >/dev/null 2>&1 && _CODEMAP_SHARED=$(python -I \"$PLUGIN_ROOT/bin/resolve_shared_path.py\" codemap-py claude-skills/_shared 2>/dev/null) && python -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$_CODEMAP_SHARED/codemap-context.md\" --plugin-name codemap-py 2>/dev/null || echo \"codemap contract absent \u2014 use fallback below\""
+    },
     "4e4aeac86412d7d2e59e0f6ce765e15a50790a26cc1e13d444d0ea38551d97f8": {
       "kind": "command",
       "src": "skills/manage/SKILL.md:236"
@@ -1582,17 +1587,13 @@
       "kind": "block",
       "src": "skills/_shared/quality-stack.md:309"
     },
-    "52ce8832ff6464459880b9c92a2bc9f3ec0043521e64808bb575830db4bb4c3e": {
-      "kind": "command",
-      "src": "skills/session/SKILL.md:301"
-    },
     "5329d5911ce542cc2a3cc8ae08e6d053f3aa818684d66e5c9fc359aacc49f509": {
       "kind": "command",
       "src": "skills/manage/modes/create-agent.md:34"
     },
     "53894800fa77973f1b53a19a857d141b78a2f4c498fe05a6aa7c7c9a3e154637": {
       "kind": "command",
-      "src": "agents/perf-optimizer.md:315"
+      "src": "agents/perf-optimizer.md:318"
     },
     "539464c9a671ce43748ceeeb8d7c2827270c6c818ec836e3b6d036f0909060c6": {
       "kind": "command",
@@ -1649,7 +1650,7 @@
     },
     "5694c452a8648104fea3a5a6dcab78d246075360e83d6c4b85d06fe37febacfb": {
       "kind": "command",
-      "src": "skills/setup/SKILL.md:584"
+      "src": "skills/setup/SKILL.md:581"
     },
     "5694dfbff899e505c5f1f6becabdf4cb456f29b882a2c1f539f28f96cf5dd779": {
       "kind": "command",
@@ -1674,7 +1675,7 @@
     },
     "57a319189e0a693384829093905239cca45dcf85807c6c2fa39c1874e2977d5b": {
       "kind": "command",
-      "src": "rules/_full/claude-config.md:134"
+      "src": "rules/_full/claude-config.md:142"
     },
     "57a644c3d34096fe1b712f13e7e7f13de9c305de6436e1409d0cb5510cc4e2c9": {
       "kind": "command",
@@ -1688,10 +1689,6 @@
     "57cbabdf8c18003dfec3feac498fe8d2d93a17316142a48a1d8b4794e2c800fc": {
       "kind": "command",
       "src": "skills/profile/SKILL.md:54"
-    },
-    "57d2362cfa04ceec1d96364b17c87d9d48b82babbe9e14bc85597d79776246a6": {
-      "kind": "command",
-      "src": "skills/session/SKILL.md:301"
     },
     "57e0a3a0256adc5c27848986d10f846f6dceb9236f7f605947e41f80b1d1fcda": {
       "kind": "command",
@@ -1754,13 +1751,13 @@
       "kind": "command",
       "src": "rules/_full/artifact-lifecycle.md:44"
     },
-    "5bfb966f52c1935b4665c8df4c18d1b8597d9bb86bafcdd68efef738bd237323": {
+    "5b9f84a09f450617ef112540c5ae42f8449dbeb7efbf2c417d8a09409a0dc55f": {
       "kind": "command",
-      "src": "skills/session/SKILL.md:301"
+      "src": "skills/calibrate/templates/pipeline-prompt.md:306"
     },
     "5c105320fb3d087c9126b516576888cba5ebd832cfe5a1ed854bf86fcd37c78c": {
       "kind": "block",
-      "src": "skills/calibrate/SKILL.md:447",
+      "src": "skills/calibrate/SKILL.md:448",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r LOCAL_MODE < \"${TMPDIR:-/tmp}/calibrate-state-${CSID}/local-mode\" 2>/dev/null || LOCAL_MODE=\"false\"\npython -I \"$PLUGIN_ROOT/bin/load_mode.py\" calibrate modes apply.md $([ \"$LOCAL_MODE\" = \"true\" ] && echo --local)"
     },
     "5c28acf118e974f71626fac1bc5003522ca2d5a159f5781fbd070f49a5fa9abf": {
@@ -1792,10 +1789,6 @@
       "kind": "block",
       "src": "skills/audit/modes/lowconf-remediation.md:64",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r _RUN_DIR < \"${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir\" 2>/dev/null || _RUN_DIR=\"\"\n[ -n \"$_RUN_DIR\" ] || { echo \"! BLOCKED \u2014 audit run-dir sentinel missing; remediation files left in place\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/append_ledger.py\" \"$_RUN_DIR/aggregate.md\" --run-root \"$_RUN_DIR\" --from \"$_RUN_DIR\"/lowconf-*-remediation.md"
-    },
-    "5d098a5214dc9bfa7fd35db29cc1bd04d4dc6b7472e3264dc36c7e6f8e424a77": {
-      "kind": "command",
-      "src": "skills/setup/SKILL.md:584"
     },
     "5d14c7e87d496d9467f60db834cc257515dfa3803f529977ddcd8625c69f2eff": {
       "kind": "command",
@@ -1871,13 +1864,9 @@
       "kind": "command",
       "src": "skills/calibrate/templates/routing-pipeline-prompt.md:16"
     },
-    "5fb6a11e8cd79f648ceb09011eb52b9ebd387db9b9b55e96bc58673b41ca0798": {
-      "kind": "command",
-      "src": "skills/session/SKILL.md:301"
-    },
     "5fe24674d366d482dd10815ddf949a6ae4daddbc65a920e7627b3287d2a655d0": {
       "kind": "command",
-      "src": "skills/session/SKILL.md:431"
+      "src": "skills/session/SKILL.md:436"
     },
     "602300068137f157bcb57780a76583b21f6adebde8d73840a0169518e73531e4": {
       "kind": "command",
@@ -1899,11 +1888,6 @@
     "60f9d8c62c3f64429b30064d389bb60bf838abe53baa8e1b15b16b33d373e301": {
       "kind": "command",
       "src": "skills/audit/modes/efficiency.md:190"
-    },
-    "6107c6c16df167d160c01e86f68e136e60289b2d320e539863d2b61f51960a4d": {
-      "kind": "block",
-      "src": "skills/_shared/codemap-context.md:7",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\ncommand -v codemap-py >/dev/null 2>&1 && _CODEMAP_SHARED=$(python -I \"$PLUGIN_ROOT/bin/resolve_shared_path.py\" codemap-py claude-skills/_shared 2>/dev/null) && cat \"$_CODEMAP_SHARED/codemap-context.md\" 2>/dev/null || echo \"codemap contract absent \u2014 use fallback below\""
     },
     "613114782ff3d9609c58f86d98c771a7eb0b8d62e8b46347a9e8ffbdf00ed9cb": {
       "kind": "block",
@@ -1928,7 +1912,7 @@
     },
     "61adfc02cdbd8adabfa77ff147fd7bdd9c77d69989c3c8cdf5df2cf78d35d168": {
       "kind": "command",
-      "src": "rules/_full/claude-config.md:98"
+      "src": "rules/_full/claude-config.md:106"
     },
     "61de8ceb4d2bb1331235b4a56ff1909e759d797666d51f5e9db32134dfe1b81a": {
       "kind": "command",
@@ -1936,7 +1920,7 @@
     },
     "6208f0f7fc8b75e87e31908d97f5debb6daa61134aec47c84d47c8df1d88368b": {
       "kind": "command",
-      "src": "rules/_full/claude-config.md:134"
+      "src": "rules/_full/claude-config.md:142"
     },
     "6295786b55599a28b77a7401f04b88cafb782137b44bd4c813dd5ce4f290f884": {
       "kind": "command",
@@ -1983,7 +1967,7 @@
     },
     "667011b2fdce849930768f517cad92c6e943077861dbf47eb248ec5106e50407": {
       "kind": "command",
-      "src": "skills/_shared/quality-stack.md:246",
+      "src": "skills/_shared/quality-stack.md:247",
       "template": "python -I \"${CLAUDE_PLUGIN_ROOT}/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/quality-stack-retry-a-exit-${CSID}\" \"$RETRY_A_EXIT\" || exit $?"
     },
     "66b6035067e4e8a10c2044433e359078a6820f53c947eb1c388361791ec841a4": {
@@ -2014,6 +1998,11 @@
       "kind": "block",
       "src": "skills/calibrate/templates/pipeline-prompt.md:212",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\npython -I \"$PLUGIN_ROOT/bin/calibrate_validate_problems.py\" --run-dir \".reports/calibrate/<TIMESTAMP>/<RUN_SLUG>\" <FLOORS_ARG>;"
+    },
+    "67dec9d6f2fe448be9e3615839c8ac5a2bffacf7a387a961ecfcc210bcc2ce0e": {
+      "kind": "block",
+      "src": "skills/investigate/SKILL.md:50",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\npython -I \"$PLUGIN_ROOT/bin/parse-skill-flags.py\" --flags fast --keep-state investigate -- \"$ARGUMENTS\" >/dev/null;\nIFS= read -r ARGUMENTS < \"${TMPDIR:-/tmp}/investigate-clean-args-${CSID}\" 2>/dev/null || ARGUMENTS=\"\"\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/investigate-verdicts-${CSID}\" || exit $?\nINVESTIGATE_RUN=\".temp/investigate/$(date -u +%Y-%m-%dT%H-%M-%SZ)\"\nmkdir -p \"$INVESTIGATE_RUN\"\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/investigate-run-path-${CSID}\" \"$INVESTIGATE_RUN\" || exit $?\necho \"INVESTIGATE_RUN=$INVESTIGATE_RUN\"\nprintf '%s\\n' \"$ARGUMENTS\" | tr ' ' '\\n' | grep -E '^--' | sed 's/^/UNKNOWN_FLAG=/'"
     },
     "67e30d91b3c60eb8f788ab5f580bbe9942dc939a5dc6e3845e8d60eb28a27c51": {
       "kind": "command",
@@ -2082,6 +2071,11 @@
       "kind": "block",
       "src": "skills/audit/templates/checks-skills-deadfiles.md:102"
     },
+    "6a199f2261ac4cb58a6b3eebdeae700b0a07c4b2c2aba5405daeb8be2d6e6297": {
+      "kind": "block",
+      "src": "skills/setup/SKILL.md:518",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\n[ -f \"$PLUGIN_ROOT/CLAUDE.src.md\" ] || { printf \"! CLAUDE.src.md missing \u2014 live file unchanged\\n\"; exit 1; }\n[ -r \"$PLUGIN_ROOT/CLAUDE.src.md\" ] || { printf \"! CLAUDE.src.md unreadable \u2014 live file unchanged\\n\"; exit 1; }\nif [ -e \"$HOME/.claude/CLAUDE.md\" ] || [ -L \"$HOME/.claude/CLAUDE.md\" ]; then\n    if [ -L \"$HOME/.claude/CLAUDE.md\" ] && [ ! -e \"$HOME/.claude/CLAUDE.md\" ]; then\n        printf \"! CLAUDE.md exists now \u2014 not written\\n\"; exit 1\n    fi\n    [ -f \"$HOME/.claude/CLAUDE.md\" ] || { printf \"! CLAUDE.md comparison failed \u2014 check file type\\n\"; exit 1; }\n    COMPARE=0\n    cmp -s \"$HOME/.claude/CLAUDE.md\" \"$PLUGIN_ROOT/CLAUDE.src.md\" || COMPARE=$?\n    case \"$COMPARE\" in\n        0) printf \"  CLAUDE.md already current \u2014 skipping.\\n\"; exit 0 ;;\n        1) ;;\n        *) printf \"! CLAUDE.md comparison failed \u2014 live file unchanged\\n\"; exit 1 ;;\n    esac\n    printf \"! CLAUDE.md exists now \u2014 not written\\n\"; exit 1\nfi\n\npython -I \"$PLUGIN_ROOT/bin/setup_policy.py\" create \"$PLUGIN_ROOT/CLAUDE.src.md\" \"$HOME/.claude/CLAUDE.md\" || {\n    printf \"! CLAUDE.md copy incomplete \u2014 check the live file before retrying setup\\n\"\n    exit 1\n}\ncmp -s \"$PLUGIN_ROOT/CLAUDE.src.md\" \"$HOME/.claude/CLAUDE.md\" || { printf \"! CLAUDE.md copy incomplete \u2014 check the live file before retrying setup\\n\"; exit 1; }\nprintf \"  wrote: CLAUDE.src.md \u2192 ~/.claude/CLAUDE.md (created)\\n\""
+    },
     "6a8ef28905f16c991043c25db75e638262e1e78d56a3a94a64402318344e4062": {
       "kind": "command",
       "src": "skills/distill/modes/external.md:7"
@@ -2089,6 +2083,11 @@
     "6b065bb70091f84a4ae4199f67fc0ee2aa111f2b590d8d2075ad155abf52bab5": {
       "kind": "command",
       "src": "skills/audit/templates/checks-skills-duplication.md:23"
+    },
+    "6b8e4994f70a573eb0bad0aca4eadb2a299dbbdce6f8d38dd2aa74078f918858": {
+      "kind": "block",
+      "src": "skills/audit/modes/upgrade.md:178",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r LOCAL_MODE < \"${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode\" 2>/dev/null || LOCAL_MODE=\"false\"\nAB_BODY=$(python -I \"$PLUGIN_ROOT/bin/load_mode.py\" audit modes upgrade-capability-ab.md $( [ \"$LOCAL_MODE\" = true ] && echo \"--local\" )) || {\n  printf '%s\\n' \"$AB_BODY\" >&2\n  exit 1\n}\ncase \"$AB_BODY\" in\n  *'**Step a '*'**Step b '*'**Step c '*'**Step d '*'**Accept**'*'**Revert**'*'action=restore'*) printf '%s\\n' \"$AB_BODY\" ;;\n  *) echo \"Incomplete A/B procedure \u2014 reject each capability proposal without editing\" >&2; exit 1 ;;\nesac"
     },
     "6b9a44da68079e7b5c97fb704171187fce400ac00a99a18c6a38d6cce66aaa80": {
       "kind": "command",
@@ -2122,10 +2121,6 @@
       "kind": "command",
       "src": "rules/_full/external-data.md:17"
     },
-    "6d21ed1c07039c5f080b34e43cc815a17cbddd42fe9aa55431735046adae04ce": {
-      "kind": "block",
-      "src": "rules/_full/claude-config.md:86"
-    },
     "6d436870eb57dec863aab6668839a616d530c848fba0341aea62347cddd49a8d": {
       "kind": "command",
       "src": "skills/setup/SKILL.md:61"
@@ -2156,7 +2151,7 @@
     },
     "6e528a3e913fe6fbc8d284e1bb244a480cc6dcac733416dd063df910e3f0f31d": {
       "kind": "command",
-      "src": "skills/setup/SKILL.md:584"
+      "src": "skills/setup/SKILL.md:581"
     },
     "6eb9234cc3caa09ed24b86b682ed83397190e30ae3dd768db380cd66ed0ee54e": {
       "kind": "command",
@@ -2236,16 +2231,11 @@
     },
     "71571434e1e15b4e099e2f77c04d446a6ba600b63dfef631241ab6febaf537b0": {
       "kind": "command",
-      "src": "rules/_full/claude-config.md:134"
+      "src": "rules/_full/claude-config.md:142"
     },
     "7190363eb249d7fbaa6407071acda849b229c50d452de96863232f6801e66200": {
       "kind": "command",
       "src": "skills/audit/templates/checks-skills-sweep.md:38"
-    },
-    "7242018bfa0fcd923b0fdf09e0734f7986da5c2acbbc77acfa5e5941910ca664": {
-      "kind": "block",
-      "src": "skills/audit/modes/efficiency.md:203",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r LOCAL_MODE < \"${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode\" 2>/dev/null || LOCAL_MODE=\"false\"\nIFS= read -r RUN_DIR < \"${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir\" 2>/dev/null || RUN_DIR=\"\"\n[ \"$LOCAL_MODE\" = \"true\" ] || { echo \"Phase B4 skipped \u2014 needs --local (the plugin source tree)\"; exit 0; }\n[ -n \"$RUN_DIR\" ] || { echo \"! BLOCKED \u2014 audit run-dir sentinel missing; Phase B4 cannot place its report\"; exit 1; }\nset -o pipefail\npython -I \"$PLUGIN_ROOT/bin/size_importance.py\" --json \"$RUN_DIR/size-importance.json\" | tee \"$RUN_DIR/size-importance.md\" || echo \"\u26a0 Phase B4 failed \u2014 say so in the report\" | tee -a \"$RUN_DIR/size-importance.md\""
     },
     "726f8d4e6d2ee39bb337d28eb6b62e1c001e777a0744c441c8a1fd48d9ea2b92": {
       "kind": "block",
@@ -2336,11 +2326,7 @@
     },
     "7709f1f2d9b8ab814a0d5053cadb462b408572e929332f4f825c1080e799a139": {
       "kind": "command",
-      "src": "skills/session/SKILL.md:431"
-    },
-    "773d84cbc2001290e5b1abe0ef1638c17d102b81d5353a2f48918f04619abe39": {
-      "kind": "command",
-      "src": "skills/setup/SKILL.md:559"
+      "src": "skills/session/SKILL.md:436"
     },
     "777cf8f9318e2a1823e076d593437a6e3f0dea4dde70e17b035809b618ed919f": {
       "kind": "command",
@@ -2377,10 +2363,6 @@
       "src": "skills/audit/modes/steps-4-5-7.md:102",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r _RUN_DIR < \"${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir\" 2>/dev/null || _RUN_DIR=\"\"\n[ -n \"$_RUN_DIR\" ] || { echo \"! BLOCKED \u2014 audit run-dir sentinel missing; re-run /foundry:audit\"; exit 1; }\n_PRESERVE=\"run-dir=$_RUN_DIR, static-findings=${TMPDIR:-/tmp}/audit-state-${CSID}/static-findings.jsonl, finding-files=$_RUN_DIR/*.md\"\npython -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" --keep-file \"${TMPDIR:-/tmp}/audit-state-${CSID}/keep-items\" \"foundry:audit\" \"aggregate (after parallel curator+system-checks fan-out)\" \"$_RUN_DIR\" \"$_PRESERVE\" \"consolidate findings \u2192 aggregate.md + summary.jsonl \u2192 Step 7 report\"\nIFS= read -r LOCAL_MODE < \"${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode\" 2>/dev/null || LOCAL_MODE=\"false\"\nIFS= read -r AUDIT_TPL < \"${TMPDIR:-/tmp}/audit-state-${CSID}/audit-tpl\" 2>/dev/null || AUDIT_TPL=$(python -I \"$PLUGIN_ROOT/bin/resolve_skill_subdir.py\" audit templates $( [ \"$LOCAL_MODE\" = true ] && echo \"--local\" ))\nIFS= read -r RUN_DIR < \"${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir\" 2>/dev/null || RUN_DIR=\"\"\nprintf \"RUN_DIR=%s\\nSTATIC_FINDINGS_PATH=%s\\nSEVERITY_TABLE_PATH=%s\\nPRECOMMIT_VALIDATION_PATH=%s\\nPRECOMMIT_STATUS_PATH=%s\\n\" \"$RUN_DIR\" \"${TMPDIR:-/tmp}/audit-state-${CSID}/static-findings.jsonl\" \"$(dirname \"$AUDIT_TPL\")/severity-table.md\" \"${TMPDIR:-/tmp}/audit-state-${CSID}/precommit-validate.txt\" \"${TMPDIR:-/tmp}/audit-state-${CSID}/precommit-status.txt\""
     },
-    "78e4e1df50fda15dec5d2bb298d6488240d6899530f6f668b9b990445baf7b66": {
-      "kind": "command",
-      "src": "skills/session/SKILL.md:301"
-    },
     "78ef3f6b1a5083e179678126cc476597c9a18c8edd5bc0f8c9a75787d128bf72": {
       "kind": "block",
       "src": "skills/calibrate/SKILL.md:189"
@@ -2389,9 +2371,14 @@
       "kind": "command",
       "src": "skills/audit/templates/checks-skills-sweep.md:38"
     },
-    "795b5b4217e6052a84037d4cf920cfe10a24fc3d1a50df9a0a703542d9029fd5": {
+    "7911fae91f8869ebe00d4025d934c52b35f98e66a634b6088a6346170e39a1f3": {
       "kind": "command",
-      "src": "agents/perf-optimizer.md:298"
+      "src": "skills/_shared/quality-stack.md:156",
+      "template": "    printf '%s\\n' \"$FAILED_IDS\" | python -I \"${CLAUDE_PLUGIN_ROOT}/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/quality-stack-failed-ids-${CSID}\" - || exit $?"
+    },
+    "79466f38c75133b8cc04818af645e5eca3ef5e86e99b5b199cd346a2fe5f33ad": {
+      "kind": "command",
+      "src": "agents/perf-optimizer.md:281"
     },
     "79f2a9f98fe02a1fbe47637101709c404fdec0c9df1ac1ba38adef71a14e0696": {
       "kind": "command",
@@ -2429,18 +2416,13 @@
       "kind": "command",
       "src": "skills/setup/SKILL.md:518"
     },
-    "7bb2689137774465f752c1fa09c0168701619892991c2c53412b02ece4a2c349": {
-      "kind": "block",
-      "src": "skills/audit/modes/upgrade.md:178",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r LOCAL_MODE < \"${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode\" 2>/dev/null || LOCAL_MODE=\"false\"\npython -I \"$PLUGIN_ROOT/bin/load_mode.py\" audit modes upgrade-capability-ab.md $( [ \"$LOCAL_MODE\" = true ] && echo \"--local\" )"
-    },
     "7c4207ca1257af8201cdac4b4073f93df4ec5b010c071c5c95757c061d50c5b6": {
       "kind": "command",
       "src": "skills/calibrate/SKILL.md:163"
     },
     "7c712eb51a4a164579e711fb33f34ee4dab4f74dd827272d987fd9a9e93a8cb7": {
       "kind": "command",
-      "src": "skills/setup/SKILL.md:559"
+      "src": "skills/setup/SKILL.md:557"
     },
     "7cbf721b940d0eaebeb243d212e4ca949e2e675c370bcc6517fe149a22002320": {
       "kind": "command",
@@ -2483,7 +2465,7 @@
     },
     "7ece712a7603e0a43c69d9ca18fcb09c85c3edf69a32cee28f83f95be8181523": {
       "kind": "command",
-      "src": "skills/audit/SKILL.md:580"
+      "src": "skills/audit/SKILL.md:581"
     },
     "7f17d630d90f32646abd0ccfe8e8f8f435519a0c020ce7340ad8b842a5952ed1": {
       "kind": "command",
@@ -2571,10 +2553,6 @@
       "kind": "command",
       "src": "skills/calibrate/SKILL.md:325"
     },
-    "8447a43a6380d67fd0a0e58a0913561c073a42dd559086a247b48efcbaf1de78": {
-      "kind": "command",
-      "src": "skills/investigate/SKILL.md:244"
-    },
     "847de4ad6cc4f555940322bdfd4b37f153668358c63a1f1ba90e23e201646b59": {
       "kind": "block",
       "src": "skills/audit/SKILL.md:178",
@@ -2591,7 +2569,7 @@
     },
     "852de8470bc89d5279d6262d6ec0f839faae238fb136702847836ca11a9b66d3": {
       "kind": "command",
-      "src": "skills/_shared/quality-stack.md:246"
+      "src": "skills/_shared/quality-stack.md:247"
     },
     "8555d50453bc00aaf874c934973904696e5649ad8c1321d5508e063babc893d6": {
       "kind": "command",
@@ -2624,7 +2602,7 @@
     },
     "861ed4bd6b93a7622ec529a1ad310652f2deb6e2b6cf7bd3dabf98738bd8d604": {
       "kind": "command",
-      "src": "skills/audit/templates/checks-skills-sweep.md:98"
+      "src": "skills/audit/templates/checks-skills-sweep.md:97"
     },
     "862a6b1994f819c098a3b76fa37f59e3a7b4777e6adfdb8099cc035a9ac73365": {
       "kind": "command",
@@ -2667,6 +2645,11 @@
       "kind": "command",
       "src": "skills/calibrate/templates/routing-pipeline-prompt.md:16",
       "template": "    PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT"
+    },
+    "88240b9eda3650f969fb01b6bb74f6930ef45d190bd1c07e306bc050f350ab5b": {
+      "kind": "block",
+      "src": "agents/perf-optimizer.md:303",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nPERF_PATHS=()\nn=1\nwhile IFS= read -r -d '' _PATH; do\n    PERF_PATHS[n]=\"$_PATH\"; n=$((n+1))\ndone < \"${TMPDIR:-/tmp}/perf-paths-${CSID}\"\n[ \"${#PERF_PATHS[@]}\" -gt 0 ] || { echo \"! BLOCKED \u2014 no iteration paths\"; exit 1; }\n_HASHES=$(git hash-object -- \"${PERF_PATHS[@]}\") || { echo \"! BLOCKED \u2014 cannot record candidate\"; exit 1; }\nprintf '%s\\n' \"$_HASHES\" | python -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/perf-candidate-${CSID}\" - || exit $?"
     },
     "884b79db0d8111e4046d2908369502468c246a2d9ecc40e01f191945cb6f408f": {
       "kind": "block",
@@ -2720,6 +2703,10 @@
       "kind": "command",
       "src": "skills/setup/SKILL.md:472"
     },
+    "8ae41a25b976410936cf4851b4b1c76864aeb3828b2b21a34fabc01b57280f14": {
+      "kind": "block",
+      "src": "skills/audit/templates/checks-skills-sweep.md:38"
+    },
     "8af253ecc637333741c0c977bfef9f5cf761af8b716cfe0002fb452150ef5bf4": {
       "kind": "command",
       "src": "skills/manage/modes/delete.md:25"
@@ -2746,7 +2733,7 @@
     },
     "8c05a0d32fb41c32f9a371273d69012b824daa3a1a618a09d374535b2ecf26bf": {
       "kind": "command",
-      "src": "agents/perf-optimizer.md:315"
+      "src": "agents/perf-optimizer.md:318"
     },
     "8c20931768f05b7f3d1c0956e919c75d5ab6573ff9df6a096357600bd115fa4f": {
       "kind": "block",
@@ -2874,10 +2861,6 @@
       "kind": "command",
       "src": "skills/audit/templates/checks-shared.md:258"
     },
-    "91917c25ccdc7539d484ebeb7f24fd747aee0cf49488ea4c488397e0a8ac1458": {
-      "kind": "command",
-      "src": "skills/session/SKILL.md:301"
-    },
     "91a77b215976e6706de571eacb040b6bbcead3d2c09d99b381e60f9423c187ca": {
       "kind": "command",
       "src": "skills/audit/templates/checks-skills-sweep.md:38"
@@ -2977,10 +2960,6 @@
       "kind": "command",
       "src": "skills/audit/templates/checks-skills-sweep.md:38"
     },
-    "96349e919f121829d749f4f19e8126caacdeadf66031e18e57b3f3a9aecc5a3f": {
-      "kind": "command",
-      "src": "skills/setup/SKILL.md:559"
-    },
     "9682ecf77fda5631bbe72080474d75588aa997bbddb80765a0ba0e61a2818f55": {
       "kind": "command",
       "src": "skills/audit/templates/checks-shared.md:570"
@@ -3002,6 +2981,11 @@
       "kind": "command",
       "src": "rules/_full/external-data.md:17"
     },
+    "97f4a16adfab587cd375f26a18b834d87781f55f8937d5bfc0084edf2be14972": {
+      "kind": "block",
+      "src": "skills/session/SKILL.md:301",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nset -o pipefail\n_CR=$'\\r'; _NL=$'\\n'\nCUTOFF=$(date -u -v-30d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '30 days ago' +%Y-%m-%dT%H:%M:%SZ) || exit $?\npython -I \"$PLUGIN_ROOT/bin/session_store.py\" list session/ | while IFS= read -r NAME; do\n    NAME=${NAME%$_CR}\n    [[ \"$NAME\" =~ ^session/[a-z0-9][a-z0-9-]{0,63}\\.md$ ]] || continue\n    DOC=$(python -I \"$PLUGIN_ROOT/bin/session_store.py\" get \"$NAME\" --with-sha256 | sed $'s/\\r$//') || continue\n    DIGEST=${DOC%%$_NL*}\n    DOC=${DOC#*$_NL}\n\n    FRONTMATTER=$(printf '%s\\n' \"$DOC\" | awk '\n        NR == 1 { in_header = ($0 == \"---\"); next }\n        in_header && /^---$/ { printf \"%s\", header; in_header = 0 }\n        in_header { header = header $0 ORS }\n    ') || exit $?\n    CREATED=$(printf '%s\\n' \"$FRONTMATTER\" | awk '/^created:/ { count++; sub(/^created: */, \"\"); value=$0 } END { if (count == 1) print value }' | sed \"s/^['\\\"]//; s/['\\\"]$//\")\n    CONSUMED=$(printf '%s\\n' \"$FRONTMATTER\" | awk '/^consumed:/ { count++; sub(/^consumed: */, \"\"); value=$0 } END { if (count == 1) print value }') || exit $?\n    BRANCH=$(printf '%s\\n' \"$FRONTMATTER\" | sed -n 's/^branch: *//p' | head -1)\n    if [ \"$CONSUMED\" = true ] && [[ \"$CREATED\" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] && [[ \"$CREATED\" < \"$CUTOFF\" ]]; then\n        python -I \"$PLUGIN_ROOT/bin/session_store.py\" remove \"$NAME\" --if-sha256 \"$DIGEST\" || exit $?\n        echo \"expired: $NAME\"\n        continue\n    fi\n    printf 'handover|%s|%s|%s|%s\\n' \"${NAME#session/}\" \"$CREATED\" \"$CONSUMED\" \"$BRANCH\"\ndone || exit $?\necho \"--- parked items ---\"; python -I \"$PLUGIN_ROOT/bin/session_store.py\" get session/PARKED.md || true"
+    },
     "97fde51f384a730c864fa18c71fd895b7ae68c224fb2d740f1e0b38677fe0737": {
       "kind": "command",
       "src": "skills/audit/templates/checks-setup.md:128"
@@ -3012,7 +2996,7 @@
     },
     "9875e470cabc39af961e51a0bc3cc6305588fd70c69012886b92f2c056382dd6": {
       "kind": "command",
-      "src": "skills/_shared/quality-stack.md:246"
+      "src": "skills/_shared/quality-stack.md:247"
     },
     "98a1e23a064933787b9650c27be7bc0666b41b790a9c8bec6c5c4cab9ca1f2db": {
       "kind": "command",
@@ -3060,7 +3044,7 @@
     },
     "9a537a0d8e288c6525dbb883479ae9cc9814d92ad698b8f8656131adc57abfeb": {
       "kind": "command",
-      "src": "skills/setup/SKILL.md:559"
+      "src": "skills/setup/SKILL.md:557"
     },
     "9a5ef8d913fca83f01f65d8e0e1e0aeb9ed51097bc69f22be17660e0ac2e9941": {
       "kind": "command",
@@ -3115,6 +3099,10 @@
     "9c8b8f1e7622fbe393460905ac87683b3a36f8de030a4454bcac7235bedc64d8": {
       "kind": "command",
       "src": "skills/calibrate/templates/routing-pipeline-prompt.md:16"
+    },
+    "9cd9f660ec6d21ef68844e6d7ff492bf4e5363d97137ad60d9534aacf2f35b1c": {
+      "kind": "command",
+      "src": "agents/perf-optimizer.md:281"
     },
     "9deee4c2082411cbeb7151c363fa397d9ffcfb183c34ac0128804aea779ab476": {
       "kind": "command",
@@ -3171,7 +3159,7 @@
     },
     "a098f3b03e468861a4b37a5074be73bd224bbff59275e85880f313f1aad13993": {
       "kind": "command",
-      "src": "skills/audit/SKILL.md:580"
+      "src": "skills/audit/SKILL.md:581"
     },
     "a0a8713d82e4843ee1e3139ee38206f11337579312870f65cb87b59746738450": {
       "kind": "block",
@@ -3208,7 +3196,7 @@
     },
     "a1cb95478563e62d2b280d9566483e16a4a339dcbacd5e85f3a468a31e73e72d": {
       "kind": "command",
-      "src": "skills/setup/SKILL.md:559"
+      "src": "skills/setup/SKILL.md:557"
     },
     "a1f840fdcf90120d4f410dc5d7d32241308987c0f4c2d7aaa5f9c9d3202c3710": {
       "kind": "command",
@@ -3224,7 +3212,7 @@
     },
     "a269f7e0d4a254365349105ee199a0ce49a424c9e6d1af17b2a25d32258c6ad5": {
       "kind": "command",
-      "src": "agents/perf-optimizer.md:298"
+      "src": "agents/perf-optimizer.md:303"
     },
     "a2e4ba1fa8872ed734cf70eee9a44eb13fcb43fb214b418485d16c43a6ddfaae": {
       "kind": "command",
@@ -3265,6 +3253,10 @@
     "a50a1635b35f3030081a34996df9f8d3cd2a8c478a22d98439691bddcef67bc7": {
       "kind": "command",
       "src": "agents/perf-optimizer.md:281"
+    },
+    "a512d065840ba64e7cddd57b95bdda66559373b306ce318bd65e8e20b99012e3": {
+      "kind": "command",
+      "src": "agents/perf-optimizer.md:303"
     },
     "a5344e5c95d8385d00432082a06979b85299891856cc5e6c87f928272f18d0cf": {
       "kind": "command",
@@ -3338,6 +3330,10 @@
       "kind": "block",
       "src": "skills/audit/templates/checks-security.md:73"
     },
+    "a8dc48ea1770d45e68fe5b425bb6fc75d9e411f69d8371b6a85298e24985cd8e": {
+      "kind": "command",
+      "src": "skills/calibrate/templates/pipeline-prompt.md:306"
+    },
     "a8f8598887ff5210cee4dde9ce1728e08b560c9215b3fb2b1f7b68912edf0269": {
       "kind": "command",
       "src": "skills/audit/templates/checks-skills-bash.md:276"
@@ -3349,10 +3345,6 @@
     "aa1fd6dda5b7a4410cf53e214cd0713393ab1294e53b6e86b8196dea307ebf6e": {
       "kind": "block",
       "src": "skills/audit/templates/checks-skills-deadfiles.md:41"
-    },
-    "aa3605f9b12d858ee8e13ffd3e48bb0261692e11af48d53b612df1b759ded294": {
-      "kind": "command",
-      "src": "skills/setup/SKILL.md:584"
     },
     "aa371b38cd8bba1402a2d4a0b9f336e8cfeb35a929229fbdf1d0a54a0b9a30c2": {
       "kind": "command",
@@ -3368,7 +3360,7 @@
     },
     "aaf366e46c37ddb043d7b5fa85da8c5010f1b96d0405e0112f289d7d91669b5e": {
       "kind": "command",
-      "src": "agents/perf-optimizer.md:315"
+      "src": "agents/perf-optimizer.md:318"
     },
     "ab69ec3158bb95ba8d4d916d216fefcdec43f8ee842d87d6f18c46d4730abc28": {
       "kind": "command",
@@ -3390,10 +3382,6 @@
     "ac2e2c1fa675856944061cf8e9e5dcd8590dd5fbec34c4cfc0832e86c85adb0f": {
       "kind": "command",
       "src": "skills/setup/SKILL.md:61"
-    },
-    "ac4557596b324c79479290787e7a779d10d7fd66221d95ec74d5886d0238e1c2": {
-      "kind": "command",
-      "src": "skills/session/SKILL.md:301"
     },
     "ac72e686797deb10e1a0fcf58eda2598d49ba8e34f89cb2e9df1f3fde5de6691": {
       "kind": "block",
@@ -3422,7 +3410,7 @@
     },
     "ad22f75821d11d010e2b1758324138d9c964effda2bd9d534a875c5ab10ec2ca": {
       "kind": "command",
-      "src": "skills/setup/SKILL.md:559"
+      "src": "skills/setup/SKILL.md:557"
     },
     "ad49d204519ed62a8a0dd849a55d074d0e7561bcf523196e38340289f36b0550": {
       "kind": "command",
@@ -3466,9 +3454,13 @@
       "kind": "command",
       "src": "skills/calibrate/modes/apply.md:17"
     },
+    "afadf95aa8b492fca210f91e6e195a199a33c817a18f8bef73a5726952889308": {
+      "kind": "command",
+      "src": "agents/perf-optimizer.md:281"
+    },
     "b047ccdc72017a2ecb9f009c24c6861234afaaa4f001b02338a22218639e3846": {
       "kind": "command",
-      "src": "skills/_shared/quality-stack.md:246"
+      "src": "skills/_shared/quality-stack.md:247"
     },
     "b054f496784c6967fce4dc768521656d5f916b806c06f67bc615621b60a533d2": {
       "kind": "command",
@@ -3489,7 +3481,7 @@
     },
     "b13693e57475311b09d090e4eb72b9d6706552ff1d072677892c851906a658aa": {
       "kind": "block",
-      "src": "skills/audit/SKILL.md:511",
+      "src": "skills/audit/SKILL.md:512",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r LOCAL_MODE < \"${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode\" 2>/dev/null || LOCAL_MODE=\"false\"\npython -I \"$PLUGIN_ROOT/bin/load_mode.py\" audit modes upgrade.md $( [ \"$LOCAL_MODE\" = true ] && echo \"--local\" )"
     },
     "b165d61ea5fb7e1bbc17d439f6b508fd469a085e3f98bcce0717682357c9b681": {
@@ -3534,16 +3526,12 @@
     },
     "b3145395771c9172be64e0e2be5f10c8b89158539ea20813e58059c97bd30a9d": {
       "kind": "command",
-      "src": "skills/setup/SKILL.md:559"
+      "src": "skills/setup/SKILL.md:557"
     },
     "b31bc58d6e4b6cde1e45cbb2b640ee98e583e6b9ef971ab5a27a8a4c029dbf1c": {
       "kind": "block",
       "src": "skills/distill/SKILL.md:149",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\npython -I \"$PLUGIN_ROOT/bin/load_mode.py\" distill modes executables.md --fallback-source"
-    },
-    "b39442826f85fd1b1c88f5a30b20614415ebf7f641a6d91b0da23e496254bb79": {
-      "kind": "command",
-      "src": "skills/session/SKILL.md:301"
     },
     "b3a18495856c8d187bfbf31f44389eab6bd99120cf15b97495af473a4f230bc2": {
       "kind": "command",
@@ -3553,10 +3541,6 @@
       "kind": "command",
       "src": "skills/calibrate/modes/apply.md:17"
     },
-    "b3e0d547d83b759103ae0709f1e867f115a61907ad426df3c82b4698149d01a5": {
-      "kind": "command",
-      "src": "skills/session/SKILL.md:301"
-    },
     "b42b89b79979f96cc7956b555ed7a6bf171dab3f137053070e7af97818841edd": {
       "kind": "command",
       "src": "skills/audit/modes/efficiency-measured.md:23"
@@ -3565,10 +3549,6 @@
       "kind": "block",
       "src": "skills/manage/modes/create-agent.md:34",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nMANAGE_TPL=$(python -I \"$PLUGIN_ROOT/bin/resolve_skill_subdir.py\" manage templates) || { printf \"! BREAKING: manage templates not found \u2014 run /foundry:setup first\\n\"; exit 1; }\necho \"Template dir: $MANAGE_TPL\""
-    },
-    "b4aaef795af2b4b01f3ae707e344d266f5462add0b2359b848d87faaf37c38d2": {
-      "kind": "block",
-      "src": "skills/setup/SKILL.md:584"
     },
     "b51d9edca9a7775721a3826cd7d63a7a61e44747d784ee0f583d8278a54b25b9": {
       "kind": "command",
@@ -3580,7 +3560,7 @@
     },
     "b58080b1c58a2fe93bd95d5a40ff85b982d56142f290a2a28ae6dc3da2db6d65": {
       "kind": "command",
-      "src": "skills/session/SKILL.md:462"
+      "src": "skills/session/SKILL.md:467"
     },
     "b58782b119b0bd95b54052801a89a40a450ab1c4496c6ed29c17289be9f7aa1c": {
       "kind": "command",
@@ -3622,6 +3602,11 @@
     "b70c371a1fef01cdc3715643962b47dd2011578612d2fbc14b4bcc312befb029": {
       "kind": "command",
       "src": "skills/audit/templates/checks-skills-contract.md:126"
+    },
+    "b7392f8a9e40aef7ae8ca3a7d3e0b9ba7cc02751030caa4b452600d409f38675": {
+      "kind": "block",
+      "src": "skills/setup/SKILL.md:557",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\n[ -f \"$PLUGIN_ROOT/CLAUDE.src.md\" ] || { printf \"! CLAUDE.src.md missing \u2014 live file unchanged\\n\"; exit 1; }\nCLAUDE_BAK_TS=$(date -u +%Y%m%dT%H%M%SZ) || exit $?\nCLAUDE_MD_BAK=\"$HOME/.claude/CLAUDE.md.bak-${CLAUDE_BAK_TS}\"\n[ ! -e \"$CLAUDE_MD_BAK\" ] && [ ! -L \"$CLAUDE_MD_BAK\" ] || exit 1\nLIVE=\"$HOME/.claude/CLAUDE.md\"\nif [ -L \"$LIVE\" ]; then\n\n    python -I \"$PLUGIN_ROOT/bin/setup_policy.py\" backup \"$LIVE\" \"$CLAUDE_MD_BAK\" || exit 1\nelse\n    [ -f \"$LIVE\" ] || exit 1\n    cp \"$LIVE\" \"$CLAUDE_MD_BAK\" || exit 1\nfi\n\npython -I \"$PLUGIN_ROOT/bin/setup_policy.py\" replace-live \"$PLUGIN_ROOT/CLAUDE.src.md\" \"$LIVE\" || exit 1\nprintf \"  wrote: CLAUDE.src.md \u2192 ~/.claude/CLAUDE.md (backup: %s)\\n\" \"$CLAUDE_MD_BAK\""
     },
     "b79817ebe8b22f6340fd68ffab10c50e60e5b86c4ad0ef32f253ff19406d206e": {
       "kind": "block",
@@ -3716,13 +3701,17 @@
       "src": "skills/_shared/quality-stack.md:433",
       "template": "python -I \"${CLAUDE_PLUGIN_ROOT}/bin/render_plugin_root.py\" \"$_SHARED/progressive-review-loop.md\""
     },
+    "bce47f86a11c289e62fd939b2607c299426994ad6a22568c2d64ab950eee5ca0": {
+      "kind": "command",
+      "src": "agents/perf-optimizer.md:281"
+    },
     "bdf1f43d63cd75d78ba250bd56ada62c4a463619c51d789a351feee250dbdb1b": {
       "kind": "command",
       "src": "skills/_shared/quality-stack.md:124"
     },
     "bdfbaacc21b27e6cd12a0e5a60c84bab88359e33e2ef51da0498f26b2acc98f3": {
       "kind": "command",
-      "src": "skills/audit/templates/checks-skills-sweep.md:116"
+      "src": "skills/audit/templates/checks-skills-sweep.md:115"
     },
     "be8df385797769ac8926d845330772f98c83b2ec54eba54451abd8c16881d7b3": {
       "kind": "command",
@@ -3730,7 +3719,7 @@
     },
     "be99dcd6bde2ec451df87a5bf4cc9d076ea1a9d42272b828e07154295d64d43c": {
       "kind": "block",
-      "src": "skills/session/SKILL.md:420",
+      "src": "skills/session/SKILL.md:425",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\npython -I \"$PLUGIN_ROOT/bin/session_store.py\" get session/PARKED.md || true"
     },
     "bec5684e8d1db04125157349ca05566d22cc440cbc633aba125e200664790683": {
@@ -3739,7 +3728,7 @@
     },
     "bed3e3d992e479ec158be4e5eb99b8cb7f4723c9be9803b8189ef4324a17795f": {
       "kind": "command",
-      "src": "skills/setup/SKILL.md:584"
+      "src": "skills/setup/SKILL.md:581"
     },
     "bef9cdbc073eab17c64244b783681684a78369a9951d0b17e618b63cd19c24b1": {
       "kind": "command",
@@ -3782,10 +3771,6 @@
       "kind": "command",
       "src": "skills/_shared/quality-stack.md:71"
     },
-    "c108e898ce3426796fba954a189fec8580a32d28efabd7bbac5a4e181d3f08bb": {
-      "kind": "block",
-      "src": "skills/setup/SKILL.md:559"
-    },
     "c2095c25edf03d51b676e6bbbd8a62a5b61c74866c15ce04263453b7b9c58448": {
       "kind": "command",
       "src": "skills/profile/SKILL.md:54"
@@ -3817,7 +3802,7 @@
     },
     "c39fd2c5e4d22d7976941e193406f4992177dad4691d108fc205c217ce965165": {
       "kind": "command",
-      "src": "rules/_full/claude-config.md:98"
+      "src": "rules/_full/claude-config.md:106"
     },
     "c3eb71efa34cf76f5d4fb270aced47dd6d4ae77c53d563785ddcebfe1862335c": {
       "kind": "block",
@@ -3859,7 +3844,7 @@
     },
     "c68e22650040d8c2fe6bc0ed6df7b8ad7e6294ce53e8c69e102682895f425760": {
       "kind": "block",
-      "src": "skills/audit/SKILL.md:580",
+      "src": "skills/audit/SKILL.md:581",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_DIR < \"${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir\" 2>/dev/null || RUN_DIR=\"\"\n[ -n \"$RUN_DIR\" ] || { echo \"! BLOCKED \u2014 audit run-dir sentinel missing; cannot record the quota stop\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"$RUN_DIR/codex-blocked.txt\" codex-blocked:quota || exit $?\necho \"codex-blocked:quota recorded in $RUN_DIR\""
     },
     "c6a69ba749d1c346a9340f60537ae064f0298ab8f9411c09ee9b112ff9ad1f3e": {
@@ -3909,7 +3894,7 @@
     },
     "c8f15b7d324501d12ad51786eebe8d7a581de8dbc2ef63c0f3955d87382754e0": {
       "kind": "command",
-      "src": "agents/perf-optimizer.md:298"
+      "src": "agents/perf-optimizer.md:303"
     },
     "c8fa8e41d18b100b21a19570e4ef3a3f9c78e49ceb667180463f2706ce90318a": {
       "kind": "command",
@@ -3933,7 +3918,7 @@
     },
     "ca77dc8cba691763cf644d7ca1cba9aef15cd7a44cd1c4a14ee63bb3199c8a1b": {
       "kind": "command",
-      "src": "skills/setup/SKILL.md:559"
+      "src": "skills/setup/SKILL.md:557"
     },
     "ca8c0591db4b5c73f8fd9d9721cca16eefd3459c0f4a8e796eafafb8166e9a09": {
       "kind": "command",
@@ -3946,10 +3931,6 @@
     "caeff25cd93cf29052ece2eaf5ad354c8b09874a1597573d03af2e8907b2c8df": {
       "kind": "command",
       "src": "skills/_shared/progressive-review-loop.md:26"
-    },
-    "cb01916dafe9070a63bc5ea5799e910b4debf614eb91a412d6384dc6e64f2b3b": {
-      "kind": "block",
-      "src": "skills/setup/SKILL.md:518"
     },
     "cb21485803ac81422b9ad8e9a4157bdfe0562e31184d7586a0630dcb539a9041": {
       "kind": "command",
@@ -4023,7 +4004,7 @@
     },
     "ce62aa606ce4734a8741d762a7b1d7f58e60e3aaf237bf073205639126f5a8de": {
       "kind": "block",
-      "src": "skills/audit/SKILL.md:550",
+      "src": "skills/audit/SKILL.md:551",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\npython -I \"$PLUGIN_ROOT/bin/load_mode.py\" audit modes consolidate.md --local"
     },
     "ce64aec86c484fbc61dc112a3f9e6310f5ce641cb5ddf86319a9b59316ca20f6": {
@@ -4033,7 +4014,7 @@
     },
     "ce6b551c7300e59a9219e647eae70dc71ed5f29083b9137aeea3f76eae82a1cf": {
       "kind": "command",
-      "src": "skills/setup/SKILL.md:584"
+      "src": "skills/setup/SKILL.md:581"
     },
     "ce89ed3f6fc5231e13ce339e20769a561aba13bc247279fe0fa139cd06b0eae4": {
       "kind": "command",
@@ -4050,10 +4031,6 @@
     "ceec398948546a909d8305045d5952f8fb1beb13fb83f91db06edf6308555c96": {
       "kind": "command",
       "src": "skills/audit/templates/audit-fix-prompt.md:115"
-    },
-    "cf270fbd29f0cb86c5f80cb615780a8f3ef0c71579690c4817032f594ca9fc47": {
-      "kind": "command",
-      "src": "skills/session/SKILL.md:301"
     },
     "cf2c82498e830438d577f9e5a88dabad0078ac0e66524f027dcd49de027edd79": {
       "kind": "block",
@@ -4079,10 +4056,6 @@
       "kind": "command",
       "src": "skills/profile/SKILL.md:54"
     },
-    "d0c2c3421d4739f1ceb62ab47365f4793a6e49d4b7a0c0fc151b911f498b55be": {
-      "kind": "command",
-      "src": "rules/_full/claude-config.md:86"
-    },
     "d10e967702925f1fb09df434a3aad1a912513b848266eb4293f37b2b89eb40d4": {
       "kind": "command",
       "src": "skills/audit/templates/checks-shared.md:476"
@@ -4101,7 +4074,7 @@
     },
     "d1fcb32cf1e287b15b0dcfd119fd57038a5b50d48dcc2406dd251c0d0de99d7e": {
       "kind": "command",
-      "src": "agents/perf-optimizer.md:315"
+      "src": "agents/perf-optimizer.md:318"
     },
     "d20a372e2a36eb2badbfd7006ec94bdda4a976cde93ba3510336df4a56513aa7": {
       "kind": "command",
@@ -4135,6 +4108,11 @@
     "d2f5fa6f871f694fbca8caef32756fcaaeff5104211b28c84513b19ed018bc0d": {
       "kind": "command",
       "src": "skills/audit/templates/checks-shared.md:607"
+    },
+    "d3a0d238d7af6b8c0e97b7998636945198139119e2461168621cf0bf7cfba457": {
+      "kind": "block",
+      "src": "skills/setup/SKILL.md:581",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nSIDE=\"$HOME/.claude/CLAUDE.src.md\"\nLIVE=\"$HOME/.claude/CLAUDE.md\"\nif [ -L \"$LIVE\" ] && { [ ! -e \"$LIVE\" ] || [ \"$LIVE\" -ef \"$SIDE\" ]; }; then\n    printf \"! Side copy could change live policy \u2014 choose keep or replace\\n\"; exit 1\nfi\n[ -r \"$PLUGIN_ROOT/CLAUDE.src.md\" ] || { printf \"! CLAUDE.src.md unreadable \u2014 live file unchanged\\n\"; exit 1; }\n\nif [ -L \"$SIDE\" ] || [ -e \"$SIDE\" ]; then\n    [ -L \"$SIDE\" ] || [ -f \"$SIDE\" ] || { printf \"! side-by-side destination is not a regular file\\n\"; exit 1; }\n    if [ ! -L \"$SIDE\" ] && ! cmp -s \"$SIDE\" \"$PLUGIN_ROOT/CLAUDE.src.md\"; then\n        SIDE_BAK=\"$SIDE.bak-$(date -u +%Y%m%dT%H%M%SZ)\"\n        python -I \"$PLUGIN_ROOT/bin/setup_policy.py\" backup \"$SIDE\" \"$SIDE_BAK\" || exit 1\n        printf \"  backup: %s\\n\" \"$SIDE_BAK\"\n    fi\n    python -I \"$PLUGIN_ROOT/bin/setup_policy.py\" replace-side \"$PLUGIN_ROOT/CLAUDE.src.md\" \"$SIDE\" || exit 1\nelse\n    python -I \"$PLUGIN_ROOT/bin/setup_policy.py\" create \"$PLUGIN_ROOT/CLAUDE.src.md\" \"$SIDE\" || { printf \"! side-by-side copy not written\\n\"; exit 1; }\nfi\ncmp -s \"$PLUGIN_ROOT/CLAUDE.src.md\" \"$SIDE\" || { printf \"! side-by-side copy incomplete\\n\"; exit 1; }\nprintf \"  wrote: ~/.claude/CLAUDE.src.md \u2014 merge by hand into CLAUDE.md\\n\""
     },
     "d3c15ca8224454032a23d6f0fe4a43e9b9e3b5c62f768d8ab5a4750de142c7cb": {
       "kind": "command",
@@ -4237,9 +4215,14 @@
       "src": "skills/audit/modes/consolidate.md:107",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_DIR < \"${TMPDIR:-/tmp}/audit-state-${CSID}/consolidate-run-dir\" 2>/dev/null || RUN_DIR=\"\"\n[ -n \"$RUN_DIR\" ] || { echo \"! BLOCKED \u2014 consolidate run-dir sentinel missing; re-run /foundry:audit --consolidate\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/consolidate_inventory.py\" collect --dir \"$RUN_DIR/consolidate\" --glob 'judgments-*.json' --out \"$RUN_DIR/consolidate/judgments.json\"\npython -I \"$PLUGIN_ROOT/bin/consolidate_inventory.py\" settle --inventory \"$RUN_DIR/consolidate/inventory.json\" --vetted \"$RUN_DIR/consolidate/vetted.json\" --judgments \"$RUN_DIR/consolidate/judgments.json\" --proposals-dir \"$RUN_DIR/consolidate/proposals\" --review-inputs \"$RUN_DIR/consolidate/review-inputs.json\" --out \"$RUN_DIR/consolidate/settled.json\""
     },
+    "d986e8213ccdb4397122508fb229d47f108f8a8c820dd6ae7d68ff7deadbaa77": {
+      "kind": "block",
+      "src": "skills/investigate/SKILL.md:300",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" --remove \"${TMPDIR:-/tmp}/investigate-verdicts-${CSID}\" \"${TMPDIR:-/tmp}/investigate-codex-${CSID}\"; _RM_EXIT=$?\npython -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" --clear || exit $?\nexit \"$_RM_EXIT\""
+    },
     "d9ad21b6257db56bc5d40735ceb53169d5b9e41a31a32b8ee289865531f3a5c1": {
       "kind": "block",
-      "src": "agents/sw-engineer.md:159",
+      "src": "agents/sw-engineer.md:161",
       "template": "python -I \"${CLAUDE_PLUGIN_ROOT}/bin/codemap_preflight.py\" --profile sw-engineer --module \"$TARGET_MODULE\" --fn \"$TARGET_FN\" --skip \"$SKIP_QUERIES\""
     },
     "d9df1a4a43360cf3a74ef92589373b614fcd44e6b8ac975ea36837e3745f6fdc": {
@@ -4301,7 +4284,7 @@
     },
     "dcae0dd44b9b967e3feadc3c0867d5f9bbc5ec74283189ebb8787e27b704e869": {
       "kind": "block",
-      "src": "skills/audit/SKILL.md:524",
+      "src": "skills/audit/SKILL.md:525",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r LOCAL_MODE < \"${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode\" 2>/dev/null || LOCAL_MODE=\"false\"\npython -I \"$PLUGIN_ROOT/bin/load_mode.py\" audit modes adversarial.md $( [ \"$LOCAL_MODE\" = true ] && echo \"--local\" )"
     },
     "dcd6469c6c447ce7d350df39ca4406142e844338b6a98c8b5369b3a613a06b66": {
@@ -4384,6 +4367,10 @@
       "kind": "block",
       "src": "rules/_full/external-data.md:17"
     },
+    "e15fcb3eb8b433e2d7931b67c85fb06711596e8b236ff1c38398b0a837f50f3f": {
+      "kind": "command",
+      "src": "skills/audit/modes/upgrade.md:178"
+    },
     "e17580255b794eb79b45df9ec40da500465de6240750ef4eb58f6021e40591ac": {
       "kind": "command",
       "src": "skills/audit/templates/checks-skills-contract.md:126"
@@ -4415,7 +4402,7 @@
     },
     "e3d7c26b34005ec0a62797f5f2f1b80854e67aa4863efb49b8a35cd01ff96891": {
       "kind": "command",
-      "src": "skills/audit/templates/checks-skills-sweep.md:116"
+      "src": "skills/audit/templates/checks-skills-sweep.md:115"
     },
     "e482281b6958a9c34c50dec3c0201739f4d88cc799a0a341d9833fe8408f5e48": {
       "kind": "command",
@@ -4424,6 +4411,11 @@
     "e49f28067c27ec9725bb4399b8e11a1a275c3eb850ef52e86e9e6c00d25c0877": {
       "kind": "command",
       "src": "skills/distill/modes/executables.md:11"
+    },
+    "e50b7dbe226c3c5a037b459571f85276d860f796b585aa5abb07b0451c18ce47": {
+      "kind": "block",
+      "src": "skills/audit/modes/efficiency.md:203",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r LOCAL_MODE < \"${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode\" 2>/dev/null || LOCAL_MODE=\"false\"\nIFS= read -r RUN_DIR < \"${TMPDIR:-/tmp}/audit-state-${CSID}/run-dir\" 2>/dev/null || RUN_DIR=\"\"\n[ \"$LOCAL_MODE\" = \"true\" ] || { echo \"Phase B4 skipped \u2014 needs --local (the plugin source tree)\"; exit 0; }\n[ -n \"$RUN_DIR\" ] || { echo \"! BLOCKED \u2014 audit run-dir sentinel missing; Phase B4 cannot place its report\"; exit 1; }\nset -o pipefail\n\npython -I \"$PLUGIN_ROOT/bin/size_importance.py\" --json \"$RUN_DIR/size-importance.json\" | python -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"$RUN_DIR/size-importance.md\" -; B4_EXIT=$?\nif [ \"$B4_EXIT\" -ne 0 ]; then\n    printf '%s\\n' \"\u26a0 Phase B4 failed \u2014 say so in the report\" | python -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" --append \"$RUN_DIR/size-importance.md\" - || exit $?\nfi\ncat \"$RUN_DIR/size-importance.md\""
     },
     "e53d9884e2fd25bef20da3c69067055d0a265fdb59efc3f0ecd083ef3d921e14": {
       "kind": "command",
@@ -4464,17 +4456,13 @@
       "src": "skills/calibrate/SKILL.md:317",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\n_FS=$(python -I \"$PLUGIN_ROOT/bin/resolve_shared_path.py\" foundry skills/_shared 2>/dev/null || echo \"plugins/cc_foundry/skills/_shared\")\ncat \"$_FS/agent-resolution.md\""
     },
-    "e686532a77a8207967c0739b59e56335a4ca43995f4a754bfca200ace1984de5": {
-      "kind": "command",
-      "src": "agents/perf-optimizer.md:281"
-    },
     "e68705fb5bd4f0811c76215dc3632351dfdf25bba121605ef3188fbd56d21dec": {
       "kind": "command",
       "src": "skills/setup/SKILL.md:324"
     },
     "e756d289d8fc6140338d6de013a9789ed125dffd489586065d4dd1d6593e9f43": {
       "kind": "command",
-      "src": "skills/_shared/quality-stack.md:246"
+      "src": "skills/_shared/quality-stack.md:247"
     },
     "e7a7607e2a7334abfcdf0f7d66dc65c8727b8403503a70959046a950469d9e9f": {
       "kind": "command",
@@ -4528,7 +4516,7 @@
     },
     "ea52b3bbb3696032b774a4db0a406f9616e3b1b7bbb07d1cb506ac7e67ba42eb": {
       "kind": "command",
-      "src": "rules/_full/claude-config.md:134"
+      "src": "rules/_full/claude-config.md:142"
     },
     "ea8916b8c2f29156a68bbfd0fd29d60a9d79eeb8a44b48e55dd490eec7ddbc09": {
       "kind": "command",
@@ -4536,7 +4524,7 @@
     },
     "ea8a6b6f82828ce395ed06feead05d0e520d975c9255654bbda21fc6f7d0da48": {
       "kind": "command",
-      "src": "skills/setup/SKILL.md:584"
+      "src": "skills/setup/SKILL.md:581"
     },
     "eaba3374082c9dbed8ac680db4317e8212e92fdad74077eb52c6f09ca9403e44": {
       "kind": "command",
@@ -4569,12 +4557,12 @@
     },
     "ec5178d89c7bbb1896f4ab56010477b96e98d98f4a4e96324cf625bc60fe82c9": {
       "kind": "block",
-      "src": "skills/session/SKILL.md:431",
+      "src": "skills/session/SKILL.md:436",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nCSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\ncase \"$CSID\" in \"\"|*[!A-Za-z0-9_-]*) echo \"! BLOCKED \u2014 invalid session ID\"; exit 1;; esac\nSLUG_RE='^[a-z0-9]+(-[a-z0-9]+)*$'\n[[ \"$ITEM\" =~ $SLUG_RE ]] || { echo \"! BLOCKED \u2014 resolve the matched slug before logging\"; exit 1; }\n\nCHECKOUT=$(python -I \"$PLUGIN_ROOT/bin/session_store.py\" checkout) || exit $?\nRECORD=\"$CHECKOUT/.temp/state/session-stage-dropped-$CSID.jsonl\"\npython -I \"$PLUGIN_ROOT/bin/session_store.py\" put session/PARKED.md --from .temp/state/session-stage-PARKED.md || exit $?\n\nSTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ) || exit $?\n[ -n \"$STAMP\" ] || { echo \"! BLOCKED \u2014 closure timestamp unavailable\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"$RECORD\" '{\"ts\":\"'\"$STAMP\"'\",\"item\":\"'\"$ITEM\"'\",\"action\":\"dropped\"}' || exit $?\npython -I \"$PLUGIN_ROOT/bin/session_store.py\" append session/dropped.jsonl --from \".temp/state/session-stage-dropped-$CSID.jsonl\""
     },
     "ecd244ff25bc9022ec992445d702118037748f06173bc8db7bc6f454aed519ef": {
       "kind": "block",
-      "src": "rules/_full/claude-config.md:134"
+      "src": "rules/_full/claude-config.md:142"
     },
     "ecfcb54d7711a6cadb95a9887f043064053841cab258cf149ce98e2fd06cfd3c": {
       "kind": "command",
@@ -4725,7 +4713,7 @@
     },
     "f3d2ea0794f27d5b4d5678d512b3062f5855ea723c11dd6f3ff0b1f1a6fdd7b9": {
       "kind": "command",
-      "src": "skills/session/SKILL.md:431"
+      "src": "skills/session/SKILL.md:436"
     },
     "f3e548ffe2d4e3cea7cc498d9b517ba5474f5271d998c2952ae60ffa39a467f8": {
       "kind": "block",
@@ -4787,12 +4775,12 @@
     },
     "f737ce96ff04fd246300fc88c03d01f2df28ae6ed43fc74bf3edae7d5627fade": {
       "kind": "block",
-      "src": "skills/brainstorm/SKILL.md:397",
+      "src": "skills/brainstorm/SKILL.md:398",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\npython -I \"$PLUGIN_ROOT/bin/load_mode.py\" brainstorm modes breakdown.md"
     },
     "f73e5411673b9e89fe758416653af78c5dcae56d8b56a9a19a688f32dc218be2": {
       "kind": "block",
-      "src": "skills/audit/templates/checks-skills-sweep.md:116"
+      "src": "skills/audit/templates/checks-skills-sweep.md:115"
     },
     "f7ebc5b181ef9ac843f99c2479a3c1f8f50ce59e3445d433d5c7f144552c59a9": {
       "kind": "block",
@@ -4829,6 +4817,11 @@
     "f92f582b2d13c581ea8a66c2188e7e3513ce3436ddcb769a7f241004546d3fbe": {
       "kind": "command",
       "src": "skills/audit/SKILL.md:311"
+    },
+    "f9455344bdec78ed0149fe12e45ce790b82d7cc409a5336d1cd912b5d14a9d80": {
+      "kind": "block",
+      "src": "skills/calibrate/templates/pipeline-prompt.md:306",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nSOURCE_FILE='<SOURCE_FILE>'\ncase \"$SOURCE_FILE\" in *'<'*|*'>'*|\"\") echo \"! local mode: SOURCE_FILE unfilled\"; exit 1;; esac\npython -I \"$PLUGIN_ROOT/bin/calibrate_source_binding.py\" \"$SOURCE_FILE\""
     },
     "f98a03183cb2c20cf652220fed94f013f3427dde3b91558989be55060f45bc07": {
       "kind": "command",
@@ -4878,7 +4871,7 @@
     },
     "fc75678f19009f22ea2672045510227b244ffb69b69b490cf44945aed715d051": {
       "kind": "command",
-      "src": "skills/session/SKILL.md:431"
+      "src": "skills/session/SKILL.md:436"
     },
     "fcb1ae311d465d8370c68c350931e3853632fdb11da5a0fd1fe0649a78be30fc": {
       "kind": "command",
@@ -4887,6 +4880,11 @@
     "fcd12a19b0fff66dec8cf4a1bacc76e14794e31bebd735c488f63f4cc4ba8521": {
       "kind": "block",
       "src": "skills/audit/templates/checks-skills-bash.md:276"
+    },
+    "fd303d0717397aa2264f253fb21956a02d5ec6ecf6d8ff2a7cf446a91daa37b8": {
+      "kind": "block",
+      "src": "skills/audit/templates/checks-skills-sweep.md:11",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r LOCAL_MODE < \"${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode\" 2>/dev/null || LOCAL_MODE=\"false\"\n[ \"$LOCAL_MODE\" = \"true\" ] && _ROOT=\"plugins\" || _ROOT=\".claude\"\nprintf \"=== Check C35: Agent health monitoring ===\\n\"\nmkdir -p \"${TMPDIR:-/tmp}/audit-state-${CSID}\"\n_BG=$(find \"$_ROOT\" -type f -path '*skills/*' -name '*.md' ! -path '*/tests/*' ! -path '*/audit/templates/checks-*.md' -print 2>/dev/null |\n  while IFS= read -r f; do\n    tr '\\n' ' ' < \"$f\" | grep -qE 'Agent[[:space:]]*\\([^)]*subagent_type[[:space:]]*=' && printf '%s\\n' \"$f\"\n  done |\n  sort)\nif [ -z \"$_BG\" ]; then\n    python -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/audit-state-${CSID}/c35-bg-skills\" || exit $?\n    printf \"\u2713: No agent spawns found \u2014 C35 N/A\\n\"\nelse\n\n    set -o pipefail\n    printf '%s\\n' \"$_BG\" | python -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/audit-state-${CSID}/c35-bg-skills\" - || exit $?\n    printf '%s\\n' \"$_BG\"\nfi"
     },
     "fd9fe28f976e5764ed10e1128ba972342f2f5be79e99dc4d36c37d571f95e596": {
       "kind": "command",
@@ -4922,7 +4920,7 @@
     },
     "ffd6c6bd2b3865a3d926b5e25cf24eadedeced9e5e8d5f6d3dbb56b87dda03f3": {
       "kind": "command",
-      "src": "rules/_full/claude-config.md:134"
+      "src": "rules/_full/claude-config.md:142"
     },
     "ffd9325d54fc40edbbf67b0ded677e728daf99e30cfb56e9098f753df442e32d": {
       "kind": "command",
@@ -4934,6 +4932,6 @@
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r LOCAL_MODE < \"${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode\" 2>/dev/null || LOCAL_MODE=\"false\"\npython -I \"$PLUGIN_ROOT/bin/list_audit_files.py\" $( [ \"$LOCAL_MODE\" = \"true\" ] && echo \"--local\" )"
     }
   },
-  "plugin": "cc_foundry@0.92.0",
+  "plugin": "cc_foundry@0.92.1",
   "schema": 2
 }

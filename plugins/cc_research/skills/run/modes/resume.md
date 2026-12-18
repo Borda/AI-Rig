@@ -127,7 +127,7 @@ python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-run-san
      [ "$(git rev-parse HEAD~1 2>/dev/null)" = "$BASE_SHA" ] || { echo "! BLOCKED — resume: HEAD's parent is not pending base $BASE_SHA; show git log --oneline $BASE_SHA..HEAD"; exit 1; }
      python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-run-iter-${CSID}" "$I" || exit $?
      python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-run-iter-sha-${CSID}" "$BASE_SHA" || exit $?
-     rm -f ".experiments/state/$RUN_ID/experiments.jsonl.rec" ".experiments/state/$RUN_ID/diary.md.rec" ".experiments/state/$RUN_ID/metric-runs.jsonl.rec" "$RUN_DIR/checkpoint.jsonl.rec" "$RUN_DIR/journal.md.rec" "$RUN_DIR/team-results.jsonl.rec" || exit 1
+     python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove ".experiments/state/$RUN_ID/experiments.jsonl.rec" ".experiments/state/$RUN_ID/diary.md.rec" ".experiments/state/$RUN_ID/metric-runs.jsonl.rec" "$RUN_DIR/checkpoint.jsonl.rec" "$RUN_DIR/journal.md.rec" "$RUN_DIR/team-results.jsonl.rec" || exit 1
      echo "iteration=$I re-measure"
      ```
 
@@ -152,7 +152,7 @@ python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-run-san
          "experiment(optimize/i$I):"*|"Revert \"experiment(optimize/i$I):"*) ;;
          *) echo "! BLOCKED — resume: HEAD does not match interrupted iteration $I"; exit 1;;
      esac
-     rm -f ".experiments/state/$RUN_ID/experiments.jsonl.rec" ".experiments/state/$RUN_ID/diary.md.rec" ".experiments/state/$RUN_ID/metric-runs.jsonl.rec" "$RUN_DIR/checkpoint.jsonl.rec" "$RUN_DIR/journal.md.rec" "$RUN_DIR/team-results.jsonl.rec" || exit 1
+     python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove ".experiments/state/$RUN_ID/experiments.jsonl.rec" ".experiments/state/$RUN_ID/diary.md.rec" ".experiments/state/$RUN_ID/metric-runs.jsonl.rec" "$RUN_DIR/checkpoint.jsonl.rec" "$RUN_DIR/journal.md.rec" "$RUN_DIR/team-results.jsonl.rec" || exit 1
      case "$HEAD_SUBJECT" in
          "experiment(optimize/i$I):"*)
              python -I "$PLUGIN_ROOT/bin/revert_iteration_commit.py" --iteration "$I" --phase 5 || exit 1  # timeout: 15000

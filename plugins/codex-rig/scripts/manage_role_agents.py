@@ -58,6 +58,12 @@ from enum import Enum
 from pathlib import Path
 from typing import NoReturn
 
+# Load launcher source directly before package verification, bypassing adjacent bytecode.
+_launch = runpy.run_path(str(Path(__file__).resolve().parents[1] / "shared" / "_path_executable.py"))
+find_on_path = _launch["find_on_path"]
+program_command = _launch["program_command"]
+run_bounded = _launch["run_bounded"]
+
 
 class ManagerAction(str, Enum):
     """The four verbs of the public manager grammar.
@@ -251,12 +257,12 @@ def _windows_path_executable(command: str) -> str | None:
         directory = Path(value).resolve()
         if directory == current:
             continue
-        discovered = shutil.which(str(directory / command))
+        discovered = find_on_path(str(directory / command))
         if discovered is None:
             # Python 3.10/3.11 which does not expand PATHEXT for an absolute candidate.
             extensions = os.environ.get("PATHEXT") or ".COM;.EXE;.BAT;.CMD"
             for extension in extensions.split(";"):
-                discovered = shutil.which(str(directory / (command + extension)))
+                discovered = find_on_path(str(directory / (command + extension)))
                 if discovered is not None:
                     break
         if discovered is not None and Path(discovered).resolve().parent != current:
@@ -268,7 +274,7 @@ def _codex_executable(explicit: Path | None) -> Path:
     """Resolve the configured or PATH-selected Codex executable name."""
     if explicit is not None:
         return explicit
-    discovered = _windows_path_executable("codex") if sys.platform == "win32" else shutil.which("codex")
+    discovered = _windows_path_executable("codex") if sys.platform == "win32" else find_on_path("codex")
     if discovered is None:
         raise ValueError("Codex executable is unavailable on PATH")
     return Path(discovered)
@@ -363,11 +369,8 @@ def _active_package_check(
             _copy_doctor_metadata(codex_home, sandbox_home)
             environment = os.environ.copy()
             environment["CODEX_HOME"] = str(sandbox_home)
-            completed = subprocess.run(  # noqa: S603 - argv list, no shell
-                [str(codex_binary), "plugin", "list", "--marketplace", MARKETPLACE, "--json"],
-                check=False,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
+            completed = run_bounded(
+                program_command(str(codex_binary), ["plugin", "list", "--marketplace", MARKETPLACE, "--json"]),
                 env=environment,
                 timeout=15,
             )

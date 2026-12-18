@@ -12,13 +12,21 @@ from unittest import mock
 
 import derive_fork_remote as dfr
 import pytest
-from _process import completed_git
+from _process import completed_bytes
 
 
 @pytest.fixture
 def git() -> Iterator[mock.Mock]:
-    """Mock ``subprocess.run`` so every git command succeeds with no output until a test sets ``side_effect``."""
-    with mock.patch("derive_fork_remote.subprocess.run", autospec=True, return_value=completed_git()) as run:
+    """Mock ``run_bounded`` so every git command succeeds with no output until a test sets ``side_effect``."""
+    # The lookup is not under test here: keep the bare name so the fake can match on it.
+    with (
+        mock.patch(
+            "derive_fork_remote.program_command",
+            autospec=True,
+            side_effect=lambda program, arguments: [program, *arguments],
+        ),
+        mock.patch("derive_fork_remote.run_bounded", autospec=True, return_value=completed_bytes()) as run,
+    ):
         yield run
 
 
@@ -110,9 +118,9 @@ class TestMainRefusesBadNames:
         push for every pull request to an organisation's ``.github`` repository.
         """
 
-        def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
             """Answer the count, diffstat and last-commit lookups by git subcommand."""
-            return completed_git(
+            return completed_bytes(
                 stdout={"rev-list": "1", "diff": " 1 file changed", "log": "fix: docs"}.get(cmd[1], "")
             )
 
@@ -130,13 +138,13 @@ class TestForkRepoOverride:
         exist, or at someone else's.
         """
 
-        def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
             """Fail the fork remote lookup, answer origin's HTTPS URL, and accept every other command."""
             if cmd[:4] == ["git", "remote", "get-url", "contrib"]:
-                return completed_git(returncode=1)
+                return completed_bytes(returncode=1)
             if cmd[:3] == ["git", "remote", "get-url"]:
-                return completed_git(stdout="https://github.com/upstream/repo.git")
-            return completed_git()
+                return completed_bytes(stdout="https://github.com/upstream/repo.git")
+            return completed_bytes()
 
         git.side_effect = fake_run
         dfr.ensure_fork_remote("contrib", 5, "renamed-fork")

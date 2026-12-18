@@ -3507,6 +3507,43 @@ class TestPerItemBlocks:
         assert result.returncode == 0, result.stdout + result.stderr
         assert result.stdout.splitlines() == ['{"id":1}', '{"id":3}']
 
+    @_skip_no_bash
+    @pytest.mark.parametrize("failed", ["worktrees-after-cleanup.txt", "worktrees-unreported.txt"])
+    def test_failed_cleanup_diagnostic_releases_mutex(self, tmp_path: Path, failed: str) -> None:
+        """A missing diagnostic must not keep the branch locked or report stale worktrees."""
+        impl = _make_impl_dir(tmp_path)
+        (impl / "specialist-worktrees.txt").touch()
+        (impl / "worktrees-before.txt").touch()
+        (impl / "worktrees-unreported.txt").write_bytes(b"stale-worktree\n")
+        lock = tmp_path / "oss-resolve-key.lock"
+        lock.touch()
+        prefix = (
+            'git() { case "$1" in rev-parse) echo . ;; hash-object) echo key ;; '
+            'worktree) echo "worktree new" ;; esac; }\n'
+            f'python() {{ case "$3" in */{failed}) return 1 ;; esac; command python "$@"; }}\n'
+        )
+        block = _bash_block_containing(_dispatch_text(), "_WT_TOTAL=0")
+        done = _run_resolve_block(prefix + block, tmp_path, tmp_path, "a" * 40)
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert not lock.exists()
+        assert "⚠" in done.stdout
+        assert "stale-worktree" not in done.stdout
+
+    @_skip_no_bash
+    def test_failed_summary_reset_stops_group_before_append(self, tmp_path: Path) -> None:
+        """A failed reset leaves the previous group's summaries untouched and the attempt failed."""
+        _seed(tmp_path, {"pr-number": "42", "pr-ref": "#42"})
+        _write_impl_file(tmp_path, "group-commit-now.txt", "tests 3\n")
+        _write_impl_file(tmp_path, "group-summaries.txt", "previous\n")
+        _write_impl_file(tmp_path, "c1-item-files.tsv", "3\tfile.py\n")
+        _write_impl_file(tmp_path, "c1-item-summary.tsv", "3\tcurrent\n")
+        prefix = 'python() { case "$3" in */group-summaries.txt) return 7 ;; esac; command python "$@"; }\n'
+        block = _bash_block_containing(_dispatch_text(), '_GROUP_NOW="$IMPL_DIR/group-commit-now.txt"')
+        done = _run_resolve_block(prefix + block, tmp_path, tmp_path, "a" * 40)
+        assert done.returncode == 7, done.stdout + done.stderr
+        assert _read_impl_file(tmp_path, "group-summaries.txt") == "previous\n"
+        assert _read_impl_file(tmp_path, "group-commit-status.txt") == "failed\n"
+
     @_skip_no_jq
     @pytest.mark.parametrize("shell", _SHELLS)
     def test_group_commit_fence_reads_topic_and_ids_from_its_file(self, tmp_path: Path, shell: str) -> None:

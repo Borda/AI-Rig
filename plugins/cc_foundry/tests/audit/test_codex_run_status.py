@@ -19,10 +19,10 @@ _QUOTA_SENTINEL = b"codex-blocked:quota\n"
 
 @pytest.fixture
 def bin_dir(tmp_path: Path) -> Path:
-    """Copy the helper and its private writer beside a replaceable probe, as an install lays them out."""
+    """Copy the helper and its dependencies beside a replaceable probe, as an install lays them out."""
     target = tmp_path / "bin"
     target.mkdir()
-    for name in (_HELPER.name, "_sentinel_io.py"):
+    for name in (_HELPER.name, "_path_executable.py", "_sentinel_io.py", "session_store.py", "project_state_dir.py"):
         shutil.copy(_HELPER.parent / name, target / name)
     return target
 
@@ -158,6 +158,41 @@ def test_quota_stop_recorded_during_probe_wins(bin_dir: Path, state_dir: Path, t
     result = _run(bin_dir, state_dir)
     assert result.stdout.splitlines() == ["CODEX_AVAILABLE=false", "CODEX_STATUS=codex-blocked:quota"]
     assert (state_dir / "codex-status").read_bytes() == _QUOTA_SENTINEL
+
+
+@pytest.mark.parametrize("peer_saved", [pytest.param(True, id="peer-published"), pytest.param(False, id="marker-only")])
+def test_quota_stop_wins_during_status_publication(bin_dir, state_dir, tmp_path, monkeypatch, capsys, peer_saved):
+    """A delayed probe must not overwrite a peer's quota verdict or miss a marker arriving during its write."""
+    _install_probe(bin_dir, "print('available')")
+    (state_dir / "run-dir").write_text(f"{tmp_path}\n", encoding="utf-8", newline="\n")
+    marker = tmp_path / "codex-blocked.txt"
+    status = state_dir / "codex-status"
+    open_file = os.open
+    replace = os.replace
+
+    def start_write(path, flags, *args, **kwargs):
+        """Let another process finish just before this probe first creates a file in the state directory."""
+        if peer_saved and flags & os.O_CREAT and not marker.exists() and Path(path).parent.samefile(state_dir):
+            marker.write_bytes(_QUOTA_SENTINEL)
+            other = _run(bin_dir, state_dir)
+            assert other.returncode == 0
+            assert status.read_bytes() == _QUOTA_SENTINEL
+        return open_file(path, flags, *args, **kwargs)
+
+    def publish(source, destination):
+        """Observe each publication, including any transient replacement before the final verdict."""
+        if not peer_saved and Path(destination).name == status.name:
+            marker.write_bytes(_QUOTA_SENTINEL)
+        replace(source, destination)
+        if peer_saved and Path(destination).name == status.name:
+            assert status.read_bytes() == _QUOTA_SENTINEL
+
+    monkeypatch.setattr(codex_run_status, "probe_status", lambda: "available")
+    monkeypatch.setattr(os, "open", start_write)
+    monkeypatch.setattr(os, "replace", publish)
+    assert codex_run_status.main(["--state-dir", str(state_dir)]) == 0
+    assert capsys.readouterr().out.splitlines() == ["CODEX_AVAILABLE=false", "CODEX_STATUS=codex-blocked:quota"]
+    assert status.read_bytes() == _QUOTA_SENTINEL
 
 
 def test_quota_stop_survives_nul_padding(tmp_path):

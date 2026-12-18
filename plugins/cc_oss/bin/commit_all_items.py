@@ -26,15 +26,15 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from shutil import which
 
 # Make trusted bin siblings available when the entry point runs under python -I.
 _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import find_on_path, program_command  # noqa: E402
 from commit_action_item import _sanitize_field  # noqa: E402
-from resolve_commit_hooks import commit_with_hooks  # noqa: E402
+from resolve_commit_hooks import commit_with_hooks, run_inherited  # noqa: E402
 
 #: Seconds allowed for the cheap ``git diff --cached`` staged check.
 _PLUMBING_TIMEOUT = 30
@@ -68,7 +68,7 @@ class CommitSummaryFields:
 
 
 def _resolve(cmd: str) -> str:
-    """Resolve a CLI tool to its absolute path.
+    """Resolve a CLI tool to its absolute path, never to a same-named file that merely sits in the current directory.
 
     Args:
         cmd: Bare executable name (e.g. ``"git"``).
@@ -80,11 +80,10 @@ def _resolve(cmd: str) -> str:
         FileNotFoundError: If ``cmd`` is not present on ``PATH``.
 
     Examples:
-        >>> import shutil
-        >>> _resolve("git") == shutil.which("git")
+        >>> _resolve("git") == find_on_path("git")
         True
     """
-    p = which(cmd)
+    p = find_on_path(cmd)
     if p is None:
         raise FileNotFoundError(f"executable not found on PATH: {cmd}")
     return p
@@ -227,9 +226,7 @@ def main(argv: list[str] | None = None) -> int:
     msg = build_commit_message(CommitSummaryFields(pr_number, *int_counts, bullet_list, include_codex))
     git = _resolve("git")
     try:
-        cached = subprocess.run(  # noqa: S603
-            [git, "diff", "--cached", "--quiet"], check=False, timeout=_PLUMBING_TIMEOUT
-        )
+        cached = run_inherited(program_command(git, ["diff", "--cached", "--quiet"]), timeout=_PLUMBING_TIMEOUT)
         if cached.returncode == 0:
             print("commit_all_items: staging area empty — no commit created", file=sys.stderr)
             return 0
@@ -238,6 +235,9 @@ def main(argv: list[str] | None = None) -> int:
         # The bound exists only for a hook or signing prompt that waits on input for ever.
         # Matches commit_action_item.py; short timeouts stay only on cheap plumbing calls.
         return commit_with_hooks(git, ["commit", "-m", msg], None, _COMMIT_TIMEOUT)
+    except FileNotFoundError as exc:
+        print(f"commit_all_items: {exc} — no commit created", file=sys.stderr)
+        return 1
     except subprocess.TimeoutExpired as exc:
         print(f"commit_all_items: git timed out after {exc.timeout} s — no commit created", file=sys.stderr)
         return 1

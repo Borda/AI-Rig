@@ -1,9 +1,10 @@
 """Tests for ``bin/release_append_marker.py``.
 
-The reachability checks and the marker CLI are driven through a stubbed ``subprocess.run``/``which`` (the ``git_run``
-fixture), so no real ``git`` is spawned for parsing and decision logic. ``TestRealHistory`` keeps real ``git``
-repositories: receipt and write semantics depend on genuine commit ancestry, so that boundary is the contract there.
-Marker state lives under ``tmp_path`` (via ``--marker-dir`` or a ``chdir``), never in a real ``.temp/`` directory.
+The reachability checks and the marker CLI are driven through a stubbed ``run_bounded``/``find_on_path`` (the
+``git_run`` fixture), so no real ``git`` is spawned for parsing and decision logic. ``TestRealHistory`` keeps real
+``git`` repositories: receipt and write semantics depend on genuine commit ancestry, so that boundary is the contract
+there. Marker state lives under ``tmp_path`` (via ``--marker-dir`` or a ``chdir``), never in a real ``.temp/``
+directory.
 
 ``resolve``/``is-valid`` call ``_is_valid_commit`` and then, only when it is true, ``_tag_advanced_past``. Tests that
 cover that combined path give each call its own exit code through ``git_run.side_effect``.
@@ -38,12 +39,22 @@ _REACHABILITY_CHECKS = [
 ]
 
 
-def _completed(returncode: int = 0, stdout: str = "") -> subprocess.CompletedProcess[str]:
+@mock.patch.object(ram, "run_bounded", autospec=True, return_value=subprocess.CompletedProcess([], 0))
+def test_batch_git_quotes_release_tag(run: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Treat a tag with an ampersand as one argument to Git's batch launcher."""
+    git = str(tmp_path / "git.cmd")
+    monkeypatch.setattr(shutil, "which", lambda name: git)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert ram._tag_advanced_past("deadbeef", "v1&next")
+    assert run.call_args.args[0] == f'"{git}" "merge-base" "--is-ancestor" "--end-of-options" "deadbeef" "v1&next"'
+
+
+def _completed(returncode: int = 0, stdout: str = "") -> subprocess.CompletedProcess[bytes]:
     """Build the result a stubbed git command returns."""
-    return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout)
+    return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout.encode())
 
 
-def _fake_marker_git(argv: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+def _fake_marker_git(argv: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[bytes]:
     """Answer branch, HEAD and range-endpoint lookups with fixed values; every other git call succeeds."""
     if "symbolic-ref" in argv:
         return _completed(stdout="main\n")
@@ -169,10 +180,10 @@ def history(_history_template: _History, tmp_path: Path, monkeypatch: pytest.Mon
 
 @pytest.fixture
 def git_run() -> Any:
-    """Stub ``git`` on PATH and every ``subprocess.run`` call made by the script; yield the run mock."""
+    """Stub ``git`` on PATH and every ``run_bounded`` call made by the script; yield the run mock."""
     with (
-        mock.patch("release_append_marker.which", autospec=True, return_value="/fake/git"),
-        mock.patch("release_append_marker.subprocess.run", autospec=True) as run,
+        mock.patch("release_append_marker.find_on_path", autospec=True, return_value="/fake/git"),
+        mock.patch("release_append_marker.run_bounded", autospec=True) as run,
     ):
         yield run
 
@@ -365,8 +376,8 @@ class TestReachabilityChecks:
         assert check(*args) is False
         git_run.assert_not_called()
 
-    @mock.patch("release_append_marker.subprocess.run", autospec=True)
-    @mock.patch("release_append_marker.which", autospec=True, return_value=None)
+    @mock.patch("release_append_marker.run_bounded", autospec=True)
+    @mock.patch("release_append_marker.find_on_path", autospec=True, return_value=None)
     @pytest.mark.parametrize(
         ("check", "args"),
         [

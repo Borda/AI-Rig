@@ -316,7 +316,7 @@ def test_apply_keeps_commit_reachable_only_from_checkout_private_ref(
 
 def _stub_git_read(monkeypatch, command, trigger, failure):
     """Intercept exactly one selected Git read and delegate all other calls."""
-    run = subprocess.run
+    run = _mod.run_bounded
     matching = []
 
     def stub_git(argv, **kwargs):
@@ -340,7 +340,7 @@ def _stub_git_read(monkeypatch, command, trigger, failure):
             return reply
         return subprocess.CompletedProcess(argv, 1, b"", b"")
 
-    monkeypatch.setattr(subprocess, "run", stub_git)
+    monkeypatch.setattr(_mod, "run_bounded", stub_git)
     return matching
 
 

@@ -73,6 +73,7 @@ sys.pycache_prefix = (not sys.flags.ignore_environment and os.environ.get("CODEX
     Path(__file__).resolve()
 )
 
+from _path_executable import program_command, run_bounded  # noqa: E402
 from collect_pr import (  # noqa: E402
     CollectionError,
     _branch_tracking_value,
@@ -91,7 +92,7 @@ from worktree_publication import REPORT_LIMIT, _read_record, handoff_destination
 
 def _git(*arguments: str, optional: bool = False, cwd: Path | None = None) -> str:
     """Run a local Git command and distinguish ordinary negative lookups from errors."""
-    result = subprocess.run(["git", *arguments], cwd=cwd, capture_output=True, check=False, timeout=30)  # noqa: S603, S607 - argv list, no shell; tool resolved via PATH on purpose
+    result = run_bounded(program_command("git", [*arguments]), cwd=cwd, timeout=30)
     if (
         optional
         and result.returncode == 1

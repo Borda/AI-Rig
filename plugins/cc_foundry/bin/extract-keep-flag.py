@@ -25,7 +25,9 @@ Side effects: clears a stale .temp/state/skill-contract.md left by a crashed pri
   ${TMPDIR:-/tmp}/<sentinel-slug>-keep-items-${CSID}. Also prints it (may be empty).
   Both happen before venue validation, so an invalid venue still leaves them written.
   Sentinels are written atomically (sibling mkstemp file, then os.replace), so a symlink planted at a
-  predictable sentinel name in a shared temp dir is replaced, never followed.
+  predictable sentinel name in a shared temp dir is replaced, never followed. The --out-file state
+  directory directly below the temp dir is checked before and after creation (_sentinel_io.check_session_directory).
+  Links or junctions, non-directories and entries owned by another user where UIDs exist cause exit 1.
   The clear is skipped, leaving contract and owner stamp untouched, under --inlined and when the
   owner stamp names a different session than CLAUDE_CODE_SESSION_ID: concurrent sessions in one
   working directory share that path, and the hooks already ignore a foreign-stamped contract.
@@ -52,6 +54,13 @@ import re
 import sys
 import tempfile
 from pathlib import Path
+
+#: Sibling import: bin/ is not a package, and ``python -I`` leaves the script directory off the path.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _sentinel_io import check_session_directory  # noqa: E402
 
 #: [[:space:]]+ (not a single literal space) so `--keep  "a, b"` parses too — superset of the
 #: inline form it replaces, never a narrower match.
@@ -136,9 +145,16 @@ def _make_private_dirs(path: Path) -> None:
     listable by other users. Existing directories keep their mode: the temp dir itself (``/tmp`` on Linux) belongs to
     root. The ``chmod`` is best-effort, since native Windows ignores POSIX mode bits.
 
+    The per-session directory directly below the temp dir has a predictable name. Check it before creating anything
+    through it and again after the loop to catch an entry created concurrently.
+
     Raises:
+        PermissionError: When the session entry is a link or junction, is not a directory, or belongs to another
+            user on a platform with UIDs.
         OSError: When a missing directory cannot be created, or a non-directory sits in the way.
     """
+    with contextlib.suppress(FileNotFoundError):  # TMPDIR itself may need creating below.
+        check_session_directory(path)
     missing = [directory for directory in (path, *path.parents) if not directory.exists()]
     for directory in reversed(missing):
         try:
@@ -147,6 +163,7 @@ def _make_private_dirs(path: Path) -> None:
             continue  # created concurrently by someone else; not this call's to re-mode
         with contextlib.suppress(OSError):
             os.chmod(directory, 0o700)  # mkdir's mode is masked by the umask; restate it exactly
+    check_session_directory(path)
     if not path.is_dir():
         raise NotADirectoryError(errno.ENOTDIR, "expected a directory", str(path))
 

@@ -83,7 +83,7 @@ COMPETITORS_DIR:  resources/competitors/  # optional user-project path, not ship
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 python -I "$PLUGIN_ROOT/bin/resolve_shared.py" --persist research-shared --emit agent-resolution.md --emit untrusted-content.md || exit 1  # timeout: 5000
-python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/kaggle-slug-${CSID}" || exit $?  # reset: an earlier competition's slug must not reach this run's queries
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/kaggle-slug-${CSID}" ".initial" || exit $?  # reset: an earlier competition's slug must not reach this run's queries
 python -I "$PLUGIN_ROOT/bin/parse_kaggle_args.py" -- "$ARGUMENTS"  # timeout: 5000 — mode flags + keep-items; persists sentinels for Steps 3+4, clears a stale contract
 ```
 
@@ -160,7 +160,12 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r COMPETITION_NAME < "${TMPDIR:-/tmp}/kaggle-competition-name-${CSID}" 2>/dev/null || COMPETITION_NAME=""
 IFS= read -r _SAVED_SLUG < "${TMPDIR:-/tmp}/kaggle-slug-${CSID}" 2>/dev/null || _SAVED_SLUG=""  # a rerun starts in a fresh shell: keep the override of the first run
-KAGGLE_SLUG=${KAGGLE_SLUG:-$_SAVED_SLUG}; KAGGLE_SLUG=${KAGGLE_SLUG:-$COMPETITION_NAME}   # override when notebook slug differs from competition slug
+# Only Step 1's reset marker permits a notebook-name default. It cannot be a valid competition slug.
+case "$_SAVED_SLUG" in
+    .initial) KAGGLE_SLUG=${KAGGLE_SLUG:-$COMPETITION_NAME} ;;  # override when notebook slug differs from competition slug
+    "") echo "! BLOCKED — competition slug lost; restart Step 1 with the original competition override"; exit 1 ;;
+    *) KAGGLE_SLUG=${KAGGLE_SLUG:-$_SAVED_SLUG} ;;
+esac
 case "$KAGGLE_SLUG" in ""|*[!A-Za-z0-9_-]*) echo "! BLOCKED — competition slug '$KAGGLE_SLUG' is empty or not a bare slug"; exit 1 ;; esac
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/kaggle-slug-${CSID}" "$KAGGLE_SLUG" || exit $?
 KAGGLE_DATA=".experiments/kaggle/data/${COMPETITION_NAME}"
@@ -498,7 +503,8 @@ If **(a)**:
 If **(b)**: skip; repeat this gate offer after next notebook written.
 
 ```bash
-rm -f .temp/state/skill-contract.md  # clear contract — kaggle notebook complete (compaction-contract.md §Lifecycle)  # timeout: 5000
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name research) || exit $?; export PLUGIN_ROOT
+python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --clear || exit $?  # clear contract — kaggle notebook complete (compaction-contract.md §Lifecycle)  # timeout: 5000
 ```
 
 </workflow>

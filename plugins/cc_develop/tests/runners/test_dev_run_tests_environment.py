@@ -102,7 +102,9 @@ def short_launch(monkeypatch):
 
 
 @pytest.mark.parametrize("command", ["pytest", "python -m pytest"])
-@mock.patch.object(run_pytest_short, "which", autospec=True, side_effect=AssertionError("unexpected PATH lookup"))
+@mock.patch.object(
+    run_pytest_short, "find_on_path", autospec=True, side_effect=AssertionError("unexpected PATH lookup")
+)
 def test_short_runner_uses_receipt_interpreter(mock_which, ready_environment, short_launch, command):
     """Launch the provisioned Python directly and preserve the literal short-runner arguments."""
     receipt, python = ready_environment
@@ -136,7 +138,7 @@ def test_short_runner_without_receipt_keeps_managed_argv(ready_environment, shor
     """Keep PATH resolution and the original argv for an ordinary managed runner."""
     executable = str(ready_environment[0].parent / "poetry")
     resolve = Mock(return_value=executable)
-    monkeypatch.setattr(run_pytest_short, "which", resolve)
+    monkeypatch.setattr(run_pytest_short, "find_on_path", resolve)
     target = "tests/test file.py::test_case"
     assert run_pytest_short.main(["poetry run python -m pytest", target]) == 0
     resolve.assert_called_once_with("poetry")
@@ -171,7 +173,7 @@ def test_selector_receipt_records_baseline_evidence(
     clock.gmtime.return_value = dev_test_targets.time.gmtime(0)
     monkeypatch.setattr(dev_test_targets, "time", clock)
     default_pytest = str(project / "pytest")
-    monkeypatch.setattr(run_pytest_short, "which", Mock(return_value=default_pytest))
+    monkeypatch.setattr(run_pytest_short, "find_on_path", Mock(return_value=default_pytest))
     record_dir = project / ".developments"
     target = "tests/test file.py::test_case"
     selection = project / "baseline-tests.json"
@@ -220,6 +222,8 @@ def src_layout_retry(tmp_path, monkeypatch):
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     monkeypatch.setenv("CSID", "environment-runner")
     monkeypatch.setenv("PYTHONPATH", sysconfig.get_paths()["purelib"])
+    # Borrow pytest itself without activating unrelated host plugins in the provisioned environment.
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
     root = dev_env_provision.environment_root()
     bucket = root / ("c" * 64)
     root.mkdir(mode=0o700)

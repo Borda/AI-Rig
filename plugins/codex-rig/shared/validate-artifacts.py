@@ -69,6 +69,7 @@ if str(SHARED_DIRECTORY) not in sys.path:
     sys.path.insert(0, str(SHARED_DIRECTORY))
 
 import worktree_publication  # noqa: E402
+from _path_executable import program_command, run_bounded  # noqa: E402
 from adversarial_loop import load_ledger  # noqa: E402,F401 (loaders and tests read it from this module)
 from audit_consolidation import settle_consolidation  # noqa: E402,F401 (loaders and tests read it from this module)
 from collect_diff import canonical_diff_arguments  # noqa: E402
@@ -108,6 +109,7 @@ from remediation_finalize import (  # noqa: E402
     publication_artifact,
     publication_binding,
     publication_evidence_present,
+    verified_merge_only,
 )
 from review_evidence_validation import (  # noqa: E402,F401 (the moved validators stay reachable under their old names)
     _audit_cost_artifact,
@@ -858,7 +860,15 @@ def _validate_final_handoff(
                 if plan.is_symlink() or not plan.is_file():
                     raise SystemExit("remediation-commit-plan-missing")
                 if explicit_snapshot:
-                    _require_commit_plan_sections(plan)
+                    try:
+                        # Only a verified target integration can need publication without a finding snapshot.
+                        merge_only = worktree_publication.publication_result_eligible(
+                            out_dir, result
+                        ) and verified_merge_only(out_dir, metadata, handoff)
+                    except DeriveError as error:
+                        raise SystemExit(str(error)) from error
+                    if not merge_only:
+                        _require_commit_plan_sections(plan)
                 evidence = _code_remediate_run_path(
                     out_dir, disposition["evidence"], "remediation-commit-evidence-invalid"
                 )
@@ -1335,11 +1345,11 @@ def _validate_code_remediate_completed_report_producer(
             raise SystemExit(f"code-remediate-report-producer-evidence-invalid:{field}")
         command.extend([option, value])
     try:
-        completed = subprocess.run(command, capture_output=True, text=True, check=False, timeout=300)  # noqa: S603 - argv list, no shell
+        completed = run_bounded(command, timeout=300)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise SystemExit("code-remediate-report-producer-validation-unavailable") from error
-    if completed.returncode or completed.stdout.strip() != str(producer):
-        diagnostic = (completed.stderr or completed.stdout).strip()
+    if completed.returncode or completed.stdout.decode("utf-8").strip() != str(producer):
+        diagnostic = (completed.stderr or completed.stdout).decode("utf-8", "replace").strip()
         raise SystemExit(f"code-remediate-report-producer-validation-failed:{diagnostic}")
     if producer.read_bytes() != original_bytes or copied.read_bytes() != original_bytes:
         raise SystemExit("code-remediate-report-producer-bytes-changed")
@@ -3679,16 +3689,14 @@ def _validate_code_remediate_target_integration(
         environment.update(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", GIT_NO_REPLACE_OBJECTS="1")
     for args in commands:
         try:
-            result = subprocess.run(  # noqa: S603 - fixed Git operations and validated object IDs, no shell
-                ["git", "--no-pager", "-c", "core.fsmonitor=false", *git_repository, *args],  # noqa: S607 - declared prerequisite
+            result = run_bounded(
+                program_command("git", ["--no-pager", "-c", "core.fsmonitor=false", *git_repository, *args]),
                 env=environment,
-                capture_output=True,
-                text=True,
-                check=False,
                 timeout=30,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise SystemExit("code-remediate-target-integration-git-unavailable") from exc
+        output = result.stdout.decode("utf-8")
         if args[0] == "merge-base" and result.returncode == 1:
             if delivery is not None and args[-1] == delivery[1]:
                 raise SystemExit("code-remediate-target-integration-grouped-delivery-mismatch")
@@ -3696,17 +3704,17 @@ def _validate_code_remediate_target_integration(
             raise SystemExit("code-remediate-" + code)
         if result.returncode != 0:
             raise SystemExit("code-remediate-target-integration-git-unavailable")
-        if args[0] == "show" and result.stdout.split() != [pre, target]:
+        if args[0] == "show" and output.split() != [pre, target]:
             raise SystemExit("code-remediate-target-merge-parents-invalid")
-        if args[0] == "ls-files" and result.stdout.strip():
+        if args[0] == "ls-files" and output.strip():
             raise SystemExit("code-remediate-target-integration-unmerged-paths")
-        if args[0] == "branch" and transferred is not None and result.stdout.strip() != transferred["branch"]:
+        if args[0] == "branch" and transferred is not None and output.strip() != transferred["branch"]:
             raise SystemExit("code-remediate-target-integration-transfer-invalid")
         if args[1] == "--show-toplevel":
-            if Path(result.stdout.strip()).as_posix() != worktree:
+            if Path(output.strip()).as_posix() != worktree:
                 raise SystemExit("code-remediate-target-integration-worktree-invalid")
         elif args[0] == "rev-parse":
-            marker = Path(result.stdout.strip())
+            marker = Path(output.strip())
             if not marker.is_absolute():
                 marker = Path(worktree) / marker
             if marker.exists():

@@ -92,7 +92,7 @@ done
 echo "[gh-scraper] analysing $GH_OWNER/$GH_REPO"  # timeout: 5000
 mkdir -p "$(dirname "$DATA_FILE")"  # timeout: 5000
 # fresh snapshot per run: Group 2 appends, Step 4 merges Group 1 in — no stale same-day record survives
-printf '' > "$DATA_FILE"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$DATA_FILE"
 # persist across Bash calls — Check 41: fresh shell per call; trailing \n required, `read` fails without it
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/gh-scraper-owner-${CSID}" -- "$GH_OWNER" || exit $?
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/gh-scraper-repo-${CSID}" -- "$GH_REPO" || exit $?

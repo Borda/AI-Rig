@@ -638,21 +638,23 @@ def test_host_configs_distinguish_routing_from_neutral_settings(
 )
 def test_installer_failure_is_closed_data(project, monkeypatch, output, cause):
     """Translate simulated installer failures into the exact closed cause."""
-    failure = subprocess.CompletedProcess([], 1, "", output)
-    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: failure)
+    failure = subprocess.CompletedProcess([], 1, b"", output.encode())
+    monkeypatch.setattr(provision, "run_bounded", lambda *args, **kwargs: failure)
     with pytest.raises(provision._Issue) as raised:
-        provision._run(["installer"], project, 1)
+        provision._run([str(project / "installer")], project, 1)
     assert raised.value.cause == cause
 
 
 def test_installer_failure_receipt_redacts_before_truncating(project, monkeypatch):
     """Keep long installer URLs from leaking userinfo when a bounded diagnostic is stored."""
     output = f"Failed to fetch https://{'x' * 1600}:token@proxy.invalid/simple?token=other"
-    failure = subprocess.CompletedProcess([], 1, "", output)
-    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: failure)
+    failure = subprocess.CompletedProcess([], 1, b"", output.encode())
+    monkeypatch.setattr(provision, "run_bounded", lambda *args, **kwargs: failure)
     receipt = {"planned": ["demo"], "failed": []}
 
-    assert not provision._install(lambda argv: provision._run(argv, project, 1), "uv", Path(sys.executable), receipt)
+    assert not provision._install(
+        lambda argv: provision._run(argv, project, 1), str(project / "uv"), Path(sys.executable), receipt
+    )
     assert receipt["failed"] == [
         {
             "requirements": ["demo"],
@@ -672,26 +674,24 @@ def test_pip_probe_refuses_project_site_packages(project: Path, monkeypatch: pyt
     (package / "_internal" / "configuration.py").write_text(
         "def get_configuration_files(): return {}\n", encoding="utf-8"
     )
-    run = subprocess.run
-    failures: list[subprocess.CalledProcessError] = []
+    run = provision.run_bounded
+    failures: list[subprocess.CompletedProcess] = []
 
     def observe(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess:
         """Record the real probe failure before the consumer translates it."""
-        try:
-            return run(argv, **kwargs)
-        except subprocess.CalledProcessError as error:
-            if provision.env_plan.PIP_CONFIG_PROBE in argv:
-                failures.append(error)
-            raise
+        result = run(argv, **kwargs)
+        if result.returncode and provision.env_plan.PIP_CONFIG_PROBE in argv:
+            failures.append(result)
+        return result
 
-    monkeypatch.setattr(subprocess, "run", observe)
+    monkeypatch.setattr(provision, "run_bounded", observe)
     with pytest.raises(provision._Issue, match="pip configuration discovery unavailable") as raised:
         provision._pip_config_files(sys.executable, prefix, 30, project)
 
     assert raised.value.cause == "index-routing"
     assert len(failures) == 1
     assert failures[0].returncode != 0
-    assert "pip configuration discovery would load code from the reviewed tree" in failures[0].stderr
+    assert b"pip configuration discovery would load code from the reviewed tree" in failures[0].stderr
 
 
 @mock.patch.object(provision, "tomllib", None)
@@ -787,7 +787,7 @@ def test_timeout_is_unavailable_when_the_environment_cannot_be_created(project, 
         """Simulate the subprocess reaching its individual timeout."""
         raise subprocess.TimeoutExpired(command, kwargs["timeout"])
 
-    monkeypatch.setattr(subprocess, "run", expire)
+    monkeypatch.setattr(provision, "run_bounded", expire)
     assert provision.main(["--repo", str(project)]) == 0
     receipt = json.loads(capsys.readouterr().out)
     assert receipt["env_python"] is None

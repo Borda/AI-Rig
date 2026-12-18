@@ -16,6 +16,7 @@ from typing import NamedTuple
 
 from codemap_py import index_paths, rwgate
 from codemap_py import query_state as state
+from codemap_py._process import checked_output, run_text
 from codemap_py.scanner import INDEXED_PATHSPEC
 from codemap_py.scanner.discovery import _comparison_file_hashes
 
@@ -120,14 +121,16 @@ def _get_exclusions_cached() -> Exclusions:
 def _git_root() -> Path | None:
     """Return the git repository root, or None if not inside a git repo."""
     try:
-        root = subprocess.check_output(
-            ["git", "rev-parse", "--show-toplevel"],  # noqa: S607 - argv list, no shell; tool resolved via PATH on purpose
-            text=True,
-            stderr=subprocess.DEVNULL,
-            timeout=_GIT_TIMEOUT_S,
-        ).strip()
+        root = (
+            checked_output(
+                ["git", "rev-parse", "--show-toplevel"],
+                timeout=_GIT_TIMEOUT_S,
+            )
+            .decode("utf-8")
+            .strip()
+        )
         return Path(root)
-    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
+    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired, UnicodeError):
         return None
 
 
@@ -685,17 +688,15 @@ def check_staleness(scanned_at: str) -> bool:
     if not _re.match(r"^[0-9T:+\-Z.]+$", scanned_at):
         return False
     try:
-        result = subprocess.run(  # noqa: S603 - argv list, no shell; tool resolved via PATH on purpose
-            ["git", "log", f"--since={scanned_at}", "--name-only", "--pretty=", "--", *_INDEXED_PATHSPEC],  # noqa: S607 - argv list, no shell; tool resolved via PATH on purpose
-            capture_output=True,
-            text=True,
+        result = run_text(
+            ["git", "log", f"--since={scanned_at}", "--name-only", "--pretty=", "--", *_INDEXED_PATHSPEC],
             timeout=_GIT_TIMEOUT_S,
             **_git_cwd_kwargs(),
         )
         if result.returncode != 0:
             return False
         return bool(result.stdout.strip())
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, UnicodeError):
         return False
 
 
@@ -809,10 +810,8 @@ def _run_incremental_scan(scan_index_bin: Path, scan_root: Path | None, changed_
     if scan_root is not None:
         cmd += ["--root", str(scan_root)]
     try:
-        result = subprocess.run(  # noqa: S603 - argv list, no shell; tool resolved via PATH on purpose
+        result = run_text(
             cmd,
-            capture_output=True,
-            text=True,
             timeout=_HEAL_TIMEOUT_S,
             cwd=str(scan_root) if scan_root is not None else None,
             env={
@@ -822,7 +821,7 @@ def _run_incremental_scan(scan_index_bin: Path, scan_root: Path | None, changed_
                 "CODEMAP_REFRESH_STALE_BEFORE": "true",
             },
         )
-    except (subprocess.TimeoutExpired, OSError):
+    except (subprocess.TimeoutExpired, OSError, UnicodeError):
         _print("⚠ codemap: incremental self-heal timed out — answering from the stale index.", file=sys.stderr)
         return False
     return result.returncode == 0
@@ -1148,14 +1147,16 @@ def _require_feature(index: dict, min_ver: int, feature: str) -> None:
 def _current_git_sha() -> str | None:
     """Return current HEAD SHA, or None if git is unavailable."""
     try:
-        return subprocess.check_output(
-            ["git", "rev-parse", "HEAD"],  # noqa: S607 - argv list, no shell; tool resolved via PATH on purpose
-            text=True,
-            stderr=subprocess.DEVNULL,
-            timeout=_GIT_TIMEOUT_S,
-            **_git_cwd_kwargs(),
-        ).strip()
-    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
+        return (
+            checked_output(
+                ["git", "rev-parse", "HEAD"],
+                timeout=_GIT_TIMEOUT_S,
+                **_git_cwd_kwargs(),
+            )
+            .decode("utf-8")
+            .strip()
+        )
+    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired, UnicodeError):
         return None
 
 
@@ -1166,15 +1167,12 @@ def _untracked_py_files() -> list[str]:
     absent from a frozen or unmeasurable index. Paths remain Git-root relative and scanner exclusions apply.
     """
     try:
-        output = subprocess.check_output(
-            ["git", "ls-files", "--others", "--exclude-standard", "-z", "--", "*.py"],  # noqa: S607 - argv list, no shell; tool resolved via PATH on purpose
-            encoding="utf-8",
-            errors="replace",
-            stderr=subprocess.DEVNULL,
+        output = checked_output(
+            ["git", "ls-files", "--others", "--exclude-standard", "-z", "--", "*.py"],
             timeout=_GIT_TIMEOUT_S,
             **_git_cwd_kwargs(),
-        )
-    except (OSError, subprocess.SubprocessError):
+        ).decode("utf-8", errors="replace")
+    except (OSError, subprocess.SubprocessError, UnicodeError):
         return []
     exclusions = _get_exclusions_cached()
     return [path for path in output.split("\0") if path and not is_excluded(path, exclusions)]

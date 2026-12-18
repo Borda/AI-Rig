@@ -291,6 +291,7 @@ class TestCliModeMap:
         script = real_repo / "scripts" / "build_package.py"
         script.parent.mkdir()
         shutil.copy2(_BUILDER, script)
+        shutil.copy2(_PLUGIN_ROOT / "bin" / "_path_executable.py", real_repo / "bin")
         mode_map_path = tmp_path / "real-modes.json"
         mode_map_path.write_text(json.dumps(builder._git_exec_modes(real_repo)))
         default_out, mapped_out = tmp_path / "default", tmp_path / "mapped"

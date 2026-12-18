@@ -13,6 +13,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from codemap_py import index_paths
+from codemap_py._process import run_text
 
 # Reached through the module, not a bound name: tests patch these on the defining
 # module (monkeypatch.setattr(integration.native, ...)), which a `from .native import`
@@ -139,16 +140,12 @@ def _is_installed_cache_path(path: Path) -> bool:
 def _git_dirty(root: Path, rel_path: str) -> bool:
     """Refuse overlays unless Git positively reports a clean target."""
     try:
-        result = subprocess.run(  # noqa: S603 - argv list, no shell; tool resolved via PATH on purpose
-            ["git", "status", "--porcelain", "--", rel_path],  # noqa: S607 - argv list, no shell; tool resolved via PATH on purpose
+        result = run_text(
+            ["git", "status", "--porcelain", "--", rel_path],
             cwd=str(root),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
             timeout=_GIT_TIMEOUT_S,
-            check=False,
         )
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, UnicodeError):
         return True
     return result.returncode != 0 or bool(result.stdout.strip())
 

@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 import tempfile
@@ -55,7 +56,11 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, Final
 
-from _evolution_common import (
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _evolution_common import (  # noqa: E402
     ALGO_VERSIONS,
     GIT_TIMEOUT_S,
     SCHEMA_VERSION,
@@ -708,6 +713,32 @@ def _load_entries(path: Path) -> list[dict[str, Any]]:
     return data
 
 
+def _positive_seconds(value: str) -> float:
+    """Parse a finite, positive duration for a command-line time limit.
+
+    Examples:
+        >>> _positive_seconds("0.25")
+        0.25
+    """
+    seconds = float(value)
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise argparse.ArgumentTypeError("seconds must be finite and positive")
+    return seconds
+
+
+def _budget_seconds(value: str) -> float:
+    """Parse a finite, non-negative per-fix budget; 0 times out at once.
+
+    Examples:
+        >>> _budget_seconds("0")
+        0.0
+    """
+    seconds = float(value)
+    if not math.isfinite(seconds) or seconds < 0:
+        raise argparse.ArgumentTypeError("seconds must be finite and non-negative")
+    return seconds
+
+
 def _build_parser() -> argparse.ArgumentParser:
     """Build the command-line parser."""
     parser = argparse.ArgumentParser(
@@ -719,8 +750,12 @@ def _build_parser() -> argparse.ArgumentParser:
     evidence.add_argument("--repo", type=Path, required=True, help="repository root")
     evidence.add_argument("--entries", type=Path, required=True, help="JSON fix entries (list or build_entries)")
     evidence.add_argument("--out", type=Path, required=True, help="evidence JSONL to write (replaced)")
-    evidence.add_argument("--budget-s", type=float, default=None, help="wall-clock budget per fix (default: none)")
-    evidence.add_argument("--timeout", type=float, default=GIT_TIMEOUT_S, help="timeout per git call in seconds")
+    evidence.add_argument(
+        "--budget-s", type=_budget_seconds, default=None, help="wall-clock budget per fix (default: none)"
+    )
+    evidence.add_argument(
+        "--timeout", type=_positive_seconds, default=GIT_TIMEOUT_S, help="timeout per git call in seconds"
+    )
     evidence.add_argument(
         "--exclude", action="append", default=None, metavar="GLOB", help="exclusion glob; replaces the defaults"
     )
@@ -731,8 +766,6 @@ def main(argv: list[str] | None = None) -> int:
     """Run the command line; see the module docstring for arguments and exit codes."""
     parser = _build_parser()
     args = parser.parse_args(argv)
-    if args.timeout <= 0 or (args.budget_s is not None and args.budget_s < 0):
-        parser.error("--timeout must be positive and --budget-s non-negative")
     if not args.repo.is_dir():
         print(f"evolution_blame: repository {args.repo} is not a directory", file=sys.stderr)
         return 2

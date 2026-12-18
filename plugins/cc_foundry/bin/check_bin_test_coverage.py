@@ -35,6 +35,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Isolated Python omits the script directory from the import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from _path_executable import program_command, run_bounded
+
 
 def _is_stub(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     """Report whether the function body is only `pass` and/or `...`."""
@@ -153,13 +158,12 @@ def check_script(script: Path, indirect_sources: str | None = None) -> str | Non
 
 def repo_root() -> Path:
     """Return the git repository root for the current working directory."""
-    output = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"],  # noqa: S607 - git resolved via PATH on purpose
-        check=True,
-        capture_output=True,
-        text=True,
+    result = run_bounded(
+        program_command("git", ["rev-parse", "--show-toplevel"]),
         timeout=30.0,
-    ).stdout.strip()
+    )
+    result.check_returncode()
+    output = result.stdout.decode("utf-8", "surrogateescape").strip()
     return Path(output).resolve()
 
 

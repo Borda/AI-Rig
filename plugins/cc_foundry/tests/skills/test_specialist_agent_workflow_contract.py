@@ -278,6 +278,7 @@ def _iteration_recipe(start: str) -> str:
 
 
 _GIT_RESTORE_BOUNDARY = """
+iconv() { return 127; }
 python() { "$TEST_PYTHON" "$@"; }
 git() {
     case "$1" in
@@ -337,6 +338,48 @@ def test_perf_candidate_capture_hashes_recorded_paths(perf_candidate: tuple[Path
     assert result.returncode == 0, result.stderr
     assert candidate.read_bytes() == expected
     assert not Path(env["RESTORE_LOG"]).exists()
+
+
+@_requires_bash
+@pytest.mark.parametrize(
+    ("scenario", "expected"),
+    [
+        pytest.param("failed", 1, id="failed-checkpoint"),
+        pytest.param("dirty", 1, id="dirty-without-ref"),
+        pytest.param("unknown", 1, id="status-failed"),
+        pytest.param("clean", 0, id="verified-clean"),
+    ],
+)
+def test_perf_checkpoint_requires_verified_fallback(
+    perf_candidate: tuple[Path, dict[str, str]], scenario: str, expected: int
+) -> None:
+    """No failed or ambiguous checkpoint may publish HEAD over a dirty starting state."""
+    checkout, env = perf_candidate
+    boundary = """
+python() { "$TEST_PYTHON" "$@"; }
+git() {
+    case "$1" in
+        ls-files) return 0 ;;
+        stash) [ "$SCENARIO" != failed ] ;;
+        status)
+            [ "$#" = 4 ] && [ "$2" = --porcelain ] && [ "$3" = -- ] && [ "$4" = "owned.py" ] || return 2
+            [ "$SCENARIO" != dirty ] || echo ' M owned.py'
+            [ "$SCENARIO" != unknown ] ;;
+        rev-parse) echo head-ref ;;
+        *) return 91 ;;
+    esac
+}
+PERF_PATHS[1]="owned.py"
+"""
+    script = checkout.parent / "checkpoint.sh"
+    script.write_text(boundary + _iteration_recipe("Checkpoint before"), encoding="utf-8", newline="\n")
+    result = subprocess.run(
+        ["bash", str(script)], cwd=checkout, env=env | {"SCENARIO": scenario}, capture_output=True, timeout=30
+    )
+    assert result.returncode == expected, result.stderr
+    assert (b"! BLOCKED" in result.stdout) == bool(expected)
+    checkpoint = Path(env["TMPDIR"]) / "perf-checkpoint-ref-test"
+    assert checkpoint.read_bytes() == (b"checkpoint-ref\n" if expected else b"head-ref\n")
 
 
 @_requires_bash

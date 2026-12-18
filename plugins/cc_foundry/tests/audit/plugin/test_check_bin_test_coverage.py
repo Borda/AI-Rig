@@ -368,7 +368,7 @@ class TestManifestCopiesForRepo:
         assert cbtc._manifest_copies_for_repo() == (None, set())
 
     @mock.patch(
-        "check_bin_test_coverage.subprocess.run",
+        "check_bin_test_coverage.run_bounded",
         autospec=True,
         side_effect=subprocess.TimeoutExpired(["git", "rev-parse", "--show-toplevel"], 30.0),
     )

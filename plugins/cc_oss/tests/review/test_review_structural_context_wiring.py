@@ -361,21 +361,22 @@ print(json.dumps({"batch": [{"result": {key: items[0]["args"][-1]}}]}))
 class TestCodemapBlock:
     """The review's Step 1 codemap block asks for the per-head record and tiers from it."""
 
-    @pytest.mark.parametrize("family", [pytest.param("qa", id="qa"), pytest.param("docs", id="docs")])
-    def test_supplements_require_the_reviewed_index(self, family: str) -> None:
-        """Hand the helper this review's record and frozen snapshot, and let only its output reach the stage.
-
-        The head, index and module checks run inside ``codemap_batch.py supplement`` (``test_codemap_batch.py``); the
-        fence must give it the structural-context record, the snapshot naming the head and the stage, query nothing
-        itself and append through its own redirect.
-        """
-        mode = _MODES / "codemap-context.md"
-        block = fence_containing(mode, f'codemap_batch.py" supplement {family} ')
-        assert '--context "${TMPDIR:-/tmp}/oss-review-codemap-structural-${CLEAN_ARGS}-${CSID}.json"' in block
-        assert '--snapshot "${_SNAP_DIR:+$_SNAP_DIR/pr-meta.json}"' in block
-        assert '--stage "$CODEMAP_CONTEXT_STAGE"' in block
-        assert '>> "$CODEMAP_CONTEXT_STAGE"' in block
-        assert "codemap-py query" not in block
+    @needs_shell_tools
+    @pytest.mark.parametrize("family", ["qa", "docs"])
+    def test_refused_supplement_append_preserves_stage(self, tmp_path: Path, family: str) -> None:
+        """A writer refusal stops the supplement without changing the existing stage."""
+        harness = FenceHarness(tmp_path)
+        stage = harness.tmpdir / "stage.md"
+        stage.write_bytes(b"baseline\n")
+        harness.sentinel("review-codemap-enabled", "true")
+        harness.sentinel("oss-review-pr-tag", "pr")
+        harness.sentinel("oss-review-codemap-context-stage-pr", stage)
+        harness.stub("codemap_batch.py", 'print("supplement")')
+        harness.stub("write_sentinel.py", "sys.stdin.buffer.read()\nsys.exit(7)")
+        block = fence_containing(_MODES / "codemap-context.md", f'codemap_batch.py" supplement {family} ')
+        done = harness.run(block)
+        assert done.returncode == 7, done.stdout + done.stderr
+        assert stage.read_bytes() == b"baseline\n"
 
     @needs_shell_tools
     @pytest.mark.parametrize(
@@ -458,15 +459,42 @@ class TestCodemapBlock:
         ],
     )
     @pytest.mark.parametrize(
-        ("record_head", "caller_answer", "expected"),
+        ("record_head", "requested", "status", "cause", "caller_answer", "expected"),
         [
-            pytest.param(_HEAD, '{"count": 1}', ("fn-rdeps", "fn-blast", "rdeps"), id="verified-record"),
-            pytest.param(_OTHER_HEAD, '{"count": 1}', (), id="record-from-another-head"),
-            pytest.param(_HEAD, '{"count": 1, "index": {"stale": true}}', ("fn-rdeps", "rdeps"), id="stale-index"),
+            pytest.param(
+                _HEAD, _HEAD, "available", None, '{"count": 1}', ("fn-rdeps", "fn-blast", "rdeps"), id="verified"
+            ),
+            pytest.param(_OTHER_HEAD, _HEAD, "available", None, '{"count": 1}', (), id="record-from-another-head"),
+            pytest.param(_HEAD, _OTHER_HEAD, "available", None, '{"count": 1}', (), id="wrong-request"),
+            pytest.param(_HEAD, _HEAD, "unavailable", "index-stale", '{"count": 1}', (), id="verified-fallback"),
+            pytest.param(
+                _OTHER_HEAD, _HEAD, "unavailable", "index-stale", '{"count": 1}', (), id="wrong-head-fallback"
+            ),
+            pytest.param(_HEAD, _HEAD, "unavailable", "head-mismatch", '{"count": 1}', (), id="dirty-tree"),
+            pytest.param(None, _HEAD, "unavailable", "source-unavailable", '{"count": 1}', (), id="missing-source"),
+            pytest.param(None, _HEAD, "unavailable", "diff-unavailable", '{"count": 1}', (), id="unreadable-diff"),
+            pytest.param(None, _HEAD, "not-applicable", "non-python-scope", '{"count": 1}', (), id="non-python"),
+            pytest.param(
+                _HEAD,
+                _HEAD,
+                "degraded",
+                None,
+                '{"count": 1, "index": {"stale": true}}',
+                ("fn-rdeps", "rdeps"),
+                id="stale-index",
+            ),
         ],
     )
     def test_staged_callers_and_importers_require_reviewed_index(
-        self, tmp_path: Path, shell: str, record_head: str, caller_answer: str, expected: tuple[str, ...]
+        self,
+        tmp_path: Path,
+        shell: str,
+        record_head: str | None,
+        requested: str,
+        status: str,
+        cause: str | None,
+        caller_answer: str,
+        expected: tuple[str, ...],
     ) -> None:
         """Run the shipped fence and check query provenance and stale-answer handling."""
         harness = FenceHarness(tmp_path, crlf_jq=True)
@@ -484,9 +512,11 @@ class TestCodemapBlock:
         index, root = f"{index_dir}/review root.json", (tmp_path / "review root").as_posix()
         diff = _VIZ | {"changed_modules": [_VIZ_MODULE | {"module": "pkg.viz.draw"}]}
         payload = _record(
-            "available",
+            status,
             head=record_head,
-            expected_head=_HEAD,
+            expected_head=requested,
+            cause=cause,
+            fallback={"modules": [{"path": "candidate.py"}]} if status == "unavailable" else None,
             index={"path": index, "dir": index_dir},
             root=root,
             diff_impact=diff,
@@ -530,8 +560,17 @@ class TestCodemapBlock:
         assert proc.returncode == 0, proc.stderr
         staged = (harness.tmpdir / f"oss-review-codemap-context-pr-{SESSION}.md").read_text(encoding="utf-8")
         queries = calls.read_text(encoding="utf-8").splitlines()
+        assert ("pkg.viz.draw" in staged) is bool(expected)
+        early_failure = cause in {"source-unavailable", "diff-unavailable"}
+        verified = requested == _HEAD and (record_head == _HEAD or early_failure)
+        assert (f'"context":"{status}"' in staged) is (verified or status == "not-applicable")
+        assert (f'"cause":{json.dumps(cause)}' in staged) is (verified or status == "not-applicable")
+        assert ("candidate.py" in staged) is (cause == "index-stale" and verified)
         assert queries == [f"{index_dir}|--index|{index}|--root|{root}|--no-heal|{cmd}" for cmd in expected]
-        assert ("caller evidence unavailable: checkout not at reviewed head" in staged) is (not expected)
+        assert ("caller evidence unavailable: checkout not at reviewed head" in staged) is (cause == "head-mismatch")
+        assert ("caller evidence unavailable: unverified structural-context record" in staged) is (
+            not verified and status != "not-applicable"
+        )
         assert ("reviewed index stale or query failed" in staged) is (bool(expected) and "fn-blast" not in expected)
         assert (caller_answer in staged) is ("fn-blast" in expected)
 

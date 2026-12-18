@@ -60,6 +60,12 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath, PurePosixPath
 
+_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from codemap_py._process import run_text  # noqa: E402
+
 #: Exit status for a refused operation; the skill treats it as a failure of the step that called the helper.
 EXIT_REFUSED = 3
 #: Exit status for a restore that found a conflict, restored nothing and retained the journal.
@@ -536,13 +542,7 @@ def _tracked(root: Path, key: str) -> bool:
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     """Run one git command in the project root."""
-    return subprocess.run(  # noqa: S603 - argv list, no shell; journaled repo-relative paths follow `--`
-        ["git", "-C", str(root), *args],  # noqa: S607 - git resolved via PATH on purpose, like the skill blocks
-        capture_output=True,
-        text=True,
-        timeout=_GIT_TIMEOUT_S,
-        check=False,
-    )
+    return run_text(["git", "-C", str(root), *args], timeout=_GIT_TIMEOUT_S)
 
 
 def _check_move(journal: Journal, move: Move, view: _View) -> str:
@@ -719,13 +719,7 @@ def _project_root(explicit: str | None) -> Path:
     if explicit:
         return Path(os.path.abspath(explicit))
     with contextlib.suppress(OSError, subprocess.SubprocessError):
-        done = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"],  # noqa: S607 - git resolved via PATH on purpose
-            capture_output=True,
-            text=True,
-            timeout=_GIT_TIMEOUT_S,
-            check=False,
-        )
+        done = run_text(["git", "rev-parse", "--show-toplevel"], timeout=_GIT_TIMEOUT_S)
         if done.returncode == 0 and done.stdout.strip():
             return Path(os.path.abspath(done.stdout.strip()))
     return Path.cwd()

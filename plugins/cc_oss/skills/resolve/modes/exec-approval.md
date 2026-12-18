@@ -82,7 +82,7 @@ else
     # timeout: 30000
     python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/hooks-inspection.json" || exit $?
     python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/hooks-inspection.err" || exit $?
-    if python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --decide --base "origin/$BASE_REF" --head "$PR_HEAD_OID" --approved-file "$IMPL_DIR/approved-hooks.txt" > "$IMPL_DIR/hooks-inspection.json" 2> "$IMPL_DIR/hooks-inspection.err"; then
+    if ( set -o pipefail; python -I "$PLUGIN_ROOT/bin/resolve_commit_hooks.py" --decide --base "origin/$BASE_REF" --head "$PR_HEAD_OID" --approved-file "$IMPL_DIR/approved-hooks.txt" 2> "$IMPL_DIR/hooks-inspection.err" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/hooks-inspection.json" - ); then
         _HOOKS=$(jq -b -r '.decision // empty' "$IMPL_DIR/hooks-inspection.json" 2>/dev/null) || exit $?
         python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/hooks-decision.txt" - <<< "$_HOOKS" || exit $?
     fi
@@ -108,9 +108,9 @@ else
     python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/code-scan.json" || exit $?
     python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/code-scan.txt" || exit $?
     python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/code-scan.err" || exit $?
-    if python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" scan --head "$PR_HEAD_OID" --base "origin/$BASE_REF" --out "$IMPL_DIR/code-scan.json" --text > "$IMPL_DIR/code-scan.txt" 2> "$IMPL_DIR/code-scan.err"; then
+    if ( set -o pipefail; python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" scan --head "$PR_HEAD_OID" --base "origin/$BASE_REF" --out "$IMPL_DIR/code-scan.json" --text 2> "$IMPL_DIR/code-scan.err" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/code-scan.txt" - ); then
         if [ "$_SANDBOX" = true ]; then
-            python -I "$PLUGIN_ROOT/bin/code_safety_status.py" check-sandbox --scan "$IMPL_DIR/code-scan.json" --head "$PR_HEAD_OID" > "$IMPL_DIR/code-safety-check.txt"
+            python -I "$PLUGIN_ROOT/bin/code_safety_status.py" check-sandbox --scan "$IMPL_DIR/code-scan.json" --head "$PR_HEAD_OID" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/code-safety-check.txt" - || { echo "! BLOCKED — cannot publish code-safety-check.txt"; exit 1; }
             IFS= read -r _CHECK < "$IMPL_DIR/code-safety-check.txt" 2>/dev/null || _CHECK="ask reason=check-failed"
             case "$_CHECK" in
                 sandbox)
@@ -125,7 +125,7 @@ else
             esac
         else
             case "$REPORT_FILE" in
-                */*) python -I "$PLUGIN_ROOT/bin/code_safety_status.py" check --status "${REPORT_FILE%/*}/code-safety.json" --scan "$IMPL_DIR/code-scan.json" --head "$PR_HEAD_OID" > "$IMPL_DIR/code-safety-check.txt" ;;
+                */*) python -I "$PLUGIN_ROOT/bin/code_safety_status.py" check --status "${REPORT_FILE%/*}/code-safety.json" --scan "$IMPL_DIR/code-scan.json" --head "$PR_HEAD_OID" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/code-safety-check.txt" - || { echo "! BLOCKED — cannot publish code-safety-check.txt"; exit 1; } ;;
                 *) python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/code-safety-check.txt" "ask reason=no-review-status" || exit $?  ;;
             esac
             IFS= read -r _CHECK < "$IMPL_DIR/code-safety-check.txt" 2>/dev/null || _CHECK="ask reason=check-failed"
@@ -215,13 +215,19 @@ if [ -n "$_SAVED" ] && [ "$_SAVED" = "$_NOW" ]; then python -I "$PLUGIN_ROOT/bin
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/pr-code-rebind-head.txt" -- "$_NOW" || exit $?;  # the stale refusal is about work since the PR head, so the new scan and bind use this commit
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/pr-code-decision.txt" stale || exit $?
 # timeout: 60000 — the rescan covers the merged tree, so a clean result is the validation the user would have been asked to make
-if python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" scan --head "$_NOW" --base "origin/$BASE_REF" --out "$IMPL_DIR/code-scan.json" --text > "$IMPL_DIR/code-scan.txt" 2> "$IMPL_DIR/code-scan.err"; then
-    if [ "$_SANDBOX" = true ]; then
-        python -I "$PLUGIN_ROOT/bin/code_safety_status.py" check-sandbox --scan "$IMPL_DIR/code-scan.json" --head "$_NOW" > "$IMPL_DIR/code-rebind-check.txt"
+if ( set -o pipefail; python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" scan --head "$_NOW" --base "origin/$BASE_REF" --out "$IMPL_DIR/code-scan.json" --text 2> "$IMPL_DIR/code-scan.err" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/code-scan.txt" - ); then
+    if ( set -o pipefail
+        if [ "$_SANDBOX" = true ]; then
+            python -I "$PLUGIN_ROOT/bin/code_safety_status.py" check-sandbox --scan "$IMPL_DIR/code-scan.json" --head "$_NOW"
+        else
+            python -I "$PLUGIN_ROOT/bin/code_safety_status.py" check-rebind --scan "$IMPL_DIR/code-scan.json" --head "$_NOW" --prior "$IMPL_DIR/code-approval.set-aside"
+        fi | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/code-rebind-check.txt" -
+    ); then
+        IFS= read -r _CHECK < "$IMPL_DIR/code-rebind-check.txt" 2>/dev/null || _CHECK="ask reason=check-failed"
     else
-        python -I "$PLUGIN_ROOT/bin/code_safety_status.py" check-rebind --scan "$IMPL_DIR/code-scan.json" --head "$_NOW" --prior "$IMPL_DIR/code-approval.set-aside" > "$IMPL_DIR/code-rebind-check.txt"
+        echo "⚠ rebind check unavailable — ask for PR-code approval"
+        _CHECK="ask reason=check-failed"
     fi
-    IFS= read -r _CHECK < "$IMPL_DIR/code-rebind-check.txt" 2>/dev/null || _CHECK="ask reason=check-failed"
     case "$_CHECK" in
         auto|sandbox)
             if python -I "$PLUGIN_ROOT/bin/untrusted_code_guard.py" record --head "$_NOW" --base "origin/$BASE_REF" --scope run --tier sandbox --out "$IMPL_DIR/code-approval.txt" > /dev/null; then

@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from _fence_harness import FenceHarness, fence_containing
 from _oss_shell_plugin import install_sentinel_writer
 from _process import requires_symlinks
 
@@ -601,6 +602,28 @@ def test_prelude_recovery_keeps_an_earlier_hook_ask_only_with_its_inspection(
     assert _prelude_check(world) == expected
 
 
+def test_prelude_publishes_hook_inspection_in_fresh_shell(tmp_path: Path) -> None:
+    """Local report recovery must resolve both helpers and reload the run directory and base in its own shell."""
+    harness = FenceHarness(tmp_path, crlf_jq=True)
+    harness.env.pop("PLUGIN_ROOT", None)
+    log = tmp_path / "hooks.log"
+    harness.env.update(STUB_LOG=str(log), STUB_HOOKS="ask", BASE_REF="wrong", IMPL_DIR="wrong")
+    harness.stub("resolve_commit_hooks.py", _HOOKS_STUB)
+    harness.sentinel("resolve-impl-dir", tmp_path)
+    harness.sentinel("resolve-base-ref", "main")
+    prelude = _MODES / "dispatch-prelude.md"
+    check = harness.run(fence_containing(prelude, "hooks=ask-kept"), cwd=tmp_path)
+    assert check.stdout.strip() == "hooks=decide"
+
+    done = harness.run(fence_containing(prelude, 'resolve_commit_hooks.py" --decide'), cwd=tmp_path)
+
+    assert done.returncode == 0, (done.stdout, done.stderr)
+    assert "--base origin/main" in log.read_text(encoding="utf-8")
+    inspection = json.loads((tmp_path / "hooks-inspection.json").read_text(encoding="utf-8"))
+    assert inspection == {"decision": "ask", "reason": "stub"}
+    assert (tmp_path / "hooks-decision.txt").read_bytes() == b"ask\n"
+
+
 def test_prelude_recovery_never_asks_after_hooks_were_set_aside(world: Path) -> None:
     """``stale`` beats an earlier ask: the recovery reports hooks disabled for the run instead of asking again."""
     (world / "impl" / "exec-plan.txt").write_text("pr-code=ask hooks=ask\n", encoding="utf-8", newline="\n")
@@ -683,6 +706,35 @@ def _stale_block(world: Path, **env: str) -> subprocess.CompletedProcess[str]:
     return _bash(
         world, _PYTHON_FUNCTION + _JQ_CRLF + _answer_block('pr-code-decision.txt" stale'), environ, cwd=_checkout(world)
     )
+
+
+def _fail_check_write(world: Path, sandbox: str, name: str, script: str) -> subprocess.CompletedProcess[str]:
+    """Refuse publication over a permissive result from an earlier check."""
+    _flag(world, sandbox)
+    (world / "impl" / name).write_bytes(b"sandbox\n" if sandbox == "true" else b"auto\n")
+    prefix = f'python() {{ case "$3" in */{name}) return 1 ;; esac; "{Path(sys.executable).as_posix()}" "$@"; }}\n'
+    return _bash(world, prefix + _JQ_CRLF + script, os.environ | _block_env(world), cwd=_checkout(world))
+
+
+@pytest.mark.parametrize("sandbox", ["true", "false"])
+def test_failed_check_publication_never_reuses_approval(world: Path, sandbox: str) -> None:
+    """A writer that exits before replacing a permissive check must block the guard's record call."""
+    done = _fail_check_write(world, sandbox, "code-safety-check.txt", _decide_block())
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "! BLOCKED" in done.stdout
+    assert "guard record" not in (world / "stub.log").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("sandbox", ["true", "false"])
+def test_failed_rebind_publication_keeps_question_pending(world: Path, sandbox: str) -> None:
+    """A failed check write leaves the new head pending without using an earlier permissive result."""
+    impl = world / "impl"
+    script = _answer_block('pr-code-decision.txt" stale')
+    done = _fail_check_write(world, sandbox, "code-rebind-check.txt", script)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (impl / "pr-code-decision.txt").read_bytes() == b"stale\n"
+    assert (impl / "pr-code-rebind-head.txt").read_text(encoding="utf-8").strip() == _head(_checkout(world))
+    assert "guard record" not in (world / "stub.log").read_text(encoding="utf-8")
 
 
 def test_the_first_stale_refusal_saves_the_current_commit_and_asks_again(world: Path) -> None:

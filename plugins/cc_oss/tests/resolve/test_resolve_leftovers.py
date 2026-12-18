@@ -242,7 +242,7 @@ def test_timed_out_leftover_check_prints_an_inconclusive_report(
     before = tmp_path / "stash-before"
     before.touch()
     monkeypatch.chdir(repo)
-    run = subprocess.run
+    run = leftovers.run_bounded
 
     def timed_call(argv: list[str], **options: object) -> subprocess.CompletedProcess:
         """Use real Git except for the process that exceeds its timeout."""
@@ -250,7 +250,7 @@ def test_timed_out_leftover_check_prints_an_inconclusive_report(
             raise subprocess.TimeoutExpired(argv, options["timeout"])
         return run(argv, env=_ENV, **options)
 
-    monkeypatch.setattr(leftovers.subprocess, "run", timed_call)
+    monkeypatch.setattr(leftovers, "run_bounded", timed_call)
     assert leftovers.main(["--impl-dir", str(tmp_path), "--stash-before", str(before)]) == 0
     lines = capsys.readouterr().out.splitlines()
     assert any(line.startswith("LEFTOVER_CHECK=incomplete") and "timed out" in line for line in lines)
@@ -270,7 +270,7 @@ def test_all_leftover_calls_share_a_budget_below_the_fence(
     _branch_commit(repo, branch, "pending.py", "PENDING = True\n")
     (tmp_path / "recovery-branches.txt").write_text(f"{branch}\tunconfirmed\n", encoding="utf-8")
     monkeypatch.chdir(repo)
-    run = subprocess.run
+    run = leftovers.run_bounded
     elapsed = 0.0
     timeouts = []
 
@@ -281,10 +281,10 @@ def test_all_leftover_calls_share_a_budget_below_the_fence(
         elapsed += min(4, timeout)
         if timeout < 4:
             raise subprocess.TimeoutExpired(argv, timeout)
-        return run(argv, env=_ENV, **options)
+        return run(argv, env=_ENV, timeout=timeout, **options)
 
     monkeypatch.setattr(time, "monotonic", lambda: elapsed)
-    monkeypatch.setattr(leftovers.subprocess, "run", slow_call)
+    monkeypatch.setattr(leftovers, "run_bounded", slow_call)
     assert leftovers.main(["--impl-dir", str(tmp_path)]) == 0
     assert timeouts[-1] < timeouts[0]
     assert elapsed == leftovers.BUDGET_SECONDS

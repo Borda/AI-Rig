@@ -34,6 +34,7 @@ assert _SPEC.loader
 publisher = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(publisher)
 _MAIN_MARKER = marker_api.state_relative("main", "marker")
+_CYGPATH = r"C:\Program Files\Git\usr\bin\cygpath.EXE"
 _MAIN_PROVENANCE = marker_api.state_relative("main", "provenance.jsonl")
 _SKILL = _PLUGIN_ROOT / "skills/release/SKILL.md"
 _TEMPLATE = _PLUGIN_ROOT / "skills/release/modes/release-draft-template.md"
@@ -385,17 +386,18 @@ class TestWindowsPortability:
         assert opened_modes == ["r+b"]
         assert candidate.read_bytes() == b"sealed\n"
 
-    @mock.patch("subprocess.run", autospec=True)
+    @mock.patch.object(publisher, "run_bounded", autospec=True)
+    @mock.patch("_path_executable.find_on_path", new={"cygpath": _CYGPATH}.get)
     @mock.patch.object(publisher.sys, "platform", "win32")
     def test_stage_path_is_translated_for_git_bash(self, run: mock.Mock) -> None:
         """The stage path printed by native Python is converted with ``cygpath -u`` so Git Bash blocks can use it.
 
         ``cygpath`` itself is replaced; the contract is the exact command issued and the path handed back.
         """
-        run.return_value = subprocess.CompletedProcess([], 0, "/c/Users/test/stage\n", "")
+        run.return_value = subprocess.CompletedProcess([], 0, b"/c/Users/test/stage\n", b"")
 
         assert publisher._shell_path(Path("C:\\Users\\test\\stage")) == "/c/Users/test/stage"
-        assert run.call_args.args[0] == ["cygpath", "-u", "C:\\Users\\test\\stage"]
+        assert run.call_args.args[0] == [_CYGPATH, "-u", "C:\\Users\\test\\stage"]
 
     @pytest.mark.parametrize(
         "unsafe", [r"\CHANGELOG.md", r"C:CHANGELOG.md", r"C:\release\CHANGELOG.md", r"\\server\share\CHANGELOG.md"]

@@ -53,6 +53,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import program_command, run_bounded  # noqa: E402
 from resolve_group_replay import ABSORBED_RECORD, CommitReceipt, ReplayError  # noqa: E402
 
 #: challenge-log ``resolution=`` value → verdict reported back to the review.
@@ -109,17 +110,16 @@ def commit_for(item_id: int, cwd: Path, base_sha: str = "") -> str:
         return ""
     rev_range = [f"{base_sha}..HEAD"] if base_sha else []
     try:
-        out = subprocess.run(  # noqa: S603 - argv list, no shell
-            ["git", "log", "-1", "--format=%h", "--fixed-strings", f"--grep=[resolve No.{item_id}]", *rev_range],  # noqa: S607 - git resolved via PATH on purpose
+        out = run_bounded(
+            program_command(
+                "git", ["log", "-1", "--format=%h", "--fixed-strings", f"--grep=[resolve No.{item_id}]", *rev_range]
+            ),
             cwd=cwd,
-            capture_output=True,
-            text=True,
-            check=False,
             timeout=15,
         )
     except (OSError, subprocess.TimeoutExpired):
         return ""
-    return out.stdout.strip() if out.returncode == 0 else ""
+    return out.stdout.decode("utf-8").strip() if out.returncode == 0 else ""
 
 
 def _read_jsonl(path: Path) -> list[dict]:
@@ -145,13 +145,7 @@ def implemented_ids(impl_dir: Path) -> set[int]:
 
 def _git_succeeds(cwd: Path, *args: str) -> bool:
     """Check a read-only Git predicate without using unchecked output."""
-    proc = subprocess.run(  # noqa: S603 - argv list, no shell
-        ["git", *args],  # noqa: S607 - git resolved via PATH on purpose
-        cwd=cwd,
-        capture_output=True,
-        check=False,
-        timeout=15,
-    )
+    proc = run_bounded(program_command("git", args), cwd=cwd, timeout=15)
     return proc.returncode == 0
 
 

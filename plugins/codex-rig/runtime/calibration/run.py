@@ -62,6 +62,10 @@ sys.pycache_prefix = (not sys.flags.ignore_environment and os.environ.get("CODEX
     Path(__file__).resolve()
 )
 
+
+if str(Path(__file__).resolve().parents[2] / "shared") not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared"))
+from _path_executable import program_command, run_bounded  # noqa: E402
 from live_contract import (  # noqa: E402
     Layout,
     build_prompt,
@@ -1757,15 +1761,15 @@ def run_command(
 ) -> subprocess.CompletedProcess[str]:
     """Run a bounded local command, returning status 124 when its deadline expires."""
     argv = [str(arg) for arg in args]
+    # Match the strict pipe decoder even when Windows would encode redirected help in its local code page.
+    child_env = (os.environ if env is None else env).copy()
+    child_env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
     try:
-        return subprocess.run(  # noqa: S603 - argv list, no shell
-            argv,
-            cwd=cwd,
-            env=env,
-            text=True,
-            capture_output=True,
-            check=False,
-            timeout=SUBPROCESS_TIMEOUT_SECONDS,
+        done = run_bounded(
+            program_command(argv[0], argv[1:]), cwd=cwd, env=child_env, timeout=SUBPROCESS_TIMEOUT_SECONDS
+        )
+        return subprocess.CompletedProcess(
+            argv, done.returncode, done.stdout.decode("utf-8"), done.stderr.decode("utf-8")
         )
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(argv, 124, "", "calibration-command-timeout")

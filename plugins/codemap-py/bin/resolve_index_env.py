@@ -49,12 +49,18 @@ import sys
 import tempfile
 from pathlib import Path
 
+_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from codemap_py._process import run_text  # noqa: E402
+
 # Isolated Python omits the plugin directory from the module search path.
 _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
-from _sentinel_io import sentinel_dir, write_private_text  # noqa: E402
+from _sentinel_io import check_session_directory, physical_path, sentinel_dir, write_private_text  # noqa: E402
 
 #: Program name used as the argparse ``prog`` and as the prefix of this script's stderr messages.
 _SCRIPT_NAME = "resolve_index_env"
@@ -388,7 +394,13 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def _write_sentinel_file(path: Path, content: str) -> None:
     """Replace owned sentinels privately without opening existing links or pipes."""
-    path = sentinel_dir(path.parent) / path.name
+    # The Windows directory walk would hide a planted session link from the staging writer.
+    check_session_directory(path.parent, missing_ok=False)
+    _publish_sentinel(sentinel_dir(path.parent) / path.name, content)
+
+
+def _publish_sentinel(path: Path, content: str) -> None:
+    """Stage and replace a sentinel under the parent the caller spelled, so a linked session directory is refused."""
     try:
         info = path.lstat()
     except FileNotFoundError:
@@ -415,7 +427,7 @@ def _write_temp_vars(proj: str, index: str, prefix: str = "codemap") -> None:
     always written (even on resolver failure) so downstream ``cat`` calls can supply their
     own ``|| echo ""`` fallback without extra conditionals. The temp directory is resolved
     via :func:`_resolve_tmpdir` (owner-checked ``TMPDIR``); each file is written via
-    :func:`_write_sentinel_file` (symlink-safe, ``0o600``).
+    :func:`_publish_sentinel` (symlink-safe, ``0o600``).
 
     Args:
         proj: Project name string (may be empty on resolver failure or to clear stale state).
@@ -423,17 +435,42 @@ def _write_temp_vars(proj: str, index: str, prefix: str = "codemap") -> None:
         prefix: Validated temp file name prefix (default: ``"codemap"``). Pass
             ``"codemap-<proj>"`` to scope per-project and avoid concurrent collisions.
     """
-    tmpdir = sentinel_dir(Path(_resolve_tmpdir()))
+    # Pin identity checks, staging and cleanup to the same parent even if a link in TMPDIR changes.
+    tmpdir = physical_path(Path(_resolve_tmpdir()))
     csid = _resolve_csid()
     for key, val in (("proj", proj), ("index", index)):
-        target = Path(tmpdir, f"{prefix}-resolve-{key}-{csid}")
+        target = tmpdir / f"{prefix}-resolve-{key}-{csid}"
+        replaced = _entry_identity(target)
         try:
-            _write_sentinel_file(target, f"{val}\n")
+            _publish_sentinel(target, f"{val}\n")
         except OSError:
             # A failed write must not leave the previous project's value readable: drop it, then report the failure.
-            with contextlib.suppress(OSError):
-                target.unlink(missing_ok=True)
+            # Only that value goes: a value another writer published at the name meanwhile has another identity and
+            # stays, and an entry absent at the start leaves nothing to drop. A publication landing between this
+            # comparison and the unlink can still be removed; the window is two system calls wide.
+            if replaced is not None and _entry_identity(target) == replaced:
+                with contextlib.suppress(OSError):
+                    target.unlink(missing_ok=True)
             raise
+
+
+def _entry_identity(path: Path) -> tuple[int, int, int, int] | None:
+    """Return what tells the entry at ``path`` apart from a later one: device, inode, modification time and size.
+
+    The time and size guard against inode reuse and catch a rewrite in place. ``None`` means no entry, or one that
+    cannot be inspected. Mirrors the identity ``_sentinel_io.write_private_bytes`` compares on its own failure path.
+
+    Examples:
+        >>> import tempfile
+        >>> with tempfile.TemporaryDirectory() as d:
+        ...     _entry_identity(Path(d) / "absent") is None
+        True
+    """
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return None
+    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size
 
 
 def _run_resolver(plugin_root: str) -> str:
@@ -447,14 +484,8 @@ def _run_resolver(plugin_root: str) -> str:
     """
     resolver = str(Path(plugin_root) / "bin" / "resolve_proj_index.py")
     try:
-        result = subprocess.run(  # noqa: S603 - argv list, no shell; tool resolved via PATH on purpose
-            [sys.executable, resolver],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=5,
-        )
-    except (OSError, subprocess.TimeoutExpired):
+        result = run_text([sys.executable, resolver], timeout=5)
+    except (OSError, subprocess.TimeoutExpired, UnicodeError):
         return ""
     if result.returncode != 0:
         return ""

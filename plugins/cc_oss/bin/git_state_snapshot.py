@@ -30,6 +30,14 @@ import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+#: Sibling import: bin/ is not a package. Putting it on the path resolves the shared executable lookup whether this
+#: file runs as a script, under ``python -I``, under the test conftest, or as a doctest module.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import program_command, run_bounded  # noqa: E402
+
 
 @dataclass
 class StatusLists:
@@ -53,18 +61,10 @@ def _git(args: list[str], cwd: Path | None, timeout: int) -> tuple[int, str]:
         ``(returncode, stdout)``; the code is 1 and stdout empty when git cannot be run at all.
     """
     try:
-        proc = subprocess.run(  # noqa: S603 - argv list, no shell
-            ["git", *args],  # noqa: S607 - git resolved via PATH on purpose
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-            encoding="utf-8",
-        )
+        proc = run_bounded(program_command("git", args), cwd=cwd, timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return 1, ""
-    return proc.returncode, proc.stdout.rstrip("\n")
+    return proc.returncode, proc.stdout.decode("utf-8").rstrip("\r\n")
 
 
 def _is_unmerged(xy: str) -> bool:

@@ -17,7 +17,6 @@ import write_skill_contract as wsc
 
 _ARGS = ["foundry:distill", "gap-analysis", ".reports/x", "run-dir=n/a", "Step 3 → Step 4"]
 _PREVIOUS_CONTRACT = b"previous contract\n"
-_CONTRACT_HEADER = b"## Active Skill Contract\n"
 _SESSION = "test-session"
 
 
@@ -57,32 +56,12 @@ def _contract(workdir: Path) -> str:
     return (workdir / ".temp" / "state" / "skill-contract.md").read_text(encoding="utf-8")
 
 
-def _read_or_none(path: Path) -> bytes | None:
-    """Return the file's bytes, or ``None`` when it does not exist."""
-    return path.read_bytes() if path.exists() else None
-
-
 def _exit_code(argv: list[str]) -> int | str | None:
     """Return ``main``'s result whether it returns it or exits through ``SystemExit``."""
     try:
         return wsc.main(argv)
     except SystemExit as exc:
         return exc.code
-
-
-def _replace_guard(owner: Path, write_fails: bool) -> Callable[[str | Path, str | Path], None]:
-    """Build an ``os.replace`` wrapper asserting the owner is gone when the contract commits, optionally failing it."""
-    replace = wsc.os.replace
-
-    def guarded(source: str | Path, destination: str | Path) -> None:
-        """Check invalidation at atomic replacement, optionally rejecting the contract."""
-        if Path(destination).name == "skill-contract.md":
-            assert not owner.exists()
-            if write_fails:
-                raise OSError("contract unavailable")
-        replace(source, destination)
-
-    return guarded
 
 
 def _checked_replace(fail_for: Path | None) -> Callable[[str | Path, str | Path], None]:
@@ -102,7 +81,7 @@ def _checked_replace(fail_for: Path | None) -> Callable[[str | Path, str | Path]
 
 
 def _fail_owner_unlink(monkeypatch: pytest.MonkeyPatch, state: Path) -> None:
-    """Make invalidating the old owner stamp fail before any replacement can occur."""
+    """Prevent stamp removal after a write without a session."""
     unlink = Path.unlink
 
     def checked_unlink(path: Path, missing_ok: bool = False) -> None:
@@ -242,7 +221,7 @@ class TestArgumentValidation:
 
 
 class TestOwnerStamp:
-    """Bind ownership to the written bytes and invalidate an earlier stamp before writing."""
+    """Bind ownership to the written bytes even across interrupted replacements."""
 
     def test_owner_matches_raw_bytes(self, workdir: Path, session: str) -> None:
         """With a session id the owner stamp holds the session and the digest of the exact LF bytes written.
@@ -271,27 +250,39 @@ class TestOwnerStamp:
         raw = (state / "skill-contract.md").read_bytes()
         assert (raw.endswith(b"\n"), b"\r\n" in raw, (state / "skill-contract.owner").exists()) == (True, False, False)
 
-    def test_existing_owner_removed_before_write(
-        self, stale_owner: Path, state: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A stale owner must already be absent when the contract write commits, so the new stamp replaces it.
-
-        If the old owner were still present at commit time, a crash between commit and stamp would leave the previous
-        session owning bytes it never wrote.
-        """
-        monkeypatch.setattr(wsc.os, "replace", _replace_guard(stale_owner, write_fails=False))
+    def test_stale_stamp_replaced_by_verifiable_owner(self, stale_owner: Path, state: Path) -> None:
+        """Successful publication binds the new contract bytes to the current session."""
         assert wsc.main(_ARGS) == 0
         assert not list(state.glob(".*"))
         assert json.loads(stale_owner.read_bytes())["session_id"] == _SESSION
+        assert wsc.main(["--has-owned", _ARGS[0], _ARGS[2]]) == 0
 
-    def test_existing_owner_stays_removed_when_write_fails(
-        self, stale_owner: Path, state: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A stale owner is already gone when the contract write fails, and the failure exits 1 without temp debris."""
-        monkeypatch.setattr(wsc.os, "replace", _replace_guard(stale_owner, write_fails=True))
-        assert wsc.main(_ARGS) == 1
+    def test_unstamped_write_reports_locked_owner(self, state: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """If removing the stamp fails, the previous owner cannot claim the new bytes."""
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", _SESSION)
+        assert wsc.main(_ARGS) == 0
+        stamp = wsc._OWNER.read_bytes()
+        monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
+        _fail_owner_unlink(monkeypatch, state)
+        assert wsc.main([*_ARGS[:4], "changed"]) == 1
+        assert wsc._OWNER.read_bytes() == stamp
+        assert wsc._CONTRACT.read_bytes().endswith(b"- next: changed\n")
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", _SESSION)
+        assert wsc.main(["--has-owned", _ARGS[0], _ARGS[2]]) == 1
         assert not list(state.glob(".*"))
-        assert not stale_owner.exists()
+
+    def test_failed_unstamped_write_keeps_previous_ownership(
+        self, state: Path, session: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A writer without a session cannot invalidate a checkpoint when contract replacement fails."""
+        assert wsc.main(_ARGS) == 0
+        stamp = wsc._OWNER.read_bytes()
+        monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
+        _fail_contract_replace(monkeypatch, state)
+        assert wsc.main([*_ARGS[:4], "changed"]) == 1
+        assert wsc._OWNER.read_bytes() == stamp
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
+        assert wsc.main(["--has-owned", _ARGS[0], _ARGS[2]]) == 0
 
     def test_unset_session_removes_existing_owner(self, workdir: Path, state: Path) -> None:
         """An unstamped write cannot inherit the previous session's owner."""
@@ -319,38 +310,32 @@ class TestOwnerStamp:
         assert not (workdir / ".temp").exists()
 
     @pytest.mark.parametrize(
-        ("inject_failure", "contract_kept", "expected_owner"),
+        ("inject_failure", "contract_kept"),
         [
-            pytest.param(_fail_owner_unlink, True, b"previous owner\n", id="unlink"),
-            pytest.param(_fail_contract_replace, True, None, id="contract"),
-            pytest.param(_fail_owner_replace, False, None, id="stamp"),
-            pytest.param(_fail_temporary_file, True, None, id="temporary"),
+            pytest.param(_fail_contract_replace, True, id="contract"),
+            pytest.param(_fail_owner_replace, False, id="stamp"),
+            pytest.param(_fail_temporary_file, True, id="temporary"),
         ],
     )
-    def test_failed_boundary_cannot_retain_owner(
+    def test_failed_publication_preserves_stamp_only_for_original_bytes(
         self,
         state: Path,
         session: str,
         monkeypatch: pytest.MonkeyPatch,
         inject_failure: Callable[[pytest.MonkeyPatch, Path], None],
         contract_kept: bool,
-        expected_owner: bytes | None,
     ) -> None:
-        """Invalidation and atomic-write failures preserve complete bytes, drop a stale owner and leave no temp files.
-
-        Only a failure to remove the old owner keeps it; every later failure must leave no stamp, so a previous session
-        can never own bytes it did not write. A failure after the contract committed keeps the new complete contract.
-        """
-        contract, owner = state / "skill-contract.md", state / "skill-contract.owner"
-        contract.write_bytes(_PREVIOUS_CONTRACT)
-        owner.write_bytes(b"previous owner\n")
+        """A failure preserves the prior stamp, which verifies only while its original contract survives."""
+        assert wsc.main(_ARGS) == 0
+        stamp = wsc._OWNER.read_bytes()
+        original = wsc._CONTRACT.read_bytes()
         inject_failure(monkeypatch, state)
-        assert wsc.main(_ARGS) == 1
-        contract_bytes = contract.read_bytes()
+        assert wsc.main([*_ARGS[:4], "changed"]) == 1
         assert not list(state.glob(".*"))
-        assert _read_or_none(owner) == expected_owner
-        assert (contract_bytes == _PREVIOUS_CONTRACT) is contract_kept
-        assert contract_bytes.startswith(_PREVIOUS_CONTRACT if contract_kept else _CONTRACT_HEADER)
+        assert wsc._OWNER.read_bytes() == stamp
+        changed = original.replace(_ARGS[4].encode(), b"changed")
+        assert wsc._CONTRACT.read_bytes() == (original if contract_kept else changed)
+        assert wsc.main(["--has-owned", _ARGS[0], _ARGS[2]]) == int(not contract_kept)
 
     @pytest.mark.parametrize(
         ("argv", "expected"),
@@ -360,16 +345,17 @@ class TestOwnerStamp:
             pytest.param(["--help"], 0, id="help"),
         ],
     )
-    def test_validation_exit_invalidates_prior_owner(self, state: Path, argv: list[str], expected: int) -> None:
-        """Every invocation invalidates earlier ownership, even when no new contract is written."""
+    def test_validation_exit_preserves_prior_owner(self, state: Path, argv: list[str], expected: int) -> None:
+        """A rejected call or help writes nothing, so earlier ownership and the contract bytes stay."""
         contract, owner = state / "skill-contract.md", state / "skill-contract.owner"
         contract.write_bytes(_PREVIOUS_CONTRACT)
         owner.write_text(
             json.dumps({"session_id": _SESSION, "sha256": hashlib.sha256(contract.read_bytes()).hexdigest()}),
             encoding="utf-8",
         )
+        stamp = owner.read_bytes()
         assert _exit_code(argv) == expected
-        assert not owner.exists()
+        assert owner.read_bytes() == stamp
         assert contract.read_bytes() == _PREVIOUS_CONTRACT
 
 
@@ -528,5 +514,5 @@ class TestAtomicWrite:
         monkeypatch.setattr(wsc.tempfile, "NamedTemporaryFile", interrupted_temporary)
         assert wsc.main(_ARGS) == 1
         assert wsc._CONTRACT.read_bytes() == _PREVIOUS_CONTRACT
-        assert not wsc._OWNER.exists()
+        assert wsc._OWNER.read_bytes() == b"previous owner\n"
         assert not list(wsc._CONTRACT.parent.glob(".*"))

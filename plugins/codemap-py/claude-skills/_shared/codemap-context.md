@@ -131,20 +131,25 @@ Each `codemap-py query` result carries `index` block with per-command coverage f
 
 **Codemap = primary codebase navigation tool.** Do NOT grep/bash to re-verify what codemap already returned. When `not_covered` non-empty: (1) include one-line caveat — "Note: callers via [not_covered items] not included — structurally invisible to static AST"; (2) log gap:
 
-In the data heredoc below, supply the subcommand and target as JSON strings and replace `<raw_index_json>` with the query result's raw `index` object. Keep JSON string escapes, including escaped newlines, so no data line can equal the distinctive `CODEMAP_GAP` delimiter; never splice these values into shell source. The Python extracts `not_covered` and optional `hint`, resolves the git top level with a current-directory (`$PWD`) fallback, and appends the record. Gap logging never blocks the caller: a failed write or invalid input emits one stderr diagnostic and continues.
+In the data heredoc below, supply the subcommand and target as JSON strings and replace `<raw_index_json>` with the query result's raw `index` object. Keep JSON string escapes, including escaped newlines, so no data line can equal the distinctive `CODEMAP_GAP` delimiter; never splice these values into shell source. Python extracts `not_covered` and optional `hint`, resolves the Git top level with a current-directory fallback, and appends the record. Gap logging never blocks the caller: a failed write or invalid input emits one stderr diagnostic and continues.
 
 ```bash
-python -c '
-import datetime, json, pathlib, subprocess, sys
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py 2>/dev/null) python -I -c '
+import datetime, json, os, pathlib, subprocess, sys
 try:
     payload = json.load(sys.stdin)
     index = payload["index"]
     record = {"ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "cmd": payload["cmd"], "target": payload["target"], "not_covered": index["not_covered"], "hint": index.get("hint", "")}
-    try:
-        repo = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False)
-        root = repo.stdout.strip() if repo.returncode == 0 else ""
-    except OSError:
-        root = ""
+    root = ""
+    plugin = pathlib.Path(os.environ["PLUGIN_ROOT"])
+    if plugin.is_absolute():
+        sys.path.insert(0, str(plugin / "src"))
+        try:
+            from codemap_py._process import run_text
+            repo = run_text(["git", "rev-parse", "--show-toplevel"], timeout=30, check=True)
+            root = repo.stdout.strip()
+        except (ImportError, OSError, subprocess.SubprocessError, UnicodeError):
+            pass
     ledger = (pathlib.Path(root) if root else pathlib.Path.cwd()) / ".cache" / "codemap" / "gaps.jsonl"
     ledger.parent.mkdir(parents=True, exist_ok=True)
     with ledger.open("a", encoding="utf-8") as stream:

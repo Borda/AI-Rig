@@ -16,6 +16,14 @@ Usage: python write_skill_contract.py [KEEP] <skill> <phase> <run-dir> <preserve
        The ownership probe reads the current checkpoint without modifying it.
        python write_skill_contract.py --clear-if-owned <skill> <run-dir>
        Clear a matching checkpoint outside review snapshots.
+       python write_skill_contract.py --clear
+       End-of-skill clear, for any skill and run: remove the checkpoint and its owner stamp, in place of
+       `rm -f .temp/state/skill-contract.md`. Kept, exit 0, when the stamp names another session or the
+       working directory is in a review snapshot; an unstamped checkpoint is removed, as `rm -f` did. A
+       `.temp/state` resolving outside the project's .temp/ or .reports/ exits 1 untouched.
+       An unreadable, invalid or mismatched stamp keeps the checkpoint and exits 1 on --clear,
+       --clear-if-owned and --preserve-other-owner.
+       `--clear-owned` is a different, retired option and does nothing.
        python write_skill_contract.py --in-snapshot <path>
        The location probe returns success when the current directory is within the snapshot.
        Prefix a write with --preserve-other-owner to keep another session's digest-bound checkpoint intact.
@@ -80,6 +88,7 @@ _USAGE = (
     "       Either write form: [-- calls_ahead=<non-negative int> drop=<text> interactive=false]\n"
     "       write_skill_contract.py --has-owned <skill> <run-dir>\n"
     "       write_skill_contract.py --clear-if-owned <skill> <run-dir>\n"
+    "       write_skill_contract.py --clear\n"
     "       write_skill_contract.py --in-snapshot <path>"
 )
 
@@ -326,51 +335,85 @@ def _read_artifact(path: Path, limit: int) -> bytes:
     return raw
 
 
+def _owned_action(args: list[str], *, clear: bool) -> int:
+    """Probe or clear the named run, keeping an unverifiable stamp distinct from a foreign checkpoint."""
+    try:
+        if clear and _in_snapshot(""):
+            return 0
+        owned = _has_owned_contract(args)
+        if not clear:
+            return int(not owned)
+        if owned:
+            _CONTRACT.unlink(missing_ok=True)
+            _OWNER.unlink(missing_ok=True)
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(f"write_skill_contract: cannot verify or clear {_CONTRACT}: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def _has_owned_contract(args: list[str]) -> bool:
     """Verify the checkpoint's skill, run, byte digest and session before preserving it."""
     session_id = os.environ.get("CLAUDE_CODE_SESSION_ID")
-    if not session_id or len(args) != 2 or not all(args):
+    if len(args) != 2 or not all(args):
         return False
     skill, run_dir = args
-    try:
-        if _multiline_field({"skill": skill, "run-dir": run_dir}) or _state_dir_problem():
-            return False
-        stamped = _read_stamped_contract()
-        if stamped is None:
-            return False
-        raw, owner_session = stamped
-        return (
-            owner_session == session_id
-            and raw.startswith(f"## Active Skill Contract\n- skill: {skill} · phase: ".encode())
-            and raw.split(b"\n", 3)[2:3] == [f"- run-dir: {run_dir}".encode()]
-        )
-    except (OSError, RuntimeError, ValueError):
+    if _multiline_field({"skill": skill, "run-dir": run_dir}) or _state_dir_problem():
         return False
+    stamped = _read_stamped_contract()
+    if stamped is None:
+        return False
+    raw, owner_session = stamped
+    return (
+        owner_session == session_id
+        and raw.startswith(f"## Active Skill Contract\n- skill: {skill} · phase: ".encode())
+        and raw.split(b"\n", 3)[2:3] == [f"- run-dir: {run_dir}".encode()]
+    )
 
 
 def _read_stamped_contract() -> tuple[bytes, str] | None:
-    """Return the contract and session only when the owner stamp matches those bytes."""
+    """Return None only for an absent stamp, refusing an unreadable or unverifiable pair."""
     try:
-        owner = json.loads(_read_artifact(_OWNER, 4 * 1024))
-        session_id = owner.get("session_id") if isinstance(owner, dict) else None
-        if not isinstance(session_id, str) or not session_id:
-            return None
-        raw = _read_artifact(_CONTRACT, 256 * 1024)
-    except (FileNotFoundError, ValueError):
+        stamp = _read_artifact(_OWNER, 4 * 1024)
+    except FileNotFoundError:
         return None
-    if owner.get("sha256") == hashlib.sha256(raw).hexdigest():
-        return raw, session_id
-    return None
+    owner = json.loads(stamp)
+    session_id = owner.get("session_id") if isinstance(owner, dict) else None
+    if not isinstance(session_id, str) or not session_id.strip():
+        raise ValueError(f"{_OWNER} lacks a valid session ID")
+    raw = _read_artifact(_CONTRACT, 256 * 1024)
+    if owner.get("sha256") != hashlib.sha256(raw).hexdigest():
+        raise ValueError(f"{_OWNER} does not verify {_CONTRACT}")
+    return raw, session_id
 
 
-def _clear_if_owned(args: list[str]) -> int:
-    """Clear only the named run's checkpoint in the session checkout."""
-    if _in_snapshot("") or not _has_owned_contract(args):
+def _clear(args: list[str]) -> int:
+    """Clear the checkpoint at the end of a skill, whatever skill or run wrote it, and return the exit status.
+
+    Replaces ``rm -f .temp/state/skill-contract.md``, keeping that command's reach: an unstamped checkpoint, or one
+    stamped by this session, goes with its owner stamp. Unreadable or invalid stamps block clearing. A checkpoint
+    another session stamped is kept, since that session may still be running in this checkout (an unset
+    ``CLAUDE_CODE_SESSION_ID`` cannot tell, and clears as before). A review snapshot keeps its checkpoint for the
+    worktree sweep. A ``.temp/state`` resolving outside the project's ``.temp`` or ``.reports`` exits 1 untouched, so a
+    link there never turns the clear into deleting a same-named file elsewhere.
+    """
+    if args:
+        print(f"write_skill_contract: --clear takes no arguments\n{_USAGE}", file=sys.stderr)
+        return 2
+    if _in_snapshot(""):
         return 0
+    if problem := _state_dir_problem():
+        print(f"write_skill_contract: cannot clear {_CONTRACT}: {problem}", file=sys.stderr)
+        return 1
     try:
+        stamped = _read_stamped_contract()
+        current = os.environ.get("CLAUDE_CODE_SESSION_ID")
+        if stamped is not None and current and stamped[1] != current:
+            print("write_skill_contract: kept another session's checkpoint")
+            return 0
         _CONTRACT.unlink(missing_ok=True)
         _OWNER.unlink(missing_ok=True)
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         print(f"write_skill_contract: cannot clear {_CONTRACT}: {exc}", file=sys.stderr)
         return 1
     return 0
@@ -417,6 +460,7 @@ def _write_contract(contract: str, *, review: bool = False) -> int:
         _CONTRACT.parent.mkdir(parents=True, exist_ok=True)
         raw = contract.encode("utf-8")
         digest = hashlib.sha256(raw).hexdigest()
+        # A failed publication must leave the previous pair intact. Readers reject a stale digest between renames.
         _atomic_write(_CONTRACT, raw)
         session_id = os.environ.get("CLAUDE_CODE_SESSION_ID")
         if session_id:
@@ -437,27 +481,37 @@ def _write_contract(contract: str, *, review: bool = False) -> int:
                         f"write_skill_contract: could not record review checkpoint for retirement: {exc}",
                         file=sys.stderr,
                     )
-    except (OSError, UnicodeError) as exc:
-        # A failed stamp must not leave valid-looking ownership on a failed boundary write.
-        with suppress(OSError):
+        else:
             _OWNER.unlink(missing_ok=True)
+    except (OSError, UnicodeError) as exc:
         print(f"write_skill_contract: cannot write {_CONTRACT}: {exc}", file=sys.stderr)
         return 1
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Probe ownership or invalidate the prior stamp and write the next checkpoint."""
+    """Handle a standalone option or publish the next checkpoint."""
     args = list(sys.argv[1:] if argv is None else argv)
-    if args and args[0] == "--clear-owned":
+    if args in (["-h"], ["--help"]):
+        print(_USAGE)
+        print()
+        print("Write .temp/state/skill-contract.md for the current compaction boundary.")
+        sys.exit(0)
+    option = args[0] if args else ""
+    if option == "--clear-owned":
         # Older review instructions may still call this on exit. Never unlink from a snapshot.
         return 0
-    if args and args[0] == "--has-owned":
-        return 0 if _has_owned_contract(args[1:]) else 1
-    if args and args[0] == "--clear-if-owned":
-        return _clear_if_owned(args[1:])
-    if args and args[0] == "--in-snapshot":
+    if option in ("--has-owned", "--clear-if-owned"):
+        return _owned_action(args[1:], clear=option == "--clear-if-owned")
+    if option == "--clear":
+        return _clear(args[1:])
+    if option == "--in-snapshot":
         return 0 if len(args) == 2 and _in_snapshot(args[1]) else 1
+    return _write_boundary(args)
+
+
+def _write_boundary(args: list[str]) -> int:
+    """Guard the existing checkpoint before processing a boundary write."""
     preserve_other_owner = args[:1] == ["--preserve-other-owner"]
     if preserve_other_owner:
         args = args[1:]
@@ -472,16 +526,14 @@ def main(argv: list[str] | None = None) -> int:
         ):
             print("write_skill_contract: kept another session's checkpoint")
             return 0
-        _OWNER.unlink(missing_ok=True)
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         print(f"write_skill_contract: cannot write {_CONTRACT}: {exc}", file=sys.stderr)
         return 1
-    if "-h" in args or "--help" in args:
-        print(_USAGE)
-        print()
-        print("Write .temp/state/skill-contract.md for the current compaction boundary.")
-        sys.exit(0)
+    return _write_fields(args)
 
+
+def _write_fields(args: list[str]) -> int:
+    """Validate positional fields and render the checkpoint with optional metadata."""
     try:
         args, keep_path = _split_keep_option(args)
         args, metadata = _parse_metadata(args)

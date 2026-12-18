@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.60.1
+
+- **Code Remediate** resumes authorized work after a failed check or an interrupted review. When work must pause, the handoff explains the cause, who can act and what allows the run to resume.
+  - The Stop hook tracks a pending `+review` before checkout and distinguishes a completed local report from unfinished agent work or a pending push decision. It can prompt recovery once and honors user pauses and prior decisions.
+  - The collector rejects output nested in a recognized review checkout before creating a worktree and names the run directory to use instead.
+  - Worktree publication checks the candidate receipt before asking for approval. The workflow can regenerate a missing or stale receipt and prevents duplicate offers when a publication follow-up already exists.
+  - For incomplete runs with only a target merge, the finalizer verifies the clean worktree and both parents. It keeps unresolved findings visible without requesting a separate finding commit.
+  - The Stop hook yields to a user-requested pause in every common phrasing at each delivery and result checkpoint, and a Windows spelling of the handover report path no longer defeats the handover exemption. A merge-only run whose only failure is hosted CI still reaches publication, and a changed temp alias keeps a timeout's status.
+- **Dependency checks** recognize Python negation and known settings for `autoflake`, `docformatter` and `phmdoctest`. Index overrides, unknown sources and unresolved requirements files still block automatic installation.
+- macOS test gates use a short temporary alias so PyTorch shared-memory initialization works with long report paths; unusually long host temporary paths produce a clear diagnostic; when no alias can be made, the gate falls back to its scratch directory with a recorded warning.
+- **Review loop**: older ledgers and approved continuations replay correctly, a carried finding no longer stops a continuation as a new regression unless its severity or kind changed, and a finding counts as resolver-made only on causal evidence; a continuation must keep or independently close every open finding of its prior, including one an intermediate ledger left out or reclassified and one its direct prior closed only in a self-review round.
+- **Programs from `PATH` only**: `git`, `gh`, `uv`, `pre-commit`, `taskkill` and `powershell.exe` resolve from `PATH` or the system directory alone in every Codex Rig helper. On native Windows the collector, the GitHub reader, the worktree publisher, the gate runner and the untrusted-code guard no longer run a program of that name that merely sits in a checkout, the gate plan binds each tool to an absolute path before a child changes directory, batch-launcher arguments are quoted, and timed contributor commands stop with their whole process tree at the deadline. Targeted pytest runs started with `python -I` still find the shared lookup module.
+- **Changelog entry comes first**: the intended change is recorded under `## Unreleased` as `- TODO:` once planned, becomes `- WIP:` when work starts and the final entry after verification; the rule applies from planning and delegation on.
+- **No tests of static content**: engineering and QA roles no longer write or request tests that only check a CI YAML, config, manifest, Markdown or source file for lines or keywords; tests cover runtime behaviour.
+- **Deprecated APIs flagged**: the engineering role no longer adds a deprecated API silently; when no current alternative exists it flags the use and asks you to approve it before keeping it.
+
 ## 0.60.0
 
 - Cross-OS coding and test rules name four ways code that passes on macOS and Linux fails on Windows: a per-OS branch with a different contract, a long script passed as an argument, asserted OS error text and path spelling; a failure on one OS is now fixed for every use of the same construct.

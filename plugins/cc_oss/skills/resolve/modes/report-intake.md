@@ -2,7 +2,7 @@
 
 <!-- fragment — no <workflow> wrapper; executed inline by SKILL.md orchestrator -->
 
-<!-- consumer: plugins/cc_oss/skills/resolve/SKILL.md (Step 1 Report source resolution) -->
+<!-- consumer: plugins/cc_oss/skills/resolve/SKILL.md (Step 1 Report source resolution), plugins/cc_oss/skills/resolve/modes/preflight.md -->
 
 ### Report source resolution (`report` and `pr + report` modes; `pr` mode only after an incomplete-report gate)
 
@@ -41,12 +41,12 @@ case "$1:$REPORT_FILE" in
 esac
 # exit 1 without the incomplete marker = still-rejected PR, bad --pr or lost path; never swallowed, never triaged
 if [ "$GATE_RC" -ne 0 ]; then
-    grep -q 'incomplete-review-report' "$_GATE_OUT" || { echo "REPORT_STATUS=blocked"; rm -f "${TMPDIR:-/tmp}/oss-resolve-active-${CSID}"; exit 1; }
+    grep -q 'incomplete-review-report' "$_GATE_OUT" || { echo "REPORT_STATUS=blocked"; python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "${TMPDIR:-/tmp}/oss-resolve-active-${CSID}"; exit 1; }
     _GAPS_TEXT=$(python -I "$PLUGIN_ROOT/bin/find_review_report.py" "$@" --assess --path-out "$_SENTINEL"); ASSESS_RC=$?; _NL=$'\n'; _GAPS_TEXT=${_GAPS_TEXT:+$_GAPS_TEXT$_NL}  # timeout: 15000 — may call gh for head_moved
     printf '%s' "$_GAPS_TEXT" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_GAPS" - || exit $?; printf '%s' "$_GAPS_TEXT"
     # degraded-only gaps can still carry REJECT_: premise problem, never consumable
     grep -q '"gate": "Gate: REJECT_' "$_GAPS" && { python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_SENTINEL" || exit $?; echo "! BLOCKED — incomplete review report still records a rejection — address the ground, then rerun /oss:review"; ASSESS_RC=1; }
-    [ "$ASSESS_RC" -eq 1 ] && { echo "REPORT_STATUS=blocked"; rm -f "${TMPDIR:-/tmp}/oss-resolve-active-${CSID}"; exit 1; }
+    [ "$ASSESS_RC" -eq 1 ] && { echo "REPORT_STATUS=blocked"; python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "${TMPDIR:-/tmp}/oss-resolve-active-${CSID}"; exit 1; }
     IFS= read -r REPORT_FILE < "$_SENTINEL" 2>/dev/null || REPORT_FILE=""
     # -ef, not string equality: report mode accepts a relative path, a later PR-scoped lookup publishes it absolute
     if [ "$ASSESS_RC" -ne 0 ] || [ -z "$REPORT_FILE" ] || [ -z "$INTAKE_ACCEPTED" ] || ! [ "$REPORT_FILE" -ef "$INTAKE_ACCEPTED" ]; then

@@ -64,6 +64,7 @@ if str(SHARED_DIRECTORY) not in sys.path:
     sys.path.insert(0, str(SHARED_DIRECTORY))
 
 import codemap_adapter  # noqa: E402
+from _path_executable import program_command  # noqa: E402
 
 try:
     import tomllib
@@ -98,7 +99,9 @@ class TargetError(Exception):
 
 def _git(root: Path, *arguments: str) -> list[str]:
     """Return the non-empty output lines of one read-only Git command."""
-    completed = subprocess.run(["git", "-C", str(root), *arguments], capture_output=True, text=True, check=False)
+    completed = subprocess.run(
+        program_command("git", ["-C", str(root), *arguments]), capture_output=True, text=True, check=False
+    )
     if completed.returncode != 0:
         raise TargetError(f"git-failed:{arguments[0]}")
     return [line for line in completed.stdout.splitlines() if line.strip()]
@@ -107,7 +110,7 @@ def _git(root: Path, *arguments: str) -> list[str]:
 def _git_paths(root: Path, *arguments: str) -> list[str]:
     """Decode NUL-delimited paths independently of Git quoting and physical line separators."""
     completed = subprocess.run(
-        ["git", "-C", str(root), arguments[0], "-z", *arguments[1:]], capture_output=True, check=False
+        program_command("git", ["-C", str(root), arguments[0], "-z", *arguments[1:]]), capture_output=True, check=False
     )
     if completed.returncode:
         raise TargetError(f"git-failed:{arguments[0]}")

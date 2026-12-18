@@ -516,9 +516,7 @@ Run this block for **every** Step 11 state, including `identical`. The report pr
 `absent` or `missing-src`: the block checks the source first. It creates the file and never replaces one; a missing `CLAUDE.src.md` exits 1 and stops setup as failed: the plugin install is broken, so print its line with the steps already applied and no Step 13 success report:
 
 ```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""
-[ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 [ -f "$PLUGIN_ROOT/CLAUDE.src.md" ] || { printf "! CLAUDE.src.md missing — live file unchanged\n"; exit 1; }
 [ -r "$PLUGIN_ROOT/CLAUDE.src.md" ] || { printf "! CLAUDE.src.md unreadable — live file unchanged\n"; exit 1; }
 if [ -e "$HOME/.claude/CLAUDE.md" ] || [ -L "$HOME/.claude/CLAUDE.md" ]; then
@@ -536,7 +534,7 @@ if [ -e "$HOME/.claude/CLAUDE.md" ] || [ -L "$HOME/.claude/CLAUDE.md" ]; then
     printf "! CLAUDE.md exists now — not written\n"; exit 1
 fi
 # source read first, then O_EXCL create and a full buffered write: an unreadable source leaves nothing behind, and a file or link that appeared since Step 11 survives
-python -I -c 'import os,sys;b=open(sys.argv[1],"rb").read();d=os.open(sys.argv[2],os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,"O_BINARY",0),0o644);f=os.fdopen(d,"wb");f.write(b);f.close()' "$PLUGIN_ROOT/CLAUDE.src.md" "$HOME/.claude/CLAUDE.md" || {
+python -I "$PLUGIN_ROOT/bin/setup_policy.py" create "$PLUGIN_ROOT/CLAUDE.src.md" "$HOME/.claude/CLAUDE.md" || {
     printf "! CLAUDE.md copy incomplete — check the live file before retrying setup\n"
     exit 1
 }  # timeout: 5000
@@ -557,9 +555,7 @@ On (a): report `  CLAUDE.md: kept existing (user choice) — shipped version not
 On (b):
 
 ```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""
-[ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 [ -f "$PLUGIN_ROOT/CLAUDE.src.md" ] || { printf "! CLAUDE.src.md missing — live file unchanged\n"; exit 1; }
 CLAUDE_BAK_TS=$(date -u +%Y%m%dT%H%M%SZ) || exit $?
 CLAUDE_MD_BAK="$HOME/.claude/CLAUDE.md.bak-${CLAUDE_BAK_TS}"
@@ -567,13 +563,14 @@ CLAUDE_MD_BAK="$HOME/.claude/CLAUDE.md.bak-${CLAUDE_BAK_TS}"
 LIVE="$HOME/.claude/CLAUDE.md"
 if [ -L "$LIVE" ]; then
     # Back up the link itself, even when dangling, without moving the active policy out of place.
-    python -I -c 'import os,sys; os.symlink(os.readlink(sys.argv[1]),sys.argv[2])' "$LIVE" "$CLAUDE_MD_BAK" || exit 1
+    # For a regular target, snapshot its bytes instead so a later cache purge cannot invalidate the backup.
+    python -I "$PLUGIN_ROOT/bin/setup_policy.py" backup "$LIVE" "$CLAUDE_MD_BAK" || exit 1
 else
     [ -f "$LIVE" ] || exit 1
     cp "$LIVE" "$CLAUDE_MD_BAK" || exit 1  # timeout: 5000
 fi
 # Stage beside the destination so a failed copy leaves the policy active and publication never follows a link.
-python -I -c 'import shutil,sys,tempfile; from pathlib import Path; src,live=map(Path,sys.argv[1:]); tmp=tempfile.TemporaryDirectory(dir=live.parent); staged=Path(tmp.name)/live.name; staged.touch(mode=0o644); shutil.copyfile(src,staged); live.is_symlink() or shutil.copymode(live,staged); staged.replace(live)' "$PLUGIN_ROOT/CLAUDE.src.md" "$LIVE" || exit 1  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/setup_policy.py" replace-live "$PLUGIN_ROOT/CLAUDE.src.md" "$LIVE" || exit 1  # timeout: 5000
 printf "  wrote: CLAUDE.src.md → ~/.claude/CLAUDE.md (backup: %s)\n" "$CLAUDE_MD_BAK"
 ```
 
@@ -582,9 +579,7 @@ On (c):
 `! Side copy could change live policy` means the live link is dangling or resolves to the same file as the side copy. Ask again with only (a) and (b). Replace only on explicit approval.
 
 ```bash
-export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r PLUGIN_ROOT < "${TMPDIR:-/tmp}/setup-plugin-root-${CSID}" 2>/dev/null || PLUGIN_ROOT=""
-[ -n "$PLUGIN_ROOT" ] || { printf "! PLUGIN_ROOT sentinel missing — re-run /foundry:setup\n"; exit 1; }
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 SIDE="$HOME/.claude/CLAUDE.src.md"
 LIVE="$HOME/.claude/CLAUDE.md"
 if [ -L "$LIVE" ] && { [ ! -e "$LIVE" ] || [ "$LIVE" -ef "$SIDE" ]; }; then
@@ -596,12 +591,12 @@ if [ -L "$SIDE" ] || [ -e "$SIDE" ]; then
     [ -L "$SIDE" ] || [ -f "$SIDE" ] || { printf "! side-by-side destination is not a regular file\n"; exit 1; }
     if [ ! -L "$SIDE" ] && ! cmp -s "$SIDE" "$PLUGIN_ROOT/CLAUDE.src.md"; then
         SIDE_BAK="$SIDE.bak-$(date -u +%Y%m%dT%H%M%SZ)"
-        python -I -c 'import os,sys; os.umask(0o077); data=open(sys.argv[1],"rb").read(); f=open(sys.argv[2],"xb"); f.write(data); f.close()' "$SIDE" "$SIDE_BAK" || exit 1
+        python -I "$PLUGIN_ROOT/bin/setup_policy.py" backup "$SIDE" "$SIDE_BAK" || exit 1
         printf "  backup: %s\n" "$SIDE_BAK"
     fi
-    python -I -c 'import shutil,sys,tempfile; from pathlib import Path; src,side=map(Path,sys.argv[1:]); tmp=tempfile.TemporaryDirectory(dir=side.parent); staged=Path(tmp.name)/side.name; staged.touch(mode=0o644); shutil.copyfile(src,staged); staged.replace(side)' "$PLUGIN_ROOT/CLAUDE.src.md" "$SIDE" || exit 1
+    python -I "$PLUGIN_ROOT/bin/setup_policy.py" replace-side "$PLUGIN_ROOT/CLAUDE.src.md" "$SIDE" || exit 1
 else
-    python -I -c 'import os,sys;b=open(sys.argv[1],"rb").read();d=os.open(sys.argv[2],os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,"O_BINARY",0),0o644);f=os.fdopen(d,"wb");f.write(b);f.close()' "$PLUGIN_ROOT/CLAUDE.src.md" "$SIDE" || { printf "! side-by-side copy not written\n"; exit 1; }  # timeout: 5000
+    python -I "$PLUGIN_ROOT/bin/setup_policy.py" create "$PLUGIN_ROOT/CLAUDE.src.md" "$SIDE" || { printf "! side-by-side copy not written\n"; exit 1; }  # timeout: 5000
 fi
 cmp -s "$PLUGIN_ROOT/CLAUDE.src.md" "$SIDE" || { printf "! side-by-side copy incomplete\n"; exit 1; }
 printf "  wrote: ~/.claude/CLAUDE.src.md — merge by hand into CLAUDE.md\n"

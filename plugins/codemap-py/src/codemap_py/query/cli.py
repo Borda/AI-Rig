@@ -15,6 +15,7 @@ from pathlib import Path
 
 from codemap_py import _deadline, index_paths
 from codemap_py import query_state as state
+from codemap_py._process import checked_output
 
 # Transitional seam: exclusion rules live in codemap_py.scanner, but this
 # module still reaches them through the old bare-name ``_exclusions`` import
@@ -22,6 +23,7 @@ from codemap_py import query_state as state
 # bin/-relative sys.path insert, the same route bin/scan-index used to take.
 # Every other import below is a direct package-internal import.
 # parents[3] not [2]: this file sits one level deeper than the pre-split query.py
+
 #: Plugin bin/ directory, added to sys.path so the _exclusions shim can be imported.
 _BIN = Path(__file__).resolve().parents[3] / "bin"
 if str(_BIN) not in sys.path:
@@ -553,14 +555,14 @@ def _resolve_index_path(args: argparse.Namespace) -> Path:
     cwd = Path.cwd().resolve()
     try:
         git_root = Path(
-            subprocess.check_output(
-                ["git", "rev-parse", "--show-toplevel"],  # noqa: S607 - argv list, no shell; tool resolved via PATH on purpose
-                text=True,
-                stderr=subprocess.DEVNULL,
+            checked_output(
+                ["git", "rev-parse", "--show-toplevel"],
                 timeout=_GIT_TIMEOUT_S,
-            ).strip()
+            )
+            .decode("utf-8")
+            .strip()
         ).resolve()
-    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
+    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired, UnicodeError):
         git_root = cwd
     configured_index = (
         index_paths.resolve_index(root=args.root).index_path if os.environ.get("CODEMAP_INDEX_DIR") else None

@@ -33,7 +33,13 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from shutil import which
+
+# Make trusted bin siblings available when the entry point runs under python -I.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 
 #: Seconds allowed per git call; ``git cherry`` over a long range is the slowest.
 _GIT_TIMEOUT = 60
@@ -58,18 +64,16 @@ def _git(repo: str, *args: str) -> str:
     Raises:
         GitError: On non-zero exit, timeout, or missing git binary.
     """
-    git = which("git")
+    git = find_on_path("git")
     if git is None:
         raise GitError("git executable not found on PATH")
     try:
-        proc = subprocess.run(  # noqa: S603
-            [git, "-C", repo, *args], capture_output=True, text=True, check=False, timeout=_GIT_TIMEOUT
-        )
+        proc = run_bounded(program_command(git, ["-C", repo, *args]), timeout=_GIT_TIMEOUT)
     except subprocess.TimeoutExpired as exc:
         raise GitError(f"git {args[0]} timed out after {_GIT_TIMEOUT} s") from exc
     if proc.returncode != 0:
-        raise GitError(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
-    return proc.stdout
+        raise GitError(f"git {' '.join(args)} failed: {proc.stderr.decode('utf-8').strip()}")
+    return proc.stdout.decode("utf-8")
 
 
 def _subjects(repo: str, revs: list[str]) -> dict[str, str]:
