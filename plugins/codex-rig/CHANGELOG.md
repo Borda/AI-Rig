@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.60.2
+
+- **GitHub reads stay on github.com**: the read-only `gh` allowlist now refuses a `view`, `pr diff` or `pr checkout` command whose `-R`/`--repo` value (including `git@host:owner/repo`), `gh repo view` repository argument or URL argument names another host, as it already did for `gh api --hostname`; a repository or URL on github.com still runs.
+- **Loop review scope**: every round of a convergence ledger now declares its review `scope`, `full` or `delta` (ledger schema 4; schemas 2 and 3 load and record as before). A round is compared only with the latest earlier round of the same scope, so a delta review that shrinks by construction no longer reads as convergence and a full review after delta reviews is held against the last full review; two consecutive slow readings of one scope still stop the loop. A delta review with nothing open reads `delta-unconfirmed` and is never clean or early-stop eligible: a full review must confirm it. The `--progress` share lines name the round they compare with.
+
 ## 0.60.1
 
 - **Code Remediate** resumes authorized work after a failed check or an interrupted review. When work must pause, the handoff explains the cause, who can act and what allows the run to resume.

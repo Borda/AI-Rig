@@ -70,9 +70,10 @@ from final_handoff import (
     review_commit_sha,
 )
 
-#: Ledger schemas a current loop result may carry: the entry-free split layout (2) and the current one (3).
+#: Ledger schemas a current loop result may carry: the entry-free split layout (2), the scope-free one (3) and the
+#: current one.
 #: Schema 1 keeps every round inline and stays an archive.
-CURRENT_LEDGER_SCHEMA_VERSIONS = (2, LOOP_LEDGER_SCHEMA_VERSION)
+CURRENT_LEDGER_SCHEMA_VERSIONS = (2, 3, LOOP_LEDGER_SCHEMA_VERSION)
 
 #: Failure for a duplicate decision written before duplicates named their target, with the repair that resumes it.
 DUPLICATE_SCHEMA_REPAIR = (

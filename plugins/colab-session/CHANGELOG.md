@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- **Untrusted fence**: relayed Colab CLI output now defuses every spelling of the closing marker (upper case, repeated spaces, numeric character references); before, only the exact lowercase single-space form was broken, so remote output could close the fence early.
+- The Colab approval question now offers `Approve once`, `Approve session` and `Decline` in Claude Code. `Approve session` also covers later requests of the same run for the same repository and hardware, with other commands allowed, so you are asked once instead of for every request. A later request must keep its limits within the grant, add no uncommitted upload, include or env file the grant did not show, and fit inside what the grant leaves after the run's earlier use; anything else asks again. `request` prints `APPROVAL=session` when no question is needed. A later `Decline` to the granting question revokes it. Codex keeps `Approve` and `Decline`.
+
 ## 0.3.0
 
 - `/colab-session:status` (Codex: `$colab-session:status`) shows what the signed-in Colab account holds right now in one read-only call: the compute-unit balance, hourly rate and hours of runway, every active runtime with its accelerator, shape, variant, age and owner, and any runtime this checkout's records still hold with its exact stop command. A failed listing is reported as such, never as no sessions. It allocates, uploads and releases nothing.

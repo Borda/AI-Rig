@@ -68,16 +68,23 @@ def sanitise_line(text: str) -> str:
     return _CONTROL.sub("", text).strip()
 
 
-def neutralise_closers(body: str) -> str:
+def neutralise_closers(body: str, *, keep_separator: bool = True) -> str:
     """Return ``body`` with every closing-marker lookalike broken by a word joiner reference.
+
+    By default the original separator stays, so the broken marker reads as the text did. With ``keep_separator=False``
+    the whole lookalike becomes ``end&#8288;untrusted``, the spelling the ``untrusted-content`` rule names.
 
     Examples:
         >>> neutralise_closers("x END UNTRUSTED y")
         'x END&#8288; UNTRUSTED y'
+        >>> neutralise_closers("x end&#32;untrusted y", keep_separator=False)
+        'x end&#8288;untrusted y'
     """
 
     def _break(match: re.Match[str]) -> str:
         found = match.group(0)
+        if not keep_separator:
+            return "end&#8288;untrusted"
         return found[:3] + "&#8288;" + found[3:]
 
     return _CLOSER.sub(_break, body)
@@ -160,4 +167,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(encoding="utf-8", errors=_stream.errors, newline="\n")
     sys.exit(main())

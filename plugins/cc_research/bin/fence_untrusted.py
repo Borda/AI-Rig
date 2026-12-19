@@ -30,16 +30,17 @@ from __future__ import annotations
 import argparse
 import datetime
 import os
-import re
 import secrets
 import sys
 import tempfile
 from pathlib import Path
 
-#: Matches any spelling of the closing marker body, so `end  untrusted` or `END untrusted` cannot close the fence.
-_END_MARKER = re.compile(r"end\s*untrusted", re.IGNORECASE)
-#: Replacement inserting a word joiner, which renders the same but no longer matches the closing marker.
-_NEUTRALISED = "end&#8288;untrusted"
+# Isolated Python omits the script directory; restore it for the sibling import.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from untrusted_wrap import neutralise_closers  # noqa: E402  # propagated copy; one closing-marker neutraliser
 
 
 def fence(body: str, label: str, token: str | None = None, date: str | None = None) -> str:
@@ -63,7 +64,7 @@ def fence(body: str, label: str, token: str | None = None, date: str | None = No
     """
     token = token or secrets.token_hex(3)
     date = date or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
-    safe = _END_MARKER.sub(_NEUTRALISED, body)
+    safe = neutralise_closers(body, keep_separator=False)
     if not safe.endswith("\n"):
         safe += "\n"
     return (

@@ -43,6 +43,15 @@ MANIFEST: list[dict[str, object]] = [
             "plugins/opencode-rig/tests/unit/evidence/default_branch_cases.jsonl",
         ],
     },
+    # One gh read/write classification record, checked on the Codex argv reader, the Claude shell-text hooks and the
+    # opencode-rig shell guard.
+    {
+        "canonical": "plugins/codex-rig/tests/github/gh_read_write_cases.jsonl",
+        "copies": [
+            "plugins/cc_foundry/tests/hooks/allow/gh_read_write_cases.jsonl",
+            "plugins/opencode-rig/tests/unit/guardrails/gh_read_write_cases.jsonl",
+        ],
+    },
     {
         "canonical": "plugins/codex-rig/shared/user_questions_mcp.py",
         "copies": [
@@ -117,10 +126,14 @@ MANIFEST: list[dict[str, object]] = [
     },
     {
         # Strips BiDi and control characters from external text bound for reports and fences untrusted content;
-        # oss analyse cleans its saved thread report with it, and a plugin may be installed alone.
+        # oss analyse cleans its saved thread report with it, and a plugin may be installed alone. develop, research
+        # and colab-session fence external text through its one closing-marker neutraliser instead of private regexes.
         "canonical": "plugins/cc_foundry/bin/untrusted_wrap.py",
         "copies": [
             "plugins/cc_oss/bin/untrusted_wrap.py",
+            "plugins/cc_develop/bin/untrusted_wrap.py",
+            "plugins/cc_research/bin/untrusted_wrap.py",
+            "plugins/colab-session/bin/_colab/untrusted_wrap.py",
         ],
     },
     {

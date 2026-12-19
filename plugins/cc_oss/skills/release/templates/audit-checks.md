@@ -110,7 +110,7 @@ Default class per row state (`SKILL.md` §Release finding scope). Per-finding ev
 | Working tree `⚠`; Blocking issues `✗`; README `⚠`; CHANGELOG entry `✗`; Changelog scope `✗`; Changelog evidence `⚠`; Unreleased leftovers `✗`; Version `⚠ Mismatch`; Scheduled removals `✗`; Doc proportionality `⚠`; Dependency CVEs `✗ N new` | finding | release scope |
 | Dependency CVEs `⚠ P pre-existing` with complete range attribution | finding | pre-existing (shipped-dependency CVE exception) |
 | Dependency CVEs `unclassified:` vulnerabilities (any scan state) | finding | release scope (origin unproven) |
-| Upstream review `✗ Blocking`; Codex findings; gather Truth check and Phase 1c rows | finding | per finding; unproven origin → release scope |
+| Upstream review `✗ Blocking`, `REVIEW_FINDING=` lines and Codex findings; gather Truth check and Phase 1c rows | finding | per finding; unproven origin → release scope |
 
 ### Output
 
@@ -122,7 +122,7 @@ Print readiness report:
 > - Changelog scope detail names the commit SHA and non-PR merge SHA, or says “already released in” followed by the section name.
 > - Changelog evidence lists Unreleased bullets with no PR number and no commit sha in any form (`(#N)`, `([#N](url))`, `(sha7)`), taken from the changelog audit's "unsourced entry" rows.
 > - Doc proportionality names features lacking a dedicated section or example, or having thin coverage.
-> - Upstream review detail includes the report path and outcome from Phase 1b; Codex audit detail states Phase 2a coverage only. Both rows are coverage rows: their findings are listed by class in the Findings summary or the deferred section and counted in the `Findings` table.
+> - Upstream review detail includes the report path and outcome from Phase 1b, and the count of published findings re-checked at the pinned head (each open one is its own finding row); Codex audit detail states Phase 2a coverage only. Both rows are coverage rows: their findings are listed by class in the Findings summary or the deferred section and counted in the `Findings` table.
 > - Next steps gives concrete ordered actions, such as resolving open PRs, rerunning the audit, and preparing the release.
 
 ```markdown

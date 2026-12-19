@@ -149,17 +149,25 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
-#: Current schema revision of the loop ledger header: the split layout plus finding entries and the prior-ledger link.
-SCHEMA_VERSION = 3
+#: Current schema revision of the loop ledger header: the split layout, finding entries, the prior-ledger link and a
+#: declared review scope on every round.
+SCHEMA_VERSION = 4
+#: Last schema without a round scope: finding entries and the prior-ledger link, rounds compared with the previous one.
+_SCOPE_FREE_LEDGER = 3
+#: Schemas whose findings carry entries and whose header may link a prior ledger.
+_ENTRY_SCHEMAS = (_SCOPE_FREE_LEDGER, SCHEMA_VERSION)
+#: Review scopes a schema-4 round declares: the whole change under review, or only code changed since the last round.
+_SCOPES = ("full", "delta")
 #: Split layout without finding entries or a prior link; ledgers started under it still grow and pass acceptance.
 _LAST_ENTRY_FREE_LEDGER = 2
 #: Historical single-file schema with every round inline; readable archives, never a current result.
 HISTORICAL_SCHEMA_VERSION = 1
 #: Revisions keeping a small header beside an append-only round log; a tuple, so an unhashable version compares safely.
-_SPLIT_SCHEMA_VERSIONS = (_LAST_ENTRY_FREE_LEDGER, SCHEMA_VERSION)
+_SPLIT_SCHEMA_VERSIONS = (_LAST_ENTRY_FREE_LEDGER, *_ENTRY_SCHEMAS)
 #: Revisions a loop may still append rounds and cost records to, and that early stop and ``--require-clean`` accept.
 _RECORDING_SCHEMA_VERSIONS = _SPLIT_SCHEMA_VERSIONS
-#: Optional schema-3 header pair linking the prior ledger a continuation carries findings from; both or neither.
+#: Optional schema-3 and schema-4 header pair linking the prior ledger a continuation carries findings from; both or
+#: neither.
 _PRIOR_LINK_KEYS = {"prior_ledger", "prior_ledger_digest"}
 #: Largest ledger header or round log the helper reads, in bytes; a bigger file is refused rather than read whole.
 _MAX_LEDGER_FILE_BYTES = 64 * 1024 * 1024
@@ -180,14 +188,19 @@ _TIERS = {"security": 20, "critical": 10, "high": 6, "medium": 4, "low": 2, "nit
 #: Dispositions that still count as open findings and contribute to the weighted score.
 _OPEN_DISPOSITIONS = {"open", "fixed-pending-verification"}
 
+#: Score readings that leave a loop active; every other reading ends it, ``clean`` included.
+_CONTINUING_READINGS = frozenset({"baseline", "converging", "slow", "delta-unconfirmed"})
+
 #: Tiers whose open findings block an early stop; only low and nit findings may remain.
 _EARLY_STOP_BLOCKING_TIERS = ("security", "critical", "high", "medium")
 #: Pattern for a lowercase 64-character hex SHA-256 digest, used to validate snapshot diff digests.
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 #: Exact set of keys permitted at the top level of a loop ledger.
 _ROOT_KEYS = {"schema_version", "implementation_author", "current_snapshot", "rounds"}
-#: Exact set of keys permitted in each review round record.
+#: Exact set of keys permitted in each review round record before schema 4.
 _ROUND_KEYS = {"index", "reviewer", "snapshot", "report_path", "findings"}
+#: Exact set of keys permitted in each schema-4 round record: the older keys plus its review scope.
+_SCOPED_ROUND_KEYS = _ROUND_KEYS | {"scope"}
 #: Exact set of keys permitted in a round's reviewer record.
 _REVIEWER_KEYS = {"identity", "independent"}
 #: Exact set of keys permitted in a snapshot record (revision plus diff digest).
@@ -421,7 +434,7 @@ def _assemble(payload: object, log: bytes | None) -> object:
 def _declares_link(payload: dict[str, Any]) -> bool:
     """Return whether a ledger object is a schema-3 header naming either key of the prior-ledger link."""
     version = payload.get("schema_version")
-    return type(version) is int and version == SCHEMA_VERSION and bool(_PRIOR_LINK_KEYS & payload.keys())
+    return type(version) is int and version in _ENTRY_SCHEMAS and bool(_PRIOR_LINK_KEYS & payload.keys())
 
 
 def _relative_link(value: object) -> bool:
@@ -1133,7 +1146,7 @@ def _validate_finding(
         return finding
     if isinstance(disposition, str) and disposition in {"rejected", "verified-fixed"} and not evidence:
         errors.append(f"round-{round_index}-{disposition}-finding-evidence-required")
-    if schema_version == SCHEMA_VERSION and _text(finding.get("signature")):
+    if schema_version in _ENTRY_SCHEMAS and _text(finding.get("signature")):
         errors.extend(_finding_entry_errors(finding, round_index, carried))
     return finding
 
@@ -1160,10 +1173,17 @@ def _validate_rounds(
     carried = dict(carried) if carried is not None else None
     rounds: list[dict[str, Any]] = []
     for expected_index, value_round in enumerate(value, start=1):
-        round_record = _exact_keys(value_round, _ROUND_KEYS, f"round-{expected_index}", errors)
+        round_record = _exact_keys(
+            value_round,
+            _SCOPED_ROUND_KEYS if schema_version == SCHEMA_VERSION else _ROUND_KEYS,
+            f"round-{expected_index}",
+            errors,
+        )
         if round_record is None:
             continue
         rounds.append(round_record)
+        if schema_version == SCHEMA_VERSION and round_record.get("scope") not in _SCOPES:
+            errors.append(f"round-{expected_index}-scope-invalid")
         index = round_record.get("index")
         if not isinstance(index, int) or isinstance(index, bool) or index != expected_index:
             errors.append("round-index-must-be-contiguous-integer")
@@ -1246,7 +1266,7 @@ def validate_ledger(payload: object, prior: Mapping[str, dict[str, Any]] | None 
     if (
         not isinstance(version, int)
         or isinstance(version, bool)
-        or version not in {SCHEMA_VERSION, _LAST_ENTRY_FREE_LEDGER, HISTORICAL_SCHEMA_VERSION}
+        or version not in {*_ENTRY_SCHEMAS, _LAST_ENTRY_FREE_LEDGER, HISTORICAL_SCHEMA_VERSION}
     ):
         errors.append("unsupported-schema-version")
     if not _text(root.get("implementation_author")):
@@ -1298,24 +1318,32 @@ def _score(round_record: dict[str, Any]) -> int:
     return sum(_TIERS[finding["tier"]] for finding in findings if finding["disposition"] in _OPEN_DISPOSITIONS)
 
 
-def _reading(scores: list[int], current: bool) -> str:
-    """Compare integer scores exactly, including the halving boundary.
+def _reading(score: int, base: int | None, current: bool, scope: str | None = None) -> str:
+    """Compare a round's score exactly with its comparable base, including the halving boundary.
+
+    ``base`` is the score of the latest earlier round of the same review scope, or ``None`` when the round is the
+    first of its scope. A delta review with nothing open is never clean: only a full review confirms the change. It
+    also never turns terminal when the snapshot moves, because the full review that must follow it is a later round.
 
     Examples:
-        >>> [_reading([100, score], True) for score in (50, 51)]
+        >>> [_reading(score, 100, True) for score in (50, 51)]
         ['converging', 'slow']
+        >>> [_reading(0, 100, True, scope) for scope in ("full", "delta")]
+        ['clean', 'delta-unconfirmed']
+        >>> [_reading(0, 100, False, scope) for scope in ("full", "delta")]
+        ['stale-review', 'delta-unconfirmed']
     """
-    score = scores[-1]
     if not score:
+        if scope == "delta":
+            return "delta-unconfirmed"
         return "clean" if current else "stale-review"
-    if len(scores) == 1:
+    if base is None:
         return "baseline"
-    previous_score = scores[-2]
-    if score > previous_score:
+    if score > base:
         return "nonconverging"
-    elif score == previous_score:
+    elif score == base:
         return "plateau"
-    return "slow" if 2 * score > previous_score else "converging"
+    return "slow" if 2 * score > base else "converging"
 
 
 def _linked_prior_round(payload: dict[str, Any], prior: Mapping[str, dict[str, Any]] | None) -> dict[str, Any] | None:
@@ -1392,7 +1420,11 @@ def _summary_from_valid(
     scores: list[int] = []
     round_summaries: list[dict[str, object]] = []
     seen: set[str] = set()
-    previous_kind = previous_reading = None
+    previous_kind = None
+    # Per review scope: the latest score and reading, so a round meets only a comparable one. Rounds that declare no
+    # scope (schemas before 4) share the one ``None`` scope and keep meeting the previous round.
+    base_scores: dict[str | None, int] = {}
+    base_readings: dict[str | None, str] = {}
     before_baseline = _linked_prior_round(payload, prior)
     for position, round_record in enumerate(rounds, start=1):
         if not isinstance(round_record, dict):
@@ -1413,15 +1445,19 @@ def _summary_from_valid(
                 counts[finding["tier"]] += 1
         score = _score(round_record)
         scores.append(score)
-        decision = _reading(scores, round_record["snapshot"] == payload["current_snapshot"])
+        scope = round_record.get("scope")
+        decision = _reading(
+            score, base_scores.get(scope), round_record["snapshot"] == payload["current_snapshot"], scope
+        )
+        base_scores[scope] = score
         round_summaries.append({"index": position, "score": score, "counts": counts, "decision": decision})
-        if historical and decision in {"baseline", "converging", "slow"}:
+        if historical and decision in _CONTINUING_READINGS:
             continue
         mix = _open_mix(round_record, seen, rounds[position - 2] if position > 1 else before_baseline)
-        stop = mix.stop_reason(decision, previous_reading, previous_kind)
+        stop = mix.stop_reason(decision, base_readings.get(scope), previous_kind)
         if stop:
             return {"status": "stopped", "reason": stop, "scores": scores, "rounds": round_summaries}
-        previous_kind, previous_reading = mix.kind, decision
+        previous_kind, base_readings[scope] = mix.kind, decision
         for keys in _history_keys(round_record):
             seen |= keys
     return {"status": "active", "reason": round_summaries[-1]["decision"], "scores": scores, "rounds": round_summaries}
@@ -1448,7 +1484,7 @@ def early_stop_eligibility(
 ) -> tuple[bool, str]:
     """Say whether the latest completed round allows stopping reviews before a clean result.
 
-    Eligible means the ledger uses a split-layout schema (2 or 3), the loop is still active, the latest round was
+    Eligible means the ledger uses a split-layout schema (2, 3 or 4), the loop is still active, the latest round was
     independent and reviewed the current snapshot, and no security, critical, high or medium finding is open or pending
     verification. Any stop the summary already reports (clean, plateau, nonconverging, stale review, unavailable
     independence) is returned as that reason, never eligible, and the historical schema 1 is refused as
@@ -1475,6 +1511,8 @@ def early_stop_eligibility(
     latest = payload["rounds"][-1]
     if latest["snapshot"] != payload["current_snapshot"]:
         return False, "stale-review"
+    if latest.get("scope") == "delta":
+        return False, "delta-scope"
     blocking = {
         finding["tier"]
         for finding in latest["findings"]
@@ -1754,7 +1792,7 @@ class _OpenMix:
             >>> _OpenMix("mixed", False, 1, 0, 1, 0, 0).stop_reason("slow", "slow", "mixed")
             'plateau'
         """
-        if reading not in {"baseline", "converging", "slow"}:
+        if reading not in _CONTINUING_READINGS:
             return reading
         if reading == previous == "slow":
             return "plateau"
@@ -1937,6 +1975,31 @@ def _reconciliation_counts(
     )
 
 
+def _shares_line(rounds: list[dict[str, Any]], position: int, mix: _OpenMix) -> str:
+    """Print a round's shares against the latest earlier round of its own review scope.
+
+    A round without a declared scope (schemas before 4) meets the previous round, so its line keeps the old shape. The
+    first round of a scope has nothing comparable and prints no ratio.
+
+    Examples:
+        >>> mix = _OpenMix(None, False, 0, 0, 0, 0, 0)
+        >>> _shares_line([{"index": 1, "findings": []}, {"index": 2, "findings": []}], 1, mix)
+        'Shares round 2: no ratio, the comparable round had no open findings'
+    """
+    current = rounds[position]
+    scope = current.get("scope")
+    base = next((index for index in range(position - 1, -1, -1) if rounds[index].get("scope") == scope), None)
+    label = f"Shares round {current['index']}"
+    if scope is not None:
+        label += f" ({scope}, vs round {rounds[base]['index']})" if base is not None else f" ({scope})"
+    if base is None:
+        return f"{label}: baseline for this scope, no ratio"
+    open_count = sum(finding["disposition"] in _OPEN_DISPOSITIONS for finding in rounds[base]["findings"])
+    if not open_count:
+        return f"{label}: no ratio, the comparable round had no open findings"
+    return f"{label}: {mix.render(open_count)}"
+
+
 def _render_progress(payload: dict[str, Any], completed_rounds: int) -> str:
     """Render validated completed history with separate old and new open totals."""
     if not completed_rounds:
@@ -1965,7 +2028,7 @@ def _render_progress(payload: dict[str, Any], completed_rounds: int) -> str:
             counts_all = _reconciliation_counts(rounds[position - 1], round_record, seen)
             all_tiers = counts_all.render(*total)
             mix = _open_mix(round_record, seen, rounds[position - 1])
-            reconciliation.append(f"Shares round {round_record['index']}: {mix.render(counts_all.previous_open)}")
+            reconciliation.append(_shares_line(rounds, position, mix))
             security = _reconciliation_counts(rounds[position - 1], round_record, seen, "security").render(
                 *counts["security"]
             )
@@ -1985,7 +2048,8 @@ def _render_progress(payload: dict[str, Any], completed_rounds: int) -> str:
         "high 6, medium 4, low 2, nit 1. Weighted score: old weighted + new weighted."
     )
     lines.append(
-        "Shares use previous open count. OLD repeats (15%), INDUCED resolver edits (20%), MISSED coverage gaps (15%). "
+        "Shares use previous open count; a schema-4 round uses the latest earlier round of its own scope instead. "
+        "OLD repeats (15%), INDUCED resolver edits (20%), MISSED coverage gaps (15%). "
         "Limits trip only when exceeded. Baseline has no ratio."
     )
     lines.extend(reconciliation)

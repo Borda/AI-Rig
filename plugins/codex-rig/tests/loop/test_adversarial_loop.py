@@ -223,7 +223,7 @@ def _legacy_metrics_record(**overrides: Any) -> dict[str, Any]:
 
 
 def _write_header(path: Path, digest: str = _DIGEST_A) -> None:
-    """Write a current schema-3 ledger header with no completed round; a new loop records at schema 3."""
+    """Write a schema-3 ledger header with no completed round: the last schema whose rounds declare no scope."""
     write_json(
         path, {key: value for key, value in _ledger(digest=digest).items() if key != "rounds"} | {"schema_version": 3}
     )
@@ -2295,7 +2295,7 @@ class TestImprovingRounds:
         assert all(new.startswith(old) for old, new in pairwise(logs))
         assert [len(log.splitlines()) for log in logs[1:]] == [1, 2, 3, 4, 5]
         loaded = loop.load_ledger(ledger_path)
-        assert loaded["schema_version"] in (2, loop.SCHEMA_VERSION), loaded["schema_version"]
+        assert loaded["schema_version"] == 3, loaded["schema_version"]
         assert len(loaded["rounds"]) == 5
 
     def test_clean_ledger_passes_the_require_clean_gate(self, ledger_path: Path) -> None:
@@ -3307,3 +3307,148 @@ class TestLoopRuleProse:
         )
 
         assert "Early stop (`converged-no-medium`) never applies here: this workflow requires a clean result." in skill
+
+
+def _scoped_ledger(scopes: list[str], *signatures_by_round: list[str]) -> dict[str, Any]:
+    """Build a schema-4 ledger whose rounds declare the given review scopes, one per round."""
+    ledger = _route_ledger(*signatures_by_round) | {"schema_version": 4}
+    for record, scope in zip(ledger["rounds"], scopes, strict=True):
+        record["scope"] = scope
+    return ledger
+
+
+#: Full 80, full 60, delta 40, delta 20, full 40: the last full review falls short of halving the earlier full one.
+_FULL_DELTA_FULL = (
+    ["full", "full", "delta", "delta", "full"],
+    ["a", "b", "c", "d"],
+    ["a", "b", "c"],
+    ["a", "b"],
+    ["a"],
+    ["a", "b"],
+)
+
+
+class TestReviewScope:
+    """A comparison counts only between rounds of one review scope, and a delta review never closes the loop."""
+
+    def test_round_compares_with_latest_round_of_same_scope(self, loop: ModuleType) -> None:
+        """Compare a full review after delta reviews with the last full review, so its slow decrease still counts."""
+        scopes, *routes = _FULL_DELTA_FULL
+        ledger = _scoped_ledger(scopes, *routes)
+        assert loop.validate_ledger(ledger) == []
+        summary = loop.summarize_ledger(ledger)
+        assert [row["decision"] for row in summary["rounds"]] == ["baseline", "slow", "baseline", "converging", "slow"]
+        assert summary["scores"] == [80, 60, 40, 20, 40]
+        assert (summary["status"], summary["reason"]) == ("stopped", "plateau")
+
+    def test_rounds_without_scope_compare_with_previous_round(self, loop: ModuleType) -> None:
+        """Keep every earlier schema reading the previous round, as before scopes existed."""
+        scopes, *routes = _FULL_DELTA_FULL
+        ledger = _scoped_ledger(scopes, *routes) | {"schema_version": 3}
+        for record in ledger["rounds"]:
+            del record["scope"]
+        assert loop.validate_ledger(ledger) == []
+        assert loop.summarize_ledger(ledger)["reason"] == "plateau"
+        assert [row["decision"] for row in loop.summarize_ledger(ledger)["rounds"]] == ["baseline", "slow", "slow"]
+
+    def test_first_round_of_a_scope_is_a_baseline(self, loop: ModuleType) -> None:
+        """Read a delta review that follows a full review as a baseline for delta, never a decrease."""
+        summary = loop.summarize_ledger(_scoped_ledger(["full", "delta"], ["a", "b", "c", "d"], ["a", "b", "c", "d"]))
+        assert [row["decision"] for row in summary["rounds"]] == ["baseline", "baseline"]
+        assert summary["status"] == "active"
+
+    def test_zero_delta_review_stays_non_terminal_when_snapshot_moves(self, loop: ModuleType) -> None:
+        """Keep a zero delta review valid history when a later full review finds issues and the snapshot moves on."""
+        ledger = _scoped_ledger(["full", "delta", "full"], ["a", "b"], [], ["c"])
+        for record, digest in zip(ledger["rounds"], ("b" * 64, "c" * 64, "d" * 64), strict=True):
+            record["snapshot"]["diff_digest"] = digest
+        ledger["current_snapshot"]["diff_digest"] = "e" * 64
+        assert loop.validate_ledger(ledger) == []
+        summary = loop.summarize_ledger(ledger)
+        assert summary["rounds"][1]["decision"] == "delta-unconfirmed"
+        assert summary["status"] == "active"
+
+    def test_full_review_after_zero_delta_review_can_be_clean(self, loop: ModuleType) -> None:
+        """Let a zero full review of the current snapshot close a loop whose earlier delta review found nothing."""
+        ledger = _scoped_ledger(["full", "delta", "full"], ["a", "b"], [], [])
+        for record, digest in zip(ledger["rounds"], ("b" * 64, "c" * 64, "d" * 64), strict=True):
+            record["snapshot"]["diff_digest"] = digest
+        ledger["current_snapshot"]["diff_digest"] = "d" * 64
+        assert loop.validate_ledger(ledger) == []
+        assert loop.summarize_ledger(ledger)["reason"] == "clean"
+
+    @pytest.mark.parametrize(
+        ("scope", "reason"),
+        [pytest.param("full", "clean", id="full"), pytest.param("delta", "delta-unconfirmed", id="delta")],
+    )
+    def test_only_a_full_review_can_be_clean(self, loop: ModuleType, scope: str, reason: str) -> None:
+        """Keep the loop open after a delta review with no open finding: a full review must confirm it."""
+        ledger = _scoped_ledger(["full", scope], ["a", "b"], [])
+        summary = loop.summarize_ledger(ledger)
+        assert summary["reason"] == reason
+        assert summary["status"] == ("stopped" if scope == "full" else "active")
+
+    def test_delta_review_is_not_early_stop_eligible(self, loop: ModuleType) -> None:
+        """Refuse an early stop on a delta review even when only low findings remain."""
+        ledger = _scoped_ledger(["full", "delta"], ["a", "b"], ["a"])
+        for record in ledger["rounds"]:
+            for finding in record["findings"]:
+                finding["tier"] = "low"
+        assert loop.early_stop_eligibility(ledger) == (False, "delta-scope")
+        ledger["rounds"][-1]["scope"] = "full"
+        assert loop.early_stop_eligibility(ledger) == (True, "no-medium-or-higher")
+
+    def test_require_clean_refuses_a_delta_review(self, tmp_path: Path) -> None:
+        """Exit 1 from ``--require-clean`` while the latest review covers only the delta."""
+        path = tmp_path / "loop-ledger.json"
+        ledger = _scoped_ledger(["full", "delta"], ["a", "b"], [])
+        write_json(path, {key: value for key, value in ledger.items() if key != "rounds"})
+        _seed_rounds(path, *ledger["rounds"])
+        assert _cli(path, "--require-clean").returncode == 1
+        ledger["rounds"][-1]["scope"] = "full"
+        _seed_rounds(path, *ledger["rounds"])
+        assert _cli(path, "--require-clean").returncode == 0
+
+    @pytest.mark.parametrize(
+        ("version", "scope", "error"),
+        [
+            pytest.param(4, None, "round-1-missing-fields:scope", id="missing"),
+            pytest.param(4, "partial", "round-1-scope-invalid", id="unknown"),
+            pytest.param(3, "full", "round-1-unexpected-fields:scope", id="before-schema-4"),
+        ],
+    )
+    def test_scope_belongs_to_schema_four_only(
+        self, loop: ModuleType, version: int, scope: str | None, error: str
+    ) -> None:
+        """Require a known scope on every schema-4 round and refuse one on older schemas."""
+        ledger = _scoped_ledger(["full"], ["a"]) | {"schema_version": version}
+        if scope is None:
+            del ledger["rounds"][0]["scope"]
+        else:
+            ledger["rounds"][0]["scope"] = scope
+        assert error in loop.validate_ledger(ledger)
+
+    def test_append_records_a_scoped_round_and_refuses_an_unscoped_one(self, tmp_path: Path) -> None:
+        """Append a round that declares its scope to a schema-4 header and refuse one that omits it."""
+        path = tmp_path / "loop-ledger.json"
+        ledger = _scoped_ledger(["full"], ["a"])
+        write_json(path, {key: value for key, value in ledger.items() if key != "rounds"})
+        unscoped = {key: value for key, value in ledger["rounds"][0].items() if key != "scope"}
+        refused = _append(path, unscoped)
+        assert refused.returncode == 1
+        assert "round-1-missing-fields:scope" in json.loads(refused.stderr)["errors"]
+        accepted = _append(path, ledger["rounds"][0])
+        assert accepted.returncode == 0, accepted.stderr
+        assert json.loads(accepted.stdout)["reason"] == "baseline"
+
+    def test_progress_names_the_comparable_round(self, tmp_path: Path) -> None:
+        """Print each share line against the same-scope round it compares with, and no ratio for a first delta."""
+        path = tmp_path / "loop-ledger.json"
+        scopes, *routes = _FULL_DELTA_FULL
+        ledger = _scoped_ledger(scopes, *routes)
+        write_json(path, {key: value for key, value in ledger.items() if key != "rounds"})
+        _seed_rounds(path, *ledger["rounds"])
+        lines = _cli(path, "--progress").stderr.splitlines()
+        assert any(line.startswith("Shares round 2 (full, vs round 1): ") for line in lines)
+        assert any(line.startswith("Shares round 3 (delta): baseline for this scope, no ratio") for line in lines)
+        assert any(line.startswith("Shares round 5 (full, vs round 2): ") for line in lines)

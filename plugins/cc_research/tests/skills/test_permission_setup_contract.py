@@ -28,6 +28,9 @@ _TRIMMED_ALLOWS = {
 }
 
 RETIRED_SHELL_ALLOWS = {"Bash(find:*)", "Bash(node:*)", "Bash(claude:*)", "Bash(sed:*)", "Bash(eval:*)"}
+#: Allow entry whose ``*`` also matched ``--hostname <host>`` and ``-F key=@file``; setup removes it and foundry's read
+#: lane replaces it.
+_SEARCH_ALLOW = "Bash(gh api search/*)"
 _HOOK_FILES = {
     "agent-router.js",
     "allow-dispatch.js",
@@ -99,7 +102,7 @@ def _user_settings(existing: bool) -> tuple[set[str], set[str], dict]:
     settings = {
         "theme": "dark",
         "permissions": {
-            "allow": sorted(allow | {"Bash(gh api repos/*:*)"} | RETIRED_SHELL_ALLOWS),
+            "allow": sorted(allow | {"Bash(gh api repos/*:*)", _SEARCH_ALLOW} | RETIRED_SHELL_ALLOWS),
             "deny": sorted(deny),
         },
     }
@@ -116,9 +119,8 @@ class TestShippedPayload:
         """
         allow = json.loads(_read(".claude-plugin/permissions-allow.json"))
 
-        assert (_TRIMMED_ALLOWS | RETIRED_SHELL_ALLOWS).isdisjoint(allow)
+        assert (_TRIMMED_ALLOWS | RETIRED_SHELL_ALLOWS | {_SEARCH_ALLOW}).isdisjoint(allow)
         assert {"Bash(python:*)", "Bash(node --check:*)", "Bash(find .temp*)"} <= set(allow)
-        assert "Bash(gh api search/*)" in allow
 
     def test_registers_one_bash_auto_allow_hook(self) -> None:
         """Exactly one ``PreToolUse`` registration matches Bash, and it dispatches through ``allow-dispatch.js``."""
@@ -152,7 +154,7 @@ class TestShippedPayload:
         setup = _flat("skills/setup/SKILL.md")
 
         assert "Research ships no git/gh guard" in readme
-        assert "Existing settings keep these four allow entries" in readme
+        assert "Upgrades remove an existing `Bash(gh api search/*)` entry" in readme
         assert all(f"`{entry}`" in readme for entry in _TRIMMED_ALLOWS)
         assert "stale gh deny entries from older versions: run /foundry:setup" in setup
         assert "Nothing replaces those retired entries." in setup

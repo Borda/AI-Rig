@@ -31,12 +31,21 @@ PLUGINS = ["cc_foundry", "cc_oss", "cc_develop", "cc_research", "codemap-py"]
 RETIRED_DENY_PLUGINS = ["cc_foundry"]
 OTHER_DENY_PLUGINS = [plugin for plugin in PLUGINS if plugin not in RETIRED_DENY_PLUGINS]
 TRIMMED_ALLOW_PLUGINS = ["cc_oss", "cc_develop", "cc_research"]
-UNTRIMMED_ALLOW_PLUGINS = [plugin for plugin in PLUGINS if plugin not in TRIMMED_ALLOW_PLUGINS]
-GUARDED_ALLOW_RULES = {NEW_RULE, "Bash(gh api graphql:*)", "Bash(git branch:*)", "Bash(git tag:*)"}
+SEARCH_RULE = "Bash(gh api search/*)"
+#: ``gh api`` allows no plugin ships: a settings allow applies before the write guard and the read lane, and each
+#: matched a write, ``--hostname <host>`` or ``-F key=@file``.
+GH_API_RULES = {NEW_RULE, "Bash(gh api graphql:*)", SEARCH_RULE}
+#: Local branch and tag allows Foundry and Codemap both keep.
+LOCAL_GIT_RULES = {"Bash(git branch:*)", "Bash(git tag:*)"}
+GUARDED_ALLOW_RULES = GH_API_RULES | LOCAL_GIT_RULES
 #: Exact allow rules each plugin's setup removes from user settings before merging its own list.
 RETIRED_SHELL_RULES = {"Bash(find:*)", "Bash(node:*)", "Bash(claude:*)", "Bash(sed:*)", "Bash(eval:*)"}
 RETIRED_RULES = {plugin: {OLD_RULE, *RETIRED_SHELL_RULES} for plugin in PLUGINS}
 RETIRED_RULES["cc_oss"].add(OVERLAY_INSTALL_RULE)
+for _plugin in ("cc_oss", "cc_develop", "cc_research"):
+    RETIRED_RULES[_plugin].add(SEARCH_RULE)
+for _plugin in ("cc_foundry", "codemap-py"):
+    RETIRED_RULES[_plugin] |= GH_API_RULES
 NARROWED_SHELL_RULES = {
     "cc_foundry": [
         "Bash(claude plugin validate)",
@@ -315,12 +324,11 @@ class TestShippedAllowRules:
     def test_repository_api_rule_uses_wildcard_syntax(self, plugin: str) -> None:
         """Repository API permissions avoid mixing wildcard and legacy prefix syntax.
 
-        Trimmed sibling lists omit the ``gh api repos`` allow entirely; the others ship only the wildcard spelling and
-        never a ``:*`` rule that also contains a mid-pattern ``*``.
+        No list ships a ``gh api`` allow and none ever ships a ``:*`` rule that also contains a mid-pattern ``*``.
         """
         rules = _plugin_json(plugin, "permissions-allow.json")
 
-        assert (NEW_RULE in rules) is (plugin not in TRIMMED_ALLOW_PLUGINS)
+        assert NEW_RULE not in rules
         assert OLD_RULE not in rules
         assert [rule for rule in rules if rule.endswith(":*)") and "*" in rule[:-3]] == []
 
@@ -328,18 +336,23 @@ class TestShippedAllowRules:
     def test_trimmed_siblings_omit_write_capable_allows(self, plugin: str) -> None:
         """Sibling allow lists carry none of the write-capable gh, branch and tag allows.
 
-        Only Foundry's gh write guard and Codemap own those allows; a sibling shipping one would bypass the guard.
+        Only Foundry and Codemap keep the local branch and tag allows; no plugin ships a ``gh api`` allow.
         """
         rules = set(_plugin_json(plugin, "permissions-allow.json"))
 
         assert rules.isdisjoint(GUARDED_ALLOW_RULES)
 
-    @pytest.mark.parametrize("plugin", UNTRIMMED_ALLOW_PLUGINS)
-    def test_foundry_and_codemap_keep_accepted_allows(self, plugin: str) -> None:
-        """Foundry and Codemap retain the write-capable allows their guard boundary accepts."""
+    @pytest.mark.parametrize("plugin", ["cc_foundry", "codemap-py"])
+    def test_local_git_allows_stay_and_no_gh_api_allow_ships(self, plugin: str) -> None:
+        """Foundry and Codemap keep the local branch and tag allows but ship no ``gh api`` allow.
+
+        Foundry's gh read lane frees the plain ``gh api`` reads those globs covered, and refuses ``--hostname`` and
+        ``@file`` forms they also matched.
+        """
         rules = set(_plugin_json(plugin, "permissions-allow.json"))
 
-        assert GUARDED_ALLOW_RULES <= rules
+        assert LOCAL_GIT_RULES <= rules
+        assert rules.isdisjoint(GH_API_RULES)
 
     @pytest.mark.parametrize("plugin", PLUGINS)
     def test_shell_permissions_keep_only_scoped_commands(self, plugin: str) -> None:
@@ -552,9 +565,8 @@ class TestAllowMigration:
         expected = json.loads(json.dumps(settings))
         expected.setdefault("permissions", {})["allow"] = migrated["permissions"]["allow"]
         assert migrated["permissions"]["allow"] == _expected_merge(original_allow + shipped, RETIRED_RULES[plugin])
-        assert (NEW_RULE in migrated["permissions"]["allow"]) is (
-            plugin not in TRIMMED_ALLOW_PLUGINS or NEW_RULE in original_allow
-        )
+        keeps_user_copy = NEW_RULE in original_allow and NEW_RULE not in RETIRED_RULES[plugin]
+        assert (NEW_RULE in migrated["permissions"]["allow"]) is keeps_user_copy
         assert again == migrated
         assert migrated == expected
 

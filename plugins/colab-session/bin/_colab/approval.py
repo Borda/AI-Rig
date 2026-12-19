@@ -7,15 +7,26 @@ import json
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from .constants import _SESSION_ID, QUESTION_HEADER, QUESTION_OPTIONS
+from .constants import _SESSION_ID, ANSWER_ONCE, ANSWER_SESSION, QUESTION_HEADER, QUESTION_OPTIONS
+from .constants import in_codex as _in_codex
 from .context import Ctx, _require_run, _require_supported
 from .errors import Refused
 from .host import Host
-from .records import StateFile, _write_text
-from .scope import Request, _newest_request, _question_path, _request_lines, _require_recorded, render_question
+from .limits import spend
+from .records import StateFile, _read_json, _write_text
+from .scope import (
+    Request,
+    _newest_request,
+    _question_path,
+    _request_lines,
+    _request_numbers,
+    _require_recorded,
+    render_question,
+)
 from .text import _field_text
 
 
@@ -113,7 +124,7 @@ def _call_problem(call: _Call, question: Mapping[str, Any]) -> str | None:
     labels = [item.get("label") for item in question.get("options") or [] if isinstance(item, dict)]
     checks = (
         (question.get("header") != QUESTION_HEADER, f"the question header is not {QUESTION_HEADER}"),
-        (labels != list(QUESTION_OPTIONS), "the options are not exactly Approve and Decline"),
+        (labels != list(QUESTION_OPTIONS), "the options are not exactly Approve once, Approve session and Decline"),
         (question.get("multiSelect") is True, "the question allowed several answers"),
         (_prefilled(call.input) or _prefilled(call.wire), "the question carried a pre-filled answer"),
         (call.error, "the answer was recorded as an error"),
@@ -159,18 +170,9 @@ def _codex_reader() -> Any:
     return module
 
 
-def _in_codex(environ: Mapping[str, str]) -> bool:
-    """Return whether this call runs in a Codex thread; a Claude session id wins when both hosts left one.
-
-    Examples:
-        >>> _in_codex({"CODEX_THREAD_ID": "t"}), _in_codex({"CODEX_THREAD_ID": "t", "CLAUDE_CODE_SESSION_ID": "s"})
-        (True, False)
-    """
-    return bool(environ.get("CODEX_THREAD_ID")) and not environ.get("CLAUDE_CODE_SESSION_ID")
-
-
 def check_transcript(host: Host, text: str) -> None:
-    """Require the newest main-conversation answer to exactly this question to be ``Approve``.
+    """Require the newest main-conversation answer to exactly this question to be ``Approve once`` or ``Approve
+    session``.
 
     The record read is the host's own: the Claude Code session transcript, or in a Codex thread its rollout.
 
@@ -193,8 +195,95 @@ def check_transcript(host: Host, text: str) -> None:
     answer = (newest.answers or {}).get(text)
     if answer is None:
         raise Refused("the transcript records no answer for this question", "APPROVAL=invalid")
-    if answer != "Approve":
+    if answer not in (ANSWER_ONCE, ANSWER_SESSION):
         raise Refused(f"the user answered {answer!r}", "APPROVAL=declined")
+
+
+def _session_texts(calls: Sequence[_Call]) -> set[str]:
+    """Return the question texts whose newest well-formed answer is ``Approve session``; a later answer revokes."""
+    newest: dict[str, tuple[int, str]] = {}
+    for call in calls:
+        if call.answers is None:
+            continue
+        for item in _questions(call):
+            text = item.get("question")
+            answer = call.answers.get(text) if isinstance(text, str) else None
+            if answer is None or _call_problem(call, item) is not None:
+                continue
+            if text not in newest or call.answer_order > newest[text][0]:
+                newest[text] = (call.answer_order, answer)
+    return {text for text, (_, answer) in newest.items() if answer == ANSWER_SESSION}
+
+
+def _fits_grant(grant: Request, ask: Request) -> bool:
+    """Return whether a later request asks for nothing the granting request did not show.
+
+    Same run, repository and hardware; limits no larger; the same or a narrower upload (an upload of uncommitted changes
+    needs a grant that showed it, includes and the env file must already be in the grant). Commands may differ: that is
+    what a session grant is for.
+    """
+    g, a = grant.scope, ask.scope
+    gl, al = g.limits, a.limits
+    return (
+        (a.run, a.repo, a.hw) == (g.run, g.repo, g.hw)
+        and (gl.max_units is None or (al.max_units is not None and al.max_units <= gl.max_units))
+        and al.max_runtime_minutes <= gl.max_runtime_minutes
+        and (gl.keep_runtime or not al.keep_runtime)
+        and (a.env_file is None or a.env_file == g.env_file)
+        and set(a.includes) <= set(g.includes)
+        and a.byte_cap <= g.byte_cap
+        and (grant.shown.worktree or not ask.shown.worktree)
+    )
+
+
+def _within_total(ctx: Ctx, state: StateFile, grant: Request, ask: Request) -> bool:
+    """Return whether the run's spend before ``ask`` plus ``ask``'s own limits stays inside the grant's limits.
+
+    The grant caps the run's total, not each request: what earlier requests of this run used counts, and ``ask`` may
+    only spend what is left. Unreadable allocation time counts as spent, as it does for every other limit.
+    """
+    used = spend(ctx, state, ctx.host.clock())
+    if used.runtime_unknown:
+        return False
+    before_ms = used.run_runtime_ms - used.runtime_ms
+    if before_ms + ask.scope.limits.max_runtime_minutes * 60_000 > grant.scope.limits.max_runtime_minutes * 60_000:
+        return False
+    cap = grant.scope.limits.max_units
+    if cap is None:
+        return True
+    before_units = used.run_units - (used.units or Decimal(0))
+    return before_units + Decimal(str(ask.scope.limits.max_units)) <= Decimal(str(cap))
+
+
+def session_covers(ctx: Ctx, state: StateFile, request: Request) -> bool:
+    """Return whether an earlier ``Approve session`` of this run covers ``request``; Codex has no session grant.
+
+    The grant is read from the session transcript like every approval: the question the user answered must match a
+    request file of this run, written no later than ``request``, byte for byte.
+    """
+    if _in_codex(ctx.host.environ):
+        return False
+    try:
+        texts = _session_texts(_calls(_transcript(ctx.host)))
+    except Refused:
+        return False
+    if not texts:
+        return False
+    run_dir = ctx.run_dir(request.scope.run)
+    for number in sorted((n for n in _request_numbers(run_dir) if n < request.number), reverse=True):
+        try:
+            grant = Request.from_json(_read_json(run_dir / f"request-{number}.json"), f"request-{number}.json")
+            granted = render_question(grant) in texts
+        except Refused:
+            continue
+        if granted and _fits_grant(grant, request) and _within_total(ctx, state, grant, request):
+            return True
+    return False
+
+
+def covered_lines(ctx: Ctx, state: StateFile, request: Request) -> list[str]:
+    """Return ``APPROVAL=session`` when an earlier ``Approve session`` covers the request, so no question is asked."""
+    return ["APPROVAL=session"] if session_covers(ctx, state, request) else []
 
 
 def _gate(ctx: Ctx, state: StateFile) -> Request:
@@ -214,6 +303,8 @@ def _gate(ctx: Ctx, state: StateFile) -> Request:
     try:
         check_transcript(ctx.host, question)
     except Refused as error:
+        if "APPROVAL=missing" in error.lines and session_covers(ctx, state, request):
+            return request
         if "APPROVAL=missing" in error.lines or "APPROVAL=invalid" in error.lines:
             # The next question must use the same text the gate checks, including after an upgrade.
             _write_text(_question_path(ctx, request), question)

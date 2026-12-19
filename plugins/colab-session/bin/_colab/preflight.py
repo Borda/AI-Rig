@@ -6,6 +6,7 @@ import argparse
 import re
 from collections.abc import Sequence
 
+from .approval import covered_lines
 from .cli import Listing, _account_lines, _cli, _stop_line
 from .constants import SHORT_TIMEOUT_S, SIZE_CAP, Exit, Fail, Kind, Reason
 from .context import Ctx, _require_supported, _run_id, canonical_hw
@@ -195,7 +196,9 @@ def _command_hashes(commands: dict[str, tuple[str, ...]]) -> dict[str, tuple[str
 
 
 def cmd_request(ctx: Ctx, args: argparse.Namespace) -> Exit:
-    """Write a request and its question; this grants nothing until the user answers ``Approve``.
+    """Write a request and its question; this grants nothing until the user approves it.
+
+    An earlier ``Approve session`` that covers the request prints ``APPROVAL=session``: the question is then not asked.
 
     ``--hw`` is required: only the caller knows whether the task needs a GPU or a TPU, so the question never names a
     type the helper guessed. The call holds the run lock, so a newer request is never written while another call of the
@@ -240,4 +243,4 @@ def _write_requested(ctx: Ctx, args: argparse.Namespace, state: StateFile, run: 
     figures = _figures(_question_block(ctx, state, now), files, size, auto=args.auto, now=now)
     shown = Shown(commands, pack_input.worktree)
     request = _write_request(ctx, state, scope, figures, shown)
-    _emit(ctx.host, *_secret_warnings(commands), *_request_lines(ctx, request))
+    _emit(ctx.host, *_secret_warnings(commands), *_request_lines(ctx, request), *covered_lines(ctx, state, request))

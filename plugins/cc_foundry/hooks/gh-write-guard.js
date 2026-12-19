@@ -3,9 +3,10 @@
 //
 // PURPOSE
 //   GitHub reads run free; every GitHub write made through `gh` needs the user's explicit approval
-//   of that exact command. The shipped allow lists pre-approve `Bash(gh api repos/*)` and
-//   `Bash(gh api graphql:*)`, and both also match writes: `gh api repos/o/r/issues -f title=x` is a
-//   POST, `gh api graphql -f query='mutation{…}'` a mutation. This hook blocks every gh write
+//   of that exact command. A user's own allow rule may pre-approve `Bash(gh api repos/*)` or
+//   `Bash(gh api graphql:*)` (the shipped lists no longer do), and both also match writes:
+//   `gh api repos/o/r/issues -f title=x` is a POST, `gh api graphql -f query='mutation{…}'` a
+//   mutation. This hook blocks every gh write
 //   (exit 2) unless the user approved exactly that command: a hook that exits 2 stops the call
 //   before permission rules are evaluated, so the block holds even where an allow rule matches
 //   (permissions reference, "Extend permissions with hooks"), and an exit 2 routes as `deny`, which

@@ -3438,6 +3438,6 @@
       "src": "skills/verify/SKILL.md:87"
     }
   },
-  "plugin": "cc_research@0.40.1",
+  "plugin": "cc_research@0.40.2",
   "schema": 2
 }

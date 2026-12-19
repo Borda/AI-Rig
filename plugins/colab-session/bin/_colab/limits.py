@@ -136,8 +136,14 @@ def _limit_stop(
     if isinstance(renewed, Exception):
         _warn_unsaved(ctx, "cannot save new approval request", renewed)
         raise InfraFailure(Fail.LIMIT, what, *lines) from renewed
+    from .approval import covered_lines  # approval imports this module, so the import waits for the call
+
     raise InfraFailure(
-        Fail.LIMIT, f"{what}; approve the new request to continue", *lines, *_request_lines(ctx, renewed)
+        Fail.LIMIT,
+        f"{what}; approve the new request to continue",
+        *lines,
+        *_request_lines(ctx, renewed),
+        *covered_lines(ctx, state, renewed),
     )
 
 

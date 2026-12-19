@@ -1199,10 +1199,10 @@ def check_workflow_outcomes(run: CalibrationRun) -> None:
     check_review_progress_outcomes(run, modules["adversarial_loop"])
 
 
-#: Ledger schema revisions the review outcomes replay: the current finding-entry schema, then the previous one.
+#: Ledger schema revisions the review outcomes replay, current first: schema 4 adds the review scope.
 #: Schema 1 keeps its original replay above.
-REVIEW_LEDGER_SCHEMAS = (3, 2)
-#: Entries every schema 3 review finding carries; older schemas accept them as ordinary evidence lines.
+REVIEW_LEDGER_SCHEMAS = (4, 3, 2)
+#: Entries every schema 3 and 4 review finding carries; schema 2 accepts them as ordinary evidence lines.
 REVIEW_FINDING_ENTRIES = ("found: guard absent", "evidence: calibration fixture", "why: defect stays reachable")
 #: Review findings as ``(signature, tier, structural)``: one structural medium and two nits.
 REVIEW_FINDINGS = (("remaining", "medium", True), ("remaining-low", "nit", False), ("corrected", "nit", False))
@@ -1255,11 +1255,12 @@ def check_review_progress_outcomes(run: CalibrationRun, loop: Any) -> None:
     for label, count, expected, progression in stages:
         rounds = review_rounds(snapshot, count)
         for schema in REVIEW_LEDGER_SCHEMAS:
+            # Schema 4 rounds declare their review scope; every earlier schema rejects the field.
             ledger = {
                 "schema_version": schema,
                 "implementation_author": "parent",
                 "current_snapshot": snapshot,
-                "rounds": rounds,
+                "rounds": [{**record, "scope": "full"} for record in rounds] if schema == 4 else rounds,
             }
             try:
                 result = loop.summarize_ledger(ledger)

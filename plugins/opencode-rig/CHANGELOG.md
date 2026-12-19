@@ -2,6 +2,11 @@
 
 All notable changes to this package are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.21.2
+
+- **GitHub writes**: the permissions guide now lists every `gh` write the shell guard asks about (issue, gist, label, secret, variable, workflow and run writes and mutating `gh api` calls, not only pr, release and repo), and a shared record of 89 `gh` commands, also checked against the Codex reader and the Claude hooks, pins that every recorded write still asks.
+- **Review loop scope**: a loop round can declare a `full` or `delta` review scope, and each round is scored, checked for consecutive slow drops and given its OLD, INDUCED and MISSED share denominator against the latest earlier round of the same scope, so a final full review is no longer measured against the few findings of a narrow delta review. A latest delta round never converges and reads `delta-unconfirmed` when it has no open findings, so the loop needs a full round to finish; resolver regressions and all-new reassessments still compare with the immediately previous round, and rounds without a scope behave as before.
+
 ## 0.21.1
 
 - **Review loop origin**: a finding is attributed to a resolver edit only with causal evidence, and the replacement-run guide relabels a carried regression so it does not stop the new run. A loop record is validated against the replayed history before it is appended, and a replacement run must list every open finding of the stopped run.

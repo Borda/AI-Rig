@@ -102,6 +102,16 @@ class TestRunGhRead:
             pytest.param(["gh", "issue", "view", "17", "--json", "title"], b"{}", id="issue-view"),
             pytest.param(["gh", "release", "view", "v1.2.3", "--json", "name"], b"{}", id="release-view"),
             pytest.param(["gh", "repo", "view", "Borda/AI-Rig", "--json", "name"], b"{}", id="repo-view"),
+            pytest.param(["gh", "issue", "view", "17", "-R", "Borda/AI-Rig"], b"{}", id="view-repo-flag"),
+            pytest.param(["gh", "issue", "view", "17", "-R", "github.com/Borda/AI-Rig"], b"{}", id="view-github-host"),
+            pytest.param(
+                ["gh", "issue", "view", "https://github.com/Borda/AI-Rig/issues/17"], b"{}", id="view-github-url"
+            ),
+            pytest.param(["gh", "repo", "view", "github.com/Borda/AI-Rig"], b"{}", id="repo-view-github-host"),
+            pytest.param(
+                ["gh", "pr", "diff", "https://github.com/Borda/AI-Rig/pull/17"], b"{}", id="pr-diff-github-url"
+            ),
+            pytest.param(["gh", "pr", "diff", "feature/a/b"], b"{}", id="pr-diff-branch-with-slashes"),
             pytest.param(
                 ["gh", "api", "graphql", "-f", "query=query { viewer { login } }"],
                 b'{"data": {}}',
@@ -135,6 +145,19 @@ class TestRunGhRead:
             pytest.param(["gh", "issue", "view", "17", "--web"], id="web-flag"),
             pytest.param(["gh", "issue", "view", "17", "--web=true"], id="web-assignment"),
             pytest.param(["gh", "issue", "view", "17", "-w=true"], id="short-web-assignment"),
+            pytest.param(["gh", "issue", "view", "17", "-R", "https://example.invalid/o/r"], id="view-repo-url-host"),
+            pytest.param(["gh", "issue", "view", "17", "-R", "example.invalid/o/r"], id="view-repo-flag-host"),
+            pytest.param(["gh", "pr", "view", "17", "--repo=example.invalid/o/r"], id="view-repo-assignment-host"),
+            pytest.param(["gh", "pr", "view", "17", "-Rexample.invalid/o/r"], id="view-repo-attached-host"),
+            pytest.param(["gh", "issue", "view", "https://example.invalid/o/r/issues/17"], id="view-url-other-host"),
+            pytest.param(["gh", "issue", "view", "17", "-R", "git@example.invalid:o/r"], id="view-repo-ssh-host"),
+            pytest.param(["gh", "repo", "view", "example.invalid/o/r"], id="repo-view-positional-host"),
+            pytest.param(["gh", "repo", "view", "git@example.invalid:o/r"], id="repo-view-positional-ssh-host"),
+            pytest.param(["gh", "repo", "view", "github.com/o/r/extra"], id="repo-view-github-host-extra-part"),
+            pytest.param(["gh", "pr", "diff", "https://example.invalid/o/r/pull/17"], id="pr-diff-url-other-host"),
+            pytest.param(
+                ["gh", "pr", "checkout", "https://example.invalid/o/r/pull/17"], id="pr-checkout-url-other-host"
+            ),
             pytest.param(["gh", "api", "/repos/Borda/AI-Rig/issues", "--method", "POST"], id="rest-post"),
             pytest.param(
                 ["gh", "api", "/repos/Borda/AI-Rig/issues", "--hostname", "other.invalid"], id="rest-other-host"

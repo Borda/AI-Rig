@@ -23,12 +23,13 @@ from .constants import (
     NAME_SHOWN,
     QUESTION_CAP,
     QUESTION_HEADER,
-    QUESTION_OPTIONS,
     REDACT_MIN_LEN,
     REQUEST_SCHEMA,
     SCHEMA,
     STEP_CAP_S,
     Kind,
+    in_codex,
+    question_options,
 )
 from .context import Ctx, _check_state_run
 from .errors import Refused, UsageError
@@ -453,7 +454,7 @@ def _request_lines(ctx: Ctx, request: Request) -> list[str]:
         f"REQUEST={request.number}",
         f"QUESTION={_question_path(ctx, request)}",
         f"HEADER={QUESTION_HEADER}",
-        f"OPTIONS={','.join(QUESTION_OPTIONS)}",
+        f"OPTIONS={','.join(question_options(in_codex(ctx.host.environ)))}",
         f"DIGEST={request.digest[:16]}",
     ]
 

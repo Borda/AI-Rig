@@ -641,7 +641,7 @@ class Harness:
     def answer(
         self,
         question: str,
-        answer: str = "Approve",
+        answer: str = "Approve once",
         *,
         header: str = colab_run.QUESTION_HEADER,
         options: Sequence[str] = colab_run.QUESTION_OPTIONS,
@@ -680,7 +680,8 @@ class Harness:
             handle.write("".join(json.dumps(line) + "\n" for line in lines))
 
     def approve(self, *request_flags: str) -> Outcome:
-        """Write a request with the default commands (``--hw T4`` unless the flags name one) and answer ``Approve``."""
+        """Write a request with the default commands (``--hw T4`` unless the flags name one) and answer ``Approve
+        once``."""
         hw = () if "--hw" in request_flags else ("--hw", "T4")
         outcome = self.call("request", "--run", "demo", *hw, *DEFAULT_COMMANDS, *request_flags)
         assert outcome.code == 0, outcome.text

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.92.2
+
+- **Untrusted fence**: the failure report from `mine_transcript_failures.py` now defuses every spelling of the closing marker (upper case, repeated spaces, numeric character references), not only the exact lowercase form; `untrusted_wrap.py` exposes the one shared neutraliser (`neutralise_closers`, with a `keep_separator=False` form) that develop, research and colab-session now copy, and its command-line mode now writes UTF-8 to stdout and stderr on every platform.
+- **GitHub allow rules**: the shipped allow list no longer pre-approves `gh api repos/*`, `gh api graphql:*` or `gh api search/*`. A settings allow applies before the write guard and the gh read lane, and those globs also matched writes, `--hostname <host>` and `-F key=@file` (file contents sent to a named host); the read lane still frees the plain `gh api` reads they covered. `/foundry:setup` removes the three entries from existing settings.
+- **Loop review scope**: every round of a convergence ledger now declares its review `scope`, `full` or `delta` (ledger schema 4; schemas 2 and 3 load and record as before). A round is compared only with the latest earlier round of the same scope, so a delta review that shrinks by construction no longer reads as convergence and a full review after delta reviews is held against the last full review; two consecutive slow readings of one scope still stop the loop. A delta review with nothing open reads `delta-unconfirmed` and is never clean or early-stop eligible: a full review must confirm it. The `--progress` share lines name the round they compare with.
+
 ## 0.92.1
 
 - **Dependency checks** recognize Python negation and known settings for `autoflake`, `docformatter` and `phmdoctest`. Index overrides, unknown sources and unresolved requirements files still block automatic installation.

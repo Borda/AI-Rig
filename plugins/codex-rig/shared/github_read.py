@@ -127,6 +127,98 @@ def _has_forbidden_view_flag(arguments: list[str]) -> bool:
     )
 
 
+#: A word gh reads as a URL: an ``http(s)`` scheme, or anything holding ``://``.
+_URL_WORD = re.compile(r"^https?:|://", re.IGNORECASE)
+#: The one host a URL or repository in a read may name.
+_GITHUB_URL = re.compile(r"^https?://github\.com(?:/|$)", re.IGNORECASE)
+_GITHUB_REPOSITORY = re.compile(r"^github\.com/[^/]+/[^/]+$", re.IGNORECASE)
+#: A repository value naming its host: any ``scheme:`` URL, ``git@...``, or ``HOST/OWNER/REPO``.
+_REPOSITORY_WITH_HOST = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:|^git@|/[^/]*/")
+
+
+def _foreign_repository(value: str) -> bool:
+    """Return whether a repository value names a host other than ``github.com``.
+
+    ``OWNER/REPO`` and bare numbers or branch names carry no host; a scheme, ``git@``, or three ``/``-separated parts
+    name one, and only ``github.com`` itself is accepted.
+
+    Examples:
+        >>> _foreign_repository("https://example.com/o/r"), _foreign_repository("example.com/o/r")
+        (True, True)
+        >>> _foreign_repository("git@example.com:o/r"), _foreign_repository("github.com/o/r/extra")
+        (True, True)
+        >>> _foreign_repository("https://github.com/o/r"), _foreign_repository("github.com/o/r")
+        (False, False)
+        >>> _foreign_repository("o/r"), _foreign_repository("17")
+        (False, False)
+    """
+    return (
+        _REPOSITORY_WITH_HOST.search(value) is not None
+        and _GITHUB_URL.match(value) is None
+        and _GITHUB_REPOSITORY.match(value) is None
+    )
+
+
+def _foreign_url(word: str) -> bool:
+    """Return whether a URL-shaped word points at a host other than ``github.com``.
+
+    Examples:
+        >>> _foreign_url("https://example.com/o/r/pull/1"), _foreign_url("https://github.com/o/r/pull/1")
+        (True, False)
+        >>> _foreign_url("17"), _foreign_url("feature/a/b")
+        (False, False)
+    """
+    return _URL_WORD.search(word) is not None and _GITHUB_URL.match(word) is None
+
+
+def _repo_option_value(arguments: list[str], index: int) -> str | None:
+    """Return the repository value a ``--repo``/``-R`` argument at ``index`` carries, or ``None`` for any other
+    argument.
+
+    Examples:
+        >>> _repo_option_value(["--repo", "o/r"], 0), _repo_option_value(["--repo=o/r"], 0)
+        ('o/r', 'o/r')
+        >>> _repo_option_value(["-R", "o/r"], 0), _repo_option_value(["-Ro/r"], 0)
+        ('o/r', 'o/r')
+        >>> _repo_option_value(["-cR", "o/r"], 0)
+        'o/r'
+        >>> _repo_option_value(["--json", "title"], 0) is None
+        True
+    """
+    argument = arguments[index]
+    following = arguments[index + 1] if index + 1 < len(arguments) else ""
+    if argument == "--repo":
+        return following
+    if argument.startswith("--repo="):
+        return argument.partition("=")[2]
+    if argument.startswith("-") and not argument.startswith("--"):
+        _, marker, rest = argument[1:].partition("R")
+        if marker:
+            return rest.removeprefix("=") or following
+    return None
+
+
+def _names_foreign_host(arguments: list[str], *, repository_command: bool = False) -> bool:
+    """Return whether a read command's repository option or URL word points away from ``github.com``.
+
+    A ``gh repo view`` positional is a repository value, so every word of it is held to the repository rule; for the
+    other resources only a URL-shaped word is, since a branch name may hold slashes.
+
+    Examples:
+        >>> _names_foreign_host(["-R", "git@example.com:o/r"]), _names_foreign_host(["https://example.com/o/r/pull/1"])
+        (True, True)
+        >>> _names_foreign_host(["example.com/o/r"]), _names_foreign_host(["example.com/o/r"], repository_command=True)
+        (False, True)
+    """
+    for index, argument in enumerate(arguments):
+        value = _repo_option_value(arguments, index)
+        if value is not None and _foreign_repository(value):
+            return True
+        if _foreign_url(argument) or (repository_command and _foreign_repository(argument)):
+            return True
+    return False
+
+
 def _is_read_only_graphql_query(arguments: list[str]) -> bool:
     """Return whether GraphQL arguments contain one explicit query and no mutation payload."""
     fields: dict[str, str] = {}
@@ -188,11 +280,13 @@ def is_read_only_gh_command(argv: list[str]) -> bool:
     if len(argv) < 3 or argv[0] != "gh":
         return False
     if argv[1] in VIEW_RESOURCE_COMMANDS and argv[2] == "view":
-        return not _has_forbidden_view_flag(argv[3:])
+        return not _has_forbidden_view_flag(argv[3:]) and not _names_foreign_host(
+            argv[3:], repository_command=argv[1] == "repo"
+        )
     if argv[:3] == ["gh", "pr", "diff"]:
-        return len(argv) <= 4 and (len(argv) == 3 or not argv[3].startswith("-"))
+        return len(argv) <= 4 and (len(argv) == 3 or not argv[3].startswith("-")) and not _names_foreign_host(argv[3:])
     if argv[:3] == ["gh", "pr", "checkout"]:
-        return len(argv) == 4 and not argv[3].startswith("-")
+        return len(argv) == 4 and not argv[3].startswith("-") and not _names_foreign_host(argv[3:])
     if argv[:3] != ["gh", "api", "graphql"]:
         return _is_read_only_rest_api(argv[2:]) if argv[:2] == ["gh", "api"] else False
     return _is_read_only_graphql_query(argv[3:])

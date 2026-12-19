@@ -1,8 +1,9 @@
 """Subprocess tests for ``hooks/gh-write-guard.js``, the approval gate for GitHub writes made through ``gh``.
 
-The shipped allow lists pre-approve ``Bash(gh api repos/*)`` and ``Bash(gh api graphql:*)``, which also match writes
-(``gh api repos/o/r/issues -f title=x`` is a POST, a GraphQL query can be a mutation). The guard exits 2 on every gh
-write the user did not approve, which Claude Code applies before any allow rule. Contracts tested here:
+A user's own allow rule may pre-approve ``Bash(gh api repos/*)`` or ``Bash(gh api graphql:*)`` (the shipped lists no
+longer do), which also match writes (``gh api repos/o/r/issues -f title=x`` is a POST, a GraphQL query can be a
+mutation). The guard exits 2 on every gh write the user did not approve, which Claude Code applies before any allow
+rule. Contracts tested here:
 
 * **One-time approval** — a single-use ``gh-write-once`` token in the session project's git common dir allows exactly
   the approved command text, once per tool call across loaded Foundry copies, and prints a PreToolUse ``allow``. Other

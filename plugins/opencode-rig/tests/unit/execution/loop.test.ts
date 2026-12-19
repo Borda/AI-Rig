@@ -5,12 +5,15 @@ import {
   latestRecord,
   LOOP_SCHEMA,
   progress,
+  readLoop,
   renderProgressTable,
   score,
   WEIGHTS,
   type LoopFinding,
   type LoopRecord,
+  type LoopScope,
 } from "../../../src/loop.ts"
+import { createHarness, Project } from "../../helpers/harness.ts"
 
 function record(round: number, findings: readonly LoopFinding[], stop_reason?: LoopRecord["stop_reason"]): LoopRecord {
   return {
@@ -35,6 +38,13 @@ const fixed = (signature: string, severity: LoopFinding["severity"]): LoopFindin
   severity,
   status: "fixed",
 })
+
+function scoped(round: number, scope: LoopScope, findings: readonly LoopFinding[]): LoopRecord {
+  return { ...record(round, findings), scope }
+}
+
+/** The first `count` signatures of one shared pool of open nits, so the weighted score equals the count. */
+const nits = (count: number): LoopFinding[] => Array.from({ length: count }, (_, i) => open(`pool-${i}`, "nit"))
 
 describe("score", () => {
   it("weights each severity as documented", () => {
@@ -320,5 +330,217 @@ describe("convergence", () => {
       progress([record(1, [open("a", "high")]), record(2, [open("a", "high"), open("b", "critical")])]),
     )
     expect(decision).toMatchObject({ converged: false, stop: "non-converging" })
+  })
+})
+
+describe("review scope", () => {
+  it("compares a scoped round with the latest earlier round of the same scope", () => {
+    const rows = progress([scoped(1, "full", nits(100)), scoped(2, "delta", nits(10)), scoped(3, "full", nits(40))])
+    expect(rows[2]).toMatchObject({ scope: "full", base: 1, shares: { old: 0.4, induced: 0, missed: 0 } })
+    expect(convergence(rows)).toMatchObject({ converged: true, stop: "converged" })
+    expect(convergence(rows).reason).toContain("100 -> 40 (full, vs round 1)")
+  })
+
+  it("reads a scoped round without an earlier round of its scope as a baseline", () => {
+    const rows = progress([scoped(1, "full", nits(100)), scoped(2, "delta", nits(30))])
+    expect(rows[1]?.base).toBeUndefined()
+    expect(rows[1]?.shares).toBeUndefined()
+    const decision = convergence(rows)
+    expect(decision).toMatchObject({ converged: false })
+    expect(decision.stop).toBeUndefined()
+    expect(decision.reason).toContain("baseline for delta scope")
+  })
+
+  it("stops on consecutive slow readings of one scope across an interleaved delta round", () => {
+    const rows = progress([
+      scoped(1, "full", nits(100)),
+      scoped(2, "full", nits(60)),
+      scoped(3, "delta", nits(20)),
+      scoped(4, "full", nits(40)),
+    ])
+    expect(convergence(rows)).toMatchObject({ converged: false, stop: "slow" })
+    expect(convergence(rows).reason).toContain("60 -> 40 (full, vs round 2)")
+  })
+
+  it("does not chain slow readings of different scopes", () => {
+    const rows = progress([
+      scoped(1, "full", nits(100)),
+      scoped(2, "delta", nits(50)),
+      scoped(3, "full", nits(60)),
+      scoped(4, "delta", nits(30)),
+    ])
+    const decision = convergence(rows)
+    expect(decision.stop).toBeUndefined()
+    expect(decision).toMatchObject({ converged: false })
+    expect(decision.reason).toContain("slow 50 -> 30 (delta, vs round 2)")
+  })
+
+  it.each([
+    [
+      "a delta round after a full round",
+      [
+        scoped(1, "full", [open("a", "high")]),
+        scoped(2, "delta", [{ ...open("b", "nit"), evidence: "origin: resolver-edit" }]),
+      ],
+    ],
+    [
+      "a full round after a delta round",
+      [
+        scoped(1, "full", [open("a", "high")]),
+        scoped(2, "delta", [open("a", "high")]),
+        scoped(3, "full", [{ ...open("b", "nit"), evidence: "origin: resolver-edit" }]),
+      ],
+    ],
+  ])("stops on a resolver regression in %s", (_, ledger) => {
+    const decision = convergence(progress(ledger))
+    expect(decision).toMatchObject({ converged: false, stop: "authority-required" })
+    expect(decision.reason).toContain("resolver-edit regression")
+  })
+
+  it("detects consecutive all-new rounds across scopes", () => {
+    const rows = progress([
+      scoped(1, "full", [open("a", "critical")]),
+      scoped(2, "delta", [open("b", "medium")]),
+      scoped(3, "full", [open("c", "nit")]),
+    ])
+    expect(convergence(rows)).toMatchObject({ converged: false, stop: "authority-required" })
+    expect(convergence(rows).reason).toContain("whack-a-mole")
+  })
+
+  it("leaves a clean delta round unconfirmed until a clean full round follows", () => {
+    const history = [scoped(1, "full", [open("a", "high")]), scoped(2, "delta", [fixed("a", "high")])]
+    const unconfirmed = convergence(progress(history))
+    expect(unconfirmed).toMatchObject({ converged: false })
+    expect(unconfirmed.stop).toBeUndefined()
+    expect(unconfirmed.reason).toMatch(/^delta-unconfirmed: /)
+    const confirmed = convergence(progress([...history, scoped(3, "full", [fixed("a", "high")])]))
+    expect(confirmed).toMatchObject({ converged: true, stop: "converged" })
+  })
+
+  it("never converges on a halving delta round", () => {
+    const rows = progress([scoped(1, "full", nits(100)), scoped(2, "delta", nits(40)), scoped(3, "delta", nits(10))])
+    const decision = convergence(rows)
+    expect(decision).toMatchObject({ converged: false })
+    expect(decision.stop).toBeUndefined()
+    expect(decision.reason).toContain("40 -> 10 (delta, vs round 2)")
+    expect(decision.reason).toContain("full round")
+  })
+
+  it("stops on a plateau between delta rounds", () => {
+    const rows = progress([scoped(1, "full", nits(100)), scoped(2, "delta", nits(40)), scoped(3, "delta", nits(40))])
+    expect(convergence(rows)).toMatchObject({ converged: false, stop: "plateau" })
+  })
+
+  it("keeps the scope of a round whose terminal marker omits it", () => {
+    const history = [scoped(1, "full", [open("a", "high")]), scoped(2, "delta", [fixed("a", "high")])]
+    const marked = [...history, record(2, [fixed("a", "high")], "authority-required")]
+    expect(latestPerRound(marked)[1]).toMatchObject({ scope: "delta", stop_reason: "authority-required" })
+    expect(convergence(progress(marked)).reason).toMatch(/^delta-unconfirmed: /)
+    const corrected = [...history, scoped(2, "full", [fixed("a", "high")])]
+    expect(latestPerRound(corrected)[1]?.scope).toBe("full")
+  })
+
+  it("rejects an unknown review scope", () => {
+    const ledger = [scoped(1, "full", nits(2)), { ...record(2, nits(1)), scope: "partial" as LoopScope }]
+    expect(() => progress(ledger)).toThrow("invalid-loop-scope: round 2")
+  })
+
+  it("names the scope and comparable round in each scoped shares line", () => {
+    const table = renderProgressTable(
+      progress([scoped(1, "full", nits(100)), scoped(2, "delta", nits(10)), scoped(3, "full", nits(40))]),
+    )
+    expect(table.split("\n")[2]).toBe("| 1 | 0 + 0 | 0 + 0 | 0 + 0 | 0 + 0 | 0 + 0 | 0 + 100 | 100 |")
+    expect(table).toContain("Shares round 1 (full, baseline): no previous open count; plateau-kind: none")
+    expect(table).toContain("Shares round 2 (delta, baseline): no previous open count; plateau-kind: stuck")
+    expect(table).toContain("Shares round 3 (full, vs round 1): OLD 40%, INDUCED 0%, MISSED 0%; plateau-kind: stuck")
+    expect(table).toContain("latest earlier round of the same scope")
+  })
+
+  it("replays delta rounds between full rounds against the earlier full round", () => {
+    const rows = progress([
+      scoped(1, "full", nits(589)),
+      scoped(2, "full", nits(523)),
+      scoped(3, "delta", nits(98)),
+      scoped(4, "delta", nits(12)),
+      scoped(5, "full", nits(318)),
+    ])
+    expect(rows.map((row) => row.base)).toEqual([undefined, 1, undefined, 3, 2])
+    expect(convergence(rows.slice(0, 2)).reason).toContain("slow 589 -> 523 (full, vs round 1)")
+    const decision = convergence(rows)
+    expect(decision).toMatchObject({ converged: false, stop: "slow" })
+    expect(decision.reason).toContain("523 -> 318 (full, vs round 2)")
+    expect(renderProgressTable(rows)).toContain("Shares round 5 (full, vs round 2): OLD 60.8%")
+  })
+
+  it("compares unscoped rounds with the immediately previous round", () => {
+    const rows = progress([
+      record(1, nits(589)),
+      record(2, nits(523)),
+      record(3, nits(98)),
+      record(4, nits(12)),
+      record(5, nits(318)),
+    ])
+    expect(rows.every((row) => row.scope === undefined && row.base === undefined)).toBe(true)
+    expect(rows[4]?.shares?.old).toBe(318 / 12)
+    expect(convergence(rows)).toMatchObject({ converged: false, stop: "non-converging" })
+    expect(convergence(rows).reason).toBe("weight rose from 12 to 318")
+    expect(renderProgressTable(rows)).toContain("Shares round 5: OLD")
+    expect(renderProgressTable(rows)).not.toContain("same scope")
+  })
+
+  describe("through rig_loop", () => {
+    const entries = {
+      found: "src/a.ts line 12 dereferences a value that can be null",
+      evidence: "calling run() with an empty input throws a TypeError",
+      why: "every caller that passes an empty input crashes",
+    }
+    const finding = { signature: "src/a.ts:null-deref", severity: "high", status: "open", ...entries } as const
+
+    async function started() {
+      const project = Project.withCommit()
+      project.write("src/a.ts", "export const a = 2\n")
+      const harness = await createHarness(project, { gates: ["true"] })
+      const run = await harness.call("rig_evidence", { action: "start", skill: "rig-challenge", paths: ["src"] })
+      const ledger = project.path(`.opencode-rig/runs/rig-challenge/${run.metadata.run_id}/loop.jsonl`)
+      const call = (action: string, extra: Record<string, unknown>) =>
+        harness.call("rig_loop", { action, reviewer: "rig-challenger", ...extra })
+      return { ledger, call }
+    }
+
+    it("records the declared scope and needs a full round after a clean delta round", async () => {
+      const { ledger, call } = await started()
+      await call("start", { scope: "full", findings: [finding] })
+      const closed = { ...finding, status: "fixed" }
+      const delta = await call("append", { scope: "delta", findings: [closed] })
+      expect(delta.metadata.converged).toBe(false)
+      expect(delta.content).toContain("delta-unconfirmed")
+      expect(delta.content).toContain("Shares round 2 (delta, baseline)")
+      await expect(call("finalize", { stop_reason: "converged" })).rejects.toThrow("delta-unconfirmed")
+      const full = await call("append", { scope: "full", findings: [closed] })
+      expect(full.metadata.converged).toBe(true)
+      await call("finalize", { stop_reason: "converged" })
+      expect(readLoop(ledger).map((row) => row.scope)).toEqual(["full", "delta", "full", undefined])
+      expect(latestPerRound(readLoop(ledger)).map((row) => row.scope)).toEqual(["full", "delta", "full"])
+    })
+
+    it("keeps rounds without a scope unscoped", async () => {
+      const { ledger, call } = await started()
+      await call("start", { findings: [finding] })
+      await call("append", { findings: [{ ...finding, status: "fixed" }] })
+      expect(readLoop(ledger).every((row) => !("scope" in row))).toBe(true)
+    })
+
+    it("rejects an unknown scope without writing the round", async () => {
+      const { ledger, call } = await started()
+      await expect(call("start", { scope: "partial", findings: [finding] })).rejects.toThrow("invalid-loop-scope")
+      expect(readLoop(ledger)).toEqual([])
+    })
+  })
+
+  it("refuses a ledger that mixes scoped and unscoped rounds", () => {
+    expect(() => progress([record(1, nits(100)), scoped(2, "full", nits(10)), record(3, nits(40))])).toThrow(
+      "loop-scope-mixed",
+    )
+    expect(() => progress([scoped(1, "delta", nits(0)), record(2, nits(0))])).toThrow("loop-scope-mixed")
   })
 })

@@ -43,7 +43,10 @@ _EXPECTED_HOOKS = {
     "write-guard.js",
 }
 
-_LEGACY_ALLOW = {"Bash(gh api repos/*:*)", "Bash(uv pip install:*)"} | RETIRED_SHELL_ALLOWS
+#: Allow entry whose ``*`` also matched ``--hostname <host>`` and ``-F key=@file``; setup removes it and foundry's read
+#: lane replaces it.
+_SEARCH_ALLOW = "Bash(gh api search/*)"
+_LEGACY_ALLOW = {"Bash(gh api repos/*:*)", _SEARCH_ALLOW, "Bash(uv pip install:*)"} | RETIRED_SHELL_ALLOWS
 _USER_ALLOW = _TRIMMED_ALLOWS | {"Bash(custom-reader:*)"}
 _USER_DENY = {"Bash(gh pr merge:*)", "Bash(git branch -D:*)", "Bash(custom-writer:*)"}
 _EXISTING_SETTINGS = {
@@ -102,9 +105,8 @@ class TestStandaloneAllowList:
         injection write through ``gh`` or delete refs without a question, so none may reappear in the shipped list.
         """
         allow = _shipped("allow")
-        assert (_TRIMMED_ALLOWS | RETIRED_SHELL_ALLOWS).isdisjoint(allow)
+        assert (_TRIMMED_ALLOWS | RETIRED_SHELL_ALLOWS | {_SEARCH_ALLOW}).isdisjoint(allow)
         assert {"Bash(python:*)", "Bash(node --check:*)", "Bash(find .temp*)"} <= set(allow)
-        assert "Bash(gh api search/*)" in allow
 
 
 class TestHookInventory:
@@ -192,7 +194,7 @@ class TestUpgradeGuidance:
         readme = (_PLUGIN / "README.md").read_text(encoding="utf-8")
         setup = (_PLUGIN / "skills/setup/SKILL.md").read_text(encoding="utf-8")
         assert "oss ships no git/gh guard" in readme
-        assert "Existing settings keep these four allow entries" in readme
+        assert "removes an existing `Bash(gh api search/*)` entry" in readme
         assert all(f"`{entry}`" in readme for entry in _TRIMMED_ALLOWS)
         assert "stale gh deny entries from older versions: run /foundry:setup" in setup
         assert "nothing replaces it" in setup
@@ -204,9 +206,8 @@ class TestEcosystemSearch:
     def test_uses_path_first_explicit_get(self) -> None:
         """Search examples keep fields read-only while matching the standalone search API permission prefix.
 
-        Both examples must start ``gh api search/code --method GET`` and only then add ``--field``, so the shipped
-        ``Bash(gh api search/*)`` allow entry matches them and the explicit GET stops ``--field`` turning them into a
-        POST.
+        Both examples must start ``gh api search/code --method GET`` and only then add ``--field``, so foundry's gh read
+        lane frees them (no allow entry ships any more) and the explicit GET stops ``--field`` turning them into a POST.
         """
         commands = _search_commands()
         assert len(commands) == 2

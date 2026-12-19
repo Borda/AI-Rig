@@ -75,7 +75,7 @@ printf '%s\n' "$REQUEST"
 ```
 
 2. Verify release per Batch step 6 before the question, including a killed session's runtime. Then run the contract block below so a compaction while the question waits, or in the batch after it, resumes from state.
-3. Read the printed `QUESTION=` file with the Read tool. Call `AskUserQuestion` with that text unchanged as the question, header `colab-run`, options exactly `Approve` then `Decline` (one-line descriptions: allocate and upload as shown / no Colab), single select. Append nothing: no idle `/compact` hint, no summary, no confidence markers. No interactive user → apply step 5 as for Decline; never allocate.
+3. Read the printed `QUESTION=` file with the Read tool. Call `AskUserQuestion` with that text unchanged as the question, header `colab-run`, options exactly `Approve once`, `Approve session` then `Decline` (one-line descriptions: this request only / this request and later requests of the run within the same hardware and limits / no Colab), single select. `request` printing `APPROVAL=session` means an earlier `Approve session` covers it: skip this question. Append nothing: no idle `/compact` hint, no summary, no confidence markers. No interactive user → apply step 5 as for Decline; never allocate.
 4. `Approve` → continue where the approval was needed.
 5. `Decline`:
    - fresh run whose route block printed `AUTO=1` → run the Clear refusal block below. Require it to succeed, then run the local fallback block.

@@ -117,7 +117,7 @@ cp ~/.claude/settings.json "$HOME/.claude/settings.json.bak-develop-${SETUP_BAK_
 
 Report: "Backed up ~/.claude/settings.json → ~/.claude/settings.json.bak-<timestamp>"
 
-Before merging, remove exactly the entries in `permissions-allow-retired.json`: the obsolete `Bash(gh api repos/*:*)` entry and the broad `Bash(claude:*)`, `Bash(find:*)`, `Bash(node:*)`, `Bash(sed:*)` and `Bash(eval:*)` shell grants. Nothing replaces those retired entries. Preserve every other user allow entry, all deny entries, and unrelated settings, including existing repository API, GraphQL, branch and tag allows that foundry may also have installed.
+Before merging, remove exactly the entries in `permissions-allow-retired.json`: the obsolete `Bash(gh api repos/*:*)` entry, `Bash(gh api search/*)` (its `*` also matched `--hostname <host>` and `-F key=@file`; with foundry installed its gh read lane frees plain search reads, without it they prompt) and the broad `Bash(claude:*)`, `Bash(find:*)`, `Bash(node:*)`, `Bash(sed:*)` and `Bash(eval:*)` shell grants. Nothing replaces those retired entries. Preserve every other user allow entry, all deny entries, and unrelated settings, including existing branch and tag allows that foundry may also have installed.
 
 Writes merged `permissions.allow` and `permissions.deny` arrays via `merge_settings_permissions.py` — one atomic write covers both arrays, so allow never lands without deny. A missing or invalid shipped file aborts the block with settings unchanged:
 

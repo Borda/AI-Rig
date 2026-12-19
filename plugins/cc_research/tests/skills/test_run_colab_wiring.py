@@ -330,11 +330,12 @@ def test_resume_measures_pending_colab_iteration_before_reverting() -> None:
 
 
 def test_colab_question_is_asked_unchanged_with_fixed_options() -> None:
-    """The approval question is the helper's file text, header ``colab-run``, options Approve then Decline."""
+    """The approval question is the helper's file text, header ``colab-run``, options Approve once, Approve session,
+    Decline."""
     step = next(line for line in _text("modes/colab-setup.md").splitlines() if line.startswith("3. Read the printed"))
     assert "unchanged" in step
     assert "header `colab-run`" in step
-    assert "`Approve` then `Decline`" in step
+    assert "`Approve once`, `Approve session` then `Decline`" in step
     assert "Append nothing" in step
     assert "/compact" in step
 
@@ -1020,7 +1021,7 @@ def test_run_diagram_places_colab_approval_before_iteration_metric() -> None:
     rows = list(root.iter(f"{ns}text"))
     gate = next(item for item in rows if item.text == "colab-run")
     cells = {"".join(item.itertext()) for item in rows if item.get("y") == gate.get("y")}
-    assert {"colab-run", "Colab at R2", "Approve / Decline"} <= cells
+    assert {"colab-run", "Colab at R2", "Once · Session · Decline"} <= cells
 
 
 def test_locked_block_cutoff_counts_replies_across_holders() -> None:

@@ -1153,6 +1153,88 @@ def test_upstream_review_keeps_pr_verdict_after_branch_rename(tmp_path: Path, pr
     ]
 
 
+def _upstream_review(repo: Path) -> list[str]:
+    """Return the reader's output lines for the one review report under ``repo``."""
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(_PLUGIN / "bin/check_scheduled_removal.py"),
+            "--repo-root",
+            str(repo),
+            "--upstream-review",
+            "--branch=feature",
+        ],
+        capture_output=True,
+        timeout=60,
+        check=True,
+    )
+    return completed.stdout.decode("utf-8").splitlines()
+
+
+def _write_review(repo: Path, findings: str | None) -> None:
+    """Write a published report with an optional ``findings.jsonl`` beside it."""
+    run_dir = repo / ".reports/review/pr-7/run-001"
+    run_dir.mkdir(parents=True)
+    (run_dir / "review-report.md").write_text("Branch: feature\nOutcome: MINOR_EDITS\n", encoding="utf-8")
+    if findings is not None:
+        (run_dir / "findings.jsonl").write_text(findings, encoding="utf-8")
+
+
+def test_upstream_review_lists_each_finding_with_severity_and_location(tmp_path: Path) -> None:
+    """A non-blocking review still hands every published finding to the audit with its own severity."""
+    rows = [
+        {"id": "arch-1", "severity": "Medium", "title": "backend drops value", "file": "src/a.py", "line": 12},
+        {"id": "qa-2", "severity": "low", "title": "missing\ttest  case", "file": "src/b.py"},
+        {"id": "doc-3", "severity": "cosmetic", "title": "typo"},
+    ]
+    _write_review(tmp_path, "".join(json.dumps(row) + "\n" for row in rows) + "\n")
+
+    assert _upstream_review(tmp_path) == [
+        "REVIEW_FILE=.reports/review/pr-7/run-001/review-report.md",
+        "REVIEW_OUTCOME=MINOR_EDITS",
+        "REVIEW_FINDING=arch-1\tmedium\tsrc/a.py:12\tbackend drops value",
+        "REVIEW_FINDING=qa-2\tlow\tsrc/b.py\tmissing test case",
+        "REVIEW_FINDING=doc-3\tcosmetic\t-\ttypo",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        pytest.param('{"id": "a", "severity": "high", "title": "t"}\nnot json\n', "line 2 is not JSON", id="bad-json"),
+        pytest.param(
+            '{"id": "a", "severity": "urgent", "title": "t"}\n', "line 1 has an unknown severity", id="severity"
+        ),
+        pytest.param('{"id": "", "severity": "high", "title": "t"}\n', "line 1 lacks an id", id="no-id"),
+        pytest.param('{"id": "a", "severity": "high"}\n', "line 1 lacks a title", id="no-title"),
+        pytest.param(
+            '{"id": "a", "severity": "high", "title": "t"}\n{"id": "a", "severity": "low", "title": "u"}\n',
+            "line 2 repeats the id 'a'",
+            id="duplicate-id",
+        ),
+    ],
+)
+def test_upstream_review_unreadable_findings_keep_only_the_verdict(tmp_path: Path, content: str, reason: str) -> None:
+    """An unreadable findings file lists no finding and adds no incomplete-evidence stop."""
+    _write_review(tmp_path, content)
+
+    assert _upstream_review(tmp_path) == [
+        "REVIEW_FILE=.reports/review/pr-7/run-001/review-report.md",
+        "REVIEW_OUTCOME=MINOR_EDITS",
+        f"upstream-review-findings: unreadable ({reason})",
+    ]
+
+
+def test_upstream_review_without_findings_file_prints_only_the_verdict(tmp_path: Path) -> None:
+    """A report with no findings file keeps the verdict-only output."""
+    _write_review(tmp_path, None)
+
+    assert _upstream_review(tmp_path) == [
+        "REVIEW_FILE=.reports/review/pr-7/run-001/review-report.md",
+        "REVIEW_OUTCOME=MINOR_EDITS",
+    ]
+
+
 @pytest.mark.parametrize(
     "link",
     [

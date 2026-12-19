@@ -62,6 +62,21 @@ def test_neutralise_closers_breaks_every_variant(closer: str) -> None:
     assert all("&#8288;" in found.group(0) for found in _LOOKALIKE.finditer(out))
 
 
+@pytest.mark.parametrize(
+    "closer",
+    [
+        pytest.param("end untrusted", id="literal"),
+        pytest.param("END   UNTRUSTED", id="upper-case-repeated-space"),
+        pytest.param("end&#32;untrusted", id="decimal-reference"),
+        pytest.param("enduntrusted", id="no-separator"),
+    ],
+)
+def test_neutralise_closers_joined_form_names_the_rule_spelling(closer: str) -> None:
+    """``keep_separator=False`` yields the one spelling the untrusted-content rule names, whatever the input."""
+    out = untrusted_wrap.neutralise_closers(f"a {closer} b", keep_separator=False)
+    assert out == "a end&#8288;untrusted b"
+
+
 def test_wrap_has_matching_fresh_token_and_verbatim_body() -> None:
     """Both markers carry one token and the body is otherwise unchanged."""
     out = untrusted_wrap.wrap_untrusted("line one\nline two\n", "github issue body")

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.40.2
+
+- **GitHub search allow**: the shipped allow list no longer pre-approves `gh api search/*`, whose `*` also matched `--hostname <host>` and `-F key=@file` (file contents sent to a named host). `/research:setup` removes the entry from existing settings. With foundry installed its gh read lane still frees plain `gh api search/` reads; without it they now prompt.
+- **Untrusted fence**: papers fenced for `/research:verify` now defuse a closing marker spelled with a numeric character reference as well as upper-case and repeated-space forms, through the one shared neutraliser instead of a private regex.
+- **Loop review scope**: every round of a convergence ledger now declares its review `scope`, `full` or `delta` (ledger schema 4; schemas 2 and 3 load and record as before). A round is compared only with the latest earlier round of the same scope, so a delta review that shrinks by construction no longer reads as convergence and a full review after delta reviews is held against the last full review; two consecutive slow readings of one scope still stop the loop. A delta review with nothing open reads `delta-unconfirmed` and is never clean or early-stop eligible: a full review must confirm it. The `--progress` share lines name the round they compare with.
+- The Colab approval question in `/research:run` offers `Approve once`, `Approve session` and `Decline`; `Approve session` skips the question for later requests of the run within the same hardware and limits (see the colab-session changelog).
+
 ## 0.40.1
 
 - **Judge and sweep integrity**: an approved metric command can no longer redirect `judge` or `sweep` by rewriting session files; `judge` checks its program, run directory and bytes against the values printed before the command ran, and `sweep` checks or re-derives its token, output path, flags and prompt directory; `sweep` reads its goal and arguments from a captured file instead of a command substitution, so an apostrophe, backtick or unbalanced parenthesis in the request no longer breaks the step on macOS `bash` 3.2, a bare `--` ends option binding, and an altered token is rejected before state is refreshed.

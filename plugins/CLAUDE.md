@@ -282,7 +282,7 @@ Per-plugin version in `.claude-plugin/plugin.json`, space `0.X.Y`. The changelog
 
 | Entry kind | Bump |
 | -- | -- |
-| Fix, or behaviour users already expected but did not get | `Y` |
+| Fix, behaviour users already expected but did not get, or an improvement to an existing capability (a new option on an existing question, a field, flag or schema revision only helper scripts read or write) | `Y` |
 | New capability, agent, skill or user-invoked flag, or designed behaviour users would not have expected | `X` |
 | No entry: SVG diagrams, docs, tests, internal refactor or cleanup | none — skip |
 
@@ -290,6 +290,7 @@ Per-plugin version in `.claude-plugin/plugin.json`, space `0.X.Y`. The changelog
 
 > **Rule:** user expectation decides, never size. Ask "would a user already have expected this?" Yes → `Y`, even for a large rewrite that finally delivers it. No → `X`, even when small. Only entries for changes this commit lands count; no `## Unreleased` section → no bump. A change that deserves an entry but has none is a changelog defect: add the entry, then classify. Classify from the changelog and `git diff HEAD --name-only`, never the full diff.
 >
+> - `X` needs something the user newly invokes or chooses: a skill, agent, user-invoked flag or capability that did not exist. Refining one that exists stays `Y` (commit type `refine`), however many files or schema revisions it touches; a ledger field or schema revision is never a user-invoked flag.
 > - Bump once per commit at the highest-magnitude entry: both `Y`- and `X`-class changes → bump `X` only, reset `Y` to `0`.
 > - Read baseline via `git show HEAD:<plugin-path>/.claude-plugin/plugin.json | grep version`, never from disk. If on-disk differs from HEAD, still calculate the bump from HEAD: an on-disk value equal to the result already landed **for this pending commit** (do not bump again), any other value is reset to the result.
 > - Scope is the commit, never the session: splitting one session's work into N commits means N bumps for every plugin each commit touches, each derived from the preceding commit.

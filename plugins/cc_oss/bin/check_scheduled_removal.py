@@ -15,6 +15,8 @@ Usage:
 
 Outputs:
     Print scheduled-removal candidates or a lookup status, or the selected review path and its verdict fields.
+    For a ``review-report.md`` review, also print one ``REVIEW_FINDING=`` row per published ``findings.jsonl`` finding
+    (id, severity, location, title, tab-separated), or ``upstream-review-findings: unreadable (...)`` for a bad file.
 
 Failure:
     Invalid lookup values or Git failures make the pinned scan inconclusive. An unparsable blob
@@ -56,6 +58,10 @@ _REVIEW_VERDICTS = {
     "Recommendation": _SOURCE_VERDICTS
     | {"accept-as-is", "minor-changes", "needs-more-work", "insufficient-but-promising", "reject", "not-aligned"},
 }
+#: Severity words of a published ``findings.jsonl`` row, matching ``find_review_report.FINDING_SEVERITIES``.
+_FINDING_SEVERITIES = ("critical", "high", "medium", "low", "cosmetic")
+_MAX_FINDINGS_BYTES = 2_000_000
+_MAX_TITLE_CHARS = 200
 _REVIEW_PR_URL = re.compile(r"https?://[^/\s]+/[^/\s]+/[^/\s]+/pull/[1-9][0-9]*")
 
 
@@ -575,6 +581,53 @@ def _latest_upstream_review(
     return latest.get(False)
 
 
+def _printable(value: object) -> str:
+    """Return one printable line of text: whitespace collapsed, anything unprintable escaped."""
+    text = " ".join(str(value).split())
+    return text if text.isprintable() else ascii(text)
+
+
+def _review_findings(root: Path, relative: Path) -> list[str]:
+    """Return one tab-separated row per finding of the published ``findings.jsonl`` beside a review report.
+
+    Raises:
+        ValueError: The file is unreadable, too large or holds a row the audit cannot classify.
+    """
+    sibling = relative.with_name("findings.jsonl")
+    resolved = _resolve_review_path(root, sibling)
+    if resolved is None:
+        return []
+    if resolved[1].st_size > _MAX_FINDINGS_BYTES:
+        raise ValueError("file is too large")
+    rows: list[str] = []
+    seen: set[str] = set()
+    for number, line in enumerate(_read_review(root, sibling, *resolved).splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            raise ValueError(f"line {number} is not JSON") from None
+        if not isinstance(record, dict):
+            raise ValueError(f"line {number} is not an object")
+        identifier = _printable(record["id"]) if isinstance(record.get("id"), str) else ""
+        severity = str(record.get("severity", "")).strip().lower()
+        title = _printable(record["title"]) if isinstance(record.get("title"), str) else ""
+        for label, value in (("an id", identifier), ("a title", title)):
+            if not value:
+                raise ValueError(f"line {number} lacks {label}")
+        if severity not in _FINDING_SEVERITIES:
+            raise ValueError(f"line {number} has an unknown severity")
+        if identifier in seen:
+            raise ValueError(f"line {number} repeats the id {identifier!r}")
+        seen.add(identifier)
+        location = _printable(record["file"]) if isinstance(record.get("file"), str) else ""
+        if location and isinstance(record.get("line"), int) and not isinstance(record["line"], bool):
+            location = f"{location}:{record['line']}"
+        rows.append(f"REVIEW_FINDING={identifier}\t{severity}\t{location or '-'}\t{title[:_MAX_TITLE_CHARS]}")
+    return rows
+
+
 def _print_upstream_review(repo_root: Path, branch: str, pr: str, pr_url: str) -> None:
     """Print the selected review's fields and diagnostics for incomplete evidence."""
     try:
@@ -604,6 +657,15 @@ def _print_upstream_review(repo_root: Path, branch: str, pr: str, pr_url: str) -
     for field, key in fields.items():
         value = values.get(field, "")
         print(f"{key}={value if not value or value.isprintable() else ascii(value)}")
+    if relative.name != "review-report.md":
+        return
+    # An unreadable findings file keeps the verdict row alone and adds no incomplete-evidence stop.
+    try:
+        rows = _review_findings(root, relative)
+    except (OSError, ValueError) as exc:
+        print(f"upstream-review-findings: unreadable ({_printable(exc)})")
+        return
+    print(*rows, sep="\n", end="\n" if rows else "")
 
 
 def main(argv: list[str] | None = None) -> int:

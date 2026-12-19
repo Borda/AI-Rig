@@ -668,7 +668,7 @@ Flag mark = output produced only when flag passed. ¹ Full guide when breaking c
 - **Required gate**: a failing `push`, pull-request or merge-queue run on the release head (or one whose event cannot be read) keeps the release not ready until it is fixed. It is never offered for a waiver and never deferred, even when the failure predates the release, and it does not stop artifact writing. A failing run of another event there, such as a scheduled or manual one, is a release-scope finding you can fix or waive. The audit lists the head runs by commit; a head with no finished required run is a warning, not a block. Failing CI runs on older commits are ordinary findings.
 - Every finding gets a stable ID (`R1`, `R2`, … for release scope, `P1`, … for pre-existing), and severities are counted as critical, high, medium and low (a nit counts as low).
 - `audit` never asks for a finding waiver: `READY` means every mandatory check completed and no release-scope finding is open. `notes` and `prepare` write their artifacts first and end with one closing question for every release-scope finding still open (`Waive` or `Stop`; `Stop` keeps the written files). Only what stopped a run before still asks earlier: `critical` findings before `prepare` writes anything, a critical off-scope changelog row, a doc that still reads as unreleased, and a `critical` or `high` draft-review finding that survives its rounds. A version not yet bumped is never asked about; it stays open until the bump step, or until you waive it by name. A check that could not run is reported incomplete and cannot be waived.
-- Every final reply ends its findings with two rows, `Release scope` and `Pre-existing`, giving counts by severity, how many are resolved, waived, open or deferred, and the next action. The upstream review and Codex rows in the readiness table report coverage only.
+- Every final reply ends its findings with two rows, `Release scope` and `Pre-existing`, giving counts by severity, how many are resolved, waived, open or deferred, and the next action. The upstream review and Codex rows in the readiness table report coverage only. The audit lists each finding of a matching review report with its own ID, severity and class, re-checked at the pinned release head, instead of one row for the review's verdict; an unreadable findings file keeps the single verdict row.
 
 **Boundaries**
 
@@ -918,7 +918,7 @@ The blueprint and sentinel classifiers treat command-table names inside fixed or
 - Deny covers destructive shell and git commands (`rm -rf`, `sudo`, `ssh`, `chmod 777`, force-push, `claude --dangerously-skip-permissions`) and the `curl` write verbs the broad `Bash(curl:*)` allowance would otherwise reach. Deny entries are prefix matches, so they stop the documented command forms rather than every possible flag ordering.
 - `/oss:setup` (Step 5) merges both files into `~/.claude/settings.json` additively and idempotently.
   - It also removes allow entries earlier oss versions shipped (listed in `.claude-plugin/permissions-allow-retired.json`, applied through `--drop-allow-file`):
-    - `Bash(gh api repos/*:*)`, `Bash(uv pip install:*)`;
+    - `Bash(gh api repos/*:*)`, `Bash(gh api search/*)`, `Bash(uv pip install:*)`;
     - the broad `Bash(claude:*)`, `Bash(find:*)`, `Bash(node:*)`, `Bash(sed:*)` and `Bash(eval:*)`;
     - the former PR-number `sed -nE` grant whose regex `*` read as wildcards (`bin/extract_review_pr.py` replaces it).
   - Retirement matches exact rule text, so an identical user-authored entry is removed too.
@@ -928,8 +928,8 @@ The blueprint and sentinel classifiers treat command-table names inside fixed or
 **Git/GitHub permissions**
 
 - oss ships no git/gh guard; the guard ships only in `foundry` (requires `foundry` plugin).
-- The OSS allow list omits `Bash(gh api repos/*)`, `Bash(gh api graphql:*)`, `Bash(git branch:*)` and `Bash(git tag:*)`, so a fresh standalone install leaves API writes and local branch/tag deletion to normal permission handling.
-- Existing settings keep these four allow entries after an upgrade: `/oss:setup` preserves them because foundry also ships them.
+- The OSS allow list ships no `gh api` entry (`Bash(gh api repos/*)`, `Bash(gh api graphql:*)` and `Bash(gh api search/*)` also matched writes, `--hostname <host>` or `-F key=@file`) and omits `Bash(git branch:*)` and `Bash(git tag:*)`, so a fresh standalone install leaves every `gh api` call and local branch/tag deletion to normal permission handling. With foundry installed, its gh read lane frees plain `gh api` reads (requires `foundry` plugin).
+- `/oss:setup` removes an existing `Bash(gh api search/*)` entry. It preserves existing `Bash(git branch:*)` and `Bash(git tag:*)` entries because foundry also ships them, and leaves a `Bash(gh api repos/*)` or `Bash(gh api graphql:*)` entry for `/foundry:setup` to remove.
 - Without foundry, remove those entries from your settings to restore normal prompts for these operations.
 - Stale gh deny entries from older versions are scrubbed only by `/foundry:setup` (requires `foundry` plugin).
 

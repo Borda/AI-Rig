@@ -92,6 +92,8 @@ import {
   convergence,
   latestRecord,
   LOOP_SCHEMA,
+  LOOP_SCOPES,
+  type LoopScope,
   progress,
   readLoop,
   renderProgressTable,
@@ -486,6 +488,7 @@ interface LoopInput {
   readonly run_id?: string
   readonly reviewer?: string
   readonly source_digest?: string
+  readonly scope?: LoopScope
   readonly findings?: readonly LoopFinding[]
   readonly stop_reason?: StopReason
   readonly note?: string
@@ -689,6 +692,12 @@ const LOOP_INPUT = {
     run_id: { type: "string", description: "Run that owns the ledger (rig-challenge or rig-implement)." },
     reviewer: { type: "string", description: "Independent challenger identity for this round." },
     source_digest: { type: "string", description: "Digest the round assessed. Defaults to the run scope digest." },
+    scope: {
+      type: "string",
+      enum: [...LOOP_SCOPES],
+      description:
+        "Review scope of this round: full covers the whole change, delta only code changed since the previous round. A round is compared only with the latest earlier round of the same scope; a delta round is never clean. Omit for an unscoped round.",
+    },
     findings: {
       type: "array",
       items: {
@@ -1713,6 +1722,7 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
             round: 1,
             reviewer,
             source_digest: input.source_digest ?? run.scope.digest,
+            ...(input.scope ? { scope: input.scope } : {}),
             findings: findingList,
             weighted: residue.weighted,
           })
@@ -1747,6 +1757,7 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
             round: last.round + 1,
             reviewer,
             source_digest: input.source_digest ?? run.scope.digest,
+            ...(input.scope ? { scope: input.scope } : {}),
             findings: findingList,
             weighted: residue.weighted,
           }

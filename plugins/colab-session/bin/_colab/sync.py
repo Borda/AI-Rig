@@ -74,7 +74,14 @@ def _renew_scope(ctx: Ctx, state: StateFile, request: Request, pack: Pack, why: 
     now = ctx.host.clock()
     figures = _figures(_question_block(ctx, state, now), files, size, auto=request.figures.auto, now=now)
     renewed = _write_request(ctx, state, scope, figures, request.shown)
-    raise Refused(f"{why}; a new request needs the user's answer", "APPROVAL=needed", *_request_lines(ctx, renewed))
+    from .approval import covered_lines  # approval imports the modules this one imports
+
+    raise Refused(
+        f"{why}; a new request needs the user's answer",
+        "APPROVAL=needed",
+        *_request_lines(ctx, renewed),
+        *covered_lines(ctx, state, renewed),
+    )
 
 
 def _uncovered(scope: Scope, pack: Pack) -> list[str]:

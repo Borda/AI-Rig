@@ -19,16 +19,18 @@ Before the baseline, the parent records the threat model and closed lists for `c
 
 ## Decision
 
-Compare the open weighted total to the immediately preceding validated round.
+Compare the open weighted total to the comparable round: the latest earlier validated round of the same review scope.
 
-- Zero is clean, including at baseline. Otherwise a score at most half the previous score passes the convergence check.
-- A smaller decrease is `slow`. Change the fix approach and apply the tactics for all exceeded shares first. Two consecutive slow rounds stop with `slow` and require the same handoff and user decision as a plateau.
+- A round may declare `scope`: `full` (the whole change) or `delta` (only code changed since the previous round). The first round of a scope is its baseline, with no ratio and no stop from the score. A run declares a scope on every round or on none; mixing the two is refused as `loop-scope-mixed`, and a ledger without scopes compares each round with the previous one. A delta round after `delta-unconfirmed` that reports any finding reads as an increase and stops, so run the full round first. The scope is the parent's declaration: the ledger cannot prove a `delta` round covered only the changed code, so declare `delta` only when the brief limits the review that way.
+- Zero is clean, including at baseline, except in a delta round. Otherwise a score at most half the comparable score passes the convergence check.
+- A delta round never ends the loop. With nothing open it reads `delta-unconfirmed`, and after a halving it still reads not converged: a full round must confirm the change.
+- A smaller decrease is `slow`. Change the fix approach and apply the tactics for all exceeded shares first. Two consecutive slow readings of one scope stop with `slow` and require the same handoff and user decision as a plateau; a slow reading of the other scope in between neither breaks nor extends the run.
 - Equal totals are a plateau and stop the loop.
 - An increase is non-convergence and stops the loop.
 
 A new finding never resets prior signatures, history, or the baseline. A signature is the changed file plus a normalized invariant, not a line number.
 
-Check plateau kind every round, regardless of score. Baseline and clean rounds read `none`. All repeated open identities read `stuck`, all new read `whack-a-mole`, and a combination reads `mixed`. Two consecutive `whack-a-mole` rounds or any open regression introduced by the previous resolver edit override convergence. Stop patching and put a structural alternative to the user. Record `authority-required` with a note unless consecutive slow rounds already require `slow`. Include all triggers in the handoff.
+Check plateau kind every round, regardless of score. Baseline and clean rounds read `none`. All repeated open identities read `stuck`, all new read `whack-a-mole`, and a combination reads `mixed`. Two consecutive `whack-a-mole` rounds or any open regression introduced by the previous resolver edit override convergence. These checks compare each round with the immediately previous round, whatever its scope. Stop patching and put a structural alternative to the user. Record `authority-required` with a note unless consecutive slow rounds already require `slow`. Include all triggers in the handoff.
 
 ## Progress table
 
@@ -40,7 +42,7 @@ Shares round 1: no previous open count; plateau-kind: none
 
 Each severity cell shows `old + new`. A match on signature, `invariant:` text or the pair of optional `class:` and `component:` evidence lines in any earlier validated round counts as old, even if previously closed. Keep every row. Print the table and legend at the end of every validated round before fixes, the next dispatch, or a stop.
 
-Divide each count by the previous open count. A dash means no denominator. Exclude `origin: original-change` from all shares. Count each remaining open finding once, giving OLD priority. Regression stops still apply to repeated identities. Apply every exceeded limit before proceeding, including after approval to resume.
+Divide each count by the open count of the comparable round. A scoped round's shares line names its scope and that round, for example `Shares round 5 (full, vs round 2): …`, or `(delta, baseline)` when it has none. A dash means no denominator. Exclude `origin: original-change` from all shares. Count each remaining open finding once, giving OLD priority. Regression stops still apply to repeated identities. Apply every exceeded limit before proceeding, including after approval to resume.
 
 - **OLD above 15%** covers repeated identities. Stop instance fixes for that component and class. Establish root-cause evidence and ask for a redesign on the third occurrence.
 - **INDUCED above 20%** covers new findings with `origin: resolver-edit`. Halve the source lines allowed per finding. Before another full review, each fix needs one sweep of sibling write sites per defect class, a rerun of every earlier `probe:` and a clean independent review of the fix delta alone.

@@ -502,8 +502,8 @@ class TestOutcomeChecks:
             ),
             pytest.param(
                 "adversarial_loop",
-                "elif score == previous_score:",
-                "elif score >= previous_score * 0.75:",
+                "elif score == base:",
+                "elif score >= base * 0.75:",
                 "incremental-review",
                 id="small-score-drop-rejected",
             ),

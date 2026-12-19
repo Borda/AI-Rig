@@ -1,5 +1,6 @@
 [
   "Bash(gh api repos/*:*)",
+  "Bash(gh api search/*)",
   "Bash(uv pip install:*)",
   "Bash(claude:*)",
   "Bash(find:*)",

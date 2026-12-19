@@ -18,7 +18,6 @@
   "Bash(find ~/.claude/plugins/cache -maxdepth 5 -path \"*/foundry/*/agents/sw-engineer.md\")",
   "Bash(find ~/.claude/plugins/cache -maxdepth 5 -path \"*/foundry/*/agents/web-explorer.md\")",
   "Bash(find ~/.claude/plugins/cache -path \"*/foundry*\" -name \"solution-architect.md\")",
-  "Bash(gh api search/*)",
   "Bash(gh auth status:*)",
   "Bash(gh issue list:*)",
   "Bash(gh issue view:*)",

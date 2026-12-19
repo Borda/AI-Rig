@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.76.2
+
+- **GitHub search allow**: the shipped allow list no longer pre-approves `gh api search/*`, whose `*` also matched `--hostname <host>` and `-F key=@file` (file contents sent to a named host). `/oss:setup` removes the entry from existing settings. With foundry installed its gh read lane still frees the plain `gh api search/code --method GET` calls of the ecosystem mode; without it they now prompt.
+- **Loop review scope**: every round of a convergence ledger now declares its review `scope`, `full` or `delta` (ledger schema 4; schemas 2 and 3 load and record as before). A round is compared only with the latest earlier round of the same scope, so a delta review that shrinks by construction no longer reads as convergence and a full review after delta reviews is held against the last full review; two consecutive slow readings of one scope still stop the loop. A delta review with nothing open reads `delta-unconfirmed` and is never clean or early-stop eligible: a full review must confirm it. The `--progress` share lines name the round they compare with.
+- **Upstream review findings in the release audit**: the audit lists every finding of a matching `/oss:review` report with its own ID, severity and class, re-checked at the pinned release head, so open medium and low findings of a `MINOR_EDITS` review count and one waiver no longer covers a whole `MAJOR_REVISION` review. A finding already gone at the head is resolved; one in a file the range never touched, present at the baseline, is pre-existing. `REJECT` and an unreadable findings file keep the single verdict row and add no new stop.
+
 ## 0.76.1
 
 - **Dependency checks** recognize Python negation and known settings for `autoflake`, `docformatter` and `phmdoctest`. Index overrides, unknown sources and unresolved requirements files still block automatic installation.

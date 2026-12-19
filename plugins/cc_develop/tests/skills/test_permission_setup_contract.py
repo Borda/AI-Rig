@@ -17,6 +17,9 @@ PLUGIN = Path(__file__).resolve().parents[2]
 TRIMMED_ALLOWS = {"Bash(gh api repos/*)", "Bash(gh api graphql:*)", "Bash(git branch:*)", "Bash(git tag:*)"}
 
 RETIRED_SHELL_ALLOWS = {"Bash(find:*)", "Bash(node:*)", "Bash(claude:*)", "Bash(sed:*)", "Bash(eval:*)"}
+#: Allow entry whose ``*`` also matched ``--hostname <host>`` and ``-F key=@file``; setup removes it and foundry's read
+#: lane replaces it.
+SEARCH_ALLOW = "Bash(gh api search/*)"
 
 
 def _shipped_merge_args(skill: str) -> list[str]:
@@ -49,9 +52,8 @@ def test_shipped_permissions_omit_broad_api_branch_and_tag_allows() -> None:
     Besides the four trimmed rules and the retired shell grants, the fixed read-only rules must still be present.
     """
     allow = _shipped("allow")
-    assert not (TRIMMED_ALLOWS | RETIRED_SHELL_ALLOWS).intersection(allow)
+    assert not (TRIMMED_ALLOWS | RETIRED_SHELL_ALLOWS | {SEARCH_ALLOW}).intersection(allow)
     assert {"Bash(python:*)", "Bash(node --check:*)", "Bash(claude plugin list)"} <= set(allow)
-    assert "Bash(gh api search/*)" in allow
     assert "Bash(git status:*)" in allow
 
 
@@ -66,6 +68,7 @@ def test_shipped_permissions_omit_broad_api_branch_and_tag_allows() -> None:
                     "allow": [
                         *sorted(TRIMMED_ALLOWS | RETIRED_SHELL_ALLOWS),
                         "Bash(gh api repos/*:*)",
+                        SEARCH_ALLOW,
                         "Read(private/**)",
                     ],
                     "deny": ["Bash(gh pr merge:*)", "Bash(git branch -D:*)", "Write(private/**)"],
@@ -97,7 +100,7 @@ def test_shipped_merges_preserve_existing_rules_and_are_idempotent(
     result = _merge(args, config)
 
     original = settings.get("permissions", {})
-    obsolete = RETIRED_SHELL_ALLOWS | {"Bash(gh api repos/*:*)"}
+    obsolete = RETIRED_SHELL_ALLOWS | {"Bash(gh api repos/*:*)", SEARCH_ALLOW}
     kept_allow = [rule for rule in original.get("allow", []) if rule not in obsolete]
     expected = {
         "allow": list(dict.fromkeys(kept_allow + _shipped("allow"))),

@@ -40,6 +40,14 @@ export type StopReason = (typeof STOP_REASONS)[number]
  */
 export const LOOP_SCHEMA = 2
 
+/**
+ * Review scope of one round: `full` assesses the whole change under review,
+ * `delta` only the code changed since the previous round's snapshot.
+ */
+export const LOOP_SCOPES = ["full", "delta"] as const
+
+export type LoopScope = (typeof LOOP_SCOPES)[number]
+
 export interface LoopFinding {
   readonly signature: string
   readonly severity: Severity
@@ -60,12 +68,22 @@ export interface LoopRecord {
   readonly source_digest: string
   readonly findings: readonly LoopFinding[]
   readonly weighted: number
+  /**
+   * Optional review scope. A round is compared only with the latest earlier
+   * round of the same scope; rounds without one form a single unscoped class,
+   * so a ledger written before scopes existed compares with the previous round.
+   */
+  readonly scope?: LoopScope
   readonly stop_reason?: StopReason
   readonly note?: string
 }
 
 export interface RoundScore {
   readonly round: number
+  /** Review scope the round declared, absent for an unscoped round. */
+  readonly scope?: LoopScope
+  /** Round a scoped round is compared with; absent for an unscoped round or a baseline for its scope. */
+  readonly base?: number
   readonly weighted: number
   readonly bySeverity: Record<Severity, { old: number; new: number }>
   readonly open: number
@@ -212,11 +230,16 @@ export function validateFindingEntries(
 /**
  * The latest record for each round. Finalization appends a terminal marker with
  * the same round number, so a later record supersedes an earlier one without
- * rewriting history.
+ * rewriting history. A superseding record that declares no scope keeps the
+ * latest scope an earlier record of the same round declared, so a terminal
+ * marker cannot turn a delta round into an unscoped one.
  */
 export function latestPerRound(records: readonly LoopRecord[]): LoopRecord[] {
   const byRound = new Map<number, LoopRecord>()
-  for (const record of records) byRound.set(record.round, record)
+  for (const record of records) {
+    const scope = record.scope ?? byRound.get(record.round)?.scope
+    byRound.set(record.round, scope === record.scope ? record : { ...record, scope })
+  }
   return [...byRound.values()].sort((left, right) => left.round - right.round)
 }
 
@@ -225,10 +248,17 @@ function validatedLoopRounds(records: readonly LoopRecord[]): LoopRecord[] {
   // Check stored order before a replacement row can hide the schema it replaced.
   let seenModernSchema = false
   for (const record of records) {
+    // An unknown scope must not fall back to the unscoped previous-round comparison.
+    const scope: unknown = record.scope
+    if (scope !== undefined && !(LOOP_SCOPES as readonly unknown[]).includes(scope))
+      throw new Error(`invalid-loop-scope: round ${record.round}`)
     if (record.schema !== 1) seenModernSchema = true
     else if (seenModernSchema) throw new Error("loop-schema-downgrade")
   }
   const rounds = latestPerRound(records)
+  // One ledger uses one comparison regime: a scoped round beside an unscoped one would add a free baseline.
+  if (rounds.some((round) => round.scope === undefined) && rounds.some((round) => round.scope !== undefined))
+    throw new Error("loop-scope-mixed")
   const limitedSignatures = new Set<string>()
   let previous: LoopRecord | undefined
   for (const record of rounds) {
@@ -334,8 +364,21 @@ function isSeverityRecord(record: LoopRecord): boolean {
 }
 
 /**
+ * Index of the row that the row at `index` is compared with: the latest
+ * earlier row of the same scope. Rounds without a scope share one unscoped
+ * class, so a ledger written before scopes existed keeps comparing each round
+ * with the previous one. Undefined when the round is a baseline for its scope.
+ */
+function comparableIndex(rows: readonly RoundScore[], index: number, scope: LoopScope | undefined): number | undefined {
+  for (let earlier = index - 1; earlier >= 0; earlier -= 1) if (rows[earlier]?.scope === scope) return earlier
+  return undefined
+}
+
+/**
  * Match identities against earlier rounds only, including closed findings.
  * An old identity takes precedence in the shares, but never hides a regression.
+ * Shares use the open count of the comparable round (see `comparableIndex`);
+ * the plateau kind stays tied to the immediately previous round.
  */
 export function progress(records: readonly LoopRecord[]): RoundScore[] {
   const seen = new Set<string>()
@@ -369,11 +412,25 @@ export function progress(records: readonly LoopRecord[]): RoundScore[] {
       }
     }
     for (const key of current) seen.add(key)
-    const count = previous?.open
+    const baseIndex = comparableIndex(rows, rows.length, record.scope)
+    const base = baseIndex === undefined ? undefined : rows[baseIndex]
+    const count = base?.open
     const shares = count ? { old: old / count, induced: induced / count, missed: missed / count } : undefined
     const repeats = SEVERITIES.reduce((total, severity) => total + bySeverity[severity].old, 0)
     const plateauKind = !previous || !open ? "none" : !repeats ? "whack-a-mole" : repeats === open ? "stuck" : "mixed"
-    rows.push({ round: record.round, weighted, bySeverity, open, shares, plateauKind, regression, unknownOrigins })
+    rows.push({
+      round: record.round,
+      ...(record.scope ? { scope: record.scope } : {}),
+      // Unscoped rows keep their earlier shape; only a scoped row names its comparable round.
+      ...(record.scope && base ? { base: base.round } : {}),
+      weighted,
+      bySeverity,
+      open,
+      shares,
+      plateauKind,
+      regression,
+      unknownOrigins,
+    })
   }
   return rows
 }
@@ -389,7 +446,33 @@ function slow(previous: RoundScore, latest: RoundScore): boolean {
   return latest.weighted < previous.weighted && latest.weighted * 2 > previous.weighted
 }
 
-/** Apply structural stops independently of score, including on a fast decrease. */
+/** Whether the row at `index` reads slow against its comparable round. */
+function slowReading(rows: readonly RoundScore[], index: number): boolean {
+  const latest = rows[index]
+  if (!latest) return false
+  const baseIndex = comparableIndex(rows, index, latest.scope)
+  const base = baseIndex === undefined ? undefined : rows[baseIndex]
+  return base !== undefined && slow(base, latest)
+}
+
+/** Describe a score change; a scoped round also names its scope and comparable round. */
+function describeChange(base: RoundScore | undefined, latest: RoundScore): string {
+  if (!base) return `${latest.weighted} (${latest.scope ?? "unscoped"} baseline)`
+  const change = `${base.weighted} -> ${latest.weighted}`
+  return latest.scope ? `${change} (${latest.scope}, vs round ${base.round})` : change
+}
+
+/**
+ * Apply structural stops independently of score, including on a fast decrease.
+ *
+ * Score readings (slow, converging, plateau, non-converging) compare a round
+ * with its comparable round: the latest earlier round of the same scope, where
+ * rounds without a scope share one unscoped class. Two
+ * consecutive slow readings of one scope stop the loop. A resolver-edit
+ * regression and consecutive whack-a-mole rounds stay tied to the immediately
+ * previous round. A latest `delta` round never converges: with no open
+ * findings it reads `delta-unconfirmed`, and the loop needs a `full` round.
+ */
 export function convergence(rows: readonly RoundScore[]): Convergence {
   if (rows.length === 0) return { converged: false, stop: "unavailable-reviewer", reason: "no validated rounds" }
   // Replay mandatory stops before a later score (including zero) can erase them.
@@ -401,10 +484,11 @@ export function convergence(rows: readonly RoundScore[]): Convergence {
       continue
     }
     const churn = previous.plateauKind === "whack-a-mole" && latest.plateauKind === "whack-a-mole"
-    const change = `${previous.weighted} -> ${latest.weighted}`
-    const before = rows[index - 2]
-    const isSlow = slow(previous, latest)
-    const repeatedSlow = isSlow && before && slow(before, previous)
+    const baseIndex = comparableIndex(rows, index, latest.scope)
+    const change = describeChange(baseIndex === undefined ? undefined : rows[baseIndex], latest)
+    const isSlow = slowReading(rows, index)
+    // The previous reading of the same scope is the comparable round's own reading.
+    const repeatedSlow = isSlow && baseIndex !== undefined && slowReading(rows, baseIndex)
     const triggers = []
     if (latest.regression) triggers.push("resolver-edit regression")
     if (churn) triggers.push("consecutive whack-a-mole rounds")
@@ -423,17 +507,33 @@ export function convergence(rows: readonly RoundScore[]): Convergence {
         reason: `consecutive slow decreases (${change}). Stop for user decision.`,
       }
   }
-  const latest = rows[rows.length - 1]
+  const lastIndex = rows.length - 1
+  const latest = rows[lastIndex]
   if (!latest) return { converged: false, reason: "incomplete history" }
+  const delta = latest.scope === "delta"
+  if (delta && latest.weighted === 0)
+    return {
+      converged: false,
+      reason: "delta-unconfirmed: the delta round has no open findings. Run a full round before ending the loop.",
+    }
   if (latest.weighted === 0) return { converged: true, stop: "converged", reason: "no open findings" }
-  if (rows.length === 1)
-    return { converged: false, reason: "baseline only; convergence needs a second validated round" }
-  const previous = rows[rows.length - 2]
+  const baseIndex = comparableIndex(rows, lastIndex, latest.scope)
+  if (baseIndex === undefined)
+    return {
+      converged: false,
+      reason: latest.scope
+        ? `baseline for ${latest.scope} scope; convergence needs a later ${latest.scope} round${delta ? " and a full round" : ""}`
+        : "baseline only; convergence needs a second validated round",
+    }
+  const previous = rows[baseIndex]
   if (!previous) return { converged: false, reason: "incomplete history" }
-  const change = `${previous.weighted} -> ${latest.weighted}`
+  const change = describeChange(previous, latest)
   if (slow(previous, latest))
     return { converged: false, reason: `slow ${change}. Change tactics before dispatching more fixes.` }
-  if (latest.weighted < previous.weighted) return { converged: true, stop: "converged", reason: change }
+  if (latest.weighted < previous.weighted)
+    return delta
+      ? { converged: false, reason: `${change}. A delta round never ends the loop; run a full round to confirm.` }
+      : { converged: true, stop: "converged", reason: change }
   if (latest.weighted === previous.weighted)
     return { converged: false, stop: "plateau", reason: `weight stayed at ${latest.weighted}` }
   return {
@@ -480,9 +580,12 @@ export function renderProgressTable(rows: readonly RoundScore[]): string {
           `MISSED ${percent(row.shares.missed)}${row.unknownOrigins ? " (origin-unknown)" : ""}`,
         ]
       : ["no previous open count"]
-    return `Shares round ${row.round}: ${parts.join(", ")}; plateau-kind: ${row.plateauKind}`
+    const comparison = row.scope
+      ? ` (${row.scope}, ${row.base === undefined ? "baseline" : `vs round ${row.base}`})`
+      : ""
+    return `Shares round ${row.round}${comparison}: ${parts.join(", ")}; plateau-kind: ${row.plateauKind}`
   })
-  const legend =
-    "Severity cells = old + new. Shares use the previous open count: OLD repeated, INDUCED resolver edits, MISSED coverage gaps (unknown origins included). Original changes are excluded."
+  const scoped = rows.some((row) => row.scope) ? " A scoped round uses the latest earlier round of the same scope." : ""
+  const legend = `Severity cells = old + new. Shares use the previous open count: OLD repeated, INDUCED resolver edits, MISSED coverage gaps (unknown origins included). Original changes are excluded.${scoped}`
   return [header, divider, ...body, "", legend, ...shares, ...tactics(latest)].join("\n")
 }

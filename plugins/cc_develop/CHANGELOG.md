@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.59.2
+
+- **GitHub search allow**: the shipped allow list no longer pre-approves `gh api search/*`, whose `*` also matched `--hostname <host>` and `-F key=@file` (file contents sent to a named host). `/develop:setup` removes the entry from existing settings. With foundry installed its gh read lane still frees plain `gh api search/` reads; without it they now prompt.
+- **Untrusted fence**: fenced issue bodies and CI logs now defuse a closing marker spelled with a numeric character reference as well as upper-case and repeated-space forms, through the one shared neutraliser instead of private regexes.
+- **Loop review scope**: every round of a convergence ledger now declares its review `scope`, `full` or `delta` (ledger schema 4; schemas 2 and 3 load and record as before). A round is compared only with the latest earlier round of the same scope, so a delta review that shrinks by construction no longer reads as convergence and a full review after delta reviews is held against the last full review; two consecutive slow readings of one scope still stop the loop. A delta review with nothing open reads `delta-unconfirmed` and is never clean or early-stop eligible: a full review must confirm it. The `--progress` share lines name the round they compare with.
+
 ## 0.59.1
 
 - **No tests of static content**: `feature` and `fix` no longer write tests that only check a CI YAML, config, manifest, Markdown or source file for lines or keywords.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.48.2
+
+- **Permissions**: the shipped allow list no longer pre-approves any `gh api` call. `repos/*` and `graphql:*` also matched field POSTs and GraphQL mutations, so without foundry's write guard a `gh api` write ran unprompted; `search/*` also matched `--hostname <host>` and `-F key=@file`, which send a request to another host or local file contents. A codemap-only install is now prompted for every `gh api` call, and gh writes always reach the normal prompt. The documented upgrade command removes the three entries earlier versions merged into `~/.claude/settings.json`.
+
 ## 0.48.1
 
 - **Rename and reference search**: preflight sees `for`/`with` targets, definition defaults, class namespaces and pattern captures; decorated property and overload analysis follows `try` blocks and aliases; preflight confirms only bindings it can model and refuses ambiguous scope, execution-order, deferred, `global`/`nonlocal` and type-alias ones, and a decorated callable counts only when every reachable alternative agrees.

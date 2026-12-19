@@ -538,14 +538,14 @@ Only links this plugin provably owns are replaced or removed: the existing targe
 - `.claude-plugin/permissions-allow-retired.json` lists allow rules earlier versions shipped; `/oss:setup` removes exactly those from `settings.json` through `--drop-allow-file`, keeping the rule text out of the command line. The setup summary counts removals from this complete retirement set.
 - `.claude-plugin/permissions-deny.json` is its counterpart — the operations that must stay denied no matter how broad the allow list becomes: destructive shell and git commands (`rm -rf`, `sudo`, `ssh`, `chmod 777`, force-push, `claude --dangerously-skip-permissions`) and the `curl` write verbs the broad `Bash(curl:*)` allowance would otherwise reach.
   - It holds no gh write or local branch/tag deletion entry.
-- Both files are merged into `~/.claude/settings.json` by `/oss:setup` (Step 5). Setup removes allow entries earlier oss versions shipped, `Bash(gh api repos/*:*)`, `Bash(uv pip install:*)` and the broad `Bash(claude:*)`, `Bash(find:*)`, `Bash(node:*)`, `Bash(sed:*)` and `Bash(eval:*)`, while preserving every other existing allow and deny entry; the merge is otherwise additive and idempotent.
+- Both files are merged into `~/.claude/settings.json` by `/oss:setup` (Step 5). Setup removes allow entries earlier oss versions shipped, `Bash(gh api repos/*:*)`, `Bash(gh api search/*)`, `Bash(uv pip install:*)` and the broad `Bash(claude:*)`, `Bash(find:*)`, `Bash(node:*)`, `Bash(sed:*)` and `Bash(eval:*)`, while preserving every other existing allow and deny entry; the merge is otherwise additive and idempotent.
 - No shipped allow entry matches `uv pip install`, `uv run --with`, `pip install` or `pip download`.
   - The review's ephemeral dependency overlay relies on that: its support check and its wheel fetch each reach their own permission prompt, so approving one never pre-approves another download or an install into your project environment.
   - A test checks every plugin's allow list against the overlay's commands.
 - Deny entries are prefix matches, so they stop the documented command forms rather than every possible flag ordering.
 - **Git/GitHub permissions:** oss ships no git/gh guard; the guard ships only in `foundry` (requires `foundry` plugin).
-- The OSS allow list omits `Bash(gh api repos/*)`, `Bash(gh api graphql:*)`, `Bash(git branch:*)` and `Bash(git tag:*)`, so a fresh standalone install leaves API writes and local branch/tag deletion to normal permission handling.
-- Existing settings keep these four allow entries after an upgrade: `/oss:setup` preserves them because foundry also ships them.
+- The OSS allow list ships no `gh api` entry (`Bash(gh api repos/*)`, `Bash(gh api graphql:*)` and `Bash(gh api search/*)` also matched writes, `--hostname <host>` or `-F key=@file`) and omits `Bash(git branch:*)` and `Bash(git tag:*)`, so a fresh standalone install leaves every `gh api` call and local branch/tag deletion to normal permission handling; foundry's gh read lane frees plain `gh api` reads.
+- `/oss:setup` removes an existing `Bash(gh api search/*)` entry and preserves existing `Bash(git branch:*)` and `Bash(git tag:*)` entries because foundry also ships them; `/foundry:setup` removes a leftover `Bash(gh api repos/*)` or `Bash(gh api graphql:*)`.
 - Without foundry, remove those entries from your settings to restore normal prompts for these operations.
 - Stale gh deny entries from older versions are scrubbed only by `/foundry:setup` (requires `foundry` plugin).
 

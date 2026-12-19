@@ -92,7 +92,7 @@ def test_direct_batch_uses_requested_profile_command(skill: Path) -> None:
         _missing(
             batch,
             [
-                "After `Approve`",
+                "After `Approve",
                 "`batch --state-file",
                 '--command "<cmd>"',
                 '--setup-cmd "<setup>"',
@@ -230,7 +230,7 @@ def test_campaign_agents_never_request_colab(path: Path, prefix: str) -> None:
             _SKILL,
             [
                 "**Only the main conversation asks.**",
-                "header `colab-run`, options exactly `Approve` then `Decline` in that order, no pre-filled answer",
+                "header `colab-run`, options exactly `Approve once`, `Approve session` then `Decline` in that order, no pre-filled answer",
                 "Append nothing",
                 "run `down` after every return of that dispatch, a failed or timed-out one included",
             ],
@@ -240,7 +240,7 @@ def test_campaign_agents_never_request_colab(path: Path, prefix: str) -> None:
             _REFERENCE,
             [
                 "No `AskUserQuestion`, no `up`, no `down`, and no `batch`",
-                "header `colab-run`, options exactly `Approve` then `Decline` in that order, nothing appended",
+                "header `colab-run`, options exactly `Approve once`, `Approve session` then `Decline` in that order, nothing appended",
                 "after every return of that dispatch, a failed or timed-out one included",
             ],
             id="reference",

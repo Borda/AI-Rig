@@ -28,7 +28,7 @@ class TestRequest:
         assert (outcome.value("REQUEST"), outcome.value("HEADER"), outcome.value("OPTIONS")) == (
             "1",
             "colab-run",
-            "Approve,Decline",
+            "Approve once,Approve session,Decline",
         )
         assert len(question) <= colab_run.QUESTION_CAP
         assert question.splitlines()[-1] == f"Request 1, scope {outcome.value('DIGEST')}."
@@ -195,6 +195,84 @@ class TestRequest:
         assert harness.question_line("allocate").startswith(f"Colab run demo: allocate {hw} on Google Colab")
 
 
+def _grant(harness: Harness, *flags: str, answer: str = "Approve session") -> None:
+    """Write a request with the default commands and answer its question."""
+    hw = () if "--hw" in flags else ("--hw", "T4")
+    outcome = harness.call("request", "--run", "demo", *hw, *DEFAULT_COMMANDS, *flags)
+    assert outcome.code == 0, outcome.text
+    harness.answer(harness.newest_question(), answer)
+
+
+class TestSessionGrant:
+    """``Approve session`` covers later requests of the run that ask for no more than the granting question showed."""
+
+    def test_session_answer_approves_its_own_request(self, harness: Harness) -> None:
+        """The answer that grants the session also approves the request it answered."""
+        _grant(harness)
+        assert harness.call("up").code == 0
+
+    def test_later_request_with_other_commands_is_covered(self, harness: Harness) -> None:
+        """A request for the same repository and hardware with other commands needs no new question."""
+        _grant(harness)
+        outcome = harness.call("request", "--run", "demo", "--hw", "T4", "--profile-cmd", "python -m other")
+        assert "APPROVAL=session" in outcome.lines
+        assert harness.call("up").code == 0
+
+    def test_once_answer_covers_nothing_later(self, harness: Harness) -> None:
+        """``Approve once`` approves one request only; the next one prints no session line and needs its own answer."""
+        _grant(harness, answer="Approve once")
+        outcome = harness.call("request", "--run", "demo", "--hw", "T4", "--profile-cmd", "python -m other")
+        assert "APPROVAL=session" not in outcome.lines
+        refused = harness.call("up")
+        assert (refused.code, refused.value("APPROVAL")) == (colab_run.Exit.REFUSED, "missing")
+
+    @pytest.mark.parametrize(
+        "later",
+        [
+            pytest.param(("--hw", "L4"), id="other-hardware"),
+            pytest.param(("--hw", "T4", "--max-runtime-minutes", "90"), id="larger-runtime-limit"),
+            pytest.param(("--hw", "T4", "--max-units", "5"), id="unit-limit-where-grant-had-none"),
+            pytest.param(("--hw", "T4", "--worktree"), id="uncommitted-upload-the-grant-did-not-show"),
+        ],
+    )
+    def test_request_asking_for_more_is_not_covered(self, harness: Harness, later: tuple[str, ...]) -> None:
+        """A later request that differs in hardware, limits or upload mode from the grant is asked in full."""
+        _grant(harness, "--max-runtime-minutes", "60")
+        outcome = harness.call("request", "--run", "demo", *later, "--profile-cmd", "python -m other")
+        assert "APPROVAL=session" not in outcome.lines
+        refused = harness.call("up")
+        assert (refused.code, refused.value("APPROVAL")) == (colab_run.Exit.REFUSED, "missing")
+
+    def test_later_decline_of_the_grant_revokes_it(self, harness: Harness) -> None:
+        """The newest answer to the granting text decides, so a Decline to it ends the session grant."""
+        _grant(harness)
+        harness.answer(harness.newest_question(), "Decline")
+        outcome = harness.call("request", "--run", "demo", "--hw", "T4", "--profile-cmd", "python -m other")
+        assert "APPROVAL=session" not in outcome.lines
+
+    def test_declined_question_is_not_overridden_by_the_grant(self, harness: Harness) -> None:
+        """A request the user declined stays declined even when an earlier grant would have covered it."""
+        _grant(harness)
+        harness.call("request", "--run", "demo", "--hw", "T4", "--profile-cmd", "python -m other")
+        harness.answer(harness.newest_question(), "Decline")
+        outcome = harness.call("up")
+        assert "APPROVAL=declined" in outcome.lines
+
+    def test_grant_caps_the_run_total_not_each_request(self, harness: Harness) -> None:
+        """Time already used counts against the grant, so a later request may only take what is left."""
+        _grant(harness, "--max-runtime-minutes", "60")
+        assert harness.call("up").code == 0
+        harness.clock.now += 40 * 60
+        too_long = harness.call("request", "--run", "demo", "--hw", "T4", "--max-runtime-minutes", "30")
+        assert "APPROVAL=session" not in too_long.lines
+        fits = harness.call("request", "--run", "demo", "--hw", "T4", "--max-runtime-minutes", "15")
+        assert "APPROVAL=session" in fits.lines
+
+    def test_options_name_both_approvals(self, harness: Harness) -> None:
+        """The question carries the once, session and decline options in that order."""
+        assert colab_run.QUESTION_OPTIONS == ("Approve once", "Approve session", "Decline")
+
+
 class TestTranscriptApproval:
     """Gated calls accept only the user's newest ``Approve`` to exactly the current question."""
 
@@ -212,7 +290,7 @@ class TestTranscriptApproval:
             pytest.param({"prefilled": True}, "APPROVAL=invalid", "ask", id="prefilled-answer"),
             pytest.param({"sidechain": True}, "APPROVAL=missing", "ask", id="subagent-only"),
             pytest.param({"header": "other"}, "APPROVAL=invalid", "ask", id="other-header"),
-            pytest.param({"options": ("Approve", "Later")}, "APPROVAL=invalid", "ask", id="other-options"),
+            pytest.param({"options": ("Approve once", "Later")}, "APPROVAL=invalid", "ask", id="other-options"),
             pytest.param({"is_error": True}, "APPROVAL=invalid", "ask", id="error-result"),
             pytest.param({"answered": False}, "APPROVAL=missing", "ask", id="unanswered"),
         ],

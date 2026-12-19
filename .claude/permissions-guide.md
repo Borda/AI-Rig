@@ -107,24 +107,21 @@ Pre-authorize `Read`, `Glob`, `Grep`, `Write` on dirs skills and teammates acces
 
 ## GitHub CLI — primarily read-only
 
-| Permission                | Description                                 | Typical use case                                                            |
-| ------------------------- | ------------------------------------------- | --------------------------------------------------------------------------- |
-| `Bash(gh auth status:*)`  | Check GitHub CLI authentication state       | Pre-flight check in `/resolve` and any skill requiring `gh` auth            |
-| `Bash(gh pr view:*)`      | Inspect PR metadata, body, review status    | Used by `/oss:review` and `/develop:fix` to understand PR under review      |
-| `Bash(gh pr checkout:*)`  | Check out PR branch locally                 | `/resolve` enters PR branch state before applying changes                   |
-| `Bash(gh pr diff:*)`      | Fetch full diff of PR                       | `/oss:review` fetches diff for static analysis                              |
-| `Bash(gh pr list:*)`      | List open or merged PRs                     | `/analyse health` and duplicate-detection modes                             |
-| `Bash(gh pr checks:*)`    | Read CI check status on PR                  | Verify CI passed before marking fix complete                                |
-| `Bash(gh repo view:*)`    | Fetch repository metadata (name, owner)     | `/resolve` detects owner/repo slug for constructing API call paths          |
-| `Bash(gh run list:*)`     | List recent workflow runs                   | `/cicd-steward` diagnosis: find failing run                                 |
-| `Bash(gh run view:*)`     | View logs and status of specific CI run     | Read error output from failed job                                           |
-| `Bash(gh issue view:*)`   | Read issue body, labels, comments           | `/analyse` and `/develop:fix` read issue before starting work               |
-| `Bash(gh issue list:*)`   | List issues                                 | `/analyse dupes` and health overview                                        |
-| `Bash(gh release view:*)` | Inspect existing release's notes and assets | `/release` reads previous release as baseline                               |
-| `Bash(gh release list:*)` | List releases                               | Find most recent tag to set changelog range                                 |
-| `Bash(gh api graphql:*)`  | Execute GitHub GraphQL API queries          | `/analyse discussion` mode fetches Discussion threads via GraphQL API       |
-| `Bash(gh api repos/*)`    | GitHub REST API calls for repo resources    | `/analyse`, `/oss:review`, `/resolve` fetch PR reviews, issue data via REST |
-| `Bash(gh api search/*)`   | GitHub REST API search endpoint             | `/resolve` searches for downstream usage of changed APIs                    |
+| Permission                | Description                                 | Typical use case                                                       |
+| ------------------------- | ------------------------------------------- | ---------------------------------------------------------------------- |
+| `Bash(gh auth status:*)`  | Check GitHub CLI authentication state       | Pre-flight check in `/resolve` and any skill requiring `gh` auth       |
+| `Bash(gh pr view:*)`      | Inspect PR metadata, body, review status    | Used by `/oss:review` and `/develop:fix` to understand PR under review |
+| `Bash(gh pr checkout:*)`  | Check out PR branch locally                 | `/resolve` enters PR branch state before applying changes              |
+| `Bash(gh pr diff:*)`      | Fetch full diff of PR                       | `/oss:review` fetches diff for static analysis                         |
+| `Bash(gh pr list:*)`      | List open or merged PRs                     | `/analyse health` and duplicate-detection modes                        |
+| `Bash(gh pr checks:*)`    | Read CI check status on PR                  | Verify CI passed before marking fix complete                           |
+| `Bash(gh repo view:*)`    | Fetch repository metadata (name, owner)     | `/resolve` detects owner/repo slug for constructing API call paths     |
+| `Bash(gh run list:*)`     | List recent workflow runs                   | `/cicd-steward` diagnosis: find failing run                            |
+| `Bash(gh run view:*)`     | View logs and status of specific CI run     | Read error output from failed job                                      |
+| `Bash(gh issue view:*)`   | Read issue body, labels, comments           | `/analyse` and `/develop:fix` read issue before starting work          |
+| `Bash(gh issue list:*)`   | List issues                                 | `/analyse dupes` and health overview                                   |
+| `Bash(gh release view:*)` | Inspect existing release's notes and assets | `/release` reads previous release as baseline                          |
+| `Bash(gh release list:*)` | List releases                               | Find most recent tag to set changelog range                            |
 
 ## Git — read-only
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Mapping
 from enum import Enum, IntEnum
 from pathlib import Path, PurePosixPath
 
@@ -81,7 +82,36 @@ COMPUTE_ROUTES = ("local", "docker", "colab")
 QUESTION_HEADER = "colab-run"
 
 
-QUESTION_OPTIONS = ("Approve", "Decline")
+#: Claude Code options: one request, every later request of this session that fits the grant, or none.
+QUESTION_OPTIONS = ("Approve once", "Approve session", "Decline")
+
+
+#: Codex has no session grant, so its question keeps two options.
+CODEX_QUESTION_OPTIONS = ("Approve", "Decline")
+
+
+#: The answers that approve the request they answer; only the second also covers later requests.
+ANSWER_ONCE, ANSWER_SESSION = QUESTION_OPTIONS[:2]
+
+
+def in_codex(environ: Mapping[str, str]) -> bool:
+    """Return whether this call runs in a Codex thread; a Claude session id wins when both hosts left one.
+
+    Examples:
+        >>> in_codex({"CODEX_THREAD_ID": "t"}), in_codex({"CODEX_THREAD_ID": "t", "CLAUDE_CODE_SESSION_ID": "s"})
+        (True, False)
+    """
+    return bool(environ.get("CODEX_THREAD_ID")) and not environ.get("CLAUDE_CODE_SESSION_ID")
+
+
+def question_options(codex: bool) -> tuple[str, ...]:
+    """Return the approval options of the asking host.
+
+    Examples:
+        >>> question_options(False)[1], question_options(True)
+        ('Approve session', ('Approve', 'Decline'))
+    """
+    return CODEX_QUESTION_OPTIONS if codex else QUESTION_OPTIONS
 
 
 QUESTION_CAP = 1500
