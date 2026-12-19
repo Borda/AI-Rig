@@ -1,5 +1,4 @@
 [
-  "Bash(awk:*)",
   "Bash(basename:*)",
   "Bash(cat:*)",
   "Bash(cd:*)",
@@ -31,7 +30,6 @@
   "Bash(git apply:*)",
   "Bash(git branch:*)",
   "Bash(git checkout:*)",
-  "Bash(git commit:*)",
   "Bash(git describe:*)",
   "Bash(git diff:*)",
   "Bash(git fetch:*)",
@@ -53,7 +51,6 @@
   "Bash(grep:*)",
   "Bash(head:*)",
   "Bash(jq:*)",
-  "Bash(ln:*)",
   "Bash(ls:*)",
   "Bash(mkdir:*)",
   "Bash(mktemp:*)",

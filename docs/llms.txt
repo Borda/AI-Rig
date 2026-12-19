@@ -1,6 +1,6 @@
 # Borda's AI-Rig
 
-> Independently installable Claude Code and Codex plugins for evidence-first Python, ML, and open-source maintenance. The plugins listed here expose 41 Claude skills across six plugins, 22 Codex skills across three plugins, 16 Claude agents, and 15 Codex Rig role cards. Both host totals include Codemap-py's six skills and colab-session's two skills.
+> Independently installable Claude Code, Codex and OpenCode plugins for evidence-first Python, ML, and open-source maintenance. Skill, agent and role counts appear per package below; no overall total is stated, so none can drift.
 
 ## Documentation
 
@@ -10,8 +10,17 @@
 - [Develop](https://borda.github.io/AI-Rig/cc_develop/): 7 validate-first Python skills for planning, features, fixes, refactors, debugging, review, and setup
 - [Research](https://borda.github.io/AI-Rig/cc_research/): 10 ML research skills, 2 agents, literature grounding, experiment planning and review, bounded runs, verification, ablation, retrospectives, and Kaggle notebooks
 - [Codemap-py](https://borda.github.io/AI-Rig/codemap-py/): 6 dual-runtime skills for static Python indexing, queries, test impact, renames, integration, and telemetry debriefs
-- [Codex Rig](https://borda.github.io/AI-Rig/codex-rig/): 13 evidence-first workflows, 1 lifecycle manager, 15 role cards, shared gates, artifacts, confidence contracts, and runtime fallbacks
-- [colab-session](https://borda.github.io/AI-Rig/colab-session/): 2 skills for Claude Code and Codex covering setup and GPU or TPU runs with approval before allocation and verified release
+- [Codex Rig](https://borda.github.io/AI-Rig/codex-rig/): 15 evidence-first workflows, 1 lifecycle manager, 15 role cards, shared gates, artifacts, confidence contracts, and runtime fallbacks
+- [bridge_CC-Codex](https://borda.github.io/AI-Rig/bridge_cc-codex/): 7 Claude skills and 4 Codex skills for bounded implement, advise and review calls between Claude Code and Codex, with explicit models, budgets and compact result envelopes
+- [OpenCode Rig](https://borda.github.io/AI-Rig/opencode-rig/): 11 workflow skills, tools and role agents for OpenCode as a TypeScript package; not yet published to npm, installed from the repository
+- [colab-session](https://borda.github.io/AI-Rig/colab-session/): 3 skills for Claude Code and Codex covering setup, read-only status, and GPU or TPU runs with approval before allocation and verified release
+
+## Examples
+
+- [Codemap-py on Flask](https://borda.github.io/AI-Rig/gallery/codemap-py/): Eight structural queries on Flask 3.1.0 timed and compared with plain text search
+- [Bridge review](https://borda.github.io/AI-Rig/gallery/bridge-review/): A recorded Codex review of a deadline module, with an independent check of the top finding and the unchecked rest
+- [Bridge advice](https://borda.github.io/AI-Rig/gallery/bridge-advise/): A recorded Codex answer to a design question, with its findings and confidence gaps
+- [Cost and time envelopes](https://borda.github.io/AI-Rig/gallery/cost-envelopes/): Tokens, list-price cost and wall time observed in real runs, with the gaps stated
 
 ## Runtime guides
 

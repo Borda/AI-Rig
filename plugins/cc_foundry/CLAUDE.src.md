@@ -131,7 +131,7 @@ Expect an empty list. Store is per-session (`~/.claude/tasks/<session-key>/`); a
 
 ## Self-Setup Maintenance
 
-`.claude/rules/foundry-foundry-config.md` = `.claude/` editing checklist (plan mode gate, post-edit steps, XML conventions, sync). `.claude/rules/foundry-claude-config.md` = universal Bash timeout + directory navigation rules.
+`.claude/rules/foundry-claude-config.md` = universal Bash timeout + directory navigation rules.
 
 ## Compact Instructions
 

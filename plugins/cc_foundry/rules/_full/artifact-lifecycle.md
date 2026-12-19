@@ -74,4 +74,6 @@ Completed run always has `result.jsonl`. Incomplete runs (crashed, timed out) la
 | `.evolution/` | manual | `/oss:analyse evolution` store: reruns resume from it; `--full` rebuilds only its `store/` subdir |
 | `releases/<version>/` | manual | release artefacts; archive or delete after shipping |
 
-Log file TTL and SessionEnd cleanup hook in `foundry-config.md` (foundry-infrastructure only).
+The sweep acts only in an artifact root that carries a `.foundry-owned` file. Foundry adds it to an unmarked root once the root holds its own layout within two levels: a `YYYY-MM-DDTHH-MM-SSZ` run folder, a `pr-<N>` review folder, or a `bridge`, `colab`, `gh` or `codemap` folder. Other `.cache`, `.temp`, `.experiments` or `.developments` content, and `.plans/blueprint` unless you add the file there yourself, is never expired. The marker itself is never expired; delete it to stop expiry in that root. Each sweep writes one record per root that lost files to `~/.claude/logs/sweep.jsonl` (project, root, files and folders removed). Set `FOUNDRY_SWEEP` to change it: `off` writes nothing, `counts` is the default, `paths` also lists each removed path (first 200), and `dry-run` lists what would expire while deleting nothing and adding no marker.
+
+Log file TTL and SessionEnd cleanup hook: the Foundry source repository's own `.claude/rules/foundry-config.md`, which is not shipped to users.

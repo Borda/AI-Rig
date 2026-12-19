@@ -42,7 +42,7 @@ Contributing or want internals? See [DEVELOPMENT.md](DEVELOPMENT.md).
 
 | Plugin                                                | Problem it solves                                                                              | Shipped surface                                                             |
 | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| [`foundry`](../plugins/cc_foundry/README.md)          | Configuration drift, unclear specialist ownership, and lessons that disappear between sessions | 11 skills, 10 agents, 18 rules, and 33 JavaScript hook modules              |
+| [`foundry`](../plugins/cc_foundry/README.md)          | Configuration drift, unclear specialist ownership, and lessons that disappear between sessions | 11 skills, 10 agents, 17 rules, and 33 JavaScript hook modules              |
 | [`oss`](../plugins/cc_oss/README.md)                  | Repeated issue, PR, feedback-resolution, and release-readiness work                            | 5 skills, 4 agents, 1 rule, and 4 active hook modules plus 1 shared helper  |
 | [`develop`](../plugins/cc_develop/README.md)          | Implementation that starts before scope, reproduction, or acceptance is clear                  | 7 skills, 1 rule, and 3 active hook modules plus 1 shared helper            |
 | [`research`](../plugins/cc_research/README.md)        | ML experiments that lack literature grounding, a methodology gate, or reviewable state         | 10 skills, 2 agents, 1 rule, and 3 active hook modules plus 1 shared helper |
@@ -149,7 +149,7 @@ The seven Claude plugins are peers with closed, documented responsibilities:
 
 | Plugin          | Owns                                                                                                                                                                                     | Optional relationship                                                                                                              |
 | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Foundry         | 11 configuration, calibration, routing, session, profile, content, and maintenance skills; 10 specialist agents; 18 rules; 33 JavaScript modules (22 handlers, 1 statusline, 10 helpers) | Supplies named specialists to sibling workflows when installed; absent specialists use the owning skill's fallback or stop rule    |
+| Foundry         | 11 configuration, calibration, routing, session, profile, content, and maintenance skills; 10 specialist agents; 17 rules; 33 JavaScript modules (22 handlers, 1 statusline, 10 helpers) | Supplies named specialists to sibling workflows when installed; absent specialists use the owning skill's fallback or stop rule    |
 | OSS             | 5 maintainer and release skills; 4 agents; one quality-gates rule; 4 active hook handlers plus a shared helper                                                                           | Uses Foundry reviewers, bridge_CC-Codex, and gh only when available and required by the selected mode                              |
 | Develop         | 7 validate-first Python workflow skills; one quality-gates rule; 3 active hook handlers plus a shared helper                                                                             | Can use Foundry agents, Codemap-py structural context, and bridge_CC-Codex                                                         |
 | Research        | 10 experiment and evidence skills; 2 agents; one quality-gates rule; 3 active hook handlers plus a shared helper                                                                         | Requires explicit compute, Colab, Docker, bridge_CC-Codex, and Kaggle prerequisites for those paths; Foundry is required by Kaggle |
@@ -336,7 +336,7 @@ Rules are delivered by setup and remain namespaced so plugins can install indepe
 
 ### Rule inventory
 
-Foundry ships 18 rules, listed below. Rules that matter only while touching one kind of file (`markdown`, `foundry-config`, the Python rules) load on first access of a matching file, and `agent-spawn` and `git-commit` are injected by `rule-inject.js` after the first `Agent()` or commit-creating git call, keeping the always-loaded set small.
+Foundry ships 17 rules, listed below. Rules that matter only while touching one kind of file (`markdown`, the Python rules) load on first access of a matching file, and `agent-spawn` and `git-commit` are injected by `rule-inject.js` after the first `Agent()` or commit-creating git call, keeping the always-loaded set small.
 
 OSS, Develop, and Research each ship their own namespaced `quality-gates` rule. Similar filenames are deliberate independent copies, not an undeclared installation dependency.
 
@@ -352,7 +352,6 @@ OSS, Develop, and Research each ship their own namespaced `quality-gates` rule. 
 | [`compaction.md`](../plugins/cc_foundry/rules/compaction.md)                    | Global                                         | Context-compaction contract and durable skill state in `.temp/state/skill-contract.md`                                 |
 | [`debugging.md`](../plugins/cc_foundry/rules/debugging.md)                      | Global                                         | Root-cause diagnosis, evidence before fixes, and post-fix validation                                                   |
 | [`external-data.md`](../plugins/cc_foundry/rules/external-data.md)              | Global                                         | Completeness and pagination for REST, GraphQL, and GitHub CLI reads                                                    |
-| [`foundry-config.md`](../plugins/cc_foundry/rules/foundry-config.md)            | `.claude/**`                                   | Plan gates, post-edit checks, XML conventions, cleanup, and settings allow entries                                     |
 | [`git-commit.md`](../plugins/cc_foundry/rules/git-commit.md)                    | Injected on first commit-creating git call     | Commit format and push/branch safety; hard bans stay always-loaded in `claude-config.md`                               |
 | [`markdown.md`](../plugins/cc_foundry/rules/markdown.md)                        | `**/*.md`                                      | Never hard-wrap prose, structure selection, behavior-sensitive reformatting, and the instruction-file compression gate |
 | [`notebooks.md`](../plugins/cc_foundry/rules/notebooks.md)                      | `**/*.ipynb`, `**/*.py`                        | Notebook cell granularity, narrative depth, plot framing, and docstring placement                                      |
@@ -445,7 +444,7 @@ The plugin READMEs document event bindings, sentinels, timeouts, logs, and recov
 
 A rule file may carry `paths:` frontmatter listing glob patterns. Claude Code loads matching rule files automatically when you open or edit a file matching it — no explicit invocation needed. Global rules (no frontmatter at all, no `paths:` restriction, or `paths: "*"`) load every session. Rules are additive: multiple rules can apply to the same file.
 
-Example: editing `tests/test_transforms.py` auto-loads `python-testing.md` (matches `tests/**/*.py`) and `python-code.md` (matches `**/*.py`). Editing `.claude/agents/sw-engineer.md` loads `foundry-config.md` (matches `.claude/**`).
+Example: editing `tests/test_transforms.py` auto-loads `python-testing.md` (matches `tests/**/*.py`) and `python-code.md` (matches `**/*.py`). In this repository only, editing `.claude/agents/sw-engineer.md` loads the project rule `.claude/rules/foundry-config.md` (matches `.claude/**`); that rule is not shipped to users.
 
 ### Orchestration flow by skill
 

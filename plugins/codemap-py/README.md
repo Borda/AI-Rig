@@ -282,6 +282,7 @@ Headline results, 45-task structural cohort shared by both providers, `C_strict`
 
 How to read it:
 
+- Not yet checked for denied tool calls. A December 2026 audit of newer reruns found that Claude Code denied 211 of 214 interpreter calls across three agentic runs (121 of 123 in the plain arm), because the prompt told agents to compute through the interpreter. The September runs in this table were not checked for such denials, so the input and time reductions describe one setup and are not a promise for yours. The audit report is a local file and is not published here.
 - Input tokens and elapsed are per-task medians of treatment ÷ baseline restated as change; Codex input tokens are gross, mostly cached, and the Codex runner records no per-cell cost.
 - Every stratum is one study at one repetition per cell, never a Codex or Claude average. Every row has some tasks where the Codemap arm cost more: reading less is a distributional result, never a per-task guarantee.
 - Optional use (`B_auto`) is not reliable. On Codex it regressed on agentic import-graph tasks under prompts that left the answer population implicit, and splitting by whether a cell actually queried Codemap changed nothing on the structural cohort. Required use of the Skill is what produced the effect.

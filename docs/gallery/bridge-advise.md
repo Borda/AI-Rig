@@ -2,6 +2,8 @@
 
 Claude Code asked Codex, through the Bridge plugin, a design question about a session-start hook that reports idle git worktrees.
 
+Back to the [Bridge quick start](../../plugins/bridge_cc-codex/README.md#-quick-start), the [review example](bridge-review.md) or the [observed costs](cost-envelopes.md).
+
 ## Offline replay with Bridge 0.20.1
 
 <!-- gallery-record: bridge_cc-codex 0.20.1 -->

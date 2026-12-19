@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a vulnerability
+    url: https://github.com/Borda/AI-Rig/blob/main/.github/SECURITY.md
+    about: Read how to report a security problem without posting details publicly.
+  - name: Read the docs first
+    url: https://borda.github.io/AI-Rig/
+    about: Package pages, install steps and recorded examples.

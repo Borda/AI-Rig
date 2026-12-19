@@ -2,6 +2,8 @@
 
 How well does `codemap-py` answer structural questions about Flask 3.1.0 compared with text search? We ran both tools against the same source tree.
 
+Back to the [Codemap quick start](../../plugins/codemap-py/README.md#-quick-start) or the [index settings](../../plugins/codemap-py/README.md#index-locations-non-git-roots-and-currency).
+
 ## Rerun with codemap-py 0.48.1
 
 <!-- gallery-record: codemap-py 0.48.1 -->

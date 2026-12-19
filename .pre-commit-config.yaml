@@ -579,6 +579,14 @@ repos:
         always_run: true
         verbose: true
 
+      - id: check-doc-inventory
+        name: "📚 README, site home and llms.txt match shipped packages and skills"
+        language: system
+        entry: python3 scripts/check_doc_inventory.py
+        pass_filenames: false
+        # always_run: a new skill or package changes a manifest or skill folder, not the docs that must then name it.
+        always_run: true
+
       - id: check-codex-roster
         name: "🧾 Codex Rig roster, calibration and route-table parity"
         language: system

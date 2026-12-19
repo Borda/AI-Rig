@@ -386,9 +386,10 @@ function currentArtifact(root, entry) {
 
 /** Remove an inventoried directory only if the filesystem still finds it empty. */
 function removeEmptyArtifactDirectory(root, entry) {
-  if (entry.protected || !currentArtifact(root, entry)?.isDirectory()) return;
+  if (entry.protected || sweepRun?.dry || !currentArtifact(root, entry)?.isDirectory()) return;
   try {
     fs.rmdirSync(entry.file);
+    if (sweepRun) sweepRun.dirs += 1;
   } catch (err) {
     if (!["ENOENT", "ENOTDIR", "ENOTEMPTY", "EEXIST"].includes(err.code)) throw err;
   }
@@ -409,11 +410,18 @@ function removeArtifact(root, entry, cutoff, completion = null) {
       if (child !== completion) removeArtifact(root, child, cutoff);
     }
     // Keep the completion record while surviving entries could need a later expiry pass.
-    if (completion && fs.readdirSync(entry.file).length === 1) removeArtifact(root, completion, cutoff);
+    // A dry run removes nothing, so it cannot count the survivors: it expires the record unless a child is protected.
+    const lastEntry = sweepRun?.dry
+      ? entry.children.every((child) => child === completion || !child.protected)
+      : completion && fs.readdirSync(entry.file).length === 1;
+    if (completion && lastEntry) removeArtifact(root, completion, cutoff);
     removeEmptyArtifactDirectory(root, entry);
+  } else if (sweepRun?.dry) {
+    sweepRun.files.push(path.relative(root, entry.file));
   } else {
     try {
       fs.unlinkSync(entry.file);
+      sweepRun?.files.push(path.relative(root, entry.file));
     } catch (err) {
       if (err.code !== "ENOENT" && err.code !== "ENOTDIR") throw err;
     }
@@ -469,8 +477,81 @@ function gitTrackedFiles(root, pathspecs, env = process.env) {
   );
 }
 
+// File that marks an artifact root as created by Foundry; age-based expiry never starts without it.
+const OWNER_MARKER = ".foundry-owned";
+// Folder names only Foundry's own workflows create under an artifact root.
+const OWNED_NAMES = new Set(["bridge", "colab", "gh", "codemap"]);
+// Run folders are named by a UTC stamp (2026-12-19T10-20-30Z) or, for PR reviews, pr-<number>.
+const OWNED_RUN = /^(?:\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z|pr-\d+$)/;
+
+/** True when the inventory holds Foundry's own run layout within two levels of the root. */
+function holdsFoundryLayout(tree, depth = 2) {
+  return tree.children.some((child) => {
+    const name = path.basename(child.file);
+    if (OWNED_NAMES.has(name) || OWNED_RUN.test(name)) return true;
+    return depth > 1 && child.stat.isDirectory() && holdsFoundryLayout(child, depth - 1);
+  });
+}
+
+/**
+ * Decide whether Foundry may expire files under an artifact root.
+ * Generic names such as .cache or .experiments also belong to other tools, so an unmarked root is claimed only when
+ * it holds Foundry's own layout; otherwise nothing under it is touched.
+ */
+function ownsArtifactRoot(tree, stamp = true) {
+  if (tree.children.some((child) => path.basename(child.file) === OWNER_MARKER && child.stat.isFile())) return true;
+  if (!holdsFoundryLayout(tree)) return false;
+  if (!stamp) return true;
+  try {
+    fs.writeFileSync(
+      path.join(tree.file, OWNER_MARKER),
+      "Created by Foundry. Remove this file to stop expiry here.\n",
+      {
+        flag: "wx",
+      },
+    );
+  } catch (err) {
+    if (err.code !== "EEXIST") return false;
+  }
+  return true;
+}
+
+// FOUNDRY_SWEEP picks what the expiry sweep records in ~/.claude/logs/sweep.jsonl:
+// off (nothing), counts (default), paths (counts plus each removed path), dry-run (paths; deletes and stamps nothing).
+const SWEEP_LEVELS = new Set(["off", "counts", "paths", "dry-run"]);
+const SWEEP_PATH_CAP = 200;
+// Removal tally of the artifact root being swept; null outside a sweep, so session-state cleanup is never counted.
+let sweepRun = null;
+
+function sweepLevel() {
+  const level = String(process.env.FOUNDRY_SWEEP || "counts")
+    .trim()
+    .toLowerCase();
+  return SWEEP_LEVELS.has(level) ? level : "counts";
+}
+
+/** Append one record per swept root that removed (or, in a dry run, would remove) something. */
+function recordSweep(project, relative, level, run) {
+  if (!run || (!run.files.length && !run.dirs)) return;
+  const entry = {
+    ts: new Date().toISOString(),
+    project,
+    root: relative,
+    level,
+    files: run.files.length,
+    dirs: run.dirs,
+  };
+  if (level === "paths" || level === "dry-run") {
+    entry.paths = run.files.slice(0, SWEEP_PATH_CAP);
+    if (run.files.length > SWEEP_PATH_CAP) entry.truncated = run.files.length - SWEEP_PATH_CAP;
+  }
+  const dir = path.join(os.homedir(), ".claude", "logs");
+  appendLog(path.join(dir, "sweep.jsonl"), dir, entry);
+}
+
 /** Prune expired artifacts using bounded, link-free traversal and a fail-closed Git inventory. */
 function pruneArtifacts(root, project) {
+  const level = sweepLevel();
   const tracked = gitTrackedFiles(root, [
     ".reports",
     ".experiments",
@@ -494,16 +575,21 @@ function pruneArtifacts(root, project) {
   const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
   for (const relative of roots) {
     const budget = { left: 10000, deadline: Date.now() + 250, project };
+    const run = level === "off" ? null : { dry: level === "dry-run", files: [], dirs: 0 };
     try {
       const tree = artifactRoot(root, relative, tracked, budget);
-      if (!tree) continue;
+      if (!tree || !ownsArtifactRoot(tree, !run?.dry)) continue;
       if (budget.exhausted)
         reportHookError(project, "SessionEnd", new Error(`artifact scan budget spent: ${relative}`));
+      sweepRun = run;
       if (relative === ".reports/review") pruneReviews(root, tree, cutoff);
       else if ([".plans/blueprint", ".cache", ".temp"].includes(relative)) pruneLooseFiles(root, tree, cutoff);
       else pruneCompletedRuns(root, tree, cutoff);
     } catch (err) {
       reportHookError(project, "SessionEnd", new Error(`artifact pruning ${relative}: ${err.message}`));
+    } finally {
+      sweepRun = null;
+      recordSweep(project, relative, level, run);
     }
   }
 }
@@ -536,7 +622,7 @@ function pruneReviews(root, tree, cutoff) {
 
 /** Remove old ordinary loose files while preserving tracked files and linked trees. */
 function pruneLooseFiles(root, tree, cutoff) {
-  if (tree.tracked) return;
+  if (tree.tracked || (tree.stat.isFile() && path.basename(tree.file) === OWNER_MARKER)) return;
   if (tree.stat.isFile()) removeArtifact(root, tree, cutoff);
   for (const child of tree.children) pruneLooseFiles(root, child, cutoff);
   const parts = path.relative(root, tree.file).split(path.sep);
@@ -1115,8 +1201,8 @@ function handleTaskLog(raw) {
           } catch (_) {}
         }
       } catch (_) {}
-      // Artifact TTL: prune skill run dirs / temp files older than 30 days (rules/foundry-config.md
-      // §Cleanup Hook). Bounded Node traversal skips links and Git-tracked paths. Completed runs require
+      // Artifact TTL: prune skill run dirs / temp files older than 30 days, only under an artifact root that
+      // carries .foundry-owned. Bounded Node traversal skips links and Git-tracked paths. Completed runs require
       // result.jsonl (incomplete runs lack it and are preserved for post-mortem); loose
       // temp/cache/blueprint files are keyed on their own mtime. Review dirs: two shapes coexist —
       // legacy flat .reports/review/<timestamp>/ (still produced by /develop:review) ages by its newest

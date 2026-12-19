@@ -235,7 +235,7 @@ def test_description_propagation_does_not_edit_memory_summaries() -> None:
 
 def test_post_change_rule_does_not_require_memory_roster_writes() -> None:
     """The shared config checklist cannot reintroduce memory writes after manage completes."""
-    lines = (_MANAGE.parents[1] / "rules/foundry-config.md").read_text(encoding="utf-8").splitlines()
+    lines = (_MANAGE.parents[3] / ".claude/rules/foundry-config.md").read_text(encoding="utf-8").splitlines()
     start = lines.index("## After Any Change")
     end = lines.index("## Path Rules (foundry-infra)")
     section = lines[start:end]

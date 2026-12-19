@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.94.0
+
+- **Session-end expiry stays inside Foundry's own folders**: the 30-day sweep now acts only in an artifact root that carries a `.foundry-owned` marker, which Foundry adds once the root holds its own run layout (timestamped run folders, `pr-<N>` review folders, or `bridge`, `colab`, `gh`, `codemap` folders). Other content under `.cache`, `.temp`, `.experiments` or `.developments`, such as model weights or another tool's results, and `.plans/blueprint` are no longer deleted; delete the marker to stop expiry in a root. Existing run folders in marked roots expire as before.
+- **See what the session-end sweep removes**: each sweep now logs, per artifact root, how many files and folders it removed to `~/.claude/logs/sweep.jsonl`. `FOUNDRY_SWEEP=paths` also lists the removed paths, `FOUNDRY_SWEEP=dry-run` lists what would expire while deleting nothing and adding no marker, and `FOUNDRY_SWEEP=off` silences the record.
+- **No maintainer-only rule on user machines**: the `.claude/**` editing rule (plan-mode gate, post-edit checklist, cleanup-hook notes) is no longer part of the shipped rules, so `/foundry:setup` stops linking it into `~/.claude/rules/` and it no longer loads when you edit your own `.claude/` files in other projects. It stays as this repository's own project rule, and the global instructions no longer point at it. Existing links to it are removed by the next `/foundry:setup`.
+
 ## 0.93.0
 
 - **Routing calibration tests the fallback agent**: `/foundry:calibrate routing` now lists `general-purpose` in the roster the selectors see and generates two fallback answers (one where no specialist fits, one lookalike that tempts a specialist pick). Scoring separates a missed specialist (fallback picked where a specialist applied) and over-routing (specialist picked for a fallback task) from specialist-vs-specialist confusion, and the report and `result.jsonl` carry `specialist_miss_rate` and `over_route_rate`. Routing rows from earlier runs lack both fields, counted a missed specialist as an ordinary wrong pick and had one fallback problem instead of two, so `routing_accuracy` before and after this change is not comparable. At the fast size of 5 problems only 3 specialist answers remain, so some coverage goals are recorded as unmet.

@@ -1747,6 +1747,12 @@ def _end_expiry_session(repo: Path, env: dict[str, str], *node_options: str) -> 
     return stderr
 
 
+def _own_root(root: Path) -> None:
+    """Mark an artifact root as created by Foundry, which the SessionEnd sweep requires before it expires anything."""
+    root.mkdir(parents=True, exist_ok=True)
+    (root / ".foundry-owned").write_text("fixture\n", encoding="utf-8")
+
+
 def _age_artifacts(root: Path) -> None:
     """Backdate an artifact and its descendants without following links."""
     old = time.time() - 40 * 24 * 60 * 60
@@ -1859,6 +1865,7 @@ def test_session_end_preserves_linked_worktrees_and_expires_siblings(
         "--allow-empty",
     )
     artifact_root = repo / parent
+    _own_root(repo / (".reports/review" if parent.startswith(".reports/review") else parent))
     worktree = artifact_root / "run-checkout" / "tree"
     worktree.parent.mkdir(parents=True)
     _expiry_git(repo, env, "worktree", "add", "--detach", str(worktree), "HEAD")
@@ -1917,6 +1924,7 @@ def test_session_end_preserves_checkout_when_scan_deadline_precedes_git_entry(
     """An expired checkout file ahead of .git in traversal order survives a partial scan."""
     repo, env = expiry_repo
     temp = repo / ".temp"
+    _own_root(temp)
     checkout = temp / "local"
     checkout.mkdir(parents=True)
     uncommitted = checkout / "draft"
@@ -1939,7 +1947,7 @@ const stat = fs.lstatSync;
 const now = Date.now();
 Date.now = () => now;
 fs.readdirSync = (dir, ...args) => {
-  if (dir === path.join(process.cwd(), '.temp')) return ['expired', 'local', 'trigger', 'unscanned'];
+  if (dir === path.join(process.cwd(), '.temp')) return ['.foundry-owned', 'expired', 'local', 'trigger', 'unscanned'];
   if (dir === path.join(process.cwd(), '.temp', 'local')) return ['draft', '.git'];
   return read(dir, ...args);
 };
@@ -1970,6 +1978,7 @@ def test_session_end_preserves_unreadable_subtree_and_expires_siblings(
     """A directory read error protects its enclosing run and allows expiry of a fully scanned sibling."""
     repo, env = expiry_repo
     reviews = repo / ".reports" / "review"
+    _own_root(reviews)
     checkout = reviews / "run-local" / "blocked" / "tree"
     checkout.mkdir(parents=True)
     uncommitted = checkout / "draft"
@@ -2017,6 +2026,7 @@ def test_session_end_preserves_checkout_created_after_inventory(
     """A .git marker added after inventory protects the checkout before deletion begins."""
     repo, env = expiry_repo
     checkout = repo / checkout_path
+    _own_root(repo / (".reports/review" if candidate_path.startswith(".reports") else ".temp"))
     checkout.mkdir(parents=True)
     uncommitted = checkout / "draft"
     uncommitted.write_text("keep", encoding="utf-8")
@@ -2060,6 +2070,7 @@ def test_session_end_expires_own_linked_artifacts_and_preserves_late_checkout(
     _expiry_git(repo, env, "worktree", "add", "--detach", str(linked), "HEAD")
     run = linked / ".reports" / "review" / "run-expired"
     run.mkdir(parents=True)
+    _own_root(run.parent)
     artifact = run / "result.jsonl"
     artifact.touch()
     _age_artifacts(run)
@@ -2141,6 +2152,7 @@ def test_session_end_keeps_completion_record_when_run_gains_file(
     repo, env = expiry_repo
     run = repo / ".reports" / "audit" / "run-expired"
     run.mkdir(parents=True)
+    _own_root(run.parent)
     completion = run / "result.jsonl"
     completion.touch()
     (run / "payload").touch()

@@ -14,6 +14,8 @@ import pytest
 from _hook_env import _bash_runs_posix_script
 
 _RULES = Path(__file__).resolve().parents[2] / "rules"
+#: The maintainer-only rule lives in the repository's own project rules, never in the shipped ``rules/`` folder.
+_REPO_RULES = Path(__file__).resolve().parents[4] / ".claude" / "rules"
 _BASH = pytest.mark.skipif(not _bash_runs_posix_script(), reason="requires Bash executing POSIX scripts")
 _JQ = pytest.mark.skipif(shutil.which("jq") is None, reason="pagination example requires jq")
 _FAKE_CURL = """
@@ -35,7 +37,8 @@ curl() {
 
 def _section(name: str, heading: str) -> list[str]:
     """Return the lines under the named level-two heading."""
-    lines = (_RULES / name).read_text(encoding="utf-8").splitlines()
+    path = _REPO_RULES / name if name == "foundry-config.md" else _RULES / name
+    lines = path.read_text(encoding="utf-8").splitlines()
     return list(takewhile(lambda line: not line.startswith("## "), lines[lines.index(heading) + 1 :]))
 
 

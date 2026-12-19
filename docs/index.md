@@ -10,6 +10,13 @@ The plugins are used daily in active development and maintenance, which gives th
 
 Nine packages serve three runtimes: seven marketplace plugins for Claude Code, four for Codex, and one npm plugin for OpenCode, with Codemap-py, bridge_CC-Codex, and colab-session shared by Claude Code and Codex. Install the smallest set that solves the current task.
 
+## Two answers you can check first
+
+Both work before you pick a host, grant access or spend money.
+
+- **"If I change this module, what else should I read?"** Index a Python tree and list who imports one module with two local commands, no account or API key. The [Flask comparison](gallery/codemap-py.md) shows the commands, their output and where plain text search found less or the same; for a known literal name, text search is often enough. Importer lists do not say which tests pass, and dynamic imports stay invisible. To install it as a plugin, follow the [Codemap-py guide](codemap-py.md).
+- **"Would another model catch something I missed?"** Read a recorded [Bridge review](gallery/bridge-review.md): the request, the findings, the independent check of the top finding, and what stayed unchecked. The [advice example](gallery/bridge-advise.md) does the same for a design question, and the [observed costs](gallery/cost-envelopes.md) show what real calls took, with "not recorded" where a run kept no figure. Reading these sends nothing anywhere. A fresh call sends the files you name to the other provider's account and can be billed; the [Bridge guide](bridge_cc-codex.md) explains direction, context and approvals first.
+
 ## Choose a package
 
 | Need                                                                           | Package                                  | What it contributes                                                                                                   |
@@ -19,28 +26,26 @@ Nine packages serve three runtimes: seven marketplace plugins for Claude Code, f
 | Plan, build, fix, refactor, debug, or review Python changes                    | [🛠️ Develop](cc_develop.md)              | 7 validate-first skills with explicit reproduction and acceptance gates                                               |
 | Ground and run reviewable ML experiments                                       | [🔬 Research](cc_research.md)            | 10 skills and 2 agents covering literature, design, execution, verification, ablation, retrospective, and Kaggle work |
 | Answer structural Python questions from a local index                          | [🗂️ Codemap-py](codemap-py.md)           | 6 skills shared by Claude Code and Codex                                                                              |
-| Run evidence-first engineering workflows in Codex                              | [🤖 Codex Rig](codex-rig.md)             | 13 workflow skills, 1 lifecycle manager, and 15 role cards                                                            |
+| Run evidence-first engineering workflows in Codex                              | [🤖 Codex Rig](codex-rig.md)             | 15 workflow skills, 1 lifecycle manager, and 15 role cards                                                            |
 | Run evidence-first workflows, gates, and Git guardrails in OpenCode            | [⚡ OpenCode Rig](opencode-rig.md)       | 11 workflow skills, 10 tools, 8 role agents, an adversarial loop, and an npm-installable TypeScript package           |
 | Hand bounded implement, advise, and review calls between Claude Code and Codex | [🌉 bridge_CC-Codex](bridge_cc-codex.md) | 3 bridge verbs in both directions with explicit models, budgets, compact envelopes, and recursion safety              |
 | Run GPU or TPU work on Google Colab when this machine has no accelerator       | [☁️ colab-session](colab-session.md)     | 3 skills for setup, read-only status and approved runs with verified release                                          |
 
 ## Complete skill inventory
 
-| Package            | Shipped skills                                                                                                                                                                          |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 🏭 Foundry         | `setup`, `audit`, `calibrate`, `manage`, `brainstorm`, `investigate`, `profile`, `distill`, `session`, `create`, `humanizer`                                                            |
-| 🌱 OSS             | `analyse`, `review`, `resolve`, `release`, `setup`                                                                                                                                      |
-| 🛠️ Develop         | `plan`, `feature`, `fix`, `refactor`, `debug`, `review`, `setup`                                                                                                                        |
-| 🔬 Research        | `topic`, `plan`, `judge`, `run`, `sweep`, `verify`, `fortify`, `retro`, `kaggle`, `setup`                                                                                               |
-| 🗂️ Codemap-py      | `scan-codebase`, `query-code`, `test-impact`, `rename-refs`, `integration`, `debrief-coding`                                                                                            |
-| 🤖 Codex Rig       | `assess`, `audit`, `calibrate`, `code-remediate`, `code-review`, `implement`, `investigate`, `kaggle`, `manage`, `optimize`, `release`, `research`, `sync`, `agent-shims`               |
-| ⚡ OpenCode Rig    | `/rig-plan`, `/rig-investigate`, `/rig-research`, `/rig-implement`, `/code-review`, `/code-remediate`, `/rig-challenge`, `/rig-optimize`, `/rig-distill`, `/rig-release`, `/rig-health` |
-| 🌉 bridge_CC-Codex | `implement`, `advise`, `review`, `setup`, plus Claude-side detached-job `status`, `result`, `cancel`                                                                                    |
-| ☁️ colab-session   | `setup`, `status`, `run`                                                                                                                                                                |
+| Package            | Shipped skills                                                                                                                                                                                            |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 🏭 Foundry         | `setup`, `audit`, `calibrate`, `manage`, `brainstorm`, `investigate`, `profile`, `distill`, `session`, `create`, `humanizer`                                                                              |
+| 🌱 OSS             | `analyse`, `review`, `resolve`, `release`, `setup`                                                                                                                                                        |
+| 🛠️ Develop         | `plan`, `feature`, `fix`, `refactor`, `debug`, `review`, `setup`                                                                                                                                          |
+| 🔬 Research        | `topic`, `plan`, `judge`, `run`, `sweep`, `verify`, `fortify`, `retro`, `kaggle`, `setup`                                                                                                                 |
+| 🗂️ Codemap-py      | `scan-codebase`, `query-code`, `test-impact`, `rename-refs`, `integration`, `debrief-coding`                                                                                                              |
+| 🤖 Codex Rig       | `assess`, `audit`, `calibrate`, `challenge-resolve`, `code-remediate`, `code-review`, `implement`, `investigate`, `kaggle`, `manage`, `optimize`, `profile`, `release`, `research`, `sync`, `agent-shims` |
+| ⚡ OpenCode Rig    | `/rig-plan`, `/rig-investigate`, `/rig-research`, `/rig-implement`, `/code-review`, `/code-remediate`, `/rig-challenge`, `/rig-optimize`, `/rig-distill`, `/rig-release`, `/rig-health`                   |
+| 🌉 bridge_CC-Codex | `implement`, `advise`, `review`, `setup`, plus Claude-side detached-job `status`, `result`, `cancel`                                                                                                      |
+| ☁️ colab-session   | `setup`, `status`, `run`                                                                                                                                                                                  |
 
 The package pages document every skill's arguments, prerequisites, outputs, stopping conditions, fallbacks, and known boundaries. The repository's [Claude guide](../.claude/README.md) also inventories all Claude agents, rules, and hooks; the [Codex Rig role-card reference](../plugins/codex-rig/roles/README.md) inventories all Codex specialist roles.
-
-For tokens, list-price cost and wall time observed in real runs, see [cost and time envelopes](gallery/cost-envelopes.md).
 
 ## Install for Claude Code
 
@@ -66,7 +71,7 @@ Start a new session or run `/reload-plugins`. Then run setup for each installed 
 /research:setup
 ```
 
-Codemap-py needs no setup skill. Build its first project index with `/codemap-py:scan-codebase`. bridge_CC-Codex ships no rules either; its `/bridge:setup` is a free static check of the local `codex` and `claude` CLIs.
+Codemap-py needs no setup skill. Build its first project index with `/codemap-py:scan-codebase`. bridge_CC-Codex ships no rules either; `/bridge:setup action=check` inspects the local `codex` and `claude` CLIs without credentials or changes, while a plain `/bridge:setup` plans configuration changes and asks for approval before applying them or running any paid live check.
 
 Run `/colab-session:setup` to check Colab readiness and get sign-in guidance. Use `/colab-session:status` to see active sessions, remaining compute units, the hourly rate and this checkout's records without changing them.
 

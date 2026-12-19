@@ -234,7 +234,7 @@ Every hook under `hooks/`, as originally documented. `hooks.json` registers them
 - PreCompact/PostCompact append metadata to ~/.claude/logs/compactions.jsonl (no instruction or summary text)
 - PreCompact writes the session's edited-file list from `timings.jsonl` (Write/Edit/MultiEdit/NotebookEdit, whole session) into the config-home project's `session-context.md`. It reads `.temp/state/skill-contract.md` and copies the contract verbatim into the snapshot only when the writer's session and raw-byte SHA-256 owner stamp are verified.
 - Hook failures can be recorded in the same store's `hook-errors.jsonl`.
-- SessionEnd removes and prunes no worktree; `idle-worktrees.js` (SessionStart: startup, resume) names agent-\*/oss-\* trees idle 2 h, under `.worktrees/` only marked ones, and cleaning one up needs the user's approval of its previewed `--only` ID; 30-day artifact expiry removes only inventoried files and then empty folders and never deletes a Git checkout
+- SessionEnd removes and prunes no worktree; `idle-worktrees.js` (SessionStart: startup, resume) names agent-\*/oss-\* trees idle 2 h, under `.worktrees/` only marked ones, and cleaning one up needs the user's approval of its previewed `--only` ID; 30-day artifact expiry works only in a root marked `.foundry-owned` (stamped when the root holds Foundry's own run layout), removes only inventoried files and then empty folders and never deletes a Git checkout
 
 ### `statusline.js`
 
@@ -741,7 +741,6 @@ CI runs the full suite on every push to `main` and on PRs touching `plugins/` (s
 | `claude-config.md` | all | Bash timeouts (3x P90), turn batching (one response per independent call set), directory navigation rules, no hardcoded absolute paths, agent/skill spawn discipline, parallel spawn ceilings stub (table in `agent-spawn.md`), pinned pre-commit hooks over bare lint tools (stub; detail in `python-code.md`), instruction-file compression gate (stub; gate in `foundry-config.md`), git commit/push hard bans |
 | `artifact-lifecycle.md` | all | Canonical artifact layout (`.plans/`, `.reports/`, `.temp/`), run directory naming, TTL policy, plan and benchmark evidence kept out of shipped content |
 | `external-data.md` | all | Pagination rules: GitHub CLI, REST APIs, GraphQL, Cloud APIs — never work on partial result set |
-| `foundry-config.md` | `.claude/**` | Plan-mode gate before any `.claude/` edit, post-edit checklist, XML tag conventions, distribution rules |
 | `python-code.md` | `**/*.py` | Google-style docstrings, closed option sets as enums, dataclass/TypedDict selection and record-type boundaries, deprecation API, multi-OS portability, complexity limits, pinned lint/format hook usage |
 | `python-testing.md` | `tests/**/*.py`, `**/test_*.py` | pytest design: TDD process, fixtures, parametrization, marker selection, pytest-xdist runs, behaviour-vs-bookkeeping check classification, mutation checks on a copy, cross-OS tests, mocking, what to test in priority order, test names, uncollected-test hazards, prose-reading tests, shared-helper scope, `test-style` hook codes |
 | `notebooks.md` | `**/*.ipynb`, `**/*.py` | Notebook cell granularity, markdown narrative depth, plot framing, shell magics, docstring placement — `.ipynb` and Jupytext `# %%` scripts |

@@ -4,10 +4,10 @@ Claude Code loads a rule file at session start when its ``paths`` frontmatter is
 ``**/*``); any narrower glob loads on the first Read, Edit or Write of a matching file. Every always-loaded byte is re-
 read on every turn, so the eager set is the cost line, and a section added to it silently taxes every session. The
 budget below pins that set. A rule that only matters while touching one kind of file belongs behind a narrower ``paths``
-glob (``rules/markdown.md``, ``rules/foundry-config.md``) or in ``rules/_full/`` behind a trigger line. A rule that only
-matters during one activity is injected by ``hooks/rule-inject.js`` after the first call of that activity runs
-(``rules/agent-spawn.md`` on ``Agent()``, ``rules/git-commit.md`` on a commit-creating git call) and must stay out of
-the eager set, or it would load twice.
+glob (``rules/markdown.md``, the repository's own ``.claude/rules/foundry-config.md``) or in ``rules/_full/`` behind a
+trigger line. A rule that only matters during one activity is injected by ``hooks/rule-inject.js`` after the first call
+of that activity runs (``rules/agent-spawn.md`` on ``Agent()``, ``rules/git-commit.md`` on a commit-creating git call)
+and must stay out of the eager set, or it would load twice.
 
 Raise ``EAGER_BUDGET_BYTES`` only deliberately: the new always-on text must justify per-turn cost across every session,
 and the same change should say why a lazy home does not fit. Lower it when a section moves out, so the pin keeps

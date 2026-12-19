@@ -59,14 +59,14 @@ Use `foundry:curator`, not `foundry:sw-engineer`, for `.claude/` edits (agents, 
 
 ## Log File TTL
 
-| Location | TTL | Condition |
-| -- | -- | -- |
-| `~/.claude/logs/` | forever | hook audit logs (invocations, compactions, timings) — global across all projects; rotate at 10 MB |
-| `.notes/logs/` | forever | skill-specific logs (calibrations, audit-errors) — project-scoped; rotate at 10 MB; legacy `.claude/logs/` read-only fallback for historical entries written before relocation |
+| Location          | TTL     | Condition                                                                                                                                                                      |
+| ----------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `~/.claude/logs/` | forever | hook audit logs (invocations, compactions, timings) — global across all projects; rotate at 10 MB                                                                              |
+| `.notes/logs/`    | forever | skill-specific logs (calibrations, audit-errors) — project-scoped; rotate at 10 MB; legacy `.claude/logs/` read-only fallback for historical entries written before relocation |
 
 ## Cleanup Hook (SessionEnd)
 
-`SessionEnd` hook runs cleanup automatically:
+`SessionEnd` hook runs cleanup automatically, and only in an artifact root carrying `.foundry-owned` (the hook stamps it once the root holds Foundry's own run layout; see `rules/_full/artifact-lifecycle.md` §TTL policy). The shell below is the equivalent of what runs inside a marked root:
 
 ```bash
 # completed runs (have result.jsonl), older than 30 days

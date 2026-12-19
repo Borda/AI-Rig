@@ -1,8 +1,8 @@
 # 🧩 plugins/ — Plugin Authoring & Behavior Reference
 
-This document covers the six Claude Code plugins and their permission model. Codex Rig is a separate peer product with Codex-native packaging, lifecycle, and trust rules; see [`codex-rig/README.md`](codex-rig/README.md). OpenCode Rig is a TypeScript npm package with its own host permission hook and no Claude allow list; see [`opencode-rig/README.md`](opencode-rig/README.md).
+This document covers six of the seven Claude Code plugins and their permission model: Foundry, OSS, Develop, Research, Codemap-py, and bridge_CC-Codex. `colab-session` is documented in [its own README](colab-session/README.md). Codex Rig is a separate peer product with Codex-native packaging, lifecycle, and trust rules; see [`codex-rig/README.md`](codex-rig/README.md). OpenCode Rig is a TypeScript npm package with its own host permission hook and no Claude allow list; see [`opencode-rig/README.md`](opencode-rig/README.md).
 
-Authoritative reference: critical behaviors, permission model, known limitations, and user expectations across all six plugins. Read before editing plugin files or diagnosing unexpected behavior.
+Authoritative reference: critical behaviors, permission model, known limitations, and user expectations across those six plugins. Read before editing plugin files or diagnosing unexpected behavior.
 
 > Plugin inventory, install instructions, versioning policy, cross-plugin dependency rules: see root `README.md` + `plugins/CLAUDE.md`. This file covers trust model, bin/ execution, operational guarantees only.
 

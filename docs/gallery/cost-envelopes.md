@@ -2,6 +2,8 @@
 
 <!-- gallery-record: none -->
 
+Back to the [Bridge quick start](../../plugins/bridge_cc-codex/README.md#-quick-start), the [review example](bridge-review.md) or the [advice example](bridge-advise.md).
+
 What plugin workflows and Bridge calls used in real runs: tokens, list-price cost, wall time, dates and models. The figures come from records that already existed on the maintainer's machine for work on this repository. No run was made to produce them. Collected on 2026-12-10.
 
 Read them as observed examples, not as a forecast or a bill. Samples are small, the tasks differ from run to run, and the plugins changed during the window.

@@ -431,6 +431,7 @@ def test_cleanup_keeps_filename_boundaries(tmp_path: Path, separator: str) -> No
     review = tmp_path / ".reports" / "review"
     run = review / ("old" + separator + "src")
     run.mkdir(parents=True)
+    (review / ".foundry-owned").write_text("fixture\n", encoding="utf-8")
     source = tmp_path / "src"
     source.mkdir()
     (source / "keep.py").write_text("keep", encoding="utf-8")
@@ -628,9 +629,129 @@ def test_cleanup_reaps_empty_temp_runs(tmp_path: Path) -> None:
     """Safe cleanup still removes empty depth-two temp runs without removing their roots."""
     run = tmp_path / ".temp" / "skill" / "run"
     run.mkdir(parents=True)
+    (tmp_path / ".temp" / ".foundry-owned").write_text("fixture\n", encoding="utf-8")
     _cleanup(tmp_path)
     assert not run.exists()
     assert run.parent.is_dir()
+
+
+@_node
+def test_cleanup_leaves_roots_without_foundry_layout_alone(tmp_path: Path) -> None:
+    """Generic names another tool may own stay untouched: no old file is deleted and no marker is written."""
+    data = tmp_path / ".cache" / "weights.bin"
+    scratch = tmp_path / ".temp" / "notes.txt"
+    trial = tmp_path / ".experiments" / "trial" / "result.jsonl"
+    for file in (data, scratch, trial):
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("mine", encoding="utf-8")
+    _age_tree(tmp_path / ".cache")
+    _age_tree(tmp_path / ".temp")
+    _age_tree(tmp_path / ".experiments")
+    _cleanup(tmp_path)
+    assert [file.is_file() for file in (data, scratch, trial)] == [True, True, True]
+    assert [(tmp_path / root / ".foundry-owned").exists() for root in (".cache", ".temp", ".experiments")] == [
+        False
+    ] * 3
+
+
+@_node
+def test_cleanup_claims_root_holding_foundry_layout(tmp_path: Path) -> None:
+    """A root holding Foundry's own run layout gets the marker and its expired files are then removed."""
+    run = tmp_path / ".reports" / "audit" / "2026-12-01T10-00-00Z"
+    run.mkdir(parents=True)
+    (run / "result.jsonl").write_text("{}", encoding="utf-8")
+    cached = tmp_path / ".cache" / "gh" / "page.json"
+    cached.parent.mkdir(parents=True)
+    cached.write_text("{}", encoding="utf-8")
+    _age_tree(tmp_path / ".reports")
+    _age_tree(tmp_path / ".cache")
+    _cleanup(tmp_path)
+    assert [run.exists(), cached.exists()] == [False, False]
+    assert [(tmp_path / root / ".foundry-owned").is_file() for root in (".reports/audit", ".cache")] == [True, True]
+
+
+@_node
+def test_cleanup_keeps_aged_owner_marker(tmp_path: Path) -> None:
+    """The marker is not an ordinary loose file: it outlives the 30-day expiry that removes its neighbours."""
+    root = tmp_path / ".temp"
+    root.mkdir()
+    marker = root / ".foundry-owned"
+    marker.write_text("fixture\n", encoding="utf-8")
+    old = root / "old.txt"
+    old.write_text("old", encoding="utf-8")
+    _age_tree(root)
+    _cleanup(tmp_path)
+    assert (marker.is_file(), old.exists()) == (True, False)
+
+
+def _sweep_records(tmp_path: Path) -> list[dict]:
+    """Read the sweep log the isolated home collected; empty when the sweep wrote none."""
+    log = tmp_path / "home" / ".claude" / "logs" / "sweep.jsonl"
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.is_file() else []
+
+
+def _aged_audit_run(tmp_path: Path) -> Path:
+    """Create an owned audit root holding one completed run whose files are all past the 30-day expiry."""
+    run = tmp_path / ".reports" / "audit" / "run"
+    run.mkdir(parents=True)
+    (run.parent / ".foundry-owned").write_text("fixture\n", encoding="utf-8")
+    (run / "result.jsonl").write_text("{}", encoding="utf-8")
+    (run / "report.md").write_text("old", encoding="utf-8")
+    _age_tree(run)
+    return run
+
+
+@_node
+def test_cleanup_logs_counts_by_default(tmp_path: Path) -> None:
+    """With no setting the sweep records how much each root lost, without naming the removed paths."""
+    run = _aged_audit_run(tmp_path)
+    _cleanup(tmp_path)
+    records = _sweep_records(tmp_path)
+    assert not run.exists()
+    assert [(r["root"], r["level"], r["files"], r["dirs"], "paths" in r) for r in records] == [
+        (".reports/audit", "counts", 2, 1, False)
+    ]
+
+
+@_node
+def test_cleanup_logs_paths_when_asked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The paths level adds every removed path, relative to the project, to the same record."""
+    monkeypatch.setenv("FOUNDRY_SWEEP", "paths")
+    _aged_audit_run(tmp_path)
+    _cleanup(tmp_path)
+    (record,) = _sweep_records(tmp_path)
+    assert sorted(Path(p).as_posix() for p in record["paths"]) == [
+        ".reports/audit/run/report.md",
+        ".reports/audit/run/result.jsonl",
+    ]
+
+
+@_node
+def test_cleanup_dry_run_lists_without_deleting_or_stamping(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A dry run names what would expire, keeps every file, and does not claim a root by adding the marker."""
+    monkeypatch.setenv("FOUNDRY_SWEEP", "dry-run")
+    run = _aged_audit_run(tmp_path)
+    unclaimed = tmp_path / ".experiments" / "2026-01-01T00-00-00Z"
+    unclaimed.mkdir(parents=True)
+    (unclaimed / "result.jsonl").write_text("{}", encoding="utf-8")
+    _age_tree(unclaimed)
+    _cleanup(tmp_path)
+    records = {r["root"]: r for r in _sweep_records(tmp_path)}
+    assert sorted(path.name for path in run.iterdir()) == ["report.md", "result.jsonl"]
+    assert not (tmp_path / ".experiments" / ".foundry-owned").exists()
+    assert (records[".reports/audit"]["level"], len(records[".reports/audit"]["paths"])) == ("dry-run", 2)
+    assert [Path(p).as_posix() for p in records[".experiments"]["paths"]] == [
+        ".experiments/2026-01-01T00-00-00Z/result.jsonl"
+    ]
+
+
+@_node
+def test_cleanup_off_removes_but_logs_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The off level keeps the expiry itself and only silences the record."""
+    monkeypatch.setenv("FOUNDRY_SWEEP", "off")
+    run = _aged_audit_run(tmp_path)
+    _cleanup(tmp_path)
+    assert (run.exists(), _sweep_records(tmp_path)) == (False, [])
 
 
 def _large_cache(root: Path) -> Path:
@@ -638,6 +759,7 @@ def _large_cache(root: Path) -> Path:
     cache = root / ".cache"
     large = cache / "large"
     large.mkdir(parents=True)
+    (cache / ".foundry-owned").write_text("fixture\n", encoding="utf-8")
     (cache / "a-expired").write_text("old", encoding="utf-8")
     for index in range(10020):
         (large / f"entry-{index:05d}").touch()
@@ -653,6 +775,7 @@ def test_cleanup_budget_keeps_partial_progress_and_other_roots(tmp_path: Path) -
     cache = _large_cache(tmp_path)
     run = tmp_path / ".reports" / "audit" / "run"
     run.mkdir(parents=True)
+    (run.parent / ".foundry-owned").write_text("fixture\n", encoding="utf-8")
     (run / "result.jsonl").write_text("{}", encoding="utf-8")
     _age_tree(run)
     _cleanup(tmp_path)
@@ -670,6 +793,7 @@ def test_cleanup_non_git_project_expires_completed_runs(tmp_path: Path) -> None:
     """Real Git exit 128 in an unversioned project still allows artifact expiration."""
     run = tmp_path / ".reports" / "audit" / "run"
     run.mkdir(parents=True)
+    (run.parent / ".foundry-owned").write_text("fixture\n", encoding="utf-8")
     (run / "result.jsonl").write_text("{}", encoding="utf-8")
     _age_tree(run)
     _cleanup(tmp_path, fail_git="real")
@@ -699,6 +823,7 @@ def test_cleanup_completed_run_unlinks_only_untracked_links(tmp_path: Path, trac
     """A run's untracked symlink does not preserve it or expose the link target to recursive removal."""
     run = tmp_path / ".reports" / "audit" / "run"
     run.mkdir(parents=True)
+    (run.parent / ".foundry-owned").write_text("fixture\n", encoding="utf-8")
     (run / "result.jsonl").write_text("{}", encoding="utf-8")
     target = tmp_path / "outside"
     target.mkdir()
@@ -1130,6 +1255,7 @@ def test_session_end_keeps_state_temporaries_through_outside_claude(tmp_path: Pa
     (project / ".claude").symlink_to(outside, target_is_directory=True)
     run = project / ".reports" / "audit" / "run"
     run.mkdir(parents=True)
+    (run.parent / ".foundry-owned").write_text("fixture\n", encoding="utf-8")
     (run / "result.jsonl").write_bytes(b"{}")
     _age_tree(run)
     _age_tree(state)

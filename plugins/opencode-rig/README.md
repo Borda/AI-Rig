@@ -4,7 +4,7 @@ Current version: `0.21.2`
 
 Evidence-first delivery workflows for [OpenCode](https://opencode.ai): frozen plans, recorded gates, independent review, adversarial convergence, and Git guardrails that keep publication human-owned.
 
-`opencode-rig` is a TypeScript plugin with no Python runtime. It installs from npm, registers one small set of tools and skills, and writes every run to an auditable artifact directory. A run cannot report `completed` without the evidence its workflow requires.
+`opencode-rig` is a TypeScript plugin with no Python runtime. It is packaged for npm (not yet published; see Install), registers one small set of tools and skills, and writes every run to an auditable artifact directory. A run cannot report `completed` without the evidence its workflow requires.
 
 ## What it does
 
@@ -29,14 +29,14 @@ Evidence-first delivery workflows for [OpenCode](https://opencode.ai): frozen pl
 
 ## Install
 
-Published package, when available:
+Once an npm release is published, install it by version:
 
 ```bash
-opencode plugin add opencode-rig@0.3.0
-npx opencode-rig@0.3.0 init
+opencode plugin add opencode-rig@<version>
+npx opencode-rig@<version> init
 ```
 
-Before the first npm release, install straight from this repository:
+No release is published yet: the registry returned 404 for `opencode-rig` on 2026-12-19. Until one appears, install straight from this repository:
 
 ```bash
 opencode plugin add 'github:Borda/AI-Rig#main::path:plugins/opencode-rig'

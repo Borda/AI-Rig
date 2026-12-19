@@ -80,6 +80,7 @@ def _project(tmp_path: Path) -> Path:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(f"{relative}\n", encoding="utf-8")
     (project / ".temp").mkdir()
+    (project / ".temp" / ".foundry-owned").write_text("fixture\n", encoding="utf-8")
     (project / ".temp" / "control.md").write_text("expired\n", encoding="utf-8")
     for path in sorted((project / ".evolution").rglob("*"), reverse=True):
         _expire(path)

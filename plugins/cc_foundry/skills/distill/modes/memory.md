@@ -113,7 +113,7 @@ Build the proposal content below: it fills the L4 gate report's **Findings table
 | # | Cluster | Lesson (condensed) | Disposition | Target |
 |---|---------|-------------------|-------------|--------|
 | 1 | Git | Never use git add -A; stage specific files | → already covered | rules/git-commit.md |
-| 2 | Agent config | Agent description must include NOT-for clause | → rule | add to existing rule: rules/foundry-config.md |
+| 2 | Agent config | Agent description must include NOT-for clause | → rule | add to existing rule: rules/claude-config.md |
 | 3 | Communication | Flag blockers before starting, not mid-task | → already covered | rules/communication.md |
 
 ### Recommendations: new rule files proposed (N)

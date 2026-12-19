@@ -2,6 +2,8 @@
 
 Claude Code asked Codex, through the Bridge plugin, to review the portable deadline module of `codemap-py`.
 
+Back to the [Bridge quick start](../../plugins/bridge_cc-codex/README.md#-quick-start), the [advice example](bridge-advise.md) or the [observed costs](cost-envelopes.md).
+
 ## Offline replay with Bridge 0.20.1
 
 <!-- gallery-record: bridge_cc-codex 0.20.1 -->

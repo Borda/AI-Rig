@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.48.3
+
+- **Smaller allow list**: the shipped allow list no longer pre-approves `awk`, `ln` or `git commit`, which no Codemap skill runs. `xargs` and `python` stay, because `rename-refs` and the skills' helper calls use them. Merging the list into your settings now grants less; entries you already merged stay until you remove them.
+
 ## 0.48.2
 
 - **Permissions**: the shipped allow list no longer pre-approves any `gh api` call. `repos/*` and `graphql:*` also matched field POSTs and GraphQL mutations, so without foundry's write guard a `gh api` write ran unprompted; `search/*` also matched `--hostname <host>` and `-F key=@file`, which send a request to another host or local file contents. A codemap-only install is now prompted for every `gh api` call, and gh writes always reach the normal prompt. The documented upgrade command removes the three entries earlier versions merged into `~/.claude/settings.json`.

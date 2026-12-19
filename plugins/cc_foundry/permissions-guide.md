@@ -99,6 +99,28 @@ python -I "$PLUGIN_ROOT/bin/verify_blueprint_audit.py" prune --older-than 30 --d
 
 Both hooks were validated against *committed text* — the share of shipped blueprint blocks each covers. That is a different population from the commands sessions actually execute, so measure the second before trusting it: after the guarded resolver prologue, `python -I "$PLUGIN_ROOT/bin/audit_hook_coverage.py" --since <hook-ship-date> --skills-only` replays every Bash call in the local transcripts through the installed hooks and reports the split by mechanism. Pass `--since`, or sessions predating a hook drag the rate toward zero; the denominator counts every Bash call, including ad-hoc ones no blueprint ever produced, so the result is a floor rather than a verdict.
 
+## Accepted risks — broad shell entries
+
+Some shipped entries approve one command word with any arguments, so they pre-approve more than a single skill needs. They are kept on purpose, and this section is the record of why. The Foundry and OSS lists carry `curl`, `rsync`, `tee`, `cp`, `ln`, `awk`, `xargs` and `git commit`; Develop carries `cp`, `ln`, `awk`, `xargs`, `tee` and `git commit`; Research carries `cp`, `ln`, `awk`, `tee` and `git commit`; all four also carry `python`.
+
+**Measurement.** In the maintainer's own Claude Code transcripts for the 14 days from 2026-12-06 to 2026-12-19, joined by tool-call id to the dispatcher's audit records, 8,418 shell calls started a segment with one of the eight words and 8,485 started one with `python`. A hook lane approved 21 of the 8,418 and 344 of the `python` calls, 96 and 95 had no audit record, and every other call passed through all hook lanes and ran without a prompt only because a settings allow entry covered it. Removing an entry would therefore turn those calls into permission prompts. The figures come from one person's machine and are a lower bound on how widely the entries are used.
+
+| Entry | Calls in 14 days | Passed through every hook lane, so ran on the settings allow entry |
+| -- | -- | -- |
+| `Bash(awk:*)` | 3,088 | 3,043 |
+| `Bash(cp:*)` | 1,992 | 1,937 |
+| `Bash(git commit:*)` | 1,887 | 1,876 |
+| `Bash(curl:*)` | 898 | 897 |
+| `Bash(xargs:*)` | 470 | 470 |
+| `Bash(tee:*)` | 190 | 189 |
+| `Bash(ln:*)` | 94 | 90 |
+| `Bash(rsync:*)` | 50 | 50 |
+| `Bash(python:*)` | 8,485 | 8,046 |
+
+**What limits the risk.** The deny list above blocks `rm -rf`, `sudo`, `ssh`, `chmod 777` and `curl` with a write verb, and force pushes are denied. In Foundry, `commit-guard.js` and `gh-write-guard.js` still gate commits and GitHub writes. A companion plugin installed without Foundry has no commit guard, so its `git commit` entry approves commits without one.
+
+**When to revisit.** Narrow an entry when a profile or opt-in mechanism exists for it (setup profiles are not shipped yet), or when a measurement over several users shows low use.
+
 ## Web
 
 | Permission | Description | Typical use case |

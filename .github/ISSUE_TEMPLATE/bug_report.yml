@@ -1,0 +1,62 @@
+name: Bug report
+description: Something in a plugin, setup step or document does not do what its README says.
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One symptom per issue. For a vulnerability, do not post details here: read [SECURITY.md](https://github.com/Borda/AI-Rig/blob/main/.github/SECURITY.md).
+  - type: dropdown
+    id: package
+    attributes:
+      label: Package
+      options:
+        - foundry
+        - oss
+        - develop
+        - research
+        - codemap-py
+        - bridge
+        - colab-session
+        - codex-rig
+        - opencode-rig
+        - documentation or site
+        - other or unsure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Plugin version
+      description: From the plugin manifest or `/plugin` list. Write "unknown" if you cannot find it.
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Host, version and operating system
+      placeholder: Claude Code 2.1.x on macOS 15
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What the documentation says should happen
+      description: Link the README or guide section.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead
+      description: The exact command or skill call, and the shortest output that shows it. Remove tokens, keys and private paths.
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: A check that would pass once it is fixed
+      description: A command, a test or a page to open. This helps a contributor tell when the fix is done.
+    validations:
+      required: false

@@ -8,7 +8,7 @@
 
 Practical agent workflows for Python, ML, and open-source maintenance. AI-Rig turns recurring work—scoping a change, reproducing a bug, reviewing a pull request, running an experiment, or checking release readiness—into explicit workflows with specialist ownership, evidence gates, and reviewable artifacts.
 
-Eight packages serve three runtimes: six marketplace plugins for Claude Code, three for Codex, and one npm plugin for OpenCode, with `codemap-py` and `bridge_CC-Codex` shared by two hosts each.
+Nine packages serve three runtimes: seven marketplace plugins for Claude Code, four for Codex, and one npm plugin for OpenCode, with `codemap-py`, `bridge_CC-Codex` and `colab-session` shared by Claude Code and Codex.
 
 Design principles:
 
@@ -46,6 +46,19 @@ Design principles:
 
 Choose the smallest plugin that solves the job in front of you. Every package installs independently; optional integrations add specialist depth or structural context without becoming hidden prerequisites.
 
+Two questions can be answered before you pick a host, grant access or spend money:
+
+- **"If I change this module, what else should I read?"** Index a Python tree and list who imports one module. It runs locally with two commands, needs no account or API key, and from a source checkout looks like this (CPython 3.11–3.14 as `python`, run from the checkout root):
+
+  ```bash
+  python plugins/codemap-py/scripts/codemap_py_entry.py index --root plugins/codemap-py/src
+  python plugins/codemap-py/scripts/codemap_py_entry.py query --root plugins/codemap-py/src --compact rdeps codemap_py.query.index_io
+  ```
+
+  Open one listed importer and confirm it imports the module; importer lists say nothing about which tests pass, and dynamic imports stay invisible. For a known literal name, plain text search is often enough. The [Flask comparison](docs/gallery/codemap-py.md) shows where each approach found less, and the [Codemap quick start](plugins/codemap-py/README.md#-quick-start) covers installing it as a plugin.
+
+- **"Would another model catch something I missed?"** Read a recorded [Bridge review](docs/gallery/bridge-review.md): the request, the findings, the independent check of the top finding, and what stayed unchecked. The [advice example](docs/gallery/bridge-advise.md) shows the same for a design question, and the [observed costs](docs/gallery/cost-envelopes.md) show what real calls took, with "not recorded" where a run kept no figure. Reading these sends nothing anywhere. A fresh Bridge call sends the files you name to the other provider's account and can be billed; the [Bridge quick start](plugins/bridge_cc-codex/README.md#-quick-start) explains the direction, context and approvals first.
+
 | Need                                                                     | Start with                                                | What it gives you                                                                                                         |
 | ------------------------------------------------------------------------ | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | Keep Claude agent configuration, routing, and reusable guidance healthy  | [🏭 `foundry`](plugins/cc_foundry/README.md)              | 10 specialist agents, 11 configuration/content skills, rules, hooks, audit, and calibration                               |
@@ -53,10 +66,10 @@ Choose the smallest plugin that solves the job in front of you. Every package in
 | Plan, build, fix, refactor, debug, or review Python changes              | [🛠️ `develop`](plugins/cc_develop/README.md)              | 6 validate-first development workflows plus setup, with reproduction/demo/safety-net gates                                |
 | Plan and run literature-grounded ML experiments                          | [🔬 `research`](plugins/cc_research/README.md)            | 2 research agents and 10 skills for planning, judging, running, verifying, ablation, retrospectives, and Kaggle notebooks |
 | Answer import, caller, coupling, rename, and affected-test questions     | [🗂️ `codemap-py`](plugins/codemap-py/README.md)           | The same 6 structural-analysis skills for Claude Code and Codex, backed by a local static Python index                    |
-| Use evidence-first workflows and specialist role cards in Codex          | [🤖 `Codex Rig`](plugins/codex-rig/README.md)             | 13 workflow skills, 1 lifecycle manager, 15 role cards, shared gates, calibration, and artifact contracts                 |
+| Use evidence-first workflows and specialist role cards in Codex          | [🤖 `Codex Rig`](plugins/codex-rig/README.md)             | 15 workflow skills, 1 lifecycle manager, 15 role cards, shared gates, calibration, and artifact contracts                 |
 | Run evidence-first workflows, gates, and Git guardrails in OpenCode      | [⚡ `OpenCode Rig`](plugins/opencode-rig/README.md)       | 11 workflow skills, 10 tools, 8 role agents, an adversarial loop, and an npm-installable TypeScript package               |
 | Hand bounded implement, advise, and review calls between the two hosts   | [🌉 `bridge_CC-Codex`](plugins/bridge_cc-codex/README.md) | 3 bridge verbs in both directions with explicit models, effort, budgets, compact envelopes, and recursion safety          |
-| Run GPU or TPU work on Google Colab when this machine has no accelerator | [☁️ `colab-session`](plugins/colab-session/README.md)     | 2 skills: setup, and runs with your approval before allocation and a verified release                                     |
+| Run GPU or TPU work on Google Colab when this machine has no accelerator | [☁️ `colab-session`](plugins/colab-session/README.md)     | 3 skills: setup, read-only status, and runs with your approval before allocation and a verified release                   |
 
 If you use Claude Code, read the [Claude guide](.claude/README.md). If you use Codex, read the [Codex guide](.codex/README.md). OpenCode installs the npm package directly; its [README](plugins/opencode-rig/README.md) is the host guide.
 
@@ -83,26 +96,27 @@ This is the literal shipped skill inventory. The host guides list every agent, r
 <details>
 <summary><strong>Show complete capability map</strong></summary>
 
-| Package            | Complete skill roster                                                                                                                                                                                                                                                                                                               |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 🏭 Foundry         | `/foundry:setup`, `/foundry:audit`, `/foundry:calibrate`, `/foundry:manage`, `/foundry:brainstorm`, `/foundry:investigate`, `/foundry:profile`, `/foundry:distill`, `/foundry:session`, `/foundry:create`, `/foundry:humanizer`                                                                                                     |
-| 🌱 OSS             | `/oss:analyse`, `/oss:review`, `/oss:resolve`, `/oss:release`, `/oss:setup`                                                                                                                                                                                                                                                         |
-| 🛠️ Develop         | `/develop:plan`, `/develop:feature`, `/develop:fix`, `/develop:refactor`, `/develop:debug`, `/develop:review`, `/develop:setup`                                                                                                                                                                                                     |
-| 🔬 Research        | `/research:topic`, `/research:plan`, `/research:judge`, `/research:run`, `/research:sweep`, `/research:verify`, `/research:fortify`, `/research:retro`, `/research:kaggle`, `/research:setup`                                                                                                                                       |
-| 🗂️ Codemap-py      | `scan-codebase`, `query-code`, `test-impact`, `rename-refs`, `integration`, `debrief-coding`, namespaced as `/codemap-py:...` in Claude Code and `$codemap-py:...` in Codex                                                                                                                                                         |
-| 🤖 Codex Rig       | `$codex-rig:assess`, `$codex-rig:audit`, `$codex-rig:calibrate`, `$codex-rig:code-remediate`, `$codex-rig:code-review`, `$codex-rig:implement`, `$codex-rig:investigate`, `$codex-rig:kaggle`, `$codex-rig:manage`, `$codex-rig:optimize`, `$codex-rig:release`, `$codex-rig:research`, `$codex-rig:sync`, `$codex-rig:agent-shims` |
-| ⚡ OpenCode Rig    | `/rig-plan`, `/rig-investigate`, `/rig-research`, `/rig-implement`, `/code-review`, `/code-remediate`, `/rig-challenge`, `/rig-optimize`, `/rig-distill`, `/rig-release`, `/rig-health`                                                                                                                                             |
-| 🌉 bridge_CC-Codex | `implement`, `advise`, `review`, `setup`, plus Claude-side detached-job `status`, `result`, `cancel`; namespaced as `/bridge:...` in Claude Code and `$bridge:...` in Codex                                                                                                                                                         |
+| Package            | Complete skill roster                                                                                                                                                                                                                                                                                                                                                                     |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 🏭 Foundry         | `/foundry:setup`, `/foundry:audit`, `/foundry:calibrate`, `/foundry:manage`, `/foundry:brainstorm`, `/foundry:investigate`, `/foundry:profile`, `/foundry:distill`, `/foundry:session`, `/foundry:create`, `/foundry:humanizer`                                                                                                                                                           |
+| 🌱 OSS             | `/oss:analyse`, `/oss:review`, `/oss:resolve`, `/oss:release`, `/oss:setup`                                                                                                                                                                                                                                                                                                               |
+| 🛠️ Develop         | `/develop:plan`, `/develop:feature`, `/develop:fix`, `/develop:refactor`, `/develop:debug`, `/develop:review`, `/develop:setup`                                                                                                                                                                                                                                                           |
+| 🔬 Research        | `/research:topic`, `/research:plan`, `/research:judge`, `/research:run`, `/research:sweep`, `/research:verify`, `/research:fortify`, `/research:retro`, `/research:kaggle`, `/research:setup`                                                                                                                                                                                             |
+| 🗂️ Codemap-py      | `scan-codebase`, `query-code`, `test-impact`, `rename-refs`, `integration`, `debrief-coding`, namespaced as `/codemap-py:...` in Claude Code and `$codemap-py:...` in Codex                                                                                                                                                                                                               |
+| 🤖 Codex Rig       | `$codex-rig:assess`, `$codex-rig:audit`, `$codex-rig:calibrate`, `$codex-rig:challenge-resolve`, `$codex-rig:code-remediate`, `$codex-rig:code-review`, `$codex-rig:implement`, `$codex-rig:investigate`, `$codex-rig:kaggle`, `$codex-rig:manage`, `$codex-rig:optimize`, `$codex-rig:profile`, `$codex-rig:release`, `$codex-rig:research`, `$codex-rig:sync`, `$codex-rig:agent-shims` |
+| ⚡ OpenCode Rig    | `/rig-plan`, `/rig-investigate`, `/rig-research`, `/rig-implement`, `/code-review`, `/code-remediate`, `/rig-challenge`, `/rig-optimize`, `/rig-distill`, `/rig-release`, `/rig-health`                                                                                                                                                                                                   |
+| 🌉 bridge_CC-Codex | `implement`, `advise`, `review`, `setup`, plus Claude-side detached-job `status`, `result`, `cancel`; namespaced as `/bridge:...` in Claude Code and `$bridge:...` in Codex                                                                                                                                                                                                               |
+| ☁️ colab-session   | `setup`, `status`, `run`; namespaced as `/colab-session:...` in Claude Code and `$colab-session:...` in Codex                                                                                                                                                                                                                                                                             |
 
 </details>
 
 ## 🏗️ How it fits together
 
-| Runtime     | Packages                                                        | What you get                                                        |
-| ----------- | --------------------------------------------------------------- | ------------------------------------------------------------------- |
-| Claude Code | `foundry`, `oss`, `develop`, `research`, `codemap-py`, `bridge` | Specialist agents, skills, rules, and hooks loaded from marketplace |
-| Codex       | `codex-rig`, `codemap-py`, `bridge`                             | Namespaced skills and role cards                                    |
-| OpenCode    | `opencode-rig`                                                  | npm package: tools, skills, and role agents                         |
+| Runtime     | Packages                                                                         | What you get                                                        |
+| ----------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Claude Code | `foundry`, `oss`, `develop`, `research`, `codemap-py`, `bridge`, `colab-session` | Specialist agents, skills, rules, and hooks loaded from marketplace |
+| Codex       | `codex-rig`, `codemap-py`, `bridge`, `colab-session`                             | Namespaced skills and role cards                                    |
+| OpenCode    | `opencode-rig`                                                                   | npm package: tools, skills, and role agents                         |
 
 - `plugins/` is the source of truth; `.claude/` and `.codex/` are host guides and configuration.
 - Specialist roles are requested by name or auto-selected. Claude agents dispatch as `<plugin>:<agent>`; the [Claude guide](.claude/README.md) and [Codex guide](.codex/README.md) list every agent, role, rule, hook, and skill.
@@ -171,7 +185,7 @@ Start a fresh Claude session or run `/reload-plugins`. For each installed plugin
 /research:setup
 ```
 
-The setup skills create namespaced rule links. Only Foundry performs the broader documented settings merge and installs `TEAM_PROTOCOL.md`; the other setup skills deliver their own rules. Codemap-py needs no setup skill—build its first project index with `/codemap-py:scan-codebase`. bridge_CC-Codex ships no rules either; `/bridge:setup` is a free static check of the local `codex` and `claude` CLIs.
+The setup skills create namespaced rule links. Only Foundry performs the broader documented settings merge and installs `TEAM_PROTOCOL.md`; the other setup skills deliver their own rules. Codemap-py needs no setup skill—build its first project index with `/codemap-py:scan-codebase`. bridge_CC-Codex ships no rules either; `/bridge:setup action=check` inspects the local `codex` and `claude` CLIs without credentials or changes, while a plain `/bridge:setup` plans configuration changes and asks for approval before applying them or running any paid live check.
 
 First useful commands:
 
@@ -215,14 +229,7 @@ From a shell, quote `$codex-rig:...` and `$codemap-py:...` invocations so the sh
 
 Prerequisite: OpenCode `2.1.0` or newer and Node.js `20` or newer. OpenCode Rig is an npm package with no Python runtime.
 
-Published package, when available:
-
-```bash
-opencode plugin add opencode-rig@0.2.0
-npx opencode-rig@0.2.0 init
-```
-
-Before the first npm release, install the package straight from this repository:
+No npm release of `opencode-rig` is published yet: the registry returned 404 for it on 2026-12-19, so the install-by-version commands below are not usable until a release appears. Install straight from this repository:
 
 ```bash
 opencode plugin add 'github:Borda/AI-Rig#main::path:plugins/opencode-rig'
@@ -592,6 +599,7 @@ Background writing on the ideas behind AI-Rig, by its author. More posts: [Mediu
 
 ## 🙏 Contributing
 
+- New here? [CONTRIBUTING.md](.github/CONTRIBUTING.md) has a short "change one thing" route that needs no account and no global setup. Please also read the [code of conduct](.github/CODE_OF_CONDUCT.md); report vulnerabilities as described in [SECURITY.md](.github/SECURITY.md).
 - Contributor and agent technical detail: [DEVELOPMENT.md](DEVELOPMENT.md).
 - Source of truth is `plugins/`, one directory per package.
 - Keep each plugin README synchronized with every public skill, agent, rule, hook, flag, prerequisite, output, or limitation change.
@@ -599,6 +607,6 @@ Background writing on the ideas behind AI-Rig, by its author. More posts: [Mediu
 - Before proposing a release, run the owning plugin's tests, package validation, Markdown formatter, and link/site checks.
 - `plugins/opencode-rig/` runs `npm run check` (typecheck, formatting, Vitest, version sources, tarball contract) instead of pytest.
 
-Questions, bug reports, and design proposals are welcome in [GitHub Issues](https://github.com/Borda/AI-Rig/issues).
+Questions, bug reports, and design proposals are welcome in [GitHub Issues](https://github.com/Borda/AI-Rig/issues/new/choose).
 
 License: [Apache-2.0](LICENSE).

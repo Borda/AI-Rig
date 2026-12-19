@@ -18,7 +18,7 @@ paths:
 
 ## Worktree Placement
 
-<!-- policy-sibling: plugins/cc_foundry/rules/foundry-config.md (§Worktrees), plugins/codex-rig/assets/AGENTS.md (worktree bullet), plugins/codex-rig/shared/global-baseline-details.md (§Named worktrees), plugins/opencode-rig/src/resources/references/worktree-rules.md -->
+<!-- policy-sibling: .claude/rules/foundry-config.md (§Worktrees), plugins/codex-rig/assets/AGENTS.md (worktree bullet), plugins/codex-rig/shared/global-baseline-details.md (§Named worktrees), plugins/opencode-rig/src/resources/references/worktree-rules.md -->
 
 - Worktrees created by name (`git worktree add`) go in `<repo>/.claude/worktrees/<name>`, never beside the repository, unless the user or project names another place (elsewhere `EnterWorktree(path=…)` prompts). `<repo>` is the primary checkout, also when launched from a linked checkout: the current toplevel when `git rev-parse --path-format=absolute --git-dir` equals `git rev-parse --path-format=absolute --git-common-dir`, otherwise the first `worktree` entry of `git worktree list --porcelain -z`, only when that path is a work tree whose git dir is the common dir. Neither holds (bare repository, separate git dir, `core.worktree`) → create no tree there; ask where it goes. Missing `<repo>/.claude/worktrees/.gitignore` → write one holding `*`. Then run Foundry's `bin/worktree_alias.py <tree>` to link it as `<repo>/.worktrees/<name>` for other agents; never `ln -s`. Throwaway tree → session scratch dir.
 - Host-made trees (`isolation: "worktree"`, `EnterWorktree` by name) land in the same directory; tool-owned run trees stay where their tool puts them.
