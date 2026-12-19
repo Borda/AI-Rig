@@ -265,6 +265,8 @@ class TestUp:
         [
             pytest.param("T4", colab_vm_runner.gpu_accelerator("Tesla T4"), id="gpu"),
             pytest.param("v5e1", colab_vm_runner.tpu_accelerator("v5litepod-1"), id="tpu"),
+            pytest.param("cpu", colab_vm_runner.tpu_accelerator(""), id="cpu-runner-none"),
+            pytest.param("cpu+highram", colab_vm_runner.tpu_accelerator(""), id="cpu-highram-runner-none"),
         ],
     )
     def test_baseline_in_runner_spelling_matches_listed_hardware(
@@ -281,7 +283,48 @@ class TestUp:
         harness.call("state", "fingerprint", "set", "--from-result", str(result))
         harness.approve("--hw", hw)
         outcome = harness.call("up")
-        assert (outcome.code, outcome.value("HW")) == (0, hw.upper())
+        assert (outcome.code, outcome.value("HW")) == (0, hw.partition("+")[0].upper())
+
+    @pytest.mark.parametrize(
+        ("hw", "flags", "listed"),
+        [
+            pytest.param("cpu", [], "CPU", id="cpu-no-accelerator-flag"),
+            pytest.param("CPU+HighRAM", ["--high-mem"], "CPU", id="cpu-highram"),
+            pytest.param("t4+highram", ["--gpu", "T4", "--high-mem"], "T4", id="gpu-highram"),
+            pytest.param("v6e1", ["--tpu", "v6e1"], "V6E1", id="tpu"),
+        ],
+    )
+    def test_allocates_requested_hardware_and_shape(
+        self, harness: Harness, hw: str, flags: list[str], listed: str
+    ) -> None:
+        """``new`` gets no accelerator flag for CPU and ``--high-mem`` for High-RAM; the listed runtime is accepted."""
+        harness.approve("--hw", hw)
+        outcome = harness.call("up")
+        name = outcome.value("RUNTIME")
+        assert (outcome.code, outcome.value("HW")) == (0, listed)
+        assert harness.fake.commands("new") == [["new", "-s", name, *flags]]
+
+    @pytest.mark.parametrize("hw", ["cpu+highram", "A100+highram"])
+    def test_highram_listed_as_standard_releases_and_refuses(self, harness: Harness, hw: str) -> None:
+        """A High-RAM request the account cannot get (listed ``Standard``) is released before any upload."""
+        harness.fake.high_ram_granted = False
+        harness.approve("--hw", hw)
+        outcome = harness.call("up")
+        assert outcome.code == colab_run.Exit.REFUSED
+        changed = outcome.value("ENV_CHANGED")
+        assert changed is not None
+        assert changed.startswith(f"asked for {hw}, got ")
+        assert "with a Standard shape; High-RAM needs Colab Pro or Pro+" in changed
+        assert harness.fake.assignments == {}
+        assert harness.fake.commands("upload") == []
+
+    def test_highram_without_listed_shape_is_accepted(self, harness: Harness) -> None:
+        """A listing without a ``Shape:`` field cannot show the shape, so a High-RAM request is not refused for it."""
+        harness.fake.high_ram_granted = False
+        harness.fake.shape_listed = False
+        harness.approve("--hw", "cpu+highram")
+        outcome = harness.call("up")
+        assert (outcome.code, outcome.value("HW"), outcome.value("ENV_CHANGED")) == (0, "CPU", None)
 
     def test_hardware_unlike_baseline_releases_and_refuses(self, harness: Harness, tmp_path) -> None:
         """A runtime whose accelerator differs from the baseline fingerprint is released before any upload."""

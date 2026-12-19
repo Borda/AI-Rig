@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from .constants import Exit
-from .context import Ctx
+from .context import Ctx, hardware_key
 from .errors import UsageError
 from .harvest import _read_artifact_json
 from .host import _emit
@@ -70,12 +70,31 @@ def _fingerprint_from(ctx: Ctx, args: argparse.Namespace) -> dict[str, str]:
     return fingerprint({"compute": "local"})
 
 
+def _same_field(name: str, old: str, new: str) -> bool:
+    """Return whether two fingerprint values agree; ``accelerator`` compares hardware, so a hardware token matches.
+
+    The VM runner records ``none`` on a CPU runtime and a bare ``T4`` on a High-RAM T4, while a caller passes the
+    hardware token (``cpu``, ``T4+highram``) it resolved.
+
+    Examples:
+        >>> _same_field("accelerator", "none", "cpu"), _same_field("accelerator", "T4", "T4+highram")
+        (True, True)
+        >>> _same_field("accelerator", "cpu", "none"), _same_field("accelerator", "T4+highram", "T4")
+        (True, True)
+        >>> _same_field("accelerator", "T4", "L4"), _same_field("GPU", "none", "cpu")
+        (False, False)
+    """
+    if name == "accelerator":
+        return hardware_key(old) == hardware_key(new)
+    return old.casefold() == new.casefold()
+
+
 def _differences(stored: Mapping[str, str] | None, current: Mapping[str, str]) -> list[str]:
     """Compare two fingerprints field by field; a missing baseline is a difference."""
     if stored is None:
         return ["DIFF=baseline:no-colab-fingerprint"]
     pairs = [(name, _field_text(stored.get(name, "none")), _field_text(value)) for name, value in current.items()]
-    return [f"DIFF={name}:{old}->{new}" for name, old, new in pairs if old.casefold() != new.casefold()]
+    return [f"DIFF={name}:{old}->{new}" for name, old, new in pairs if not _same_field(name, old, new)]
 
 
 def cmd_fingerprint(ctx: Ctx, args: argparse.Namespace) -> Exit:

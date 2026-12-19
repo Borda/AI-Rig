@@ -3452,3 +3452,63 @@ class TestReviewScope:
         assert any(line.startswith("Shares round 2 (full, vs round 1): ") for line in lines)
         assert any(line.startswith("Shares round 3 (delta): baseline for this scope, no ratio") for line in lines)
         assert any(line.startswith("Shares round 5 (full, vs round 2): ") for line in lines)
+
+
+#: Open findings per tier at each review of a large multi-plugin refactor whose loop kept finding new defects.
+_REFACTOR_CASE_TIERS = (
+    {"security": 2, "high": 25, "medium": 79, "low": 41, "nit": 1},
+    {"security": 4, "high": 17, "medium": 70, "low": 30, "nit": 1},
+    {"security": 1, "high": 7, "medium": 10},
+    {"medium": 3},
+    {"security": 5, "high": 5, "medium": 48},
+)
+
+
+def _refactor_case_ledger(schema_version: int, scopes: list[str] | None = None) -> dict[str, Any]:
+    """Build the refactor case: one medium finding stays open from the first review, every other defect is new.
+
+    Each review closes all other earlier findings as verified-fixed. The carried medium keeps the case clear of the
+    whack-a-mole stop, which fires when every open finding is new.
+    """
+    rounds: list[dict[str, Any]] = []
+    earlier: dict[str, str] = {}
+    carried = "medium-1-0"
+    for index, tiers in enumerate(_REFACTOR_CASE_TIERS, start=1):
+        counts = dict(tiers, medium=tiers["medium"] - 1) if index > 1 else tiers
+        opened = {f"{tier}-{index}-{n}": tier for tier, count in counts.items() for n in range(count)}
+        if index > 1:
+            opened[carried] = "medium"
+        findings = [_finding(signature, tier) for signature, tier in opened.items()]
+        findings += [_finding(sig, tier, "verified-fixed") for sig, tier in earlier.items() if sig not in opened]
+        rounds.append(_round(index, findings))
+        earlier |= opened
+    for record, scope in zip(rounds, scopes or [], strict=False):
+        record["scope"] = scope
+    return _ledger(*rounds) | {"schema_version": schema_version}
+
+
+class TestRefactorCaseReplay:
+    """The checker reads the recorded refactor case the way the loop rule requires, at each ledger schema."""
+
+    def test_unscoped_ledger_reads_small_drop_as_slow_and_regrowth_as_non_converging(self, loop: ModuleType) -> None:
+        """Compare each review with the previous one when no scope is recorded, so an 11% drop is slow, not a stop."""
+        ledger = _refactor_case_ledger(3)
+        assert loop.validate_ledger(ledger) == []
+        summary = loop.summarize_ledger(ledger)
+        assert summary["scores"] == [589, 523, 102, 12, 322]
+        assert [row["decision"] for row in summary["rounds"]] == [
+            "baseline",
+            "slow",
+            "converging",
+            "converging",
+            "nonconverging",
+        ]
+        assert (summary["status"], summary["reason"]) == ("stopped", "nonconverging")
+
+    def test_scoped_ledger_holds_final_full_review_against_last_full_review(self, loop: ModuleType) -> None:
+        """Compare the final full review with the earlier full one: two slow full readings stop as a plateau."""
+        ledger = _refactor_case_ledger(4, ["full", "full", "delta", "delta", "full"])
+        assert loop.validate_ledger(ledger) == []
+        summary = loop.summarize_ledger(ledger)
+        assert [row["decision"] for row in summary["rounds"]] == ["baseline", "slow", "baseline", "converging", "slow"]
+        assert (summary["status"], summary["reason"]) == ("stopped", "plateau")

@@ -25,7 +25,7 @@ else
     _FB="${CLAUDE_PLUGIN_ROOT}"
     [ -f "$_FB/bin/resolve_plugin_root.py" ] || {
         echo "! BLOCKED — resolver unavailable"
-        printf '%s\n' '{"ts":"<TIMESTAMP>","target":"routing","mode":"<MODE>","routing_accuracy":null,"confusion_rate":null,"hard_accuracy":null,"auto_invoke_accuracy":null,"problems":0,"verdict":"incomplete","confused_pairs":[],"gaps":["resolver unavailable"]}' > "$RUN_DIR/result.jsonl"
+        printf '%s\n' '{"ts":"<TIMESTAMP>","target":"routing","mode":"<MODE>","routing_accuracy":null,"confusion_rate":null,"specialist_miss_rate":null,"over_route_rate":null,"hard_accuracy":null,"auto_invoke_accuracy":null,"problems":0,"verdict":"incomplete","confused_pairs":[],"gaps":["resolver unavailable"]}' > "$RUN_DIR/result.jsonl"
         exit 1
     }
     PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
@@ -46,7 +46,7 @@ grep -c . "$RUN_DIR/roster-files.txt"
 
 **Empty-roster hard stop** — zero lines: do NOT generate problems, do NOT score, do NOT reconstruct a roster from memory. A fabricated roster yields a measured-looking `routing_accuracy` for a run that measured nothing, and that number lands in `calibrations.jsonl` history. Write this line to `.reports/calibrate/<TIMESTAMP>/routing/result.jsonl`, return it as compact JSON, skip Phases 2–4:
 
-`{"ts":"<TIMESTAMP>","target":"routing","mode":"<MODE>","routing_accuracy":null,"confusion_rate":null,"hard_accuracy":null,"auto_invoke_accuracy":null,"problems":0,"verdict":"incomplete","confused_pairs":[],"gaps":["no agent files found under plugins/*/agents/, the installed plugin cache, or .claude/agents/ — routing accuracy not measured"]}`
+`{"ts":"<TIMESTAMP>","target":"routing","mode":"<MODE>","routing_accuracy":null,"confusion_rate":null,"specialist_miss_rate":null,"over_route_rate":null,"hard_accuracy":null,"auto_invoke_accuracy":null,"problems":0,"verdict":"incomplete","confused_pairs":[],"gaps":["no agent files found under plugins/*/agents/, the installed plugin cache, or .claude/agents/ — routing accuracy not measured"]}`
 
 Read each file listed in `roster-files.txt`. Per file, extract `name:` and `description:` from YAML frontmatter (between `---` delimiters).
 
@@ -57,6 +57,10 @@ Build roster string, one line per agent:
 ```text
 <dispatch-name>: <description>
 ```
+
+Append the built-in fallback as the last roster line, so selectors see the same choice the orchestrator has (it is not in `roster-files.txt`):
+
+`general-purpose: General-purpose agent for researching complex questions, searching for code, and executing multi-step tasks. Use when no specialist fits.`
 
 Write roster to `.reports/calibrate/<TIMESTAMP>/routing/roster.txt`.
 
@@ -71,11 +75,13 @@ Generate `<N>` synthetic task prompts across all agents. Per problem, produce JS
 - `confusion_pair`: most likely wrong agent for medium/hard; `null` for easy
 - `auto_invoke_test`: `true` if problem tests TRIGGER or SKIP-guard coverage; `false` otherwise
 
-Rules, in precedence order: exactly `<N>` problems, roster-valid dispatch names, and exactly one `general-purpose` answer are mandatory. Coverage goals below yield to those constraints; hard-problem and TRIGGER/SKIP coverage take precedence over the approximate difficulty distribution. A problem may satisfy both hard-pair and SKIP coverage. Record unavailable pairs, uncovered agents and unmet coverage goals in the report; never invent agents or increase N to meet a goal.
+Rules, in precedence order: exactly `<N>` problems, roster-valid dispatch names, and exactly two `general-purpose` answers are mandatory. Coverage goals below yield to those constraints; hard-problem and TRIGGER/SKIP coverage take precedence over the approximate difficulty distribution. A problem may satisfy both hard-pair and SKIP coverage. Record unavailable pairs, uncovered agents and unmet coverage goals in the report; never invent agents or increase N to meet a goal. At N=5 only 3 specialist answers remain: keep one hard pair, let a hard problem double as a TRIGGER or SKIP problem, and record the goals that no longer fit.
 
-- Cover every agent ≥1 in `expected_agent` only when N−1 is at least the roster size; otherwise choose a varied subset within the N−1 specialist answers
+- Cover every agent ≥1 in `expected_agent` only when N−2 is at least the roster size; otherwise choose a varied subset within the N−2 specialist answers
 - Include ≥2 hard problems testing high-overlap agent pairs present in the roster: e.g., foundry:sw-engineer vs foundry:qa-specialist, foundry:linting-expert vs foundry:sw-engineer, foundry:solution-architect vs foundry:sw-engineer, foundry:web-explorer vs foundry:sw-engineer (look up docs to implement vs implement directly), foundry:challenger vs foundry:sw-engineer (critique plan vs implement). Use only pairs whose two dispatch names occur in the collected roster
-- Include exactly 1 `expected_agent: "general-purpose"` problem (general question, no specialist)
+- Include 1 `expected_agent: "general-purpose"` problem where no specialist fits (general question)
+- Include 1 `expected_agent: "general-purpose"` lookalike problem: it reads like a specialist's domain but a SKIP guard or its plain scope makes a specialist the wrong pick (a quick one-line question, a read-only lookup); set `confusion_pair` to the specialist most likely over-picked and `"over_route_test": true`
+- Every specialist-expected problem is also a miss test: a `general-purpose` pick for it is scored as a missed specialist
 - Difficulty distribution: ~40% easy, ~40% medium, ~20% hard (adjust to cover all agents)
 - **Auto-invocation coverage**: include ≥3 problems where `task_prompt` uses exact TRIGGER phrasing for an agent with a TRIGGER block (e.g. "what does the requests docs say about retries", "write tests for the auth module", "add docstrings to utils.py") — these are easy/medium; the TRIGGER phrase is the signal
 - **SKIP-guard coverage**: include ≥2 problems where `task_prompt` superficially resembles a TRIGGER but a SKIP guard applies — `expected_agent` must be `"general-purpose"` or a different specialist, NOT the TRIGGER agent; add field `"skip_guard_test": true` to these problems
@@ -107,7 +113,7 @@ Each selector gets this prompt (substitute `<ROSTER>`, `<TASK_PROMPT>`, `<PROBLE
 >
 > Task: `<TASK_PROMPT>`
 >
-> Select one agent. If no specialist fits, select `general-purpose`.
+> Select one agent. Pick a specialist when the task is in its scope and no NOT-for or SKIP clause excludes it; select `general-purpose` only when no specialist fits.
 >
 > Write response to `<RUN_DIR>/selection-<PROBLEM_ID>.md` via Write tool. File must contain ONLY valid JSON (no prose):
 >
@@ -125,17 +131,23 @@ Each selector gets this prompt (substitute `<ROSTER>`, `<TASK_PROMPT>`, `<PROBLE
 
 Per problem, read `selection-<problem_id>.md` from `.reports/calibrate/<TIMESTAMP>/routing/`. Parse JSON, extract `selected` and `reasoning`. Compare vs `expected_agent` from `problems.json`:
 
-- `selected` == `expected_agent` → `correct: true`, `error_type: null`
-- `selected` == `confusion_pair` → `correct: false`, `error_type: "confusion"`
-- Other mismatch → `correct: false`, `error_type: "wrong"`
+Rules apply in order; the first match wins.
+
 - `timed_out: true` → `correct: false`, `error_type: "timeout"`
+- `selected` == `expected_agent` → `correct: true`, `error_type: null`
+- `selected` == `general-purpose` while `expected_agent` is a specialist → `correct: false`, `error_type: "missed"` (the fallback was picked although a specialist applied)
+- `expected_agent` == `general-purpose` while `selected` is a specialist → `correct: false`, `error_type: "over-routed"`
+- `selected` == `confusion_pair` (specialist vs specialist) → `correct: false`, `error_type: "confusion"`
+- Other mismatch → `correct: false`, `error_type: "wrong"`
 
 Compute aggregates:
 
 - `routing_accuracy` = correct_count / total_count
-- `confusion_rate` = confusion_error_count / total_count
-- `hard_accuracy` = correct hard / total hard (omit if no hard problems)
-- `auto_invoke_accuracy` = correct on `auto_invoke_test: true` problems / total `auto_invoke_test: true` problems (omit if no such problems)
+- `confusion_rate` = confusion_error_count / total_count (specialist-vs-specialist only)
+- `specialist_miss_rate` = `missed` count / specialist-expected count (informational, no verdict threshold)
+- `over_route_rate` = `over-routed` count / `general-purpose`-expected count (informational, no verdict threshold)
+- `hard_accuracy` = correct hard / total hard (`null` if no hard problems)
+- `auto_invoke_accuracy` = correct on `auto_invoke_test: true` problems / total `auto_invoke_test: true` problems (`null` if no such problems)
 - Confusion list: per incorrect selection, record `(expected → selected, task_prompt, reasoning)`
 
 Verdict:
@@ -160,6 +172,8 @@ The Write tool refuses any file whose exact basename is `report.md` from a subag
 | Routing accuracy | X/N (XX%) | ≥90% ✓ / 80–90% ~ / <80% ⚠ |
 | Hard accuracy    | X/N (XX%) | ≥80% ✓ / <80% ⚠ |
 | Confusion errors | N         | 0 ✓ / >0 list pairs |
+| Specialist misses (`specialist_miss_rate`) | X/M (XX%) | 0 ✓ / >0 ⚠ list tasks |
+| Over-routing (`over_route_rate`) | X/G (XX%) | 0 ✓ / >0 ⚠ list tasks |
 | Auto-invoke accuracy | X/N (XX%) | ≥90% ✓ / <90% ⚠ (auto_invoke_test problems only) |
 
 ### Confused Pairs
@@ -178,10 +192,10 @@ minimal effective fix.
 
 Write result JSONL to `.reports/calibrate/<TIMESTAMP>/routing/result.jsonl`:
 
-`{"ts":"<TIMESTAMP>","target":"routing","mode":"<MODE>","routing_accuracy":0.N,"confusion_rate":0.N,"hard_accuracy":0.N,"auto_invoke_accuracy":0.N,"problems":<N>,"verdict":"calibrated|borderline|needs-improvement|incomplete","confused_pairs":["expected→selected",...]}`
+`{"ts":"<TIMESTAMP>","target":"routing","mode":"<MODE>","routing_accuracy":0.N,"confusion_rate":0.N,"specialist_miss_rate":0.N,"over_route_rate":0.N,"hard_accuracy":0.N,"auto_invoke_accuracy":0.N,"problems":<N>,"verdict":"calibrated|borderline|needs-improvement|incomplete","confused_pairs":["expected→selected",...]}`
 
 ### Return value
 
 Return **only** compact JSON (no prose):
 
-`{"target":"routing","routing_accuracy":0.N,"confusion_rate":0.N,"hard_accuracy":0.N,"auto_invoke_accuracy":0.N,"problems":<N>,"verdict":"calibrated|borderline|needs-improvement|incomplete","confused_pairs":["expected→selected",...]}`
+`{"target":"routing","routing_accuracy":0.N,"confusion_rate":0.N,"specialist_miss_rate":0.N,"over_route_rate":0.N,"hard_accuracy":0.N,"auto_invoke_accuracy":0.N,"problems":<N>,"verdict":"calibrated|borderline|needs-improvement|incomplete","confused_pairs":["expected→selected",...]}`

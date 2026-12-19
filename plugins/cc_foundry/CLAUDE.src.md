@@ -61,6 +61,7 @@ Canonical helper: `_FOUNDRY_SHARED/agent-spawn-protocol.md`. Skills may tighten 
 - Do not switch the main conversation's model mid-session: each switch rewrites the full cached prefix at cache-write rate. Tier-pinned subagent spawns use separate contexts and are unaffected.
 - Live context past ~40% of model's window = smell — wrap phase, persist state to file, restart lean. Current 5-family models, Haiku 5.5 included, carry 1M window (legacy Haiku 4.5: 200K); instruction-following holds across it, so the smell is **cost**, not capability: cache-read scales linearly with live size, `autoCompactThreshold: 0.7` only fires at ~700K
 - Batch tool calls: create all tasks in ONE response (parallel calls). Bookkeeping-only response costs a full context re-read — rule + its one exception in §Task Management ▸ In-session task tracking
+- **Advisor calls**: each call re-sends the whole transcript to a stronger model, so it needs a stated need. Put one line `Advisor reason: <the decision or doubt it settles>` in the same message as the call; no reason, no call. On a multi-step task, one call before committing to an approach and one before declaring done (a short reactive task needs none); further calls only when stuck or changing approach, each with its own reason, never a second call on an unchanged decision. Spend and effect: `/foundry:profile` (a transcript proxy showed no outcome lift, so the effect is unmeasured)
 
 ## Pre-Authorized Operations
 

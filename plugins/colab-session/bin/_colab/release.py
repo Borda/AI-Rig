@@ -161,6 +161,7 @@ def _announce_release(ctx: Ctx) -> None:
 def _listing(ctx: Ctx) -> Listing:
     """Take a listing under the counting rule and note it on the call's release path, if one is open."""
     listing = take_listing(ctx.host)
+    ctx.listing = listing
     if listing.failure is not None and classify(listing.failure) is Fail.AUTH:
         ctx.sign_in_failed = True
     if ctx.release is not None:

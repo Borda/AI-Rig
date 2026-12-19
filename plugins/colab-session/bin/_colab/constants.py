@@ -70,8 +70,30 @@ GPU_TYPES = ("T4", "L4", "G4", "H100", "A100")
 TPU_TYPES = ("v5e1", "v6e1")
 
 
+#: The machine ``new`` allocates with neither ``--gpu`` nor ``--tpu``; ``sessions`` lists it as ``Hardware: CPU``.
+CPU_TYPE = "cpu"
+
+
+#: Token suffix that asks for the High-RAM machine shape (``new --high-mem``, which needs Colab Pro or Pro+).
+HIGHRAM_SUFFIX = "+highram"
+
+
+#: Types that take ``+highram``; the CLI ignores ``--high-mem`` for L4 and the TPUs, which offer one shape only.
+HIGHRAM_TYPES = ("cpu", "T4", "G4", "H100", "A100")
+
+
+#: Shape ``sessions`` lists for a High-RAM runtime (the other one is ``Standard``).
+HIGHRAM_SHAPE = "High-RAM"
+
+
+#: Every accepted hardware token, as help and refusal texts name them.
+HW_ACCEPTED = (
+    f"{', '.join((*GPU_TYPES, *TPU_TYPES, CPU_TYPE))}, or {', '.join(HIGHRAM_TYPES)} followed by {HIGHRAM_SUFFIX}"
+)
+
+
 #: Hardware used when a need names no type.
-DEFAULT_HW = {"gpu": "T4", "tpu": "v5e1"}
+DEFAULT_HW = {"gpu": "T4", "tpu": "v5e1", "cpu": CPU_TYPE}
 
 
 #: Every compute route a flag or a program's ``compute`` key may name.
@@ -83,7 +105,7 @@ QUESTION_HEADER = "colab-run"
 
 
 #: Claude Code options: one request, every later request of this session that fits the grant, or none.
-QUESTION_OPTIONS = ("Approve once", "Approve session", "Decline")
+QUESTION_OPTIONS = ("Approve once", "Approve agent session", "Decline")
 
 
 #: Codex has no session grant, so its question keeps two options.
@@ -109,7 +131,7 @@ def question_options(codex: bool) -> tuple[str, ...]:
 
     Examples:
         >>> question_options(False)[1], question_options(True)
-        ('Approve session', ('Approve', 'Decline'))
+        ('Approve agent session', ('Approve', 'Decline'))
     """
     return CODEX_QUESTION_OPTIONS if codex else QUESTION_OPTIONS
 

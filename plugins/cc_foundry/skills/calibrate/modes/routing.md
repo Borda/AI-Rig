@@ -41,9 +41,11 @@ When target is `routing`, replace standard combined report table with:
 | Routing accuracy | N/M (XX%)  | ≥90% ✓ / 80–90% ~ / <80% ⚠ |
 | Hard accuracy    | N/M (XX%)  | ≥80% ✓ / <80% ⚠ |
 | Confusion errors | N          | 0 ✓ / >0 list pairs |
+| Specialist misses | X/M (XX%) | 0 ✓ / >0 ⚠ fallback picked over a specialist |
+| Over-routing     | X/G (XX%)  | 0 ✓ / >0 ⚠ specialist picked for a fallback task |
 ```
 
-Flag routing accuracy < 0.90 or hard accuracy < 0.80 with ⚠. Print confused pair details from routing report's Confused Pairs section. Mark "Calibrate routing" completed.
+Flag routing accuracy < 0.90 or hard accuracy < 0.80 with ⚠. Misses and over-routing carry no verdict threshold; any non-zero count is flagged for description review. Print confused pair details from routing report's Confused Pairs section. Mark "Calibrate routing" completed.
 
 Verdict `incomplete` (empty agent roster — pipeline Phase 1 hard stop): omit table, print `⚠ routing — no agent roster resolved; accuracy not measured`. Never substitute a number for an unmeasured run.
 

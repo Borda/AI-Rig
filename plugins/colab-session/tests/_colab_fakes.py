@@ -122,6 +122,12 @@ class FakeColab:
     call_seconds: dict[str, float] = field(default_factory=dict)
     on_upload: Callable[[str], None] | None = None
     transfers: list[tuple[str, int]] = field(default_factory=list)
+    #: Machine shape ``sessions`` lists per endpoint; an endpoint not named here is ``Standard``.
+    shapes: dict[str, str] = field(default_factory=dict)
+    #: False plays an account without the High-RAM entitlement: ``new --high-mem`` still allocates a Standard shape.
+    high_ram_granted: bool = True
+    #: False plays a CLI build whose ``sessions`` rows carry no ``Shape:`` field.
+    shape_listed: bool = True
 
     # ---- seam ----------------------------------------------------------------------------------------------
     def __call__(self, argv: Sequence[str], timeout: float, env: Mapping[str, str]) -> colab_run.CliResult:
@@ -179,17 +185,19 @@ class FakeColab:
         listed = {endpoint: owner for endpoint, owner in self.assignments.items() if endpoint not in self.hidden}
         if not listed:
             return colab_run.CliResult(0, "[colab] No active sessions found on server.\n")
-        lines = [
-            f"[{name}] {endpoint} | Hardware: {hw.upper()} | Shape: Standard | Variant: GPU"
-            for endpoint, (name, hw) in listed.items()
-        ]
+        lines = []
+        for endpoint, (name, hw) in listed.items():
+            shape = f" | Shape: {self.shapes.get(endpoint, 'Standard')}" if self.shape_listed else ""
+            variant = "DEFAULT" if hw.upper() == "CPU" else "GPU"
+            lines.append(f"[{name}] {endpoint} | Hardware: {hw.upper()}{shape} | Variant: {variant}")
         return colab_run.CliResult(0, "\n".join(lines) + "\n")
 
-    def assign(self, name: str, hw: str = "T4") -> str:
-        """Create a server-side assignment and return its endpoint."""
+    def assign(self, name: str, hw: str = "T4", shape: str = "Standard") -> str:
+        """Create a server-side assignment of one hardware type and machine shape and return its endpoint."""
         self.counter += 1
         endpoint = f"gpu-{hw.lower()}-s-ep{self.counter}"
         self.assignments[endpoint] = (name, hw)
+        self.shapes[endpoint] = shape
         return endpoint
 
     def endpoint_of(self, name: str) -> str | None:
@@ -198,18 +206,22 @@ class FakeColab:
 
     # ---- allocation ----------------------------------------------------------------------------------------
     def _cmd_new(self, args: list[str], _timeout: float) -> colab_run.CliResult:
-        name, hw = args[args.index("-s") + 1], args[-1]
+        name = args[args.index("-s") + 1]
+        # Neither --gpu nor --tpu allocates a CPU runtime; --high-mem asks for the High-RAM shape.
+        flag = next((flag for flag in ("--gpu", "--tpu") if flag in args), None)
+        hw = args[args.index(flag) + 1] if flag is not None else "CPU"
+        shape = "High-RAM" if "--high-mem" in args and self.high_ram_granted else "Standard"
         if self.on_new is not None:
             self.on_new(name)
         outcome = self.new_outcomes.pop(0) if self.new_outcomes else "ok"
         if outcome == "ok":
-            self.assign(name, hw)
+            self.assign(name, hw, shape)
             return colab_run.CliResult(0, f"[colab] Creating session '{name}'...\n[colab] Session READY.\n")
         if outcome.endswith("-leak"):
-            self.assign("?", hw)
+            self.assign("?", hw, shape)
             outcome = outcome.removesuffix("-leak")
         if outcome == "timeout-named":
-            self.assign(name, hw)
+            self.assign(name, hw, shape)
             return colab_run.CliResult(-9, "", "", timed_out=True)
         if outcome == "timeout":
             return colab_run.CliResult(-9, "", "", timed_out=True)

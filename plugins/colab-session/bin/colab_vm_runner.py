@@ -292,8 +292,9 @@ class Fingerprint:
 
     Attributes:
         compute: Compute route, always ``"colab"`` for this runner.
-        accelerator: Colab hardware type (``T4``, ``L4``, ``G4``, ``H100``, ``A100``, ``v5e1``, ``v6e1``); an
-            unrecognised GPU keeps its reported model name, an unrecognised TPU its lowercased type.
+        accelerator: Colab hardware type (``T4``, ``L4``, ``G4``, ``H100``, ``A100``, ``v5e1``, ``v6e1``), or ``none``
+            on a VM without an accelerator (a CPU runtime); an unrecognised GPU keeps its reported model name, an
+            unrecognised TPU its lowercased type.
         gpu: GPU model name reported by ``nvidia-smi -L``.
         driver: NVIDIA driver version from the ``nvidia-smi`` header.
         cuda: CUDA version from the ``nvidia-smi`` header.

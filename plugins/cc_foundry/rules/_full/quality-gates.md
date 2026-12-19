@@ -126,7 +126,7 @@ After required fields, add skill-specific fields relevant to the report type (e.
 
 ## Adversarial Convergence Loop
 
-A request to repeat review and fix until a reviewer reports no findings or no security findings, or to resolve all findings; a second independent review round about to be dispatched for the same change; or a skill workflow repeating its review then fix cycle counts as an explicitly invoked loop from that moment: before the next reviewer dispatch, start ledger; follow `_full/adversarial-loop.md` (helper output, stop/plateau rules, user's round budget).
+A request to repeat review and fix until a reviewer reports no findings or no security findings, or to resolve all findings; a second independent review round about to be dispatched for the same change; or a skill workflow repeating its review then fix cycle counts as an explicitly invoked loop from that moment: before the next reviewer dispatch, start ledger; follow `_full/adversarial-loop.md` (helper output, stop/plateau rules, round budget).
 
 <!-- policy-sibling: plugins/cc_foundry/rules/quality-gates.md (canonical), plugins/cc_develop/rules/quality-gates.md, plugins/cc_oss/rules/quality-gates.md, plugins/cc_research/rules/quality-gates.md, plugins/cc_develop/bin/sync_rules.py (anchors), plugins/cc_oss/bin/sync_rules.py (anchors), plugins/cc_research/bin/sync_rules.py (anchors), AGENTS.md -->
 
@@ -144,7 +144,7 @@ A refactor stays within unchanged scope and reviewed coverage. The first and thi
 | 3 | 1 low | 2 | 0.40 | converging — continue, or stop early (eligible; not clean) |
 | 4 | none | 0 | 0 | independently clean — complete remaining caller gates |
 
-There is no generic round cap. Continue only with valid authority, independence, current snapshots and caller budgets; plateau, increase or a third occurrence of the same invariant (same signature, invariant evidence or `class@component`) still stops the affected route. The final zero needs current independent coverage and the owning workflow's post-clean gates. Preserve every completed row and any earlier stopped history.
+The only default cap is the round budget in `adversarial-loop.md` step 5 (4 review rounds after `W_0`, not applied to an until-clean or resolve-all request); there is no other generic round cap. Continue only with valid authority, independence, current snapshots and caller budgets; plateau, increase or a third occurrence of the same invariant (same signature, invariant evidence or `class@component`) still stops the affected route. The final zero needs current independent coverage and the owning workflow's post-clean gates. Preserve every completed row and any earlier stopped history.
 
 ### Challenger Rounds
 

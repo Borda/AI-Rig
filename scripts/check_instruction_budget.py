@@ -89,7 +89,9 @@ BUDGETS = (
     # a second consecutive slow round stops, share limits live in the lazily loaded loop rule) must be known before
     # the first reviewer is dispatched, and the loop rule is read only after that decision. Sized from this change
     # alone: parent quality-gates.md 12558 bytes, now 13001 after moving the share and revert detail out.
-    Budget("plugins/cc_foundry/rules", 63841, kind="eager-rules"),
+    # Raised by 21 bytes: the default round budget (4 review rounds after the baseline) is a stop decision the runner
+    # must know before the first dispatch, so the always-loaded stop sentence names it; quality-gates.md 13022.
+    Budget("plugins/cc_foundry/rules", 63862, kind="eager-rules"),
     # Byte ratchet for the Codex query skill, which is re-sent on every invocation. The bound is
     # re-baselined only when mandatory content lands, never to make a red check green:
     #   2500 -> 3600: four required disclosures the previous bound predates — the resolved

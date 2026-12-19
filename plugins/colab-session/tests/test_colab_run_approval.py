@@ -28,7 +28,7 @@ class TestRequest:
         assert (outcome.value("REQUEST"), outcome.value("HEADER"), outcome.value("OPTIONS")) == (
             "1",
             "colab-run",
-            "Approve once,Approve session,Decline",
+            "Approve once,Approve agent session,Decline",
         )
         assert len(question) <= colab_run.QUESTION_CAP
         assert question.splitlines()[-1] == f"Request 1, scope {outcome.value('DIGEST')}."
@@ -195,7 +195,7 @@ class TestRequest:
         assert harness.question_line("allocate").startswith(f"Colab run demo: allocate {hw} on Google Colab")
 
 
-def _grant(harness: Harness, *flags: str, answer: str = "Approve session") -> None:
+def _grant(harness: Harness, *flags: str, answer: str = "Approve agent session") -> None:
     """Write a request with the default commands and answer its question."""
     hw = () if "--hw" in flags else ("--hw", "T4")
     outcome = harness.call("request", "--run", "demo", *hw, *DEFAULT_COMMANDS, *flags)
@@ -204,7 +204,8 @@ def _grant(harness: Harness, *flags: str, answer: str = "Approve session") -> No
 
 
 class TestSessionGrant:
-    """``Approve session`` covers later requests of the run that ask for no more than the granting question showed."""
+    """``Approve agent session`` covers later requests of the run that ask for no more than the granting question
+    showed."""
 
     def test_session_answer_approves_its_own_request(self, harness: Harness) -> None:
         """The answer that grants the session also approves the request it answered."""
@@ -270,7 +271,7 @@ class TestSessionGrant:
 
     def test_options_name_both_approvals(self, harness: Harness) -> None:
         """The question carries the once, session and decline options in that order."""
-        assert colab_run.QUESTION_OPTIONS == ("Approve once", "Approve session", "Decline")
+        assert colab_run.QUESTION_OPTIONS == ("Approve once", "Approve agent session", "Decline")
 
 
 class TestTranscriptApproval:

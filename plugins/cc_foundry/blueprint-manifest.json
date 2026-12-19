@@ -206,6 +206,10 @@
       "kind": "command",
       "src": "skills/audit/templates/checks-skills-contract.md:126"
     },
+    "0b6696271b179fdf758573303ffdece0ee2e72c10f9128a4254495207f754482": {
+      "kind": "command",
+      "src": "skills/calibrate/templates/routing-pipeline-prompt.md:16"
+    },
     "0bc295f6baa741db94c07936cbcbe0828b9fd5befa8c3eb3b8730b5362d59b56": {
       "kind": "command",
       "src": "skills/manage/modes/perm.md:7"
@@ -2516,10 +2520,6 @@
       "kind": "command",
       "src": "skills/manage/modes/delete.md:25"
     },
-    "81f4011cfdfab9c43c0f1cdf5975766730e2180bae8e73290ca555dcbe12926a": {
-      "kind": "command",
-      "src": "skills/calibrate/templates/routing-pipeline-prompt.md:16"
-    },
     "8218117dcf0de361712cced7b2d8779e4f74d39691fae03c4b01d349352fe50a": {
       "kind": "command",
       "src": "skills/_shared/quality-stack.md:156",
@@ -3106,7 +3106,7 @@
     },
     "9deee4c2082411cbeb7151c363fa397d9ffcfb183c34ac0128804aea779ab476": {
       "kind": "command",
-      "src": "skills/calibrate/templates/routing-pipeline-prompt.md:93"
+      "src": "skills/calibrate/templates/routing-pipeline-prompt.md:99"
     },
     "9e162a46f855bb9a2434b10c872d258b9b2733a62299e859e06005cd8422b834": {
       "kind": "block",
@@ -3665,7 +3665,7 @@
     },
     "bc5105a8be4eda4ca4e5e575432e6e81e0341b42186120bcea8840dc0e69380a": {
       "kind": "command",
-      "src": "skills/calibrate/templates/routing-pipeline-prompt.md:93"
+      "src": "skills/calibrate/templates/routing-pipeline-prompt.md:99"
     },
     "bc6e73d73d86005eb00bc5bce8a32304d5e8fa9c3854509b53ccae99a0393713": {
       "kind": "command",
@@ -4904,7 +4904,7 @@
     },
     "fede7c60b6a4c25f2945ffeb8cd1c06077c8bc895621860e4df0061e986bb35c": {
       "kind": "block",
-      "src": "skills/calibrate/templates/routing-pipeline-prompt.md:93"
+      "src": "skills/calibrate/templates/routing-pipeline-prompt.md:99"
     },
     "ff5af04cd00904e5fc592b196eb4f53ec618edd9688202574137f6bcf7129daf": {
       "kind": "command",
@@ -4932,6 +4932,6 @@
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r LOCAL_MODE < \"${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode\" 2>/dev/null || LOCAL_MODE=\"false\"\npython -I \"$PLUGIN_ROOT/bin/list_audit_files.py\" $( [ \"$LOCAL_MODE\" = \"true\" ] && echo \"--local\" )"
     }
   },
-  "plugin": "cc_foundry@0.92.2",
+  "plugin": "cc_foundry@0.93.0",
   "schema": 2
 }

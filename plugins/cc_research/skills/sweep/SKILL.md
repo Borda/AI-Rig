@@ -197,8 +197,8 @@ COLAB_AUTO_KEY='<false when colab_auto is false, otherwise true>'
 case "$COMPUTE_FLAG|$PROGRAM_COMPUTE|$ACCELERATOR|$PREFERRED_HW|$COLAB_AUTO_KEY" in *'<'*'>'*) echo "! BLOCKED — compute placeholders not substituted"; exit 1;; esac
 case "$COMPUTE_FLAG" in ''|--colab|--colab=*|--compute=local|--compute=docker|--compute=colab) ;; *) echo "! BLOCKED — unsupported compute flag"; exit 1;; esac
 case "$PROGRAM_COMPUTE" in ''|local|docker|colab) ;; *) echo "! BLOCKED — compute must be local, docker or colab"; exit 1;; esac
-case "$ACCELERATOR" in ''|*[!A-Za-z0-9]*) echo "! BLOCKED — accelerator must be none, gpu, tpu or a hardware name"; exit 1;; esac
-case "$PREFERRED_HW" in *[!A-Za-z0-9]*) echo "! BLOCKED — colab_hw must be a hardware name"; exit 1;; esac
+case "$ACCELERATOR" in ''|*[!A-Za-z0-9+]*) echo "! BLOCKED — accelerator must be none, gpu, tpu or a hardware name"; exit 1;; esac
+case "$PREFERRED_HW" in *[!A-Za-z0-9+]*) echo "! BLOCKED — colab_hw must be a hardware name"; exit 1;; esac
 set --; [ -n "$COMPUTE_FLAG" ] && set -- "$COMPUTE_FLAG"
 [ -n "$PROGRAM_COMPUTE" ] && set -- "$@" --program-compute "$PROGRAM_COMPUTE"
 python -I "$PLUGIN_ROOT/bin/colab_call.py" resolve-compute "$@" --accelerator "$ACCELERATOR" --colab-hw "$PREFERRED_HW" --colab-auto "$COLAB_AUTO_KEY"  # timeout: 180000 — availability probe runs one `colab usage` call, 60 s limit

@@ -278,8 +278,72 @@ def test_hardware_lists_types_without_repository_state_or_cli(harness: Harness, 
     lines: list[str] = []
     code = colab_run.main(["--repo", str(tmp_path / "absent"), "hardware"], harness.host(lines))
     assert code == 0
-    assert lines == ["HW_GPU=T4,L4,G4,H100,A100", "HW_TPU=v5e1,v6e1"]
+    assert lines == [
+        "HW_GPU=T4,L4,G4,H100,A100",
+        "HW_TPU=v5e1,v6e1",
+        "HW_CPU=cpu",
+        "HW_HIGHRAM=cpu,T4,G4,H100,A100",
+    ]
     assert harness.fake.calls == []
+
+
+class TestHardwareToken:
+    """One hardware token names the type and, with ``+highram``, the High-RAM shape."""
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            pytest.param("t4", "T4", id="gpu-lower"),
+            pytest.param("V6E1", "v6e1", id="tpu-upper"),
+            pytest.param("CPU", "cpu", id="cpu-upper"),
+            pytest.param(" cpu ", "cpu", id="cpu-padded"),
+            pytest.param("cpu+highram", "cpu+highram", id="cpu-highram"),
+            pytest.param("Cpu+HighRAM", "cpu+highram", id="cpu-highram-mixed-case"),
+            pytest.param("a100+HIGHRAM", "A100+highram", id="gpu-highram-upper"),
+            pytest.param("G4+highram", "G4+highram", id="g4-highram"),
+        ],
+    )
+    def test_accepted_spelling(self, raw: str, expected: str) -> None:
+        """Matching ignores case and returns the accepted spelling."""
+        assert colab_run.canonical_hw(raw) == expected
+
+    @pytest.mark.parametrize("raw", ["L4+highram", "v5e1+HighRAM", "V6E1+highram"])
+    def test_highram_refused_where_cli_ignores_it(self, raw: str) -> None:
+        """L4 and the TPUs offer one shape, so ``+highram`` there is refused naming what is accepted."""
+        with pytest.raises(colab_run.UsageError) as caught:
+            colab_run.canonical_hw(raw)
+        base = colab_run.canonical_hw(raw.partition("+")[0])
+        assert caught.value.message == (
+            f"{base}+highram is refused: the Colab CLI ignores High-RAM for {base}; +highram is accepted for "
+            "cpu, T4, G4, H100, A100"
+        )
+
+    @pytest.mark.parametrize("raw", ["gpu", "cpu+", "cpu+lowram", "T4+highram+highram", "rtx9090", ""])
+    def test_unknown_token_refused_with_accepted_list(self, raw: str) -> None:
+        """An unknown type or suffix is refused with every accepted token named."""
+        with pytest.raises(colab_run.UsageError) as caught:
+            colab_run.canonical_hw(raw)
+        assert caught.value.message == f"unknown hardware {raw!r}; accepted: {colab_run.HW_ACCEPTED}"
+
+    @pytest.mark.parametrize(
+        ("hw", "flags"),
+        [
+            pytest.param("T4", ["--gpu", "T4"], id="gpu"),
+            pytest.param("v5e1", ["--tpu", "v5e1"], id="tpu"),
+            pytest.param("cpu", [], id="cpu"),
+            pytest.param("cpu+highram", ["--high-mem"], id="cpu-highram"),
+            pytest.param("H100+highram", ["--gpu", "H100", "--high-mem"], id="gpu-highram"),
+        ],
+    )
+    def test_new_flags(self, hw: str, flags: list[str]) -> None:
+        """CPU takes no accelerator flag, a TPU ``--tpu``, any other type ``--gpu``; High-RAM appends ``--high-mem``."""
+        assert colab_run._hw_flags(hw) == flags
+
+    def test_request_refuses_highram_on_single_shape_type(self, harness: Harness) -> None:
+        """``request --hw L4+highram`` stops with the usage error before any question is written."""
+        outcome = harness.call("request", "--run", "demo", "--hw", "L4+highram", "--profile-cmd", "true")
+        assert (outcome.code, outcome.value("USAGE")) == (colab_run.Exit.ERROR, "error")
+        assert "L4+highram is refused: the Colab CLI ignores High-RAM for L4" in outcome.text
 
 
 @pytest.mark.parametrize("separator", ["\n", "\r", "\u2028"])
@@ -506,6 +570,7 @@ class TestAvailable:
         """A working ``usage`` call means available, with T4 as the GPU default and v5e1 for a TPU need."""
         assert harness.call("available").lines == ["AVAILABLE=1 hw=T4"]
         assert harness.call("available", "--need", "tpu").lines == ["AVAILABLE=1 hw=v5e1"]
+        assert harness.call("available", "--need", "cpu").lines == ["AVAILABLE=1 hw=cpu"]
 
     def test_no_config_dir_makes_no_uvx_call(self, harness: Harness) -> None:
         """Without the CLI's config directory the machine never opted in, so nothing is fetched or run."""
@@ -626,6 +691,27 @@ class TestResolveCompute:
             ),
             pytest.param({}, ["--accelerator", "L4"], ("colab", "L4", "0", "1"), id="named-hardware"),
             pytest.param({}, [], ("local", "none", "0", "0"), id="no-need"),
+            pytest.param({}, ["--colab=cpu"], ("colab", "cpu", "1", "0"), id="colab-cpu"),
+            pytest.param({}, ["--colab=CPU+highram"], ("colab", "cpu+highram", "1", "0"), id="colab-cpu-highram"),
+            pytest.param({}, ["--colab=t4+highram"], ("colab", "T4+highram", "1", "0"), id="colab-gpu-highram"),
+            pytest.param(
+                {}, ["--compute", "colab", "--accelerator", "cpu"], ("colab", "cpu", "1", "0"), id="compute-colab-cpu"
+            ),
+            pytest.param(
+                {},
+                ["--program-compute", "colab", "--accelerator", "cpu+highram"],
+                ("colab", "cpu+highram", "1", "0"),
+                id="program-colab-cpu-highram",
+            ),
+            pytest.param(
+                {},
+                ["--compute", "colab", "--accelerator", "none"],
+                ("colab", "T4", "1", "0"),
+                id="colab-no-need-default",
+            ),
+            pytest.param(
+                {}, ["--accelerator", "A100+highram"], ("colab", "A100+highram", "0", "1"), id="named-gpu-highram"
+            ),
         ],
     )
     def test_precedence(
@@ -657,6 +743,40 @@ class TestResolveCompute:
         assert outcome.value("COMPUTE") == "local"
         assert len(warning) == 1
         assert ("accelerator: none" in warning[0], "--compute=local" in warning[0]) == (True, True)
+
+    @pytest.mark.parametrize(
+        "flags",
+        [
+            pytest.param(["--accelerator", "cpu"], id="cpu"),
+            pytest.param(["--accelerator", "CPU+highram"], id="cpu-highram"),
+            pytest.param(["--accelerator", "cpu", "--colab-hw", "T4"], id="cpu-with-preferred-gpu"),
+            pytest.param(["--accelerator", "none", "--colab-hw", "cpu"], id="preferred-cpu-without-need"),
+        ],
+    )
+    def test_cpu_need_stays_local_without_availability_probe(self, harness: Harness, flags: list[str]) -> None:
+        """A CPU need is never routed to Colab on its own: no warning, and no CLI call checks availability."""
+        outcome = harness.call("resolve-compute", *flags)
+        assert (outcome.code, outcome.value("COMPUTE"), outcome.value("HW"), outcome.value("AUTO")) == (
+            0,
+            "local",
+            "none",
+            "0",
+        )
+        assert outcome.values("WARNING") == []
+        assert harness.fake.calls == []
+
+    def test_preferred_cpu_never_fills_gpu_need(self, harness: Harness) -> None:
+        """A preferred ``cpu`` (program ``colab_hw``) is ignored for a GPU need, which keeps its GPU default."""
+        outcome = harness.call("resolve-compute", "--accelerator", "gpu", "--colab-hw", "cpu")
+        assert (outcome.value("COMPUTE"), outcome.value("HW")) == ("colab", "T4")
+        assert outcome.value("COLAB_HW_IGNORED") == "cpu accelerator=gpu"
+
+    @pytest.mark.parametrize("flags", [["--colab=L4+highram"], ["--compute", "colab", "--accelerator", "v5e1+highram"]])
+    def test_highram_on_single_shape_type_is_usage_error(self, harness: Harness, flags: list[str]) -> None:
+        """High-RAM on L4 or a TPU stops resolution with the usage error instead of approving an ignored shape."""
+        outcome = harness.call("resolve-compute", *flags)
+        assert (outcome.code, outcome.value("USAGE"), outcome.value("COMPUTE")) == (colab_run.Exit.ERROR, "error", None)
+        assert "is refused: the Colab CLI ignores High-RAM for" in outcome.text
 
     def test_explicit_colab_stops_when_unavailable(self, harness_factory: Callable[..., Harness]) -> None:
         """Only an explicit request makes Colab required; unavailable then stops with the full guidance."""

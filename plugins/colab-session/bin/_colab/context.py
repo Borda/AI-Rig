@@ -10,13 +10,27 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ._path_executable import run_bounded
-from .constants import _GIT_STEER, _RUN_ID, GIT_TIMEOUT_S, GPU_TYPES, RESERVED_RUN_IDS, TPU_TYPES, Exit, Reason
+from .constants import (
+    _GIT_STEER,
+    _RUN_ID,
+    CPU_TYPE,
+    GIT_TIMEOUT_S,
+    GPU_TYPES,
+    HIGHRAM_SUFFIX,
+    HIGHRAM_TYPES,
+    HW_ACCEPTED,
+    RESERVED_RUN_IDS,
+    TPU_TYPES,
+    Exit,
+    Reason,
+)
 from .errors import ColabError, Refused, SignalGate, UsageError
 from .guidance import _auth_mode, guidance
 from .host import Host, _decode, _host_command
 from .records import BatchCursor, Snapshot, StateFile
 
 if TYPE_CHECKING:
+    from .cli import Listing
     from .lock import Claim
     from .release import ReleaseTrack
 
@@ -67,6 +81,8 @@ class Ctx:
     state_error: ColabError | None = None
     run_held: str | None = None
     binding_error: ColabError | None = None
+    #: The newest listing this call took, kept in memory only: ``up`` reads the allocated runtime's shape from it.
+    listing: Listing | None = None
 
     @property
     def root(self) -> Path:
@@ -163,19 +179,70 @@ def _check_state_run(stored: str | None, requested: str) -> None:
 
 
 def canonical_hw(raw: str) -> str:
-    """Return the accepted spelling of a GPU or TPU type, refusing unknown types.
+    """Return the accepted spelling of a hardware token, refusing unknown types and High-RAM where the CLI ignores it.
+
+    A token is a GPU type, a TPU type or ``cpu``, optionally followed by ``+highram`` for the High-RAM machine shape.
+    Matching ignores case. The CLI offers L4 and the TPUs in one shape only and ignores ``--high-mem`` for them, so
+    ``+highram`` on those is refused instead of being approved and silently dropped.
 
     Examples:
-        >>> canonical_hw("t4"), canonical_hw("V5E1")
-        ('T4', 'v5e1')
+        >>> canonical_hw("t4"), canonical_hw("V5E1"), canonical_hw("CPU"), canonical_hw("cpu+HighRAM")
+        ('T4', 'v5e1', 'cpu', 'cpu+highram')
+        >>> try:
+        ...     canonical_hw("l4+highram")
+        ... except UsageError as error:
+        ...     print(error.message)
+        L4+highram is refused: the Colab CLI ignores High-RAM for L4; +highram is accepted for cpu, T4, G4, H100, A100
     """
-    for name in (*GPU_TYPES, *TPU_TYPES):
-        if raw.strip().casefold() == name.casefold():
-            return name
-    accepted = ", ".join((*GPU_TYPES, *TPU_TYPES))
-    raise UsageError(f"unknown accelerator {raw!r}; accepted: {accepted}", "USAGE=error")
+    base, separator, suffix = raw.strip().partition("+")
+    name = next((name for name in (*GPU_TYPES, *TPU_TYPES, CPU_TYPE) if base.casefold() == name.casefold()), None)
+    if name is None or (separator and f"+{suffix}".casefold() != HIGHRAM_SUFFIX):
+        raise UsageError(f"unknown hardware {raw!r}; accepted: {HW_ACCEPTED}", "USAGE=error")
+    if not separator:
+        return name
+    if name not in HIGHRAM_TYPES:
+        raise UsageError(
+            f"{name}{HIGHRAM_SUFFIX} is refused: the Colab CLI ignores High-RAM for {name}; {HIGHRAM_SUFFIX} is "
+            f"accepted for {', '.join(HIGHRAM_TYPES)}",
+            "USAGE=error",
+        )
+    return name + HIGHRAM_SUFFIX
+
+
+def hw_parts(hw: str) -> tuple[str, bool]:
+    """Split an accepted hardware token into its base type and whether it asks for the High-RAM shape.
+
+    Examples:
+        >>> hw_parts("T4"), hw_parts("cpu+highram")
+        (('T4', False), ('cpu', True))
+    """
+    base, separator, _suffix = hw.partition("+")
+    return base, bool(separator)
+
+
+def hardware_key(value: str) -> str:
+    """Return one comparison key for a hardware spelling, whether a token, a listing or a fingerprint wrote it.
+
+    ``sessions`` lists a CPU runtime as ``CPU`` and the VM runner records ``none`` for a VM without an accelerator, so
+    both give ``cpu``. ``+highram`` names a shape, not hardware, so it is dropped. Case is ignored.
+
+    Examples:
+        >>> hardware_key("CPU"), hardware_key("none"), hardware_key("cpu+highram"), hardware_key("T4+highram")
+        ('cpu', 'cpu', 'cpu', 't4')
+        >>> hardware_key("V5E1"), hardware_key("NVIDIA L40S")
+        ('v5e1', 'nvidia l40s')
+    """
+    base = value.strip().partition("+")[0].casefold()
+    return CPU_TYPE if base in (CPU_TYPE, "none") else base
 
 
 def _hw_flags(hw: str) -> list[str]:
-    """Return the ``new`` flags that request one accelerator."""
-    return ["--tpu", hw] if hw in TPU_TYPES else ["--gpu", hw]
+    """Return the ``new`` flags that request one hardware token.
+
+    Examples:
+        >>> _hw_flags("T4"), _hw_flags("v5e1"), _hw_flags("cpu"), _hw_flags("A100+highram")
+        (['--gpu', 'T4'], ['--tpu', 'v5e1'], [], ['--gpu', 'A100', '--high-mem'])
+    """
+    base, highram = hw_parts(hw)
+    flags = [] if base == CPU_TYPE else ["--tpu", base] if base in TPU_TYPES else ["--gpu", base]
+    return [*flags, "--high-mem"] if highram else flags

@@ -8,7 +8,7 @@ with standard input closed, in its own process group that is killed whole when t
 Subcommands (``colab_run.py <subcommand> --help`` lists the flags):
 
 - ``local-accel``, ``available``, ``resolve-compute``: decide whether Colab is needed and usable.
-- ``hardware``: list supported GPU and TPU types without contacting Colab.
+- ``hardware``: list supported GPU, TPU and CPU types, and those that take ``+highram``, without contacting Colab.
 - ``status``: report account usage, sessions and checkout records without changing them, ending with ``NEXT=``.
 - ``preflight``, ``request``: check the repository and write the approval question.
 - ``up``, ``sync``, ``setup``, ``job``, ``fetch``: billable steps; each needs the user's ``Approve`` to the newest
@@ -46,7 +46,7 @@ from typing import NoReturn
 from .batch import cmd_batch
 from .bookkeeping import cmd_fingerprint, cmd_pending, cmd_stop
 from .cli import _stop_line
-from .constants import CALL_BUDGET_S, COMPUTE_ROUTES, DEFAULT_HW, GPU_TYPES, TPU_TYPES, Exit, Fail, Kind
+from .constants import CALL_BUDGET_S, COMPUTE_ROUTES, DEFAULT_HW, HW_ACCEPTED, Exit, Fail, Kind
 from .context import Ctx
 from .down import cmd_down, cmd_orphans
 from .errors import (
@@ -104,8 +104,7 @@ def _scope_parent() -> _Parser:
     add = parent.add_argument
     add(
         "--hw",
-        help=f"accelerator: {', '.join((*GPU_TYPES, *TPU_TYPES))}; required by request (the type the task needs), "
-        "only checked by preflight",
+        help=f"hardware: {HW_ACCEPTED}; required by request (the type the task needs), only checked by preflight",
     )
     add(
         "--include",
@@ -189,7 +188,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True, parser_class=_Parser)
     simple = (
         ("local-accel", cmd_local_accel, "print LOCAL_ACCEL=cuda:<n> or none"),
-        ("hardware", cmd_hardware, "list supported GPU and TPU types"),
+        ("hardware", cmd_hardware, "list supported GPU, TPU and CPU types and those that take +highram"),
         ("preflight", cmd_preflight, "check sign-in, assignments, registry and repository before spending"),
         ("up", cmd_up, "allocate the approved runtime (gated)"),
         ("sync", cmd_sync, "deploy the commit or working tree (gated)"),
@@ -231,7 +230,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         help="dismiss a candidate endpoint, or by name a record whose owner is unknown (its time stays counted)",
     )
-    parsers["available"].add_argument("--need", choices=("gpu", "tpu"), default="gpu", help="default hardware family")
+    parsers["available"].add_argument(
+        "--need", choices=tuple(DEFAULT_HW), default="gpu", help="family whose default hardware is printed"
+    )
     parsers["available"].add_argument("--off", action="store_true", help="the program sets colab_auto: false")
     parsers["available"].add_argument("--full", action="store_true", help="always print the full guidance")
     parsers["available"].add_argument(
@@ -242,7 +243,11 @@ def build_parser() -> argparse.ArgumentParser:
     resolve.add_argument("--compute", choices=COMPUTE_ROUTES, help="explicit --compute flag")
     resolve.add_argument("--program-compute", choices=COMPUTE_ROUTES, help="the program's compute key")
     resolve.add_argument("--template-default", default="local", help="the template's default compute")
-    resolve.add_argument("--accelerator", default="none", help="program key: none, gpu, tpu or a type")
+    resolve.add_argument(
+        "--accelerator",
+        default="none",
+        help="program key: none, gpu, tpu or a hardware token; cpu reaches Colab only on an explicit Colab route",
+    )
     resolve.add_argument(
         "--colab-hw",
         help="program key colab_hw (preferred type): fills a generic gpu or tpu need of its own family, or a Colab "

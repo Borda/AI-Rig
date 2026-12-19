@@ -152,7 +152,7 @@ VARIANTS: tuple[RuleVariant, ...] = (
             "or to resolve all findings; a second independent review round about to be dispatched for the same "
             "change; or a skill workflow repeating its review then fix cycle counts as an explicitly invoked loop "
             "from that moment: before the next reviewer dispatch, start ledger; follow `_full/adversarial-loop.md` "
-            "(helper output, stop/plateau rules, user's round budget).",
+            "(helper output, stop/plateau rules, round budget).",
             'Codex quota stop: a challenger reply whose envelope carries `"codex_blocked": "quota"` means its Codex '
             "cross-check stopped on a harness-classified `quota-exhausted` bridge fault; for the rest of that loop:",
             "- Pass `--no-codex` to every later `foundry:challenger` dispatch, and never switch the loop to a "

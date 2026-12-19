@@ -1,11 +1,11 @@
 ---
 name: run
-description: '`$colab-session:run` runs approved CUDA GPU or TPU work on Google Colab, downloads results and verifies release. Use when the user asks for Colab or to run GPU or CUDA tests, a task needs CUDA or TPU and none is available locally, or an agent returns needs_colab_approval. Skip CPU-only work, work that can use local CUDA unless Colab was requested, and research campaigns that drive Colab themselves.'
+description: '`$colab-session:run` runs approved CUDA GPU or TPU work on Google Colab, downloads results and verifies release. Use when the user asks for Colab or to run GPU or CUDA tests, a task needs CUDA or TPU and none is available locally, or an agent returns needs_colab_approval. Skip CPU-only work unless the user explicitly asks for a Colab CPU or High-RAM runtime, work that can use local CUDA unless Colab was requested, and research campaigns that drive Colab themselves.'
 ---
 
 # Run on Colab
 
-Check availability, get the user's approval, then run one piece of CUDA GPU or TPU work and verify the runtime's release. This applies to tests, benchmarks, profiler runs and scripts. Apple MPS and ROCm do not meet a CUDA requirement. Research `run`, `plan`, `judge` and `sweep` use their own Colab workflow. An agent spawned by one of those workflows leaves Colab calls to the lead and does not return `needs_colab_approval`.
+Check availability, get the user's approval, then run one piece of CUDA GPU or TPU work and verify the runtime's release. This applies to tests, benchmarks, profiler runs and scripts. Apple MPS and ROCm do not meet a CUDA requirement. A CPU or High-RAM runtime is in scope only when the user explicitly asks for one; a task that merely lacks a local GPU never routes to a CPU runtime on its own. Research `run`, `plan`, `judge` and `sweep` use their own Colab workflow. An agent spawned by one of those workflows leaves Colab calls to the lead and does not return `needs_colab_approval`.
 
 For a repository's GPU tests, first read `PLUGIN_ROOT/references/gpu-tests.md`, which says how to choose the commands and report the result.
 
@@ -33,7 +33,7 @@ Resolve the installed plugin root once from the absolute path of this skill. Fro
 | `resolve-compute` | Select local or Colab compute for a research program |
 | `preflight` | Check sign-in, repository and limits, and scan for orphans without billing |
 | `request` | Require `--hw`, then write the request and question file |
-| `hardware` | List supported GPU and TPU names without network, sign-in or a state file |
+| `hardware` | List supported GPU, TPU and CPU names and those that take `+highram`, without network, sign-in or a state file |
 | `batch` | Run one approved profile, fetch listed files and handle release |
 | `up` | Allocate the approved hardware |
 | `sync` | Upload the exact commit, or tracked working-tree bytes with `--worktree`, plus approved includes |
@@ -50,7 +50,7 @@ Resolve the installed plugin root once from the absolute path of this skill. Fro
 2. Run `available --need gpu` for CUDA or `available --need tpu` for a TPU. When the user asked for Colab, use `available --explicit --need gpu` or `available --explicit --need tpu`. `AVAILABLE=1` allows offering Colab. For `AVAILABLE=0`, show the helper's guidance unchanged and in full when stopping, then continue locally or stop as the task dictates. Reasons include `no-uvx`, `not-signed-in`, `auth`, `transport`, `sandbox`, `windows` and `off`. `reason=sandbox` means the call was not escalated: repeat it once as the runtime note says. A `SANDBOX=1` line under another subcommand's failure may mean the same: if that call was not escalated, repeat it once, escalated.
 3. `available` avoids `uvx` when the CLI has never been used on this machine and never starts a sign-in. Show any sign-in command for the user to run in their own terminal.
 4. `COLAB_AUTO=off` or a program's `colab_auto: false` disables automatic use. An explicit Colab request still requires approval.
-5. Select the expressly requested hardware type, or the `hw=` type printed by `available` when the user specified none. Pass it to `request --hw`. Without `--hw`, the helper reports `USAGE=error`. Run `hardware` if you need the supported names.
+5. Select the expressly requested hardware type, or the `hw=` type printed by `available` when the user specified none. Pass it to `request --hw`. Without `--hw`, the helper reports `USAGE=error`. Run `hardware` if you need the supported names. Only a user's explicit ask selects `cpu`, or the `+highram` suffix for the High-RAM shape (`cpu+highram`, `T4+highram`; needs Colab Pro or Pro+). For a CPU runtime, skip `local-accel` and run `available --explicit --need cpu`. `ENV_CHANGED=` naming a `Standard` shape means the account got no High-RAM.
 
 ## Approval
 

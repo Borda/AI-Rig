@@ -20,6 +20,7 @@ from .cli import (
     _uncounted,
 )
 from .constants import (
+    HIGHRAM_SHAPE,
     NEW_ENV,
     NEW_RESERVE_S,
     TRANSFER_TIMEOUT_S,
@@ -33,7 +34,7 @@ from .constants import (
     NewForm,
     Reason,
 )
-from .context import Ctx, _hw_flags, _require_run, canonical_hw
+from .context import Ctx, _hw_flags, _require_run, canonical_hw, hardware_key, hw_parts
 from .errors import ColabError, InfraFailure, Refused, StillRunning, attempt_step
 from .guidance import _auth_mode, _shown_auth, guidance
 from .host import CliResult, _emit
@@ -533,20 +534,47 @@ def _runtime_for(ctx: Ctx, state: StateFile, request: Request) -> Runtime:
         raise
 
 
-def _check_hardware(ctx: Ctx, state: StateFile, request: Request, runtime: Runtime) -> None:
-    """Compare the allocated hardware with the request and the baseline fingerprint before any upload."""
-    allocated = runtime.hw.casefold()
-    stored = state.block.fingerprint
-    problem = None
-    if allocated != request.scope.hw.casefold():
-        problem = f"asked for {request.scope.hw}, got {runtime.hw}"
-    elif stored is not None and (
-        stored.get("compute") != "colab" or str(stored.get("accelerator", "none")).casefold() != allocated
+def _listed_shape(ctx: Ctx, runtime: Runtime) -> str | None:
+    """Return the shape the call's newest listing shows for the runtime, or None when it names no shape for it."""
+    listed = ctx.listing.by_name(runtime.name) if ctx.listing is not None and ctx.listing.counted else None
+    return listed.shape if listed is not None and listed.endpoint == runtime.endpoint else None
+
+
+def _hardware_problem(hw: str, runtime: Runtime, shape: str | None, stored: dict[str, str] | None) -> str | None:
+    """Return why the allocated runtime differs from the approved token or the baseline fingerprint, or None.
+
+    The listed ``Hardware:`` value must be the token's base type (``CPU`` for ``cpu``). A ``+highram`` token also needs
+    the listed ``Shape:`` to be High-RAM; a listing without a shape cannot be checked and passes. The baseline compares
+    by :func:`hardware_key`, so the VM runner's ``none`` for a VM without an accelerator matches a CPU runtime.
+
+    Examples:
+        >>> cpu = Runtime("airig-r-1", "ep", "CPU", 0.0)
+        >>> _hardware_problem("cpu", cpu, "Standard", {"compute": "colab", "accelerator": "none"}) is None
+        True
+        >>> _hardware_problem("cpu+highram", cpu, "Standard", None)
+        'asked for cpu+highram, got CPU with a Standard shape; High-RAM needs Colab Pro or Pro+'
+        >>> _hardware_problem("cpu+highram", cpu, None, None) is None
+        True
+    """
+    base, highram = hw_parts(hw)
+    if hardware_key(runtime.hw) != hardware_key(base):
+        return f"asked for {hw}, got {runtime.hw}"
+    if highram and shape is not None and shape.casefold() != HIGHRAM_SHAPE.casefold():
+        return f"asked for {hw}, got {runtime.hw} with a {_field_text(shape)} shape; High-RAM needs Colab Pro or Pro+"
+    if stored is not None and (
+        stored.get("compute") != "colab"
+        or hardware_key(str(stored.get("accelerator", "none"))) != hardware_key(runtime.hw)
     ):
-        problem = (
+        return (
             f"baseline {_field_text(stored.get('compute'))} {_field_text(stored.get('accelerator'))}, "
             f"allocated {runtime.hw}"
         )
+    return None
+
+
+def _check_hardware(ctx: Ctx, state: StateFile, request: Request, runtime: Runtime) -> None:
+    """Compare the allocated hardware and shape with the request and the baseline fingerprint before any upload."""
+    problem = _hardware_problem(request.scope.hw, runtime, _listed_shape(ctx, runtime), state.block.fingerprint)
     if problem is None:
         return
     lines, _verdict = stop_owed(ctx, state, Claim(runtime))

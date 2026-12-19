@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.76.3
+
+- **Review loops default to 4 rounds**: a convergence loop started by a skill workflow, or by a request that names no clean-acceptance goal, now stops after 4 review rounds past the baseline when no round budget is stated, reports the open findings and asks before going on; an unconfirmed delta review at the limit stops it the same way. A request to repeat until clean or to resolve all findings keeps the strict-decrease bound with no default. (unmeasured)
+
 ## 0.76.2
 
 - **GitHub search allow**: the shipped allow list no longer pre-approves `gh api search/*`, whose `*` also matched `--hostname <host>` and `-F key=@file` (file contents sent to a named host). `/oss:setup` removes the entry from existing settings. With foundry installed its gh read lane still frees the plain `gh api search/code --method GET` calls of the ecosystem mode; without it they now prompt.

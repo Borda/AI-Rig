@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .constants import CLI_COMMAND, GPU_TYPES, GRANTED_SCOPES, TPU_TYPES, Reason
+from .constants import CLI_COMMAND, GRANTED_SCOPES, HW_ACCEPTED, Reason
 from .errors import UsageError
 
 if TYPE_CHECKING:
@@ -85,8 +85,8 @@ def _guidance_body(reason: Reason, mode: str) -> tuple[str, tuple[str, ...]]:
             (
                 "Try again later with the same type.",
                 "Use a machine with the device.",
-                "When no baseline exists yet, ask for another type with `--colab=L4` (accepted: "
-                f"{', '.join((*GPU_TYPES, *TPU_TYPES))}); when a baseline exists, another type ends the campaign.",
+                f"When no baseline exists yet, ask for another type with `--colab=L4` (accepted: {HW_ACCEPTED}); "
+                "when a baseline exists, another type ends the campaign.",
             ),
         ),
     }

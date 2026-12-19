@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+
+- **CPU and High-RAM runtimes**: you can now ask for a Colab CPU runtime (`cpu`) or the High-RAM machine shape (`cpu+highram`, `T4+highram`, `G4+highram`, `H100+highram`, `A100+highram`; needs Colab Pro or Pro+) wherever a hardware type is accepted, and `hardware` lists them (`HW_CPU=`, `HW_HIGHRAM=`). A CPU runtime is used only when you ask for one: a task that merely lacks a local GPU never routes to it, and a program's `accelerator: cpu` stays local unless the route is explicitly Colab. `L4`, `v5e1` and `v6e1` offer one shape, so `+highram` on them is refused. `up` refuses and releases a High-RAM runtime that Colab lists with the Standard shape, and a CPU baseline (recorded as accelerator `none`) no longer reads as a changed environment.
+- **Approval option renamed**: the session-wide choice in the Colab approval question is now `Approve agent session` (was `Approve session`), so it reads as a grant for the agent session and not for a Colab session; it covers the same later requests of the run, and an answer recorded under the old label no longer counts, so a pending run asks once more.
+
 ## 0.3.1
 
 - **Untrusted fence**: relayed Colab CLI output now defuses every spelling of the closing marker (upper case, repeated spaces, numeric character references); before, only the exact lowercase single-space form was broken, so remote output could close the fence early.

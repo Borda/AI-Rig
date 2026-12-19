@@ -127,10 +127,6 @@
       "kind": "command",
       "src": "skills/kaggle/SKILL.md:250"
     },
-    "0dba32c71b75fc65a0ec3f8c1e158e1f39667c13141efdb616566b3ea259b819": {
-      "kind": "command",
-      "src": "skills/plan/SKILL.md:189"
-    },
     "0dc78e949b648cc51e475c2d5c9b052830be1610862b711a474f7cc8d217c963": {
       "kind": "block",
       "src": "skills/run/SKILL.md:1155",
@@ -439,6 +435,11 @@
       "kind": "command",
       "src": "skills/verify/SKILL.md:120"
     },
+    "24277d16dc03d7dafe275eb9b2b4403734f5c6f6a8173a60079adcfeb609f936": {
+      "kind": "block",
+      "src": "skills/sweep/SKILL.md:190",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nCOMPUTE_FLAG='<S1 flag or empty>'\nPROGRAM_COMPUTE='<proposed compute, empty when omitted>'\nACCELERATOR='<proposed accelerator, none when unset>'\nPREFERRED_HW='<proposed colab_hw or empty>'\nCOLAB_AUTO_KEY='<false when colab_auto is false, otherwise true>'\ncase \"$COMPUTE_FLAG|$PROGRAM_COMPUTE|$ACCELERATOR|$PREFERRED_HW|$COLAB_AUTO_KEY\" in *'<'*'>'*) echo \"! BLOCKED \u2014 compute placeholders not substituted\"; exit 1;; esac\ncase \"$COMPUTE_FLAG\" in ''|--colab|--colab=*|--compute=local|--compute=docker|--compute=colab) ;; *) echo \"! BLOCKED \u2014 unsupported compute flag\"; exit 1;; esac\ncase \"$PROGRAM_COMPUTE\" in ''|local|docker|colab) ;; *) echo \"! BLOCKED \u2014 compute must be local, docker or colab\"; exit 1;; esac\ncase \"$ACCELERATOR\" in ''|*[!A-Za-z0-9+]*) echo \"! BLOCKED \u2014 accelerator must be none, gpu, tpu or a hardware name\"; exit 1;; esac\ncase \"$PREFERRED_HW\" in *[!A-Za-z0-9+]*) echo \"! BLOCKED \u2014 colab_hw must be a hardware name\"; exit 1;; esac\nset --; [ -n \"$COMPUTE_FLAG\" ] && set -- \"$COMPUTE_FLAG\"\n[ -n \"$PROGRAM_COMPUTE\" ] && set -- \"$@\" --program-compute \"$PROGRAM_COMPUTE\"\npython -I \"$PLUGIN_ROOT/bin/colab_call.py\" resolve-compute \"$@\" --accelerator \"$ACCELERATOR\" --colab-hw \"$PREFERRED_HW\" --colab-auto \"$COLAB_AUTO_KEY\""
+    },
     "242dad360cc651f1469be87854987b734d4eefbf7a7733e06ceda9e585d987e6": {
       "kind": "block",
       "src": "skills/run/modes/colab-setup.md:86",
@@ -464,6 +465,10 @@
     "265f1fce854bb0c28972b394b4c634162413b76767587001f1954fd71bcc3cc1": {
       "kind": "command",
       "src": "skills/_shared/codemap-context.md:7"
+    },
+    "266d5c63cf05a3fc0c4ed89c9a6546da8569922f181d398ae37f894bca28092e": {
+      "kind": "command",
+      "src": "skills/plan/SKILL.md:189"
     },
     "26f6d739ea32a63fe4258e79949600091fd097258d7e1272e18228a04bb1546f": {
       "kind": "command",
@@ -527,10 +532,6 @@
     "2b246ff2ccb491abf9eca5ed60553d56c3bd141312a348da3bfbb45a5922eedd": {
       "kind": "command",
       "src": "skills/verify/SKILL.md:352"
-    },
-    "2bfd8abdd722a1fd97bd586d5b4660948e449894879ba80cd9b6876b290a0d9e": {
-      "kind": "command",
-      "src": "skills/plan/SKILL.md:189"
     },
     "2c2515f26d0c357c35af791c8182d21cb41dbd63ce9e00e3a19d390902f45630": {
       "kind": "command",
@@ -1301,11 +1302,6 @@
       "kind": "command",
       "src": "skills/judge/SKILL.md:47"
     },
-    "63e6dd356ab6c9ae4841fa445e8c0d608a50b96c69deaf7045174795528c35f4": {
-      "kind": "block",
-      "src": "skills/sweep/SKILL.md:190",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nCOMPUTE_FLAG='<S1 flag or empty>'\nPROGRAM_COMPUTE='<proposed compute, empty when omitted>'\nACCELERATOR='<proposed accelerator, none when unset>'\nPREFERRED_HW='<proposed colab_hw or empty>'\nCOLAB_AUTO_KEY='<false when colab_auto is false, otherwise true>'\ncase \"$COMPUTE_FLAG|$PROGRAM_COMPUTE|$ACCELERATOR|$PREFERRED_HW|$COLAB_AUTO_KEY\" in *'<'*'>'*) echo \"! BLOCKED \u2014 compute placeholders not substituted\"; exit 1;; esac\ncase \"$COMPUTE_FLAG\" in ''|--colab|--colab=*|--compute=local|--compute=docker|--compute=colab) ;; *) echo \"! BLOCKED \u2014 unsupported compute flag\"; exit 1;; esac\ncase \"$PROGRAM_COMPUTE\" in ''|local|docker|colab) ;; *) echo \"! BLOCKED \u2014 compute must be local, docker or colab\"; exit 1;; esac\ncase \"$ACCELERATOR\" in ''|*[!A-Za-z0-9]*) echo \"! BLOCKED \u2014 accelerator must be none, gpu, tpu or a hardware name\"; exit 1;; esac\ncase \"$PREFERRED_HW\" in *[!A-Za-z0-9]*) echo \"! BLOCKED \u2014 colab_hw must be a hardware name\"; exit 1;; esac\nset --; [ -n \"$COMPUTE_FLAG\" ] && set -- \"$COMPUTE_FLAG\"\n[ -n \"$PROGRAM_COMPUTE\" ] && set -- \"$@\" --program-compute \"$PROGRAM_COMPUTE\"\npython -I \"$PLUGIN_ROOT/bin/colab_call.py\" resolve-compute \"$@\" --accelerator \"$ACCELERATOR\" --colab-hw \"$PREFERRED_HW\" --colab-auto \"$COLAB_AUTO_KEY\""
-    },
     "6411fb506f077b4beedfddead844f7746968489478e09e6c815d9f4ca89ba7f1": {
       "kind": "command",
       "src": "skills/run/SKILL.md:398"
@@ -1826,6 +1822,10 @@
       "kind": "command",
       "src": "skills/plan/SKILL.md:189"
     },
+    "8c1f6470ee1d7c347df25024293643691493b15066dc17dd1b1f8c2cc10fb5c0": {
+      "kind": "command",
+      "src": "skills/plan/SKILL.md:189"
+    },
     "8c4c4183ea4b6d13469597bf3bea25e445d4d7b74acc3c7e9c05b56c9a081dcf": {
       "kind": "command",
       "src": "skills/run/SKILL.md:1024"
@@ -2000,6 +2000,11 @@
     "9b50e938e1df8f23b56b8c3d6939ce7b4a286614f31e7e0a038d530181c3b468": {
       "kind": "command",
       "src": "skills/fortify/SKILL.md:402"
+    },
+    "9b709dc223ca1f4bacad48ec97bbd026b9dee35097a140ab046dc70f68adf1ad": {
+      "kind": "block",
+      "src": "skills/plan/SKILL.md:189",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nPROGRAM_COMPUTE='<proposed compute, empty when omitted>'\nACCELERATOR='<proposed accelerator, none when unset>'\nPREFERRED_HW='<proposed colab_hw or empty>'\nCOLAB_AUTO_KEY='<true or false>'\ncase \"$PROGRAM_COMPUTE|$ACCELERATOR|$PREFERRED_HW|$COLAB_AUTO_KEY\" in *'<'*'>'*) echo \"! BLOCKED \u2014 compute placeholders not substituted\"; exit 1;; esac\ncase \"$PROGRAM_COMPUTE\" in ''|local|docker|colab) ;; *) echo \"! BLOCKED \u2014 compute must be local, docker or colab\"; exit 1;; esac\ncase \"$ACCELERATOR\" in ''|*[!A-Za-z0-9+]*) echo \"! BLOCKED \u2014 accelerator must be none, gpu, tpu or a hardware name\"; exit 1;; esac\ncase \"$PREFERRED_HW\" in *[!A-Za-z0-9+]*) echo \"! BLOCKED \u2014 colab_hw must be a hardware name\"; exit 1;; esac\nset --; [ -n \"$PROGRAM_COMPUTE\" ] && set -- --program-compute \"$PROGRAM_COMPUTE\"\npython -I \"$PLUGIN_ROOT/bin/colab_call.py\" resolve-compute \"$@\" --accelerator \"$ACCELERATOR\" --colab-hw \"$PREFERRED_HW\" --colab-auto \"$COLAB_AUTO_KEY\""
     },
     "9b8e02c61bd9f8767b5ccfb27731ca52dcf2cdf0e8df9ac35a56a036b984f335": {
       "kind": "command",
@@ -3141,11 +3146,6 @@
       "src": "skills/run/SKILL.md:896",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r I < \"${TMPDIR:-/tmp}/research-run-iter-${CSID}\" 2>/dev/null || I=\"\"\npython -I \"$PLUGIN_ROOT/bin/revert_iteration_commit.py\" --iteration \"$I\" --phase 7"
     },
-    "eb9809d15c3a92e95cc9503c8c569cdf20576359ce26a4a6e1834a02ba66c7d9": {
-      "kind": "block",
-      "src": "skills/plan/SKILL.md:189",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nPROGRAM_COMPUTE='<proposed compute, empty when omitted>'\nACCELERATOR='<proposed accelerator, none when unset>'\nPREFERRED_HW='<proposed colab_hw or empty>'\nCOLAB_AUTO_KEY='<true or false>'\ncase \"$PROGRAM_COMPUTE|$ACCELERATOR|$PREFERRED_HW|$COLAB_AUTO_KEY\" in *'<'*'>'*) echo \"! BLOCKED \u2014 compute placeholders not substituted\"; exit 1;; esac\ncase \"$PROGRAM_COMPUTE\" in ''|local|docker|colab) ;; *) echo \"! BLOCKED \u2014 compute must be local, docker or colab\"; exit 1;; esac\ncase \"$ACCELERATOR\" in ''|*[!A-Za-z0-9]*) echo \"! BLOCKED \u2014 accelerator must be none, gpu, tpu or a hardware name\"; exit 1;; esac\ncase \"$PREFERRED_HW\" in *[!A-Za-z0-9]*) echo \"! BLOCKED \u2014 colab_hw must be a hardware name\"; exit 1;; esac\nset --; [ -n \"$PROGRAM_COMPUTE\" ] && set -- --program-compute \"$PROGRAM_COMPUTE\"\npython -I \"$PLUGIN_ROOT/bin/colab_call.py\" resolve-compute \"$@\" --accelerator \"$ACCELERATOR\" --colab-hw \"$PREFERRED_HW\" --colab-auto \"$COLAB_AUTO_KEY\""
-    },
     "eb98c47379712f755273d624000c5e6950aad4b02c5b1ec25529e95ee4084065": {
       "kind": "command",
       "src": "skills/plan/SKILL.md:53"
@@ -3438,6 +3438,6 @@
       "src": "skills/verify/SKILL.md:87"
     }
   },
-  "plugin": "cc_research@0.40.2",
+  "plugin": "cc_research@0.41.0",
   "schema": 2
 }

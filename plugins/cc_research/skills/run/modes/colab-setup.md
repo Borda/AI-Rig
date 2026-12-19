@@ -4,7 +4,7 @@
 
 Loaded when R2 check 5 resolves `compute` to `colab` or sends an automatic route to the local fallback block. Other local and Docker runs skip this file.
 
-**Hardware**: Run `colab_call.py hardware` to list supported GPU and TPU names. The resolver refuses unknown hardware. Precedence (R2's helper decides): explicit `--colab=HW` wins, then an `accelerator` naming a type, then `--colab-hw` when the preference matches a generic need or no need is declared, then the family default. The helper reports a conflicting preference as `COLAB_HW_IGNORED=<hw> accelerator=<family>`. `up` refuses other allocated hardware.
+**Hardware**: Run `colab_call.py hardware` to list supported GPU, TPU and CPU names and the types that take `+highram` (High-RAM shape). `cpu` reaches Colab only on an explicit Colab route. The resolver refuses unknown hardware. Precedence (R2's helper decides): explicit `--colab=HW` wins, then an `accelerator` naming a type, then `--colab-hw` when the preference matches a generic need or no need is declared, then the family default. The helper reports a conflicting preference as `COLAB_HW_IGNORED=<hw> accelerator=<family>`. `up` refuses other allocated hardware.
 
 **Setup** (user, once): install the `colab-session` plugin (`claude plugin install colab-session@borda-ai-rig`) and `uv`; sign in once in a terminal with the command the helper's guidance prints; never run the sign-in yourself. `COLAB_AUTH=adc` selects application default credentials; `COLAB_AUTO=off` disables the automatic route only.
 
@@ -75,7 +75,7 @@ printf '%s\n' "$REQUEST"
 ```
 
 2. Verify release per Batch step 6 before the question, including a killed session's runtime. Then run the contract block below so a compaction while the question waits, or in the batch after it, resumes from state.
-3. Read the printed `QUESTION=` file with the Read tool. Call `AskUserQuestion` with that text unchanged as the question, header `colab-run`, options exactly `Approve once`, `Approve session` then `Decline` (one-line descriptions: this request only / this request and later requests of the run within the same hardware and limits / no Colab), single select. `request` printing `APPROVAL=session` means an earlier `Approve session` covers it: skip this question. Append nothing: no idle `/compact` hint, no summary, no confidence markers. No interactive user → apply step 5 as for Decline; never allocate.
+3. Read the printed `QUESTION=` file with the Read tool. Call `AskUserQuestion` with that text unchanged as the question, header `colab-run`, options exactly `Approve once`, `Approve agent session` then `Decline` (one-line descriptions: this request only / this request and later requests of the run within the same hardware and limits / no Colab), single select. `request` printing `APPROVAL=session` means an earlier `Approve agent session` covers it: skip this question. Append nothing: no idle `/compact` hint, no summary, no confidence markers. No interactive user → apply step 5 as for Decline; never allocate.
 4. `Approve` → continue where the approval was needed.
 5. `Decline`:
    - fresh run whose route block printed `AUTO=1` → run the Clear refusal block below. Require it to succeed, then run the local fallback block.

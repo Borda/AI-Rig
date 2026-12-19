@@ -198,7 +198,8 @@ def _command_hashes(commands: dict[str, tuple[str, ...]]) -> dict[str, tuple[str
 def cmd_request(ctx: Ctx, args: argparse.Namespace) -> Exit:
     """Write a request and its question; this grants nothing until the user approves it.
 
-    An earlier ``Approve session`` that covers the request prints ``APPROVAL=session``: the question is then not asked.
+    An earlier ``Approve agent session`` that covers the request prints ``APPROVAL=session``: the question is then
+    not asked.
 
     ``--hw`` is required: only the caller knows whether the task needs a GPU or a TPU, so the question never names a
     type the helper guessed. The call holds the run lock, so a newer request is never written while another call of the
@@ -206,8 +207,8 @@ def cmd_request(ctx: Ctx, args: argparse.Namespace) -> Exit:
     """
     if args.hw is None:
         raise UsageError(
-            "request needs --hw naming the hardware the task needs (available --need gpu|tpu prints the default type "
-            "of each family)",
+            "request needs --hw naming the hardware the task needs (available --need gpu|tpu|cpu prints the default "
+            "type of each family)",
             "USAGE=error",
         )
     limits = _limits_from_args(args)

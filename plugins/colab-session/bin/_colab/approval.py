@@ -124,7 +124,10 @@ def _call_problem(call: _Call, question: Mapping[str, Any]) -> str | None:
     labels = [item.get("label") for item in question.get("options") or [] if isinstance(item, dict)]
     checks = (
         (question.get("header") != QUESTION_HEADER, f"the question header is not {QUESTION_HEADER}"),
-        (labels != list(QUESTION_OPTIONS), "the options are not exactly Approve once, Approve session and Decline"),
+        (
+            labels != list(QUESTION_OPTIONS),
+            "the options are not exactly Approve once, Approve agent session and Decline",
+        ),
         (question.get("multiSelect") is True, "the question allowed several answers"),
         (_prefilled(call.input) or _prefilled(call.wire), "the question carried a pre-filled answer"),
         (call.error, "the answer was recorded as an error"),
@@ -200,7 +203,8 @@ def check_transcript(host: Host, text: str) -> None:
 
 
 def _session_texts(calls: Sequence[_Call]) -> set[str]:
-    """Return the question texts whose newest well-formed answer is ``Approve session``; a later answer revokes."""
+    """Return the question texts whose newest well-formed answer is ``Approve agent session``; a later answer
+    revokes."""
     newest: dict[str, tuple[int, str]] = {}
     for call in calls:
         if call.answers is None:
@@ -256,7 +260,7 @@ def _within_total(ctx: Ctx, state: StateFile, grant: Request, ask: Request) -> b
 
 
 def session_covers(ctx: Ctx, state: StateFile, request: Request) -> bool:
-    """Return whether an earlier ``Approve session`` of this run covers ``request``; Codex has no session grant.
+    """Return whether an earlier ``Approve agent session`` of this run covers ``request``; Codex has no session grant.
 
     The grant is read from the session transcript like every approval: the question the user answered must match a
     request file of this run, written no later than ``request``, byte for byte.
@@ -282,7 +286,8 @@ def session_covers(ctx: Ctx, state: StateFile, request: Request) -> bool:
 
 
 def covered_lines(ctx: Ctx, state: StateFile, request: Request) -> list[str]:
-    """Return ``APPROVAL=session`` when an earlier ``Approve session`` covers the request, so no question is asked."""
+    """Return ``APPROVAL=session`` when an earlier ``Approve agent session`` covers the request, so no question is
+    asked."""
     return ["APPROVAL=session"] if session_covers(ctx, state, request) else []
 
 

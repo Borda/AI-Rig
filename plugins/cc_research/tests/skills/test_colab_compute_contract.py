@@ -245,6 +245,66 @@ def test_program_compute_colab_is_required_and_stops_when_unavailable(skill: str
     assert "COMPUTE=local" not in _lines(done)
 
 
+@pytest.mark.parametrize("accelerator", ["cpu", "cpu+highram"])
+@pytest.mark.parametrize("skill", _BLOCK_OWNERS)
+def test_cpu_need_resolves_local_without_availability_probe(skill: str, accelerator: str, tmp_path: Path) -> None:
+    """``accelerator: cpu`` alone never routes to Colab: local route, no fallback warning, no availability verdict."""
+    done = _run_block(skill, _values(ACCELERATOR=accelerator), tmp_path)
+    assert done.returncode == 0, (done.stdout, done.stderr)
+    assert ("COMPUTE=local", "HW=none", "AUTO=0") == tuple(
+        line for line in _lines(done) if line.split("=", 1)[0] in ("COMPUTE", "HW", "AUTO")
+    )
+    assert not any(line.startswith(("WARNING=", "AVAILABLE=")) for line in _lines(done))
+
+
+@pytest.mark.parametrize("accelerator", ["cpu", "cpu+highram", "T4+highram"])
+@pytest.mark.parametrize("skill", _BLOCK_OWNERS)
+def test_program_colab_with_cpu_or_highram_is_required(skill: str, accelerator: str, tmp_path: Path) -> None:
+    """``compute: colab`` with a CPU or High-RAM token passes the block's guards and makes Colab required."""
+    done = _run_block(skill, _values(PROGRAM_COMPUTE="colab", ACCELERATOR=accelerator), tmp_path)
+    assert done.returncode == 5, (done.stdout, done.stderr)
+    assert any(line.startswith("AVAILABLE=0 reason=") for line in _lines(done))
+    assert "! BLOCKED" not in done.stdout
+
+
+@pytest.mark.parametrize("key", ["ACCELERATOR", "PREFERRED_HW"])
+@pytest.mark.parametrize("skill", _SUBSTITUTED_BLOCKS)
+def test_hardware_guard_admits_plus(skill: str, key: str, tmp_path: Path) -> None:
+    """The character guard admits ``+``, so ``cpu+highram`` reaches the resolver and makes Colab required."""
+    done = _run_block(skill, _values(PROGRAM_COMPUTE="colab", **{key: "cpu+highram"}), tmp_path)
+    assert done.returncode == 5, (done.stdout, done.stderr)
+    assert "! BLOCKED" not in done.stdout
+    assert any(line.startswith("AVAILABLE=0 reason=") for line in _lines(done))
+
+
+@pytest.mark.parametrize(
+    ("value", "marker"),
+    [
+        pytest.param("cpu;x", "! BLOCKED", id="semicolon"),
+        pytest.param("cpu x", "! BLOCKED", id="space"),
+        pytest.param("cpu$x", "! BLOCKED", id="dollar"),
+        pytest.param("cpu+", "USAGE=error", id="bare-plus-refused-by-resolver"),
+    ],
+)
+@pytest.mark.parametrize("key", ["ACCELERATOR", "PREFERRED_HW"])
+@pytest.mark.parametrize("skill", _SUBSTITUTED_BLOCKS)
+def test_hardware_guard_refuses_other_characters(skill: str, key: str, value: str, marker: str, tmp_path: Path) -> None:
+    """Every character but letters, digits and ``+`` stops the block; ``cpu+`` passes it and the resolver refuses it."""
+    done = _run_block(skill, _values(PROGRAM_COMPUTE="colab", **{key: value}), tmp_path)
+    assert done.returncode == 1, (done.stdout, done.stderr)
+    assert marker in done.stdout
+    assert not any(line.startswith("COMPUTE=") for line in _lines(done))
+
+
+@pytest.mark.parametrize("skill", _BLOCK_OWNERS)
+def test_highram_on_single_shape_type_is_refused(skill: str, tmp_path: Path) -> None:
+    """``L4+highram`` reaches the resolver and stops as a usage error naming the refused shape."""
+    done = _run_block(skill, _values(PROGRAM_COMPUTE="colab", ACCELERATOR="L4+highram"), tmp_path)
+    assert done.returncode == 1, (done.stdout, done.stderr)
+    assert "USAGE=error" in _lines(done)
+    assert "L4+highram is refused: the Colab CLI ignores High-RAM for L4" in done.stdout
+
+
 @pytest.mark.parametrize("skill", _SUBSTITUTED_BLOCKS)
 def test_unsubstituted_placeholder_aborts_before_helper(skill: str, tmp_path: Path) -> None:
     """A placeholder that survives into the block stops it with ``!
@@ -262,6 +322,8 @@ def test_unsubstituted_placeholder_aborts_before_helper(skill: str, tmp_path: Pa
     [
         pytest.param("--colab", "none", 5, "AVAILABLE=0 reason=", id="bare-colab-required"),
         pytest.param("--colab=T4", "none", 5, "AVAILABLE=0 reason=", id="colab-hardware-required"),
+        pytest.param("--colab=cpu", "none", 5, "AVAILABLE=0 reason=", id="colab-cpu-required"),
+        pytest.param("--colab=cpu+highram", "none", 5, "AVAILABLE=0 reason=", id="colab-cpu-highram-required"),
         pytest.param("--compute=colab", "none", 5, "AVAILABLE=0 reason=", id="compute-colab-required"),
         pytest.param("--compute=local", "tpu", 0, "COMPUTE=local", id="explicit-local-beats-accelerator"),
         pytest.param("--compute=docker", "tpu", 0, "COMPUTE=docker", id="explicit-docker-beats-accelerator"),

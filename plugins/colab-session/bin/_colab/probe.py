@@ -7,8 +7,19 @@ import re
 from dataclasses import dataclass
 
 from .cli import _cli
-from .constants import DEFAULT_HW, GPU_TYPES, LOCAL_PROBE_TIMEOUT_S, SHORT_TIMEOUT_S, TPU_TYPES, Exit, Fail, Reason
-from .context import Ctx, canonical_hw
+from .constants import (
+    CPU_TYPE,
+    DEFAULT_HW,
+    GPU_TYPES,
+    HIGHRAM_TYPES,
+    LOCAL_PROBE_TIMEOUT_S,
+    SHORT_TIMEOUT_S,
+    TPU_TYPES,
+    Exit,
+    Fail,
+    Reason,
+)
+from .context import Ctx, canonical_hw, hw_parts
 from .errors import Refused
 from .guidance import _auth_mode, _codex_sandboxed, _guidance_once, guidance
 from .host import Host, _emit
@@ -33,8 +44,14 @@ def cmd_local_accel(ctx: Ctx, _args: argparse.Namespace) -> Exit:
 
 
 def cmd_hardware(ctx: Ctx, _args: argparse.Namespace) -> Exit:
-    """List the accepted GPU and TPU types without probing the host or Colab."""
-    _emit(ctx.host, f"HW_GPU={','.join(GPU_TYPES)}", f"HW_TPU={','.join(TPU_TYPES)}")
+    """List the accepted GPU, TPU and CPU types and the types that take ``+highram``, without probing anything."""
+    _emit(
+        ctx.host,
+        f"HW_GPU={','.join(GPU_TYPES)}",
+        f"HW_TPU={','.join(TPU_TYPES)}",
+        f"HW_CPU={CPU_TYPE}",
+        f"HW_HIGHRAM={','.join(HIGHRAM_TYPES)}",
+    )
     return Exit.OK
 
 
@@ -97,18 +114,34 @@ class Resolution:
 
 
 def _need(accelerator: str) -> str | None:
-    """Return ``gpu``, ``tpu`` or None for a program's ``accelerator`` key."""
+    """Return ``gpu``, ``tpu`` or None for a program's ``accelerator`` key.
+
+    A CPU type needs no device, so it gives None: the accelerator rule never routes work to a CPU runtime on its own.
+
+    Examples:
+        >>> _need("none"), _need("GPU"), _need("v6e1"), _need("T4+highram"), _need("cpu"), _need("cpu+highram")
+        (None, 'gpu', 'tpu', 'gpu', None, None)
+    """
     value = accelerator.strip()
     if value.lower() in ("", "none"):
         return None
     if value.lower() in ("gpu", "tpu"):
         return value.lower()
-    return "tpu" if canonical_hw(value) in TPU_TYPES else "gpu"
+    family = _family(canonical_hw(value))
+    return None if family == CPU_TYPE else family
 
 
 def _family(hw: str) -> str:
-    """Return ``gpu`` or ``tpu`` for an accepted hardware type."""
-    return "tpu" if hw in TPU_TYPES else "gpu"
+    """Return ``gpu``, ``tpu`` or ``cpu`` for an accepted hardware token.
+
+    Examples:
+        >>> _family("L4"), _family("v5e1"), _family("cpu+highram"), _family("A100+highram")
+        ('gpu', 'tpu', 'cpu', 'gpu')
+    """
+    base, _highram = hw_parts(hw)
+    if base == CPU_TYPE:
+        return CPU_TYPE
+    return "tpu" if base in TPU_TYPES else "gpu"
 
 
 def _generic_family(accelerator: str) -> str | None:
@@ -121,11 +154,14 @@ def _hw_for(accelerator: str, preferred: str | None = None) -> str:
     """Return the hardware a need asks for, never crossing the family the program declared.
 
     A named type wins. A preferred type (the legacy ``colab_hw`` key) fills a generic ``gpu`` or ``tpu`` need of its
-    own family, or a Colab route that declares no need; otherwise the default of the family applies.
+    own family, or a Colab route that declares no need; otherwise the default of the family applies. A preferred ``cpu``
+    never fills a ``gpu`` or ``tpu`` need.
 
     Examples:
         >>> _hw_for("tpu", "T4"), _hw_for("gpu", "L4"), _hw_for("none", "v5e1"), _hw_for("A100", "T4")
         ('v5e1', 'L4', 'v5e1', 'A100')
+        >>> _hw_for("cpu"), _hw_for("none", "cpu+highram"), _hw_for("gpu", "cpu"), _hw_for("none")
+        ('cpu', 'cpu+highram', 'T4', 'T4')
     """
     value = accelerator.strip().lower()
     if value not in ("", "none", "gpu", "tpu"):

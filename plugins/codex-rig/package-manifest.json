@@ -27,12 +27,12 @@
     {
       "mode": "0644",
       "path": ".codex-plugin/plugin.json",
-      "sha256": "2a6805cd77eaf0c934017f5983e9933b1af2a6d9b6675e02e87596e04981abd0"
+      "sha256": "f55d3a7c364b56bf2eee11a91323eb921699f35f414106fa85a8f6441d6e0b98"
     },
     {
       "mode": "0644",
       "path": "CHANGELOG.md",
-      "sha256": "dfa60c71879cddb5cceea98b3dec8b005ea4b817d94b9b9c9f11d4bd443d0fb3"
+      "sha256": "5d7a41ea2929249bbc2a9faa5861f86b3e47b6338fcf531b28d5f6f715774ead"
     },
     {
       "mode": "0644",
@@ -52,12 +52,12 @@
     {
       "mode": "0644",
       "path": "README.md",
-      "sha256": "184ddd50bf65e717a9f9278d9d71775d7e896ae8cd24ee1b27cfe42bcc9e9635"
+      "sha256": "f751ce2d9420f9459747bc52909ebce15b959d465fadc90314bba84600ba0ab9"
     },
     {
       "mode": "0644",
       "path": "assets/AGENTS.md",
-      "sha256": "ed6f879547abc6864c9739cfe28bb88054c66de51ccac2799ba24987a3a46818"
+      "sha256": "708219106131fbf42e215927756e1546a64f8e27f110be0f9b06353be76a1315"
     },
     {
       "mode": "0644",
@@ -282,7 +282,7 @@
     {
       "mode": "0644",
       "path": "scripts/README.md",
-      "sha256": "c5ca12a51817676200f1904b752ceb01698df7b1d2c264035112904d11357d46"
+      "sha256": "ddc6f37ebe783c37929823e7d702bec9742f31d3ffdaf2780cf4738382c891fa"
     },
     {
       "mode": "0644",
@@ -382,7 +382,7 @@
     {
       "mode": "0644",
       "path": "shared/adversarial-loop.md",
-      "sha256": "d1a68db5e75df5abfaea29471c59c5295eb6ee7a51ac3b1e8c8918470e92187c"
+      "sha256": "ddb8d7976fb94baaaea6bd98f2c171fa2c37262526ab22ce5a8c62d7cba47d2b"
     },
     {
       "mode": "0755",
@@ -532,7 +532,7 @@
     {
       "mode": "0644",
       "path": "shared/global-baseline-details.md",
-      "sha256": "311123935138ab42a70be0a2e3b8f2126686505b499289e1e5594dd286a75276"
+      "sha256": "509e09abe3fe97c13d5f1edf7b193928c785d46c32901f542ea754085db385e5"
     },
     {
       "mode": "0644",
@@ -552,7 +552,7 @@
     {
       "mode": "0644",
       "path": "shared/native-skill-contract.md",
-      "sha256": "d40acbccf0bd7f1c2c2a37e73b5e33abbf94927c3a46379b0bcd10b14c0c2aee"
+      "sha256": "038c96ee7271982d90e0a37c6df519a82c1c4963e2d36e26d94a7d985c971708"
     },
     {
       "mode": "0644",
@@ -947,7 +947,7 @@
     {
       "mode": "0644",
       "path": "skills/implement/SKILL.md",
-      "sha256": "1e86c6fadeff60df0a182cec1893444ac88fbc1b2f2bc70f869011eb2a4af275"
+      "sha256": "0d08f6b3b8aca9604db0d8977775314760c9293eccbc6cf4fbfd50d63a7d2ec7"
     },
     {
       "mode": "0644",
@@ -1482,7 +1482,7 @@
     {
       "mode": "0644",
       "path": "tests/loop/test_adversarial_loop.py",
-      "sha256": "c6d89946005445231965d5fbb2c67fe6edc1d52106da74051c54d00e95aca6ae"
+      "sha256": "850e9ef537578a5ff9b61dda9fc8d04be3da0e688beaee5b3fd827ba39854e65"
     },
     {
       "mode": "0644",
@@ -2681,5 +2681,5 @@
       "path": "skills/sync/SKILL.md"
     }
   ],
-  "version": "0.60.2"
+  "version": "0.60.3"
 }

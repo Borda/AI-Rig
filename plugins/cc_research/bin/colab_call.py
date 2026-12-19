@@ -50,16 +50,25 @@ REFUSED = 5
 #: Read-only ``state`` verbs and the line each prints for a run that never used Colab.
 _EMPTY_STATE = {"stop": "STOP", "pending": "PENDING", "fingerprint": "FINGERPRINT"}
 _COMPUTE_ROUTES = ("local", "docker", "colab")
-# <!-- policy-sibling: plugins/colab-session/bin/_colab/constants.py (GPU_TYPES, TPU_TYPES) -->
+# <!-- policy-sibling: plugins/colab-session/bin/_colab/constants.py (GPU_TYPES, TPU_TYPES, CPU_TYPE, HIGHRAM_TYPES) -->
 #: Hardware names the provider accepts, so a typo is refused the same way with or without it. A copy, since the
 #: offline config check runs without the provider; tests/skills/test_colab_call.py compares it with the provider.
-_HARDWARE = ("T4", "L4", "G4", "H100", "A100", "v5e1", "v6e1")
+_HARDWARE = ("T4", "L4", "G4", "H100", "A100", "v5e1", "v6e1", "cpu")
+#: Names that also take the ``+highram`` suffix (High-RAM shape); the CLI ignores it for L4 and the TPUs.
+_HIGHRAM = ("cpu", "T4", "G4", "H100", "A100")
+_HIGHRAM_SUFFIX = "+highram"
+#: Every accepted hardware token, as the refusal texts name them.
+_ACCEPTED = f"{', '.join(_HARDWARE)}, or {', '.join(_HIGHRAM)} followed by {_HIGHRAM_SUFFIX}"
+#: ``accelerator`` values that need no device: the accelerator rule never sends them to Colab on its own.
+_NO_DEVICE = frozenset({"", "none", "cpu", f"cpu{_HIGHRAM_SUFFIX}"})
 # Name-based release rule shared with the provider's _colab/registry.py and release.py.
 _RUN_ID = r"[A-Za-z0-9][A-Za-z0-9._-]{0,47}"
 _ALLOCATION_NAME = re.compile(rf"airig-(?P<run>{_RUN_ID})-[0-9]+(?:-x[0-9a-f]{{6}})?")
 #: ``accelerator`` values that name no particular hardware.
 _FAMILIES = ("", "none", "gpu", "tpu")
-_HARDWARE_KEYS = frozenset(name.casefold() for name in _HARDWARE)
+_HARDWARE_KEYS = frozenset(
+    {*(name.casefold() for name in _HARDWARE), *(f"{name}{_HIGHRAM_SUFFIX}".casefold() for name in _HIGHRAM)}
+)
 # The provider enforces this independently on requests. The admission test compares both boundaries.
 _STEP_CAP_S = 480
 # Upper bounds of the provider's limit flags; the same admission test compares them.
@@ -113,12 +122,12 @@ def _config_problems(config: dict, flags: dict) -> tuple[list[str], list[str]]:
     if (accelerator is not None and not isinstance(accelerator, str)) or (
         uses_need and need not in _FAMILIES and need not in _HARDWARE_KEYS
     ):
-        errors.append(f"accelerator: expected none, gpu, tpu or {', '.join(_HARDWARE)}")
+        errors.append(f"accelerator: expected none, gpu, tpu or {_ACCEPTED}")
     uses_preference = not colab_flag and (need in ("gpu", "tpu") or (chosen == "colab" and need in _FAMILIES))
     if (preferred is not None and not isinstance(preferred, str)) or (
         uses_preference and preferred and preferred.strip().casefold() not in _HARDWARE_KEYS
     ):
-        errors.append(f"colab_hw: expected {', '.join(_HARDWARE)}")
+        errors.append(f"colab_hw: expected {_ACCEPTED}")
 
     for key in ("colab_auto", "colab_keep_runtime"):
         if key in config and not isinstance(config[key], bool):
@@ -153,7 +162,7 @@ def _config_problems(config: dict, flags: dict) -> tuple[list[str], list[str]]:
     if chosen == "colab":
         return errors + colab, []
     # Without a Colab route or a device need, nothing can reach Colab, so its limits are not worth a warning.
-    return errors, colab if uses_need and need not in ("", "none") else []
+    return errors, colab if uses_need and need not in _NO_DEVICE else []
 
 
 def _check_config(argv: list[str]) -> int:
@@ -240,14 +249,16 @@ def _route(compute: str, warning: str | None = None) -> int:
 
 
 def _lacks_device(accelerator: str) -> bool:
-    """Return whether the declared accelerator is missing here; a TPU is never local.
+    """Return whether the declared accelerator is missing here; a TPU is never local and a CPU is always here.
 
     Examples:
         >>> _lacks_device("none"), _lacks_device("tpu"), _lacks_device("v5e1")
         (False, True, True)
+        >>> _lacks_device("cpu"), _lacks_device("CPU+highram")
+        (False, False)
     """
     value = accelerator.strip().lower()
-    if value in ("", "none"):
+    if value in _NO_DEVICE:
         return False
     if value == "tpu" or re.match(r"v\d", value):
         return True
@@ -280,7 +291,7 @@ def resolve_locally(argv: list[str]) -> int:
     chosen = "colab" if args.colab is not None else (args.compute or program)
     for name in _hardware_read(args, chosen):
         if name.strip().casefold() not in _HARDWARE_KEYS:
-            parser.error(f"unknown accelerator {name!r}; accepted: {', '.join(_HARDWARE)}")
+            parser.error(f"unknown hardware {name!r}; accepted: {_ACCEPTED}")
     if chosen == "colab":
         return _refuse("AVAILABLE=0 reason=no-plugin")
     base = chosen or args.program_compute or args.template_default

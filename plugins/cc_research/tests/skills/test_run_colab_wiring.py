@@ -142,6 +142,8 @@ def test_route_block_falls_back_locally_when_automatic_colab_is_unavailable(tmp_
         pytest.param({}, {"compute_requested": "colab"}, id="bare-colab"),
         pytest.param({}, {"compute_requested": "colab", "colab": "L4"}, id="colab-hardware"),
         pytest.param({"compute": "colab"}, {}, id="program-colab"),
+        pytest.param({}, {"compute_requested": "colab", "colab": "cpu+highram"}, id="colab-cpu-highram"),
+        pytest.param({"compute": "colab", "accelerator": "cpu"}, {}, id="program-colab-cpu"),
     ],
 )
 def test_route_block_stops_when_explicit_colab_is_unavailable(tmp_path: Path, config: dict, flags: dict) -> None:
@@ -152,6 +154,19 @@ def test_route_block_stops_when_explicit_colab_is_unavailable(tmp_path: Path, co
     assert done.returncode == 5, (done.stdout, done.stderr)
     assert any(line.startswith("AVAILABLE=0 reason=") for line in done.stdout.splitlines())
     assert state["flags"]["compute"] is None
+
+
+@_shell
+@pytest.mark.integration
+def test_route_block_keeps_cpu_need_local_without_warning(tmp_path: Path) -> None:
+    """A program ``accelerator: cpu`` without a Colab route stays local, with no fallback warning or Colab hardware."""
+    path = _state(tmp_path, _route_state({"accelerator": "cpu"}))
+    done = _run(_block("SKILL.md", 'colab_call.py" resolve-compute'), tmp_path)
+    state = json.loads(path.read_text(encoding="utf-8"))
+    assert done.returncode == 0, (done.stdout, done.stderr)
+    assert "COMPUTE=local" in done.stdout.splitlines()
+    assert not any(line.startswith(("WARNING=", "AVAILABLE=")) for line in done.stdout.splitlines())
+    assert (state["flags"]["compute"], state["colab_hw"]) == ("local", None)
 
 
 @_shell
@@ -330,12 +345,12 @@ def test_resume_measures_pending_colab_iteration_before_reverting() -> None:
 
 
 def test_colab_question_is_asked_unchanged_with_fixed_options() -> None:
-    """The approval question is the helper's file text, header ``colab-run``, options Approve once, Approve session,
-    Decline."""
+    """The approval question is the helper's file text, header ``colab-run``, options Approve once, Approve agent
+    session, Decline."""
     step = next(line for line in _text("modes/colab-setup.md").splitlines() if line.startswith("3. Read the printed"))
     assert "unchanged" in step
     assert "header `colab-run`" in step
-    assert "`Approve once`, `Approve session` then `Decline`" in step
+    assert "`Approve once`, `Approve agent session` then `Decline`" in step
     assert "Append nothing" in step
     assert "/compact" in step
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.60.3
+
+- **Review loops default to 4 rounds**: a convergence loop started by a skill workflow, or by a request that names no clean-acceptance goal, now stops after 4 review rounds past the baseline when no round budget is stated, reports the open findings and asks before going on; an unconfirmed delta review at the limit stops it the same way. A request to repeat until clean or to resolve all findings keeps the strict-decrease bound with no default. (unmeasured)
+
 ## 0.60.2
 
 - **GitHub reads stay on github.com**: the read-only `gh` allowlist now refuses a `view`, `pr diff` or `pr checkout` command whose `-R`/`--repo` value (including `git@host:owner/repo`), `gh repo view` repository argument or URL argument names another host, as it already did for `gh api --hostname`; a repository or URL on github.com still runs.

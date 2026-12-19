@@ -179,6 +179,55 @@ def test_fast_routing_has_explicit_constraint_precedence_and_agent_pairs() -> No
     assert not any("oss:analyse" in line or "oss:review" in line or "oss:shepherd" in line for line in lines)
 
 
+def test_routing_roster_lists_general_purpose_fallback() -> None:
+    """Selectors see the built-in fallback agent, so picking it is a real choice."""
+    lines = _lines("calibrate/templates/routing-pipeline-prompt.md", "### Phase 1")
+    assert any(line.startswith("`general-purpose: ") and "no specialist fits" in line for line in lines)
+
+
+def test_routing_problems_cover_both_fallback_directions() -> None:
+    """Two fallback answers: one nothing fits, one lookalike that tempts a specialist pick."""
+    lines = _lines("calibrate/templates/routing-pipeline-prompt.md", "### Phase 2")
+    assert any("precedence" in line and "exactly two `general-purpose` answers" in line for line in lines)
+    assert any("no specialist fits" in line and line.startswith("- Include") for line in lines)
+    lookalike = next(line for line in lines if line.startswith("- Include") and "lookalike" in line)
+    assert "confusion_pair" in lookalike
+    assert "over_route_test" in lookalike
+
+
+def test_routing_scores_missed_specialist_and_over_routing() -> None:
+    """A fallback pick for a specialist task and a specialist pick for a fallback task are separate errors."""
+    lines = _lines("calibrate/templates/routing-pipeline-prompt.md", "### Phase 4")
+    assert any('`error_type: "missed"`' in line and "general-purpose" in line for line in lines)
+    assert any('`error_type: "over-routed"`' in line for line in lines)
+    for metric in ("specialist_miss_rate", "over_route_rate"):
+        assert sum(metric in line for line in lines) >= 4, metric
+
+
+def test_routing_scores_timeout_before_any_mismatch() -> None:
+    """A missing selector result is a timeout: that rule is listed before every mismatch rule."""
+    lines = _lines("calibrate/templates/routing-pipeline-prompt.md", "### Phase 4")
+    rules = [line for line in lines if line.startswith("- ") and "`error_type:" in line]
+    kinds = [line.split("`error_type: ")[1].split("`")[0] for line in rules]
+    assert kinds[0] == '"timeout"'
+    assert kinds.index('"missed"') < kinds.index('"confusion"') < kinds.index('"wrong"')
+
+
+def test_routing_incomplete_rows_carry_every_metric_key() -> None:
+    """Resolver-stop and empty-roster rows name the same metric keys as a complete row, null when unmeasured."""
+    lines = _lines("calibrate/templates/routing-pipeline-prompt.md")
+    incomplete = [line for line in lines if '"verdict":"incomplete"' in line and '"routing_accuracy":null' in line]
+    assert len(incomplete) == 2
+    assert all('"specialist_miss_rate":null,"over_route_rate":null' in line for line in incomplete)
+
+
+def test_routing_report_shows_fallback_error_rows() -> None:
+    """The routing report table names missed specialists and over-routing."""
+    lines = _lines("calibrate/modes/routing.md")
+    assert any(line.startswith("| Specialist misses") for line in lines)
+    assert any(line.startswith("| Over-routing") for line in lines)
+
+
 @_BASH
 @pytest.mark.parametrize("slug", ["<slug>", "bad/name", "", "topic-name"])
 def test_outline_listing_rejects_unresolved_or_invalid_slug(tmp_path: Path, slug: str) -> None:
@@ -234,6 +283,8 @@ def test_routing_missing_resolver_stops_with_specific_diagnostic(tmp_path: Path,
         "mode": "fast",
         "routing_accuracy": None,
         "confusion_rate": None,
+        "specialist_miss_rate": None,
+        "over_route_rate": None,
         "hard_accuracy": None,
         "auto_invoke_accuracy": None,
         "problems": 0,

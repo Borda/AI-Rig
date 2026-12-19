@@ -2044,13 +2044,38 @@ class TestStateBookkeeping:
         assert outcome.value("FINGERPRINT") == ("different" if expected else "same")
         assert outcome.values("DIFF") == expected
 
-    def test_route_checked_before_allocation(self, harness: Harness, tmp_path: Path) -> None:
-        """Route and accelerator known before allocation are compared before any preflight or spend."""
+    @pytest.mark.parametrize(
+        ("recorded", "requested", "expected"),
+        [
+            pytest.param("T4", "L4", ["FINGERPRINT=different", "DIFF=accelerator:T4->L4"], id="other-gpu"),
+            pytest.param(
+                colab_vm_runner.tpu_accelerator(""), "cpu", ["FINGERPRINT=same"], id="cpu-against-runner-none"
+            ),
+            pytest.param(
+                colab_vm_runner.tpu_accelerator(""), "cpu+highram", ["FINGERPRINT=same"], id="cpu-highram-shape-ignored"
+            ),
+            pytest.param("T4", "T4+highram", ["FINGERPRINT=same"], id="gpu-highram-shape-ignored"),
+            pytest.param(
+                colab_vm_runner.tpu_accelerator(""),
+                "T4",
+                ["FINGERPRINT=different", "DIFF=accelerator:none->T4"],
+                id="cpu-baseline-against-gpu",
+            ),
+        ],
+    )
+    def test_route_checked_before_allocation(
+        self, harness: Harness, tmp_path: Path, recorded: str, requested: str, expected: list[str]
+    ) -> None:
+        """Route and hardware token known before allocation are compared with the runner's baseline before any spend.
+
+        The runner records ``none`` on a CPU runtime and the bare type on a High-RAM one, so the resolved token
+        (``cpu``, ``T4+highram``) a caller passes matches its own baseline instead of ending the campaign.
+        """
         baseline = tmp_path / "base.json"
-        baseline.write_text(json.dumps({"schema": 1, "env": {"compute": "colab", "accelerator": "T4"}}))
+        baseline.write_text(json.dumps({"schema": 1, "env": {"compute": "colab", "accelerator": recorded}}))
         harness.call("state", "fingerprint", "set", "--from-result", str(baseline))
-        outcome = harness.call("state", "fingerprint", "check", "--compute", "colab", "--accelerator", "L4")
-        assert outcome.lines == ["FINGERPRINT=different", "DIFF=accelerator:T4->L4"]
+        outcome = harness.call("state", "fingerprint", "check", "--compute", "colab", "--accelerator", requested)
+        assert outcome.lines == expected
 
     def test_environment_difference_then_stop_blocks_spend(self, harness: Harness, tmp_path: Path) -> None:
         """A local baseline compared with a Colab run differs; the stored stop then refuses every gated call.

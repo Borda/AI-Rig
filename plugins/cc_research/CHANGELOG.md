@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.41.0
+
+- **Colab CPU and High-RAM**: `--colab=cpu`, `--colab=cpu+highram` and `compute: colab` with `accelerator: cpu` (or another `+highram` token such as `T4+highram`) now request a Colab CPU runtime or the High-RAM shape, and the offline config check accepts the same tokens as the colab-session helper. A CPU runtime is never chosen automatically: `accelerator: cpu` without a Colab route stays local with no fallback warning. `+highram` on `L4` or a TPU is refused.
+- **Approval option renamed**: the session-wide choice in the `/research:run` Colab approval question is now `Approve agent session` (was `Approve session`), matching the helper; behaviour is unchanged.
+- **Review loops default to 4 rounds**: a convergence loop started by a skill workflow, or by a request that names no clean-acceptance goal, now stops after 4 review rounds past the baseline when no round budget is stated, reports the open findings and asks before going on; an unconfirmed delta review at the limit stops it the same way. A request to repeat until clean or to resolve all findings keeps the strict-decrease bound with no default. (unmeasured)
+
 ## 0.40.2
 
 - **GitHub search allow**: the shipped allow list no longer pre-approves `gh api search/*`, whose `*` also matched `--hostname <host>` and `-F key=@file` (file contents sent to a named host). `/research:setup` removes the entry from existing settings. With foundry installed its gh read lane still frees plain `gh api search/` reads; without it they now prompt.

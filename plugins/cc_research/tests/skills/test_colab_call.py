@@ -71,12 +71,30 @@ def test_automatic_route_turned_off_warns_the_same_with_and_without_plugin(
 
 
 @pytest.mark.skipif(not PROVIDER_HELPER.is_file(), reason="colab-session source tree not beside this plugin")
+@pytest.mark.parametrize("accelerator", ["cpu", "cpu+highram"])
+def test_cpu_need_stays_local_without_warning_with_and_without_plugin(tmp_path: Path, accelerator: str) -> None:
+    """A CPU need is never routed to Colab on its own: the same local route and no warning either way."""
+    absent_home, present_home = tmp_path / "absent", tmp_path / "present"
+    absent_home.mkdir()
+    present_home.mkdir()
+    install_provider(present_home)
+    absent = _call(absent_home, "resolve-compute", "--accelerator", accelerator)
+    present = _call(present_home, "resolve-compute", "--accelerator", accelerator)
+    expected = ["COMPUTE=local", "HW=none", "REQUIRED=0", "AUTO=0"]
+    assert (absent.returncode, absent.stdout.splitlines()) == (0, expected), absent.stdout + absent.stderr
+    assert (present.returncode, present.stdout.splitlines()) == (0, expected), present.stdout + present.stderr
+
+
+@pytest.mark.skipif(not PROVIDER_HELPER.is_file(), reason="colab-session source tree not beside this plugin")
 @pytest.mark.parametrize(
     "route",
     [
         pytest.param(["--accelerator", "rtx9090"], id="unknown-accelerator"),
         pytest.param(["--accelerator", "gpu", "--colab-hw", "rtx9090"], id="unknown-preferred-type"),
         pytest.param(["--colab=rtx9090"], id="unknown-flag-type"),
+        pytest.param(["--colab=L4+highram"], id="highram-on-l4"),
+        pytest.param(["--compute", "colab", "--accelerator", "v5e1+highram"], id="highram-on-tpu"),
+        pytest.param(["--accelerator", "gpu", "--colab-hw", "v6e1+highram"], id="highram-preferred-on-tpu"),
     ],
 )
 def test_unknown_hardware_is_refused_with_and_without_plugin(tmp_path: Path, route: list[str]) -> None:
@@ -141,6 +159,21 @@ def _run_file(home: Path, state: dict) -> str:
             id="default-colab-timeout",
         ),
         pytest.param({"metric_repeats": 3}, 0, "CONFIG=ok", id="local-repeats-without-device-need"),
+        pytest.param(
+            {"accelerator": "cpu", "colab_wait_minutes": True}, 0, "CONFIG=ok", id="cpu-need-never-reaches-colab"
+        ),
+        pytest.param({"compute": "colab", "accelerator": "CPU+HighRAM"}, 0, "CONFIG=ok", id="colab-cpu-highram"),
+        pytest.param({"compute": "colab", "colab_hw": "T4+highram"}, 0, "CONFIG=ok", id="colab-gpu-highram-hw"),
+        pytest.param(
+            {"compute": "colab", "accelerator": "cpu", "colab_wait_minutes": True},
+            1,
+            "CONFIG_ERROR=colab_wait_minutes:",
+            id="colab-cpu-limits-apply",
+        ),
+        pytest.param({"accelerator": "L4+highram"}, 1, "CONFIG_ERROR=accelerator:", id="highram-on-l4"),
+        pytest.param(
+            {"compute": "colab", "colab_hw": "v5e1+highram"}, 1, "CONFIG_ERROR=colab_hw:", id="highram-on-tpu"
+        ),
         pytest.param(
             {"compute": "docker", "accelerator": "gpu", "colab_wait_minutes": True},
             0,
@@ -275,7 +308,12 @@ def test_hardware_is_forwarded_to_installed_provider(tmp_path: Path) -> None:
     install_provider(tmp_path)
     done = _call(tmp_path, "hardware")
     assert done.returncode == 0, done.stdout + done.stderr
-    assert done.stdout.splitlines() == ["HW_GPU=T4,L4,G4,H100,A100", "HW_TPU=v5e1,v6e1"]
+    assert done.stdout.splitlines() == [
+        "HW_GPU=T4,L4,G4,H100,A100",
+        "HW_TPU=v5e1,v6e1",
+        "HW_CPU=cpu",
+        "HW_HIGHRAM=cpu,T4,G4,H100,A100",
+    ]
 
 
 @pytest.mark.skipif(not PROVIDER_HELPER.is_file(), reason="colab-session source tree not beside this plugin")
@@ -682,13 +720,20 @@ def test_three_registry_readers_agree_on_presence(
 
 @pytest.mark.skipif(not PROVIDER_HELPER.is_file(), reason="colab-session source tree not beside this plugin")
 def test_offline_hardware_names_match_provider(tmp_path: Path) -> None:
-    """The offline config check accepts exactly the hardware names the provider lists, so a new type is not refused."""
+    """The offline config check accepts exactly the hardware tokens the provider lists, so a new type is not refused.
+
+    The provider lists base types on ``HW_GPU``, ``HW_TPU`` and ``HW_CPU`` and the types that take ``+highram`` on
+    ``HW_HIGHRAM``; the offline refusal names the same two lists.
+    """
     refused = _call(tmp_path, "check-config", _run_file(tmp_path, {"config": {"accelerator": "bogus"}}))
     install_provider(tmp_path)
-    listed = _call(tmp_path, "hardware").stdout.splitlines()
-    provider = [name for line in listed for name in line.split("=", 1)[1].split(",")]
-    offline = refused.stdout.splitlines()[0].split(" or ", 1)[1].split(", ")
-    assert offline == provider
+    listed = dict(line.split("=", 1) for line in _call(tmp_path, "hardware").stdout.splitlines())
+    provider_bases = [name for key in ("HW_GPU", "HW_TPU", "HW_CPU") for name in listed[key].split(",")]
+    expected = (
+        f"CONFIG_ERROR=accelerator: expected none, gpu, tpu or {', '.join(provider_bases)}, "
+        f"or {listed['HW_HIGHRAM'].replace(',', ', ')} followed by +highram"
+    )
+    assert refused.stdout.splitlines()[0] == expected
 
 
 @pytest.mark.parametrize("registry", [".temp/colab/registry", "other"])

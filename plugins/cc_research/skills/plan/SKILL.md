@@ -174,7 +174,7 @@ metric_repeats:  [default 1; ≥3 when metric_cmd is timing or stochastic — ru
 min_delta_pct:   [default 0.1 — smallest kept gain, % of best metric]
 ```
 
-`accelerator` names the device the metric needs: `gpu`, `tpu`, or a hardware name. Run `colab_call.py hardware` to list supported names. Colab keys, written only when Colab is in play, unset ones omitted: `colab_auto` (`false` = never choose Colab automatically), `colab_wait_minutes` (default 10), `colab_setup` (command run on the VM after every sync), `colab_setup_timeout_sec` (default 480, max 480), `colab_env_file` (untracked, git-ignored `KEY=VALUE` file inside the repo), `colab_keep_runtime` (`true` keeps the runtime for the whole campaign), `colab_max_units` (finite paid units above zero), `colab_max_runtime_minutes` (default 120). On Colab, `metric_repeats` × `metric_timeout_sec` stays within 480 s.
+`accelerator` names the device the metric needs: `gpu`, `tpu`, or a hardware name. Run `colab_call.py hardware` to list supported names. `cpu` names a Colab CPU runtime and reaches Colab only with `compute: colab`; a `+highram` suffix asks for the High-RAM shape. Colab keys, written only when Colab is in play, unset ones omitted: `colab_auto` (`false` = never choose Colab automatically), `colab_wait_minutes` (default 10), `colab_setup` (command run on the VM after every sync), `colab_setup_timeout_sec` (default 480, max 480), `colab_env_file` (untracked, git-ignored `KEY=VALUE` file inside the repo), `colab_keep_runtime` (`true` keeps the runtime for the whole campaign), `colab_max_units` (finite paid units above zero), `colab_max_runtime_minutes` (default 120). On Colab, `metric_repeats` × `metric_timeout_sec` stays within 480 s.
 
 **Accelerator rule** — `accelerator: none` unless the evidence below sets it. A keyword hint (`cuda`, `torch.cuda`, `tpu`, `jax`, `xla`) in the goal, scope files or commands only arms the device-lack check, never sets the key. Set it after the local dry-run fails for lack of a device (use the family identified by the device-lack check below) or when the user asks for it at the confirmation question: use the family or hardware the user specifies. When the family is unspecified, a `jax` hint means `gpu`. When setting `accelerator`, omit `compute` only if it is the template default `local` and the user did not explicitly select it. Keep every explicit `compute` value, including `local`, `docker` and `colab`. An explicitly selected `compute: local` with an accelerator also writes `colab_auto: false`: resolvers read a `local` equal to the template default as no choice, so without the key the accelerator rule would route to Colab. With `compute: colab`, `accelerator` names the hardware.
 
@@ -194,8 +194,8 @@ PREFERRED_HW='<proposed colab_hw or empty>'
 COLAB_AUTO_KEY='<true or false>'
 case "$PROGRAM_COMPUTE|$ACCELERATOR|$PREFERRED_HW|$COLAB_AUTO_KEY" in *'<'*'>'*) echo "! BLOCKED — compute placeholders not substituted"; exit 1;; esac
 case "$PROGRAM_COMPUTE" in ''|local|docker|colab) ;; *) echo "! BLOCKED — compute must be local, docker or colab"; exit 1;; esac
-case "$ACCELERATOR" in ''|*[!A-Za-z0-9]*) echo "! BLOCKED — accelerator must be none, gpu, tpu or a hardware name"; exit 1;; esac
-case "$PREFERRED_HW" in *[!A-Za-z0-9]*) echo "! BLOCKED — colab_hw must be a hardware name"; exit 1;; esac
+case "$ACCELERATOR" in ''|*[!A-Za-z0-9+]*) echo "! BLOCKED — accelerator must be none, gpu, tpu or a hardware name"; exit 1;; esac
+case "$PREFERRED_HW" in *[!A-Za-z0-9+]*) echo "! BLOCKED — colab_hw must be a hardware name"; exit 1;; esac
 set --; [ -n "$PROGRAM_COMPUTE" ] && set -- --program-compute "$PROGRAM_COMPUTE"
 python -I "$PLUGIN_ROOT/bin/colab_call.py" resolve-compute "$@" --accelerator "$ACCELERATOR" --colab-hw "$PREFERRED_HW" --colab-auto "$COLAB_AUTO_KEY"  # timeout: 180000 — availability probe runs one `colab usage` call, 60 s limit
 ```
