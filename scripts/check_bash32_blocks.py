@@ -33,9 +33,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-# Codex and OpenCode do not run the Claude Code check; tests and prose files are never executed as skill blocks.
+# Codex and OpenCode do not run the Claude Code check; tests, user docs pages and prose files never run as skill blocks.
 SKIPPED = ("/tests/", "/node_modules/", "/codex-skills/", "plugins/codex-rig/", "plugins/opencode-rig/")
 SKIPPED_NAMES = ("README.md", "CHANGELOG.md")
+#: A plugin's user documentation page, matched on the repository-relative path so a checkout under any directory works.
+_DOCS_PAGE = re.compile(r"^/plugins/[^/]+/docs/[^/]+\.md$")
 
 _FENCE = re.compile(r"^(\s*)(```+)(?:bash|sh)\s*$")
 _HEREDOC = re.compile(r"<<-?[ \t]*(['\"\\]?)([A-Za-z_][A-Za-z0-9_]*)\1")
@@ -258,8 +260,12 @@ def shipped_markdown() -> list[Path]:
 
 def is_shipped(path: Path) -> bool:
     """Tell whether ``path`` holds blocks that run under Claude Code."""
-    text = path.resolve().as_posix()
-    return path.name not in SKIPPED_NAMES and not any(part in text for part in SKIPPED)
+    resolved = path.resolve()
+    try:
+        text = "/" + resolved.relative_to(REPO).as_posix()
+    except ValueError:
+        text = resolved.as_posix()
+    return path.name not in SKIPPED_NAMES and not _DOCS_PAGE.match(text) and not any(part in text for part in SKIPPED)
 
 
 def main(argv: list[str]) -> int:

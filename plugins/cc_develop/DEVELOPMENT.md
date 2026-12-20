@@ -43,36 +43,18 @@ plugins/cc_develop/
 
 ## Permission manifests
 
-- `.claude-plugin/permissions-allow.json` lists the tool calls the skills expect to be pre-approved.
-- `.claude-plugin/permissions-allow-retired.json` lists allow rules earlier versions shipped; `/develop:setup` removes exactly those from `settings.json` through `--drop-allow-file`, keeping the rule text out of the command line. The setup summary counts removals from this complete retirement set.
-- `.claude-plugin/permissions-deny.json` is its counterpart — the operations that must stay denied no matter how broad the allow list becomes: destructive shell and git commands (`rm -rf`, `sudo`, `ssh`, `chmod 777`, force-push, `claude --dangerously-skip-permissions`). It holds no gh write or local branch/tag deletion entry.
-
-Develop ships no git/gh guard; foundry supplies that guard (requires `foundry` plugin). Develop's allow list ships no `gh api` entry (`Bash(gh api repos/*)`, `Bash(gh api graphql:*)` and `Bash(gh api search/*)` also matched writes, `--hostname <host>` or `-F key=@file`) and omits `Bash(git branch:*)` and `Bash(git tag:*)`. Without foundry or other matching user rules, these command families reach normal permission handling on new installs, including prompts for routine reads such as `git branch --show-current`; foundry's gh read lane frees plain `gh api` reads.
-
-Upgrades remove an existing `Bash(gh api search/*)` entry. They preserve existing `Bash(git branch:*)` and `Bash(git tag:*)` entries because foundry ships the same strings, and leave a `Bash(gh api repos/*)` or `Bash(gh api graphql:*)` entry for `/foundry:setup` to remove; without foundry, remove them manually from `~/.claude/settings.json` to restore prompts. Stale gh deny entries from older versions are cleaned only by `/foundry:setup` (requires `foundry` plugin).
-
-Both files are merged into `~/.claude/settings.json` by `/develop:setup` (Step 5). Setup removes the obsolete `Bash(gh api repos/*:*)` and `Bash(gh api search/*)` allow entries and the broad `Bash(claude:*)`, `Bash(find:*)`, `Bash(node:*)`, `Bash(sed:*)` and `Bash(eval:*)` entries while preserving every other existing allow and deny entry; the merge is otherwise additive and idempotent. Deny entries are prefix matches, so they stop the documented command forms rather than every possible flag ordering.
+What each `permissions-*.json` manifest holds, how `/develop:setup` merges them and what upgrades do: [reference](docs/reference.md#skills-rules-and-hooks) (Permission manifests). Edit the manifests under `.claude-plugin/` and keep that table in step.
 
 ## Hook internals
 
-Hooks register automatically from `hooks/hooks.json` when the plugin is enabled — no `settings.json` edits needed.
+Hook behaviour, runtime and Python-launcher details live in [configuration](docs/configuration.md#hooks). This section keeps what only maintainers need.
 
-- Each hook runs `node` from PATH, then `/opt/homebrew/bin/node` or `/usr/local/bin/node`; when none exists, the hooks skip without blocking and one `SessionStart` check reports once per session that they are inactive.
-- The plugin's `bin/python` and native Windows `bin/python.cmd` preserve the shipped `python` command and probe candidate runtimes for Python 3.10+ before executing the workload once.
-- Plugin `bin/` follows system directories on PATH, so an eligible system `python` takes precedence; missing eligible runtimes produce a clear diagnostic.
-
-| Hook | Event | Behaviour |
-| -- | -- | -- |
-| `agent-router.js` | `PreToolUse` (`Agent`) | Reroutes `Agent()` calls when the requested agent is not installed: exact match → semantic match → `general-purpose`. |
-| `sentinel-read-allow.js` | (decision module, no longer registered as a hook of its own; called by `allow-dispatch.js` in rank order) | Auto-allows the pre-canned TMPDIR sentinel-read and `$(date +FMT)` idioms inside read-only commands, so skill bash blocks stop raising "Contains expansion" prompts. Everything else falls through to normal checks. Whole-line `# …` comments inside a block are skipped rather than blocking it, and `..` is matched as a path component so ellipsis and version ranges are not mistaken for traversal. |
-| `blueprint-allow.js` | (decision module, no longer registered as a hook of its own; called by `allow-dispatch.js` in rank order) | Byte-identical copy of the cc_foundry canonical (propagated via `propagate_shared.py`); normalizes the command, hashes it, and exact-matches it against this plugin's committed `blueprint-manifest.json`, so verbatim bash shipped in its own skills runs without a prompt. Any deviation from the blueprint text misses and falls through to a normal prompt. |
-| `allow-dispatch.js` | `PreToolUse` (`Bash`) | Byte-identical copy of the cc_foundry canonical (propagated via `propagate_shared.py`); the only registered Bash auto-allow hook. Calls `blueprint-allow.js` then `sentinel-read-allow.js` as libraries, emits the first allow, and appends one audit record naming the effective verdict and both modules' own verdicts. Exits 0 on every path: an allow-only hook that crashes grants nothing and the call falls back to normal permission handling. |
-| `audit-close.js` | `PostToolUse`, `PostToolUseFailure` (`Bash`), `SessionStart`, `SessionEnd` | Byte-identical copy of the cc_foundry canonical (propagated via `propagate_shared.py`); appends one record observing that a Bash call completed, and one per session boundary. Writes nothing to stdout on any event. Every installed plugin writes its own rows with nothing coordinating them. |
-| `lib/audit-log.js` | (shared module, not a hook) | Byte-identical copy of the cc_foundry canonical (propagated via `propagate_shared.py`); the shared record writer behind the two hooks above. Append-only — no lock, marker, state directory or deletion path — and never throws, so a logging failure cannot change a permission decision. `RIG_AUDIT=0` disables writing only. |
-| `write-guard.js` | `PreToolUse` (`Edit`, `Write`, `NotebookEdit`) | Byte-identical copy of the cc_foundry canonical (propagated via `propagate_shared.py`); grants nothing — forces a confirmation on writes to untracked files in the protected set (`CLAUDE.md`/`AGENTS.md`, `.claude/settings*.json`, `.pre-commit-config.yaml`, `pyproject.toml`); a tracked protected file never asks, since every write to it is diffable and revertible, and a protected file the session created asks once on creation, then passes for that session. Source, tests, `.github/**`, `CHANGELOG.md` and lockfiles are deliberately unprotected; everything else is silent passthrough. |
-| `stale-plugin-check.js` | `SessionStart` | Byte-identical copy of the cc_foundry canonical (propagated via `propagate_shared.py`); when this session still runs a replaced develop version (the loaded root carries `.orphaned_at` or is no longer the installed path), shows the user a warning naming develop with its loaded and installed versions and the restart step (`exit, then claude --resume <session_id>`), and tells the model not to run develop workflows on the stale copy until the user chooses, through `AskUserQuestion`, to restart or continue — once per session and version: after that ask, a compact/clear warning drops it (a first detection at compact/clear still asks). Silent when current or outside the plugin cache; never blocks. |
-| `enforce-review-header.js` | `PreToolUse` (`AskUserQuestion`), `PostToolUse` (`AskUserQuestion`), `Stop` | Blocks only the owning workflow follow-up until its report exists and the follow-up call's first question text is a short plain summary (report path, `Title`, `Outcome`/`Verdict`; at most 1,500 characters, no table); option descriptions and previews never supply it, and a reply-text table before the call does not count. Diagnostic/recovery questions remain available; unreadable delivery evidence is not success. On Stop: keeps a turn going once per report when its final reply (the text after the turn's last tool call) lacks the full header table; a shown follow-up does not satisfy it. |
-| `report-header-table.js` | Shared local module | Shared local module: matches workflow-specific questions and current report headers; at question time checks only the call's first question text for the report path and the `Title` and `Outcome`/`Verdict` values within 1,500 characters; at Stop only the final reply after the turn's last tool call counts for the full header table. |
+- `allow-dispatch.js`, `blueprint-allow.js`, `audit-close.js`, `lib/audit-log.js`, `write-guard.js` and `stale-plugin-check.js` are byte-identical copies of the cc_foundry canonical, propagated via `propagate_shared.py`; edit the canonical, never the copy. `sentinel-read-allow.js` and `blueprint-allow.js` are no longer registered hooks, only decision modules `allow-dispatch.js` calls in rank order.
+- `allow-dispatch.js` appends one audit record naming the effective verdict and both modules' own verdicts. It exits 0 on every path: an allow-only hook that crashes grants nothing, and the call falls back to normal permission handling.
+- `sentinel-read-allow.js` skips whole-line `# …` comments inside a block rather than blocking it, and matches `..` as a path component so ellipsis and version ranges are not mistaken for traversal.
+- `lib/audit-log.js` is append-only: no lock, marker, state directory or deletion path, and it never throws. `RIG_AUDIT=0` disables writing only.
+- `stale-plugin-check.js` treats a session as stale when the loaded root carries `.orphaned_at` or is no longer the installed path. After the ask, a compact/clear warning drops it, while a first detection at compact/clear still asks.
+- `enforce-review-header.js` counts only the follow-up call's first question text: option descriptions and previews never supply the summary, and a reply-text table before the call does not count. At Stop, a shown follow-up does not satisfy the header-table check. `report-header-table.js` is its shared local module.
 
 ## Bin helper inventory
 
@@ -130,28 +112,7 @@ These helpers are installed workflow support and maintainer surfaces, not additi
 
 ## Auto-allow audit log
 
-`allow-dispatch.js` and `audit-close.js` append one JSON line each per Bash call to `~/.claude/logs/audit/`: one file per session (`s-<key>.jsonl`, the key being a hash of the session id) plus a shared `_no-session.jsonl` for calls that arrive without one.
-
-- A record names the deciding plugin and hook, the session and tool-call ids, the working directory, the effective decision with its lane and provenance, and both decision modules' own verdicts.
-- Command text is never written — only a digest, and for a provenance allow the manifest `src` it matched.
-- Note the limit honestly: `task-log.js` already writes the first 200 characters of every Bash command into `timings.jsonl` under the same `tool_use_id`, so the guarantee is about this file rather than about the log directory.
-- That text is masked first (env assignments, credential-named values and flags, URL credentials, Bearer values, well-known token prefixes), and `task-log.js` tightens the log directory to `0700` and log files to `0600`.
-
-With several plugins installed each writes its own rows and nothing coordinates them, so one completed call yields one row per plugin at each end. That is corroboration, not duplication.
-
-```bash
-python -I "${CLAUDE_PLUGIN_ROOT}/bin/verify_blueprint_audit.py" verify
-python -I "${CLAUDE_PLUGIN_ROOT}/bin/verify_blueprint_audit.py" prune --older-than 30 --dry-run
-```
-
-`verify` exits 1 only when a record's own hash fails to verify; torn framing from concurrent appends and every classification are warnings. `record_hash` detects a record that changed after it was written — it is not tamper-evidence, because the same user owns the log, the hooks and the checker.
-
-Read the classifications as observations rather than proof:
-
-- A call with a decision row and no completion row is reported as `completion-unobserved` when the session later ended and `in-flight-or-hard-kill` when it did not, and neither distinguishes a refusal at the prompt from a deny rule elsewhere or a closer that died.
-- Equally, that a tool ran never establishes that a human approved it.
-
-`prune` is the only component that deletes a log file, is never run by a hook, and never prunes `_no-session.jsonl` by age — a growing one means the host stopped sending a session id. Nothing schedules `prune`. `RIG_AUDIT=0` disables audit writing without changing any permission decision.
+What a record holds, the `verify` and `prune` commands and how to read the classifications: [reference](docs/reference.md#auto-allow-audit-log).
 
 Records follow the twelve mandatory fields of ["Agent Audit Trail: A Standard Logging Format for Autonomous AI Systems"](https://datatracker.ietf.org/doc/draft-sharif-agent-audit-trail/), an active individual-submission Internet-Draft that is not endorsed by the IETF and has no standing in its standards process.
 

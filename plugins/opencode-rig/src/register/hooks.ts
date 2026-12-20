@@ -287,6 +287,7 @@ function escalateGuardrails(
   resources: string[],
   contextProven: boolean,
   { options, paths }: HookDeps,
+  hostAllow: boolean,
 ): void {
   const classifications = resources.map((command) => classifyResource(command, options.guardrails, paths.projectRoot))
   let grant: ReturnType<typeof readGrant> = { status: "absent" }
@@ -329,8 +330,12 @@ function escalateGuardrails(
       }
     }
     const decision = decide(classification, options.guardrails, grant, discardContext(classification.kind))
-    // Only escalation is allowed: a configured `ask` never becomes `allow`.
-    if (decision?.effect === "ask") escalate = { message: decision.message }
+    // Only escalation is allowed: a configured `ask` never becomes `allow`. A host-resolved
+    // allow stays in place for unparsed code channels so a saved approval or rule takes effect.
+    if (decision?.effect === "ask") {
+      if (hostAllow && classification.kind === "unparsed-git" && classification.hostDeferrable === true) continue
+      escalate = { message: decision.message }
+    }
   }
   if (!escalate) return
   event.effect = "ask"
@@ -345,6 +350,7 @@ function evaluateGuardrails(
   deps: HookDeps,
   contextProven: boolean,
   shippedAllows: readonly string[],
+  hostAllow: boolean,
 ): void {
   if (resources === undefined) {
     if (deps.options.guardrails === "off") return
@@ -363,7 +369,7 @@ function evaluateGuardrails(
   }
   if (deps.options.guardrails === "off") return
   if (contextProven && allowInspection(event, sequences, deps)) return
-  escalateGuardrails(event, resources, contextProven, deps)
+  escalateGuardrails(event, resources, contextProven, deps, hostAllow)
 }
 
 /** Demote configured verification allows when the execution directory cannot be vouched for. */
@@ -425,6 +431,7 @@ export async function registerHooks(deps: HookDeps): Promise<HookRegistration[]>
       const resources = commandResources(event.resources)
       try {
         if (event.effect === "deny") return
+        const hostAllow = event.effect === "allow"
         const key =
           event.action === "shell" && event.source?.type === "tool"
             ? shellCallKey(event.sessionID, event.source)
@@ -464,7 +471,7 @@ export async function registerHooks(deps: HookDeps): Promise<HookRegistration[]>
           event.message = "opencode-rig: designed Git write with proven inspection fragments."
           return
         }
-        evaluateGuardrails(event, resources, sandboxSequences, deps, contextProven, shippedAllows)
+        evaluateGuardrails(event, resources, sandboxSequences, deps, contextProven, shippedAllows, hostAllow)
         if (contextMessage && event.effect === "ask")
           event.message = (event.message || "opencode-rig: shell context requires confirmation.") + contextMessage
       } finally {

@@ -162,7 +162,7 @@ def test_setup_and_readme_explain_foundry_only_cleanup_and_upgrade_rules() -> No
     The setup skill points users at ``/foundry:setup`` for stale deny entries, and the README states the same split.
     """
     skill = flat((PLUGIN / "skills/setup/SKILL.md").read_text(encoding="utf-8"))
-    readme = flat((PLUGIN / "README.md").read_text(encoding="utf-8"))
+    readme = flat((PLUGIN / "docs" / "reference.md").read_text(encoding="utf-8"))
     assert "stale gh deny entries from older versions: run /foundry:setup" in skill
     assert "ships no git/gh guard" in readme
     assert "existing settings" in readme

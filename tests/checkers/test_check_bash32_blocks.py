@@ -48,6 +48,16 @@ def test_refused_form_fails_with_line_number(tmp_path: Path, block: str) -> None
     assert "SKILL.md:" in done.stdout
 
 
+def test_checkout_under_a_docs_directory_is_still_checked(tmp_path: Path) -> None:
+    """A file whose absolute path contains ``/docs/`` is not exempt: only a plugin's own docs pages are skipped."""
+    directory = tmp_path / "docs" / "checkout"
+    directory.mkdir(parents=True)
+
+    done = _run(directory, 'echo "run `date`"')
+
+    assert done.returncode == 1, done.stdout + done.stderr
+
+
 @pytest.mark.parametrize(
     "block",
     [

@@ -33,8 +33,6 @@ Technical detail for contributors and agents working on AI-Rig itself. User-faci
 
 **Design principle:** make uncertainty, ownership, evidence, and recovery visible while keeping packages independently installable.
 
-A workflow may route to a specialist, but a role card, task name, artifact, or green gate is not proof that a model followed it or that the resulting change is correct. Human review remains the acceptance boundary for consequential work.
-
 ## Checkout synchronization
 
 Requires [RTK](https://github.com/rtk-ai/rtk) on `PATH`; `make preflight-sync` checks without changing installations, and every sync entrypoint runs it first. The `Makefile` installs from the pushed GitHub remote, not uncommitted local files.
@@ -67,7 +65,7 @@ make sync-codex APPROVE_CLAUDE_CONSENT=1 # also approve standing Claude transfer
 
 ## Layout and local development
 
-`plugins/` holds the source of truth. Codemap-py is the shared structural product, not a runtime dependency that silently changes either host. Claude Code loads each plugin's manifest, agents, skills, hooks, and instructions from its marketplace cache. Codex loads Codex Rig's skills and role cards from its package and leaves `.codex/config.toml` and global instructions untouched. OpenCode Rig loads from its repository package specifier, registered globally by `make sync-opencode` or by the checked-in `opencode.jsonc`.
+Codemap-py is the shared structural product, not a runtime dependency that silently changes either host. Claude Code loads each plugin's manifest, agents, skills, hooks, and instructions from its marketplace cache. Codex loads Codex Rig's skills and role cards from its package and leaves `.codex/config.toml` and global instructions untouched. OpenCode Rig loads from its repository package specifier, registered globally by `make sync-opencode` or by the checked-in `opencode.jsonc`.
 
 ```text
 AI-Rig/

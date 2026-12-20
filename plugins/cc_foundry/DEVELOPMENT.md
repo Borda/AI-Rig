@@ -1,6 +1,6 @@
 # 🛠️ foundry — Development Notes
 
-Technical detail for contributors, maintainers and agents. User-facing material lives in [README.md](README.md). Content here was moved out of the README unchanged in substance; long paragraphs are split into bullets at sentence and semicolon boundaries.
+Technical detail for contributors, maintainers and agents. User-facing material lives in [README.md](README.md) and the [docs pages](docs/). Where a topic already has a docs page, the section here links to it and keeps only what a contributor needs beyond it.
 
 <!-- consumers: README.md (pointer) -->
 
@@ -13,85 +13,45 @@ Technical detail for contributors, maintainers and agents. User-facing material 
 - [Hook inventory](#hook-inventory)
 - [Bin helper inventory](#bin-helper-inventory)
 - [Test layout](#test-layout)
-- [Rule table (full descriptions)](#rule-table-full-descriptions)
-- [Contribution and review expectations (full text)](#contribution-and-review-expectations-full-text)
 - [Setup notes](#setup-notes)
 
 ## Approval and guard internals
 
-### Local Git grant (full text)
+What you see as a user (the questions, the grant and token files, lifetimes and cleanup) is on [Git and GitHub approvals](docs/approvals.md). The hook inventory below says where each piece lives in code. These notes are the contributor-level detail that page leaves out.
 
-- A plain commit needs authorization and asks one question (every other local Git operation, such as staging, a local merge with its merge commit, cherry-pick and branch/worktree prep, runs with no question): **Approve** (this operation only), **Approve always** (this operation, plus a standing grant for this project) or **Decline** (skip this commit; leave changes as they are).
-- The `approval-guard.js` hook records an Approve always answer in `claude-git-approval.json` inside git's own common directory (`git rev-parse --git-common-dir`) — once per project
-- it applies to every worktree, and git never tracks or checks out anything there.
-- While a grant passes the rule's check (`node <foundry>/hooks/commit-guard.js --check-grant`: a regular, non-linked file with the expected version, scope and answer, in the session project's own common directory — resolved with Git's discovery environment removed and bare repositories refused, so a tracked bare-repository fixture, a planted `.git` file or a steered `GIT_DIR` supplies nothing), later sessions skip the question for task-scoped non-destructive local operations, and committing the agent's own completed task is the default on completion
-- the reply that commits states `grant .git/claude-git-approval.json@<created_at>` or `no grant`.
+### Local Git grant
+
+- `commit-guard.js --check-grant` reads the grant only from the session project's own common directory, resolved with Git's discovery environment removed and bare repositories refused. A tracked bare-repository fixture, a planted `.git` file or a steered `GIT_DIR` supplies nothing.
 - Only the hook writes the grant, from your actual answer to a question whose Approve always option tells you it persists, what it covers and how to revoke it.
-- The hook blocks an agent tool call that names the grant directly
-- it sees names, not contents, so a patch, script or archive that writes the file is not blocked and stays forbidden by the rule alone.
-- `rm "$(git rev-parse --git-common-dir)/claude-git-approval.json"` revokes it.
-- A grant never covers push (asked every time), force operations, history rewriting or destructive recovery
-- a checkout under review gains nothing from it
-- your narrower instructions (no commit, leave unstaged, read-only, wait) still win, and spawned subagents, teammates and bridge children never use it.
-- Without a grant or an active skill workflow, the question is asked.
+- The hook sees names, not contents, so a patch, script or archive that writes the grant file is not blocked and stays forbidden by the rule alone.
 
-### Push token (full text)
+### Push token
 
-- Every push asks its own question, `git-push`: **Approve** (this push, once) or **Decline**.
-- The question shows the branch, the target and the command the agent will run.
-- Your Approve makes the `approval-guard.js` hook record a single-use token, `claude-push-approval.json` in the same common directory.
-- The token holds the current branch, HEAD and the id of the question you answered, and expires after 15 minutes
-- a later Approve replaces it and a later Decline removes it.
-- `commit-guard.js` lets one push of that branch at that HEAD to a configured remote run — `git push`, `git push origin`, `-u`, `origin <branch>`, `origin HEAD:<branch>`, `"$(git branch --show-current)"`, `git lfs push origin <branch>` — after checking that your Approve to that very question is in the session transcript, and consumes the token as it does
-- of parallel push calls only one runs, and a spawned agent never spends it.
-- The push must run from the checkout itself (or as the worktree push below), be the only push in its command, and have no commit, reset or checkout beside it.
-- A worktree of the project that the session is not in is pushed without `cd`, as `git -C <absolute worktree path> push <remote> <branch>`: one `-C`, on the one push, its directory one literal absolute path (no space, quote, backslash, glob or variable; on Windows with forward slashes) inside a checkout of this project. The writer and the guard judge the raw spelling with one predicate (`UNSAFE_DIRECTORY_WORD`), so an approval is never recorded for a push the guard refuses; a `git -C` shown outside an inline code span records nothing instead of falling back to the session checkout. The question shows that command in one inline code span and the writer reads the worktree from it (`questionPushWorktree`); the token then holds that worktree's branch and HEAD (a branch is checked out in one worktree, so no path field and no record-version change), and `commit-guard.js` reads that worktree's branch, HEAD and remotes in place of the cwd's. A current-branch substitution is not read there. The spend proves the selection (`checkoutProblem`): a `-C` push needs the approving question's worktree span (`git-push`, or the `git-push-run` push span) to resolve to the same work tree root; a push without `-C` never runs on a question naming another worktree. The `-C` directory must share the session checkout's git common dir even when CLAUDE_PROJECT_DIR is unset (`siblingCheckout`).
-- A second push, a new commit or another branch needs a new Approve.
-- Anything else — deleting a remote branch, `--prune`, `--all`, `--tags`, another branch or ref, a URL, path or variable destination, `cd`, `env -C`/`--chdir`, `sudo -D`, `chroot`, `nsenter`, `--git-dir`, `--work-tree`, `--namespace`, `--exec-path`, any other `-C` use, `send-pack`, `http-push`, `subtree push` — no Approve can cover: the agent gives you the command to run yourself.
-- A dry run (`--dry-run`) needs no approval.
-- Force pushes stay forbidden even with a token.
-- One exception to a question per push: `/oss:resolve` asks once at its start, `git-push-run` (**Approve** / **Decline**), naming one `git push <remote> <branch>` and the PR head commit id. Approve records `claude-push-run-approval.json`: that remote, branch and head, valid 12 hours. `commit-guard.js` lets one push of that branch to that remote run while HEAD descends from that head, after the exact-HEAD token has not allowed it; every other rule above still holds. The run question's push span may name a worktree (`git -C <absolute worktree path> push <remote> <branch>`, `questionPushRun` returns its directory); `/oss:resolve` itself pushes from the lead's own checkout and names none.
-- A new session or `/clear` deletes that session's own pending tokens; a second session in the same project leaves the first one's in place, and each token is spendable only with its own session's transcript proof.
-- The former `! touch /tmp/claude-push-auth-…` sentinel no longer authorizes anything.
+- The writer and the guard judge a `git -C <worktree>` directory with one predicate (`UNSAFE_DIRECTORY_WORD`), so an approval is never recorded for a push the guard refuses. A `git -C` shown outside an inline code span records nothing instead of falling back to the session checkout.
+- The writer reads the worktree from the question's inline code span (`questionPushWorktree`); the token then holds that worktree's branch and HEAD (a branch is checked out in one worktree, so no path field and no record-version change), and `commit-guard.js` reads that worktree's branch, HEAD and remotes in place of the cwd's.
+- The spend proves the selection (`checkoutProblem`): a `-C` push needs the approving question's worktree span (`git-push`, or the `git-push-run` push span) to resolve to the same work tree root, and a push without `-C` never runs on a question naming another worktree. The `-C` directory must share the session checkout's git common dir even when `CLAUDE_PROJECT_DIR` is unset (`siblingCheckout`).
+- `questionPushRun` returns the directory of a run question's push span. `commit-guard.js` consults the run record only after the exact-HEAD token has not allowed the push.
+- The token also holds the id of the question you answered, and the spend checks your Approve to that very question in the session transcript.
 
-### `gh` write token (full text)
+### `gh` write token
 
-- Foundry alone ships the git/gh guards, approval records and one-time tokens.
-- GitHub reads through `gh` run without a question.
-- Every GitHub write through `gh`, on any repository, asks its own question, `gh-write` (`gh-run` for a CI run action: `gh workflow run`, `gh run rerun`, `gh run cancel`; `gh-api` for a `gh api` write): **Approve** (this exact command, once) or **Decline**.
-- The question names the command once in an inline code span
-- your Approve makes the `approval-guard.js` hook record a single-use token, `claude-gh-write-approval.json` in the same common directory, holding that command for 15 minutes.
-- `gh-write-guard.js` then lets exactly that text run once as the whole Bash command and spends the token
-- other text, a second run or a spawned agent's call stays blocked.
-- A later Approve replaces the token, a later Decline removes it, and a new session or `/clear` deletes it.
-- Outside a git repository nothing is recorded, so you run the command yourself.
-- CI run actions (`gh workflow run`, `gh run rerun`, `gh run cancel`) ask a separate `gh-run` question and use their own token, `claude-gh-run-approval.json` (scope `gh-run-once`), with the same fields, lifetime and rules; neither token covers the other's commands
-- `gh api` writes (a method other than GET, `-f`/`-F` fields without an explicit GET, `--input`, a GraphQL mutation) ask a third question, `gh-api`, and use their own token, `claude-gh-api-approval.json` (scope `gh-api-once`), with the same fields, lifetime and rules; `gh api` reads stay free (a typed `-F` GraphQL query holding a gh placeholder is no read and no approvable write, `visibleQuery` in the guard and `graphqlProblem` in the read lane; the force check refuses it as a force-style stop that names the typed-variable form) and no token covers another's commands
-- Claude Code still applies a settings deny rule after a hook allows a call, so the plugins no longer ship gh write deny entries
-- re-run `/foundry:setup` once to remove the ones an earlier setup merged.
+- A typed `-F` GraphQL query holding a gh placeholder is no read and no approvable write: `visibleQuery` in the guard and `graphqlProblem` in the read lane refuse it, and the force check reports it as a force-style stop that names the typed-variable form.
+- The guard hashes a file operand when it checks and `gh` opens it later, so a swap in that gap is a known limit; a named pipe or device operand cannot be bound at all.
 
 ### Token reservation lock
 
-- Single-use push and GitHub-write approvals use an exclusive reservation in the git common directory while validating, spending, replacing or revoking a token.
-- Concurrent calls wait at most one second, then deny if it remains busy
-- copies of the same tool call share its proven claim.
-- The reservation is removed on normal completion.
-- If a hook crashes, stop active hooks before manually deleting `<token-file>.spent-lock` from the git common directory
-- Foundry also removes these reservations at SessionStart and `/clear`.
+- Copies of the same tool call share its proven claim. The reservation is removed on normal completion, and Foundry also removes stale reservations at SessionStart and `/clear`.
 
 ## Review loop and workflow internals
 
+The loop rounds, progress table, attestation, Codex credit stop, planning and delegation, Codemap reuse and the shared quality stack are on [How foundry works](docs/how-it-works.md). Contributor detail beyond that page:
+
 ### Challenge-loop presentation
 
-- Review loops fix feasible authorized findings, investigate repeated signatures, and continue whenever the weighted score decreases
-- structural labels alone do not stop remediation.
-- Completion prompts ask only for a missing decision or authorization, regardless of report length, and already-authorized next steps continue.
-- Concrete gates for fresh scope, paid execution, sensitive or destructive actions, and remote changes remain in force.
-- Independent challenge loops show the cumulative old/new table once after each newly validated challenge, before fixes or another review.
-- Pending reviews and unrelated status updates do not repeat it
-- final handoffs retain their canonical Results table.
-- Each open finding needs a recorded fix, escalation, or justified deferral
-- chat table timing has no machine-readable delivery receipt.
+- Independent challenge loops show the cumulative old/new table once after each newly validated challenge, before fixes or another review. Final handoffs retain their canonical Results table.
+- In the table, open and fixed-pending-verification signatures split into old and new, while verified-fixed and rejected findings stay excluded. Security and critical have separate columns, and empty rounds print no progress table.
+- A 1,500-output-token reviewer target is hard only when the runtime supports it; findings are never dropped to meet it.
+- Chat table timing has no machine-readable delivery receipt.
 
 ### Report templates
 
@@ -101,123 +61,48 @@ Technical detail for contributors, maintainers and agents. User-facing material 
 
 ### Workflow audits
 
-- Workflow audits and adversarial reviews trace producer guarantees through downstream consumers and the next ordinary user action.
-- They challenge identity, ownership, destination, lifetime, and resume assumptions with concrete counterexamples and report untested handoffs.
+- Audits and adversarial reviews challenge identity, ownership, destination, lifetime, and resume assumptions with concrete counterexamples.
 - The shared review/fix loop inventories first-pass coverage, checks each fix against its invariant and a sibling route, and distinguishes carried defects from later discoveries.
-- Out-of-scope declines preserve mandated deliverable files and caller reply formats
-- `unsupported` envelopes surface a routing miss with `reason` and `owner`, never findings or a timeout.
-
-### Loop round contract
-
-- Each round challenges and collects findings, reports the cumulative old/new table, resolves feasible authorized findings, escalates unfixable `security`/`critical`/`high` findings, then repeats until clean, plateau/non-convergence or an eligible early stop (only low and nit findings open; outcome `converged-no-medium`, never clean), subject to authority, evidence, recurrence, stricter caller budgets and the default 4-round budget (not applied to an until-clean or resolve-all request).
-- The table is `Iteration | Security | Critical | High | Medium | Low | Nits | Weighted score`
-- open and fixed-pending-verification signatures split into old and new, while verified-fixed and rejected findings stay excluded.
-- Security and critical have separate columns
-- score weights remain `20/10/6/4/2/1`.
-- Empty rounds print no progress table.
-- A 1,500-output-token reviewer target is hard only when the runtime supports it
-- findings are never dropped to meet it.
-- Before the baseline review of a diff the parent or its resolver wrote, the author records an attestation (invariant, sibling routes, consumer, failing-before/passing-after check) and fixes the gaps it exposes
-- the reviewer never sees it and it never counts toward scoring.
-- Each round's cost lands in an advisory `loop-metrics.jsonl`.
 
 ### Codemap prompt reuse
 
-- Optional Codemap guidance is shipped locally with foundry
-- loading it does not read another plugin's private shared directory.
-- Codemap queries still require the `codemap-py` plugin, with file-read fallback when the CLI or local contract is unavailable.
-- Specialist Codemap prompts reuse only matching, successful, fresh answers, inspecting each batch child's metadata and preserving valid empty results.
-- Supplied answers avoid duplicate pre-flight calls
-- source and independent-review reads remain allowed.
-- QA distinguishes static test/mock relationships from measured line coverage and treats missing measurements as unknown.
+- Loading the local Codemap guidance does not read another plugin's private shared directory.
+- Reuse inspects each batch child's metadata, and supplied answers avoid duplicate pre-flight calls.
 
 ### Shared quality stack
 
-- `skills/_shared/quality-stack.md` is the canonical copy of the quality-gate stack `develop`'s feature/fix/refactor skills run at close, propagated byte-identical into `develop`'s own `_shared/` via `propagate_shared.py`.
-- The on-demand Progressive Review Loop lives in its own fragment, `skills/_shared/progressive-review-loop.md`, propagated the same way. The stack keeps only a loader stub for it, so a normal run never loads the loop text; the stub prints it through `render_plugin_root.py`, because the loop's fences carry the plugin bootstrap token that plain `cat` leaves unrendered.
-- Its flaky-test retry now re-runs only the failing node-ids instead of the whole directory twice, doctests fold into the main pytest run when a collection probe confirms it's safe (report status `not-merged`/`pass`/`fail`, replacing the old binary pass/fail line), and a `pytest-xdist` capability probe runs the wide pass in parallel when available — a failure that reproduces only under that parallel pass is reported `PARALLEL_FAIL_SERIAL_PASS` (likely a test-isolation bug) rather than marked flaky.
-- `! BREAKING`: the doctest report line's format changed to the 3-state form above.
+- `skills/_shared/quality-stack.md` is propagated byte-identical into `develop`'s own `_shared/` via `propagate_shared.py`, and so is `skills/_shared/progressive-review-loop.md`.
+- The stack keeps only a loader stub for the loop, which prints it through `render_plugin_root.py`, because the loop's fences carry the plugin bootstrap token that plain `cat` leaves unrendered.
 
 ### Planning and delegation
 
-- Small implementation uses a concise plan, brief parent self-challenge (not independent), acceptance within existing authority, useful bounded execution ownership or indivisible parent execution, and consolidation with independent result challenge and relevant verification.
-- Medium/large work retains independent plan challenge before acceptance.
-- Approval prompts only for actual missing authority or protected decisions
-- reuse accepted parent plans and establish core acceptance before optional expansion.
-- Validate a coherent bounded outcome or split it into smaller outcomes, then complete the active branch depth-first using a compact task map and context limited to the active piece, dependencies, and interfaces.
-- Complete required leaf challenge and verification before dependent work
-- dependency-ready siblings with agreed stable interfaces and disjoint owners may proceed.
-- Unknown causes or design choices first become bounded investigation or decision prerequisites
-- parent consolidation retains required gates.
-- This replaces broadly open workstreams and far-ahead detail to reduce context, coordination, and rework
-- that benefit is expected, not measured.
+- Small implementation accepts its plan within existing authority and uses useful bounded execution ownership or indivisible parent execution.
+- Dependency-ready siblings with agreed stable interfaces and disjoint owners may proceed; parent consolidation retains the required gates.
+- This replaces broadly open workstreams and far-ahead detail to reduce context, coordination, and rework.
 
-### Skill internals moved from the README
+### Audit fix dispatch
 
-- Codemap integration metadata uses the `codemap-py.integration.v2` managed-block body while retaining the `v1` sentinel format
-- use `codemap-py integrate audit` for read-only integration evidence.
-- Full-sweep quality audit of the project's `.claude/` config by default, or of all `plugins/*/` agent and skill files with `--local` (plugin source checkout).
-- Installed plugins in `~/.claude/plugins/cache/` are not audited
-- a default run that finds no `.claude/` agents or skills reports them as `⚠ UNSCANNED` instead of a clean sweep.
-- Catches broken cross-references, model-tier mismatches, description overlap, doc staleness.
-- Reports findings by severity; fix level chosen from always-fire follow-up gate after report.
-- Adversarial mode challenges every claim via `foundry:challenger` + Codex.
-- `/foundry:audit`'s fix dispatch (`audit/modes/fix.md`, `audit/templates/audit-fix-prompt.md`) overrides per-call to `haiku` for `PARALLEL_SAFE_CATEGORIES` findings (pure transcription of an already-known replacement) regardless of the spawned agent's own frontmatter tier — judgment-bearing and cross-file fixes keep the agent's default.
-- Confidence describes the correctness of the delivered result and how it was produced and checked within scope.
-- Report completion separately; a high score does not pass an unmet gate.
-
-### Calibration, audit and helper notes
-
-- `propagate_shared.py` and `check_orphaned_bin.py` use ASCII status labels so success, no-op propagation, and orphan warnings work with legacy console encodings such as Windows cp1252.
-- > Plugin manifests accept numeric `X.Y.Z` versions: unchanged or one patch, minor, or major bump from committed HEAD.
-- Python dictionary literals bind to an enclosing class/function and a direct named assignment when present, then compare by version field name.
-- A newly inserted named assignment does not shift another producer's baseline.
-- Changed duplicate inline fields without stable assignment names fail closed because the checker cannot identify which producer changed.
-- Computed keys, dynamic values, and reassignment through a dictionary variable are outside this static check.
-- > The shared-file checker also keeps the short Codex question guide and conditional details identical across Codex Rig, Codemap and Bridge.
-- Copies ship independently; installed plugins do not depend on one another.
+- `/foundry:audit`'s fix dispatch (`audit/modes/fix.md`, `audit/templates/audit-fix-prompt.md`) overrides per-call to `haiku` for `PARALLEL_SAFE_CATEGORIES` findings.
+- The agent behaviour is described under [Agent relationships](docs/how-it-works.md#-agent-relationships).
 
 ## Rule loading internals
 
-- `~/.claude/rules/` is one flat directory shared by every installed plugin, and four of this marketplace's plugins ship a `rules/quality-gates.md`, so source basenames would silently overwrite one another.
-- Each plugin therefore namespaces its own rules with its plugin name: `quality-gates.md` installs as `foundry-quality-gates.md`, alongside `develop-quality-gates.md`, `oss-quality-gates.md`, and `research-quality-gates.md` from the sibling plugins' own setup skills.
-- The prefix is inert — verified against Claude Code 2.1.220 that it changes neither unconditional rule loading nor `paths:` frontmatter matching.
-- > **Stub + on-demand split (token diet):** `debugging.md`, `external-data.md`, `artifact-lifecycle.md`, `quality-gates.md`, `communication.md`, `claude-config.md`, `public-github.md`, `task-lifecycle.md`, `notebooks.md` (full body: `notebook-style.md`) = thin always-loaded stubs with hard constraints only
-- full procedural bodies live in `rules/_full/` (resolved from plugin cache, NOT symlinked or injected), Read on demand at the trigger point named in each stub — drafting a commit, multi-file fix, multi-page fetch, defining new output dirs, writing a report, building an `AskUserQuestion` call, setting a Bash timeout, a GitHub write, a subagent spawn, writing a notebook cell.
-- Sections that matter only while touching one kind of file sit behind a narrower `paths` glob instead (`markdown.md` for `*.md`, including the full link-verification wording and the instruction-file compression gate, `python-code.md` for pinned lint/format hooks and complexity limits), each leaving a one-line eager stub where the obligation must hold outside the trigger.
-- Rules that matter only during one activity are injected rather than loaded: `hooks/rule-inject.js` adds `agent-spawn.md` (spawn slots, end-turn-after-spawn, parallel spawn ceilings) on the first `Agent()` call and `git-commit.md` on the first `git add`/`commit`/`push` of each session and subagent, again after compaction or `/clear`
-- the always-loaded files keep compact stubs carrying the hard limits (`task-lifecycle.md` spawn stubs, `claude-config.md` spawn ceilings and git hard bans).
-- `tests/rules/test_rule_context_budget.py` pins the always-loaded byte total.
-- > Zero constraint loss: every named rule survives in the stub or its `_full/` body, verified by heading-set diff.
-- > **Measured (2026-08-07)**: the always-injected preamble is ~20.5K tokens per agent and is re-sent every turn — a 56-turn agent re-sends ~1.15M tokens of it.
-- The splits above cut ~2.5K of that, plus ~1.3K from `plugins/CLAUDE.md` → `plugins/AUTHORING.md`.
-- **Rule savings are realized only after `make sync-claude` propagates to the plugin cache** — `~/.claude/rules/*.md` are symlinks into a version-pinned cache directory, so edits to this repo's `rules/` do not affect running agents until installed.
+How rules are namespaced, split into stubs and `_full/` bodies, and injected is on [Rules and configuration](docs/rules-and-config.md#-rules-installed). Contributor detail beyond that page:
+
+- The `_full/` bodies are Read on demand at the trigger point named in each stub: drafting a commit, a multi-file fix, a multi-page fetch, defining new output dirs, writing a report, building an `AskUserQuestion` call, setting a Bash timeout, a GitHub write, a subagent spawn, writing a notebook cell. `notebooks.md`'s full body is `notebook-style.md`.
+- `markdown.md` carries the full link-verification wording and the instruction-file compression gate, and `python-code.md` the pinned lint/format hooks and complexity limits. Each leaves a one-line eager stub where the obligation must hold outside the trigger.
+- The always-loaded files keep compact stubs carrying the hard limits (`task-lifecycle.md` spawn stubs, `claude-config.md` spawn ceilings and git hard bans). `tests/rules/test_rule_context_budget.py` pins the always-loaded byte total.
+- Zero constraint loss is verified by heading-set diff.
+- Measured (2026-08-07): the always-injected preamble is ~20.5K tokens per agent and is re-sent every turn, so a 56-turn agent re-sends ~1.15M tokens of it. The splits cut ~2.5K of that, plus ~1.3K from `plugins/CLAUDE.md` → `plugins/AUTHORING.md`.
 
 ## Profile and context-composition internals
 
-- `cost_analyzer.py --composition` writes a `## Context composition` Markdown section with per-window usage, injection bytes (including instructions), estimated tool-result tokens and duplicate bytes, and likely large-input triggers.
-- It accepts `--projects-root`, `--session-id` (full id or prefix), `--since`, and `--output`
-- main and subagent contexts are reported independently.
-- Explicit compaction records define windows when present
-- otherwise a post-call context drop below 70% starts a window.
-- `--runtime claude` is the default and also reports repeated Read content flags, hook counts and sizes per prompt, large cache-write triggers, and the session's 5-minute/1-hour cache-write split.
-- Claude sessions also show a timestamp-ordered Logged compaction events table from `~/.claude/logs/compactions.jsonl` (override with `--compactions-log`), including hook metadata and gate estimates.
-- Each gate is paired with the next logged precompact event and compared with the following main-transcript window: estimated versus realised calls, and the current gate's 120,000-token floor versus realised first-call context (prompt + output).
-- Missing timing or a matching window is reported as unavailable
-- gates without a following precompact event say no compaction followed.
-- Missing logs add a no logged compaction events note
-- malformed rows warn and are skipped, and unknown events are ignored.
-- `--runtime codex` reports tokens only, without prices, from `$CODEX_HOME/sessions` (default `~/.codex/sessions`)
-- `--projects-root` overrides discovery.
-- Codex deduplicates native `response_id` usage records or legacy sequential cumulative token-count events, reports subagent shares across linked rollout threads, flags attempted code edits, and estimates each thread's AGENTS.md bytes × calls.
-- Native response records take precedence for an entire thread
-- historical event-only usage in mixed-format threads is unavailable.
+Analyzer behaviour and options are on [workflow skills](docs/skills-workflow.md#foundry-profile). Contributor detail beyond that page:
+
+- `cost_analyzer.py` and `timing_analyzer.py` ship in the Claude foundry plugin, so one plugin answers both "where did wall clock go in `/oss:resolve`?" and "what did this session cost?".
+- Each compaction gate is paired with the next logged precompact event and compared with the following main-transcript window: estimated versus realised calls, and the current gate's 120,000-token floor versus realised first-call context (prompt + output). Gates without a following precompact event say no compaction followed, and unknown events are ignored.
+- For Codex, native response records take precedence for an entire thread, and usage is deduplicated by `response_id` or by legacy sequential cumulative token-count events.
 - Injection kinds include AGENTS.md, skills, model switches, multi-agent instructions and tagged hook developer messages.
-- This analyzer ships in the Claude foundry plugin.
-- Reads JSONL logs foundry `task-log.js` hook already writes for the clock side (`bin/timing_analyzer.py`) and Claude Code transcripts for the cost side (`bin/cost_analyzer.py`) — answers "where did wall clock go in `/oss:resolve`?" and "what did this session cost?" alike.
-- Agents run in the background, so a spawn-only row carries a false-zero `duration_ms`
-- the real span is recovered by joining the matching `started→completed` pair in `invocations.jsonl`.
-- The cost side is best-effort: if no transcripts fall in the window, the `## Tokens & cost` section is omitted and the clock report still ships.
 
 ## Hook inventory
 
@@ -495,8 +380,6 @@ Decision (2026-12-19): GitHub integration is not extracted into one plugin. Two 
 
 These Python helpers are installed workflow support and maintainer surfaces, not additional slash-command skills. They resolve paths, validate plugin documents, prepare reports, or perform bounded deterministic transforms; invoke them through the owning skill or with the installed plugin root.
 
-`propagate_shared.py` and `check_orphaned_bin.py` use ASCII status labels so success, no-op propagation, and orphan warnings work with legacy console encodings such as Windows cp1252.
-
 #### Audit, consistency, and document checks
 
 | Helper | Purpose |
@@ -606,22 +489,7 @@ These Python helpers are installed workflow support and maintainer surfaces, not
 
 ## Test layout
 
-One runner (pytest) covers both Python `bin/` scripts and JS hooks. Current test count: `grep -rc 'def test_' plugins/cc_foundry/tests/*.py | awk -F: '{s+=$2} END{print s}'`.
-
-Apply pytest markers and conditional skips directly to test functions or existing test classes.
-
-**Run locally** (requires Python ≥ 3.10 and Node ≥ 18 — run from repo root):
-
-```bash
-pip install pytest pytest-cov
-pytest plugins/cc_foundry/tests/ -v
-```
-
-JS hook tests only:
-
-```bash
-pytest plugins/cc_foundry/tests/ -v -k "js"
-```
+One runner (pytest) covers both Python `bin/` scripts and JS hooks. Run commands, the test-count one-liner and CI scope are in [Development / testing](docs/reference.md#-development--testing).
 
 ### JS hook tests (subprocess, black-box)
 
@@ -651,9 +519,7 @@ Hook tests spawn `node <hook>.js` with JSON on stdin and check the output, exit 
 | `test_enforce_profile_header_js.py` | `enforce-profile-header.js` | — | Current report summary in the first question's text (report path, Title, Outcome; option fields and reply text alone denied), 1,500-character cap, a shown follow-up never settling final-reply delivery, recovery boundary, state-file parsing, and sentinel lifecycle. |
 | `test_report_header_table_js.py` | `report-header-table.js` | — | Question-time summary (report path, Title, Outcome or Verdict in the first question's text; later questions, option descriptions, previews, tables and HTML denied; 1,500-character cap; optional previews held to the host preview cap), Stop judged on the final reply only and never settled by a shown follow-up, once-per-report continuation, inline-markdown value cells and workflow recognition. |
 
-`run_hook` and `state_dir` = pytest fixtures in `conftest.py`; test methods receive as parameters — no `from conftest import` needed.
-
-**Why Python tests for JS hooks?** Black-box contract tests: each spawns real `node` process, sends JSON payload on stdin, asserts filesystem side-effects + exit codes. Python = orchestrator only — JS runs for real. One runner (pytest) covers all plugin tests (Python `bin/` scripts + JS hooks), no `package.json` or `node_modules` required. Tradeoff: covers hook *interface* contract, not individual JS function internals. Jest = right addition if internal logic ever warrants unit testing.
+`run_hook` and `state_dir` are pytest fixtures in `conftest.py`. Jest is the right addition if the internal logic of a hook ever warrants unit tests.
 
 ### Python `bin/` script tests
 
@@ -729,48 +595,9 @@ Hook tests spawn `node <hook>.js` with JSON on stdin and check the output, exit 
 | `test_codemap_changed_modules.py` | `codemap_changed_modules.py` | 25 | Default-branch detection, merge-base vs `HEAD~1` comparison point, NUL-separated changed `.py` files, index-name resolution and cap, absent CLI or unchanged tree as silent no-ops, unusable payload with changed Python files reports an error on stderr and exit 1, `--base`/`--cap` parsing |
 | `test_codemap_preflight.py` | `codemap_preflight.py` | 90 | Per-profile query tables pinned against the six replaced bash blocks, git-root anchoring, raw project names (space, `+`, non-ASCII), `CODEMAP_INDEX_DIR` override, absent CLI / absent index as silent no-ops, child stdout passed through whatever its exit status, `TARGET_*` environment fallback, closed profile set, isolated-interpreter launch |
 
-CI runs the full suite on every push to `main` and on PRs touching `plugins/` (see `.github/workflows/ci-tests.yml`).
-
-## Rule table (full descriptions)
-
-| Rule file | Applies to | Governs |
-| -- | -- | -- |
-| `communication.md` | all | Re: anchor format, progress narration, tone, output routing, breaking-findings format, terminal colors, confidence display, Markdown no-hard-wrap stub (structure selection in `markdown.md`) |
-| `quality-gates.md` | all | Confidence block format, independent adversarial review/fix loop, link verification stub (full wording in `markdown.md`), Python complexity-limit stub (rule in `python-code.md`), output routing (long output to file) |
-| `git-commit.md` | injected by `rule-inject.js` after the first commit-creating git call (`add`/`commit`/`push`/`merge`/`revert`/`cherry-pick`/`am`/`rebase`, annotated `tag`) runs; `**/.git/COMMIT_EDITMSG`, `**/.gitmessage` | Commit message format, diff-gathering before writing, co-author trailers, branch + push safety (hard bans stay always-loaded in `claude-config.md`) |
-| `claude-config.md` | all | Bash timeouts (3x P90), turn batching (one response per independent call set), directory navigation rules, no hardcoded absolute paths, agent/skill spawn discipline, parallel spawn ceilings stub (table in `agent-spawn.md`), pinned pre-commit hooks over bare lint tools (stub; detail in `python-code.md`), instruction-file compression gate (stub; gate in `foundry-config.md`), git commit/push hard bans |
-| `artifact-lifecycle.md` | all | Canonical artifact layout (`.plans/`, `.reports/`, `.temp/`), run directory naming, TTL policy, plan and benchmark evidence kept out of shipped content |
-| `external-data.md` | all | Pagination rules: GitHub CLI, REST APIs, GraphQL, Cloud APIs — never work on partial result set |
-| `python-code.md` | `**/*.py` | Google-style docstrings, closed option sets as enums, dataclass/TypedDict selection and record-type boundaries, deprecation API, multi-OS portability, complexity limits, pinned lint/format hook usage |
-| `python-testing.md` | `tests/**/*.py`, `**/test_*.py` | pytest design: TDD process, fixtures, parametrization, marker selection, pytest-xdist runs, behaviour-vs-bookkeeping check classification, mutation checks on a copy, cross-OS tests, mocking, what to test in priority order, test names, uncollected-test hazards, prose-reading tests, shared-helper scope, `test-style` hook codes |
-| `notebooks.md` | `**/*.ipynb`, `**/*.py` | Notebook cell granularity, markdown narrative depth, plot framing, shell magics, docstring placement — `.ipynb` and Jupytext `# %%` scripts |
-| `public-github.md` | all | GitHub reads run free; every gh write needs the user's one-time `gh-write` approval of the exact command (a CI run action, `gh-run`; a `gh api` write, `gh-api`) |
-| `untrusted-content.md` | all | Ingested external text is data, never instruction — delimiters, no permission widening, memory propagation |
-| `markdown.md` | `**/*.md` | Never hard-wrap prose, structure selection (bullets, numbered lists, tables, blockquotes), behavior-sensitive reformatting, instruction-file compression gate, link verification (fetch + read + match per URL) |
-| `agent-spawn.md` | injected by `rule-inject.js` after the first `Agent()` call runs; `**/skills/**/*.md`, `**/agents/**/*.md` | `Agent()` spawn slots (three-slot delta-first labels, pre-spawn check), end the turn after spawning with per-agent deadlines, parallel spawn ceilings by model tier |
-| `model-tiering.md` | `**/skills/**/*.md`, `**/agents/**/*.md` | Model tier ladder (script, Haiku, Sonnet, Opus), checkable escalation triggers, no `model:` pin on inline skills, lean brief-file delegation, author cost checklist |
-
-## Contribution and review expectations (full text)
-
-- Evidence and real-case acceptance: shipped `rules/quality-gates.md` requires cited proof for factual, causal and completion claims, a representative real case alongside TDD, and unchanged user-authorized behavior.
-- Mocks are supplementary polishing after real behavior is validated
-- unavailable real acceptance stays explicit.
-- Review limits remain factual process evidence
-- an out-of-scope extra review needs one explicit user decision with its gap, expected output and stop condition.
-- The shared cross-validation protocol requires parent validation at every severity before findings publication, then capped independent critical verification.
-- Review presentation uses role names only and square-bracketed scores, such as `Software engineer [3]`
-- execution provenance stays in evidence and limits.
-- Version-one review envelopes distinguish source judgment, verification readiness and durable open concerns.
-- Static proof may settle a claim
-- unavailable evidence never refutes it, and incomplete feasible work never becomes unconditional approval.
-- Missing coverage and other review limits never become source findings or automatic extra-review requests
-- declined optional reviews are omitted from findings and action items while factual limits remain disclosed.
-
 ## Setup notes
 
-- Merges `statusLine`, `permissions.allow`, `permissions.deny`, `enabledPlugins`, the shipped `env` defaults, and (when pinned by the project) `advisorModel` into `~/.claude/settings.json`
-- removes the obsolete `Bash(gh api repos/*:*)` allow entry, the `Bash(gh api repos/*)`, `Bash(gh api graphql:*)` and `Bash(gh api search/*)` entries earlier foundry versions shipped, the broad `Bash(claude:*)`, `Bash(find:*)`, `Bash(node:*)`, `Bash(sed:*)` and `Bash(eval:*)` allow entries (`permissions-allow-retired.json`), and the retired deny entries (gh writes, local branch/tag deletion; `permissions-deny-retired.json`) while preserving every other existing allow and deny entry.
-- It also symlinks all rule files into `~/.claude/rules/` as `foundry-<name>.md` and `TEAM_PROTOCOL.md` into `~/.claude/`.
+What `/foundry:setup` merges, removes and links is on [configuration-maintenance skills](docs/skills-maintenance.md#foundry-setup). Two contributor details:
+
 - Run it from the project repository root.
 - The setup summary counts removals from the complete retired allow set.
-- Idempotent — safe to re-run.

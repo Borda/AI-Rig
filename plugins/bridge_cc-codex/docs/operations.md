@@ -1,14 +1,36 @@
 # Operations and troubleshooting
 
-This document covers local setup, routine invocation, detached-job lifecycle, and the failure signals emitted by `bridge_CC-Codex`. The normalized plugin identifier is `bridge`. The default setup path performs safe inspection, configuration, and one closed repair when the operator approves the exact plan; provider-owned authentication, fresh-session activation, and live inference remain separate human-approved gates.
+This document covers local setup, routine invocation, detached-job lifecycle, and the failure signals emitted by `bridge_CC-Codex`. The normalized plugin identifier is `bridge`. Most failures here are common and have a known fix, so if a call stops, look up its signal below before changing anything.
+
+| At a glance |  |
+| -- | -- |
+| Use when | Setting up the bridge, running calls, or a command fails or a state looks wrong |
+| Default setup | Safe inspection, configuration, and one closed repair when the operator approves the exact plan |
+| Separate human-approved gates | Provider-owned authentication, fresh-session activation, and live inference |
+| Related | [Security](security.md), [Development](development.md) |
 
 ## Prerequisites
 
-For Claude Code to Codex calls, make `codex` available on `PATH` and authenticate it for the requested model. For Codex to Claude Code calls, make `claude` available on `PATH` and authenticate it for the requested model. Both directions require a `python` executable on `PATH` that reports Python 3.10 or newer. The selected workspace must permit creation of `.temp/bridge/`.
+| Direction | Requirement |
+| -- | -- |
+| Claude Code to Codex | Make `codex` available on `PATH` and authenticate it for the requested model. |
+| Codex to Claude Code | Make `claude` available on `PATH` and authenticate it for the requested model. |
+| Both directions | A `python` executable on `PATH` that reports Python 3.10 or newer. |
+| Workspace | The selected workspace must permit creation of `.temp/bridge/`. |
 
-The selected workspace does not need to be a Git repository. The bridge uses Codex's supported `--skip-git-repo-check` option when needed; that option only permits execution outside Git and never chooses or widens the workspace. The caller and host remain responsible for selecting and trusting the intended directory. The deterministic setup CLI uses its trusted host-selected workspace. The installed MCP backend starts unbound and requires native user-confirmed binding separately.
+Workspace selection:
 
-The loaded current host must already have the Bridge plugin, trust, authentication, and fresh session needed to invoke setup. Current-host bootstrap is external and human-owned. From either host, invoke the canonical setup lifecycle:
+- The selected workspace does not need to be a Git repository.
+- The bridge uses Codex's supported `--skip-git-repo-check` option when needed; that option only permits execution outside Git and never chooses or widens the workspace.
+- The caller and host remain responsible for selecting and trusting the intended directory.
+- The deterministic setup CLI uses its trusted host-selected workspace.
+- The installed MCP backend starts unbound and requires native user-confirmed binding separately.
+
+> [!IMPORTANT]
+>
+> The loaded current host must already have the Bridge plugin, trust, authentication, and fresh session needed to invoke setup. Current-host bootstrap is external and human-owned.
+
+From either host, invoke the canonical setup lifecycle:
 
 ```text
 /bridge:setup action=all target=peer scope=auto live=prompt
@@ -23,23 +45,47 @@ Plain setup uses `action=all target=peer scope=auto live=prompt`.
 - After each approved operator command, end the turn and wait for the user to report completion before checking or advancing.
 - A denial, changed digest, replay, failed probe, or failed operation stops without a hidden retry.
 
-An `approval-expired` result allows one fresh plan and approval per stage (configuration, authentication, and live verification), never reuse of the expired digest or its approval. For live verification, rerun the stage's precondition plan first and stop if configuration or authentication is missing. Re-plan the same action once, write a new operations file, and repeat the stage's approval question with the new approval reference and file path, disclosing the 300-second deadline measured from plan issuance, not approval. A second expiry stops that stage.
+An `approval-expired` result allows one fresh plan and approval per stage (configuration, authentication, and live verification), never reuse of the expired digest or its approval.
+
+1. For live verification, rerun the stage's precondition plan first and stop if configuration or authentication is missing.
+2. Re-plan the same action once and write a new operations file.
+3. Repeat the stage's approval question with the new approval reference and file path, disclosing the 300-second deadline measured from plan issuance, not approval.
+4. A second expiry stops that stage.
 
 ```text
 /bridge:setup action=check target=peer scope=auto live=skip
 $bridge:setup action=check target=peer scope=auto live=skip
 ```
 
-Use `action=check` for inspection only. The setup result is defined by `schemas/setup-result.schema.json` and reports the strongest evidence reached: `static`, `host-authenticated`, `session-ready`, `workspace-ready`, or `live-verified`.
+Use `action=check` for inspection only. The setup result is defined by `schemas/setup-result.schema.json` and reports the strongest evidence reached:
+
+- `static`
+
+- `host-authenticated`
+
+- `session-ready`
+
+- `workspace-ready`
+
+- `live-verified`
 
 - Static readiness, authentication, session/workspace binding, and inference are separate claims. `remaining` follows inventory and login evidence even for read-only checks and skipped live calls. Skip an empty configuration approval and follow any manual repair guidance.
+
 - Compare the 24 hexadecimal characters after `Approval reference` in `limits` to the operations file. This display reference comes from SHA-256 of the entire signed digest. Keep the full exact `approval_digest` with that operation and use it in the operator command. A reference alone cannot authorize execution.
+
 - `live=skip` remains `inference-unverified`; `live=required` is non-ready when approval or verification fails.
+
 - A successful setup-CLI live probe is point-in-time evidence and remains partial until the host skill has applicable loaded-session/workspace evidence.
+
 - The deterministic planner records only credential-free state and operation fingerprints; it never stores provider tokens, API keys, browser/device codes, account secrets, or raw login output.
+
   - It does create one random per-user HMAC key solely to authenticate approval payloads.
 
-Ordinary `make sync-*` does not invoke setup. It calls only the direct static doctor with explicit read-only semantics, bounded timeout, and structured output. Sync does not invoke a model, pass an approval token, authenticate, configure, repair, restart a host, claim an active session/workspace, or make a provider call. A direct doctor result proves only the named machine/static probes.
+Ordinary `make sync-*` does not invoke setup. It calls only the direct static doctor with explicit read-only semantics, bounded timeout, and structured output.
+
+> [!NOTE]
+>
+> Sync does not invoke a model, pass an approval token, authenticate, configure, repair, restart a host, claim an active session/workspace, or make a provider call. A direct doctor result proves only the named machine/static probes.
 
 ## Foreground calls
 
@@ -48,9 +94,23 @@ Claude Code skills use `/bridge:implement`, `/bridge:advise`, and `/bridge:revie
 - Omitted budgets default to 600 seconds for `implement`, 120 seconds for `advise`, and 300 seconds for `review`; the hard cutoff is 1.2 times the soft budget.
 - Reverse implementations accept at most 700 seconds; reverse advice and review accept at most 350 seconds so their optional second attempt, per-attempt termination and drain overhead, and the response margin remain inside the 900-second host deadline.
 
-For Claude foreground Bash, reserve `2 × (1.2 × --timeout-seconds + 9 seconds)` for `advise`/`review` or `1.2 × --timeout-seconds + 9 seconds` for `implement`, plus at least 20 seconds margin. Synchronous skill/subagent callers use at most 230 seconds for advice/review or 470 seconds for implementation, with Bash `timeout` 595 seconds, never background Bash. Report an incompatible explicit budget rather than silently replacing it. Other callers may use background Bash when the foreground cap cannot fit the call or independent work can continue.
+For Claude foreground Bash, reserve:
 
-Write-capable Claude-to-Codex dispatch requires the user's approval of the exact task, absolute workspace, and network mode; a direct `/bridge:implement` invocation supplies it. An orchestrator may cite an existing recorded user decision covering the task set, its absolute launch directory, and network mode (`none` unless named); a subagent without that approval returns `blocked`.
+- `2 × (1.2 × --timeout-seconds + 9 seconds)` for `advise`/`review`
+- `1.2 × --timeout-seconds + 9 seconds` for `implement`
+- plus at least 20 seconds margin
+
+Synchronous skill/subagent callers use at most 230 seconds for advice/review or 470 seconds for implementation, with Bash `timeout` 595 seconds, never background Bash.
+
+- Report an incompatible explicit budget rather than silently replacing it.
+- Other callers may use background Bash when the foreground cap cannot fit the call or independent work can continue.
+
+> [!IMPORTANT]
+>
+> Write-capable Claude-to-Codex dispatch requires the user's approval of the exact task, absolute workspace, and network mode; a direct `/bridge:implement` invocation supplies it.
+
+- An orchestrator may cite an existing recorded user decision covering the task set, its absolute launch directory, and network mode (`none` unless named).
+- A subagent without that approval returns `blocked`.
 
 Task text transport:
 
@@ -70,7 +130,11 @@ python "${CLAUDE_PLUGIN_ROOT}/bin/bridge_call.py" review --task "Review the curr
 python "${CLAUDE_PLUGIN_ROOT}/bin/bridge_call.py" implement --task "Run the focused test and fix the smallest verified defect." --timeout-seconds 600
 ```
 
-The Codex-facing MCP tools are the supported reverse entry point; do not invoke `claude --print` directly from a sandboxed Codex model turn. Implement is write-capable under the host's normal permission mode, advice is read-only, and review is routed through a read-only general Codex execution with an explicit adversarial-review prompt rather than Codex's native review subcommand.
+The Codex-facing MCP tools are the supported reverse entry point; do not invoke `claude --print` directly from a sandboxed Codex model turn.
+
+- Implement is write-capable under the host's normal permission mode.
+- Advice is read-only.
+- Review is routed through a read-only general Codex execution with an explicit adversarial-review prompt rather than Codex's native review subcommand.
 
 On native Windows PowerShell, use the same `python` launcher after confirming it reports Python 3.10 or newer; use the installed plugin-root variable with backslash or slash separators.
 
@@ -92,18 +156,32 @@ Use the same workspace for lifecycle commands. While a job is running, do not ed
 
 Check `status` or `result` for the final `cancelled` state — once per reason to look (a wake-up, a user request), never in a `sleep`, `ScheduleWakeup`, `ListAgents`, or `Monitor` loop; any state other than `queued`, `running` or `cancel_requested` ends the wait, and the job's hard cutoff is its deadline. The supervisor, never the lifecycle caller, terminates its verified child process tree and records the observed worktree delta when available.
 
-A recorded `running` job whose supervisor process no longer exists — or a `queued` record older than two minutes that no supervisor ever claimed — is reported as `stalled` instead of `running` or `queued`, so a supervisor killed without writing its final record cannot keep a caller polling forever.
+A job is reported as `stalled` instead of `running` or `queued` in two cases, so a supervisor killed without writing its final record cannot keep a caller polling forever:
 
-On POSIX, a recorded supervisor PID that `ps` shows owned by another user, or started after the supervisor recorded its own start, belongs to a later process that reused the PID and also counts as gone; where `ps` gives no answer, and on Windows, plain PID existence decides.
+- A recorded `running` job whose supervisor process no longer exists.
+- A `queued` record older than two minutes that no supervisor ever claimed.
+
+On POSIX, a recorded supervisor PID that `ps` shows owned by another user, or started after the supervisor recorded its own start, belongs to a later process that reused the PID and also counts as gone. Where `ps` gives no answer, and on Windows, plain PID existence decides.
 
 A supervisor that fails with an internal error before producing an envelope records the terminal `failed` state with its error text. Treat `stalled` and `failed` as terminal:
 
 - Cancellation is refused for a stalled job because no supervisor remains to consume the marker.
 - You should inspect the job record, the bounded transcript, and the worktree before re-dispatching, because a killed write-capable child may have landed partial edits.
 
-On Windows, `stalled` may never appear after supervisor PID reuse. Retain the launch budget and dispatch time (`--timeout-seconds`, default 600 seconds for `implement` when omitted); stop waiting at `--timeout-seconds` × 1.2 + 9 seconds termination/drain + 120 seconds startup grace, measured from dispatch, then read `/bridge:result`. Report incomplete work if no result exists; that deadline does not prove the child stopped or release ownership of paths it may still be editing.
+On Windows, `stalled` may never appear after supervisor PID reuse. Retain the launch budget and dispatch time (`--timeout-seconds`, default 600 seconds for `implement` when omitted).
 
-Retention is automatic and runs at most once per call without failing it: completed job artifacts under `.temp/bridge` older than 30 days or beyond the newest 200 completed jobs are removed, never following symlinks and never touching a queued or running job or the transcripts it references. `health.jsonl` rotates at 5 MiB and keeps one previous generation, `health.jsonl.1`. A supervisor that dies abruptly cannot enforce the hard cutoff and may leave its peer running, so after `stalled` edit the workspace only once the peer is confirmed terminated (a terminal peer status or a confirmed cancellation); an elapsed cutoff never releases ownership.
+1. Stop waiting at `--timeout-seconds` × 1.2 + 9 seconds termination/drain + 120 seconds startup grace, measured from dispatch.
+2. Read `/bridge:result`.
+3. Report incomplete work if no result exists; that deadline does not prove the child stopped or release ownership of paths it may still be editing.
+
+Retention is automatic and runs at most once per call without failing it:
+
+- Completed job artifacts under `.temp/bridge` older than 30 days or beyond the newest 200 completed jobs are removed, never following symlinks and never touching a queued or running job or the transcripts it references.
+- `health.jsonl` rotates at 5 MiB and keeps one previous generation, `health.jsonl.1`.
+
+> [!WARNING]
+>
+> A supervisor that dies abruptly cannot enforce the hard cutoff and may leave its peer running, so after `stalled` edit the workspace only once the peer is confirmed terminated (a terminal peer status or a confirmed cancellation); an elapsed cutoff never releases ownership.
 
 Finalization freezes the bounded capture under its lock; a failed drain returns a non-retrying blocked drain failure rather than timeout or cancellation unless output-limit was already observed, and late unseen bytes are not reclassified as output-limit.
 
@@ -172,9 +250,14 @@ Approved setup execution uses the platform user-state root under `bridge-setup/`
 - Per-target/scope locks prevent concurrent user-scoped mutation across workspaces.
 - Regular non-symlink JSONL records enforce one-use approvals and recurrence.
 
-These credential-free records contain only allowlisted identities, fingerprints, timestamps, classifications, outcomes, and rollback metadata; they never contain native output, authentication output, provider credentials, or raw native argv. Planning and checks do not create state. Setup retains this state by default so replay and repeated-fault evidence survives across workspaces; a journal larger than the bounded reader limit fails closed.
+These credential-free records contain only allowlisted identities, fingerprints, timestamps, classifications, outcomes, and rollback metadata; they never contain native output, authentication output, provider credentials, or raw native argv.
 
-Cleanup is operator-owned: archive evidence first and remove the complete `bridge-setup` state only when no setup operation or unexpired approval remains, accepting that removal invalidates approvals and recurrence history.
+- Planning and checks do not create state.
+- Setup retains this state by default so replay and repeated-fault evidence survives across workspaces; a journal larger than the bounded reader limit fails closed.
+
+> [!WARNING]
+>
+> Cleanup is operator-owned: archive evidence first and remove the complete `bridge-setup` state only when no setup operation or unexpired approval remains, accepting that removal invalidates approvals and recurrence history.
 
 Envelope and transcript evidence:
 
@@ -201,8 +284,12 @@ Consent boundaries:
 - Use `check` for read-only status and `revoke` for operator-approved removal.
 - No provider call occurs during this stage, and installation/binding alone grants nothing.
 - A new host session may be needed for policy reload; project or managed policy remains authoritative.
+- Python 3.10 needs an existing `tomli` for this optional policy stage.
 
-An installation script can explicitly grant consent after installing the plugin, using its resolved installed root in place of `PLUGIN_ROOT`. Run from the operator's terminal it needs nothing more; without a terminal it needs a one-time token the operator minted beforehand with `issue-token` in a terminal and exported as `BRIDGE_OPERATOR_TOKEN` (valid 5 minutes, consumed by one grant):
+An installation script can explicitly grant consent after installing the plugin, using its resolved installed root in place of `PLUGIN_ROOT`.
+
+- Run from the operator's terminal it needs nothing more.
+- Without a terminal it needs a one-time token the operator minted beforehand with `issue-token` in a terminal and exported as `BRIDGE_OPERATOR_TOKEN` (valid 5 minutes, consumed by one grant):
 
 ```bash
 "PLUGIN_ROOT/bin/python" "PLUGIN_ROOT/bin/bridge_consent.py" issue-token
@@ -210,23 +297,64 @@ An installation script can explicitly grant consent after installing the plugin,
 "PLUGIN_ROOT/bin/python" "PLUGIN_ROOT/bin/bridge_consent.py" check
 ```
 
-On native Windows use `bin/python.cmd` with host-shell quoting. `--approve` applies only to this helper's `grant` action; it records the same persistent transfer policy as interactive approval. It does not approve installation/configuration operations, provider login, paid setup probes, or folder binding. Those stages can still require input, and actual host restrictions still apply. The setup planner's separate `--approve <digest>` keeps its existing exact-action meaning.
+On native Windows use `bin/python.cmd` with host-shell quoting. `--approve` applies only to this helper's `grant` action; it records the same persistent transfer policy as interactive approval.
 
-Health telemetry is optional. Nonregular health members are rejected before open; nonblocking POSIX opens prevent a FIFO replacement from stalling before descriptor validation. When its record cannot be written safely, the returned `findings` append a nonblocking health telemetry warning; the original status, verdict, decision fields, and incident remain available, and the child is not replayed. Required peer fields and string/list types are validated without presentation-length or item-count limits; the existing child-record, output-capture, and transcript byte budgets remain enforced.
+> [!NOTE]
+>
+> It does not approve installation/configuration operations, provider login, paid setup probes, or folder binding. Those stages can still require input, and actual host restrictions still apply. The setup planner's separate `--approve <digest>` keeps its existing exact-action meaning.
+
+## Health telemetry
+
+Health telemetry is optional.
+
+- Nonregular health members are rejected before open; nonblocking POSIX opens prevent a FIFO replacement from stalling before descriptor validation.
+- When its record cannot be written safely, the returned `findings` append a nonblocking health telemetry warning; the original status, verdict, decision fields, and incident remain available, and the child is not replayed.
+- Required peer fields and string/list types are validated without presentation-length or item-count limits; the existing child-record, output-capture, and transcript byte budgets remain enforced.
 
 ## Offline usage audit
 
-Run `python "$BRIDGE_PLUGIN_ROOT/bin/bridge_usage.py" --workspace /absolute/project` with the actual installed plugin root, or use the plugin's portable Python launcher. Repeat `--workspace` for each selected project. The command prints JSON and performs no network calls, provider calls, subprocess launches or writes. It reads only bounded local health records and directly linked evidence. Save output only to a private local destination; it can identify workspace locations.
+Run `python "$BRIDGE_PLUGIN_ROOT/bin/bridge_usage.py" --workspace /absolute/project` with the actual installed plugin root, or use the plugin's portable Python launcher. Repeat `--workspace` for each selected project.
 
-The workspace's `retained_history_only` diagnostic counts `reports_retained`, `reports_unavailable` and the unavailable subset `reports_likely_expired`. A missing linked report is `report_likely_expired` after 30 days or 200 later deduplicated calls across the rotated and current ledgers, otherwise `missing_recent_report`. Ledger time and order approximate file modification times. An identity mismatch stays a separate diagnostic and disqualifies that report as a usage source.
+- The command prints JSON and performs no network calls, provider calls, subprocess launches or writes.
+- It reads only bounded local health records and directly linked evidence.
+- Save output only to a private local destination; it can identify workspace locations.
 
-The report keeps requested and observed models separate, groups release cohorts independently, and exposes malformed, missing or unsafe evidence. Legacy records remain unattributed. Recorded `complete` is a peer outcome, not independent correctness; `partial` remains separate. Compare like tasks before drawing efficiency conclusions, and do not rank providers from sparse or unequal samples.
+The workspace's `retained_history_only` diagnostic counts `reports_retained`, `reports_unavailable` and the unavailable subset `reports_likely_expired`.
 
-Raw usage counters are preserved. Codex input includes cached input; Claude input totals combine uncached input, cache creation and cache reads when all required fields exist. Cached input and reasoning output details are not added again to totals. Unknown usage or spend is explicit, not zero. Earlier interrupted attempts can have incomplete usage even when some counters exist; observed totals are lower bounds in that case. No prices or missing historical data are invented.
+- A missing linked report is `report_likely_expired` after 30 days or 200 later deduplicated calls across the rotated and current ledgers, otherwise `missing_recent_report`.
+- Ledger time and order approximate file modification times.
+- An identity mismatch stays a separate diagnostic and disqualifies that report as a usage source.
 
-New local records include a cached plugin release and SHA-256 of the runtime file, plus ordered observations for executed attempts. Observed model names come only from provider metadata; absent identity stays unknown, and multiple reported models remain a set. A pre-dispatch refusal has no executed attempt. Public result fields retain final-attempt semantics; private attempt records support whole-call accounting. These records add no agent steps, model calls or external telemetry.
+What the report shows:
 
-Each row and result report also records `started_at` (wall clock at call entry; `ts` is the end), `task_bytes` (outgoing task) and `response_bytes` (public envelope before accounting warnings), plus `job_id` for detached jobs. Each executed attempt adds the applied `effort`, `started_at`, `ended_at`, `returncode`, `timed_out`, `stdout_bytes` and `stderr_bytes`.
+- It keeps requested and observed models separate, groups release cohorts independently, and exposes malformed, missing or unsafe evidence.
+- Legacy records remain unattributed.
+- Recorded `complete` is a peer outcome, not independent correctness; `partial` remains separate.
+- Compare like tasks before drawing efficiency conclusions, and do not rank providers from sparse or unequal samples.
+
+Usage counters:
+
+- Raw usage counters are preserved.
+- Codex input includes cached input; Claude input totals combine uncached input, cache creation and cache reads when all required fields exist.
+- Cached input and reasoning output details are not added again to totals.
+- Unknown usage or spend is explicit, not zero.
+- Earlier interrupted attempts can have incomplete usage even when some counters exist; observed totals are lower bounds in that case.
+- No prices or missing historical data are invented.
+
+New local records:
+
+- They include a cached plugin release and SHA-256 of the runtime file, plus ordered observations for executed attempts.
+- Observed model names come only from provider metadata; absent identity stays unknown, and multiple reported models remain a set.
+- A pre-dispatch refusal has no executed attempt.
+- Public result fields retain final-attempt semantics; private attempt records support whole-call accounting.
+- These records add no agent steps, model calls or external telemetry.
+
+Recorded fields:
+
+| Scope | Fields |
+| -- | -- |
+| Each row and result report | `started_at` (wall clock at call entry; `ts` is the end), `task_bytes` (outgoing task) and `response_bytes` (public envelope before accounting warnings), plus `job_id` for detached jobs. |
+| Each executed attempt | The applied `effort`, `started_at`, `ended_at`, `returncode`, `timed_out`, `stdout_bytes` and `stderr_bytes`. |
 
 One call is one round trip: request out, answer back, in either direction. Nested hops stay refused by the recursion guard, so no parent link exists.
 
@@ -238,4 +366,8 @@ Pass `--calls` to `bridge_usage.py` to list each deduplicated call with:
 
 A refusal has no attempt, so absent attempt and model fields are not gaps.
 
-For work requiring executable verification, prepare declared dependencies in the parent under existing authority and provide current test evidence and limitations to the peer. Keep a coherent fix and regression together; split genuinely separable work at acceptance boundaries. Existing capture ceilings and permission controls remain in force; bounded output and a smaller task are preferred to raising limits.
+For work requiring executable verification:
+
+- Prepare declared dependencies in the parent under existing authority and provide current test evidence and limitations to the peer.
+- Keep a coherent fix and regression together; split genuinely separable work at acceptance boundaries.
+- Existing capture ceilings and permission controls remain in force; bounded output and a smaller task are preferred to raising limits.

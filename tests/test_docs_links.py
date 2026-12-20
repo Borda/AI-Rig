@@ -114,3 +114,81 @@ def test_colon_headings_get_hyphenated_ids_and_keep_legacy_anchor(tmp_path: Path
     assert html.count('id="oss-release"') == 1
     assert 'href="#oss-release"' in html
     assert 'id="ossrelease"' in html
+
+
+def _plugin_docs_project(tmp_path: Path, readme: str) -> Path:
+    """Write a scratch MkDocs project whose ``product`` wrapper embeds ``plugins/example/README.md``.
+
+    The wrapper and the plugin directory carry different names, so a test can tell which one names the published URL.
+
+    Returns:
+        Path of the ``mkdocs.yml`` that loads the repository's real ``docs/hooks.py``.
+    """
+    docs = tmp_path / "docs"
+    plugin = tmp_path / "plugins" / "example"
+    (plugin / "docs").mkdir(parents=True)
+    (plugin / "assets").mkdir()
+    docs.mkdir()
+    (docs / "index.md").write_text("# Home\n\n[Product](product.md)\n", encoding="utf-8")
+    (docs / "product.md").write_text('--8<-- "plugins/example/README.md"\n', encoding="utf-8")
+    (plugin / "README.md").write_text(readme, encoding="utf-8")
+    (plugin / "docs" / "guide.md").write_text(
+        "# Guide\n\n[Back](../README.md#top)\n\n## Details\n\n![Pic](../assets/picture.svg)\n\n[Other](other.md#more)\n",
+        encoding="utf-8",
+    )
+    (plugin / "docs" / "other.md").write_text("# Other\n\n## More\n\n[Details](guide.md#details)\n", encoding="utf-8")
+    (plugin / "assets" / "picture.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>', encoding="utf-8")
+    config_path = tmp_path / "mkdocs.yml"
+    config_path.write_text(
+        "site_name: Test\nsite_url: https://example.com/project/\n"
+        "repo_url: https://github.com/Borda/AI-Rig\n"
+        f"hooks: [{HOOKS.as_posix()}]\nplugins: []\n"
+        "nav:\n  - Home: index.md\n  - Product:\n      - Overview: product.md\n      - Guide: product/guide.md\n",
+        encoding="utf-8",
+    )
+    return config_path
+
+
+@pytest.mark.integration
+def test_plugin_docs_publish_beside_the_product_page(tmp_path: Path) -> None:
+    """Publish pages under a plugin's ``docs/`` at the wrapper's URL, and everything else under ``repository/``.
+
+    The product URL stays the wrapper's, detail pages follow it (``product/guide/``, not ``example/guide/``), a back
+    link to the README returns to the product page, and a plugin file outside ``docs/`` keeps the ``repository/`` home.
+    """
+    config_path = _plugin_docs_project(
+        tmp_path, '# Product\n\n<a id="top"></a>\n\n[Guide](docs/guide.md#details)\n\n![Pic](assets/picture.svg)\n'
+    )
+
+    build(load_config(str(config_path), strict=True))
+
+    site = tmp_path / "site"
+    product = (site / "product" / "index.html").read_text(encoding="utf-8")
+    guide = (site / "product" / "guide" / "index.html").read_text(encoding="utf-8")
+    assert 'href="guide/#details"' in product
+    assert 'src="../repository/plugins/example/assets/picture.svg"' in product
+    assert 'href="../#top"' in guide
+    assert 'href="../other/#more"' in guide
+    assert (site / "product" / "other" / "index.html").exists()
+    assert not (site / "example").exists()
+
+
+@pytest.mark.integration
+def test_plugin_docs_refuse_a_page_that_overwrites_a_site_page(tmp_path: Path) -> None:
+    """Fail the build when a plugin docs page would publish at the URL of a page the site already owns."""
+    config_path = _plugin_docs_project(tmp_path, "# Product\n\n[Guide](docs/guide.md)\n")
+    (tmp_path / "docs" / "product").mkdir()
+    (tmp_path / "docs" / "product" / "guide.md").write_text("# Native guide\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match=r"product/guide/index\.html"):
+        build(load_config(str(config_path), strict=True))
+
+
+@pytest.mark.integration
+def test_plugin_docs_refuse_a_page_that_takes_over_the_product_url(tmp_path: Path) -> None:
+    """Fail the build when a plugin's ``docs/`` links an ``index.md``, which would shadow the product page."""
+    config_path = _plugin_docs_project(tmp_path, "# Product\n\n[Index](docs/index.md)\n")
+    (tmp_path / "plugins" / "example" / "docs" / "index.md").write_text("# Index\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match=r"index\.md"):
+        build(load_config(str(config_path), strict=True))

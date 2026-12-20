@@ -15,7 +15,7 @@ Scan three sources for documented chains:
 
 1. **Skill files**: Grep (pattern `→.*` + backtick + `/[a-z]|suggest.*` + backtick + `/[a-z]|run.*after.*` + backtick + `/[a-z]`, glob `skills/*/SKILL.md`, path `.claude/`, output mode `content`)
 2. **Agent files**: same Grep on `agents/*.md` (path `.claude/`)
-3. **README files**: Grep same pattern in `README.md` (project root), `plugins/*/README.md`, `.claude/README.md` — README sequence tables are canonical workflow chain documentation; must be consistent with what is installed
+3. **README and docs pages**: Grep same pattern in `README.md` (project root), `plugins/*/README.md`, `plugins/*/docs/*.md`, `docs/guides/*.md`, `.claude/README.md` — README sequence tables and the docs pages a slim README links to are canonical workflow chain documentation; must be consistent with what is installed
 
 Filter out:
 

@@ -1300,6 +1300,10 @@ def check_workflow_prevention(run: CalibrationRun) -> None:
             run.append_check(f"workflow-policy=ok:{path}")
     summaries = {directory / name for directory in (run.paths.asset_root, run.paths.root) for name in ("README.md",)}
     summaries.update(run.paths.skills_dir.glob("*/SKILL.md"))
+    # The slim README links detail pages under docs/, which carry the workflow summaries the README used to hold.
+    summaries.update(
+        path for directory in (run.paths.asset_root, run.paths.root) for path in (directory / "docs").glob("*.md")
+    )
     for path in sorted(summaries):
         if not path.exists():
             continue

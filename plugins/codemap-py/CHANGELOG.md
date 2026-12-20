@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.48.4
+
+- **Installed package ships its detail pages**: the install-shaped package now includes the `docs/` folder, so the README's links to the limits, query reference, architecture and troubleshooting pages resolve offline.
+
 ## 0.48.3
 
 - **Smaller allow list**: the shipped allow list no longer pre-approves `awk`, `ln` or `git commit`, which no Codemap skill runs. `xargs` and `python` stay, because `rename-refs` and the skills' helper calls use them. Merging the list into your settings now grants less; entries you already merged stay until you remove them.

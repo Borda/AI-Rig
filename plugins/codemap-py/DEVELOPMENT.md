@@ -26,14 +26,9 @@ Technical detail for contributors, maintainers, and agents. User-facing install,
 
 ## Hooks and registration
 
-- Claude hook commands invoke the packaged Codemap launcher with `--run-hook` and a supported hook basename; the launcher verifies the supported CPython runtime before dispatch.
-- Hook launchers select a verified Python 3.11–3.14 runtime and pass `--run-hook` only for supported hook basenames. Versioned executable names are probed before running the hook; Linux, macOS and native Windows use the same closed dispatch contract.
-- Codex hooks cover ambient preamble/guard behavior and runtime-scoped tool records; the Codex host provides no Codemap skill-start hook.
-- The shared Claude/Codex prompt hook stays silent for a missing index when scanner exclusions leave no indexable `.py` or `.pyi` sources; an existing index still refreshes after the final source deletion.
-- A missing-index automatic-query directive retains the bounded package/packaging marker condition (`__init__.py`, `pyproject.toml`, or `setup.py`); no universal `__init__.py` requirement is implied. Existing indexes with real source retain normal status and refresh behavior.
-- Prompt status and missing-index sentinels are scoped per runtime and filename-safe session identity, falling back to `shared` when absent.
+User-facing hook behavior (launchers, runtimes, missing-index directive, reminders) is in [Honest limits](docs/limits.md#hooks-and-launchers). Maintainer notes:
+
 - Resolver doctests preserve the caller's `TMPDIR`, including empty and absent values, and Python's temporary-directory cache, so downstream plugin tests retain their original temporary-directory boundary.
-- Python hook module docstrings describe event inputs, local side effects, output envelopes, and failure handling. Pure helper examples run as doctests in the repository pytest suite; hook lifecycle and filesystem behavior use pytest fixtures.
 
 ## Scanner and index internals
 
@@ -48,11 +43,10 @@ Technical detail for contributors, maintainers, and agents. User-facing install,
 
 - Timeout alarms are cleaned up after embedded calls. Refresh children retain an available host session from hook payloads, and Codex background refresh keeps its own trigger.
 - Batch children are logical answers, not extra CLI invocations; failed and unjoinable children are counted separately in JSON and text.
-- Legacy records missing project identity or terminal outcome remain untouched and counted, but cannot support joins; shared log destinations never replace a record's originating project root.
-- New Grep/Glob records preserve `search_path` and producer-observed `search_scope`. Legacy logs remain untouched, and unknown cases do not count toward `structural_search_count`; `unknown_count` is reported beside it, overall and per runtime.
+- Shared log destinations never replace a record's originating project root; legacy and unjoinable-record handling is in [test impact, rename and telemetry](docs/test-impact-and-rename.md#telemetry-record-details).
+- Grep/Glob records with an unknown scope do not count toward `structural_search_count`; `unknown_count` is reported beside it.
 - Bash search records: literal operands are checked at hook time (relative ones against the event's working directory), operand-less `rg` uses that directory, and `grep` skips a directory operand unless recursive.
 - Unscoped Bash records fall back to the target, cut at 200 characters, so later flags or paths are unavailable; recursive-looking ones outside own-file inspection stay `unknown`, never presumed directory searches.
-- `join_avoidance.py` remains a shape proxy, not proof of redundant work.
 
 ## Codex question routing
 
@@ -63,23 +57,18 @@ Technical detail for contributors, maintainers, and agents. User-facing install,
 - A synchronous mode error does not establish async unavailability. Explicit higher-priority host requirements for plain text remain binding and are reported as policy restrictions, not missing tools.
 - Rejected question calls resume at the pending decision without replaying delivered report context.
 - A user-reported dismissed question leaves its decision pending; the dismissed transport stays unsuitable for later required questions in that host until delivery is verified again.
-- A text-delivered async question stays pending without a second control or repeated menu. The plain-chat fallback is delivered once in the final response, never in both commentary and final.
+- A text-delivered async question stays pending without a second control or repeated menu.
 - Detailed approval/recovery rules load only when needed; see [`shared/codex-user-questions.md`](shared/codex-user-questions.md).
 
 ## Skill rosters and docs
 
 - Both skill rosters use concise, instruction-first prose while retaining command syntax, routing, stop rules, safety gates, and runtime notes for installed-root resolution, PATH behavior, and each host's confirmation mechanism.
 - Claude executable fences remain byte-identical so compression cannot change shell behavior.
-- Skill boundaries: `scan-codebase` builds or refreshes the whole index, optionally from a consistent `--root`; `query-code` reads dependencies, callers, symbols, paths, quality flags, tests, or diff impact from an existing index; `test-impact` identifies structurally affected tests and emits a pytest command without executing it; `rename-refs` applies or previews one rename with confirmation and a re-scan verification pass; `integration` audits, plans, applies, syncs, or demos consumer wiring and active query guidance; `debrief-coding` summarizes local cross-runtime telemetry, timing, completeness, and repeated-search avoidance.
-- The [rendered Codemap-py page](https://borda.github.io/AI-Rig/codemap-py/) projects the README into the documentation site; [`CHANGELOG.md`](CHANGELOG.md) records versioned changes.
+- Skill purposes and boundaries live in the [README skills table](README.md#skills) and [skills](docs/skills.md); the README links the rendered site page and `CHANGELOG.md`.
 
 ## Benchmark narrative
 
-Full per-cohort and per-stratum narrative moved out of the README, which keeps a summary table. Current values, methods, and limitations are authoritative in [`benchmarks/README.md`](../../benchmarks/README.md#results).
-
-The benchmark record gives Codemap a measurable, bounded value proposition: on structural questions with unresolved dependency or caller scope, a required Codemap Skill reduced context and elapsed time in every model stratum measured so far, and improved the aggregate semantic answer score in five of the six. The sixth, the 2026-09-07 Codex `gpt-5.6-sol` stratum, is a quality tie against a control already at a median score of 1.000 — the cost reduction reproduced there and the quality gain did not.
-
-Those are historical scored-cell summaries, not an all-assigned pass rate; the record retains unfavorable and unobserved cells and explains when adaptive routing should skip Codemap.
+Full per-cohort and per-stratum narrative moved out of the README, which keeps a summary table. Current values, methods, and limitations are authoritative in [`benchmarks/README.md`](../../benchmarks/README.md#results). The headline claim and its limits are on the [benchmark evidence page](docs/benchmarks.md).
 
 The latest saved agentic reports use `reporting_version=agentic-graded-v2`. Their `quality` averages graded credit over all assigned cells and zeroes execution, formatting, contamination, treatment, and unobserved failures; `exact_pass` separately requires complete correctness and admission. The extended-suite snapshot below also exposes raw semantic credit so compliance failures do not masquerade as content errors. Legacy `component` means remain secondary diagnostics, not interchangeable with graded credit.
 

@@ -1,10 +1,25 @@
 {
   "README.md": [
-    "Each round challenges and collects findings, reports the cumulative old/new table, resolves",
     "- FEATURE/MIXED changes also get an isolated blind-solve pass outside the cap when a matching",
     "- Before its follow-up gate the skill refreshes its compaction contract and prints a `/compact`",
     "`plan` reads codebase, classifies task, identifies affected files, estimates complexity, runs",
     "Plan -> .plans/active/plan_extract-data-loading-dataloader.md",
+    "/develop:refactor \"extract data loading into a dedicated DataLoader class\" --plan"
+  ],
+  "docs/configuration.md": [
+    "| `report-header-table.js`   | Shared local module",
+    "| `.plans/active/`               | Plan files from `/develop:plan`, diagnosis files from",
+    "| `.developments/<timestamp>/`   | Checkpoint files for resumable feature/fix/refactor sessions"
+  ],
+  "docs/debug-review-setup.md": [
+    "4. **Hand off to fix**: writes diagnosis file to `.plans/active/debug_<slug>.md`, emits `->",
+    "# -> /develop:fix --diagnosis .plans/active/debug_intermittent-timeout-api-predict.md",
+    "**Scope**: Python source only. Non-Python files (YAML, Dockerfile, JSON, shell scripts) flagged in"
+  ],
+  "docs/how-it-works.md": [
+    "Each round challenges and collects findings, reports the cumulative old/new table, resolves"
+  ],
+  "docs/plan-and-build.md": [
     "2. Writes structured plan to `.plans/active/<slug>.md`",
     "Plan -> .plans/active/plan_<slug>.md",
     "/develop:feature \"add streaming response support\" --plan",
@@ -12,22 +27,21 @@
     "/develop:feature \"add CSV export to the results API\" --plan",
     "# After debug session writes .plans/active/debug_intermittent-timeout.md:",
     "/develop:fix \"intermittent timeout on /api/predict under load\" --diagnosis",
-    "/develop:refactor \"extract data loading into a dedicated DataLoader class\" --plan",
-    "**Checkpoint and resume**: creates `.developments/<timestamp>/checkpoint.md` after each step.",
-    "4. **Hand off to fix**: writes diagnosis file to `.plans/active/debug_<slug>.md`, emits `->",
-    "# -> /develop:fix --diagnosis .plans/active/debug_intermittent-timeout-api-predict.md",
-    "**Scope**: Python source only. Non-Python files (YAML, Dockerfile, JSON, shell scripts) flagged in",
+    "**Checkpoint and resume**: creates `.developments/<timestamp>/checkpoint.md` after each step."
+  ],
+  "docs/reference.md": [
+    "| `dev_run_dir.py`                | Create a timestamped `.developments/` run directory and optional",
+    "| `extract_json_field.py`         | Recover a JSON object from text and print a selected field."
+  ],
+  "docs/troubleshooting.md": [
+    "Blocks only the owning workflow follow-up until its report and matching current-turn header table",
+    "`feature`, `fix`, `refactor` write checkpoint file to `.developments/<timestamp>/checkpoint.md`"
+  ],
+  "docs/workflows.md": [
     "/develop:feature \"add rate limiting to the API gateway\" --plan",
     "# Debug writes: .plans/active/debug_api-gateway-200-high-load.md",
     "/develop:fix \"API gateway returns 200 on every request under high load\" --diagnosis",
-    "/develop:refactor \"extract request parsing into a dedicated middleware layer\" --plan",
-    "| `report-header-table.js`   | Shared local module",
-    "| `.plans/active/`               | Plan files from `/develop:plan`, diagnosis files from",
-    "| `.developments/<timestamp>/`   | Checkpoint files for resumable feature/fix/refactor sessions",
-    "Blocks only the owning workflow follow-up until its report and matching current-turn header table",
-    "`feature`, `fix`, `refactor` write checkpoint file to `.developments/<timestamp>/checkpoint.md`",
-    "| `dev_run_dir.py`                | Create a timestamped `.developments/` run directory and optional",
-    "| `extract_json_field.py`         | Recover a JSON object from text and print a selected field."
+    "/develop:refactor \"extract request parsing into a dedicated middleware layer\" --plan"
   ],
   "skills/_shared/batch-bisect.md": [
     "[ \"$_N_TOTAL\" -ge 1 ] || { echo \"! bisect: batch-n sentinel missing or zero, cannot derive edit",

@@ -986,7 +986,7 @@ def test_colab_readme_sign_in_command_follows_provider_cli_pin() -> None:
     """
     pin = json.loads((PROVIDER_ROOT / "bin" / "_colab" / "cli-pin.json").read_text(encoding="utf-8"))
     cli = " ".join(pin["cli"])
-    lines = (_PLUGIN / "README.md").read_text(encoding="utf-8").splitlines()
+    lines = (_PLUGIN / "docs" / "outputs.md").read_text(encoding="utf-8").splitlines()
     shown = [span for line in lines for span in re.findall(r"`([^`]*google-colab-cli==[^`]*)`", line)]
     assert shown, "the README shows no sign-in command"
     assert set(shown) == {f"{cli} sessions", f"{cli} --auth adc sessions", f"{cli} --auth adc usage"}
@@ -994,7 +994,7 @@ def test_colab_readme_sign_in_command_follows_provider_cli_pin() -> None:
 
 def test_colab_readme_explains_where_metric_survives_log_cut() -> None:
     """Users can place the metric in the saved stdout tail when Colab truncates a long log."""
-    readme = (_PLUGIN / "README.md").read_text(encoding="utf-8")
+    readme = (_PLUGIN / "docs" / "outputs.md").read_text(encoding="utf-8")
     setup = readme.split("### Colab setup\n", 1)[1].split("\n## ", 1)[0]
     assert "metric near the end" in setup
     assert "only the head and tail" in setup

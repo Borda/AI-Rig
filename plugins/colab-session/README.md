@@ -1,6 +1,8 @@
 # colab-session
 
-Run GPU and TPU work on Google Colab from your own machine, without a browser. When a task needs a real CUDA GPU or a TPU that the machine does not have, the plugin checks that Colab is usable, asks you before anything is billed, uploads the code, runs the job, downloads the result and reports the release verdict.
+Some tasks need a real CUDA GPU or a TPU that your machine does not have. This plugin runs them on Google Colab from your own machine, without a browser. It checks that Colab is usable, asks you before anything is billed, uploads the code, runs the job, downloads the result and reports the release verdict.
+
+Runs in: [![Claude Code](https://img.shields.io/badge/Claude_Code-plugins-D97757)](https://code.claude.com/docs/en/discover-plugins) [![Codex](https://img.shields.io/badge/Codex-plugins-10A37F)](https://developers.openai.com/codex/cli/reference)
 
 ## Install
 
@@ -16,7 +18,7 @@ codex plugin marketplace add Borda/AI-Rig --sparse .agents/plugins --sparse plug
 codex plugin add colab-session@borda-ai-rig
 ```
 
-Then run `/colab-session:setup` (Codex: `$colab-session:setup`) once per machine. It checks the pieces below, tells you what is missing and adds the Claude Code permission rule. By hand:
+Then run `/colab-session:setup` (Codex: `$colab-session:setup`) once per machine. It checks the pieces below, tells you what is missing and adds the Claude Code permission rule, so you don't have to hunt for them. If you prefer to do it by hand:
 
 1. Install `uv` (for example `brew install uv`).
 2. For OAuth sign-in, run `uvx --exclude-newer 2026-12-06T00:00:00Z --from google-colab-cli==0.8.1 colab sessions` once in a terminal and complete the Google sign-in.
@@ -24,9 +26,11 @@ Then run `/colab-session:setup` (Codex: `$colab-session:setup`) once per machine
 
 A free account works as best effort; paid units unlock larger GPUs. Linux and macOS are supported; native Windows is refused.
 
+A good first try is small: run setup, then ask for one short test on a `T4`. Keep what helps and change what doesn't.
+
 ## Check what you hold
 
-Run `/colab-session:status` in Claude Code or `$colab-session:status` in Codex to see the signed-in account's sessions, hardware, compute-unit balance and hourly rate. The report lists this checkout's records separately, so you can see an unresolved allocation even if Colab lists no active sessions. It shows available stop commands without running them and leaves the records unchanged.
+Not sure what you are still holding? Run `/colab-session:status` in Claude Code or `$colab-session:status` in Codex to see the signed-in account's sessions, hardware, compute-unit balance and hourly rate. The report lists this checkout's records separately, so you can see an unresolved allocation even if Colab lists no active sessions. It shows available stop commands without running them and leaves the records unchanged.
 
 Runway estimates how long a positive balance will last at the current rate. A matching checkout record adds the runtime's age, run name and state file. In this example with fictional values, the runtime has no local record.
 
@@ -52,11 +56,21 @@ Colab status
 
 ![One run: detect, request, get approval, run the batch and verify release](assets/images/run-arch.svg)
 
-Ask for what you need ("run this test on a Colab T4"), or invoke `/colab-session:run`. The skill also applies on its own when a task needs a CUDA GPU or TPU and the machine has none. Apple MPS and ROCm do not count as CUDA. You can also ask for a CPU runtime (`cpu`) or the High-RAM machine shape (`cpu+highram`, `T4+highram`, `G4+highram`, `H100+highram` or `A100+highram`; it needs Colab Pro or Pro+, and L4 and TPUs offer one shape only). Those are used only when you ask: a task that merely lacks a local GPU never goes to a CPU runtime, and a High-RAM runtime that Colab lists with the Standard shape is released before anything is uploaded. When Colab is not usable, you get the reason and numbered steps to enable it, and the task continues locally or stops.
+Ask for what you need ("run this test on a Colab T4"), or invoke `/colab-session:run`. The skill also applies on its own when a task needs a CUDA GPU or TPU and the machine has none. Apple MPS and ROCm do not count as CUDA.
+
+You can also ask for a CPU runtime (`cpu`) or the High-RAM machine shape (`cpu+highram`, `T4+highram`, `G4+highram`, `H100+highram` or `A100+highram`; it needs Colab Pro or Pro+, and L4 and TPUs offer one shape only). Those are used only when you ask: a task that merely lacks a local GPU never goes to a CPU runtime, and a High-RAM runtime that Colab lists with the Standard shape is released before anything is uploaded.
+
+When Colab is not usable, you get the reason and numbered steps to enable it, and the task continues locally or stops.
 
 It announces itself: the main conversation sees the skill, and every spawned agent gets a short note on how to hand GPU work back. No other plugin needs to mention it. `COLAB_AUTO=off` turns the note off.
 
-After you approve a standalone run, `batch` allocates the runtime, uploads the approved snapshot, runs any approved setup and the job, downloads listed outputs, and attempts any release it owes. If the helper returns `NEXT=retry`, the skill repeats the same call to resume the existing job. Only one gated call works on a run at a time (`request`, `up`, `sync`, `setup`, `job`, `fetch` and `batch`). A second call answers `LOCKED=1` with `HOLDER=`, a deadline for remote jobs or uploads, and `CHECK_CMD=` for checking assignments. The skill retries its own batch job until its deadline. Three `LOCKED=1` replies in a row naming other holders, including another batch, end retries, whether they name the same holder or different ones; only a reply without `LOCKED=1` resets the count. The skill skips `down`, reports release as unverified, and shows the check command and the call to retry in a session.
+Here is what happens once you approve a standalone run. `batch` allocates the runtime, uploads the approved snapshot, runs any approved setup and the job, downloads listed outputs, and attempts any release it owes. If the helper returns `NEXT=retry`, the skill repeats the same call to resume the existing job.
+
+Only one gated call works on a run at a time (`request`, `up`, `sync`, `setup`, `job`, `fetch` and `batch`). A second call answers `LOCKED=1` with `HOLDER=`, a deadline for remote jobs or uploads, and `CHECK_CMD=` for checking assignments. The skill retries its own batch job until its deadline.
+
+Three `LOCKED=1` replies in a row naming other holders, including another batch, end retries, whether they name the same holder or different ones; only a reply without `LOCKED=1` resets the count.
+
+The skill skips `down`, reports release as unverified, and shows the check command and the call to retry in a session.
 
 Gated calls bind one state file to the run. A second file gets `REFUSED=state-file`, and trying to change the run of an existing state file gets `REFUSED=state-run`. Rebinding requires the old file, active entries for the run, and its lease to be absent. While the bound file exists, `down` from another file reports its holdings and available stop or check commands without stopping them.
 
@@ -70,7 +84,11 @@ The `research` plugin also uses it: `/research:run --colab` and the program key 
 
 In Codex the question is asked with `request_user_input_async` and the answer is read from the thread's own record; a spawned thread cannot approve. Codex skills run the calls that reach Colab outside the sandbox, which blocks the network and the uv folders; an availability check left inside it reports `reason=sandbox`, and another call that cannot reach Colab there adds `SANDBOX=1`. The note to spawned agents and the permission rule are Claude Code only.
 
-Nothing is uploaded or billed until the main conversation asks one `colab-run` question, built from a request file by a fixed template, and you answer `Approve once`, `Approve agent session` or `Decline`. The request binds the exact job command, any setup command, every include and whether uncommitted changes may be uploaded. The question also shows each approved command whole; `request` is refused when they do not fit, and `request-<n>-lists.json` holds the same text. The question shows the hardware, balance and rate, file count and bytes, tracked files whose names look secret, the env file with its key count and any keys too short to redact, granted scopes, the runtime policy, and whether Colab was requested or chosen automatically. Every call that allocates, uploads or runs re-renders the question and looks for your exact answer in the session transcript. A changed scope, a reached limit or a resume needs a new answer, unless an earlier `Approve agent session` covers it: later requests of the same run for the same repository and hardware, with limits no larger and no uncommitted upload the grant did not show, are approved without a question, and what the run already used counts against the grant's limits, so the grant caps the run's total. A later `Decline` to the granting question revokes it. Codex has no session grant. When spend cannot be read (an unreadable registry record or folder), the limit counts as reached and no new request is written: fix or remove the path the message names, and the current approval applies again.
+Nothing is uploaded or billed until the main conversation asks one `colab-run` question, built from a request file by a fixed template, and you answer `Approve once`, `Approve agent session` or `Decline`. The request binds the exact job command, any setup command, every include and whether uncommitted changes may be uploaded. The question also shows each approved command whole; `request` is refused when they do not fit, and `request-<n>-lists.json` holds the same text. The question shows the hardware, balance and rate, file count and bytes, tracked files whose names look secret, the env file with its key count and any keys too short to redact, granted scopes, the runtime policy, and whether Colab was requested or chosen automatically. Every call that allocates, uploads or runs re-renders the question and looks for your exact answer in the session transcript.
+
+A changed scope, a reached limit or a resume needs a new answer, unless an earlier `Approve agent session` covers it: later requests of the same run for the same repository and hardware, with limits no larger and no uncommitted upload the grant did not show, are approved without a question, and what the run already used counts against the grant's limits, so the grant caps the run's total. A later `Decline` to the granting question revokes it. Codex has no session grant.
+
+When spend cannot be read (an unreadable registry record or folder), the limit counts as reached and no new request is written: fix or remove the path the message names, and the current approval applies again.
 
 > **This is discipline, not a security boundary.** The helper finds the transcript through the session id and Claude config home, which the calling command can set. An approval has no age limit within its session, one answer covers every gated call of its scope, and it binds paths and limits, not file content. It stops the shipped workflow and a model lapse from spending or uploading without an answer. A command deliberately built to forge the transcript, or to call the CLI without the helper, is not stopped.
 
@@ -87,6 +105,8 @@ A secret file you name as the env file is redacted from captured output only for
 - Codex asks you to trust the plugin's hooks before they run. Codex 0.175.0 defines no output format for a session-end hook, so on Codex the same warning also appears at the end of a turn while an unresolved registry entry exists or the registry check is incomplete. It appears once per session for each change in what it reports (an allocation, an endpoint, a candidate's state, or whether the check was complete), so a runtime left after an earlier warning, or an attempt that later records its runtime, is still named with its stop command, and it never blocks or continues the turn. Without Node.js the hooks cannot run, and both hosts say so at session start. The Codex turn-end warning and start message were checked against the hook output schemas in the Codex 0.175.0 binary, not in a live Codex session.
 
 ## Known limitations
+
+This plugin is young, so here is what is and is not proven yet.
 
 Platforms and testing:
 

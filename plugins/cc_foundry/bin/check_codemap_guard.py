@@ -137,7 +137,9 @@ REGISTRY: dict[str, Guard] = {
     "plugins/cc_develop/bin/codemap_scan.py": Guard(
         "python-local", "develop-owned batch scanner; resolves the index in Python, not bash"
     ),
-    "plugins/cc_develop/README.md": Guard("doc-prose", "user-facing description of index layout, not executable"),
+    "plugins/cc_develop/docs/workflows.md": Guard(
+        "doc-prose", "user-facing description of index layout, not executable"
+    ),
     "plugins/cc_develop/CHANGELOG.md": Guard(
         "doc-prose", "historical description of index-directory configuration, not executable"
     ),

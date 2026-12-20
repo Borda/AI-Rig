@@ -87,7 +87,8 @@ Each of these passed on macOS and failed only on the Windows legs. Check a plugi
 
 ## README Synchronization
 
-- Any edit to `agents/`, `skills/`, `rules/`, or `hooks/` requires the owning plugin README to be updated before completion.
+- Any edit to `agents/`, `skills/`, `rules/`, or `hooks/` requires the owning plugin documentation to be updated before completion: the README summary tables, or the `docs/<page>.md` that holds the detail.
+- A slim README keeps the landing material, the Documentation table and the skill/agent summary tables; detailed flags, steps, agent cards and troubleshooting live in the plugin's `docs/*.md`. Put a change on the page that owns the topic; never copy detail back into the README.
 - Synchronize tables, descriptions, triggers, scope, NOT-for boundaries, hook behavior, user-facing arguments, invocation syntax, cross-plugin references, model-tier lines, relationship tiering, and relevant curator antipatterns.
 - Propagate changed interfaces to every cross-plugin README that mentions them.
 
@@ -95,7 +96,7 @@ Each of these passed on macOS and failed only on the Windows legs. Check a plugi
 
 <!-- policy-sibling: plugins/CLAUDE.md §Skill Diagram Sync -->
 
-A plugin may ship animated SVG diagrams of its runs, blocking gates, agent fan-out and any work that overlaps: one per multi-agent or multi-gate skill at `<plugin>/assets/images/<skill>-arch.svg`, and one plugin-level overview of how the plugin's parts connect at `<plugin>/assets/images/<plugin-topic>-architecture.svg`. Each is embedded in the matching README section. A diagram is **documentation, never a contract**: no skill loads it, and it carries no authority.
+A plugin may ship animated SVG diagrams of its runs, blocking gates, agent fan-out and any work that overlaps: one per multi-agent or multi-gate skill at `<plugin>/assets/images/<skill>-arch.svg`, and one plugin-level overview of how the plugin's parts connect at `<plugin>/assets/images/<plugin-topic>-architecture.svg`. Each is embedded in the matching README section or its `docs/` page. A diagram is **documentation, never a contract**: no skill loads it, and it carries no authority.
 
 - Style (canvas, colors, type, shapes, plugin marks) follows `plugins/BRANDING.md`.
 - `SKILL.md`, `modes/*.md`, `shared/` contracts, and source win on any disagreement. A diagram that contradicts them is a defect in the diagram, never a licence to change behavior to match the picture.

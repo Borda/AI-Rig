@@ -150,7 +150,7 @@ class TestShippedPayload:
 
         Phrases are matched on whitespace-collapsed text so reflowing the Markdown cannot fail the check.
         """
-        readme = _flat("README.md")
+        readme = _flat("docs/internals.md")
         setup = _flat("skills/setup/SKILL.md")
 
         assert "Research ships no git/gh guard" in readme

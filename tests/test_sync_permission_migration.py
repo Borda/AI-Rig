@@ -220,7 +220,7 @@ def _fenced_blocks(text: str) -> list[str]:
 def _setup_source(plugin: str) -> tuple[Path, str]:
     """Return a plugin's root and the text of the file documenting its permission merge."""
     root = ROOT / "plugins" / plugin
-    source = root / ("README.md" if plugin == "codemap-py" else "skills/setup/SKILL.md")
+    source = root / ("docs/configuration.md" if plugin == "codemap-py" else "skills/setup/SKILL.md")
     return root, source.read_text(encoding="utf-8")
 
 

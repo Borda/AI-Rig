@@ -2,47 +2,19 @@
 
 ← [Back to the Claude guide](README.md) · [Root README](../README.md)
 
-This page is for contributors, maintainers, and agents that want technical detail: skill topologies, the handoff protocol, hook internals, and runtime state. Installation and everyday use live in the [Claude guide](README.md).
+This page is for contributors, maintainers, and agents that want technical detail: skill topologies, the handoff protocol, hook internals, and runtime state. Installation and everyday use live in the [Claude guide](README.md), which also holds the [agent roster and routing notes](README.md#-agents), the review tiers (see "Tiered review pipeline" in that guide) and the Agent Teams usage guide ("Agent Teams" in the same guide).
 
 <details>
 <summary><strong>Contents</strong></summary>
 
-- [Agent relationship map](#agent-relationship-map)
 - [Orchestration flow by skill](#orchestration-flow-by-skill)
 - [File-based handoff protocol](#file-based-handoff-protocol)
-- [Tiered review pipeline notes](#tiered-review-pipeline-notes)
 - [Agent Teams internals](#agent-teams-internals)
 - [Hook internals](#hook-internals)
 - [task-log.js state machine](#task-logjs-state-machine)
 - [Supplementary hooks](#supplementary-hooks)
 
 </details>
-
-## Agent relationship map
-
-Skills choose only the roles relevant to the selected scope; this is a routing map, not a promise that every run launches every agent.
-
-- **Foundry roles:**
-  - `foundry:sw-engineer` owns Python and hook implementation.
-  - `foundry:qa-specialist` validates public behavior.
-  - `foundry:linting-expert` owns static-analysis rules.
-  - `foundry:solution-architect` produces design and migration artifacts.
-  - `foundry:perf-optimizer` measures bottlenecks before tuning.
-  - `foundry:doc-scribe` owns technical docs.
-  - `foundry:creator` owns outward-facing artifacts from approved outlines.
-  - `foundry:web-explorer` fetches current external evidence.
-  - `foundry:curator` audits configuration.
-  - `foundry:challenger` attacks plans and unsupported conclusions.
-- **OSS roles:**
-  - `oss:gh-scraper` fetches raw GitHub vitality data for `/oss:analyse`.
-  - Three `oss:repo-warden` instances score assigned axis groups.
-  - `oss:shepherd` owns contributor and release communication.
-  - `oss:cicd-steward` owns GitHub Actions reliability.
-  - The collection and scoring agents are internal, not standalone user commands.
-- **Research roles:**
-  - `research:scientist` handles named papers, hypotheses, and experiments.
-  - `research:data-steward` is manual-use data expertise and can delegate external collection to `foundry:web-explorer` when both are available.
-- Sibling plugins disclose fallback routing when Foundry agents are absent. A missing required integration or specialist stops only where that workflow says it must.
 
 ## Orchestration flow by skill
 
@@ -172,43 +144,22 @@ When multiple analysis agents return findings inline, the orchestrator's context
 
 **Reference implementations:** `/foundry:calibrate` is canonical; `/foundry:audit` Step 3 (`curator` per file → consolidator); `/oss:review` Steps 3–6.
 
-## Tiered review pipeline notes
-
-- Every review skill gates cheap work before spawning expensive agents, so cheaper tiers short-circuit the pipeline when a diff is trivial or issues are already clear.
-- For `/oss:review`, Codex runs as a full **co-reviewer** alongside T2 agents. Findings are independently consolidated rather than seeding agent prompts (unbiased review).
-
 ## Agent Teams internals
 
-- Agent Teams is Claude Code's experimental multi-agent feature. Teams are always **user-invoked** — nothing auto-spawns. Auto-spawning teams would multiply token costs 5-10x on routine tasks; explicit invocation lets you make the cost/benefit call per run. Enabled via `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` in `settings.json`.
-- **Model and effort settings:** agent frontmatter is the source of truth for each role's model and effort; these values can change with the shipped plugin.
-- **Communication protocol:** inter-agent messages use AgentSpeak v2 (defined in `TEAM_PROTOCOL.md`), roughly 60% token savings versus natural language.
+Opt-in, cost and model settings, security and the `teammate-quality.js` hooks are in the "Agent Teams" section of the [Claude guide](README.md). What stays here is the message grammar.
+
+- **Communication protocol:** inter-agent messages use AgentSpeak v2, defined in `TEAM_PROTOCOL.md`.
   - Status codes: `alpha`/`beta`/`gamma`/`delta`/`epsilon`/`omega`.
   - Action symbols: `+`/`-`/`~`/`!`.
   - File locking: `+lock`/`-lock`.
   - Priority prefixes: `!!` urgent, `..` FYI.
-  - Lead-to-human communication uses normal English.
-- **Security in teams:** no standalone security agent. `qa-specialist` automatically embeds OWASP Top 10 security checks when a task touches auth, payment flows, or user data.
-- **Quality hooks:** `hooks/teammate-quality.js` handles `TeammateIdle` (redirects to pending tasks) and `TaskCompleted` (reserved for future quality gates).
 
 ## Hook internals
 
-Foundry ships 32 JavaScript files (21 registered event handlers, the statusline, and 10 helpers). OSS registers four active handlers plus the shared report helper. Develop and Research each register three active handlers plus the helper. Codemap-py registers six Python hooks plus `_hookutil.py`, a shared helper.
+The hook inventory, event bindings and module counts are in the Claude guide's [Hook inventory](README.md#hook-inventory), so they have one home. The notes below cover only what the inventory leaves out.
 
-| Hook                  | Event                       | Matcher     | Purpose                |
-| --------------------- | --------------------------- | ----------- | ---------------------- |
-| `task-log.js`         | lifecycle events            | all         | Session state tracking |
-| `lint-on-save.js`     | PostToolUse                 | Write, Edit | Lint on save           |
-| `md-compress.js`      | PreToolUse                  | Edit (.md)  | Token compression      |
-| `rtk-rewrite.js`      | PreToolUse                  | Bash        | CLI output compression |
-| `teammate-quality.js` | TeammateIdle, TaskCompleted | all         | Team quality gate      |
-| `statusline.js`       | (statusLine)                | n/a         | Status bar             |
-
-- `report-header-table` is a shared helper used by report gates.
-- `blueprint-allow`, `sentinel-read-allow`, and Foundry's optional `github-read-allow` are decision modules called by `allow-dispatch`; none of the four is a separately registered event handler.
 - The `hooks/lib/` libraries are `audit-log` (shared audit record writer), `approval-store` (approval checks), `approval-grants` (approval records and single-use token claims), `command-classifier` (Git and GitHub command classification), `shell-git` (shell lexer), and `project-state` (checkout identity and config-home state access for `task-log.js` and `session-restore.js`).
-- Each of the OSS, Develop, and Research plugins also ships `hooks/lib/audit-log`.
-- Codemap-py hooks add ambient index status and session-sharded telemetry and narrowly discourage redundant structural scans. They fail open and are not required for scanning or querying.
-- Together the Foundry hooks provide routing context, Bash auto-allow with an audit trail, report/artifact gates, push and protected-write guards, activity-scoped rule injection, setup and stale-install checks, optional command rewriting, session handover, status display, timing logs, and teammate-quality reminders.
+- `blueprint-allow`, `sentinel-read-allow`, and Foundry's optional `github-read-allow` are decision modules called by `allow-dispatch`; none of the four is a separately registered event handler.
 
 ## task-log.js state machine
 
@@ -266,13 +217,7 @@ The config home is `CLAUDE_CONFIG_DIR` when set and `~/.claude` otherwise. Each 
 
 ## Supplementary hooks
 
-Registered by the Foundry hook manifest alongside `task-log.js`.
-
-### `lint-on-save.js` (PostToolUse — Write, Edit)
-
-- Closes the gap between "Claude edits a file" and "a human runs pre-commit" by linting every file the moment it is written.
-- Runs `pre-commit run --files <path>` on each Write/Edit and exits 2 on failure, so Claude sees diagnostics and applies the fix immediately.
-- No-op when `.pre-commit-config.yaml` is absent or pre-commit is not installed.
+Registered by the Foundry hook manifest alongside `task-log.js`. `lint-on-save.js` needs no extra notes; see the inventory.
 
 ### `md-compress.js` (PreToolUse — Edit only, `.md` files only)
 
@@ -284,4 +229,4 @@ Registered by the Foundry hook manifest alongside `task-log.js`.
 
 - Rewrites `git status` (without `-b`/`--branch`) through the optional RTK proxy (`git status` → `rtk git status`); every other command runs unchanged.
 - A verb is routed only after a measured comparison against the raw command, a sandboxed run included; compressed output still requires normal verification.
-- No-op when RTK is not installed — see root [README → Optional integrations and add-ons](../README.md#optional-integrations-and-add-ons).
+- No-op when RTK is not installed — see root [README → Optional integrations and add-ons](../docs/guides/architecture.md#optional-integrations-and-add-ons).

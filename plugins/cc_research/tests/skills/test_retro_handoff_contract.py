@@ -435,7 +435,12 @@ def test_compare_timeout_covers_repeated_helpers() -> None:
 
 def test_compare_guide_separates_direction_default_from_identity() -> None:
     """A missing direction can match an explicit higher-is-better run."""
-    guide = (_PLUGIN / "README.md").read_text(encoding="utf-8").splitlines()
-    rule = next(line for line in guide if line.startswith("- `--compare` requires"))
-    assert "missing direction" in rule
+    guide = (_PLUGIN / "docs" / "retro-kaggle-setup.md").read_text(encoding="utf-8").splitlines()
+    start = next(i for i, line in enumerate(guide) if line.startswith("- `--compare` requires"))
+    detail = []
+    for line in guide[start + 1 :]:
+        if not line.startswith("  - "):
+            break
+        detail.append(line.strip())
+    rule = next(item for item in detail if "missing direction" in item)
     assert "matches an explicit `higher`" in rule

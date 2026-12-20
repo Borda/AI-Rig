@@ -2,8 +2,9 @@
 
 Purpose: Build the site from the same Markdown that readers browse in the repository.
 
-Scope: Product wrappers include one plugin README; links resolve beside that source, not beside the wrapper. Reachable
-repository files are published under repository/.
+Scope: Product wrappers include one plugin README; links resolve beside that source, not beside the wrapper. Pages under
+that plugin's docs/ folder publish beside the product page (``cc_foundry/skills.md`` for ``cc_foundry.md``); every other
+reachable repository file is published under repository/.
 
 Usage: MkDocs loads this module through the hooks setting in mkdocs.yml. The file collection hook discovers linked pages
 before MkDocs validates or renders links.
@@ -37,6 +38,10 @@ from mkdocs.structure.pages import Page
 _README_INCLUDE = re.compile(r'^--8<-- "(plugins/[^"\n]+/README\.md)"\s*$', re.MULTILINE)
 _sources: dict[str, Path] = {}
 _published: dict[Path, File] = {}
+#: Plugin directory -> product page stem (``cc_foundry``), so ``<plugin>/docs/x.md`` publishes at ``<stem>/x.md``.
+_plugin_pages: dict[Path, str] = {}
+#: Page names a plugin ``docs/`` folder may not hold: they would take over the product page's own URL.
+_RESERVED_DOC_NAMES = frozenset({"index.md", "README.md"})
 #: Matches an explicit anchor line directly above an ATX heading and captures the anchor id and heading text.
 _HEADING_ANCHOR = re.compile(r'^<a id="([^"]+)"></a>\n\n#{1,6} (.+)$', re.MULTILINE)
 
@@ -83,6 +88,31 @@ class _LinkExtension(Extension):
         md.treeprocessors.register(_LocalLinks(self.rewrite), "repository_links", 1)
 
 
+def _docs_uri(target: Path) -> str | None:
+    """Return the product-relative page URI for a file under a mapped plugin's ``docs/``, else ``None``.
+
+    Examples:
+        >>> _plugin_pages.clear()
+        >>> _docs_uri(Path("/repo/plugins/x/docs/a.md")) is None
+        True
+        >>> _plugin_pages[Path("/repo/plugins/x")] = "product"
+        >>> _docs_uri(Path("/repo/plugins/x/docs/sub/a.md"))
+        'product/sub/a.md'
+        >>> _docs_uri(Path("/repo/plugins/x/docs/index.md"))
+        Traceback (most recent call last):
+        ValueError: plugin docs may not hold index.md: /repo/plugins/x/docs/index.md
+        >>> _plugin_pages.clear()
+    """
+    for plugin_dir, stem in _plugin_pages.items():
+        docs = plugin_dir / "docs"
+        if target.is_relative_to(docs):
+            relative = target.relative_to(docs)
+            if len(relative.parts) == 1 and relative.name in _RESERVED_DOC_NAMES:
+                raise ValueError(f"plugin docs may not hold {relative.name}: {target}")
+            return f"{stem}/{relative.as_posix()}"
+    return None
+
+
 def _rewrite_link(url: str, *, source: Path, page: File, files: Files, config: MkDocsConfig) -> str:
     """Publish a reachable local target and return its page-relative source URI."""
     parts = urlsplit(url)
@@ -104,8 +134,11 @@ def _rewrite_link(url: str, *, source: Path, page: File, files: Files, config: M
     if not target.is_file():
         return url
     if target not in _published:
-        uri = "repository/" + target.relative_to(root).as_posix()
+        uri = _docs_uri(target) or "repository/" + target.relative_to(root).as_posix()
         added = File.generated(config, uri, abs_src_path=str(target), inclusion=InclusionLevel.NOT_IN_NAV)
+        clash = next((file for file in files if file.dest_uri == added.dest_uri), None)
+        if clash is not None:
+            raise ValueError(f"{target} would publish at {added.dest_uri}, already taken by {clash.src_uri}")
         files.append(added)
         _sources[uri] = target
         _published[target] = added
@@ -138,6 +171,7 @@ def on_files(files: Files, config: MkDocsConfig) -> Files:
     """Expand product wrappers and collect the linked repository files before rendering."""
     _sources.clear()
     _published.clear()
+    _plugin_pages.clear()
     root = Path(config.config_file_path).resolve().parent
     for file in files:
         source = Path(file.abs_src_path).resolve()
@@ -149,6 +183,7 @@ def on_files(files: Files, config: MkDocsConfig) -> Files:
                 source = (root / match[1]).resolve()
                 if not source.is_relative_to(root):
                     raise ValueError(f"README include leaves the repository: {match[1]}")
+                _plugin_pages[source.parent] = posixpath.splitext(file.src_uri)[0]
                 file.content_string = (
                     content[: match.start()] + source.read_text(encoding="utf-8") + content[match.end() :]
                 )

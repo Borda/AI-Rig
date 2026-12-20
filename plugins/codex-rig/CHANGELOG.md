@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.60.4
+
+- **Calibration reads documentation pages**: the workflow-summary scan now also covers the plugin's `docs/*.md` pages, so a workflow summary that moved out of the slim README is still checked for the same prevention rules.
+
 ## 0.60.3
 
 - **Review loops default to 4 rounds**: a convergence loop started by a skill workflow, or by a request that names no clean-acceptance goal, now stops after 4 review rounds past the baseline when no round budget is stated, reports the open findings and asks before going on; an unconfirmed delta review at the limit stops it the same way. A request to repeat until clean or to resolve all findings keeps the strict-decrease bound with no default. (unmeasured)

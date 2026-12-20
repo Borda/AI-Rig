@@ -6,7 +6,7 @@
 
 Any policy change in one listed instruction file must trigger a relevance review of every other listed file before completion. Synchronize applicable shared policy in either direction; preserve intentional agent-specific differences and record when no counterpart change is needed.
 
-Plugins under `plugins/`. See `README.md` for user-facing detail. Sections below with a "Full ... : `AUTHORING.md` §X" pointer have narrow-trigger detail (worked checklists, mechanism rationale, precedent, catalogues) in `plugins/AUTHORING.md`, same directory — load on demand, not needed for routine edits.
+Plugins under `plugins/`. See each plugin's `README.md` (landing page) and `docs/` (detail pages) for user-facing detail. Sections below with a "Full ... : `AUTHORING.md` §X" pointer have narrow-trigger detail (worked checklists, mechanism rationale, precedent, catalogues) in `plugins/AUTHORING.md`, same directory — load on demand, not needed for routine edits.
 
 ## Change Consistency
 
@@ -86,7 +86,7 @@ Worked before/after example, recurring casualties of a compression pass (modals,
 
 ## File Layout
 
-- `.claude-plugin/plugin.json` — version + metadata; `agents/`, `skills/`, `README.md`, `CLAUDE.md` (optional); `rules/`, `hooks/` — foundry only (exception: `bridge_cc-codex/rules/` = packaged contract docs pinned by its tests, not Claude-loaded rules)
+- `.claude-plugin/plugin.json` — version + metadata; `agents/`, `skills/`, `README.md`, `docs/` (optional user-documentation pages linked from the README, shipped with the plugin, published on the site under the product URL), `CLAUDE.md` (optional); `rules/`, `hooks/` — foundry only (exception: `bridge_cc-codex/rules/` = packaged contract docs pinned by its tests, not Claude-loaded rules)
 - `bin/` — standalone executables (`.py`, ≥3.10, see §Installability), auto-added to Bash `PATH`; each executable block first resolves and exports `PLUGIN_ROOT` through the shared resolver, then invokes `python "$PLUGIN_ROOT/bin/<script>.py"`. Scope: deterministic transforms only — decision flow/branching/agent-dispatch stays in SKILL.md prose. Full language policy: `AUTHORING.md` §bin/ Language Policy. Narrow bootstrap exception: shared POSIX `bin/python`, native Windows `bin/python.cmd`, and Codemap runtime launchers select and validate Python before Python code can run; application logic stays in Python, with arguments, streams, and exit status preserved and no workload retries.
 - Inline SKILL.md blocks: bash default; Python only when bash needs JSON parsing, multi-line strings, or numeric computation (`Bash(python:*)` is allow-listed in every plugin, so a bare `python …` call never prompts; a capture form `VAR=$(python …)` still trips the "Contains expansion" gate).
 - `references/<agent>/*.md` — agent sidecar fragments, loaded via `cat` only when token-free; fragments with executable bootstrap tokens use a plugin loader or `render_plugin_root.py`. **Never nest under `agents/`** (registers as an uncontrolled dispatchable agent) or `bin/` (PATH-scanned); `skills/<name>/` is safe. Mechanism: `AUTHORING.md` §references/<agent> Nesting Mechanism.
@@ -228,9 +228,10 @@ Each of these passed on macOS and failed only on the Windows legs. Check a plugi
 
 ## README Sync
 
-**Edit agents/skills/rules/hooks → update plugin `README.md` before done. Unsynced change = incomplete.**
+**Edit agents/skills/rules/hooks → update the plugin documentation that owns the topic before done: the `README.md` summary tables, or the `docs/<page>.md` that holds the detail. Unsynced change = incomplete.**
 
-- Added/removed → update README table; changed trigger/scope/NOT-for/hook behaviour → update README description
+- A slim README keeps the landing material (what, why, install, quick start), the Documentation table and the skill/agent summary tables (the rows `/foundry:audit` Check 2 compares with disk); detailed flags, steps, agent cards and troubleshooting live in `docs/*.md`. Put a change on the page that owns the topic and never copy detail back into the README
+- Added/removed → update README summary table and the owning docs page; changed trigger/scope/NOT-for/hook behaviour → update README description
 - Changed user-facing API (flags, arg names, invocation syntax, skill modes) → revise affected README sections + all cross-plugin READMEs referencing that interface (search other plugin READMEs before declaring done)
 - Changed agent model tier → update README **Model** line + agent-relationships tiering paragraph + `curator.md` antipatterns table if agent appears there
 - Significant behaviour change (new phase, changed default, removed option) → note it in README; breaking → mark `! BREAKING` in the change description
@@ -239,7 +240,7 @@ Each of these passed on macOS and failed only on the Windows legs. Check a plugi
 
 <!-- policy-sibling: plugins/AGENTS.md §Diagram Sync -->
 
-A multi-agent or multi-gate skill may ship one animated SVG diagram of its runs, blocking gates, agent fan-out and any work that overlaps, at `<plugin>/assets/images/<skill>-arch.svg`, embedded in that skill's README section. A plugin may also ship one plugin-level overview of how its parts connect (components, process boundaries, permissions, transport) at `<plugin>/assets/images/<plugin-topic>-architecture.svg`, embedded in the plugin README; a plugin without multi-agent skills ships that overview instead of per-skill diagrams. It is the only copy: there is no Markdown sidecar. It is **documentation, never a contract** — the skill never loads it, so it costs nothing at invocation and carries no authority.
+A multi-agent or multi-gate skill may ship one animated SVG diagram of its runs, blocking gates, agent fan-out and any work that overlaps, at `<plugin>/assets/images/<skill>-arch.svg`, embedded in that skill's README section or its `docs/` page. A plugin may also ship one plugin-level overview of how its parts connect (components, process boundaries, permissions, transport) at `<plugin>/assets/images/<plugin-topic>-architecture.svg`, embedded in the plugin README; a plugin without multi-agent skills ships that overview instead of per-skill diagrams. It is the only copy: there is no Markdown sidecar. It is **documentation, never a contract** — the skill never loads it, so it costs nothing at invocation and carries no authority.
 
 - **Style** (canvas, colors, type, shapes, plugin marks) follows `plugins/BRANDING.md`.
 - **`SKILL.md` and `modes/*.md` win on any disagreement** (for a plugin-level overview: the plugin's shipped source and contract docs). A diagram that contradicts them is a defect in the diagram, never a licence to change behaviour to match the picture.
@@ -251,7 +252,7 @@ A multi-agent or multi-gate skill may ship one animated SVG diagram of its runs,
 - **An unlabeled arrow means only "block finished, next block starts".** Every other transition carries a short pill naming its condition: a loop back to the same or an earlier block (with its bound, e.g. `loop ≤3 · until truth check passes`), a skip or bypass, a retry, a conditional branch, a stop or exit (with its reason). A bare arc on a card, or a dashed line with no explanation, is a defect. `FAN` and `JOIN` bars need no pill. Where several paths share stages, a compact stage × path matrix (own, reused from another path, absent) lets a reader see the reuse at a glance. Layout may snake left to right in rows to use the width; keep fonts at 10.5px or larger.
 - **A stage drawn more than once must be visibly the same stage.** Give it one solid home card; every repeat is a dashed reuse ghost with the same title, accent colour and shape (agent slab stays a slab, gate stays a hexagon), a `↺` marker and a tag naming the home (`↺ same as GATHER (notes)`), and no new detail. A stage that runs twice in one path carries a `×2` badge. The matrix uses the same `↺` marker and colour, and the legend explains it. Mark only reuse the source shows.
 - **Cards stay short and structured.** A card body is at most 4 fragment lines of about 45 characters (`label: value`, `A · B · C`), never sentences; longer detail goes into a compact table row or stays in `SKILL.md`, where it is normative. Mark the key noun, gate or artifact with a bold `<tspan>` (at most 2 per line) and qualifiers, conditions and bounds with an italic `<tspan>`; never bold a whole line. Emphasis stays inside the same `<text>`, so every fact remains greppable.
-- Not covered by §Shared File Authoring Rule (that governs `modes/`, `templates/`, `_shared/`); an SVG under `assets/images/` needs no consumer reference beyond its README embed and the `SKILL.md` comment. No script, external font or link inside the SVG: it must render inside an `<img>` on GitHub.
+- Not covered by §Shared File Authoring Rule (that governs `modes/`, `templates/`, `_shared/`); an SVG under `assets/images/` needs no consumer reference beyond its README or docs-page embed and the `SKILL.md` comment. No script, external font or link inside the SVG: it must render inside an `<img>` on GitHub.
 - Optional per skill. Add one where runs, gates and fan-out are hard to hold in the head; skip it for a linear single-agent skill, where it would only duplicate the step list.
 
 ## Versioning

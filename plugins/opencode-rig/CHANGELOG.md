@@ -2,6 +2,10 @@
 
 All notable changes to this package are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.21.3
+
+- **Host-resolved allow for code channels**: the permission hook now leaves a host-resolved `allow` in place for non-Git grammar-modelled code-execution and dynamic-shell forms such as `python -c`, Python heredocs, `for` loops and command substitutions, so a matching allow rule or saved **Approve always** approval for those commands is no longer overridden to `ask`. In the permissive parent session a plain interpreter or dynamic-shell command therefore runs without a prompt by default unless a rule asks. Git-named and parser-failure forms, project and verification tools (including prefixed or wrapped `pytest` arguments) and the guarded classes (push, hard reset, history rewrite, ungranted commit) still ask even when a rule allows them.
+
 ## 0.21.2
 
 - **GitHub writes**: the permissions guide now lists every `gh` write the shell guard asks about (issue, gist, label, secret, variable, workflow and run writes and mutating `gh api` calls, not only pr, release and repo), and a shared record of 89 `gh` commands, also checked against the Codex reader and the Claude hooks, pins that every recorded write still asks.

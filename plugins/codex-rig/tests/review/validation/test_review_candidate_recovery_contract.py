@@ -279,7 +279,7 @@ class TestReviewEntryAndRoutes:
         """
         review = flat(_review("source-and-scope.md"))
         remediation = flat(_remediation())
-        readme = flat(_read(PLUGIN_ROOT / "README.md")).lower()
+        readme = flat(_read(PLUGIN_ROOT / "docs" / "pr-review.md")).lower()
         cases = json.loads(_read(PLUGIN_ROOT / "runtime" / "calibration" / "behavioral-cases.json"))["cases"]
         prompt = flat(next(case for case in cases if case["id"] == "code-remediate-branch-continuity")["prompt"])
         incomplete_handoff = flat(_until_line(_after(_remediation(), "matching-review-incomplete:"), "- ")).lower()
@@ -308,7 +308,7 @@ class TestReviewEntryAndRoutes:
         `specialists/<role>-context.md` to the preparation producer.
         """
         skill = _review("legacy-dispatch.md")
-        readme = flat(_read(PLUGIN_ROOT / "README.md"))
+        readme = flat(_read(PLUGIN_ROOT / "docs" / "pr-review.md"))
         preparation = flat(_section(skill, "#### Prepare and dispatch the complete wave", "#### "))
         historical = _review("historical-routes.md")
         generic_passes = flat(_before(_after(historical, "For every triggered pass:"), "Parent owns"))
@@ -563,7 +563,7 @@ class TestValidationRecovery:
 
         The README must keep the parent-sequential fallback exception and still forbid fallback for mere disagreement.
         """
-        readme = flat(_read(PLUGIN_ROOT / "README.md"))
+        readme = flat(_read(PLUGIN_ROOT / "docs" / "roles-and-routing.md"))
 
         _assert_contains_all(
             readme,

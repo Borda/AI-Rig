@@ -29,8 +29,9 @@ _BIN_DIRECTORY = "Path(__file__).resolve().parent"
 
 
 def _descriptive_example(path: Path, line: str) -> bool:
-    """Identify the README prose that describes the command shape."""
-    return path == _ROOT / "README.md" and line.startswith("Claude Code may show")
+    """Identify the documentation prose that describes the command shape."""
+    described_in = {_ROOT / "README.md", _ROOT / "docs" / "configuration.md"}
+    return path in described_in and line.removeprefix("- ").startswith("Claude Code may show")
 
 
 def _documents() -> list[Path]:

@@ -316,7 +316,7 @@ def test_every_statement_of_the_skip_keeps_the_sandbox_and_names_both_scans() ->
     approval = "\n".join(_lines("modes/exec-approval.md"))
     assert "a clean scan skips the question; the runs stay in the sandbox" in approval
     assert "never `--decision unsandboxed`" in approval
-    readme = "\n".join((_SKILL.parents[1] / "README.md").read_text(encoding="utf-8").splitlines())
+    readme = "\n".join((_SKILL.parents[1] / "docs" / "resolve.md").read_text(encoding="utf-8").splitlines())
     assert "resolve's runs stay in the sandbox" in readme
     for text in (checkout, approval, readme):
         assert "resolve runs the tests WITHOUT the sandbox" not in text
@@ -329,7 +329,7 @@ def test_the_stale_exception_to_unattended_run_two_is_stated_where_the_claim_is_
     assert "a second refusal at the same commit is a reported gap, not another question" in coordination
     approval = "\n".join(_lines("modes/exec-approval.md"))
     assert "A second refusal at the same commit" in approval
-    readme = "\n".join((_SKILL.parents[1] / "README.md").read_text(encoding="utf-8").splitlines())
+    readme = "\n".join((_SKILL.parents[1] / "docs" / "resolve.md").read_text(encoding="utf-8").splitlines())
     assert "a second refusal at the same commit is reported as tests not run" in readme
 
 

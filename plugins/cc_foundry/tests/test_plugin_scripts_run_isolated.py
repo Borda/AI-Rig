@@ -30,7 +30,7 @@ _DOCS = sorted(
 # Already isolated commands         They meet the requirement and are still included in the script census.
 _SHARED_RULE = "rules/_full/adversarial-loop.md"
 _NONCOMMAND = {
-    "README.md": ("The blueprint hook matches command text",),
+    "docs/approvals.md": ("The blueprint hook matches command text",),
     "agents/curator.md": ("invoked via",),
     "skills/_shared/bin-authoring-guide.md": ("auto-added to Bash",),
     "skills/audit/modes/efficiency.md": ("**Differs-by**",),

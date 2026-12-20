@@ -80,6 +80,7 @@ _INCLUDE_DIRS: tuple[str, ...] = (
     ".claude-plugin",
     ".codex-plugin",
     "bin",
+    "docs",
     "scripts",
     "src",
     "claude-skills",

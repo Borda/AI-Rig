@@ -5,13 +5,73 @@
 ## Documentation
 
 - [Overview](https://borda.github.io/AI-Rig/): Product selection, complete skill inventory, installation, first workflows, boundaries, update, and removal
-- [Foundry](https://borda.github.io/AI-Rig/cc_foundry/): 11 skills, 10 specialist agents, 13 rules, 15 hook modules, setup, audit, calibration, session state, and current limits
+  - [what each package solves](https://borda.github.io/AI-Rig/guides/packages/): What each plugin solves
+  - [workflow sequences](https://borda.github.io/AI-Rig/guides/workflows/): Practical command sequences across packages
+  - [how the packages compose](https://borda.github.io/AI-Rig/guides/architecture/): How the packages compose, optional integrations and add-ons
+  - [artifacts and boundaries](https://borda.github.io/AI-Rig/guides/artifacts/): Artifacts and evidence, and the current boundaries of the packages
+  - [maintenance and troubleshooting](https://borda.github.io/AI-Rig/guides/maintenance/): Repository checkout and synchronization, upgrade and remove, troubleshooting
+- [Foundry](https://borda.github.io/AI-Rig/cc_foundry/): 11 skills, 10 specialist agents, 17 rules, event-driven hooks, setup, audit, calibration, session state, and current limits
+  - [Git and GitHub approvals](https://borda.github.io/AI-Rig/cc_foundry/approvals/): How foundry gates local Git operations, pushes and GitHub writes made through `gh`.
+  - [how it works](https://borda.github.io/AI-Rig/cc_foundry/how-it-works/): Review and challenge loops, planning and delegation, codemap and QA, the shared quality stack, and how the agents relate.
+  - [configuration-maintenance skills](https://borda.github.io/AI-Rig/cc_foundry/skills-maintenance/): Reference for the skills that set up, audit, calibrate, manage, distill and create Claude configuration: `/foundry:setup`, `audit`, `calibrate`, `manage`, `distill`, `create`.
+  - [workflow skills](https://borda.github.io/AI-Rig/cc_foundry/skills-workflow/): Reference for the skills used while working: `/foundry:brainstorm`, `investigate`, `profile`, `session`, `humanizer`.
+  - [agents reference](https://borda.github.io/AI-Rig/cc_foundry/agents/): The ten specialist agents: purpose, model tier, tools and when to use each.
+  - [rules and configuration](https://borda.github.io/AI-Rig/cc_foundry/rules-and-config/): Rules installed into `~/.claude/rules/`, the `settings.json` keys merged by setup, optional flags and environment.
+  - [troubleshooting](https://borda.github.io/AI-Rig/cc_foundry/troubleshooting/): Symptoms, causes and fixes for common foundry problems.
+  - [plugin reference](https://borda.github.io/AI-Rig/cc_foundry/reference/): Plugin structure, bin helpers, the auto-allow audit log and development and testing notes.
 - [OSS](https://borda.github.io/AI-Rig/cc_oss/): 5 maintainer skills, 4 agents, GitHub evidence collection, PR review, feedback resolution, release-readiness assessment, and human-owned public actions
+  - [/oss:analyse](https://borda.github.io/AI-Rig/cc_oss/analyse/): Issue, PR and discussion triage, repository vitality, fix lineage
+  - [/oss:review](https://borda.github.io/AI-Rig/cc_oss/review/): Multi-agent PR review, acceptance gates, contributor replies
+  - [/oss:resolve](https://borda.github.io/AI-Rig/cc_oss/resolve/): Resolving review feedback, checkpoints, tests, guarded push
+  - [/oss:release](https://borda.github.io/AI-Rig/cc_oss/release/): Release notes, changelog, migration guide, readiness audit, demo
+  - [agents reference](https://borda.github.io/AI-Rig/cc_oss/agents/): The four oss agents and their roles
+  - [setup and configuration](https://borda.github.io/AI-Rig/cc_oss/configuration/): `/oss:setup`, configuration, bin helpers
+  - [troubleshooting](https://borda.github.io/AI-Rig/cc_oss/troubleshooting/): Symptoms, causes and fixes
 - [Develop](https://borda.github.io/AI-Rig/cc_develop/): 7 validate-first Python skills for planning, features, fixes, refactors, debugging, review, and setup
+  - [how it works](https://borda.github.io/AI-Rig/cc_develop/how-it-works/): Work organisation, review and challenge loops, reports and Codemap context
+  - [plan, feature, fix, refactor](https://borda.github.io/AI-Rig/cc_develop/plan-and-build/): `plan`, `feature`, `fix`, `refactor`
+  - [debug, review, setup](https://borda.github.io/AI-Rig/cc_develop/debug-review-setup/): `debug`, `review`, `setup`
+  - [workflows](https://borda.github.io/AI-Rig/cc_develop/workflows/): Sequences for features, fixes, refactors, reviews, forks and isolated runs
+  - [configuration](https://borda.github.io/AI-Rig/cc_develop/configuration/): Dependencies, Codemap, Python tooling, hooks, artifact directories
+  - [troubleshooting](https://borda.github.io/AI-Rig/cc_develop/troubleshooting/): Symptoms, causes and fixes
+  - [reference](https://borda.github.io/AI-Rig/cc_develop/reference/): Skill, rule and hook inventory, permission notes, bin helpers
 - [Research](https://borda.github.io/AI-Rig/cc_research/): 10 ML research skills, 2 agents, literature grounding, experiment planning and review, bounded runs, verification, ablation, retrospectives, and Kaggle notebooks
+  - [topic, plan, judge](https://borda.github.io/AI-Rig/cc_research/plan-and-review/): `topic`, `plan`, `judge`
+  - [run, sweep, verify, fortify](https://borda.github.io/AI-Rig/cc_research/run-and-verify/): `run`, `sweep`, `verify`, `fortify`
+  - [retro, kaggle, setup](https://borda.github.io/AI-Rig/cc_research/retro-kaggle-setup/): `retro`, `kaggle`, `setup`
+  - [the experiment contract](https://borda.github.io/AI-Rig/cc_research/experiment-contract/): `program.md` fields and validation rules
+  - [workflow outputs](https://borda.github.io/AI-Rig/cc_research/outputs/): Reports, state, handoff files, Colab setup
+  - [workflows](https://borda.github.io/AI-Rig/cc_research/workflows/): Skill chains, common paths, run internals
+  - [agents and integrations](https://borda.github.io/AI-Rig/cc_research/agents-and-integrations/): Agents and optional integrations
+  - [hooks, rules, artifacts and bin tools](https://borda.github.io/AI-Rig/cc_research/internals/): Hooks, rules, permissions merge, bin tools
+  - [troubleshooting](https://borda.github.io/AI-Rig/cc_research/troubleshooting/): Failure messages and recovery
 - [Codemap-py](https://borda.github.io/AI-Rig/codemap-py/): 6 dual-runtime skills for static Python indexing, queries, test impact, renames, integration, and telemetry debriefs
+  - [adaptive use](https://borda.github.io/AI-Rig/codemap-py/adaptive-use/): Adaptive use of the index by agents and skills
+  - [build and query the index](https://borda.github.io/AI-Rig/codemap-py/scan-and-query/): Index build, scan flags, query subcommands
+  - [honest limits](https://borda.github.io/AI-Rig/codemap-py/limits/): Static-analysis limits, hooks and launchers
+  - [benchmark evidence](https://borda.github.io/AI-Rig/codemap-py/benchmarks/): Benchmark results
+  - [skills](https://borda.github.io/AI-Rig/codemap-py/skills/): The six skills
+  - [integration with other plugins](https://borda.github.io/AI-Rig/codemap-py/integration/): Consumer wiring and integration modes
+  - [test impact, rename and telemetry](https://borda.github.io/AI-Rig/codemap-py/test-impact-and-rename/): `test-impact`, `rename-refs`, `debrief-coding` contracts
+  - [architecture and index locations](https://borda.github.io/AI-Rig/codemap-py/architecture/): Scanner and query architecture, index locations and currency
+  - [troubleshooting](https://borda.github.io/AI-Rig/codemap-py/troubleshooting/): Common problems and fixes
+  - [configuration and compatibility](https://borda.github.io/AI-Rig/codemap-py/configuration/): Configuration, permissions, compatibility, exit codes
 - [Codex Rig](https://borda.github.io/AI-Rig/codex-rig/): 15 evidence-first workflows, 1 lifecycle manager, 15 role cards, shared gates, artifacts, confidence contracts, and runtime fallbacks
+  - [roles and routing](https://borda.github.io/AI-Rig/codex-rig/roles-and-routing/): Role routing, parallel execution, cost control, codemap-py context
+  - [quality gates and artifacts](https://borda.github.io/AI-Rig/codex-rig/quality-gates/): Quality gates and artifacts
+  - [PR review to remediation](https://borda.github.io/AI-Rig/codex-rig/pr-review/): PR review-to-remediation flow
+  - [network access and command preapproval](https://borda.github.io/AI-Rig/codex-rig/approvals-and-network/): Network access, GitHub reads, workflow command preapproval
+  - [operations](https://borda.github.io/AI-Rig/codex-rig/operations/): Calibration, hooks, update, shims, lifecycle limits
+  - [design notes and package reference](https://borda.github.io/AI-Rig/codex-rig/reference/): Design history, package layout, development and verification
 - [bridge_CC-Codex](https://borda.github.io/AI-Rig/bridge_cc-codex/): 7 Claude skills and 4 Codex skills for bounded implement, advise and review calls between Claude Code and Codex, with explicit models, budgets and compact result envelopes
+  - [set up the bridge](https://borda.github.io/AI-Rig/bridge_cc-codex/setup/): Setup, consent, MCP requirement
+  - [Claude Code](https://borda.github.io/AI-Rig/bridge_cc-codex/claude-code/): Install and use from Claude Code
+  - [Codex](https://borda.github.io/AI-Rig/bridge_cc-codex/codex/): Install and use from Codex
+  - [model, effort, budget and depth](https://borda.github.io/AI-Rig/bridge_cc-codex/budgets/): Model, effort, budgets, depth
+  - [results and artifacts](https://borda.github.io/AI-Rig/bridge_cc-codex/results-and-artifacts/): Result envelope, confidence, artifacts
+  - [operations and troubleshooting](https://borda.github.io/AI-Rig/bridge_cc-codex/operations/): Setup, routine calls, detached-job lifecycle, failure signals
+  - [security and privacy](https://borda.github.io/AI-Rig/bridge_cc-codex/security/): Authority boundaries, sandbox, data flow, result integrity, workspace binding, provider consent
+  - [development](https://borda.github.io/AI-Rig/bridge_cc-codex/development/): Source layout, local checks, behavioral and release verification
 - [OpenCode Rig](https://borda.github.io/AI-Rig/opencode-rig/): 11 workflow skills, tools and role agents for OpenCode as a TypeScript package; not yet published to npm, installed from the repository
 - [colab-session](https://borda.github.io/AI-Rig/colab-session/): 3 skills for Claude Code and Codex covering setup, read-only status, and GPU or TPU runs with approval before allocation and verified release
 

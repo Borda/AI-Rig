@@ -164,7 +164,7 @@ def test_dispatch_arguments_remain_discoverable(skill_lines: list[str]) -> None:
     assert "[--run-id ID]" in hint
 
 
-@pytest.mark.parametrize("document", ["README.md", "docs/operations.md"])
+@pytest.mark.parametrize("document", ["docs/claude-code.md", "docs/operations.md"])
 def test_lifecycle_docs_keep_cancellation_pending(document: str) -> None:
     """Readers must wait for teardown after cancellation acknowledgement."""
     lines = (SKILLS.parent / document).read_text(encoding="utf-8").splitlines()

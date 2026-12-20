@@ -204,7 +204,7 @@ def test_viewer_completion_names_server_stop_and_normal_artifact_cleanup() -> No
 
 def test_readme_viewer_recipe_uses_an_isolated_loopback_document_root() -> None:
     """Following the public viewer instructions must not expose the project to the network."""
-    lines = (_SKILLS.parent / "README.md").read_text(encoding="utf-8").splitlines()
+    lines = (_SKILLS.parent / "docs" / "skills-workflow.md").read_text(encoding="utf-8").splitlines()
     recipe = next(line for line in lines if line.startswith("6. Live tree viewer"))
     assert "only `tree-viewer.html` and `tree.json`" in recipe
     assert "python -m http.server 8080 --bind 127.0.0.1 --directory <dir>" in recipe

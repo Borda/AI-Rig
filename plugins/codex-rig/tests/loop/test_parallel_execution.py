@@ -2279,7 +2279,7 @@ class TestRollbackContract:
     @pytest.mark.parametrize(
         "document",
         [
-            pytest.param(PLUGIN_ROOT / "README.md", id="readme"),
+            pytest.param(PLUGIN_ROOT / "docs" / "roles-and-routing.md", id="roles-and-routing"),
         ],
     )
     def test_preserves_identity_evidence_and_gates(self, document: Path) -> None:

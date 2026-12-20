@@ -131,7 +131,7 @@ class TestShippedDocs:
 
     def test_readme_tool_row_says_the_call_raises_the_form(self) -> None:
         """The tool table tells readers the bind runs before any confirmation exists."""
-        rows = [line for line in _lines("README.md") if line.startswith("| `bridge_bind_workspace`")]
+        rows = [line for line in _lines("docs/codex.md") if line.startswith("| `bridge_bind_workspace`")]
 
         assert len(rows) == 1
         assert "raises that form" in rows[0]

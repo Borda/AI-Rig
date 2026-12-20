@@ -191,7 +191,7 @@ class TestUpgradeGuidance:
         Users upgrading keep their four trimmed allow entries; the README and setup skill have to say so, and point at
         foundry setup for stale gh deny entries, or the trim reads as a silent regression.
         """
-        readme = (_PLUGIN / "README.md").read_text(encoding="utf-8")
+        readme = (_PLUGIN / "docs" / "configuration.md").read_text(encoding="utf-8")
         setup = (_PLUGIN / "skills/setup/SKILL.md").read_text(encoding="utf-8")
         assert "oss ships no git/gh guard" in readme
         assert "removes an existing `Bash(gh api search/*)` entry" in readme

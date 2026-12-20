@@ -81,10 +81,6 @@
       "kind": "command",
       "src": "skills/distill/modes/default.md:23"
     },
-    "0451574a9a72a4e46ea4da570b0585d2eafa6e4577aa704374cef03771c6b795": {
-      "kind": "block",
-      "src": "skills/audit/templates/checks-shared.md:505"
-    },
     "0457b7ba2f537ee3f759af9fc7e95ad517dd27ff60ce9a6055a3a107ce4bfbc2": {
       "kind": "block",
       "src": "skills/investigate/SKILL.md:120",
@@ -543,10 +539,6 @@
     "1b9b478f961c578fc61967f36d3d3c61942e0356dccce5c9ded72eb2bd6ecba2": {
       "kind": "block",
       "src": "skills/audit/templates/checks-skills-bash.md:119"
-    },
-    "1bfb0936cbb1e8843aa7e28da061dc419ce94243bc0b0bd3640636ce77dd9e94": {
-      "kind": "block",
-      "src": "skills/audit/templates/checks-shared.md:544"
     },
     "1c713f1812e8e2df22fe170dcdc9c09c1b8187762c33b5bfeaf2082c176b5575": {
       "kind": "command",
@@ -1108,6 +1100,10 @@
     "3adb2eaf526b0123df0d01ce36875ac6c6e357c24b7cf2f460cb8175500471e0": {
       "kind": "command",
       "src": "rules/_full/git-commit.md:190"
+    },
+    "3b0f84c7ac4079e7dec0e1d984c9fcdc739190a11b38d39449264385fca21911": {
+      "kind": "block",
+      "src": "skills/audit/templates/checks-shared.md:570"
     },
     "3b2fe39feecef5df990f1b41e42f87faf6f9839d05d6fded821ff765c33bb9b1": {
       "kind": "command",
@@ -2504,10 +2500,6 @@
       "kind": "command",
       "src": "skills/setup/SKILL.md:379"
     },
-    "81337f0607685bcaa2d40eab6ff2aaa8c6d802666539d8c9d7ac4c9762f9a737": {
-      "kind": "block",
-      "src": "skills/audit/templates/checks-shared.md:526"
-    },
     "8187861111c344a12949f28a65b48f3cde2d083cff1fef4c334b8c86bc918726": {
       "kind": "command",
       "src": "skills/audit/modes/efficiency-measured.md:9"
@@ -2973,6 +2965,10 @@
       "src": "skills/_shared/quality-stack.md:28",
       "template": "python -I \"${CLAUDE_PLUGIN_ROOT}/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/quality-stack-skip-mypy-${CSID}\" \"$SKIP_MYPY\" || exit $?"
     },
+    "970e58927a4dbc07f89ed386843fc866ef194a59bc96bf9aba31b0e8ada10318": {
+      "kind": "block",
+      "src": "skills/audit/templates/checks-shared.md:505"
+    },
     "97692aaa0ad5ce1f25e8de7496bad6f1fd0f208aaa711d034ac753b0e40b4e29": {
       "kind": "command",
       "src": "skills/audit/templates/checks-skills-bash.md:203"
@@ -3083,6 +3079,10 @@
     "9ba9b33d35e372216dfd5c7d22992b4ef16001864ccdba187117f304df14ceae": {
       "kind": "command",
       "src": "skills/audit/templates/checks-skills-deadfiles.md:102"
+    },
+    "9bbf7d0c85073a54017f6b4c78a069ccf3b942efd2236db9d86516369958508d": {
+      "kind": "block",
+      "src": "skills/audit/templates/checks-shared.md:526"
     },
     "9bd77e74e907ae5afd8fa266caa863012f992e0c7a45e27ff583a610c9603d82": {
       "kind": "command",
@@ -3382,10 +3382,6 @@
     "ac2e2c1fa675856944061cf8e9e5dcd8590dd5fbec34c4cfc0832e86c85adb0f": {
       "kind": "command",
       "src": "skills/setup/SKILL.md:61"
-    },
-    "ac72e686797deb10e1a0fcf58eda2598d49ba8e34f89cb2e9df1f3fde5de6691": {
-      "kind": "block",
-      "src": "skills/audit/templates/checks-shared.md:570"
     },
     "ac878ab7def558fa6e818776a3017c86e29c091172c5a2b9dbdf6f67ec0ca297": {
       "kind": "block",
@@ -4464,6 +4460,10 @@
       "kind": "command",
       "src": "skills/_shared/quality-stack.md:247"
     },
+    "e7844015ebdb48f2ef1fb769551dd6cb87aaf8fa4713b7382b50696a36cd3488": {
+      "kind": "block",
+      "src": "skills/audit/templates/checks-shared.md:544"
+    },
     "e7a7607e2a7334abfcdf0f7d66dc65c8727b8403503a70959046a950469d9e9f": {
       "kind": "command",
       "src": "skills/audit/templates/checks-setup.md:61"
@@ -4932,6 +4932,6 @@
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r LOCAL_MODE < \"${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode\" 2>/dev/null || LOCAL_MODE=\"false\"\npython -I \"$PLUGIN_ROOT/bin/list_audit_files.py\" $( [ \"$LOCAL_MODE\" = \"true\" ] && echo \"--local\" )"
     }
   },
-  "plugin": "cc_foundry@0.94.0",
+  "plugin": "cc_foundry@0.94.1",
   "schema": 2
 }

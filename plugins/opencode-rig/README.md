@@ -1,12 +1,14 @@
 # opencode-rig
 
-Current version: `0.21.2`
+Current version: `0.21.3`
 
 Evidence-first delivery workflows for [OpenCode](https://opencode.ai): frozen plans, recorded gates, independent review, adversarial convergence, and Git guardrails that keep publication human-owned.
 
-`opencode-rig` is a TypeScript plugin with no Python runtime. It is packaged for npm (not yet published; see Install), registers one small set of tools and skills, and writes every run to an auditable artifact directory. A run cannot report `completed` without the evidence its workflow requires.
+I built `opencode-rig` so an agent's "done" comes with proof you can check, and so publishing stays your call. It is a TypeScript plugin with no Python runtime. It is packaged for npm (not yet published; see Install), registers one small set of tools and skills, and writes every run to an auditable artifact directory. A run cannot report `completed` without the evidence its workflow requires.
 
 ## What it does
+
+Here is what you get once it's installed:
 
 - Binds each run to the exact bytes it reviewed or changed, and refuses completion after source drift.
 - Runs only gates the project already configures, recording the real exit code, duration, output digests, and a truncated tail.
@@ -29,7 +31,7 @@ Evidence-first delivery workflows for [OpenCode](https://opencode.ai): frozen pl
 
 ## Install
 
-Once an npm release is published, install it by version:
+A good first step is to install the plugin and run `init`, which sets up the role agents and permission rules. Once an npm release is published, install it by version:
 
 ```bash
 opencode plugin add opencode-rig@<version>
@@ -53,7 +55,7 @@ Setup and removal reject detected destination symlinks, hard-linked files they w
 
 The recommended registration is already checked in at the repository root as [`opencode.jsonc`](../../opencode.jsonc), and `make sync-opencode` performs the global registration, refreshes the cached package to the GitHub head, verifies the installed version against it, then runs the agent-only install and the full `setup` from pushed state. Set `OPENCODE_ADOPT_CLAUDE_INSTRUCTIONS=1` on that command when a global Claude instructions file should be copied in rather than refused.
 
-Add the plugin options to `opencode.jsonc` if you want anything other than the defaults:
+The defaults are a sensible place to start. If you want something different, add the plugin options to `opencode.jsonc`:
 
 ```jsonc
 {
@@ -63,7 +65,7 @@ Add the plugin options to `opencode.jsonc` if you want anything other than the d
 
 `init` merges the shipped permission rules into your configuration, so push, hard reset, clean, and rebase stop for an explicit answer while routine inspection and the standard gate commands keep running. The rules and the reasoning behind them ship with the package as [`src/resources/permissions-guide.md`](src/resources/permissions-guide.md), so you can read them before anything is written; `opencode-rig print-config` prints the same rules for a configuration you would rather edit by hand. Plain commits are governed by the guardrail hook instead of a blanket rule, so a recorded grant can take effect.
 
-Ignore the artifact directory in projects that use the plugin:
+Runs write their evidence under `.opencode-rig/`, so keep that directory out of version control in projects that use the plugin:
 
 ```bash
 printf '\n.opencode-rig/\n' >> .gitignore
@@ -71,7 +73,7 @@ printf '\n.opencode-rig/\n' >> .gitignore
 
 ## Workflows
 
-Run a workflow through its slash command, or load the matching skill by name.
+Each workflow is a slash command with a matching skill. Run the command, or load the skill by name. If you're unsure where to begin, `/rig-health` is a gentle first run, and `/code-review` on a small change shows how the evidence works.
 
 | Command            | Skill             | Use it for                                                                | Completion evidence                                                                     |
 | ------------------ | ----------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
@@ -140,6 +142,8 @@ PR reviews record hosted CI for the reviewed SHA at intake and refresh it once a
 A PR-backed remediation handoff links the PR number to the original review target and states whether fixes are local or verified on the PR. Publication stays with the maintainer.
 
 ## Tools
+
+The workflows call these tools for you, so you rarely need to invoke one by hand. They're listed here so you know what each one records.
 
 | Tool                 | Purpose                                                                                                                                                                                                                                                                                                                     |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -260,25 +264,27 @@ Refresh may resume a stale run or a run blocked only by missing evidence: name i
 
 ## Git guardrails
 
-The permission hook runs after configured rules and separates two domains. A command the plugin's own skills, roles or tools define — a shipped command block or parameterized template, a designed Git write, or positively proven inspection and verification — is proven end to end and allowed without a prompt. Everything else stays with the host's standard permission protocol: the hook escalates only the guarded classes and the narrowed fallback below, so a saved host approval for an ordinary non-Git, non-exec command keeps working. It never turns a configured `deny` into `allow`.
+This is the densest part of the README, so here is the short version: the plugin asks before anything that publishes or destroys, and stays quiet for work it can prove is routine. The details follow.
+
+The permission hook runs after configured rules and separates two domains. A command the plugin's own skills, roles or tools define — a shipped command block or parameterized template, a designed Git write, or positively proven inspection and verification — is proven end to end and allowed without a prompt. Everything else stays with the host's standard permission protocol: the hook preserves a host-resolved `allow` for unparsed non-Git code-execution and dynamic-shell forms below, so a saved **Approve always** approval or matching allow rule for those commands keeps working, while the guarded classes still escalate even over an allow. In the permissive parent session a command with no matching rule resolves to `allow`, so such an unparsed code channel also runs without a prompt by default; inside a role agent the `shell: *` ask still applies. It never turns a configured `deny` into `allow`.
 
 - Push, remote configuration, `gh` publication, package publishing, and container pushes always ask.
 - Hard reset, forced clean, forced checkout, an implicit path checkout that would discard unstaged tracked changes, restore, stash drop, forced worktree removal, and recursive file deletion ask under Git guardrails.
 - Rebase, amend, filter-repo, and replace always ask.
 - A plain local shell commit asks when the hook cannot prove the shell context or there is no valid Git grant. A grant can preserve a host `allow` for a proven shell call.
 
-Standard mode also asks for Git and GitHub forms outside the literal command-and-option allowlist, including unreadable shell syntax that names either tool; a non-Git command outside the modelled grammar now follows the host's configured effect instead of being escalated by a blanket fallback. Strict mode classifies merge and cherry-pick as destructive-local rather than the standard unparsed-Git fallback; both modes ask. Configured rebase recovery allows and non-destructive clean forms still ask through that fallback.
+Standard mode also asks for Git and GitHub forms outside the literal command-and-option allowlist, including unreadable shell syntax that names either tool; a non-Git command outside the modelled grammar follows the host's resolved effect instead of being escalated by a blanket fallback. Strict mode classifies merge and cherry-pick as destructive-local rather than the standard unparsed-Git fallback; both modes ask even over a host allow. Configured rebase recovery allows and non-destructive clean forms still ask through that fallback.
 
 ### The host-defer residual
 
-The narrowed fallback keeps a fail-closed catch for grammar-modelled code-execution channels, so a destructive operation hidden in one still asks: `python -c`/`node -e`, `awk 'BEGIN{system(…)}'`, `sed 'e …'`, `rg --pre` (including its abbreviations and `--hostname-bin`), `grep --open-files-in-pager`, `find -exec`, a shell, and a code-execution target behind an opaque or elevation launcher such as `sudo`, `doas`, `pkexec`, `gsudo`, `pfexec`, `dzdo`, `pbrun` or `please`.
+The narrowed fallback follows the host's resolved effect for non-Git grammar-modelled code-execution channels and dynamic shell forms: `python -c`/`node -e`, `awk 'BEGIN{system(…)}'`, `sed 'e …'`, `rg --pre` (including its abbreviations and `--hostname-bin`), `grep --open-files-in-pager`, `find -exec`, shells, Python heredocs, `for` loops and command substitutions, and a code-execution target behind an opaque or elevation launcher such as `sudo`, `doas`, `pkexec`, `gsudo`, `pfexec`, `dzdo`, `pbrun` or `please`. When OpenCode resolved `allow` — from a matching rule, a saved **Approve always** decision, or the permissive parent default when no rule matches — the hook leaves it in place; when OpenCode resolved `ask`, the prompt remains. In the permissive parent session a plain `python -c` or `for` loop therefore runs without a prompt by default unless a rule asks; inside a role agent the `shell: *` ask still prompts. A form that names Git or GitHub, a parser-failure form, a project or verification tool such as `pytest`, `npm`, `make` or `pre-commit` (including a prefixed, wrapped or unsafe-argument form), and every guarded class still ask even when a rule allows it.
 
-Two classes stay outside that catch and follow the host's permissive parent default rather than a rig escalation:
+Two further classes follow the host's permissive parent default rather than a rig escalation:
 
 - A non-Git, non-exec unmodelled write, such as `mkdir`, `dd`, `chmod` or `mv`.
 - An exec carrier the grammar never modelled, such as `vim -c '!…'`, `emacs --batch --eval`, `ed` or `hub`.
 
-Inside a role agent the `shell: *` ask still catches these forms, so they prompt there; the change is visible in the permissive parent session. This is deliberate: the classifier is a speed bump, not a security boundary, and sandbox or trust isolation is the real boundary for third-party code. A command it does not model is a host decision, not a rig grant.
+Inside a role agent the `shell: *` ask still catches these forms, so they prompt there; the change is visible in the permissive parent session. This is deliberate: the classifier is a speed bump, not a security boundary, and sandbox or trust isolation is the real boundary for third-party code. A command it does not model is a host decision, not a rig grant. A host-resolved allow for a code channel proves the command shape, not the code it runs, so in the permissive parent session a plain interpreter or dynamic-shell command can run arbitrary project or system code without an approval prompt; tools the hook models as project or verification commands keep their own checks.
 
 Only masked `gh auth status` forms qualify for automatic inspection. Journal redaction recognizes Basic and Bearer authorization values regardless of capitalization, including truncated values.
 
@@ -336,7 +342,7 @@ Evidence names below refer to files under `tests/unit/guardrails/` or to the nam
 - **The safe forms are bounded and can run project code.** They cover `pytest` and `python -m pytest` with `-q`, `-x`, `-v`, `-s`, `-n VALUE`, `-k VALUE`, `-m VALUE`, `--tb VALUE`, `--maxfail VALUE`, `--co` or `--collect-only`, plus the literal disable pair `-p no:cacheprovider`; `ruff check`; `ruff format --check` or `--diff`; option-free `mypy`; exactly `tsc --noEmit`; exactly `npm test`, `npm run test|lint|format|typecheck|build|check`, and `npm --prefix <dir> run check`; exactly `make test|lint|format|typecheck`; `pre-commit run --files <literal paths>`; exactly `npm pack --dry-run`; and `node --check <script>`. The hook models `npm --prefix` and `node --check` for the parent session only; a role agent asks for them, as it does for a raw `ruff`, `mypy` or `uv run`. Path operands must be ordinary literal relative project paths; after a `cd` outside the project those literal relative operands stay admissible while absolute, home, glob and parent paths ask. The shipped rules grant the verification scripts without a prompt inside a role agent — the exact forms (`npm test`, `npm run test|lint|typecheck|check`, `make test|lint|typecheck`, `npm pack --dry-run`) plus the hook-bounded `pytest` family; formatter, build and `pre-commit` runs are not granted there and go through `rig_gate` in the parent. [`src/resources/permissions-guide.md`](src/resources/permissions-guide.md) lists them under "Workflow execution allows" and states the `guardrails: off` caveat. Why it stays: users need their chosen test, lint and build tooling. In practice: these commands can run the project's own code, and a test can do anything the agent's account can do; approve the project accordingly. Evidence: `project-tools.test.ts`, `workflow-commands.test.ts`, `program-identity.test.ts`.
 - **Host verification requires a proven trusted directory or a permission answer.** This applies to the shipped `pytest`, `npm test` and `make test` shell allows as well as to positively modelled verification. The project checkout and own worktrees can satisfy the trust check. For third-party review worktrees, `code-review` assesses the code and asks for per-commit trust before host verification. Under `all-sandbox`, host verification is denied. See [Forked pull requests](#forked-pull-requests).
 - **Root-changing and configuration options ask.** This includes `pytest -c ../pytest.ini` and options that move a tool's root or select another configuration; only the literal `-p no:cacheprovider` disable pair is modelled, and every other `-p` plugin load still asks. Why it stays: an input file can load code or redirect writes, so a filename is not proof of a harmless read. In practice: users approve tests and checks with custom configurations even when they trust the file. Evidence: `project-tools.test.ts`, `write-targets.test.ts`.
-- **Shell syntax outside the small grammar asks.** Loops, same-text functions, arithmetic, most assignments and builtins, background jobs, complex parameter expansions and ambiguous comments are outside the quiet grammar. Why it stays: rejecting an unfamiliar construct avoids guessing how a shell will evaluate it. In practice: users approve ordinary shell scripts and even comments with unmatched quotes; a small literal assignment allowlist does not grant arbitrary environment changes. Evidence: `dynamic-code.test.ts`, `grammar-allowlist.test.ts`.
+- **Shell syntax outside the small grammar asks unless it is a host-allowed code channel.** Loops, same-text functions, arithmetic, most assignments and builtins, background jobs, complex parameter expansions and ambiguous comments are outside the quiet grammar. Why it stays: rejecting an unfamiliar construct avoids guessing how a shell will evaluate it. A non-Git code-execution or dynamic-shell form follows the host's resolved effect instead, so a plain loop or interpreter call in the permissive parent session runs without a prompt; Git-named forms, parser failures, project and verification tools keep asking. In practice: users approve ordinary shell scripts and even comments with unmatched quotes; a small literal assignment allowlist does not grant arbitrary environment changes. Evidence: `dynamic-code.test.ts`, `grammar-allowlist.test.ts`.
 - **Writes need ordinary project paths.** Quiet write targets must be literal ASCII relative paths without a parent segment or a leading-dot segment outside `.github`, `.temp`, `.reports`, `.plans`, `.notes`, `.cache`, `.experiments` and `.developments`; moving to an unknown directory makes later writes ask. Why it stays: the guard cannot prove that an arbitrary path is an ordinary project file. In practice: users approve absolute, home, parent, non-ASCII and hidden-file writes, even legitimate ones, and cannot assume that an accepted relative path resolves without symlinks. Evidence: `write-targets.test.ts`.
 - **Interpreter and debugger options need a positive match.** PHP, Julia and ts-node admit only `-h`, `-v`, `--help` and `--version`; Perl additionally admits `-V`, `-w` and `-X`, Ruby additionally admits `-w` and `-c`; Lua admits only `-v`; R/Rscript, IPython, tsx, Deno, Bun and gdb admit only `--help` and `--version`; lldb additionally admits `-v`, `-h`, `-x` and `--no-lldbinit`; osascript admits no options before its script. All other options ask, including abbreviations, attached values, module loads, load paths, initialization files and inline code. Python and Node retain their existing rules. Plain literal script-file runs retain their existing content-visibility limit; osascript words after its script are script arguments. Why it stays: understanding arbitrary programs would exceed a shell-text classifier's scope. In practice: even harmless programs and unsupported diagnostic flags need approval; an approved program can write files, run commands or use the network. Evidence: `positive-options.test.ts`, `launchers.test.ts`, `program-identity.test.ts`.
 - **Saved prose can be treated as shell text.** A saved README, fenced command, Markdown bullet or other prose that reads as shell asks; a saved read-only Git script also asks, and unquoted attached parentheses have no file-extension exemption. Why it stays: the guard cannot reliably distinguish instructions from executable text by filename, and parentheses can execute shell code. In practice: saving documentation, Python or JavaScript examples, or a harmless Git inspection script may need approval. Evidence: `dynamic-code.test.ts`, `write-targets.test.ts`, `overasks.test.ts`.
@@ -409,6 +415,8 @@ opencode plugin remove opencode-rig
 
 ## Development
 
+Start small, then adapt it. Install the plugin, run one workflow, and keep the defaults that help. Change the options that don't fit your project. To work on the plugin itself:
+
 ```bash
 npm install
 npm run check
@@ -423,6 +431,8 @@ node scripts/pack_check.mjs
 ```
 
 ## Documentation
+
+These pages go deeper on the pieces above:
 
 - [Evidence rules](src/resources/references/evidence.md)
 - [Commit handoff](src/resources/references/commit-handoff.md)

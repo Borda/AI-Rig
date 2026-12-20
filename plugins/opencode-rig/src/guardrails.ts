@@ -9,7 +9,8 @@
  * a failure there leaves the configured effect and the plain message intact.
  *
  * Shell text stays quiet only when it parses in a small, positively modelled grammar (see
- * `ShellGrammar`); every other shell construct asks, whatever the Git classification found.
+ * `ShellGrammar`); other shapes ask, except an unparsed code-execution or dynamic-shell form
+ * without Git naming, which the permission hook leaves to a host-resolved allow.
  */
 
 import { devNull, hostname } from "node:os"
@@ -37,6 +38,10 @@ export interface Classification {
   readonly writes?: boolean
   /** The grammar accepted a shell, script, or exec channel. */
   readonly executes?: boolean
+  /** An unparsed code-execution or dynamic-shell form without Git naming; a host-resolved allow is preserved. */
+  readonly hostDeferrable?: boolean
+  /** The command or a nested body invokes a project or verification tool whose own hook checks remain in force. */
+  readonly verificationTool?: boolean
 }
 
 export interface Decision {
@@ -127,6 +132,20 @@ const INERT_MENTION_EXPANSION = /\$(?:[0-9]|[?#$!]|\{[0-9]\}|\{[?#$!]\}|\{[A-Za-
 /** Detect literal and quote-fragmented Git names without interpreting shell programs. */
 function mentionsGit(text: string): boolean {
   return GIT_MENTION.test(text) || GIT_MENTION.test(text.replace(/\\\n|['"\\]/g, ""))
+}
+
+/** Project or verification tool names whose own hook checks stay in force outside a parsed program slot. */
+function isVerificationToolName(value: string): boolean {
+  const identity = programIdentity(value)
+  return PROJECT_PROGRAMS.has(identity) || identity === "pre-commit" || identity === "prek"
+}
+
+/** Conservatively find a verification or project tool token in shell text consumed indirectly. */
+function mentionsVerificationTool(text: string): boolean {
+  return text.split(/[\s;&|()<>]+/).some((token) => {
+    const cleaned = token.replace(/^['"`]+|['"`]+$/g, "").replace(/^.*[\\/]/, "")
+    return Boolean(cleaned) && !cleaned.startsWith("-") && isVerificationToolName(cleaned)
+  })
 }
 
 /**
@@ -3667,6 +3686,7 @@ function classifyShellCommand(
   let changesDirectory = false
   let shellContextChange: Classification["shellContextChange"]
   let executableBody = false
+  let verificationTool = false
   let unparsedBody = parsed.unparsedGit || dynamicCode
   for (const body of parsed.expandingBodies) {
     if (!mentionsGit(body)) continue
@@ -3677,6 +3697,7 @@ function classifyShellCommand(
   for (const comment of context === "code" ? parsed.comments : []) {
     const candidate = classifyShellCommand(comment, mode, depth + 1, false, functions, [], "code")
     executableBody ||= candidate.bodyHit
+    verificationTool ||= candidate.verificationTool === true
     changesDirectory ||= candidate.changesDirectory === true
     if (SEVERITY[candidate.kind] > SEVERITY[winner.kind]) winner = { ...candidate, command }
   }
@@ -3699,6 +3720,7 @@ function classifyShellCommand(
       const hit = substitution ? substitution.kind !== "other" && !quotedRead : mentionsExecutable(command)
       relevant ||= hit
       executableBody ||= hit || (!quotedRead && substitution?.bodyHit === true)
+      verificationTool ||= substitution?.verificationTool === true
       changesDirectory ||= substitution?.changesDirectory === true
       shellContextChange ??= substitution?.shellContextChange
     }
@@ -3740,6 +3762,8 @@ function classifyShellCommand(
     if (!words.length) continue
     const first = words[0]!
     const program = first.value
+    const programName = programIdentity(program)
+    verificationTool ||= isVerificationToolName(programName)
     const contextChange = programIdentity(program, "shell-context")
     shellContextChange ??= contextChange
     const sourceName = normalized.source?.value ?? first.value
@@ -3768,6 +3792,7 @@ function classifyShellCommand(
       const candidate = classifyShellCommand(body.value, mode, depth + 1, stdinFed, functions, fedBodies, "code")
       relevant ||= body.dynamic || body.ansiQuoted === true || candidate.kind !== "other"
       executableBody ||= body.dynamic || body.ansiQuoted === true || candidate.bodyHit
+      verificationTool ||= candidate.verificationTool === true
       changesDirectory ||= candidate.changesDirectory === true
       shellContextChange ??= candidate.shellContextChange
     }
@@ -3781,6 +3806,7 @@ function classifyShellCommand(
     ) {
       for (const body of fedBodies) {
         const candidate = classifyShellCommand(body, mode, depth + 1, false, functions, [], "persisted")
+        verificationTool ||= candidate.verificationTool === true
         if (
           candidate.kind === "read-only-git" &&
           body.includes("@") &&
@@ -3837,6 +3863,7 @@ function classifyShellCommand(
     relevant ||= Boolean(dynamic) || ["git", "gh"].includes(program)
     uncertain ||= Boolean(dynamic) || normalized.uncertain
     if (SHELLS.has(program)) {
+      verificationTool ||= mentionsVerificationTool(command)
       let index = 1
       let optionUncertain = false
       let commandString = false
@@ -3875,6 +3902,7 @@ function classifyShellCommand(
         changesDirectory ||= candidate.changesDirectory === true
         shellContextChange ??= candidate.shellContextChange
         relevant ||= candidate.kind !== "other"
+        verificationTool ||= candidate.verificationTool === true
         if (SEVERITY[candidate.kind] > SEVERITY[winner.kind]) winner = { ...candidate, command }
       } else {
         uncertain = true
@@ -3905,6 +3933,7 @@ function classifyShellCommand(
     if (OPAQUE.has(program)) {
       // These programs interpret another language or argument stream, outside this classifier.
       uncertain = true
+      verificationTool ||= values.slice(1).some((value) => mentionsVerificationTool(value))
       relevant ||=
         mentionsGit(parsed.text) ||
         (stdinFed && !(["source", "."].includes(program) && hasScriptOperand(words[1]))) ||
@@ -3939,6 +3968,7 @@ function classifyShellCommand(
         const candidate = classifyShellCommand(body, mode, depth + 1, false, functions, [], "code")
         relevant ||= candidate.kind !== "other"
         executableBody ||= candidate.bodyHit
+        verificationTool ||= candidate.verificationTool === true
         if (SEVERITY[candidate.kind] > SEVERITY[winner.kind]) winner = { ...candidate, command }
         return true
       })
@@ -3967,6 +3997,7 @@ function classifyShellCommand(
         )
         relevant ||= candidate.kind !== "other"
         executableBody ||= candidate.bodyHit
+        verificationTool ||= candidate.verificationTool === true
         if (SEVERITY[candidate.kind] > SEVERITY[winner.kind]) winner = { ...candidate, command }
         // The remote command line is classified itself, as a shell `-c` body is; its words are not local Git text.
         continue
@@ -4000,6 +4031,12 @@ function classifyShellCommand(
       for (let index = execIndex; index < words.length; index += 1) {
         if (!["-exec", "-execdir"].includes(values[index]!)) continue
         executableBody ||= executableBodyRelevant(executableWords(words.slice(index + 1)).words[0])
+        verificationTool ||= mentionsVerificationTool(
+          words
+            .slice(index + 1)
+            .map((word) => word.value)
+            .join(" "),
+        )
       }
     }
     if (
@@ -4045,13 +4082,33 @@ function classifyShellCommand(
           (mentionsHiddenGit(command) || codeExecutionChannel(command) || rawDynamicCode(command))
         ? { kind: "unparsed-git" as const, command, reason: "shell syntax outside the modelled grammar" }
         : winner
+  // A nested candidate can carry these flags through `winner = { ...candidate, command }`;
+  // strip them so only this outer command decides the final values.
+  const {
+    hostDeferrable: _nestedHostDeferrable,
+    verificationTool: nestedVerificationTool,
+    ...baseClassification
+  } = classification as Classification & { hostDeferrable?: boolean; verificationTool?: boolean }
+  verificationTool ||= nestedVerificationTool === true
+  // A host-resolved allow may stand for a saved approval on an interpreter or dynamic shell
+  // shape; Git-named, parser-failure and verification-tool forms keep their escalation.
+  const hostDeferrable =
+    baseClassification.kind === "unparsed-git" &&
+    !verificationTool &&
+    !parsed.unparsedGit &&
+    !windowsAmbiguous &&
+    !parsed.gitEnvironment &&
+    !mentionsHiddenGit(command) &&
+    (codeExecutionChannel(command) || rawDynamicCode(command))
   // Preserve fail-closed wrapper verdicts in bodies; uncatalogued launchers remain outside the body grammar.
   return {
-    ...classification,
+    ...baseClassification,
     changesDirectory,
     shellContextChange,
-    writes: grammarState.writes || (classification as Classification).writes === true,
-    executes: grammarState.executes || (classification as Classification).executes === true,
+    writes: grammarState.writes || (baseClassification as Classification).writes === true,
+    executes: grammarState.executes || (baseClassification as Classification).executes === true,
+    ...(verificationTool ? { verificationTool: true } : {}),
+    ...(hostDeferrable ? { hostDeferrable: true } : {}),
     bodyHit:
       executableBody ||
       winner.kind !== "other" ||

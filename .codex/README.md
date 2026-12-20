@@ -2,19 +2,21 @@
 
 ← [Back to the project overview](../README.md) · [Codex Rig reference](../plugins/codex-rig/README.md) · [Codemap-py reference](../plugins/codemap-py/README.md) · [bridge_CC-Codex reference](../plugins/bridge_cc-codex/README.md) · [OpenCode Rig reference](../plugins/opencode-rig/README.md)
 
-AI-Rig gives Codex three independently installable products:
+Welcome. This page is the guide to using AI-Rig with Codex: what you can install, how the pieces fit, and what to expect on first contact. AI-Rig gives Codex three independently installable products, so you can take one and leave the rest:
 
 - **Codex Rig** turns common engineering work into evidence-first workflows with shared gates, specialist role cards, and comparable reports.
 - **Codemap-py** answers unresolved structural questions about Python imports, callers, coupling, renames, and affected tests from a local static index.
 - **bridge_CC-Codex** sends bounded implementation, advice, and review requests from Codex to Claude Code through a host-launched MCP transport.
 
-Install Codex Rig when you want a disciplined workflow. Add Codemap-py when Python structure is part of the uncertainty. Add bridge_CC-Codex when a task benefits from an independent Claude Code implementation, answer, or adversarial review.
+A good starting setup is Codex Rig alone: it gives you a disciplined workflow with no extra moving parts. Add Codemap-py when Python structure is part of the uncertainty. Add bridge_CC-Codex when a task benefits from an independent Claude Code implementation, answer, or adversarial review. Keep what helps and change what doesn't.
 
 > Contributing or want internals? See [DEVELOPMENT.md](DEVELOPMENT.md) for package layout, full skill contracts, artifact lifecycle, and sync internals.
 
 **OpenCode Rig** is a separate npm package for [OpenCode](https://opencode.ai) (`@opencode/plugin`, Node 20+). It is not installed via `codex plugin add` — install it with `opencode plugin add opencode-rig@<version>` or from the repo as shown below. See the [OpenCode Rig reference](../plugins/opencode-rig/README.md) for full details.
 
 ## 🛡️ Approval policy of this checkout
+
+Approvals are where an agent setup earns or loses trust, so this section is deliberately precise. If you only want to try the plugins, skip ahead to [Install](#-install).
 
 This checkout selects native automatic approval review for required plugin workflow commands. Its additive `[auto_review].extra_policy`:
 
@@ -74,7 +76,7 @@ How the grant behaves in practice:
 
 ## 📦 Install
 
-Prerequisite: a current Codex release with plugin support. The commands below match the [official Codex developer command reference](https://developers.openai.com/codex/cli/reference#codex-plugin).
+Installing is a handful of commands, and each plugin stands alone, so start with `codex-rig` and add the others when you need them. You need a current Codex release with plugin support. The commands below match the [official Codex developer command reference](https://developers.openai.com/codex/cli/reference#codex-plugin).
 
 ```bash
 codex plugin marketplace add Borda/AI-Rig
@@ -108,7 +110,7 @@ Skills use existing effective grants without extra approval merely because a com
 
 ## ⚡ First five minutes
 
-Verify Codex Rig without writing:
+These few commands show you each product working, starting with the ones that change nothing. First, verify Codex Rig without writing:
 
 ```text
 $codex-rig:agent-shims doctor
@@ -147,6 +149,8 @@ codex '$codex-rig:code-review #123'
 codex '$codemap-py:query-code rdeps mypackage.auth'
 ```
 
+<a id="-installed-package-blueprint"></a>
+
 ## 🏗️ Installed package blueprint
 
 <details>
@@ -164,7 +168,7 @@ codex '$codemap-py:query-code rdeps mypackage.auth'
 
 ### Codex Rig skills
 
-Codex Rig installs 14 workflows and one lifecycle manager. Each workflow defines input, fail-fast, gate, artifact, and confidence contracts; full arguments and edge cases live in the owning [`SKILL.md` files](../plugins/codex-rig/skills/) and the [Codex Rig README](../plugins/codex-rig/README.md).
+Here is everything the three products install, so you can see what is on offer before you reach for it. Codex Rig installs 14 workflows and one lifecycle manager. Each workflow defines input, fail-fast, gate, artifact, and confidence contracts; full arguments and edge cases live in the owning [`SKILL.md` files](../plugins/codex-rig/skills/) and the [Codex Rig README](../plugins/codex-rig/README.md).
 
 <details>
 <summary><strong>Show the 15-skill contract map</strong></summary>
@@ -255,6 +259,8 @@ The reverse bridge keeps detailed provider output in a workspace-relative transc
 
 ## 🗺️ Choosing the right workflow
 
+Not sure which skill fits? Find your situation below. When two rows seem to apply, start with the first and let its evidence guide the next step.
+
 | Situation                                                      | Route                                                            |
 | -------------------------------------------------------------- | ---------------------------------------------------------------- |
 | Symptom or failing CI with unknown cause                       | `investigate`, then `implement` after root-cause evidence exists |
@@ -269,6 +275,8 @@ The reverse bridge keeps detailed provider output in a workspace-relative transc
 | Research current external behavior or migration guidance       | `research`                                                       |
 | Unresolved importers, callers, coupling, or test impact        | the smallest matching Codemap query                              |
 | Exact file and symbol known; no structural uncertainty remains | skip Codemap and inspect/edit directly                           |
+
+<a id="-artifacts-and-gates"></a>
 
 ## 📊 Artifacts and gates
 
@@ -377,6 +385,8 @@ Safety rules:
 
 </details>
 
+<a id="-codemap-py-structural-context"></a>
+
 ## 🔗 Codemap-py structural context
 
 <details>
@@ -399,6 +409,8 @@ Safety rules:
 - Codemap-py's dispatcher currently requires CPython `>=3.11,<3.15`. Codex lacks Claude's ambient Codemap status, telemetry correlation hook, and redundant-scan guard.
 - Codex Rig's authenticated cleanup of legacy shims requires a POSIX local filesystem; the workflows, package checks, sync, and read-only diagnostics otherwise target Windows, macOS, and Linux.
 - Possible future work is not a commitment. The installed package, skill/role contracts, tests, and documented fallbacks define current support.
+
+<a id="-direct-install-versus-repository-sync"></a>
 
 ## 🔄 Direct install versus repository sync
 
@@ -569,6 +581,8 @@ For Codex Rig, remove authenticated legacy shims first, then use the guarded syn
 
 ## 🔍 Troubleshooting
 
+These problems are common, and each has a short fix.
+
 <details>
 <summary><strong>Show common recovery paths</strong></summary>
 
@@ -582,6 +596,8 @@ For Codex Rig, remove authenticated legacy shims first, then use the guarded syn
 </details>
 
 ## 🏗️ Source of truth
+
+Start small: install `codex-rig`, run `$codex-rig:agent-shims doctor`, then try one workflow on a real task. If the reference pages below help, keep going. If something doesn't fit your project, adjust it to fit.
 
 - [Codex Rig product and workflow reference](../plugins/codex-rig/README.md)
 - [Codex Rig role-card reference](../plugins/codex-rig/roles/README.md)

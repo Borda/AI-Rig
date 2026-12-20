@@ -368,7 +368,9 @@ def test_preflight_contract_precedes_question_and_edits() -> None:
     )
     assert skill.index("--stage selection") < skill.index("### Terminal Scope Context Contract")
     assert skill.index("--stage plan") < skill.index("### 07:")
-    assert "Final status counts derive" in (HELPER.SHARED_DIRECTORY.parent / "README.md").read_text(encoding="utf-8")
+    assert "Final status counts derive" in (HELPER.SHARED_DIRECTORY.parent / "docs" / "pr-review.md").read_text(
+        encoding="utf-8"
+    )
 
 
 @pytest.mark.integration

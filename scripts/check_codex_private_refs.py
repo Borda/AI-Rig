@@ -91,6 +91,7 @@ def parallel_documents(root: Path) -> list[Path]:
         base / "assets/images/parallel-execution-architecture.svg",
         base / "README.md",
         base / "shared" / "portable-parallel-read.md",
+        *sorted((base / "docs").glob("*.md")),
     ]
     for skill in DOCUMENT_SKILLS:
         skill_dir = base / "skills" / skill

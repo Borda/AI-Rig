@@ -1475,7 +1475,7 @@ class TestParallelExecutionDocumentation:
     @pytest.mark.parametrize(
         "documents",
         [
-            pytest.param((PLUGIN_ROOT / "README.md",), id="readme"),
+            pytest.param((PLUGIN_ROOT / "docs" / "roles-and-routing.md",), id="roles-and-routing"),
             pytest.param(_skill_document("code-review"), id="code-review-skill"),
             pytest.param(_skill_document("implement"), id="implement-skill"),
             pytest.param(_skill_document("manage"), id="manage-skill"),

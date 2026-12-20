@@ -2,7 +2,9 @@
 
 ← [Back to root README](../README.md) · [Codex Rig deep reference](../plugins/codex-rig/README.md) · [OpenCode Rig deep reference](../plugins/opencode-rig/README.md)
 
-AI-Rig gives Claude Code seven independently installable plugins for Python, ML, and open-source maintenance. Each one packages a bounded set of skills and, where useful, agents, rules, and hooks. Install the smallest set that solves today's problem; add the others when their workflow earns its place. For OpenCode, use the [OpenCode Rig](../plugins/opencode-rig/README.md) npm package instead.
+AI-Rig gives Claude Code seven independently installable plugins for Python, ML, and open-source maintenance. Each one packages a bounded set of skills and, where useful, agents, rules, and hooks.
+
+I'd start small: install the smallest set that solves today's problem, and add the others when their workflow earns its place. For OpenCode, use the [OpenCode Rig](../plugins/opencode-rig/README.md) npm package instead.
 
 Contributing or want internals? See [DEVELOPMENT.md](DEVELOPMENT.md).
 
@@ -49,7 +51,7 @@ Contributing or want internals? See [DEVELOPMENT.md](DEVELOPMENT.md).
 | [`codemap-py`](../plugins/codemap-py/README.md)       | Expensive or incomplete structural exploration of Python repositories                          | 6 skills, 6 optional registered Python hooks, and 1 shared hook helper      |
 | [`colab-session`](../plugins/colab-session/README.md) | GPU or TPU work on a machine that has no accelerator                                           | 2 skills and 2 JavaScript hook modules                                      |
 
-The counts above are source inventories, not marketing estimates. The complete names appear below so a missing README row is visible during review.
+These counts come from the source inventories, not from estimates. The complete names appear below, so a missing README row is easy to spot during review.
 
 ## 📦 Install
 
@@ -60,7 +62,7 @@ Prerequisites:
 - Foundry's setup and hooks additionally use Python 3.10+, `jq`, and Node.js.
 - Codemap-py's dispatcher requires CPython `>=3.11,<3.15`.
 
-Register the marketplace once, then install only the plugins you need:
+Register the marketplace once, then install only the plugins you need. Installing one plugin never pulls in the others:
 
 ```bash
 claude plugin marketplace add Borda/AI-Rig
@@ -72,7 +74,7 @@ claude plugin install codemap-py@borda-ai-rig
 claude plugin install colab-session@borda-ai-rig
 ```
 
-Start a fresh Claude session or run `/reload-plugins`. Run the corresponding setup skill for each installed plugin listed below:
+Plugins load at session start, so start a fresh Claude session or run `/reload-plugins`. Then run the corresponding setup skill for each installed plugin listed below:
 
 ```text
 /foundry:setup
@@ -91,7 +93,7 @@ Setup is per plugin, not a Foundry-only umbrella step:
 
 ## ⚡ First useful session
 
-Verify the configuration and choose one real task:
+A good first step is to check that the configuration is healthy, then pick one real task from your own work. Here are a few commands to start from:
 
 ```text
 /foundry:audit setup
@@ -102,11 +104,13 @@ Verify the configuration and choose one real task:
 /codemap-py:query-code rdeps mypackage.auth
 ```
 
-A bug fix can use Develop alone; a maintainer can install OSS without Research; Codemap-py is useful only while Python structure is unresolved. Companion workflows detect optional integrations and either use them, fall back transparently, or stop when the missing capability is essential.
+A bug fix can use Develop alone, and a maintainer can install OSS without Research. Codemap-py helps only while Python structure is unresolved.
+
+Companion workflows detect optional integrations and either use them, fall back transparently, or stop when the missing capability is essential. Keep what helps and change what doesn't.
 
 ## ♻️ Restore This Setup
 
-The public install path restores plugin files through Claude Code. Setup is the separate step that delivers rules and selected project-wide settings; it is safe to rerun after an upgrade.
+On a new machine, the steps below bring everything back. Claude Code restores the plugin files, and setup is the separate step that delivers rules and selected project-wide settings; it is safe to rerun after an upgrade.
 
 1. **Install the plugins you need** with the commands in [Install](#-install).
 2. **Start a fresh Claude session or reload plugins**, then run `/foundry:setup`, `/oss:setup`, `/develop:setup`, and `/research:setup` for every installed plugin that ships rules.
@@ -157,11 +161,13 @@ The seven Claude plugins are peers with closed, documented responsibilities:
 | Colab Session   | 2 shared Claude/Codex skills and 2 Claude hook modules                                                                                                                                   | Research can route GPU and TPU work through it when installed                                                                      |
 | bridge_CC-Codex | 7 Claude-side bridge skills for implement, advice, review, setup, and detached-job lifecycle; no hooks or loaded rules                                                                   | Calls Codex directly with explicit model, effort, budget, compact-envelope, and recursion contracts                                |
 
-Install independently. Foundry is a quality upgrade, not a prerequisite for the other plugins unless a specific skill says so. No plugin silently installs credentials, enables network access, publishes releases, or mutates remote GitHub state.
+Install independently. Foundry is a quality upgrade, not a prerequisite for the other plugins unless a specific skill says so.
+
+No plugin silently installs credentials, enables network access, publishes releases, or mutates remote GitHub state.
 
 ## 🔌 Recommended Add-ons
 
-Optional integrations are disabled or absent unless the user installs and enables their own toolchain. Each consuming workflow checks its own preconditions.
+These integrations are optional. They stay disabled or absent until you install and enable your own toolchain, and each workflow that uses one checks its own preconditions first.
 
 ### bridge_CC-Codex
 
@@ -206,7 +212,7 @@ These integrations remain user-managed; this repository does not provide credent
 | `/foundry:create`      | Co-create and write an artifact outline, then optionally delegate generation to `foundry:creator`.                                                   |
 | `/foundry:humanizer`   | Review prose for mechanical or synthetic patterns and propose a more natural edit without bypassing factual review.                                  |
 
-[Foundry's README](../plugins/cc_foundry/README.md) is the source for modes, flags, outputs, setup mutations, retention, troubleshooting, and cleanup.
+[Foundry's README](../plugins/cc_foundry/README.md) and its [`docs/`](../plugins/cc_foundry/docs/skills-maintenance.md) pages are the source for modes, flags, outputs, setup mutations, retention, troubleshooting, and cleanup.
 
 ### OSS: maintainer work
 
@@ -287,9 +293,11 @@ The bridge invokes the installed `codex` CLI directly; it does not require the r
 
 </details>
 
+<a id="-agents"></a>
+
 ## 🧩 Agents
 
-Agents provide narrow ownership; they are not a claim that every command always launches every agent. Skills select only relevant roles, and optional-agent routes disclose their fallback when a named specialist is unavailable.
+An agent is a specialist with one narrow area of ownership. That doesn't mean every command launches every agent: skills pick only the relevant roles, and optional-agent routes tell you their fallback when a named specialist is unavailable.
 
 <details>
 <summary><strong>Complete 16-agent roster and ownership map</strong></summary>
@@ -332,7 +340,9 @@ Routing notes:
 
 ## 📐 Rules and hooks
 
-Rules are delivered by setup and remain namespaced so plugins can install independently. Hooks register from each enabled plugin's manifest; users should not copy hook entries into `settings.json`.
+Rules are short instruction files that Claude reads as standing guidance. Setup delivers them, and they stay namespaced so plugins can install independently.
+
+Hooks are small scripts that run on session events. They register from each enabled plugin's manifest, so there's no need to copy hook entries into `settings.json`.
 
 ### Rule inventory
 
@@ -448,7 +458,7 @@ Example: editing `tests/test_transforms.py` auto-loads `python-testing.md` (matc
 
 ### Orchestration flow by skill
 
-Each skill follows a defined topology for how it composes agents:
+Each skill follows a fixed pattern for how it brings agents together. This table shows the pattern per skill:
 
 | Skill                 | Topology                                                                                                                                                                                          |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -601,7 +611,7 @@ Each mode enforces a validation gate *before* writing implementation code:
 
 ## 🧭 Native Claude Code skills
 
-Two capabilities below ship **natively with Claude Code** — not part of this repo's plugins (foundry / oss / develop / research / codemap-py). They work in any project, including this one, alongside the plugin skills above.
+Two helpful capabilities below ship **natively with Claude Code** — not part of this repo's plugins (foundry / oss / develop / research / codemap-py). They work in any project, including this one, alongside the plugin skills above.
 
 ### Skill auto-selection (the "skills advisor")
 
@@ -724,15 +734,15 @@ Hook behavior is summarized in [Hook inventory](#hook-inventory). The event-to-a
 
 - `task-log.js` keeps session-scoped runtime state in `/tmp/claude-state-<session>/` that `statusline.js` reads.
 - Global audit logs are appended to `~/.claude/logs/`: `invocations.jsonl`, `compactions.jsonl`, and `timings.jsonl`, each recording the project. Skill-specific logs are project-scoped.
-- Persistent handovers, compaction breadcrumbs, review state, and hook errors live in `<Claude config home>/state/projects/<readable-name>-<hash>/`. The config home comes from `CLAUDE_CONFIG_DIR` or defaults to `~/.claude`. Linked worktrees have separate stores. A moved or renamed checkout starts with an empty store, and existing checkout-local state stays in place without automatic migration. See [Foundry session](../plugins/cc_foundry/README.md#foundry-session) for the path key and one-time legacy notice.
+- Persistent handovers, compaction breadcrumbs, review state, and hook errors live in `<Claude config home>/state/projects/<readable-name>-<hash>/`. The config home comes from `CLAUDE_CONFIG_DIR` or defaults to `~/.claude`. Linked worktrees have separate stores. A moved or renamed checkout starts with an empty store, and existing checkout-local state stays in place without automatic migration. See [Foundry session](../plugins/cc_foundry/docs/skills-workflow.md#foundry-session) for the path key and one-time legacy notice.
 - `SessionEnd` removes session activity state and expires abandoned `.state-<32 hex digits>` files older than 30 days in the config-home project store. Hooks leave the checkout's `.claude/state/` intact. Foundry reports idle managed worktrees at session startup or resume.
-- RTK savings depend on the command and output, and compressed output still requires normal verification. See root [README → Optional integrations and add-ons](../README.md#optional-integrations-and-add-ons).
+- RTK savings depend on the command and output, and compressed output still requires normal verification. See root [README → Optional integrations and add-ons](../docs/guides/architecture.md#optional-integrations-and-add-ons).
 
 </details>
 
 ## 📊 Status Line
 
-Foundry's statusline.js is configured by /foundry:setup through the top-level statusLine setting. It renders two lines from the current hook payload and session-scoped state:
+The status line is the small bar at the bottom of your session. Foundry's statusline.js is configured by /foundry:setup through the top-level statusLine setting, and it renders two lines from the current hook payload and session-scoped state:
 
 ```text
 Line 1: model (effort) · project · billing · context bar · 💬 while processing
@@ -746,7 +756,7 @@ Line 2: ⚡ active skill · 🤖 active agents (including codex:*) · 🛠️ re
 
 ## 🤝 Integration with Codex
 
-→ Full architecture: [root README → How the packages compose](../README.md#how-the-packages-compose)
+→ Full architecture: [root README → How the packages compose](../docs/guides/architecture.md#how-the-packages-compose)
 
 → Install: see [Recommended Add-ons → bridge_CC-Codex](#-recommended-add-ons)
 
@@ -803,7 +813,7 @@ Runtime artifacts live at project root in dot-prefixed dirs — separate from ve
 
 ## 🔗 How the plugins compose
 
-The packages are peers, not a hidden dependency chain:
+The packages are peers, not a hidden dependency chain. In practice, that means:
 
 - Foundry adds the richest Claude specialist roster and configuration lifecycle. OSS, Develop, and Research can use those specialists when available and disclose a general-purpose fallback when they are not.
 - Codemap-py adds structural evidence when the affected Python surface is uncertain. A complete Codemap query still needs runtime or test evidence for behavior.
@@ -828,7 +838,7 @@ Typical paths (use fewer steps when the evidence is already available):
 
 ## ⬆️ Update, remove, and source checkouts
 
-Update installed plugins with the current Claude Code plugin commands:
+Updating is one command per plugin. Use the current Claude Code plugin commands:
 
 ```bash
 claude plugin update foundry@borda-ai-rig
@@ -841,7 +851,11 @@ claude plugin update colab-session@borda-ai-rig
 
 Run `/foundry:setup`, `/oss:setup`, `/develop:setup`, or `/research:setup` again after updating the corresponding plugin. Remove a plugin with `claude plugin uninstall <plugin>` (for example, `claude plugin uninstall foundry`), then follow its README if you also want to remove setup-created links or settings.
 
-Marketplace installation is the public path. A repository checkout also provides `make sync-claude`, but that command installs from the pushed GitHub remote rather than the dirty local worktree. It is a deliberate maintainer restore path, not a local preview command.
+Marketplace installation is the public path. A repository checkout also provides `make sync-claude`, but that command installs from the pushed GitHub remote rather than the dirty local worktree.
+
+It is a deliberate maintainer restore path, not a local preview command.
+
+If something here helped, or didn't, feedback and contributions are welcome through the repository's issues and the [root README](../README.md). Try one plugin first, then adjust the setup to fit your work.
 
 ## 🏗️ Source of truth
 

@@ -13,7 +13,8 @@ selectable on its own via ``--check``:
 2. ``bin-refs`` — **bin/ script references**: any backtick token ending in ``.py`` or
    ``.sh`` that appears either on a line mentioning ``bin/`` or as an explicit
    ``plugins/<plugin>/bin/<name>`` path must exist in the plugin's ``bin/``
-   directory. Catches the sh→py migration drift where README kept the old names.
+   directory. The README's ``docs/*.md`` detail pages are scanned the same way;
+   the version marker stays README-only. Catches the sh→py migration drift where README kept the old names.
 
 Both are facts about the source tree, so either alone drives exit code 1. A bare
 invocation runs both and behaves exactly as it did before the split.
@@ -197,14 +198,17 @@ def check_plugin(plugin_dir: Path, kinds: set[FindingKind] | None = None) -> lis
         # legitimately live in tests/ or a skill dir. Drift = referenced nowhere.
         existing = {p.name for p in plugin_dir.rglob("*.py") if "__pycache__" not in p.parts}
         existing |= {p.name for p in plugin_dir.rglob("*.sh")}
-        for script in sorted(_referenced_scripts(text, plugin_dir.name)):
-            if script not in existing:
-                findings.append(
-                    Finding(
-                        FindingKind.BIN_REFS,
-                        f"{readme}: references script `{script}` — not found anywhere in {plugin_dir}",
+        # Detail pages under docs/ carry the text a slim README links to, so they are checked like the README itself.
+        for page in [readme, *sorted((plugin_dir / "docs").glob("*.md"))]:
+            page_text = text if page == readme else page.read_text(encoding="utf-8")
+            for script in sorted(_referenced_scripts(page_text, plugin_dir.name)):
+                if script not in existing:
+                    findings.append(
+                        Finding(
+                            FindingKind.BIN_REFS,
+                            f"{page}: references script `{script}` — not found anywhere in {plugin_dir}",
+                        )
                     )
-                )
     return findings
 
 

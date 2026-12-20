@@ -1,6 +1,22 @@
 # Development and release verification
 
-`bridge_CC-Codex` is a standalone Python 3.10+ plugin package. Its normalized plugin identifier is `bridge`; both manifests must keep that name and the same version. Its Claude Code manifest is `.claude-plugin/plugin.json`; its Codex manifest is `.codex-plugin/plugin.json`; its Codex reverse-transport declaration is `.codex-mcp.json`. Claude Code has no MCP declaration at all -- the plugin ships no `.mcp.json`, since Claude Code auto-discovers any file by that literal name at a plugin's root and the Claude-to-Codex direction needs no MCP.
+`bridge_CC-Codex` is a standalone Python 3.10+ plugin package. Its normalized plugin identifier is `bridge`; both manifests must keep that name and the same version.
+
+| At a glance |  |
+| -- | -- |
+| Use when | Changing the bridge runtime, or verifying a release |
+| Covers | Source layout, local checks, behavioral verification, reference notes |
+| Related | [Operations](operations.md), [Security](security.md) |
+
+| Manifest | File |
+| -- | -- |
+| Claude Code | `.claude-plugin/plugin.json` |
+| Codex | `.codex-plugin/plugin.json` |
+| Codex reverse-transport declaration | `.codex-mcp.json` |
+
+> [!NOTE]
+>
+> Claude Code has no MCP declaration at all -- the plugin ships no `.mcp.json`, since Claude Code auto-discovers any file by that literal name at a plugin's root and the Claude-to-Codex direction needs no MCP.
 
 ## Source layout
 
@@ -49,15 +65,80 @@ $disposablePackageDirectory = Join-Path $disposableParentDirectory "bridge"
 & python plugins/bridge_cc-codex/scripts/validate_package.py $disposablePackageDirectory
 ```
 
-The package validator rejects symlinks, private artifact directories, private absolute paths, malformed JSON, missing runtime closure, unresolved manifest paths, and version mismatches. The disposable build excludes tests, caches, `.DS_Store`, and temporary bridge state. The public envelope must remain compact: decisions, blockers, and remaining work belong in public fields, while bounded peer `details` belong only in the bounded transcript with workspace-relative transcript and incident references returned as metadata. The setup result is validated independently and carries only credential-free lifecycle evidence; sensitive authentication output is never an artifact.
+The package validator rejects:
+
+- symlinks
+- private artifact directories
+- private absolute paths
+- malformed JSON
+- missing runtime closure
+- unresolved manifest paths
+- version mismatches
+
+Package and envelope contracts:
+
+- The disposable build excludes tests, caches, `.DS_Store`, and temporary bridge state.
+- The public envelope must remain compact: decisions, blockers, and remaining work belong in public fields.
+- Bounded peer `details` belong only in the bounded transcript, with workspace-relative transcript and incident references returned as metadata.
+- The setup result is validated independently and carries only credential-free lifecycle evidence; sensitive authentication output is never an artifact.
 
 ## Behavioral verification
 
-When changing the bridge runtime, add or update a public-contract test that would fail under a plausible incorrect implementation, then run the complete plugin suite. Exercise both directions where the change affects transport, and inspect the compact returned envelope plus `.temp/bridge` artifacts for timeout, refusal, authentication, and partial-result behavior. For setup changes, test the default `all/peer/auto/prompt` plan; exact action/workspace/state binding; expiry and success/failure replay rejection; cross-workspace locking; non-symlink user-state records; post-configuration reinspection; safe denial; no-capture authentication; approval-bound live verification; rollback boundaries; `bridge_status`; explicit two-form workspace binding, stale binding identities, cancellation, directory retargeting, installed cache guards; and sync's static-only dispatch. Live setup probes are optional and require explicit operator approval because they invoke authenticated provider inference; static setup alone does not verify provider or schema compatibility.
+When changing the bridge runtime, add or update a public-contract test that would fail under a plausible incorrect implementation, then run the complete plugin suite.
 
-Before a release, verify both host manifests, the `.codex-mcp.json` plugin-relative `cwd: "."` and `bin/bridge_mcp.py` script arguments, that no `.mcp.json` ships at the plugin root, the five MCP tool schemas, the setup-result schema, the version in `CHANGELOG.md`, and the install-shaped package. Confirm ordinary sync invokes only the direct static doctor and that no setup path stores authentication material. Remote marketplace publication and host installation remain operator-owned actions after these local gates pass.
+- Exercise both directions where the change affects transport.
+- Inspect the compact returned envelope plus `.temp/bridge` artifacts for timeout, refusal, authentication, and partial-result behavior.
 
-The standalone `bin/bridge_consent.py` stage tests native user configuration only in disposable homes: absent/check/decline and unapproved noninteractive paths never grant; `grant --approve` with closed stdin works only with a one-time token minted by `issue-token` from a terminal, preserves unrelated TOML and is recognized by the next `check`, while a missing, wrong, expired or reused token and a piped `issue-token` never grant; the flag is rejected with `check` or `revoke`, even when consent exists. Repeated grant is idempotent; interactive revoke removes only the owned block; drift and unsafe files fail closed. The installed-shape scenario also grants with the explicit flag and checks the resulting consent. Skill contract tests retain explicit user-flag provenance and separate setup approvals. The repository policy-sync regression grants, synchronizes, revokes and synchronizes again to prove consent preservation without resurrection. These local checks do not establish a live native reviewer decision.
+For setup changes, test:
+
+- the default `all/peer/auto/prompt` plan
+- exact action/workspace/state binding
+- expiry and success/failure replay rejection
+- cross-workspace locking
+- non-symlink user-state records
+- post-configuration reinspection
+- safe denial
+- no-capture authentication
+- approval-bound live verification
+- rollback boundaries
+- `bridge_status`
+- explicit two-form workspace binding, stale binding identities, cancellation, directory retargeting, installed cache guards
+- sync's static-only dispatch
+
+> [!NOTE]
+>
+> Live setup probes are optional and require explicit operator approval because they invoke authenticated provider inference; static setup alone does not verify provider or schema compatibility.
+
+## Release verification
+
+Before a release, verify:
+
+- both host manifests
+- the `.codex-mcp.json` plugin-relative `cwd: "."` and `bin/bridge_mcp.py` script arguments
+- that no `.mcp.json` ships at the plugin root
+- the five MCP tool schemas
+- the setup-result schema
+- the version in `CHANGELOG.md`
+- the install-shaped package
+
+Then confirm ordinary sync invokes only the direct static doctor and that no setup path stores authentication material. Remote marketplace publication and host installation remain operator-owned actions after these local gates pass.
+
+## Consent helper tests
+
+The standalone `bin/bridge_consent.py` stage tests native user configuration only in disposable homes.
+
+- Absent/check/decline and unapproved noninteractive paths never grant.
+- `grant --approve` with closed stdin works only with a one-time token minted by `issue-token` from a terminal, preserves unrelated TOML and is recognized by the next `check`.
+- A missing, wrong, expired or reused token and a piped `issue-token` never grant.
+- The flag is rejected with `check` or `revoke`, even when consent exists.
+- Repeated grant is idempotent; interactive revoke removes only the owned block; drift and unsafe files fail closed.
+- The installed-shape scenario also grants with the explicit flag and checks the resulting consent.
+- Skill contract tests retain explicit user-flag provenance and separate setup approvals.
+- The repository policy-sync regression grants, synchronizes, revokes and synchronizes again to prove consent preservation without resurrection.
+
+> [!NOTE]
+>
+> These local checks do not establish a live native reviewer decision.
 
 ## Reference: MCP declaration and Claude `.mcp.json`
 

@@ -125,13 +125,18 @@ def test_clean_tree_exception_preserves_existing_safeguards() -> None:
 
 def test_readme_explains_the_combined_change_set_exception() -> None:
     """Users can discover the clean-tree exception beside the co-pilot integration flag."""
-    lines = (_PLUGIN / "README.md").read_text(encoding="utf-8").splitlines()
-    assert any(
-        line.startswith("- `--codex` co-pilot")
-        and "clean-tree step of the Write-Delegation Checklist" in line
-        and "one combined change set" in line
-        for line in lines
+    lines = (_PLUGIN / "docs" / "run-and-verify.md").read_text(encoding="utf-8").splitlines()
+    start = next(
+        i
+        for i, line in enumerate(lines)
+        if line.startswith("- `--codex` co-pilot") and "clean-tree step of the Write-Delegation Checklist" in line
     )
+    detail = []
+    for line in lines[start + 1 :]:
+        if not line.startswith("  - "):
+            break
+        detail.append(line.strip())
+    assert any("one combined change set" in item for item in detail)
 
 
 class TestQuotaStop:
@@ -372,13 +377,13 @@ class TestQuotaLift:
 
 def test_readme_explains_the_quota_stop() -> None:
     """Users learn that a Codex quota stop ends the co-pilot for the run while the loop continues."""
-    lines = _lines(_PLUGIN / "README.md")
+    lines = _lines(_PLUGIN / "docs" / "run-and-verify.md")
     assert any(line.startswith("- `--codex` co-pilot") and "`quota-exhausted`" in line for line in lines)
 
 
 def test_readme_explains_the_quota_lift() -> None:
     """Users learn how to re-enable Codex after topping up: resume the same run with ``--codex`` typed again."""
-    lines = _lines(_PLUGIN / "README.md")
+    lines = _lines(_PLUGIN / "docs" / "run-and-verify.md")
     start = next(
         i for i, line in enumerate(lines) if line.startswith("- `--codex` co-pilot") and "`quota-exhausted`" in line
     )

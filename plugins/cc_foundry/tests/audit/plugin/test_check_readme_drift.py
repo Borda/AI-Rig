@@ -60,6 +60,23 @@ def both_modes_plugin(tmp_path: Path) -> Path:
 class TestCheckPlugin:
     """``check_plugin`` reports README facts that disagree with disk."""
 
+    def test_bin_reference_on_a_docs_page_is_checked(self, tmp_path: Path) -> None:
+        """A script named only in a ``docs/`` page drifts like one named in the README.
+
+        The slim README links its detail pages, so a stale reference there must not pass unseen: the finding names the
+        docs page, and a page whose reference exists on disk stays clean.
+        """
+        plugin = _make_plugin(tmp_path, version="1.0.0", readme="Current version: `1.0.0`.\n", bin_scripts=("kept.py",))
+        docs = plugin / "docs"
+        docs.mkdir()
+        (docs / "helpers.md").write_text("Shared bin/ scripts: `kept.py`, `gone.py`.\n", encoding="utf-8")
+
+        findings = crd.check_plugin(plugin)
+
+        assert [f.kind for f in findings] == [crd.FindingKind.BIN_REFS]
+        assert "helpers.md" in findings[0].message
+        assert "gone.py" in findings[0].message
+
     @pytest.mark.parametrize(
         ("readme", "bin_scripts"),
         [

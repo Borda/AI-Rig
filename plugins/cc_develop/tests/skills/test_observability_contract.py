@@ -262,33 +262,15 @@ _FIX_GATE_EQUIVALENTS = {
 _VISIBLE_EQUIVALENTS = {
     # The plan lifecycle now makes separate feasibility opt-in and routes unknown causes to debug before planning.
     # Preserve the plan artifact and terminal summary for implementation work, plus the explicit diagnostic handoff.
+    "docs/how-it-works.md": {
+        # The round description became a numbered list.
+        "Each round challenges and collects findings, reports the cumulative old/new table, resolves": (
+            "1. Challenges and collects findings.",
+            "2. Reports the cumulative old/new table.",
+            "3. Resolves feasible authorized findings and escalates unfixable `security`/`critical`/`high` findings.",
+        ),
+    },
     "README.md": {
-        "Plan -> .plans/active/plan_extract-data-loading-dataloader.md": (
-            "Plan -> .plans/active/plan-extract-data-loading-dataloader-<ts>.md",
-        ),
-        "Plan -> .plans/active/plan_<slug>.md": ("Plan -> .plans/active/plan-<slug>-<ts>.md",),
-        '/develop:refactor "extract data loading into a dedicated DataLoader class" --plan': (
-            '/develop:refactor <target> "extract data loading into a dedicated DataLoader class" --plan',
-        ),
-        '/develop:refactor "extract request parsing into a dedicated middleware layer" --plan': (
-            '/develop:refactor src/gateway/ "extract request parsing into a dedicated middleware layer" --plan',
-        ),
-        "| `.developments/<timestamp>/`   | Checkpoint files for resumable feature/fix/refactor sessions": (
-            "| `.developments/<timestamp>/` | Feature/fix/refactor checkpoint evidence;",
-        ),
-        "**Checkpoint and resume**: creates `.developments/<timestamp>/checkpoint.md` after each step.": (
-            "**Checkpoint**: creates `.developments/<timestamp>/checkpoint.md` after each step as run evidence.",
-            "A new invocation starts fresh; it does not resume from an untagged checkpoint.",
-        ),
-        "4. **Hand off to fix**: writes diagnosis file to `.plans/active/debug_<slug>.md`, emits `->": (
-            "writes diagnosis file to `.plans/active/debug_<slug>.md`, adding `-2`, `-3`, etc.",
-            "emits `-> /develop:fix --diagnosis <path>`",
-            "fix still verifies the regression gate",
-        ),
-        "`feature`, `fix`, `refactor` write checkpoint file to `.developments/<timestamp>/checkpoint.md`": (
-            "`feature`, `fix`, `refactor` write `.developments/<timestamp>/checkpoint.md` after each major step as run evidence.",
-            "A new invocation starts fresh; stale untagged checkpoints do not trigger a resume offer.",
-        ),
         "`plan` reads codebase, classifies task, identifies affected files, estimates complexity, runs": (
             "`plan` reads the codebase, classifies the task, identifies affected files and estimates complexity.",
             "For feature, fix and refactor work it writes a structured plan to `.plans/active/`",
@@ -303,6 +285,19 @@ _VISIBLE_EQUIVALENTS = {
             "Agent review   : plan challenge completed; separate feasibility review not requested",
             '-> /develop:refactor <target> "extract data loading into a dedicated DataLoader class" --plan .plans/active/plan-extract-data-loading-dataloader-<ts>.md when ready',
         ),
+        "Plan -> .plans/active/plan_extract-data-loading-dataloader.md": (
+            "Plan -> .plans/active/plan-extract-data-loading-dataloader-<ts>.md",
+        ),
+        '/develop:refactor "extract data loading into a dedicated DataLoader class" --plan': (
+            '/develop:refactor <target> "extract data loading into a dedicated DataLoader class" --plan',
+        ),
+    },
+    "docs/plan-and-build.md": {
+        "Plan -> .plans/active/plan_<slug>.md": ("Plan -> .plans/active/plan-<slug>-<ts>.md",),
+        "**Checkpoint and resume**: creates `.developments/<timestamp>/checkpoint.md` after each step.": (
+            "**Checkpoint**: creates `.developments/<timestamp>/checkpoint.md` after each step as run evidence.",
+            "A new invocation starts fresh; it does not resume from an untagged checkpoint.",
+        ),
         "2. Writes structured plan to `.plans/active/<slug>.md`": (
             "Otherwise write a structured plan to `.plans/active/plan-<slug>-<ts>.md`.",
             "Unknown root cause: recommend `/develop:debug <goal>`",
@@ -313,6 +308,29 @@ _VISIBLE_EQUIVALENTS = {
             "Plan -> .plans/active/plan-<slug>-<ts>.md",
             '-> /develop:feature|fix "<goal>" --plan <PLAN_FILE> when ready',
             '-> /develop:refactor <target> "<goal>" --plan <PLAN_FILE> when ready',
+        ),
+    },
+    "docs/workflows.md": {
+        '/develop:refactor "extract request parsing into a dedicated middleware layer" --plan': (
+            '/develop:refactor src/gateway/ "extract request parsing into a dedicated middleware layer" --plan',
+        ),
+    },
+    "docs/configuration.md": {
+        "| `.developments/<timestamp>/`   | Checkpoint files for resumable feature/fix/refactor sessions": (
+            "| `.developments/<timestamp>/` | Feature/fix/refactor checkpoint evidence;",
+        ),
+    },
+    "docs/debug-review-setup.md": {
+        "4. **Hand off to fix**: writes diagnosis file to `.plans/active/debug_<slug>.md`, emits `->": (
+            "writes diagnosis file to `.plans/active/debug_<slug>.md`, adding `-2`, `-3`, etc.",
+            "emits `-> /develop:fix --diagnosis <path>`",
+            "fix still verifies the regression gate",
+        ),
+    },
+    "docs/troubleshooting.md": {
+        "`feature`, `fix`, `refactor` write checkpoint file to `.developments/<timestamp>/checkpoint.md`": (
+            "`feature`, `fix`, `refactor` write `.developments/<timestamp>/checkpoint.md` after each major step as run evidence.",
+            "A new invocation starts fresh; stale untagged checkpoints do not trigger a resume offer.",
         ),
     },
     "skills/review/SKILL.md": {

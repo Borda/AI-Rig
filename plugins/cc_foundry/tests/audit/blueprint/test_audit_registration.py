@@ -179,13 +179,14 @@ class TestDocumentationGates:
 
     @pytest.mark.parametrize("plugin", PLUGINS)
     def test_verifier_is_named_in_every_plugin_readme(self, plugin: str) -> None:
-        """Each plugin ships the verifier, so each plugin's README has to say so.
+        """Each plugin ships the verifier, so each plugin's README or its docs pages have to say so.
 
         ``check_orphaned_bin.py`` is satisfied by a single mention anywhere under the owning plugin, which would leave
         three READMEs silent about a script their users have installed.
         """
-        readme = (REPO_ROOT / "plugins" / plugin / "README.md").read_text(encoding="utf-8")
-        assert "verify_blueprint_audit.py" in readme
+        plugin_dir = REPO_ROOT / "plugins" / plugin
+        pages = [plugin_dir / "README.md", *sorted((plugin_dir / "docs").glob("*.md"))]
+        assert any("verify_blueprint_audit.py" in page.read_text(encoding="utf-8") for page in pages)
 
     @pytest.mark.parametrize("encoding", ["cp1252", "ascii"])
     def test_orphaned_bin_success_output_is_encoding_safe(self, encoding: str, tmp_path: Path) -> None:

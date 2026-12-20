@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.94.1
+
+- **Audit reads plugin detail pages**: the README drift check now also scans a plugin's `docs/*.md` pages for `bin/` script references that no longer exist, so a slimmed README that links its detail pages cannot hide stale references there. Check 41 (LLM-first formatting) skips those user-documentation pages, like it already skipped READMEs. Check 24 (skill sequence compatibility) now also checks the workflow chains written on those pages and in the root guides, so a renamed skill in a moved sequence is flagged instead of passing silently.
+
 ## 0.94.0
 
 - **Session-end expiry stays inside Foundry's own folders**: the 30-day sweep now acts only in an artifact root that carries a `.foundry-owned` marker, which Foundry adds once the root holds its own run layout (timestamped run folders, `pr-<N>` review folders, or `bridge`, `colab`, `gh`, `codemap` folders). Other content under `.cache`, `.temp`, `.experiments` or `.developments`, such as model weights or another tool's results, and `.plans/blueprint` are no longer deleted; delete the marker to stop expiry in a root. Existing run folders in marked roots expire as before.

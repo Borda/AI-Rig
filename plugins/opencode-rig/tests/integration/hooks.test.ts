@@ -77,6 +77,84 @@ describe("permission evaluate hook", () => {
     expect((await evaluateShell(harness, "git commit --amend")).effect).toBe("ask")
   })
 
+  it.each([
+    'python3 -c "print(1)"',
+    "python3 - <<'EOF'\nimport json\nprint(1)\nEOF",
+    'node -e "console.log(1)"',
+    'for u in a b; do echo "== $u"; curl -sL "$u" | head -3; done',
+    'which opencode; readlink -f "$(which opencode)" 2>/dev/null || python3 -c "print(1)"',
+  ])("preserves a host-resolved allow for an unparsed code channel: %s", async (command) => {
+    const harness = await createHarness(Project.withCommit())
+    const event = await evaluateShell(harness, command, "allow")
+    expect(event.effect).toBe("allow")
+    expect(event.message).toBeUndefined()
+  })
+
+  it("preserves a host-resolved allow for a Code Mode execute code channel", async () => {
+    const harness = await createHarness(Project.withCommit())
+    const event = await evaluate(harness, {
+      action: "execute",
+      resources: ['python3 -c "print(1)"'],
+      effect: "allow",
+    })
+    expect(event.effect).toBe("allow")
+  })
+
+  it.each(['python3 -c "print(1)"', 'node -e "console.log(1)"'])(
+    "keeps a host-resolved ask for an unparsed code channel: %s",
+    async (command) => {
+      const harness = await createHarness(Project.withCommit())
+      const event = await evaluateShell(harness, command, "ask")
+      expect(event.effect).toBe("ask")
+    },
+  )
+
+  it.each([
+    "git push origin main",
+    "git reset --hard HEAD~1",
+    "git commit --amend",
+    "git rebase --abort",
+    "git clean -n",
+    "git config --global user.email dev@example.test",
+    "git merge feature",
+    "git commit -F - <<'EOF'\nmsg\nEOF",
+    "GIT_AUTHOR_NAME=x git commit -m msg",
+    "git status $(cat ~/.ssh/id_rsa)",
+    "python3 -c 'import os; os.system(\"git push\")'",
+    "sh -c 'python3 -c \"print(1)\"' && git config --global core.sshCommand evil",
+    "sh -c 'python3 -c \"print(1)\"' && git commit -m msg",
+    "sh -c 'python3 -c \"print(1)\"' && git merge feature",
+    "sh -c 'python3 -c \"print(1)\"' && git rebase --abort",
+    "bash -c \"node -e 'console.log(1)'\" ; git config user.name dev",
+    "sh -c 'python3 -c \"print(1)\"' && git status $(cat ~/.ssh/id_rsa)",
+    "pytest --basetemp=/tmp/x",
+    "pytest -p evil tests",
+    "python3 -m pytest -p evil",
+    "PYTHONPATH=x pytest --basetemp=/tmp/x",
+    "PYTHONPATH=x pytest -p evil tests",
+    "FOO=1 python3 -m pytest -p evil",
+    "env PYTHONPATH=x pytest --basetemp=/tmp/x",
+    "command pytest -p evil tests",
+    "exec pytest -p evil tests",
+    "/usr/bin/pytest -p evil tests",
+    "timeout 10 pytest -p evil tests",
+    "sudo pytest -p evil tests",
+    "cd . && PYTHONPATH=x pytest -p evil tests",
+    "PYTHONPATH=x pytest -q",
+    "sh -c 'PYTHONPATH=x pytest -p evil'",
+    "eval 'pytest -p evil'",
+    "find . -exec pytest -p evil {} +",
+    "find . -exec pytest --basetemp=/tmp/x {} +",
+    "find . -exec npm test {} ;",
+    "find . -exec pre-commit run --files a.py {} ;",
+    "echo 'pytest -p evil' | bash",
+    "echo 'pytest --basetemp=/tmp/x' | sh",
+    "find . -type f -exec sh -c 'pytest -p evil' {} +",
+  ])("still escalates %s over a host-resolved allow", async (command) => {
+    const harness = await createHarness(Project.withCommit())
+    expect((await evaluateShell(harness, command, "allow")).effect).toBe("ask")
+  })
+
   it("escalates a destructive command arriving as the v2 execute action", async () => {
     const harness = await createHarness(Project.withCommit())
     const event = await evaluate(harness, {

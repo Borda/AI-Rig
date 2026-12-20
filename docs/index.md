@@ -4,32 +4,36 @@ description: Evidence-first Claude Code and Codex plugins for Python, ML, and op
 
 # Borda's AI-Rig
 
-AI-Rig packages recurring Python, ML, and open-source work as explicit Claude Code and Codex workflows. It helps teams establish scope before editing, preserve evidence across specialist handoffs, and review the result against measurable gates.
+I built AI-Rig to package recurring Python, ML, and open-source work as explicit Claude Code and Codex workflows. It helps you establish scope before editing, preserve evidence across specialist handoffs, and review the result against measurable gates.
 
-The plugins are used daily in active development and maintenance, which gives their workflow contracts and recovery paths sustained operational exercise. Foundry and Codex Rig calibration use synthetic instruction cases; operational use and synthetic calibration are complementary strengths, not guarantees that every model output is correct.
+A few terms you'll meet: an agent is a specialist with one defined role, a skill is a slash command that runs one workflow, a rule is a standing instruction the host loads, and a hook is a script the host runs on an event.
 
-Nine packages serve three runtimes: seven marketplace plugins for Claude Code, four for Codex, and one npm plugin for OpenCode, with Codemap-py, bridge_CC-Codex, and colab-session shared by Claude Code and Codex. Install the smallest set that solves the current task.
+I use the plugins daily in active development and maintenance, which gives their workflow contracts and recovery paths sustained operational exercise. Foundry and Codex Rig calibration (scoring how well instructions are followed) use synthetic instruction cases; operational use and synthetic calibration are complementary strengths, not guarantees that every model output is correct.
+
+Nine packages serve three runtimes: seven marketplace plugins for Claude Code, four for Codex, and one npm plugin for OpenCode, with Codemap-py, bridge_CC-Codex, and colab-session shared by Claude Code and Codex. Start with the smallest set that solves the task in front of you, then add more as you need them.
+
+![AI-Rig: nine packages across the Claude Code, Codex and OpenCode runtimes (animated)](assets/images/rig-architecture.svg)
 
 ## Two answers you can check first
 
-Both work before you pick a host, grant access or spend money.
+If you're curious but not ready to commit, both of these work before you pick a host, grant access or spend money.
 
 - **"If I change this module, what else should I read?"** Index a Python tree and list who imports one module with two local commands, no account or API key. The [Flask comparison](gallery/codemap-py.md) shows the commands, their output and where plain text search found less or the same; for a known literal name, text search is often enough. Importer lists do not say which tests pass, and dynamic imports stay invisible. To install it as a plugin, follow the [Codemap-py guide](codemap-py.md).
 - **"Would another model catch something I missed?"** Read a recorded [Bridge review](gallery/bridge-review.md): the request, the findings, the independent check of the top finding, and what stayed unchecked. The [advice example](gallery/bridge-advise.md) does the same for a design question, and the [observed costs](gallery/cost-envelopes.md) show what real calls took, with "not recorded" where a run kept no figure. Reading these sends nothing anywhere. A fresh call sends the files you name to the other provider's account and can be billed; the [Bridge guide](bridge_cc-codex.md) explains direction, context and approvals first.
 
 ## Choose a package
 
-| Need                                                                           | Package                                  | What it contributes                                                                                                   |
-| ------------------------------------------------------------------------------ | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Maintain Claude configuration, routing, reusable guidance, and session lessons | [🏭 Foundry](cc_foundry.md)              | 11 skills, 10 specialist agents, 13 rules, and event-driven hooks                                                     |
-| Triage issues, review PRs, resolve feedback, and assess release readiness      | [🌱 OSS](cc_oss.md)                      | 5 maintainer skills and 4 agents, with human-owned public actions                                                     |
-| Plan, build, fix, refactor, debug, or review Python changes                    | [🛠️ Develop](cc_develop.md)              | 7 validate-first skills with explicit reproduction and acceptance gates                                               |
-| Ground and run reviewable ML experiments                                       | [🔬 Research](cc_research.md)            | 10 skills and 2 agents covering literature, design, execution, verification, ablation, retrospective, and Kaggle work |
-| Answer structural Python questions from a local index                          | [🗂️ Codemap-py](codemap-py.md)           | 6 skills shared by Claude Code and Codex                                                                              |
-| Run evidence-first engineering workflows in Codex                              | [🤖 Codex Rig](codex-rig.md)             | 15 workflow skills, 1 lifecycle manager, and 15 role cards                                                            |
-| Run evidence-first workflows, gates, and Git guardrails in OpenCode            | [⚡ OpenCode Rig](opencode-rig.md)       | 11 workflow skills, 10 tools, 8 role agents, an adversarial loop, and an npm-installable TypeScript package           |
-| Hand bounded implement, advise, and review calls between Claude Code and Codex | [🌉 bridge_CC-Codex](bridge_cc-codex.md) | 3 bridge verbs in both directions with explicit models, budgets, compact envelopes, and recursion safety              |
-| Run GPU or TPU work on Google Colab when this machine has no accelerator       | [☁️ colab-session](colab-session.md)     | 3 skills for setup, read-only status and approved runs with verified release                                          |
+| Need                                                                           | Runs in                                                                                                                                                                                                                                      | Package                                  | What it contributes                                                                                                   |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Maintain Claude configuration, routing, reusable guidance, and session lessons | [![Claude Code](https://img.shields.io/badge/Claude_Code-plugins-D97757)](https://code.claude.com/docs/en/discover-plugins)                                                                                                                  | [🏭 Foundry](cc_foundry.md)              | 11 skills, 10 specialist agents, 17 rules, and event-driven hooks                                                     |
+| Triage issues, review PRs, resolve feedback, and assess release readiness      | [![Claude Code](https://img.shields.io/badge/Claude_Code-plugins-D97757)](https://code.claude.com/docs/en/discover-plugins)                                                                                                                  | [🌱 OSS](cc_oss.md)                      | 5 maintainer skills and 4 agents, with human-owned public actions                                                     |
+| Plan, build, fix, refactor, debug, or review Python changes                    | [![Claude Code](https://img.shields.io/badge/Claude_Code-plugins-D97757)](https://code.claude.com/docs/en/discover-plugins)                                                                                                                  | [🛠️ Develop](cc_develop.md)              | 7 validate-first skills with explicit reproduction and acceptance gates                                               |
+| Ground and run reviewable ML experiments                                       | [![Claude Code](https://img.shields.io/badge/Claude_Code-plugins-D97757)](https://code.claude.com/docs/en/discover-plugins)                                                                                                                  | [🔬 Research](cc_research.md)            | 10 skills and 2 agents covering literature, design, execution, verification, ablation, retrospective, and Kaggle work |
+| Answer structural Python questions from a local index                          | [![Claude Code](https://img.shields.io/badge/Claude_Code-plugins-D97757)](https://code.claude.com/docs/en/discover-plugins) [![Codex](https://img.shields.io/badge/Codex-plugins-10A37F)](https://developers.openai.com/codex/cli/reference) | [🗂️ Codemap-py](codemap-py.md)           | 6 skills shared by Claude Code and Codex                                                                              |
+| Run evidence-first engineering workflows in Codex                              | [![Codex](https://img.shields.io/badge/Codex-plugins-10A37F)](https://developers.openai.com/codex/cli/reference)                                                                                                                             | [🤖 Codex Rig](codex-rig.md)             | 15 workflow skills, 1 lifecycle manager, and 15 role cards                                                            |
+| Run evidence-first workflows, gates, and Git guardrails in OpenCode            | [![OpenCode](https://img.shields.io/badge/OpenCode-plugin-111827)](https://opencode.ai)                                                                                                                                                      | [⚡ OpenCode Rig](opencode-rig.md)       | 11 workflow skills, 12 tools, 8 role agents, an adversarial loop, and an npm-installable TypeScript package           |
+| Hand bounded implement, advise, and review calls between Claude Code and Codex | [![Claude Code](https://img.shields.io/badge/Claude_Code-plugins-D97757)](https://code.claude.com/docs/en/discover-plugins) [![Codex](https://img.shields.io/badge/Codex-plugins-10A37F)](https://developers.openai.com/codex/cli/reference) | [🌉 bridge_CC-Codex](bridge_cc-codex.md) | 3 bridge verbs in both directions with explicit models, budgets, compact envelopes, and recursion safety              |
+| Run GPU or TPU work on Google Colab when this machine has no accelerator       | [![Claude Code](https://img.shields.io/badge/Claude_Code-plugins-D97757)](https://code.claude.com/docs/en/discover-plugins) [![Codex](https://img.shields.io/badge/Codex-plugins-10A37F)](https://developers.openai.com/codex/cli/reference) | [☁️ colab-session](colab-session.md)     | 3 skills for setup, read-only status and approved runs with verified release                                          |
 
 ## Complete skill inventory
 
@@ -49,7 +53,7 @@ The package pages document every skill's arguments, prerequisites, outputs, stop
 
 ## Install for Claude Code
 
-Use a current Claude Code release with plugin support. Register the marketplace once, then install only the packages you need:
+Use a current Claude Code release with plugin support. Register the marketplace once, then install only the packages you need; the block below lists all seven, but one is a fine start:
 
 ```bash
 claude plugin marketplace add Borda/AI-Rig
@@ -147,7 +151,7 @@ Colab Session checks local readiness for GPU and TPU work on Google Colab. The r
 
 ## Practical sequences
 
-Use the shortest sequence that closes the real uncertainty.
+Each sequence below chains a few commands so every step hands evidence to the next. Use the shortest one that closes the real uncertainty.
 
 Bug report to verified fix in Claude Code:
 
@@ -212,4 +216,4 @@ Background writing on the ideas behind AI-Rig, by its author. More posts: [Mediu
 
 The source of truth lives under `plugins/`, one package per directory. A public skill, agent, role, rule, hook, flag, prerequisite, output, or limitation change is incomplete until the owning README and relevant host/site guides agree. Keep benchmark-specific task evidence out of product copy, and run the owning tests, package checks, Markdown formatter, link checks, and site build before proposing a release.
 
-Questions, bug reports, and design proposals are welcome in [GitHub Issues](https://github.com/Borda/AI-Rig/issues).
+Whatever you try, start with one plugin and its first command, keep what helps, and change what doesn't. Questions, bug reports, and design proposals are welcome in [GitHub Issues](https://github.com/Borda/AI-Rig/issues).

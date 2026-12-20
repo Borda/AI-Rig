@@ -865,7 +865,7 @@ class TestStep3dSelection:
         resolve_text = "\n".join(path.read_text(encoding="utf-8") for path in sorted(_RESOLVE.rglob("*.md")))
         report = _resolve_text("modes/report-intelligence.md")
         taxonomy = (_RESOLVE.parent / "_shared/review-section-taxonomy.md").read_text(encoding="utf-8")
-        readme = (_PLUGIN / "README.md").read_text(encoding="utf-8")
+        readme = (_PLUGIN / "docs" / "resolve.md").read_text(encoding="utf-8")
         ban = "never clustered into composite"
 
         offenders = [
@@ -1073,7 +1073,7 @@ class TestItemCaps:
 
     def test_readme_states_the_real_implementation_caps(self) -> None:
         """The README guard rail names both item caps and the serial cases, matching dispatch's Phase 2 split rules."""
-        readme = (_PLUGIN / "README.md").read_text(encoding="utf-8")
+        readme = (_PLUGIN / "docs" / "resolve.md").read_text(encoding="utf-8")
 
         guard = _between(readme, "**Guard rails:**", "More than 20 conflicted files")
 
@@ -1154,7 +1154,7 @@ class TestItemCaps:
         fall-through) were added to a high-only rule on purpose, so the widening must stay stated wherever the tier is.
         """
         skill = _resolve_text("SKILL.md")
-        readme = (_PLUGIN / "README.md").read_text(encoding="utf-8")
+        readme = (_PLUGIN / "docs" / "resolve.md").read_text(encoding="utf-8")
         phase2 = _phase2_text()
         wave = _between(phase2, "**Spawn wave cap**", "Snapshot the worktree list before dispatch")
 

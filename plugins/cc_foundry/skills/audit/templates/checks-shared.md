@@ -496,7 +496,7 @@ Via model reasoning: extract (symbol, concept) pairs from legend. Per concept, s
 
 Config files consumed primarily by LLM at inference time. Formatting inconsistencies force LLM to resolve ambiguity before parsing content — wasted tokens, degraded reliability. **Principle**: compact + robust + minimal variation. One canonical form per pattern type per file.
 
-**Scan targets**: all `*.md` files under `.claude/` and `plugins/`, excluding any file named `README.md`. Each sub-check block below re-derives that file list inline — a shared assignment in its own block wouldn't survive into the next Bash call (Check 43), and `mapfile` is a bash builtin absent from zsh (Check 45's note).
+**Scan targets**: all `*.md` files under `.claude/` and `plugins/`, excluding any file named `README.md` and any page under a plugin `docs/` folder (user documentation, like the README). Each sub-check block below re-derives that file list inline — a shared assignment in its own block wouldn't survive into the next Bash call (Check 43), and `mapfile` is a bash builtin absent from zsh (Check 45's note).
 
 Via model reasoning, apply four sub-checks per file:
 
@@ -508,7 +508,7 @@ while IFS= read -r f; do  # timeout: 5000
     [ -f "$f" ] || continue
     markers=$(awk '/^```/{skip=!skip} !skip && /^[[:space:]]*[*+] /{print $1}' "$f" | sort -u | tr '\n' ' ')
     [ -n "$markers" ] && echo "$f: uses markers: $markers"
-done < <(find .claude plugins -name "*.md" ! -name "README.md" 2>/dev/null | sort)
+done < <(find .claude plugins -name "*.md" ! -name "README.md" ! \( -path "plugins/*/docs/*" ! -path "plugins/*/*/docs/*" \) 2>/dev/null | sort)
 ````
 
 Via model reasoning: for each file printing markers, confirm multiple distinct markers present outside code fences. Flag files with `*` or `+` alongside `-`.
@@ -528,7 +528,7 @@ printf "=== Check 41b: Numbering intent ===\n"
 while IFS= read -r f; do  # timeout: 5000
     [ -f "$f" ] || continue
     grep -n 'AskUserQuestion' "$f" 2>/dev/null | grep -q '.' && grep -B5 -A5 'AskUserQuestion' "$f" | grep -n '^\s*[0-9]\.' 2>/dev/null | head -5 && echo "  ^^^ $f (numbered options in AskUserQuestion block)"
-done < <(find .claude plugins -name "*.md" ! -name "README.md" 2>/dev/null | sort)
+done < <(find .claude plugins -name "*.md" ! -name "README.md" ! \( -path "plugins/*/docs/*" ! -path "plugins/*/*/docs/*" \) 2>/dev/null | sort)
 ```
 
 Via model reasoning: around each AskUserQuestion block, check whether options use `1.`/`2.` (violation) or `(a)`/`(b)` (compliant). In workflow steps, verify numbered sub-items (`1.`, `2.`) represent sequential actions, not option choices.
@@ -548,7 +548,7 @@ while IFS= read -r f; do  # timeout: 5000
     [ -f "$f" ] || continue
     hdr=$(grep -nE '^#{1,6}[[:space:]]+(Phase|Step|Check|Mode|Section)[[:space:]]+[A-Za-z]*[0-9]+\.[0-9A-Za-z]+' "$f" 2>/dev/null)
     [ -n "$hdr" ] && { echo "$hdr" | sed "s|^|$f:|"; found41d=1; }
-done < <(find .claude plugins -name "*.md" ! -name "README.md" 2>/dev/null | sort)
+done < <(find .claude plugins -name "*.md" ! -name "README.md" ! \( -path "plugins/*/docs/*" ! -path "plugins/*/*/docs/*" \) 2>/dev/null | sort)
 [ "$found41d" -eq 0 ] && printf "✓: Check 41d — no legacy decimal/mixed phase-step headers\n"
 ```
 
@@ -583,7 +583,7 @@ while IFS= read -r f <&3; do  # timeout: 5000
             found=1
         fi
     done < <(grep -oE 'Check [0-9]+[b-z]' "$f" 2>/dev/null | sort -u)
-done 3< <(find .claude plugins -name "*.md" ! -name "README.md" 2>/dev/null | sort)
+done 3< <(find .claude plugins -name "*.md" ! -name "README.md" ! \( -path "plugins/*/docs/*" ! -path "plugins/*/*/docs/*" \) 2>/dev/null | sort)
 [ "$found" -eq 0 ] && printf "✓: Check 44 — sub-check naming symmetric across all files\n"
 ```
 

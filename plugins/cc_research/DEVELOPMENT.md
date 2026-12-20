@@ -120,24 +120,12 @@ Evidence and real-case acceptance: shipped `rules/quality-gates.md` requires cit
 
 ## Hooks in detail
 
-Hooks register from `hooks/hooks.json`.
+Hooks register from `hooks/hooks.json`. The hook table, events, runtime lookup and the `bin/python` launcher are in [Research — hooks, rules, artifacts and bin tools](docs/internals.md#hooks). Contributor-only invariants:
 
-| Hook | Event | Behavior |
-| -- | -- | -- |
-| `agent-router.js` | `PreToolUse(Agent)` | Exact agent route, semantic fallback, then `general-purpose`. |
-| `sentinel-read-allow.js` | decision module, not registered | Allows only pre-canned read-only temporary-state idioms. Whole-line `# …` comments inside a block are skipped, and `..` is matched as a path component. |
-| `blueprint-allow.js` | decision module, not registered | Exact-matches the normalized command against the committed `blueprint-manifest.json`; any deviation falls through to a normal prompt. |
-| `allow-dispatch.js` | `PreToolUse(Bash)` | The only registered Bash auto-allow hook. Calls the two decision modules in rank order, emits the first allow, and appends one audit record. Exits 0 on every path. |
-| `audit-close.js` | `PostToolUse(Bash)`, `PostToolUseFailure(Bash)`, `SessionStart`, `SessionEnd` | Appends one record observing that a Bash call completed, and one per session boundary. Writes nothing to stdout. |
-| `write-guard.js` | `PreToolUse(Edit, Write, NotebookEdit)` | Grants nothing; see write-guard rules below. |
-| `stale-plugin-check.js` | `SessionStart` | See stale-plugin check below. |
-| `enforce-topic-header.js` | `PreToolUse(AskUserQuestion)`, `PostToolUse(AskUserQuestion)`, `Stop` | See topic-header gate below. |
-
-Runtime lookup:
-
-- Each hook runs `node` from PATH, then `/opt/homebrew/bin/node` or `/usr/local/bin/node`; when none exists, hooks skip without blocking and one `SessionStart` check reports once per session that they are inactive.
-- The plugin's `bin/python` and native Windows `bin/python.cmd` preserve the shipped `python` command and probe candidate runtimes for Python 3.10+ before executing the workload once.
-- Plugin `bin/` follows system directories on PATH, so an eligible system `python` takes precedence; missing eligible runtimes produce a clear diagnostic.
+- `allow-dispatch.js` is the only registered Bash auto-allow hook; it calls the two decision modules in rank order, emits the first allow and exits 0 on every path.
+- `sentinel-read-allow.js` and `blueprint-allow.js` are decision modules, never registered. The sentinel module skips whole-line `# …` comments inside a block and matches `..` as a path component; the blueprint module exact-matches the normalized command against `blueprint-manifest.json`, and any deviation falls through to a normal prompt.
+- `audit-close.js` writes nothing to stdout.
+- `write-guard.js` grants nothing; `agent-router.js` ends at `general-purpose`.
 
 ### `write-guard.js`
 
@@ -182,16 +170,12 @@ Runtime lookup:
 - Limit: `task-log.js` already writes the first 200 characters of every Bash command into `timings.jsonl` under the same `tool_use_id`, so the guarantee is about this file rather than about the log directory. That text is masked first (env assignments, credential-named values and flags, URL credentials, Bearer values, well-known token prefixes), and `task-log.js` tightens the log directory to `0700` and log files to `0600`.
 - With several plugins installed each writes its own rows and nothing coordinates them, so one completed call yields one row per plugin at each end. That is corroboration, not duplication.
 
-```bash
-python -I "${CLAUDE_PLUGIN_ROOT}/bin/verify_blueprint_audit.py" verify
-python -I "${CLAUDE_PLUGIN_ROOT}/bin/verify_blueprint_audit.py" prune --older-than 30 --dry-run
-```
+The `verify` and `prune` commands are in [Hooks](docs/internals.md#hooks).
 
 - `verify` exits 1 only when a record's own hash fails to verify; torn framing from concurrent appends and every classification are warnings.
 - `record_hash` detects a record that changed after it was written — it is not tamper-evidence, because the same user owns the log, the hooks and the checker.
 - Classifications are observations rather than proof: a call with a decision row and no completion row is `completion-unobserved` when the session later ended and `in-flight-or-hard-kill` when it did not. Neither distinguishes a refusal at the prompt from a deny rule elsewhere or a closer that died, and a tool having run never establishes that a human approved it.
-- `prune` is the only component that deletes a log file, is never run by a hook, and never prunes `_no-session.jsonl` by age — a growing one means the host stopped sending a session id. Nothing schedules `prune`.
-- `RIG_AUDIT=0` disables audit writing without changing any permission decision.
+- `prune` is the only component that deletes a log file, is never run by a hook, and never prunes `_no-session.jsonl` by age — a growing one means the host stopped sending a session id.
 
 Records follow the twelve mandatory fields of ["Agent Audit Trail: A Standard Logging Format for Autonomous AI Systems"](https://datatracker.ietf.org/doc/draft-sharif-agent-audit-trail/), an active individual-submission Internet-Draft that is not endorsed by the IETF and has no standing in its standards process. Deliberate deviations:
 
@@ -204,33 +188,18 @@ Records follow the twelve mandatory fields of ["Agent Audit Trail: A Standard Lo
 ## Quality-gates rule delivery
 
 - `rules/quality-gates.md` requires confidence blocks on analysis output, defines report-file and terminal-header formatting, and requires its local `_full/adversarial-loop.md` procedure for independent review/fix cycles, including first-pass coverage, invariant and sibling-route closure checks, and separate carried/new finding weight.
-- Confidence describes the correctness of the delivered result and how it was produced and checked within scope. Report completion separately; a high score does not pass an unmet gate.
-- `/research:setup` delivers it as a namespaced user rule instead of editing global configuration, as one variant at `research-quality-gates.md`:
-  - when a foundry-owned `foundry-quality-gates.md` carrying the loop trigger and Codex quota stop is already delivered, it links `rules/quality-gates-delta.md` — this plugin's scope and output-routing sections only, with every shared obligation read from foundry's copy;
-  - otherwise it links the complete `rules/quality-gates.md`, so a standalone install loses no rule.
+- Rule variants, link switching and the confidence definition: [Rules](docs/internals.md#rules).
 
 ## Permissions files
 
-- `.claude-plugin/permissions-allow.json` lists the tool calls the skills expect to be pre-approved.
-- `.claude-plugin/permissions-allow-retired.json` lists allow rules earlier versions shipped; `/research:setup` removes exactly those from `settings.json` through `--drop-allow-file`, keeping the rule text out of the command line. The setup summary counts removals from this complete retirement set.
-- `.claude-plugin/permissions-deny.json` lists operations that stay denied however broad the allow list becomes: destructive shell and git commands (`rm -rf`, `sudo`, `ssh`, `chmod 777`, force-push, `claude --dangerously-skip-permissions`).
-- Both allow and deny files are merged into `~/.claude/settings.json` by `/research:setup` (Step 4); the merge is otherwise additive and idempotent.
-- Deny entries are prefix matches, so they stop the documented command forms rather than every possible flag ordering.
+The allow, deny and retired-allow files, the additive merge and the prefix-match limit are described in [Permissions merge](docs/internals.md#permissions-merge). The files live in `.claude-plugin/`: `permissions-allow.json`, `permissions-allow-retired.json` and `permissions-deny.json`.
+
+- `/research:setup` removes retired rules through `--drop-allow-file`, keeping the rule text out of the command line. The setup summary counts removals from this complete retirement set.
+- The merge runs in `/research:setup` Step 4.
 
 ## Generated files
 
-Generated files remain at the project root:
-
-```text
-.experiments/state/<run-id>/              run state, JSONL log, diary, context, scripts
-.experiments/<run-id>/                    hypothesis queue, checkpoint, optional journal
-.experiments/{judge,verify,fortify,retro}-* intermediate analysis artifacts
-.experiments/kaggle/                       generated Jupytext scripts and downloaded data
-.reports/research/                         topic, judge, run, verify, fortify, retro reports
-.temp/state/                               short-lived cross-phase skill contracts
-```
-
-Opt-in Kaggle Step 4 gate also writes `src/<package>/<module>.py`, `tests/test_<module>.py`, and `notebooks/01_<name>_pkg.py`.
+The project-root artifact tree (`.experiments/`, `.reports/research/`, `.temp/state/`) is in [Research — workflow outputs](docs/outputs.md). Opt-in Kaggle Step 4 gate also writes `src/<package>/<module>.py`, `tests/test_<module>.py`, and `notebooks/01_<name>_pkg.py`.
 
 ## bin tools
 
