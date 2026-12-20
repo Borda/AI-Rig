@@ -1,6 +1,6 @@
 # Codemap-py — skills
 
-[← Codemap-py README](../README.md)
+[📖 Codemap-py README](../README.md)
 
 The six skills, their purposes and how both runtimes expose them. Each skill does one job, and the table below also says what each one leaves to you.
 

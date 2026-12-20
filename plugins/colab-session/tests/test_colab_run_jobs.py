@@ -18,6 +18,7 @@ from pathlib import Path, PurePosixPath
 import colab_run
 import colab_vm_runner
 import pytest
+from _colab import harvest as colab_harvest
 from _colab import job as colab_job
 from _colab import pack as colab_pack
 from _colab import records as colab_records
@@ -2234,3 +2235,17 @@ def test_signal_after_failed_setup_is_recorded_does_not_ask_for_rerun(
     harness.fake.run_exits = [1]
     done = harness.call("setup", "--command", SETUP_CMD)
     assert (done.code, done.values("NEXT")) == (colab_run.Exit.INFRA, ["report-and-stop"]), done.text
+
+
+@pytest.mark.parametrize(
+    ("runs", "warned"),
+    [
+        pytest.param(((0, False),), False, id="passed"),
+        pytest.param(((1, False),), False, id="failed-not-killed"),
+        pytest.param(((0, False), (-9, True)), True, id="killed-on-timeout"),
+    ],
+)
+def test_result_warns_that_an_unchanged_rerun_times_out_again(runs: tuple[tuple[int, bool], ...], warned: bool) -> None:
+    """A result holding a killed run tells the caller that repeating the command with the same timeout fails again."""
+    result = colab_harvest.JobResult("job", "snap", Path("result.json"), Path("logs"), runs, {})
+    assert any(line.startswith("WARN=a run timed out") for line in result.lines()) is warned

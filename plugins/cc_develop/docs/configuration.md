@@ -1,6 +1,6 @@
 # Develop — configuration
 
-[← Develop README](../README.md)
+[📖 Develop README](../README.md)
 
 What develop needs, what it uses when present, and where it writes: dependencies by capability, Codemap behaviour, Python tooling, hooks and artifact directories.
 

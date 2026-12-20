@@ -1,6 +1,6 @@
 # Research — run, sweep, verify, fortify
 
-[← Research README](../README.md)
+[📖 Research README](../README.md)
 
 Reference for `/research:run`, `/research:sweep`, `/research:verify` and `/research:fortify`. `run` is the core loop. The other three wrap it: `sweep` chains the steps before it, and `verify` and `fortify` check the result afterwards.
 

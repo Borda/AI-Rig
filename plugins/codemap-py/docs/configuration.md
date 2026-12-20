@@ -1,6 +1,6 @@
 # Codemap-py — configuration and compatibility
 
-[← Codemap-py README](../README.md)
+[📖 Codemap-py README](../README.md)
 
 Configuration, permissions, compatibility and exit codes. The defaults are a good place to start; change a setting only when you hit the case it covers.
 

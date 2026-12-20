@@ -1,6 +1,6 @@
 # OSS — troubleshooting
 
-[← OSS README](../README.md)
+[📖 OSS README](../README.md)
 
 Symptoms, causes and fixes for common oss problems. Most of these are common and quick to fix; find your symptom below.
 

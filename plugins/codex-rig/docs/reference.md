@@ -1,6 +1,6 @@
 # Codex Rig — design notes and package reference
 
-[← Codex Rig README](../README.md)
+[📖 Codex Rig README](../README.md)
 
 What changed from the idealized design, the package layout and development and verification. I kept the design history here on purpose: it explains why the plugin ships role cards instead of installed agents.
 

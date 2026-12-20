@@ -1,6 +1,6 @@
 # AI-Rig — how the packages compose
 
-[← AI-Rig README](../../README.md)
+[📖 AI-Rig README](../../README.md)
 
 How the packages combine, which integrations are optional, and what each adds. You don't need any of this to start with one plugin; it's here for when you add a second or third.
 

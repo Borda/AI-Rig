@@ -459,14 +459,35 @@ def _request_lines(ctx: Ctx, request: Request) -> list[str]:
     ]
 
 
+#: Age in seconds past which the balance shown in a question names how old its reading is.
+STALE_BALANCE_S = 600
+
+
+def _age(seconds: float) -> str:
+    """Return an age in the largest whole unit: ``42 min``, ``23 h`` or ``3 d``.
+
+    Examples:
+        >>> _age(2520), _age(82800), _age(259200)
+        ('42 min', '23 h', '3 d')
+    """
+    for unit, size in (("d", 86400), ("h", 3600)):
+        if seconds >= size:
+            return f"{int(seconds // size)} {unit}"
+    return f"{int(seconds // 60)} min"
+
+
 def _figures(block: Block, files: int, size: int, *, auto: bool, now: float) -> Figures:
     """Collect the informational numbers for a new question."""
     usage = block.preflight
     earlier = block.units_spent
     if earlier is None:
         earlier = _balance_drop(block.first_balance, block.last_balance)
+    balance = usage.balance if usage else "unknown"
+    if usage is not None and now - usage.at > STALE_BALANCE_S:
+        # A later request of a run reuses the preflight reading; its age keeps the approval from reading as current.
+        balance = f"{balance} (read {_age(now - usage.at)} ago)"
     return Figures(
-        balance=usage.balance if usage else "unknown",
+        balance=balance,
         rate=usage.rate if usage else "unknown",
         files=files,
         bytes=size,

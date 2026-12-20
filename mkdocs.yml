@@ -77,15 +77,16 @@ markdown_extensions:
       permalink: true
 
 nav:
-  - Home: index.md
-  - Guides:
+  - Start here:
+      - Overview: index.md
+      - Repository README: repository/README.md
       - What each package solves: guides/packages.md
       - Workflow sequences: guides/workflows.md
       - How the packages compose: guides/architecture.md
       - Artifacts and boundaries: guides/artifacts.md
       - Maintenance and troubleshooting: guides/maintenance.md
-  - Claude Code Rig:
-      - Foundry:
+  - Claude Code Rigs:
+      - Claude / Foundry:
           - Overview: cc_foundry.md
           - Approvals: cc_foundry/approvals.md
           - How it works: cc_foundry/how-it-works.md
@@ -95,59 +96,69 @@ nav:
           - Rules and configuration: cc_foundry/rules-and-config.md
           - Troubleshooting: cc_foundry/troubleshooting.md
           - Reference: cc_foundry/reference.md
-      - OSS:
+      - Claude / OSS:
           - Overview: cc_oss.md
           - /oss:analyse: cc_oss/analyse.md
           - /oss:review: cc_oss/review.md
           - /oss:resolve: cc_oss/resolve.md
           - /oss:release: cc_oss/release.md
-          - agents reference: cc_oss/agents.md
-          - setup and configuration: cc_oss/configuration.md
-          - troubleshooting: cc_oss/troubleshooting.md
-      - Develop:
+          - Agents reference: cc_oss/agents.md
+          - Setup and configuration: cc_oss/configuration.md
+          - Troubleshooting: cc_oss/troubleshooting.md
+      - Claude / Develop:
           - Overview: cc_develop.md
-          - how it works: cc_develop/how-it-works.md
-          - plan, feature, fix, refactor: cc_develop/plan-and-build.md
-          - debug, review, setup: cc_develop/debug-review-setup.md
-          - workflows: cc_develop/workflows.md
-          - configuration: cc_develop/configuration.md
-          - troubleshooting: cc_develop/troubleshooting.md
-          - reference: cc_develop/reference.md
-      - Research:
+          - How it works: cc_develop/how-it-works.md
+          - Plan, feature, fix, refactor: cc_develop/plan-and-build.md
+          - Debug, review, setup: cc_develop/debug-review-setup.md
+          - Workflows: cc_develop/workflows.md
+          - Configuration: cc_develop/configuration.md
+          - Troubleshooting: cc_develop/troubleshooting.md
+          - Reference: cc_develop/reference.md
+      - Claude / Research:
           - Overview: cc_research.md
-          - topic, plan, judge: cc_research/plan-and-review.md
-          - run, sweep, verify, fortify: cc_research/run-and-verify.md
-          - retro, kaggle, setup: cc_research/retro-kaggle-setup.md
-          - the experiment contract: cc_research/experiment-contract.md
-          - workflow outputs: cc_research/outputs.md
-          - workflows: cc_research/workflows.md
-          - agents and integrations: cc_research/agents-and-integrations.md
-          - hooks, rules, artifacts and bin tools: cc_research/internals.md
-          - troubleshooting: cc_research/troubleshooting.md
+          - Topic, plan, judge: cc_research/plan-and-review.md
+          - Run, sweep, verify, fortify: cc_research/run-and-verify.md
+          - Retro, Kaggle, setup: cc_research/retro-kaggle-setup.md
+          - The experiment contract: cc_research/experiment-contract.md
+          - Workflow outputs: cc_research/outputs.md
+          - Workflows: cc_research/workflows.md
+          - Agents and integrations: cc_research/agents-and-integrations.md
+          - Hooks, rules, artifacts and bin tools: cc_research/internals.md
+          - Troubleshooting: cc_research/troubleshooting.md
       - Audit records: audit-records.md
   - Codex Rig:
       - Overview: codex-rig.md
-      - roles and routing: codex-rig/roles-and-routing.md
-      - quality gates and artifacts: codex-rig/quality-gates.md
+      - Roles and routing: codex-rig/roles-and-routing.md
+      - Quality gates and artifacts: codex-rig/quality-gates.md
       - PR review to remediation: codex-rig/pr-review.md
-      - network access and command preapproval: codex-rig/approvals-and-network.md
-      - operations: codex-rig/operations.md
-      - design notes and package reference: codex-rig/reference.md
-  - OpenCode Rig: opencode-rig.md
+      - Network access and command preapproval: codex-rig/approvals-and-network.md
+      - Operations: codex-rig/operations.md
+      - Design notes and package reference: codex-rig/reference.md
+  - OpenCode Rig:
+      - Overview: opencode-rig.md
+      - Install and CLI: opencode-rig/install-and-cli.md
+      - Workflows: opencode-rig/workflows.md
+      - Tools: opencode-rig/tools.md
+      - Delegation and agents: opencode-rig/delegation-and-agents.md
+      - Configuration: opencode-rig/configuration.md
+      - Evidence and artifacts: opencode-rig/evidence-and-artifacts.md
+      - Git guardrails: opencode-rig/git-guardrails.md
+      - Guardrail limits: opencode-rig/guardrail-limits.md
+      - Design boundaries: opencode-rig/design-boundaries.md
   - Portable plugins:
       - Codemap-py:
           - Overview: codemap-py.md
-          - adaptive use: codemap-py/adaptive-use.md
-          - build and query the index: codemap-py/scan-and-query.md
-          - honest limits: codemap-py/limits.md
-          - benchmark evidence: codemap-py/benchmarks.md
-          - skills: codemap-py/skills.md
-          - integration with other plugins: codemap-py/integration.md
-          - test impact, rename and telemetry: codemap-py/test-impact-and-rename.md
-          - architecture and index locations: codemap-py/architecture.md
-          - troubleshooting: codemap-py/troubleshooting.md
-          - configuration and compatibility: codemap-py/configuration.md
-      - bridge_CC-Codex:
+          - Adaptive use: codemap-py/adaptive-use.md
+          - Build and query the index: codemap-py/scan-and-query.md
+          - Honest limits: codemap-py/limits.md
+          - Benchmark evidence: codemap-py/benchmarks.md
+          - Skills: codemap-py/skills.md
+          - Integration with other plugins: codemap-py/integration.md
+          - Test impact, rename and telemetry: codemap-py/test-impact-and-rename.md
+          - Architecture and index locations: codemap-py/architecture.md
+          - Troubleshooting: codemap-py/troubleshooting.md
+          - Configuration and compatibility: codemap-py/configuration.md
+      - Bridge_CC-Codex:
           - Overview: bridge_cc-codex.md
           - Set up: bridge_cc-codex/setup.md
           - Claude Code: bridge_cc-codex/claude-code.md
@@ -157,7 +168,7 @@ nav:
           - Operations: bridge_cc-codex/operations.md
           - Security and privacy: bridge_cc-codex/security.md
           - Development: bridge_cc-codex/development.md
-      - colab-session: colab-session.md
+      - Colab-session: colab-session.md
   - Examples:
       - Codemap-py on Flask: gallery/codemap-py.md
       - Bridge review: gallery/bridge-review.md

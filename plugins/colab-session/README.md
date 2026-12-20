@@ -115,6 +115,9 @@ Platforms and testing:
 - A full `/research:run --colab` campaign, TPU, the Codex approval path and Linux have not been run live.
 - The warning hook was run against a held runtime, but not by a real session end or Codex turn.
 - The approval check is not a security boundary; see [What you approve](#what-you-approve).
+- Capacity varies by account and by time. High-end types (`A100`, `H100`, `G4`) may be refused for as long as you retry. `up` waits and retries clean capacity refusals within `--wait-minutes` and prints `REFUSED_IN_ROW=<n> hw=<types> since=<UTC time>` when it gives up. Each refused attempt keeps its `cause` in its registry entry (`capacity` may clear later; `entitlement` and `too-many` do not clear by waiting).
+- The `rate` in the approval question is the account's burn rate when `preflight` ran (non-zero while any runtime is held), not the price of the requested hardware. A balance read more than 10 minutes before the request is shown with its age.
+- `units_spent` is the drop of the account's compute-unit balance between readings, so runs that overlap in time each count the other's spend. The release keeps a closing reading, also when it could not be verified.
 
 Release and records:
 

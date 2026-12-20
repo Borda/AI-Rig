@@ -50,7 +50,16 @@ class JobResult:
             f"TIMED_OUT={timed_out}",
             f"FINGERPRINT={json.dumps(self.env, sort_keys=True, separators=(',', ':'))}",
             *(_cut_line(index, seconds) for index, seconds in self.cut),
+            *([_TIMEOUT_WARNING] if timed_out else []),
         ]
+
+
+#: Printed with a result holding a killed run: repeating the command unchanged repeats the kill (measured: two
+#: unchanged retries of one job ended in the same kill).
+_TIMEOUT_WARNING = (
+    "WARN=a run timed out and was killed; the same command with the same timeout times out again: "
+    "raise the timeout or shrink the work"
+)
 
 
 def _cut_line(index: int, seconds: int) -> str:

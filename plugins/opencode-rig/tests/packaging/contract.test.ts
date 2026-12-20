@@ -718,11 +718,17 @@ describe("rendered role agents", () => {
 
 describe("documentation", () => {
   const readme = readFileSync(join(PACKAGE_ROOT, "README.md"), "utf8")
+  const docsPage = (name: string) => readFileSync(join(PACKAGE_ROOT, "docs", name), "utf8")
+  const guardrails = docsPage("git-guardrails.md")
+  const toolsPage = docsPage("tools.md")
+  const installPage = docsPage("install-and-cli.md")
   const changelog = readFileSync(join(PACKAGE_ROOT, "CHANGELOG.md"), "utf8")
   const permissionsGuide = readFileSync(join(RESOURCES_DIR, "permissions-guide.md"), "utf8")
 
   it("documents that shipped role allows can cover reads excluded by hook inspection", () => {
-    const inspection = readme.split(/\r?\n/).find((line) => line.startsWith("The hook's automatic inspection allow"))
+    const inspection = guardrails
+      .split(/\r?\n/)
+      .find((line) => line.startsWith("The hook's automatic inspection allow"))
     expect(inspection).toContain("`git var -l`")
     expect(inspection).toContain("`git config --get`")
     expect(inspection).toMatch(/`git var \*` and `git config --get \*` rules can still allow/)
@@ -731,7 +737,7 @@ describe("documentation", () => {
   })
 
   it.each([
-    ["README", readme],
+    ["Git guardrails page", guardrails],
     ["permission guide", permissionsGuide],
   ])("documents the Code Mode Git grant and sandbox limits in the %s", (_, document) => {
     const codeMode = document.split(/\r?\n/).find((line) => line.startsWith("Code Mode `execute` events carry no"))
@@ -739,24 +745,25 @@ describe("documentation", () => {
     expect(codeMode).toContain("`all-sandbox` denies")
   })
 
-  it("documents every skill, tool, and agent in the README", () => {
+  it("documents every skill and agent in the README and every tool on the tools page", () => {
     for (const skill of readJson("rig.json").skills) expect(readme).toContain(skill)
-    for (const tool of readJson("rig.json").tools) expect(readme).toContain(tool)
+    for (const tool of readJson("rig.json").tools) expect(toolsPage).toContain(tool)
     for (const agent of readJson("rig.json").agents) expect(readme).toContain(agent)
   })
 
   it("documents install, upgrade, and removal", () => {
     expect(readme).toMatch(/opencode plugin add opencode-rig@/)
-    expect(readme).toMatch(/opencode-rig init/)
-    expect(readme).toMatch(/opencode-rig (check|remove)/)
+    expect(installPage).toMatch(/opencode plugin add opencode-rig@/)
+    expect(installPage).toMatch(/opencode-rig init/)
+    expect(installPage).toMatch(/opencode-rig (check|remove)/)
   })
 
   it("documents setup, the managed block, and the adopt opt-in", () => {
-    expect(readme).toContain("opencode-rig setup")
-    expect(readme).toContain("--adopt-claude-instructions")
-    expect(readme).toContain("--agents-only")
-    expect(readme).toMatch(/managed block/i)
-    expect(readme).toContain("OPENCODE_RIG_HOME")
+    expect(installPage).toContain("opencode-rig setup")
+    expect(installPage).toContain("--adopt-claude-instructions")
+    expect(installPage).toContain("--agents-only")
+    expect(installPage).toMatch(/managed block/i)
+    expect(installPage).toContain("OPENCODE_RIG_HOME")
 
     expect(changelog).toContain("opencode-rig setup")
     expect(changelog).toContain("--adopt-claude-instructions")

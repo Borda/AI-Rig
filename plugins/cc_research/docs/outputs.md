@@ -1,6 +1,6 @@
 # Research — workflow outputs
 
-[← Research README](../README.md)
+[📖 Research README](../README.md)
 
 Everything a run writes stays in your project, so you can open it later and see what happened. This page lists where each file lands and how to set up Colab.
 
@@ -63,8 +63,7 @@ How the helper commands read the registry:
 Before the first use:
 
 1. Install the plugin with `claude plugin install colab-session@borda-ai-rig`, and `uv`, for example with `brew install uv` or `pip install uv`.
-2. For OAuth sign-in, run `uvx --exclude-newer 2026-12-06T00:00:00Z --from google-colab-cli==0.8.1 colab sessions` in a terminal and complete Google sign-in. It grants the `cloud-platform` and `drive.file` scopes.
-3. For application default credentials, set `COLAB_AUTH=adc` for the plugin. In a terminal, run `uvx --exclude-newer 2026-12-06T00:00:00Z --from google-colab-cli==0.8.1 colab --auth adc sessions`, follow the printed `gcloud` step, then run `uvx --exclude-newer 2026-12-06T00:00:00Z --from google-colab-cli==0.8.1 colab --auth adc usage` to confirm ADC. Set `COLAB_AUTO=off` to disable the automatic route.
+2. Run `/colab-session:setup`. It checks `uv` and the pinned Colab CLI, shows the sign-in command for OAuth or application default credentials (`COLAB_AUTH=adc`), and verifies the sign-in. Set `COLAB_AUTO=off` to disable the automatic route.
 
 Every run asks a `colab-run` question before anything is uploaded or billed:
 

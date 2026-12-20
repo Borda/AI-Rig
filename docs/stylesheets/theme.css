@@ -26,20 +26,54 @@
   --md-accent-fg-color--transparent: #22d3ee20;
 }
 
-/* Hide left navigation sidebar on wide screens — top tabs cover navigation there.
-   On mobile/tablet (< 76.25em) keep sidebar visible: it IS the drawer menu. */
+/* The left sidebar stays visible on every screen size: it lists the pages of the selected tab or plugin. The current
+   page's headings stay in the right-hand table of contents. */
 @media screen and (min-width: 76.25em) {
-  .md-sidebar--primary {
+  /* A tab that is a single page has nothing to list, so the sidebar would only show an empty column. Material marks a
+     tab with several pages as `--nested`; the active top-level item without that mark is a lone page. */
+  .md-main__inner:has(.md-nav--primary > .md-nav__list > .md-nav__item--active:not(.md-nav__item--nested)) .md-sidebar--primary {
     display: none;
   }
 
-  .md-content {
+  .md-main__inner:has(.md-nav--primary > .md-nav__list > .md-nav__item--active:not(.md-nav__item--nested)) .md-content {
     margin-left: 0;
+  }
+
+  /* A page that is not in the nav (the published repository/ files) has no active item at all, so its sidebar would
+     list nothing. */
+  .md-main__inner:not(:has(.md-nav--primary > .md-nav__list > .md-nav__item--active)) .md-sidebar--primary {
+    display: none;
+  }
+
+  .md-main__inner:not(:has(.md-nav--primary > .md-nav__list > .md-nav__item--active)) .md-content {
+    margin-left: 0;
+  }
+
+  /* A tab whose children are plugins (Claude Code Rigs, Portable plugins) lists only the selected plugin's pages. The
+     sibling plugins live in the tab's dropdown, so the sidebar drops them and the selected plugin's own heading, and
+     its pages sit at the top level. A page that is a direct child of such a tab keeps the full list. */
+  .md-nav--primary > .md-nav__list > .md-nav__item--active > .md-nav > .md-nav__list:has(> .md-nav__item--nested.md-nav__item--active) > .md-nav__item:not(.md-nav__item--active) {
+    display: none;
+  }
+
+  .md-nav--primary > .md-nav__list > .md-nav__item--active > .md-nav > .md-nav__list > .md-nav__item--nested.md-nav__item--active > .md-nav__link {
+    color: var(--md-default-fg-color--light);
+    font-weight: 700;
+    pointer-events: none;
+  }
+
+  .md-nav--primary > .md-nav__list > .md-nav__item--active > .md-nav > .md-nav__list > .md-nav__item--nested.md-nav__item--active > .md-nav__link .md-nav__icon {
+    display: none;
+  }
+
+  /* The selected plugin's name now serves as the sidebar heading, so the tab's own heading would repeat it. */
+  .md-nav--primary > .md-nav__list > .md-nav__item--active:has(> .md-nav > .md-nav__list > .md-nav__item--nested.md-nav__item--active) > .md-nav__link {
+    display: none;
   }
 
   /* Grouped-section tabs (see overrides/partials/tabs-item.html) open their children
      on hover or keyboard focus. Only needed on wide screens: below this breakpoint the
-     drawer above already lists every child. */
+     drawer already lists every child. */
   .md-tabs,
   .md-tabs__list,
   .md-tabs__item--nested {

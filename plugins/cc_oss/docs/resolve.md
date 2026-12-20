@@ -1,6 +1,6 @@
 # OSS — /oss:resolve
 
-[← OSS README](../README.md)
+[📖 OSS README](../README.md)
 
 Reference for `/oss:resolve`, the step that turns review feedback into committed fixes on a pull request. It works through checkpoints, tests and a guarded push, so you stay in charge of what lands.
 

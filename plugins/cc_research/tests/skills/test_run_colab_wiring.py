@@ -18,7 +18,7 @@ from pathlib import Path
 
 import colab_call
 import pytest
-from _colab_provider import PROVIDER_HELPER, PROVIDER_ROOT, install_provider
+from _colab_provider import PROVIDER_HELPER, install_provider
 from _research_shell_plugin import render_shell
 
 _PLUGIN = Path(__file__).resolve().parents[2]
@@ -978,18 +978,15 @@ def test_decline_after_reask_replaces_earlier_refusal_warning(tmp_path: Path) ->
     assert json.loads(state.read_text(encoding="utf-8"))["flags"]["compute"] == "local"
 
 
-def test_colab_readme_sign_in_command_follows_provider_cli_pin() -> None:
-    """The README uses the provider's pinned CLI for OAuth and both ADC commands.
+def test_colab_readme_points_to_provider_setup_not_a_cli_pin_copy() -> None:
+    """The README sends users to the provider's setup skill and carries no copy of its pinned CLI command.
 
-    The provider's ``cli-pin.json`` is the only place the CLI build is edited; a stale copy here would sign users in
-    with another build than the helper runs.
+    The provider's ``cli-pin.json`` is the only place the CLI build is edited; a copy here would go stale and sign users
+    in with another build than the helper runs.
     """
-    pin = json.loads((PROVIDER_ROOT / "bin" / "_colab" / "cli-pin.json").read_text(encoding="utf-8"))
-    cli = " ".join(pin["cli"])
-    lines = (_PLUGIN / "docs" / "outputs.md").read_text(encoding="utf-8").splitlines()
-    shown = [span for line in lines for span in re.findall(r"`([^`]*google-colab-cli==[^`]*)`", line)]
-    assert shown, "the README shows no sign-in command"
-    assert set(shown) == {f"{cli} sessions", f"{cli} --auth adc sessions", f"{cli} --auth adc usage"}
+    text = (_PLUGIN / "docs" / "outputs.md").read_text(encoding="utf-8")
+    assert "google-colab-cli==" not in text
+    assert "`/colab-session:setup`" in text
 
 
 def test_colab_readme_explains_where_metric_survives_log_cut() -> None:

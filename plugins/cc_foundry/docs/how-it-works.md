@@ -1,6 +1,6 @@
 # Foundry — how it works
 
-[← Foundry README](../README.md)
+[📖 Foundry README](../README.md)
 
 Review and challenge loops, planning and delegation, codemap and QA, the shared quality stack, and how the agents relate.
 

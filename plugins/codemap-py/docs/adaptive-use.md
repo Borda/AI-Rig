@@ -1,6 +1,6 @@
 # Codemap-py — adaptive use
 
-[← Codemap-py README](../README.md)
+[📖 Codemap-py README](../README.md)
 
 How agents and skills adapt their use of the structural index to what a project provides. The route table below is a good starting set; keep the routes you reach for and adjust the rest.
 

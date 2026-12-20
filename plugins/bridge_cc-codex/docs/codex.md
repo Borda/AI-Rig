@@ -1,6 +1,6 @@
 # bridge_CC-Codex — Codex
 
-[← bridge_CC-Codex README](../README.md)
+[📖 bridge_CC-Codex README](../README.md)
 
 How to install the bridge for Codex and use it from Codex. The install is short; most of this page explains the workspace binding step, which fixes the project folder you confirmed before any call runs.
 

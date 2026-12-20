@@ -253,9 +253,9 @@ describe("branch range", () => {
     expect(defaultRef(listing, remotes, configured) ?? "").toBe(expected)
   })
 
-  it("keeps each registered stop and limit in the README", () => {
-    const readme = readFileSync(new URL("../../../README.md", import.meta.url), "utf8")
-    expect(Object.values(BRANCH_SCOPE_MESSAGES).filter((message) => !readme.includes(`\`${message}\``))).toEqual([])
+  it("keeps each registered stop and limit on the workflows page", () => {
+    const workflows = readFileSync(new URL("../../../docs/workflows.md", import.meta.url), "utf8")
+    expect(Object.values(BRANCH_SCOPE_MESSAGES).filter((message) => !workflows.includes(`\`${message}\``))).toEqual([])
   })
 
   it("lists the net change since the base, also across a file and directory swap", () => {

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 from copy import deepcopy
+from datetime import datetime, timezone
 from typing import NoReturn
 
 from .approval import _gate
@@ -46,6 +47,7 @@ from .registry import (
     _candidate_lines,
     _entries,
     _entry_path,
+    _entry_run,
     _load_entry,
     _observe,
     _other_attempt_endpoints,
@@ -174,7 +176,7 @@ def _failed_attempt(
             _warn_unsaved(ctx, f"{entry.name}.json", saved)
         raise _account_changed(ctx.host, "up")
     if form in (NewForm.ENTITLEMENT, NewForm.TOO_MANY, NewForm.CAPACITY) and clean:
-        entry.state, entry.refused = EntryState.CLOSED.value, True
+        entry.state, entry.refused, entry.cause = EntryState.CLOSED.value, True, form.value
         remaining = _save_if_current(ctx, before, entry)
         if form is NewForm.CAPACITY and remaining is None:
             return
@@ -336,12 +338,40 @@ def _failed_publication(
     raise InfraFailure(Fail.TRANSPORT, "cannot record the allocation", *lines) from error
 
 
+def _refusal_streak(ctx: Ctx, run: str | None) -> list[str]:
+    """Return a ``REFUSED_IN_ROW=`` line when the run's newest allocation attempts were all refused, else nothing.
+
+    Counts the run's closed registry entries from the newest back to the first one that was allocated, so a refusal run
+    that spans several hardware types (each approved separately) still reads as one drought. An unreadable registry
+    folder or record counts as no information: the line is only a hint, never a gate. Only attempts refused for
+    ``capacity`` count (an entitlement or too-many refusal, or an older entry that kept no cause, ends the streak), and
+    ``since=`` names when the oldest of them was made, so a streak that spans days reads as one.
+    """
+    if run is None:
+        return []
+    entries, _skipped = _entries(ctx, closed=True)
+    own = sorted((entry for entry in entries if _entry_run(entry.name) == run), key=lambda entry: entry.created_at)
+    streak: list[Entry] = []
+    for entry in reversed(own):
+        if not entry.refused or entry.cause != NewForm.CAPACITY.value:
+            break
+        streak.append(entry)
+    if len(streak) < 2:
+        return []
+    types = ",".join(dict.fromkeys(entry.hw for entry in reversed(streak)))
+    since = datetime.fromtimestamp(streak[-1].created_at, timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+    return [f"REFUSED_IN_ROW={len(streak)} hw={types} since={since}"]
+
+
 def _capacity_exhausted(ctx: Ctx, state: StateFile) -> NoReturn:
     """Stop waiting for capacity."""
     state.block.wait = None
     state.save()
     raise InfraFailure(
-        Fail.CAPACITY, "no capacity within the wait limit", *guidance(Reason.CAPACITY, _auth_mode(ctx.host))
+        Fail.CAPACITY,
+        "no capacity within the wait limit",
+        *_refusal_streak(ctx, state.block.run),
+        *guidance(Reason.CAPACITY, _auth_mode(ctx.host)),
     )
 
 

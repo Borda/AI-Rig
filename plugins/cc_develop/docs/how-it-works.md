@@ -1,6 +1,6 @@
 # Develop — how it works
 
-[← Develop README](../README.md)
+[📖 Develop README](../README.md)
 
 A short tour of how develop organises work, how its review and challenge loops run, and what report and Codemap context you get back.
 

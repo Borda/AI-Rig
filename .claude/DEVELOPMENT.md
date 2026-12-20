@@ -1,6 +1,6 @@
 # 🛠️ Claude Code plugins — development and internals
 
-← [Back to the Claude guide](README.md) · [Root README](../README.md)
+📖 [Claude guide](README.md) · [Root README](../README.md)
 
 This page is for contributors, maintainers, and agents that want technical detail: skill topologies, the handoff protocol, hook internals, and runtime state. Installation and everyday use live in the [Claude guide](README.md), which also holds the [agent roster and routing notes](README.md#-agents), the review tiers (see "Tiered review pipeline" in that guide) and the Agent Teams usage guide ("Agent Teams" in the same guide).
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1
+
+- **Refusals tell their cause**: a refused allocation now records why in its registry entry (`cause`: `entitlement`, `too-many` or `capacity`), so a refusal that waiting cannot clear is told apart from one that may; older entries without it stay readable. When the capacity wait ends, the failure prints `REFUSED_IN_ROW=<n> hw=<types> since=<UTC time>` for the run's newest attempts that were all refused for capacity, also across hardware types; a refusal for another cause, or an older entry with no cause, ends the count, and `since` shows how long the streak spans.
+- **Spend counts the last stretch**: the release now keeps the balance its verifying listing read, also when the release could not be verified. Before, a run approved without a unit limit only had the balance from before approval, so `units_spent` showed 0 after billed jobs (seen in 3 of 7 recorded runs); the stored figure and any later unit limit now include the stretch up to the stop (unmeasured on a live runtime). The figure is the account balance's drop, so runs that overlap each count the other's spend.
+- **Balance age in the approval**: a balance read more than 10 minutes before the request is shown with its age (`read 23 h ago`), so a later request of a run is not approved against a stale figure.
+- **Timeout warning**: a result holding a killed run now prints a `WARN=` that repeating the command with the same timeout times out again, so it is not resubmitted unchanged.
+
 ## 0.4.0
 
 - **CPU and High-RAM runtimes**: you can now ask for a Colab CPU runtime (`cpu`) or the High-RAM machine shape (`cpu+highram`, `T4+highram`, `G4+highram`, `H100+highram`, `A100+highram`; needs Colab Pro or Pro+) wherever a hardware type is accepted, and `hardware` lists them (`HW_CPU=`, `HW_HIGHRAM=`). A CPU runtime is used only when you ask for one: a task that merely lacks a local GPU never routes to it, and a program's `accelerator: cpu` stays local unless the route is explicitly Colab. `L4`, `v5e1` and `v6e1` offer one shape, so `+highram` on them is refused. `up` refuses and releases a High-RAM runtime that Colab lists with the Standard shape, and a CPU baseline (recorded as accelerator `none`) no longer reads as a changed environment.

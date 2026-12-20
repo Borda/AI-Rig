@@ -1,6 +1,6 @@
 # Codemap-py — architecture and index locations
 
-[← Codemap-py README](../README.md)
+[📖 Codemap-py README](../README.md)
 
 Scanner, query and index architecture, plus where the index lives, non-Git roots and currency. Read it when you want to know what happens between `codemap-py index` and an answer.
 

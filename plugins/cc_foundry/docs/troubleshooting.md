@@ -1,6 +1,6 @@
 # Foundry — troubleshooting
 
-[← Foundry README](../README.md)
+[📖 Foundry README](../README.md)
 
 Most of these problems have a short fix. Find your symptom below, check the cause, and apply the fix.
 

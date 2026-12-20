@@ -1,6 +1,6 @@
 # Research — topic, plan, judge
 
-[← Research README](../README.md)
+[📖 Research README](../README.md)
 
 These three skills come first on purpose: they cost little and settle the design before any compute is spent. This page is the reference for `/research:topic`, `/research:plan` and `/research:judge`.
 

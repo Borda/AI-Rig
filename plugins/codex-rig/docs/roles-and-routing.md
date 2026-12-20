@@ -1,6 +1,6 @@
 # Codex Rig — roles and routing
 
-[← Codex Rig README](../README.md)
+[📖 Codex Rig README](../README.md)
 
 How portable role routing works, parallel execution, orchestration and cost control, and the optional codemap-py structural context. The defaults are a fair starting point; adjust routing once you see which specialists your own work leans on.
 

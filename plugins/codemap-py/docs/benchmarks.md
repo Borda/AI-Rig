@@ -1,6 +1,6 @@
 # Codemap-py — benchmark evidence
 
-[← Codemap-py README](../README.md)
+[📖 Codemap-py README](../README.md)
 
 Measured benchmark results behind the plugin's claims, with their limits stated beside them so you can judge how far they apply to your project.
 

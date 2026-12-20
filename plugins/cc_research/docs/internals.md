@@ -1,6 +1,6 @@
 # Research — hooks, rules, artifacts and bin tools
 
-[← Research README](../README.md)
+[📖 Research README](../README.md)
 
 You can skip this page and still use the plugin. It's here for when you want to know what the plugin installs: hooks, rules, the permissions merge and bin tools.
 

@@ -1,6 +1,6 @@
 # bridge_CC-Codex — Claude Code
 
-[← bridge_CC-Codex README](../README.md)
+[📖 bridge_CC-Codex README](../README.md)
 
 How to install the bridge for Claude Code and use `/bridge:advise`, `/bridge:review` and `/bridge:implement`. A good first call is `/bridge:advise`, because it is read-only; add the others as you get comfortable.
 

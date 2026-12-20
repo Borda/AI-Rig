@@ -1,6 +1,6 @@
 # OSS — setup and configuration
 
-[← OSS README](../README.md)
+[📖 OSS README](../README.md)
 
 Reference for `/oss:setup`, the settings and permissions the plugin merges, flags, and the bin helpers. You can skim it once and come back only when something needs changing.
 

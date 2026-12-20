@@ -1,6 +1,6 @@
 # Research — troubleshooting
 
-[← Research README](../README.md)
+[📖 Research README](../README.md)
 
 Most of these stops are common and have a short fix. Find your message below, and nothing here means your project is broken.
 

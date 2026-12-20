@@ -97,32 +97,32 @@
     {
       "mode": "0644",
       "path": "docs/approvals-and-network.md",
-      "sha256": "5b990871653391d580ca5740d981912c83bd1778a2cdbf9d44e8f01eff386332"
+      "sha256": "9f0e55c2fffef4f6067a1ea3e24d5a8617dca4312c00b08579f8ff1a1cafed75"
     },
     {
       "mode": "0644",
       "path": "docs/operations.md",
-      "sha256": "ffbbaa6137475daefc66f998d9d90405388062cb1773b2b41dfbe7e1dc125af4"
+      "sha256": "80515b81ab65651ec039f6d6cf79a086bb77025ed9bba88c152ba3f3e4180ef2"
     },
     {
       "mode": "0644",
       "path": "docs/pr-review.md",
-      "sha256": "0723fee127b2d32b7708e1ccd31310cd045d748a72dc902c27eeff9417836078"
+      "sha256": "7beb7e9db0f4372e18f0bce2bd8d5905925353ae7e378ab66bfda71a243011e8"
     },
     {
       "mode": "0644",
       "path": "docs/quality-gates.md",
-      "sha256": "b6485e8946a974035206dde6b1ba325ef6dae3c72150ac7df691b91347102626"
+      "sha256": "c4919d9082ff09bd339b68369b91f8b023572210bbb9e466aa96db501c29971b"
     },
     {
       "mode": "0644",
       "path": "docs/reference.md",
-      "sha256": "c8b724bf77360f3dbf1fd44f7fea1389bc69e1b4e91de40b0a41900800e8a25b"
+      "sha256": "c0c9c637e152e460865dcb02413acf7464ad5bb0547fa52faab0768c60bb7ee8"
     },
     {
       "mode": "0644",
       "path": "docs/roles-and-routing.md",
-      "sha256": "108d9c450ab51ebfb957f7eb2bfbd3d76bc063d32454ad0e2e364a256b775ffd"
+      "sha256": "91388a5e44b1e8a53fcd8b166553520bbcd180d88dcfa9aa643d2e881c3d6765"
     },
     {
       "mode": "0644",

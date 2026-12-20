@@ -1,6 +1,6 @@
 # Codex Rig — quality gates and artifacts
 
-[← Codex Rig README](../README.md)
+[📖 Codex Rig README](../README.md)
 
 Quality gates, evidence artifacts and where workflows write them. The gates exist so a "done" report comes with proof you can open and check.
 

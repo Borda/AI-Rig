@@ -1,6 +1,6 @@
 # Codemap-py — honest limits
 
-[← Codemap-py README](../README.md)
+[📖 Codemap-py README](../README.md)
 
 What the static index cannot see, the limits table, hooks and launchers. Knowing the blind spots up front is what makes the index safe to lean on.
 

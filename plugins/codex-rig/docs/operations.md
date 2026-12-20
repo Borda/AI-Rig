@@ -1,6 +1,6 @@
 # Codex Rig — operations
 
-[← Codex Rig README](../README.md)
+[📖 Codex Rig README](../README.md)
 
 Calibration, hooks, update and reinstall, experimental agent shims and lifecycle safety limits. Most of this is housekeeping you'll touch rarely, so skim the headings and come back when you need one.
 

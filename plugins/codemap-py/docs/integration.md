@@ -1,6 +1,6 @@
 # Codemap-py — integration with other plugins
 
-[← Codemap-py README](../README.md)
+[📖 Codemap-py README](../README.md)
 
 How other plugins consume the index and the complete integration mode reference. You only need this page if you run codemap-py alongside one of the consumer plugins listed below.
 

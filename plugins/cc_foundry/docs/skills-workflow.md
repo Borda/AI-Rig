@@ -1,6 +1,6 @@
 # Foundry — workflow skills
 
-[← Foundry README](../README.md)
+[📖 Foundry README](../README.md)
 
 Reference for the skills used while working: `/foundry:brainstorm`, `investigate`, `profile`, `session`, `humanizer`. Try `brainstorm` when an idea is still fuzzy and `investigate` when something fails and you don't yet know why.
 

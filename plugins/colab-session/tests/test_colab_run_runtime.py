@@ -190,6 +190,7 @@ class TestUp:
         earlier, refused, active = harness.registry()
         assert (earlier["name"], earlier["state"]) == ("airig-demo-1-xaaaaaa", "closed")
         assert (refused["state"], refused["refused"], refused["candidates"]) == ("closed", True, [])
+        assert refused["cause"] == "capacity"
         assert active["state"] == "active"
         assert harness.clock.sleeps == [30, 60]
         assert harness.fake.commands("stop") == []
@@ -221,6 +222,7 @@ class TestUp:
         outcome = harness.call("up")
         assert outcome.value("GUIDANCE") == "quota"
         assert harness.clock.sleeps == []
+        assert [entry["cause"] for entry in harness.registry()] == ["entitlement"]
 
     def test_capacity_retried_until_wait_cap(self, harness: Harness) -> None:
         """Clean capacity refusals are retried 30 s and 60 s apart until the wait limit, then exit 4 capacity.
@@ -237,6 +239,21 @@ class TestUp:
         )
         assert harness.clock.sleeps == [30, 60]
         assert _intent_states(harness) == ["closed", "closed", "closed"]
+        assert outcome.value("REFUSED_IN_ROW") == "3 hw=T4 since=2027-01-15T08:00Z"
+
+    def test_refusal_streak_spans_hardware_and_stops_at_entitlement(self, harness: Harness) -> None:
+        """The streak counts capacity refusals across hardware types and ends at one refused for another cause."""
+        harness.approve("--hw", "T4", "--wait-minutes", "1")
+        harness.fake.new_outcomes = ["entitlement"]
+        assert harness.call("up").value("REFUSED_IN_ROW") is None
+        harness.approve("--hw", "T4", "--wait-minutes", "1")
+        harness.fake.new_outcomes = ["capacity"] * 3
+        first = harness.call("up")
+        harness.approve("--hw", "L4", "--wait-minutes", "1")
+        harness.fake.new_outcomes = ["capacity"] * 3
+        second = harness.call("up")
+        assert (first.value("REFUSED_IN_ROW") or "").split(" hw=")[0] == "2", first.text
+        assert (second.value("REFUSED_IN_ROW") or "").split(" ")[:2] == ["4", "hw=T4,L4"], second.text
 
     def test_wait_resumes_across_calls(self, harness: Harness) -> None:
         """A long capacity wait ends each call with exit 3 and later ``up`` calls continue it to success.

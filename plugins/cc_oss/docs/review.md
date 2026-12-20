@@ -1,6 +1,6 @@
 # OSS — /oss:review
 
-[← OSS README](../README.md)
+[📖 OSS README](../README.md)
 
 Reference for `/oss:review`, which reviews a pull request with several agents in parallel and backs each finding with evidence. It can also draft a contributor reply for you to read and post yourself.
 

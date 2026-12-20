@@ -1,6 +1,6 @@
 # AI-Rig — artifacts, evidence and current boundaries
 
-[← AI-Rig README](../../README.md)
+[📖 AI-Rig README](../../README.md)
 
 The files workflows leave behind as evidence and the current limits of the setup. The files help you check the work, and the limits tell you plainly what to verify yourself.
 

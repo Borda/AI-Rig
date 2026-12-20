@@ -1,6 +1,6 @@
 # Develop — plan, feature, fix, refactor
 
-[← Develop README](../README.md)
+[📖 Develop README](../README.md)
 
 Reference for `/develop:plan`, `/develop:feature`, `/develop:fix` and `/develop:refactor`. If you're new here, `/develop:plan` is a gentle first run, because it writes no code.
 

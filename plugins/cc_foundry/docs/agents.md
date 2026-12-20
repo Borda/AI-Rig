@@ -1,6 +1,6 @@
 # Foundry — agents reference
 
-[← Foundry README](../README.md)
+[📖 Foundry README](../README.md)
 
 The ten specialist agents: purpose, model tier, tools and when to use each. Think of them as a small team where every role has its own lane, which is why each card ends with a NOT-for list.
 

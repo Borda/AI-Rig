@@ -1,6 +1,6 @@
 # Foundry — Git and GitHub approvals
 
-[← Foundry README](../README.md)
+[📖 Foundry README](../README.md)
 
 How foundry gates local Git operations, pushes and GitHub writes made through `gh`, so you stay the one who approves what gets committed, pushed or posted.
 

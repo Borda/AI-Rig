@@ -1,6 +1,6 @@
 # Research — retro, kaggle, setup
 
-[← Research README](../README.md)
+[📖 Research README](../README.md)
 
 Reference for `/research:retro`, `/research:kaggle` and `/research:setup`. `retro` is worth running after a campaign: it reports significance and dead iterations, so you can judge the gains before adopting them.
 

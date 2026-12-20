@@ -33,5 +33,5 @@
   "name": "colab-session",
   "repository": "https://github.com/Borda/AI-Rig",
   "skills": "./codex-skills/",
-  "version": "0.4.0"
+  "version": "0.4.1"
 }

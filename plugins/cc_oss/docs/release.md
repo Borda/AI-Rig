@@ -1,6 +1,6 @@
 # OSS — /oss:release
 
-[← OSS README](../README.md)
+[📖 OSS README](../README.md)
 
 Reference for `/oss:release`, which prepares release notes, changelog, migration guide, readiness audit and demo notebook from the actual diff. It prepares artifacts only; you decide when and what to publish.
 

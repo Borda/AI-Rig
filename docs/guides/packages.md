@@ -1,6 +1,6 @@
 # AI-Rig — what each package solves
 
-[← AI-Rig README](../../README.md)
+[📖 AI-Rig README](../../README.md)
 
 One section per package (all nine): the problem it solves, what you get and when to pick it. If you're new here, read the headings, pick the one that matches a job you have this week, and install just that package.
 

@@ -1,6 +1,6 @@
 # AI-Rig — practical workflow sequences
 
-[← AI-Rig README](../../README.md)
+[📖 AI-Rig README](../../README.md)
 
 Task-shaped sequences across the packages: which skills to run, in which order, and what each hands to the next. Each step leaves evidence the next one can check, which is why the order matters. Try the one closest to a job you have, and adjust it to your project.
 

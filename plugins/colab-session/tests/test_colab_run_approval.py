@@ -10,6 +10,8 @@ from pathlib import Path
 
 import colab_run
 import pytest
+from _colab import records as colab_records
+from _colab import scope as colab_scope
 from _colab_env import _symlinks_supported
 from _colab_fakes import DEFAULT_COMMANDS, METRIC_CMD, PROFILE_CMD, Harness, git
 
@@ -660,3 +662,18 @@ def test_working_tree_approval_is_not_silently_uploading_a_commit(harness: Harne
     assert (refused.value("DIFFERS"), harness.fake.commands("upload")) == ("snapshot", []), refused.text
     assert harness.fake.commands("new") == []
     assert "--worktree" in refused.text
+
+
+@pytest.mark.parametrize(
+    ("age_s", "shown"),
+    [
+        pytest.param(60, "100.00", id="fresh"),
+        pytest.param(2520, "100.00 (read 42 min ago)", id="minutes-old"),
+        pytest.param(82800, "100.00 (read 23 h ago)", id="hours-old"),
+    ],
+)
+def test_question_names_age_of_a_stale_balance(age_s: int, shown: str) -> None:
+    """A balance read long before the request is shown with its age, so the approval is not read as current."""
+    block = colab_records.Block(preflight=colab_records.Usage("100.00", "0.00", 1000.0))
+    figures = colab_scope._figures(block, 1, 1, auto=False, now=1000.0 + age_s)
+    assert figures.balance == shown

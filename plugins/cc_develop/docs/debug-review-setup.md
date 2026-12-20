@@ -1,6 +1,6 @@
 # Develop — debug, review, setup
 
-[← Develop README](../README.md)
+[📖 Develop README](../README.md)
 
 Reference for `/develop:debug`, `/develop:review` and `/develop:setup`. Run `/develop:setup` once after install; `debug` and `review` are there when you need them.
 

@@ -1,6 +1,6 @@
 # Develop — workflows
 
-[← Develop README](../README.md)
+[📖 Develop README](../README.md)
 
 Pick the sequence that matches your task: new feature, bug fix, safe refactor, review before a PR, fork workflow, high-stakes work or isolated runs. Treat each one as a starting point, then trim or reorder it for your project.
 

@@ -1,6 +1,6 @@
 # Codex plugins — development and internals
 
-← [Codex user guide](README.md) · [Codex Rig reference](../plugins/codex-rig/README.md)
+📖 [Codex user guide](README.md) · [Codex Rig reference](../plugins/codex-rig/README.md)
 
 This file holds technical detail for contributors, maintainers, and agents. The user-facing install and usage guide is [README.md](README.md), which holds package identity, artifact lifecycle, sync and cleanup behavior, managed global instructions and project policy; this page keeps only what those sections leave out.
 

@@ -1,6 +1,6 @@
 # OSS — agents reference
 
-[← OSS README](../README.md)
+[📖 OSS README](../README.md)
 
 The four oss agents, which are specialist helpers the skills call on: two you can use directly, two internal to `/oss:analyse vitality`.
 

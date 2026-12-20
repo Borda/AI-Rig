@@ -1,6 +1,6 @@
 # Foundry — rules and configuration
 
-[← Foundry README](../README.md)
+[📖 Foundry README](../README.md)
 
 Rules installed into `~/.claude/rules/`, the `settings.json` keys merged by setup, optional flags and environment. Take these as a starting setup: a key already in your `settings.json` keeps your value, so adjust what doesn't fit.
 

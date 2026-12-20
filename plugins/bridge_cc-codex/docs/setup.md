@@ -1,6 +1,6 @@
 # bridge_CC-Codex — set up the bridge
 
-[← bridge_CC-Codex README](../README.md)
+[📖 bridge_CC-Codex README](../README.md)
 
 How to configure the bridge, what you approve along the way, and whether MCP is required. Setup is approval-bound on purpose, so you see the exact plan before anything changes.
 

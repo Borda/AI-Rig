@@ -1,6 +1,6 @@
 # bridge_CC-Codex — model, effort, budget and depth
 
-[← bridge_CC-Codex README](../README.md)
+[📖 bridge_CC-Codex README](../README.md)
 
 How to choose the model and effort, and how the time and output budgets and the recursion depth limit work. The defaults are a sensible place to start; set a model or effort only when you have a reason to.
 

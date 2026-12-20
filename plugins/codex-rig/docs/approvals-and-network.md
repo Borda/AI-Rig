@@ -1,6 +1,6 @@
 # Codex Rig — network access and command preapproval
 
-[← Codex Rig README](../README.md)
+[📖 Codex Rig README](../README.md)
 
 GitHub read access through the `github-read` profile and workflow command preapproval. Git approval and commit handoffs stay in the README. Nothing here widens access on its own: you opt in, and you can stop at any step.
 

@@ -1,28 +1,29 @@
 {#- Overrides the stock Material partial, which renders a section tab as a bare link to its first child and drops the
-remaining siblings. That is unusable here because docs/stylesheets/theme.css hides the primary sidebar on wide screens,
-leaving the tab bar as the only desktop navigation: every child after the first would be unreachable. Sections therefore
-also emit a submenu that opens on hover or focus. -#} {% macro render_content(nav_item, ref) %} {% set ref = ref or
-nav_item %} {% if nav_item == ref or "navigation.indexes" in features %} {% if nav_item.is_index and nav_item.meta.icon
-%} {% include ".icons/" ~ nav_item.meta.icon ~ ".svg" %} {% endif %} {% endif %} {{ ref.title }} {% endmacro %} {% macro
+remaining siblings. A tab with sub-sections (Claude Code Rig, Portable plugins) therefore also emits a one-level submenu
+that opens on hover or focus: one entry per child, each linking to that child's first page. The pages of the selected
+child are listed in the left sidebar; the current page's headings stay in the right-hand table of contents. -#} {% macro
+first_url(item) -%} {%- if item.children -%} {{- first_url(item.children | first) -}} {%- else -%} {{- item.url | url
+-}} {%- endif -%} {%- endmacro %} {% macro render_content(nav_item, ref) %} {% set ref = ref or nav_item %} {% if
+nav_item == ref or "navigation.indexes" in features %} {% if nav_item.is_index and nav_item.meta.icon %} {% include
+".icons/" ~ nav_item.meta.icon ~ ".svg" %} {% endif %} {% endif %} {{ ref.title }} {% endmacro %} {% macro
 render(nav_item, ref) %} {% set ref = ref or nav_item %} {% set class = "md-tabs__item" %} {% if ref.active %} {% set
-class = class ~ " md-tabs__item--active" %} {% endif %} {% if nav_item.children %} {% set first = nav_item.children |
-first %} {% if first.children %} {{ render(first, ref) }} {% else %}
+class = class ~ " md-tabs__item--active" %} {% endif %} {% if nav_item.children %}
 <li class="{{ class }} md-tabs__item--nested">
-  <a href="{{ first.url | url }}" class="md-tabs__link"> {{ render_content(first, ref) }} </a>
+  <a href="{{ first_url(nav_item) }}" class="md-tabs__link"> {{ nav_item.title }} </a>
   <ul class="md-tabs__submenu">
-    {% for child in nav_item.children %} {% if child.url %}
+    {% for child in nav_item.children %}
     <li class="md-tabs__submenu-item">
       <a
-        href="{{ child.url | url }}"
+        href="{{ first_url(child) }}"
         class="md-tabs__submenu-link{% if child.active %} md-tabs__submenu-link--active{% endif %}"
       >
         {{ child.title }}
       </a>
     </li>
-    {% endif %} {% endfor %}
+    {% endfor %}
   </ul>
 </li>
-{% endif %} {% else %}
+{% else %}
 <li class="{{ class }}">
   <a href="{{ nav_item.url | url }}" class="md-tabs__link"> {{ render_content(nav_item) }} </a>
 </li>

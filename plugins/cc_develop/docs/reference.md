@@ -1,6 +1,6 @@
 # Develop — reference
 
-[← Develop README](../README.md)
+[📖 Develop README](../README.md)
 
 A lookup page for when you need an exact name: skill, rule and hook inventory with the permission notes, and the main bin helpers.
 

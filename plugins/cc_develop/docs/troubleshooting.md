@@ -1,6 +1,6 @@
 # Develop — troubleshooting
 
-[← Develop README](../README.md)
+[📖 Develop README](../README.md)
 
 These problems come up often, and each has a short fix: symptoms, causes and fixes for common develop problems.
 

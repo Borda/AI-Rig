@@ -1,6 +1,6 @@
 # Codex Rig — PR review to remediation
 
-[← Codex Rig README](../README.md)
+[📖 Codex Rig README](../README.md)
 
 The review-to-remediation flow for a pull request: sequence, handoffs and final status counts. It's a good first workflow to try on a PR you already know well, so you can judge the findings against your own read.
 

@@ -207,8 +207,20 @@ def on_files(files: Files, config: MkDocsConfig) -> Files:
     return files
 
 
+#: Back-link under the title of a docs page (``[📖 X README](../README.md)``). It helps on GitHub, where a file view
+#: has no menu; the site's left menu already lists the plugin's Overview page, so the site drops it.
+_BACK_LINK = re.compile(r"\A(# [^\n]*\n+)\[📖 [^\]\n]+\]\([^)\n]+\)[ \t]*\n+")
+
+
+#: Opening tag of a collapsible block. GitHub renders Markdown inside it as written; MkDocs leaves the body as raw
+#: text unless the tag carries ``markdown="1"`` (``md_in_html``), so the site adds that attribute.
+_DETAILS_OPEN = re.compile(r"^<details(?![^>\n]*\bmarkdown=)([^>\n]*)>", re.MULTILINE)
+
+
 def on_page_markdown(markdown: str, page: Page, config: MkDocsConfig, files: Files) -> str:
     """Resolve this page's links using the original repository source directory."""
+    markdown = _BACK_LINK.sub(r"\1", markdown, count=1)
+    markdown = _DETAILS_OPEN.sub(r'<details markdown="1"\1>', markdown)
     rewrite = partial(_rewrite_link, source=_sources[page.file.src_uri], page=page.file, files=files, config=config)
     config.markdown_extensions = [ext for ext in config.markdown_extensions if not isinstance(ext, _LinkExtension)]
     config.markdown_extensions.append(_LinkExtension(rewrite))

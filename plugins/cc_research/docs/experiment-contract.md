@@ -1,6 +1,6 @@
 # Research — the experiment contract
 
-[← Research README](../README.md)
+[📖 Research README](../README.md)
 
 `program.md` is the one file every run is bound to, so it's worth a slow read. This page lists its fields, validation rules and an example; the defaults are a good starting point to adjust.
 

@@ -426,6 +426,8 @@ def _release(ctx: Ctx, state: StateFile | None, name: str, endpoint: str | None)
     account = holder.account if holder is not None else owner
     if listing.counted and listing.shows_switch(account):
         ctx.account_switched = True
+    if state is not None and listing.counted:
+        _closing_balance(ctx, state, listing)
     if not verified:
         return Release.UNVERIFIED, seen
     outcome = Release.RELEASED if seen is not None else Release.NONE
@@ -447,6 +449,23 @@ def _release(ctx: Ctx, state: StateFile | None, name: str, endpoint: str | None)
         if remaining is not None and remaining != entry and seen is not None:
             return Release.UNRECORDED, seen
     return outcome, seen
+
+
+def _closing_balance(ctx: Ctx, state: StateFile, listing: Listing) -> None:
+    """Keep the balance the release's verifying listing read, so the run's spend counts its last stretch.
+
+    Without it the only readings are those taken before each approval: a run whose approval set no unit limit never
+    read the balance again and showed ``units_spent`` 0 after billed jobs (measured: three of seven runs). The listing
+    already ran ``usage`` after the stop, so this costs no CLI call. It is kept whenever the listing counted, also
+    when the release could not be verified, since that is the release whose spend matters most. The balance belongs to
+    the account: ``units_spent`` is its drop, so runs that overlap in time each count the other's spend. A reading that
+    cannot be saved is reported and never changes the release.
+    """
+    if listing.balance is None:
+        return
+    saved = attempt_step(state.save, balance=listing.balance, balance_at=listing.at, balance_since=listing.since)
+    if isinstance(saved, Exception):
+        _warn_unsaved(ctx, "closing compute-unit balance", saved)
 
 
 def _after_stop(ctx: Ctx, before: Entry, seen: str | None, listing: Listing) -> Entry:

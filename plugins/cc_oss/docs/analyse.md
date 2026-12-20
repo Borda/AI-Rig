@@ -1,6 +1,6 @@
 # OSS — /oss:analyse
 
-[← OSS README](../README.md)
+[📖 OSS README](../README.md)
 
 Reference for `/oss:analyse`, the command I would start a maintainer day with: it triages issues, PRs and discussions, scores repository vitality and traces fix lineage. It only reads and reports, so it is a safe first thing to try.
 

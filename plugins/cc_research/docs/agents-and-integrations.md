@@ -1,6 +1,6 @@
 # Research — agents and integrations
 
-[← Research README](../README.md)
+[📖 Research README](../README.md)
 
 Two specialist agents do the focused work, and a few optional integrations add more when you have them installed. Nothing optional is required to start.
 

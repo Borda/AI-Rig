@@ -1,6 +1,6 @@
 # bridge_CC-Codex — results and artifacts
 
-[← bridge_CC-Codex README](../README.md)
+[📖 bridge_CC-Codex README](../README.md)
 
 What a call returns (the compact result envelope and its confidence) and the files it leaves on disk. Skim the envelope first; open the artifacts only when something needs a closer look.
 

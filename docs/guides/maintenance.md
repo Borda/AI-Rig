@@ -1,6 +1,6 @@
 # AI-Rig — checkout, upgrade, removal and troubleshooting
 
-[← AI-Rig README](../../README.md)
+[📖 AI-Rig README](../../README.md)
 
 Repository checkout and synchronization, upgrading and removing packages, and common problems. The checkout part only matters if you work from a source checkout.
 

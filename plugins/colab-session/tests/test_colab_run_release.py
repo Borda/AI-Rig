@@ -1875,3 +1875,57 @@ def test_dismiss_by_name_refused_while_listing_shows_runtime(harness: Harness, m
     harness.fake.account = "owner@example.invalid"
     done = harness.call("down")
     assert (done.lines[-1], harness.fake.assignments) == ("RELEASE=verified", {}), done.text
+
+
+def test_release_keeps_closing_balance_so_unlimited_run_shows_spend(ready: Harness) -> None:
+    """A run approved without a unit limit still records what it spent: the release listing's balance is kept.
+
+    Before, only the balance read before approval was stored, so every such run showed ``units_spent`` 0.
+    """
+    assert ready.call("preflight", "--hw", "T4").code == 0
+    before = len(ready.block()["readings"])
+    ready.fake.balance = "99.40"
+    done = ready.call("down")
+    assert done.lines[-1] == "RELEASE=verified", done.text
+    block = ready.block()
+    assert len(block["readings"]) == before + 1
+    assert (block["readings"][-1]["units"], block["last_balance"]) == ("99.40", 99.4)
+    assert block["units_spent"] == pytest.approx(0.6)
+
+
+def test_unverified_release_still_keeps_closing_balance(ready: Harness) -> None:
+    """A release whose verification fails still stores the balance its listing read, so its spend is not lost.
+
+    The unverified release is the one where the runtime may still bill, so it is the one whose spend matters most.
+    """
+    assert ready.call("preflight", "--hw", "T4").code == 0
+    before = len(ready.block()["readings"])
+    ready.fake.balance = "99.10"
+
+    def adopt_after_answer() -> None:
+        """Record a new runtime under the run's name, as an adopting ``up`` does, after the listing is built."""
+        ready.fake.on_sessions = None
+        endpoint = ready.fake.assign("airig-demo-1")
+        data = json.loads(ready.state_path.read_text(encoding="utf-8"))
+        data["colab"]["runtime"] = {
+            "name": "airig-demo-1",
+            "endpoint": endpoint,
+            "hw": "T4",
+            "allocated_at": ready.clock.now,
+        }
+        ready.state_path.write_text(json.dumps(data), encoding="utf-8")
+
+    stop = ready.fake._cmd_stop
+
+    def stop_then_adopt(args: list[str], timeout: float) -> colab_run.CliResult:
+        """Stop, then let the next listing's answer miss the adoption that follows it."""
+        result = stop(args, timeout)
+        ready.fake.on_sessions = adopt_after_answer
+        return result
+
+    ready.fake._cmd_stop = stop_then_adopt  # type: ignore[method-assign]
+    done = ready.call("down")
+    assert done.value("RELEASE") == "unverified", done.text
+    block = ready.block()
+    assert len(block["readings"]) == before + 1
+    assert block["readings"][-1]["units"] == "99.10"

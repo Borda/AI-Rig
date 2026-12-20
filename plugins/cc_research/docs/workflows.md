@@ -1,6 +1,6 @@
 # Research — workflows
 
-[← Research README](../README.md)
+[📖 Research README](../README.md)
 
 You don't need every skill every time. This page shows the chains I'd try first, then what happens inside one run.
 

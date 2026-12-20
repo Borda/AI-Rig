@@ -1,6 +1,6 @@
 # Foundry — configuration-maintenance skills
 
-[← Foundry README](../README.md)
+[📖 Foundry README](../README.md)
 
 Reference for the skills that set up, audit, calibrate, manage, distill and create Claude configuration: `/foundry:setup`, `audit`, `calibrate`, `manage`, `distill`, `create`. A good first pair is `setup`, then `audit setup`; the rest can wait until you need them.
 

@@ -1,6 +1,6 @@
 # Codemap-py — test impact, rename and telemetry
 
-[← Codemap-py README](../README.md)
+[📖 Codemap-py README](../README.md)
 
 The test-impact and rename-refs contracts and the debrief-coding telemetry and anonymization rules. Both are worth trying first on a small change: `rename-refs` has `--dry-run`, and `test-impact` emits a pytest command for you to review instead of running it.
 

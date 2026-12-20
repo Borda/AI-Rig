@@ -1,6 +1,6 @@
 # Codemap-py — build and query the index
 
-[← Codemap-py README](../README.md)
+[📖 Codemap-py README](../README.md)
 
 Building the index, the scan flags, performance and exclusions, and every query subcommand with its completeness contract. The README quick start is enough to begin; come back here when you need a flag or a subcommand.
 

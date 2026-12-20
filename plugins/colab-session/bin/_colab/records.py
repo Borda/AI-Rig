@@ -918,7 +918,10 @@ def _is_candidate(value: object) -> bool:
 
 #: Registry fields an entry may lack: the one field added after the first release (``ended_at``), which the readers of
 #: such an older entry handle. Every other field the helper writes must be present.
-_ENTRY_OPTIONAL = frozenset({"ended_at", "account"})
+_ENTRY_OPTIONAL = frozenset({"ended_at", "account", "cause"})
+
+#: Why Colab refused an attempt cleanly: the ``NewForm`` values of the three refusals that close an entry.
+_REFUSAL_CAUSES = frozenset({"entitlement", "too-many", "capacity"})
 
 
 #: How an absolute state-file path starts: the root on POSIX, a drive letter on Windows. The session hook applies the
@@ -1008,6 +1011,7 @@ _ENTRY_FIELDS: dict[str, Callable[[Any], bool]] = {
     "allocated": lambda value: isinstance(value, bool),
     "ended_at": lambda value: value is None or _is_time(value),
     "account": lambda value: value is None or isinstance(value, str),
+    "cause": lambda value: value is None or (isinstance(value, str) and value in _REFUSAL_CAUSES),
 }
 
 
@@ -1070,6 +1074,9 @@ class Entry:
     ended_at: float | None = None
     #: Account hash of the listing taken before ``new``; only a listing of that account can end this holding.
     account: str | None = None
+    #: Why a refused attempt was refused (``entitlement``, ``too-many`` or ``capacity``); None when not refused or
+    #: written before the cause was kept. ``entitlement`` never clears by waiting; ``capacity`` may.
+    cause: str | None = None
     schema: int = SCHEMA
 
     @classmethod

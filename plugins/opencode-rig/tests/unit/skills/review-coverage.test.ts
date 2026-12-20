@@ -7,7 +7,7 @@ import { affirmedSentence, ruleSentence } from "../../helpers/instructions.ts"
 
 const review = readFileSync(join(RESOURCES_DIR, "skills", "code-review", "SKILL.md"), "utf8").split("\n")
 const handoff = readFileSync(join(RESOURCES_DIR, "references", "handoff.md"), "utf8").split("\n")
-const readme = readFileSync(join(RESOURCES_DIR, "..", "..", "README.md"), "utf8").split("\n")
+const workflows = readFileSync(join(RESOURCES_DIR, "..", "..", "docs", "workflows.md"), "utf8").split("\n")
 const changelog = readFileSync(join(RESOURCES_DIR, "..", "..", "CHANGELOG.md"), "utf8").split("\n")
 const missingClass = "`not reproducible on this host: requires <CLASS>`"
 
@@ -106,8 +106,8 @@ describe("review coverage instructions", () => {
     )
   })
 
-  it("documents each confidence gap and its closing evidence in the README", () => {
-    const summary = readme.find((line) => line.includes("Every handoff leads"))
+  it("documents each confidence gap and its closing evidence on the workflows page", () => {
+    const summary = workflows.find((line) => line.includes("Every handoff leads"))
     expect(summary).toContain("each named confidence gap and what would close it")
   })
 

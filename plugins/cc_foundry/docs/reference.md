@@ -1,6 +1,6 @@
 # Foundry — plugin reference
 
-[← Foundry README](../README.md)
+[📖 Foundry README](../README.md)
 
 Plugin structure, bin helpers, the auto-allow audit log and development and testing notes. Come here when you want to know where things live or how a helper behaves.
 

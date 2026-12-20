@@ -1,6 +1,6 @@
 # Codemap-py — troubleshooting
 
-[← Codemap-py README](../README.md)
+[📖 Codemap-py README](../README.md)
 
 Common codemap-py problems and fixes. Most of these are quick to sort out: find your symptom in the table and follow the response.
 
