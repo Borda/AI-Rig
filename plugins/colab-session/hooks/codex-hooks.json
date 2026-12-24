@@ -1,5 +1,18 @@
 {
   "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "for n in node /opt/homebrew/bin/node /usr/local/bin/node; do command -v \"$n\" >/dev/null 2>&1 && exec \"$n\" \"$PLUGIN_ROOT/hooks/secret-guard.js\"; done; exit 0",
+            "commandWindows": "if (Get-Command node -ErrorAction SilentlyContinue) { node \"$env:PLUGIN_ROOT\\hooks\\secret-guard.js\"; exit $LASTEXITCODE }; exit 0",
+            "timeout": 3,
+            "type": "command"
+          }
+        ],
+        "matcher": "Bash"
+      }
+    ],
     "SessionEnd": [
       {
         "hooks": [
@@ -16,8 +29,8 @@
       {
         "hooks": [
           {
-            "command": "for n in node /opt/homebrew/bin/node /usr/local/bin/node; do command -v \"$n\" >/dev/null 2>&1 && exit 0; done; printf '%s\\n' '{\"systemMessage\":\"colab-session plugin hooks are inactive: Node.js not found on PATH, in /opt/homebrew/bin or in /usr/local/bin, so no warning about a Colab runtime left allocated can be shown; install Node.js\"}'",
-            "commandWindows": "exit 0",
+            "command": "for n in node /opt/homebrew/bin/node /usr/local/bin/node; do command -v \"$n\" >/dev/null 2>&1 && exit 0; done; printf '%s\\n' '{\"systemMessage\":\"colab-session plugin hooks are inactive: Node.js not found on PATH, in /opt/homebrew/bin or in /usr/local/bin, so the secret guard is off and no warning about a Colab runtime left allocated can be shown; install Node.js\"}'",
+            "commandWindows": "if (-not (Get-Command node -ErrorAction SilentlyContinue)) { @{ systemMessage = 'colab-session secret guard is off: Node.js not found on PATH, so no tool call is checked for keys and secrets; install Node.js' } | ConvertTo-Json -Compress }; exit 0",
             "timeout": 3,
             "type": "command"
           }

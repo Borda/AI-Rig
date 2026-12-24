@@ -738,7 +738,7 @@ def _validate_adversarial_loop(
     accepting = candidate or current_result
     if accepting and (errors := _prior_acceptance_errors(loaded.payload, loaded.prior)):
         raise SystemExit(";".join(errors))
-    _validate_loop_actions(result, out_dir, loaded)
+    _validate_loop_actions(result, out_dir, loaded, archived=not accepting)
     summary = _verified_loop_summary(loaded, result["metadata"].get("adversarial_loop"), archived=not accepting)
     _validate_loop_result(result, out_dir, gates, loaded.payload, summary)
     _validate_adversarial_loop_rows(out_dir, loaded.payload, summary, table_version=table_version)
@@ -754,8 +754,13 @@ def _validate_adversarial_loop(
     return loop_evidence, loaded
 
 
-def _validate_loop_actions(result: dict[str, Any], out_dir: Path, loaded: LoadedLedger) -> None:
-    """Require the current ledger and action contracts before scoring a result."""
+def _validate_loop_actions(
+    result: dict[str, Any], out_dir: Path, loaded: LoadedLedger, *, archived: bool = False
+) -> None:
+    """Require the current ledger and action contracts before scoring a result.
+
+    An archived result keeps the repeat count it was accepted under: repeats in linked runs were not counted then.
+    """
     ledger, prior = loaded.payload, loaded.prior
     # Historical schema-1 ledgers rewrote every round inline; a current result keeps rounds in the append-only log.
     if ledger["schema_version"] not in CURRENT_LEDGER_SCHEMA_VERSIONS:
@@ -771,7 +776,7 @@ def _validate_loop_actions(result: dict[str, Any], out_dir: Path, loaded: Loaded
     except (OSError, ValueError, RecursionError) as error:
         action_errors = [f"actions-read-failed:{error}"]
     else:
-        action_errors = validate_actions(ledger, actions, prior)
+        action_errors = validate_actions(ledger, actions, prior, linked_repeats=not archived)
     if action_errors:
         refusal = {"errors": action_errors, "reason": "invalid-ledger", "status": "invalid"}
         raise SystemExit("adversarial-loop-invalid-actions:" + json.dumps(refusal, sort_keys=True))

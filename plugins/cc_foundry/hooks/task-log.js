@@ -288,9 +288,10 @@ function hasGitMarker(directory) {
 
 /**
  * Folders under a project that never expire, however old. colab-session records there which runtimes a run
- * still holds; without those records a billed runtime cannot be found and stopped by its run.
+ * still holds; without those records a billed runtime cannot be found and stopped by its run. jobs-runner saves
+ * the result files of rented jobs in .temp/jobs-runner, which only another paid run could produce again.
  */
-const KEPT_ARTIFACTS = new Set([path.join(".temp", "colab")]);
+const KEPT_ARTIFACTS = new Set([path.join(".temp", "colab"), path.join(".temp", "jobs-runner")]);
 
 /** Inventory artifact descendants without following links or descending into Git checkouts or kept folders. */
 function artifactTree(root, file, tracked, budget) {

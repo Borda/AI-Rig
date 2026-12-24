@@ -130,7 +130,7 @@ A request to repeat review and fix until a reviewer reports no findings or no se
 
 <!-- policy-sibling: plugins/cc_foundry/rules/quality-gates.md (canonical), plugins/cc_develop/rules/quality-gates.md, plugins/cc_oss/rules/quality-gates.md, plugins/cc_research/rules/quality-gates.md, plugins/cc_develop/bin/sync_rules.py (anchors), plugins/cc_oss/bin/sync_rules.py (anchors), plugins/cc_research/bin/sync_rules.py (anchors), AGENTS.md -->
 
-The mandatory procedure is `_full/adversarial-loop.md`. With the review oracle fixed before baseline and a mandatory revert at generation 2, report OLD/INDUCED/MISSED shares every round and stop patching for the user's structural decision if the last fix caused a regression or two consecutive rounds show `whack-a-mole`. A weighted ratio `0 < r_n <= 0.5` is converging, `0.5 < r_n < 1` is `slow` (apply the triggered share's tactic before fixing), and a second consecutive `slow` stops like a plateau.
+The mandatory procedure is `_full/adversarial-loop.md`. With the review oracle fixed before baseline and a mandatory revert at generation 2, report OLD/INDUCED/MISSED shares every round and stop patching for the user's structural decision if the last fix caused a regression or two consecutive rounds show `whack-a-mole`. A weighted ratio `0 < r_n <= 0.5` is converging, `0.5 < r_n < 1` is `slow` (apply the triggered share's tactic before fixing), and a second consecutive `slow` stops like a plateau. After every round, a stopping one included, run its §Long-unresolved consultation: findings of `medium` or above open for a third round across linked runs are grouped, and their history goes to the advisor tool or Codex to weigh a redesign against more patches; the user decides.
 
 ### Worked example
 

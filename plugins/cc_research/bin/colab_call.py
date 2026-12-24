@@ -38,6 +38,8 @@ if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
 from _path_executable import program_command, run_bounded  # noqa: E402
+from jobs_call import Refusal  # noqa: E402
+from jobs_call import limits as jobs_limits  # noqa: E402
 from resolve_shared_path import resolve  # noqa: E402
 from run_metric_stats import DEFAULT_REPEATS, MAX_REPEATS  # noqa: E402
 
@@ -49,7 +51,10 @@ INSTALL = f"claude plugin install {PROVIDER}@borda-ai-rig"
 REFUSED = 5
 #: Read-only ``state`` verbs and the line each prints for a run that never used Colab.
 _EMPTY_STATE = {"stop": "STOP", "pending": "PENDING", "fingerprint": "FINGERPRINT"}
-_COMPUTE_ROUTES = ("local", "docker", "colab")
+#: ``jobs`` rents through the jobs-runner plugin (``jobs_call.py``); it is only ever chosen explicitly.
+_COMPUTE_ROUTES = ("local", "docker", "colab", "jobs")
+# Upper bounds jobs-runner applies to one campaign: launches per approval, seconds per job, dollars per cap.
+_JOBS_MAX_RUNS, _JOBS_MAX_SECONDS, _JOBS_MAX_USD = 200, 4 * 3600, 1000
 # <!-- policy-sibling: plugins/colab-session/bin/_colab/constants.py (GPU_TYPES, TPU_TYPES, CPU_TYPE, HIGHRAM_TYPES) -->
 #: Hardware names the provider accepts, so a typo is refused the same way with or without it. A copy, since the
 #: offline config check runs without the provider; tests/skills/test_colab_call.py compares it with the provider.
@@ -118,14 +123,18 @@ def _config_problems(config: dict, flags: dict) -> tuple[list[str], list[str]]:
     preferred = config.get("colab_hw")
     need = accelerator.strip().casefold() if isinstance(accelerator, str) else ""
     # The template's local value leaves the accelerator rule active; an explicit local flag overrides it.
-    uses_need = not colab_flag and chosen != "docker" and requested != "local"
-    if (accelerator is not None and not isinstance(accelerator, str)) or (
-        uses_need and need not in _FAMILIES and need not in _HARDWARE_KEYS
+    uses_need = not colab_flag and chosen not in ("docker", "jobs") and requested != "local"
+    if chosen != "jobs" and (
+        (accelerator is not None and not isinstance(accelerator, str))
+        or (uses_need and need not in _FAMILIES and need not in _HARDWARE_KEYS)
     ):
         errors.append(f"accelerator: expected none, gpu, tpu or {_ACCEPTED}")
-    uses_preference = not colab_flag and (need in ("gpu", "tpu") or (chosen == "colab" and need in _FAMILIES))
-    if (preferred is not None and not isinstance(preferred, str)) or (
-        uses_preference and preferred and preferred.strip().casefold() not in _HARDWARE_KEYS
+    uses_preference = (
+        not colab_flag and chosen != "jobs" and (need in ("gpu", "tpu") or (chosen == "colab" and need in _FAMILIES))
+    )
+    if chosen != "jobs" and (
+        (preferred is not None and not isinstance(preferred, str))
+        or (uses_preference and preferred and preferred.strip().casefold() not in _HARDWARE_KEYS)
     ):
         errors.append(f"colab_hw: expected {_ACCEPTED}")
 
@@ -159,10 +168,91 @@ def _config_problems(config: dict, flags: dict) -> tuple[list[str], list[str]]:
             f"metric_timeout_sec: metric_repeats ({repeats}) × metric_timeout_sec ({seconds}) exceeds {_STEP_CAP_S} seconds"
         )
 
+    if chosen == "jobs":
+        return errors + _jobs_problems(config), []
     if chosen == "colab":
         return errors + colab, []
     # Without a Colab route or a device need, nothing can reach Colab, so its limits are not worth a warning.
     return errors, colab if uses_need and need not in _NO_DEVICE else []
+
+
+def _jobs_problems(config: dict) -> list[str]:
+    """Return what would stop a rented campaign, before anything is quoted.
+
+    Examples:
+        >>> _jobs_problems({"jobs_cap_usd": 2})
+        []
+        >>> [problem.split(":")[0] for problem in _jobs_problems({"max_iterations": 500})]
+        ['jobs_cap_usd', 'max_iterations']
+    """
+    errors = []
+    cap = config.get("jobs_cap_usd")
+    try:
+        usable = not isinstance(cap, bool) and 0 < float(cap) <= _JOBS_MAX_USD  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        usable = False
+    if not usable:
+        errors.append(f"jobs_cap_usd: required, a number above zero and at most {_JOBS_MAX_USD}")
+    iterations = _positive_integer(config.get("max_iterations", 20))
+    if iterations is None or iterations + 2 > _JOBS_MAX_RUNS:
+        errors.append(f"max_iterations: a rented campaign covers at most {_JOBS_MAX_RUNS - 2}")
+    for key in ("jobs_gpu", "jobs_setup", "jobs_image"):
+        if key in config and not isinstance(config[key], str):
+            errors.append(f"{key}: expected text")
+    paths = config.get("jobs_upload", ["."])
+    paths = [paths] if isinstance(paths, str) else paths
+    if not isinstance(paths, list) or not paths or not all(isinstance(item, str) and item for item in paths):
+        errors.append("jobs_upload: expected a path or a list of paths")
+    try:
+        _, _, seconds = jobs_limits(config)
+    except Refusal as refusal:
+        errors.append(str(refusal))
+    else:
+        if seconds > _JOBS_MAX_SECONDS:
+            errors.append(f"metric_timeout_sec: setup, metric runs and the guard exceed {_JOBS_MAX_SECONDS} seconds")
+    return errors
+
+
+def _jobs_route(argv: list[str]) -> list[str] | None:
+    """Return the arguments of a ``resolve-compute`` call that asks for rented compute, else None.
+
+    The Colab helper does not know that route. Words before the command are parsed strictly by ``_split_call``.
+
+    Examples:
+        >>> _jobs_route(["resolve-compute", "--compute=jobs"]), _jobs_route(["state", "get"])
+        (['--compute=jobs'], None)
+        >>> _jobs_route(["resolve-compute", "--colab", "--program-compute", "jobs"]) is None
+        True
+    """
+    if "resolve-compute" not in argv:
+        return None
+    _, _, command, rest, _ = _split_call(argv)
+    if command != "resolve-compute":
+        return None
+    args, _ = _route_parser().parse_known_args(rest)
+    return rest if args.colab is None and (args.compute or args.program_compute) == "jobs" else None
+
+
+def _without_overridden_jobs(argv: list[str]) -> list[str]:
+    """Drop a program's ``compute: jobs`` that a flag overrode, before a helper that does not know the value reads it.
+
+    Examples:
+        >>> _without_overridden_jobs(["resolve-compute", "--compute", "local", "--program-compute", "jobs"])
+        ['resolve-compute', '--compute', 'local']
+        >>> _without_overridden_jobs(["resolve-compute", "--program-compute=jobs", "--colab"])
+        ['resolve-compute', '--colab']
+    """
+    if "resolve-compute" not in argv:
+        return argv
+    kept: list[str] = []
+    for word in argv:
+        if word == "--program-compute=jobs":
+            continue
+        if word == "jobs" and kept[-1:] == ["--program-compute"]:
+            kept.pop()
+            continue
+        kept.append(word)
+    return kept
 
 
 def _check_config(argv: list[str]) -> int:
@@ -755,6 +845,12 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["check-config"]:
         return _check_config(argv[1:])
+    rented = _jobs_route(argv)
+    if rented is not None:
+        # Strict: a misspelt option must not leave the run on rented compute.
+        _route_parser().parse_args(rented)
+        return _route("jobs")
+    argv = _without_overridden_jobs(argv)
     helper = provider_helper()
     if helper is None:
         return _answer_without_provider(argv)

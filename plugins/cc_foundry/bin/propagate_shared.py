@@ -112,6 +112,7 @@ MANIFEST: list[dict[str, object]] = [
             "plugins/cc_develop/bin/merge_settings_permissions.py",
             "plugins/cc_research/bin/merge_settings_permissions.py",
             "plugins/colab-session/bin/merge_settings_permissions.py",
+            "plugins/jobs-runner/bin/merge_settings_permissions.py",
         ],
     },
     {
@@ -449,6 +450,7 @@ MANIFEST: list[dict[str, object]] = [
             "plugins/cc_research/bin/resolve_plugin_root.py",
             "plugins/codemap-py/bin/resolve_plugin_root.py",
             "plugins/colab-session/bin/resolve_plugin_root.py",
+            "plugins/jobs-runner/bin/resolve_plugin_root.py",
         ],
     },
     {
@@ -461,6 +463,16 @@ MANIFEST: list[dict[str, object]] = [
         ],
     },
     {
+        # Blocks an agent from reading provider keys and secrets files; both plugins that rent compute ship it.
+        "canonical": "plugins/jobs-runner/hooks/secret-guard.js",
+        "copies": ["plugins/colab-session/hooks/secret-guard.js"],
+    },
+    {
+        # Reads the user's answer to an exact question from a Codex rollout; both plugins that rent compute gate on it.
+        "canonical": "plugins/colab-session/bin/codex_approval.py",
+        "copies": ["plugins/jobs-runner/bin/codex_approval.py"],
+    },
+    {
         # Fallback `python` command: plugin bin/ sits after the system dirs on the Bash
         # PATH, so this runs only where no real `python` exists. Every plugin whose
         # skills call `python` ships it, so none depends on another plugin for it.
@@ -471,6 +483,7 @@ MANIFEST: list[dict[str, object]] = [
             "plugins/cc_research/bin/python",
             "plugins/codemap-py/bin/python",
             "plugins/colab-session/bin/python",
+            "plugins/jobs-runner/bin/python",
             "plugins/bridge_cc-codex/bin/python",
             "plugins/codex-rig/bin/python",
         ],
@@ -483,6 +496,7 @@ MANIFEST: list[dict[str, object]] = [
             "plugins/cc_research/bin/python.cmd",
             "plugins/codemap-py/bin/python.cmd",
             "plugins/colab-session/bin/python.cmd",
+            "plugins/jobs-runner/bin/python.cmd",
             "plugins/bridge_cc-codex/bin/python.cmd",
             "plugins/codex-rig/bin/python.cmd",
         ],
@@ -582,6 +596,7 @@ MANIFEST: list[dict[str, object]] = [
             "plugins/codemap-py/bin/_path_executable.py",
             "plugins/codex-rig/shared/_path_executable.py",
             "plugins/colab-session/bin/_colab/_path_executable.py",
+            "plugins/jobs-runner/bin/_jobs/_path_executable.py",
         ],
     },
     {

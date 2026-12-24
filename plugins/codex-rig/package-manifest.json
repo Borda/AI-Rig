@@ -27,12 +27,12 @@
     {
       "mode": "0644",
       "path": ".codex-plugin/plugin.json",
-      "sha256": "001d179f7110d72e6ddbf1925940c0a18adcc41e8c8510063ba7e4171e26469c"
+      "sha256": "ff3fd789555ef544f80a5d93378abf9bc69b31a6730aa07803b66bff46caf2d9"
     },
     {
       "mode": "0644",
       "path": "CHANGELOG.md",
-      "sha256": "bdc460cc9edfbbdbf449bddb078f17ae8165c05e4176bd5a040181ab2a71529b"
+      "sha256": "0a7c8342b866d4780de25d11509b29993d25d68dd815119a9c8470d13b7e175c"
     },
     {
       "mode": "0644",
@@ -52,7 +52,7 @@
     {
       "mode": "0644",
       "path": "README.md",
-      "sha256": "30d5998ce891b12945af1b6b49335e3d2c2ae7a038f1f72ebeb9d54f50de8019"
+      "sha256": "80f3227979c43d1422673fb100efbd348ded1ed2fc607942642654c9a4f1b531"
     },
     {
       "mode": "0644",
@@ -387,7 +387,7 @@
     {
       "mode": "0755",
       "path": "scripts/sync_codex.py",
-      "sha256": "bef6f3d0776974af43afb0da51e411242ad8fd1ee17b2896a38a219eb9eec5a0"
+      "sha256": "39a4cafd3c419ca82017be5be2b7ef4d2ee4e29b813578a5b7a0a3be67fe4400"
     },
     {
       "mode": "0755",
@@ -412,12 +412,12 @@
     {
       "mode": "0644",
       "path": "shared/adversarial-loop.md",
-      "sha256": "ddb8d7976fb94baaaea6bd98f2c171fa2c37262526ab22ce5a8c62d7cba47d2b"
+      "sha256": "186e9b202fccd5329725786c526d5ef9b005e074c1aa0f0332ce58444304252f"
     },
     {
       "mode": "0755",
       "path": "shared/adversarial_loop.py",
-      "sha256": "16a14149b869c9da99e95f95d9aec2adc3538aa966d37b75514fad76e56831e7"
+      "sha256": "dcc9906daa5bc3af2e639ac1089dd5e03cc2f98c77910445510c0dc07947b46d"
     },
     {
       "mode": "0644",
@@ -662,7 +662,7 @@
     {
       "mode": "0644",
       "path": "shared/review_evidence_validation.py",
-      "sha256": "697e73659279b6a45801209033a27213683dcbb34f6dbbf88d11a8af94a3326f"
+      "sha256": "6fcbcc4b6015e4164081ac70034db594bedbcdcf8502d5cdb10810f83f771d87"
     },
     {
       "mode": "0644",
@@ -797,7 +797,7 @@
     {
       "mode": "0644",
       "path": "skills/challenge-resolve/SKILL.md",
-      "sha256": "4d23e834f839f84722b3f2d75ade6b0d4892424998eb799f3c34f1fbeb0023cf"
+      "sha256": "1bae68d3a8e2d2bf2b99f4b26f58e5e546444db193ea4ecb370845626bf267fd"
     },
     {
       "mode": "0755",
@@ -1572,7 +1572,7 @@
     {
       "mode": "0644",
       "path": "tests/loop/test_prior_link_boundaries.py",
-      "sha256": "f325d92b58367a6c483933a25cb0516f5ff057e78a1d925cf24c63db5773ece0"
+      "sha256": "25bf05e93795b4c7341098b98f32b30669efd330fcc407bcb21af228a6d0d151"
     },
     {
       "mode": "0644",
@@ -1627,7 +1627,7 @@
     {
       "mode": "0644",
       "path": "tests/packaging/install/test_sync_codex.py",
-      "sha256": "c4548f3edba39addecb3a3796a0bbd81dda2a418abf319f8f12414e1e9178b89"
+      "sha256": "f94df6a71606b342617390755e1d03e26db0e018a17fc3bc0df1c332858a1db4"
     },
     {
       "mode": "0644",
@@ -2711,5 +2711,5 @@
       "path": "skills/sync/SKILL.md"
     }
   ],
-  "version": "0.60.4"
+  "version": "0.60.5"
 }

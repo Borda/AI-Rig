@@ -92,6 +92,7 @@ MARKETPLACE_SPARSE_PATHS = (
     "plugins/codemap-py",
     "plugins/bridge_cc-codex",
     "plugins/colab-session",
+    "plugins/jobs-runner",
 )
 #: Display name and plugin id of the baseline plugins required on every supported ref.
 REQUIRED_PLUGINS = (
@@ -103,6 +104,7 @@ REQUIRED_PLUGINS = (
 MANAGED_PLUGINS = (
     *REQUIRED_PLUGINS,
     ("Colab session", f"colab-session@{MARKETPLACE}"),
+    ("Jobs runner", f"jobs-runner@{MARKETPLACE}"),
 )
 #: Seconds to wait before each retry of a failed marketplace refresh; the length sets the retry count.
 _UPGRADE_RETRY_DELAYS = (5.0, 15.0)

@@ -163,7 +163,8 @@ def test_codex_start_reports_inactive_hooks_without_node() -> None:
     assert (missing.returncode, missing.stderr) == (0, "")
     assert list(json.loads(missing.stdout)) == ["systemMessage"]
     assert "Node.js not found" in json.loads(missing.stdout)["systemMessage"]
-    assert (hook["timeout"], hook["commandWindows"]) == (3, "exit 0")
+    assert hook["timeout"] == 3
+    assert re.search(r"-not \(Get-Command node\b.*systemMessage = '[^']*Node\.js not found", hook["commandWindows"])
 
 
 @pytest.mark.installed_plugin

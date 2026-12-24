@@ -547,5 +547,7 @@ def _limit_value(flag: str, raw: Any, *, parse: bool = False) -> int | float:
         requirement = (
             f"a number above 0 and at most {upper}" if number is float else f"an integer from {lower} to {upper}"
         )
-        raise Refused(f"{flag} {_field_text(str(raw))} must be {requirement}", "REFUSED=limit")
+        # A value from the command line is not repeated: it may be a key passed by mistake.
+        shown = "" if parse else f" {_field_text(str(raw))}"
+        raise Refused(f"{flag}{shown} must be {requirement}", "REFUSED=limit")
     return value

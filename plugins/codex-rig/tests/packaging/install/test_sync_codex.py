@@ -31,12 +31,14 @@ _PLUGIN_IDS = (
     "codemap-py@borda-ai-rig",
     "bridge@borda-ai-rig",
     "colab-session@borda-ai-rig",
+    "jobs-runner@borda-ai-rig",
 )
 _ALL_INSTALLED = [
     {"pluginId": _PLUGIN_IDS[0], "enabled": True, "version": "0.3.0"},
     {"pluginId": _PLUGIN_IDS[1], "enabled": True, "version": "0.28.8"},
     {"pluginId": _PLUGIN_IDS[2], "enabled": True, "version": "0.1.0"},
     {"pluginId": _PLUGIN_IDS[3], "enabled": True, "version": "0.1.0"},
+    {"pluginId": _PLUGIN_IDS[4], "enabled": True, "version": "0.1.0"},
 ]
 _SPARSE_PATHS = (
     ".agents/plugins",
@@ -44,6 +46,7 @@ _SPARSE_PATHS = (
     "plugins/codemap-py",
     "plugins/bridge_cc-codex",
     "plugins/colab-session",
+    "plugins/jobs-runner",
 )
 _SPARSE_ARGS = tuple(argument for path in _SPARSE_PATHS for argument in ("--sparse", path))
 Calls = list[tuple[str, ...]]
@@ -102,7 +105,7 @@ def _marketplace_fixture(tmp_path: Path, *, with_colab: bool = True) -> Path:
         for plugin_id, path in zip(_PLUGIN_IDS, _SPARSE_PATHS[1:], strict=True)
     ]
     catalog.write_text(
-        json.dumps({"name": "borda-ai-rig", "plugins": entries if with_colab else entries[:-1]}), encoding="utf-8"
+        json.dumps({"name": "borda-ai-rig", "plugins": entries if with_colab else entries[:-2]}), encoding="utf-8"
     )
     plugin = root / "plugins" / "codex-rig"
     bridge_doctor = root / "plugins" / "bridge_cc-codex" / "bin" / "bridge_diagnose.py"
@@ -676,13 +679,13 @@ class TestPinnedRef:
     def test_pre_colab_catalog_syncs_only_selected_plugins(
         self, sync: ModuleType, tmp_path: Path, first_listing_empty: bool
     ) -> None:
-        """A previous catalog restores its plugins, profile and global instructions without requiring Colab."""
+        """A previous catalog restores its plugins, profile and global instructions without the later additions."""
         root = _marketplace_fixture(tmp_path, with_colab=False)
         calls: Calls = []
         ref = "codex-rig-v0.2.4"
         run = _intercept(
             _fake_runner(
-                root, calls, configured_ref=ref, installed=_ALL_INSTALLED[:-1], first_listing_empty=first_listing_empty
+                root, calls, configured_ref=ref, installed=_ALL_INSTALLED[:-2], first_listing_empty=first_listing_empty
             ),
             calls,
             lambda cmd: cmd == ["codex", "plugin", "add", _PLUGIN_IDS[-1]],
@@ -692,7 +695,7 @@ class TestPinnedRef:
         assert _run_sync(sync, ["--codex-ref", ref], run, environ={"CODEX_HOME": str(tmp_path / "home")}) == 0
         plugin_calls = {call for call in calls if call[1:3] in {("plugin", "remove"), ("plugin", "add")}}
         assert plugin_calls == {
-            ("codex", "plugin", verb, plugin_id) for verb in ("remove", "add") for plugin_id in _PLUGIN_IDS[:-1]
+            ("codex", "plugin", verb, plugin_id) for verb in ("remove", "add") for plugin_id in _PLUGIN_IDS[:-2]
         }
         assert any(_is_rules_helper(list(call)) for call in calls)
         assert any(_is_instruction_installer(list(call)) and "--check" not in call for call in calls)

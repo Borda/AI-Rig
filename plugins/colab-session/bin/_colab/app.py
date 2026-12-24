@@ -38,6 +38,7 @@ import argparse
 import contextlib
 import dataclasses
 import functools
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -71,13 +72,48 @@ from .sync import cmd_sync
 from .text import _field_text, visible_name
 from .up import cmd_up
 
+#: The only form of command-line text a refusal repeats: a long option's name.
+_OPTION_NAME = re.compile(r"--[a-z][a-z0-9-]{0,30}")
+
+
+def _known_parts(message: str) -> str:
+    """Return a parser's refusal built from declared names only.
+
+    A token passed by mistake, as in ``--env HF_TOKEN=$HF_TOKEN``, would otherwise be repeated into the conversation.
+
+    Examples:
+        >>> _known_parts("unrecognized arguments: --env HF_TOKEN=abc")
+        'unrecognized arguments: --env <value>'
+        >>> _known_parts("argument --timeout: invalid int value: 'abc'")
+        'argument --timeout: invalid value'
+        >>> _known_parts("unrecognized arguments: -kabc --token=abc")
+        'unrecognized arguments: <value> --token=<value>'
+    """
+    head, _, rest = message.partition(": ")
+    if head == "unrecognized arguments":
+        shown = []
+        for word in rest.split():
+            name, joined, _value = word.partition("=")
+            option = bool(_OPTION_NAME.fullmatch(name))
+            shown.append((f"{name}=<value>" if joined else name) if option else "<value>")
+        return f"{head}: {' '.join(shown)}"
+    if head == "the following arguments are required" or message.startswith("one of the arguments "):
+        return message
+    if head.startswith("argument "):
+        if rest.startswith(("expected ", "not allowed with ")):
+            return message
+        if rest.startswith("invalid choice: ") and "(choose from " in rest:
+            return f"{head}: invalid choice {rest[rest.rfind('(choose from ') :]}"
+        return f"{head}: invalid value"
+    return "the command line could not be read"
+
 
 class _Parser(argparse.ArgumentParser):
     """Argument parser whose usage errors exit 1 with a result line, as the exit-code contract requires."""
 
     def error(self, message: str) -> NoReturn:
-        """Raise a usage error instead of exiting 2."""
-        raise UsageError(f"{self.prog}: {message}", "USAGE=error")
+        """Raise a usage error instead of exiting 2, naming what was wrong without repeating a value."""
+        raise UsageError(f"{self.prog}: {_known_parts(message)}", "USAGE=error")
 
 
 def _common(*, suppress: bool) -> _Parser:

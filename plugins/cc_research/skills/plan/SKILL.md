@@ -168,7 +168,7 @@ guard_cmd:       [command that must pass (exit 0) on every kept commit]
 max_iterations:  [default 20]
 agent_strategy:  [auto | perf | code | ml | arch]
 scope_files:     [files the ideation agent may modify]
-compute:         local | colab | docker   [keep or omit by the accelerator rule below]
+compute:         local | colab | docker | jobs   [keep or omit by the accelerator rule below; jobs only when the user asks to rent]
 accelerator:     [none (default) | gpu | tpu | hardware name]
 metric_repeats:  [default 1; ≥3 when metric_cmd is timing or stochastic — run keeps only gains beyond noise, cost × N]
 min_delta_pct:   [default 0.1 — smallest kept gain, % of best metric]
@@ -193,7 +193,7 @@ ACCELERATOR='<proposed accelerator, none when unset>'
 PREFERRED_HW='<proposed colab_hw or empty>'
 COLAB_AUTO_KEY='<true or false>'
 case "$PROGRAM_COMPUTE|$ACCELERATOR|$PREFERRED_HW|$COLAB_AUTO_KEY" in *'<'*'>'*) echo "! BLOCKED — compute placeholders not substituted"; exit 1;; esac
-case "$PROGRAM_COMPUTE" in ''|local|docker|colab) ;; *) echo "! BLOCKED — compute must be local, docker or colab"; exit 1;; esac
+case "$PROGRAM_COMPUTE" in ''|local|docker|colab|jobs) ;; *) echo "! BLOCKED — compute must be local, docker, colab or jobs"; exit 1;; esac
 case "$ACCELERATOR" in ''|*[!A-Za-z0-9+]*) echo "! BLOCKED — accelerator must be none, gpu, tpu or a hardware name"; exit 1;; esac
 case "$PREFERRED_HW" in *[!A-Za-z0-9+]*) echo "! BLOCKED — colab_hw must be a hardware name"; exit 1;; esac
 set --; [ -n "$PROGRAM_COMPUTE" ] && set -- --program-compute "$PROGRAM_COMPUTE"

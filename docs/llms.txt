@@ -74,6 +74,7 @@
   - [development](https://borda.github.io/AI-Rig/bridge_cc-codex/development/): Source layout, local checks, behavioral and release verification
 - [OpenCode Rig](https://borda.github.io/AI-Rig/opencode-rig/): 11 workflow skills, tools and role agents for OpenCode as a TypeScript package; not yet published to npm, installed from the repository
 - [colab-session](https://borda.github.io/AI-Rig/colab-session/): 3 skills for Claude Code and Codex covering setup, read-only status, and GPU or TPU runs with approval before allocation and verified release
+- [jobs-runner](https://borda.github.io/AI-Rig/jobs-runner/): 3 skills for Claude Code and Codex that set up, clean up after, and run one bounded job on Modal, RunPod or Vast.ai with a price cap, approval and verified teardown
 
 ## Examples
 

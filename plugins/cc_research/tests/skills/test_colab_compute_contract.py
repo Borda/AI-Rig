@@ -413,7 +413,7 @@ def test_sweep_writes_typed_compute_for_judge() -> None:
     lines = _text("sweep").splitlines()
     start = next(index for index, line in enumerate(lines) if line.startswith("### Step S2:"))
     end = next(index for index, line in enumerate(lines) if line.startswith("### Step S3:"))
-    typed_compute = "`--compute=local|docker|colab` → write the selected `compute` value into Config"
+    typed_compute = "`--compute=local|docker|colab|jobs` → write the selected `compute` value into Config"
     assert any(typed_compute in line for line in lines[start:end])
 
 

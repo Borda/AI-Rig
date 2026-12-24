@@ -1,0 +1,39 @@
+{
+  "author": {
+    "name": "Jirka",
+    "url": "https://github.com/Borda/AI-Rig"
+  },
+  "description": "Run one bounded GPU or CPU job on Modal, RunPod or Vast.ai from Codex with approval and verified teardown",
+  "homepage": "https://github.com/Borda/AI-Rig",
+  "hooks": "./hooks/codex-hooks.json",
+  "interface": {
+    "capabilities": [
+      "Price a job and ask your approval before renting anything",
+      "Run a bash command on Modal, a RunPod community pod or a Vast.ai instance",
+      "Remove the rented resource and verify it is gone",
+      "Find and clean up resources left behind"
+    ],
+    "category": "Productivity",
+    "defaultPrompt": [
+      "Use jobs-runner to run this GPU command on Modal with a 0.50 USD cap.",
+      "Use jobs-runner cleanup to check that nothing rented is still running."
+    ],
+    "developerName": "Borda",
+    "displayName": "jobs-runner",
+    "longDescription": "Run one bounded job on rented compute when the hardware is not available locally: live price and cost cap, your approval, the command, its output, and a removal of the resource that is verified against the provider listing.",
+    "shortDescription": "Bounded GPU jobs on Modal, RunPod and Vast.ai",
+    "websiteURL": "https://github.com/Borda/AI-Rig"
+  },
+  "keywords": [
+    "gpu",
+    "remote-compute",
+    "modal",
+    "runpod",
+    "vast"
+  ],
+  "license": "Apache-2.0",
+  "name": "jobs-runner",
+  "repository": "https://github.com/Borda/AI-Rig",
+  "skills": "./codex-skills/",
+  "version": "0.1.0"
+}

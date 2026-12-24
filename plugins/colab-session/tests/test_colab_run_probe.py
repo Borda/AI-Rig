@@ -439,7 +439,7 @@ class TestExitFooter:
         host = dataclasses.replace(harness.host(lines), write=write)
         assert colab_run.main(["local-accel", "--x\udcff"], host) == colab_run.Exit.ERROR
         assert "USAGE=error" in lines
-        assert "\\udcff" in lines[1]
+        assert "<value>" in lines[1]
         assert lines[-1] == "NEXT=report-and-stop"
 
     @pytest.mark.skipif(os.name == "nt", reason="native Windows passes arguments as UTF-16, never undecodable bytes")

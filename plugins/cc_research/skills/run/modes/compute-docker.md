@@ -48,5 +48,6 @@ Apply proposed change to source files.
 Use Write and Edit tools ONLY — no Bash execution on codebase files.
 Scope files (read and modify only these): <scope_files>
 Colab compute: the lead measures every change on Colab — never call colab_call.py, never request Colab, never return needs_colab_approval.  ← omit entirely if colab_hw null
+Rented compute (`compute: jobs`): the lead measures every change — never call jobs_call.py or jobs-runner.
 Return ONLY: {"files_modified":[...]}
 ```

@@ -44,7 +44,7 @@ Session-end sweep:
 
 - At session end `task-log.js` also expires project artifacts older than 30 days, but only in an artifact root that carries a `.foundry-owned` marker.
 - It adds the marker to a root that holds Foundry's own run layout (timestamped run folders, `pr-<N>` review folders, or `bridge`, `colab`, `gh` or `codemap` folders), and leaves any other `.cache`, `.temp`, `.experiments` or `.developments` content, and `.plans/blueprint`, alone.
-- It never touches `.temp/colab/`, where `colab-session` records which runtimes a run still holds.
+- It never touches `.temp/colab/`, where `colab-session` records which runtimes a run still holds, or `.temp/jobs-runner/`, where `jobs-runner` saves the result files of rented jobs.
 - Each sweep appends one record per root that lost files to `~/.claude/logs/sweep.jsonl`.
 - Cleanup preserves files when Git cannot reliably enumerate tracked paths, including damaged repository metadata. The Foundry cleanup rule selects old loop runs by their `result.jsonl` age and old review runs at their respective run directory levels. For plan, cache and temp containers it removes aged files individually.
 

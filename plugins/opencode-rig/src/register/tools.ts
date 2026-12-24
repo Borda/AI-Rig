@@ -96,6 +96,8 @@ import {
   type LoopScope,
   progress,
   readLoop,
+  longUnresolved,
+  renderLongUnresolved,
   renderProgressTable,
   score,
   STOP_REASONS,
@@ -1704,7 +1706,14 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
         if (input.action === "read") {
           const rows = progress(records)
           return {
-            content: [`Rounds: ${rows.length}`, renderProgressTable(rows), json(rows)].filter(Boolean).join("\n\n"),
+            content: [
+              `Rounds: ${rows.length}`,
+              renderProgressTable(rows),
+              rows.length ? renderLongUnresolved(longUnresolved(path, records)) : "",
+              json(rows),
+            ]
+              .filter(Boolean)
+              .join("\n\n"),
             metadata: { run_id: run.run_id, rounds: rows.length },
           }
         }
@@ -1726,11 +1735,14 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
             findings: findingList,
             weighted: residue.weighted,
           })
-          const rows = progress(readLoop(path))
+          const recorded = readLoop(path)
+          const rows = progress(recorded)
           return {
-            content: [`Baseline recorded. Weighted score W0 = ${residue.weighted}.`, renderProgressTable(rows)].join(
-              "\n\n",
-            ),
+            content: [
+              `Baseline recorded. Weighted score W0 = ${residue.weighted}.`,
+              renderProgressTable(rows),
+              renderLongUnresolved(longUnresolved(path, recorded)),
+            ].join("\n\n"),
             metadata: { run_id: run.run_id, weighted: residue.weighted },
           }
         }
@@ -1768,6 +1780,7 @@ export async function registerTools(deps: ToolDeps): Promise<Registration[]> {
             content: [
               `Round ${last.round + 1} recorded. Weighted score = ${residue.weighted}.`,
               renderProgressTable(rows),
+              renderLongUnresolved(longUnresolved(path, [...records, next])),
               `Convergence: ${decision.converged ? "yes" : "no"}${decision.stop ? ` (${decision.stop})` : ""} — ${decision.reason}`,
             ].join("\n\n"),
             metadata: { run_id: run.run_id, weighted: residue.weighted, converged: decision.converged },

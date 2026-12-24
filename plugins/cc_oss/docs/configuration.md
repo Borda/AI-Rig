@@ -140,6 +140,7 @@ Review static content in the diff or run its consumer. Do not add tests or hooks
 - Reviews run before a ledger are disclosed as pre-ledger prose, never invented table rows.
 - Repeated review/fix requests, a second independent review of the same change, or a repeated skill review/fix cycle activate the full loop before the next reviewer dispatch, with its stop rules and round budget.
   - The default is 4 review rounds after the baseline when none is stated, none for a request to repeat until clean or resolve all findings.
+- After each round, findings of `medium` or above still open for a third round, counted across linked runs, are grouped by shared cause and their history goes to the advisor tool or Codex (requires `bridge` plugin), which weighs a redesign against more patches; the user decides.
 
 **Hooks** register automatically from `hooks/hooks.json` when the plugin is enabled — no `settings.json` edits needed.
 

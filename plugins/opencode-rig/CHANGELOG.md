@@ -2,6 +2,10 @@
 
 All notable changes to this package are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.21.4
+
+- **Redesign advice for findings that keep coming back**: `rig_loop` now lists `medium` or higher findings still open for a third round, counted over the run and every run it replaces, with the rounds they were open. `rig-challenge` and `rig-implement` group them and take their history (what was found, what was tried, why it did not hold) to one read-only `rig-investigator` pass that weighs a redesign against more patches. You still decide; with no agent available the report says so. At most one consultation per round and six across linked runs.
+
 ## 0.21.3
 
 - **Host-resolved allow for code channels**: the permission hook now leaves a host-resolved `allow` in place for non-Git grammar-modelled code-execution and dynamic-shell forms such as `python -c`, Python heredocs, `for` loops and command substitutions, so a matching allow rule or saved **Approve always** approval for those commands is no longer overridden to `ask`. In the permissive parent session a plain interpreter or dynamic-shell command therefore runs without a prompt by default unless a rule asks. Git-named and parser-failure forms, project and verification tools (including prefixed or wrapped `pytest` arguments) and the guarded classes (push, hard reset, history rewrite, ungranted commit) still ask even when a rule allows them.

@@ -72,4 +72,10 @@ Go to Step 5 after the block. If the merge fails, report its diagnostic.
 
 State in a few lines: whether Colab is usable, what was installed or changed, and what the user still has to do. A new permission rule applies from the next session.
 
+## Keys and secrets
+
+- Never read, print, copy or upload a credential file, API key or token: `~/.modal.toml`, `~/.runpod/`, `~/.config/vastai/`, `~/.config/colab-cli/`, `~/.config/gcloud/`, `.env`, `kaggle.json` and the like. The helpers need none of them from you.
+- Creating a key and signing in are the user's, in their own terminal. A key pasted into the chat: tell the user to revoke it.
+- A block from the secret guard is final: never reach the same value another way.
+
 </workflow>

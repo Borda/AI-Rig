@@ -294,13 +294,18 @@ function replacementSource(directory: string, runId: string): string | undefined
 }
 
 /** A binding cannot skip a damaged row and fall back to an older verdict as a display read might. */
-function stoppedRun(directory: string, prior: string): LoopRecord {
+function siblingRounds(directory: string, prior: string): LoopRecord[] {
   const sibling = join(dirname(directory), prior)
   const path = join(sibling, "loop.jsonl")
   if (!lstatSync(sibling).isDirectory() || !lstatSync(path).isFile()) throw new Error("invalid prior loop path")
   const records = readLines(path).map((line) => JSON.parse(line) as LoopRecord)
   if (records.some((row) => row.run_id !== prior || !isSeverityRecord(row))) throw new Error("invalid prior loop")
-  const last = latestRecord(records)
+  return validatedLoopRounds(records)
+}
+
+/** The final round of the run a replacement names, which must have ended at a blocking stop. */
+function stoppedRun(directory: string, prior: string): LoopRecord {
+  const last = siblingRounds(directory, prior).at(-1)
   if (!last?.stop_reason || !STOP_REASONS.includes(last.stop_reason) || last.stop_reason === "converged")
     throw new Error("replacement requires a blocking stop")
   return last
@@ -324,6 +329,120 @@ function validateReplacementBaseline(path: string, baseline: LoopRecord): void {
       if (!origins.has("earlier-snapshot")) throw new Error(`missing earlier-snapshot origin: ${prior.signature}`)
     } else if (!independent) throw new Error(`missing independent closure evidence: ${prior.signature}`)
   }
+}
+
+/** Open rounds, the latest included, from which a finding counts as long-unresolved. */
+export const LONG_UNRESOLVED_ROUNDS = 3
+
+/** Most linked runs one report follows. */
+const MAX_LINKED_RUNS = 64
+
+export interface LongUnresolvedFinding {
+  readonly signature: string
+  readonly severity: Severity
+  /** Every round that held the finding open, oldest first. */
+  readonly rounds: readonly { readonly run_id: string; readonly round: number }[]
+  /** `class@component` of the latest occurrence, a hint for grouping findings that one redesign would settle. */
+  readonly group?: string
+}
+
+export interface LongUnresolved {
+  readonly findings: readonly LongUnresolvedFinding[]
+  /** Linked runs read, oldest first, this run last. */
+  readonly runs: readonly string[]
+  /** Why older linked runs could not be read, so the counts may be too low. */
+  readonly incomplete?: string
+}
+
+/** Signature and invariant make two findings one defect; the class and component pair only groups them. */
+function defectKeys(finding: LoopFinding): string[] {
+  return evidenceLines(finding).keys.filter((key) => !key.startsWith("pair:"))
+}
+
+function groupHint(finding: LoopFinding): string | undefined {
+  const pair = evidenceLines(finding).keys.find((key) => key.startsWith("pair:"))
+  return pair && (JSON.parse(pair.slice("pair:".length)) as string[]).join("@")
+}
+
+/** Follow the recorded `replacement-run:` decisions back. A run that cannot be read ends the walk and is reported. */
+function linkedHistory(directory: string, runId: string, records: readonly LoopRecord[]) {
+  const history = [{ run_id: runId, rounds: validatedLoopRounds(records) }]
+  const seen = new Set([runId])
+  let current = runId
+  try {
+    for (;;) {
+      const prior = replacementSource(join(dirname(directory), current), current)
+      if (!prior) return { history }
+      if (seen.has(prior) || seen.size >= MAX_LINKED_RUNS) throw new Error(`replacement chain does not end at ${prior}`)
+      history.unshift({ run_id: prior, rounds: siblingRounds(directory, prior) })
+      seen.add(prior)
+      current = prior
+    }
+  } catch (error) {
+    return { history, incomplete: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+/**
+ * Name each finding of medium severity or above that the latest round holds
+ * open and that was open in at least two earlier rounds, counted over this run
+ * and every run it replaces.
+ *
+ * Occurrences match by signature or `invariant:` text, directly or through
+ * another recorded occurrence, so a reworded finding keeps its age. Rounds that
+ * recorded the finding as fixed or rejected add none. The report never changes
+ * a score or a stop. `path` is the ledger file of the run `records` belong to.
+ */
+export function longUnresolved(path: string, records: readonly LoopRecord[]): LongUnresolved {
+  const directory = dirname(path)
+  const runId = basename(directory)
+  const { history, incomplete } = linkedHistory(directory, runId, records)
+  const related = new Map<string, Set<string>>()
+  for (const finding of history.flatMap((run) => run.rounds.flatMap((round) => round.findings))) {
+    const keys = defectKeys(finding)
+    for (const key of keys) related.set(key, new Set([...(related.get(key) ?? []), ...keys]))
+  }
+  const latest = history.at(-1)?.rounds.at(-1)
+  const findings: LongUnresolvedFinding[] = []
+  for (const finding of latest?.findings ?? []) {
+    if (finding.status !== "open" || WEIGHTS[finding.severity] < WEIGHTS.medium) continue
+    const keys = new Set(defectKeys(finding))
+    // A set grows while it is iterated, so this reaches keys connected through several occurrences.
+    for (const key of keys) for (const next of related.get(key) ?? []) keys.add(next)
+    const rounds = history.flatMap((run) =>
+      run.rounds
+        .filter((round) =>
+          round.findings.some((item) => item.status === "open" && defectKeys(item).some((key) => keys.has(key))),
+        )
+        .map((round) => ({ run_id: run.run_id, round: round.round })),
+    )
+    if (rounds.length < LONG_UNRESOLVED_ROUNDS) continue
+    const group = groupHint(finding)
+    findings.push({ signature: finding.signature, severity: finding.severity, rounds, ...(group ? { group } : {}) })
+  }
+  findings.sort(
+    (left, right) =>
+      WEIGHTS[right.severity] * right.rounds.length - WEIGHTS[left.severity] * left.rounds.length ||
+      (left.signature < right.signature ? -1 : 1),
+  )
+  return { findings, runs: history.map((run) => run.run_id), ...(incomplete ? { incomplete } : {}) }
+}
+
+/** Print the report the parent acts on before the next fix, or that nothing qualifies. */
+export function renderLongUnresolved(report: LongUnresolved): string {
+  const gap = report.incomplete
+    ? ` Older linked runs could not be read (${report.incomplete}); count them by hand.`
+    : ""
+  if (!report.findings.length) return `Long-unresolved: none.${gap}`
+  const lines = report.findings.map((finding) => {
+    const rounds = finding.rounds.map((entry) => `${entry.run_id} round ${entry.round}`).join(", ")
+    const group = finding.group ? ` [${finding.group}]` : ""
+    return `- ${finding.signature} (${finding.severity})${group}: open in ${finding.rounds.length} rounds: ${rounds}`
+  })
+  return [
+    `Long-unresolved: ${report.findings.length}. Weigh a redesign before the next fix or stop question (convergence reference, "Long-unresolved findings").${gap}`,
+    ...lines,
+  ].join("\n")
 }
 
 /** A mandatory stop permits a terminal marker on the assessed round, never another assessment. */

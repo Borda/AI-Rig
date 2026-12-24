@@ -10,6 +10,7 @@ functions and through its real command line for ``--append``. The reading rules 
 - a continuation links a prior that kept reviewing past a stop introduced later, carries an open resolver regression
   from it without stopping again, and still stops on a resolver regression the prior never held open;
 - a round log with CRLF line ends loads, and the identity digest of every schema keeps its exact framing;
+- the repeat count of a finding runs over every linked run, so a new run does not start it again;
 - a new loop records at schema 3: the first round of a schema-2 header is refused, an existing schema-2 loop grows.
 """
 
@@ -868,3 +869,277 @@ class TestNewLoopsRecordSchemaThree:
         assert loop.append_round(ledger) == []
         assert log.read_bytes() == expected
         assert len(loop.read_ledger(ledger).payload["rounds"]) == 2
+
+
+def _recurring(signature: str, *, invariant: str = "guard holds", tier: str = "high") -> dict[str, Any]:
+    """Build one open finding that names its invariant and class@component pair."""
+    labels = [f"invariant: {invariant}", "class: leftover", "component: teardown"]
+    return {**_finding(signature), "tier": tier, "evidence": [*_ENTRIES, *labels]}
+
+
+def _chain(tmp_path: Path, loop: ModuleType, *runs: list[list[dict[str, Any]]]) -> Path:
+    """Write one linked ledger per run, each holding one round per findings list; return the last header."""
+    link: tuple[str, str] | None = None
+    for number, rounds in enumerate(runs, start=1):
+        records = [_round(index, findings) for index, findings in enumerate(rounds, start=1)]
+        path = _write(tmp_path / f"run-{number}", records, link=link)
+        link = (f"../run-{number}/loop-ledger.json", loop.ledger_digest(path))
+    return path
+
+
+def _long_unresolved(ledger: Path) -> dict[str, Any]:
+    """Run the command line with the flag and return its report line."""
+    result = _cli(ledger, "--long-unresolved")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == _cli(ledger).stdout
+    return json.loads(result.stderr.strip().splitlines()[-1])
+
+
+class TestLongUnresolvedAcrossLinkedRuns:
+    """A finding's age is counted over every linked run, not only the ledger in hand."""
+
+    def test_third_open_round_names_finding_and_rounds(self, tmp_path: Path, loop: ModuleType) -> None:
+        """One open round in each of three linked runs is three rounds, oldest first."""
+        ledger = _chain(tmp_path, loop, [[_recurring("leak")]], [[_recurring("leak")]], [[_recurring("leak")]])
+
+        report = _long_unresolved(ledger)
+
+        (item,) = report["long_unresolved"]
+        assert (item["signature"], item["open_rounds"], item["group_hint"]) == ("leak", 3, "leftover@teardown")
+        assert [entry["ledger"] for entry in item["rounds"]] == ["run-1", "run-2", "run-3"]
+        assert report["chain"] == {"ledgers": 3, "rounds": 3, "oldest": "run-1"}
+
+    def test_stopped_ledger_still_reports(self, tmp_path: Path, loop: ModuleType) -> None:
+        """A run that stopped on a plateau still names what outlived it."""
+        ledger = _chain(tmp_path, loop, [[_recurring("leak")]], [[_recurring("leak")], [_recurring("leak")]])
+        assert json.loads(_cli(ledger).stdout)["status"] == "stopped"
+
+        report = _long_unresolved(ledger)
+
+        assert [item["open_rounds"] for item in report["long_unresolved"]] == [3]
+
+    @pytest.mark.parametrize(
+        ("latest", "expected"),
+        [
+            pytest.param(_recurring("reworded"), [("reworded", 4)], id="new-signature-same-invariant"),
+            pytest.param(_recurring("other", invariant="scope holds"), [], id="same-pair-different-invariant"),
+            pytest.param(_recurring("leak", tier="low"), [], id="low-now"),
+            pytest.param({**_recurring("leak"), "disposition": "verified-fixed"}, [], id="closed-now"),
+        ],
+    )
+    def test_latest_round_decides_what_counts(
+        self, tmp_path: Path, loop: ModuleType, latest: dict[str, Any], expected: list[tuple[str, int]]
+    ) -> None:
+        """Signature or invariant carries the age; the latest tier and disposition decide whether it is named."""
+        earlier = [[_recurring("leak")]]
+        ledger = _chain(tmp_path, loop, earlier, earlier, earlier, [[latest]])
+
+        report = _long_unresolved(ledger)
+
+        assert [(item["signature"], item["open_rounds"]) for item in report["long_unresolved"]] == expected
+
+    def test_closed_round_adds_no_age(self, tmp_path: Path, loop: ModuleType) -> None:
+        """A round that verified the finding fixed is not one of its open rounds, even when it comes back."""
+        closed = [[{**_recurring("leak"), "disposition": "verified-fixed"}]]
+        ledger = _chain(tmp_path, loop, [[_recurring("leak")]], closed, [[_recurring("leak")]])
+
+        report = _long_unresolved(ledger)
+
+        assert report["long_unresolved"] == []
+        assert report["chain"]["rounds"] == 3
+
+
+_CAUSE = {
+    "claim": "The guard is copied per route.",
+    "evidence": "Two routes hold different copies.",
+    "falsification": "One shared guard fails the same case.",
+    "rejected_alternative": "Another copy.",
+}
+_DECISION = "user-decision: use one shared guard, 2026-01-02"
+
+
+def _fix(signature: str, *extra: str, invariant: str = "guard holds", cause: bool = True) -> dict[str, Any]:
+    """Build a complete schema-3 fix action; ``extra`` holds further evidence lines."""
+    evidence = [
+        f"invariant: {invariant}",
+        "original: case one",
+        "consumer: teardown",
+        "sibling: case two",
+        "source-paths: guard.py",
+        *extra,
+    ]
+    return {
+        "signature": signature,
+        "decision": "fix",
+        "evidence": evidence,
+        "owner": "parent",
+        "next_action": "Ask for an independent review.",
+        "root_cause": _CAUSE if cause else None,
+    }
+
+
+def _action_errors(loop: ModuleType, ledger: Path, *rounds: dict[str, Any], **options: bool) -> list[str]:
+    """Check one action per round of the latest run against its ledger and linked chain."""
+    loaded = loop.read_ledger(ledger)
+    records = [{"index": index, "actions": [action]} for index, action in enumerate(rounds, start=1)]
+    return loop.validate_actions(loaded.payload, {"schema_version": 3, "rounds": records}, loaded.prior, **options)
+
+
+class TestRepeatsAcrossLinkedRuns:
+    """A new linked run does not start the count of repeated findings again."""
+
+    _NEEDS_DECISION = "round-1-linked-third-occurrence-needs-user-decision:"
+
+    @pytest.mark.parametrize(
+        "earlier",
+        [
+            pytest.param([[[_recurring("leak")]], [[_recurring("leak")]]], id="one-round-in-each-of-two-runs"),
+            pytest.param([[[_recurring("leak")], [_recurring("leak")]]], id="two-rounds-in-one-run"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("extra", "refused"),
+        [
+            pytest.param([], True, id="plain-fix"),
+            pytest.param(["user-decision:   "], True, id="blank-decision"),
+            pytest.param([_DECISION], False, id="recorded-decision"),
+        ],
+    )
+    def test_third_fix_needs_recorded_decision(
+        self, tmp_path: Path, loop: ModuleType, earlier: list[Any], extra: list[str], refused: bool
+    ) -> None:
+        """Two earlier occurrences anywhere in the chain make the next plain fix a third one."""
+        ledger = _chain(tmp_path, loop, *earlier, [[_recurring("leak")]])
+
+        errors = _action_errors(loop, ledger, _fix("leak", *extra))
+
+        assert errors == ([f"{self._NEEDS_DECISION}leak"] if refused else [])
+
+    def test_reworded_route_keeps_the_count(self, tmp_path: Path, loop: ModuleType) -> None:
+        """A new signature for the same invariant is still the third occurrence."""
+        ledger = _chain(tmp_path, loop, [[_recurring("leak")]], [[_recurring("leak")]], [[_recurring("other-route")]])
+
+        errors = _action_errors(loop, ledger, _fix("other-route"))
+
+        assert errors == [f"{self._NEEDS_DECISION}other-route"]
+
+    def test_reworded_finding_connects_two_runs(self, tmp_path: Path, loop: ModuleType) -> None:
+        """A run that kept the signature but reworded the invariant links the old wording to the new one."""
+
+        def named(signature: str, invariant: str) -> dict[str, Any]:
+            return {**_finding(signature), "evidence": [*_ENTRIES, f"invariant: {invariant}"]}
+
+        ledger = _chain(
+            tmp_path,
+            loop,
+            [[named("leak", "guard holds")]],
+            [[named("leak", "every route is guarded")]],
+            [[named("other-route", "every route is guarded")]],
+        )
+
+        errors = _action_errors(loop, ledger, _fix("other-route", invariant="every route is guarded"))
+
+        assert errors == [f"{self._NEEDS_DECISION}other-route"]
+
+    @pytest.mark.parametrize(
+        ("cause", "expected"),
+        [
+            pytest.param(True, [], id="with-root-cause"),
+            pytest.param(False, ["round-1-repeat-root-cause-required:leak"], id="without-root-cause"),
+        ],
+    )
+    def test_second_occurrence_only_needs_a_root_cause(
+        self, tmp_path: Path, loop: ModuleType, cause: bool, expected: list[str]
+    ) -> None:
+        """One linked occurrence makes the next fix a repeat, not a third one."""
+        ledger = _chain(tmp_path, loop, [[_recurring("leak")]], [[_recurring("leak")]])
+
+        assert _action_errors(loop, ledger, _fix("leak", cause=cause)) == expected
+
+    def test_unrelated_finding_is_not_a_repeat(self, tmp_path: Path, loop: ModuleType) -> None:
+        """A finding that shares no signature, invariant or pair with the chain is fixed without extra records."""
+        fresh = {**_finding("fresh"), "evidence": [*_ENTRIES, "invariant: scope holds"]}
+        ledger = _chain(tmp_path, loop, [[_recurring("leak")], [_recurring("leak")]], [[fresh]])
+
+        assert _action_errors(loop, ledger, _fix("fresh", invariant="scope holds", cause=False)) == []
+
+    def test_decision_does_not_lift_the_stop_inside_one_run(self, tmp_path: Path, loop: ModuleType) -> None:
+        """Two occurrences in the run itself still forbid the third fix, whatever decision is recorded."""
+        falling = [[_recurring("leak", tier=tier)] for tier in ("high", "high", "high")]
+        falling[0] += [_finding(name) for name in ("a", "b", "c", "d", "e", "f", "g")]
+        closed = [{**_finding(name), "disposition": "verified-fixed"} for name in ("a", "b", "c", "d", "e", "f", "g")]
+        falling[1] += [*closed[:5], *(_finding(name) for name in ("f", "g"))]
+        falling[2] += closed
+        ledger = _chain(tmp_path, loop, [[_recurring("leak")]], falling)
+        loaded = loop.read_ledger(ledger)
+        rounds = [
+            {
+                "index": record["index"],
+                "actions": [
+                    _fix(item["signature"], _DECISION)
+                    if item["signature"] == "leak"
+                    else {**_fix(item["signature"]), "decision": "escalate"}
+                    for item in record["findings"]
+                    if item["disposition"] == "open"
+                ],
+            }
+            for record in loaded.payload["rounds"]
+        ]
+
+        errors = loop.validate_actions(loaded.payload, {"schema_version": 3, "rounds": rounds}, loaded.prior)
+
+        assert [error for error in errors if "occurrence" in error] == ["round-3-third-occurrence-must-stop:leak"]
+
+    def test_only_newest_round_counts_linked_runs(self, tmp_path: Path, loop: ModuleType) -> None:
+        """A loop under way when the count was introduced keeps its recorded rounds and is held to it from now on."""
+        falling = [[_recurring("leak"), _finding("a"), _finding("b"), _finding("c")]]
+        closed = [{**_finding(name), "disposition": "verified-fixed"} for name in ("a", "b", "c")]
+        ledger = _chain(
+            tmp_path, loop, [[_recurring("leak")], [_recurring("leak")]], [*falling, [_recurring("leak"), *closed]]
+        )
+        loaded = loop.read_ledger(ledger)
+        held = [{**_fix(name), "decision": "escalate"} for name in ("a", "b", "c")]
+        rounds = [{"index": 1, "actions": [_fix("leak"), *held]}, {"index": 2, "actions": [_fix("leak")]}]
+
+        errors = loop.validate_actions(loaded.payload, {"schema_version": 3, "rounds": rounds}, loaded.prior)
+
+        assert [error for error in errors if "occurrence" in error] == [
+            "round-2-linked-third-occurrence-needs-user-decision:leak"
+        ]
+
+    def test_archived_replay_keeps_the_single_run_count(self, tmp_path: Path, loop: ModuleType) -> None:
+        """A result accepted before linked runs were counted stays readable, so a later run can continue from it."""
+        ledger = _chain(tmp_path, loop, [[_recurring("leak")]], [[_recurring("leak")]], [[_recurring("leak")]])
+
+        assert _action_errors(loop, ledger, _fix("leak", cause=False), linked_repeats=False) == []
+
+    @pytest.mark.parametrize("archived", [pytest.param(True, id="archived"), pytest.param(False, id="new-result")])
+    def test_result_check_counts_linked_runs_for_new_results_only(
+        self, tmp_path: Path, loop: ModuleType, archived: bool
+    ) -> None:
+        """The result validator refuses the plain third fix in a new result and still reads an accepted older one."""
+        ledger = _chain(tmp_path, loop, [[_recurring("leak")]], [[_recurring("leak")]], [[_recurring("leak")]])
+        record = {"schema_version": 3, "rounds": [{"index": 1, "actions": [_fix("leak")]}]}
+        ledger.with_name("loop-actions.json").write_text(json.dumps(record), encoding="utf-8")
+        load_shared_validator()  # puts the validator's own import folders on the path
+        validator = load_module("codex_rig_linked_repeat_result", _SCRIPT.with_name("review_evidence_validation.py"))
+        loaded = validator.read_ledger(ledger)
+        result = {"metadata": {"action_contract_version": 3}}
+
+        if archived:
+            validator._validate_loop_actions(result, ledger.parent, loaded, archived=True)
+        else:
+            with pytest.raises(SystemExit, match=f"{self._NEEDS_DECISION}leak"):
+                validator._validate_loop_actions(result, ledger.parent, loaded)
+
+    def test_command_line_refuses_the_plain_third_fix(self, tmp_path: Path, loop: ModuleType) -> None:
+        """The ordinary ``--actions`` call follows the link by itself."""
+        ledger = _chain(tmp_path, loop, [[_recurring("leak")]], [[_recurring("leak")]], [[_recurring("leak")]])
+        actions = ledger.with_name("loop-actions.json")
+        record = {"schema_version": 3, "rounds": [{"index": 1, "actions": [_fix("leak")]}]}
+        actions.write_text(json.dumps(record), encoding="utf-8")
+
+        result = _cli(ledger, "--actions", str(actions))
+
+        assert result.returncode == 1
+        assert f"{self._NEEDS_DECISION}leak" in result.stdout + result.stderr

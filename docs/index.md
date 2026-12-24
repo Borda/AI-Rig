@@ -10,9 +10,9 @@ A few terms you'll meet: an agent is a specialist with one defined role, a skill
 
 I use the plugins daily in active development and maintenance, which gives their workflow contracts and recovery paths sustained operational exercise. Foundry and Codex Rig calibration (scoring how well instructions are followed) use synthetic instruction cases; operational use and synthetic calibration are complementary strengths, not guarantees that every model output is correct.
 
-Nine packages serve three runtimes: seven marketplace plugins for Claude Code, four for Codex, and one npm plugin for OpenCode, with Codemap-py, bridge_CC-Codex, and colab-session shared by Claude Code and Codex. Start with the smallest set that solves the task in front of you, then add more as you need them.
+Ten packages serve three runtimes: eight marketplace plugins for Claude Code, five for Codex, and one npm plugin for OpenCode, with Codemap-py, bridge_CC-Codex, colab-session, and jobs-runner shared by Claude Code and Codex. Start with the smallest set that solves the task in front of you, then add more as you need them.
 
-![AI-Rig: nine packages across the Claude Code, Codex and OpenCode runtimes (animated)](assets/images/rig-architecture.svg)
+![AI-Rig: ten packages across the Claude Code, Codex and OpenCode runtimes (animated)](assets/images/rig-architecture.svg)
 
 ## Two answers you can check first
 
@@ -34,6 +34,7 @@ If you're curious but not ready to commit, both of these work before you pick a 
 | Run evidence-first workflows, gates, and Git guardrails in OpenCode            | [![OpenCode](https://img.shields.io/badge/OpenCode-plugin-111827)](https://opencode.ai)                                                                                                                                                      | [⚡ OpenCode Rig](opencode-rig.md)       | 11 workflow skills, 12 tools, 8 role agents, an adversarial loop, and an npm-installable TypeScript package           |
 | Hand bounded implement, advise, and review calls between Claude Code and Codex | [![Claude Code](https://img.shields.io/badge/Claude_Code-plugins-D97757)](https://code.claude.com/docs/en/discover-plugins) [![Codex](https://img.shields.io/badge/Codex-plugins-10A37F)](https://developers.openai.com/codex/cli/reference) | [🌉 bridge_CC-Codex](bridge_cc-codex.md) | 3 bridge verbs in both directions with explicit models, budgets, compact envelopes, and recursion safety              |
 | Run GPU or TPU work on Google Colab when this machine has no accelerator       | [![Claude Code](https://img.shields.io/badge/Claude_Code-plugins-D97757)](https://code.claude.com/docs/en/discover-plugins) [![Codex](https://img.shields.io/badge/Codex-plugins-10A37F)](https://developers.openai.com/codex/cli/reference) | [☁️ colab-session](colab-session.md)     | 3 skills for setup, read-only status and approved runs with verified release                                          |
+| Run one bounded job on Modal, RunPod or Vast.ai and leave nothing rented       | Claude Code, Codex                                                                                                                                                                                                                           | [🧾 jobs-runner](jobs-runner.md)         | 3 skills: setup, runs with a cost cap and your approval, and cleanup of leftovers                                     |
 
 ## Complete skill inventory
 
@@ -48,12 +49,13 @@ If you're curious but not ready to commit, both of these work before you pick a 
 | ⚡ OpenCode Rig    | `/rig-plan`, `/rig-investigate`, `/rig-research`, `/rig-implement`, `/code-review`, `/code-remediate`, `/rig-challenge`, `/rig-optimize`, `/rig-distill`, `/rig-release`, `/rig-health`                   |
 | 🌉 bridge_CC-Codex | `implement`, `advise`, `review`, `setup`, plus Claude-side detached-job `status`, `result`, `cancel`                                                                                                      |
 | ☁️ colab-session   | `setup`, `status`, `run`                                                                                                                                                                                  |
+| 🧾 jobs-runner     | `setup`, `run`, `cleanup`                                                                                                                                                                                 |
 
 The package pages document every skill's arguments, prerequisites, outputs, stopping conditions, fallbacks, and known boundaries. The repository's [Claude guide](../.claude/README.md) also inventories all Claude agents, rules, and hooks; the [Codex Rig role-card reference](../plugins/codex-rig/roles/README.md) inventories all Codex specialist roles.
 
 ## Install for Claude Code
 
-Use a current Claude Code release with plugin support. Register the marketplace once, then install only the packages you need; the block below lists all seven, but one is a fine start:
+Use a current Claude Code release with plugin support. Register the marketplace once, then install only the packages you need; the block below lists all eight, but one is a fine start:
 
 ```bash
 claude plugin marketplace add Borda/AI-Rig
@@ -64,6 +66,7 @@ claude plugin install research@borda-ai-rig
 claude plugin install codemap-py@borda-ai-rig
 claude plugin install bridge@borda-ai-rig
 claude plugin install colab-session@borda-ai-rig
+claude plugin install jobs-runner@borda-ai-rig
 ```
 
 Start a new session or run `/reload-plugins`. Then run setup for each installed plugin that ships rules:

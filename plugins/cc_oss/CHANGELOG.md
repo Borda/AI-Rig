@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.76.4
+
+- **Redesign advice for findings that keep coming back**: after every review round, a stopping one included, a convergence loop now groups `medium` or higher findings still open for a third round, counted across linked runs, and sends their history (what was found, what was tried, why it did not hold) to the advisor tool or to Codex (requires `bridge` plugin) to weigh a redesign against more patches. The answer reaches you per group in the loop's redesign question, and you still decide; with no advisor or Codex available the question says so. At most one consultation per round and six across linked runs. A new read-only `--long-unresolved` report in the loop helper lists those findings and the rounds they were open. A third fix of the same finding is now refused also when its earlier occurrences were in linked runs, until the user's decision on it is recorded with the fix, and a repeat from a linked run needs a recorded root cause. Rounds recorded before are not judged again.
+
 ## 0.76.3
 
 - **Review loops default to 4 rounds**: a convergence loop started by a skill workflow, or by a request that names no clean-acceptance goal, now stops after 4 review rounds past the baseline when no round budget is stated, reports the open findings and asks before going on; an unconfirmed delta review at the limit stops it the same way. A request to repeat until clean or to resolve all findings keeps the strict-decrease bound with no default. (unmeasured)

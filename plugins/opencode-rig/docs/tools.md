@@ -20,7 +20,7 @@ The workflows call these tools for you, so you rarely need to invoke one by hand
 | `rig_evidence` | Start, inspect, record, refresh, and finalize an evidence run. Binds scope bytes, paths, plan digests, and reviewer evidence. |
 | `rig_gate` | Detect and run configured gates, store receipts and logs, and report failures by gate id. |
 | `rig_findings` | Write or read a validated findings inventory with severity, coverage, and bucket accounting. |
-| `rig_loop` | Drive the append-only adversarial loop on a `rig-challenge` or `rig-implement` run: baseline, assessed rounds, cumulative progress, and a validated stop reason. |
+| `rig_loop` | Drive the append-only adversarial loop on a `rig-challenge` or `rig-implement` run: baseline, assessed rounds, cumulative progress, findings open for a third round or longer across linked runs, and a validated stop reason. |
 | `rig_git_grant` | Read, record, or revoke the local Git approval grant after an explicit user decision. |
 | `rig_dispatch` | Run one bounded role in a child session when native `rig-*` subagents are unavailable. |
 | `rig_delegation` | Delegate one bounded task to a roster model and record it in the local ledger: `delegate` returns the compact acceptance envelope, `outcome` corrects a recorded result, `status` summarizes the ledger, and `calibrate` proposes roster changes without applying them. |

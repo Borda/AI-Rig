@@ -39,6 +39,11 @@
       "description": "Run GPU and TPU work on Google Colab from your machine: availability check, your approval before allocation, upload, job, verified release",
       "name": "colab-session",
       "source": "./plugins/colab-session"
+    },
+    {
+      "description": "Run one bounded GPU or CPU job on Modal, RunPod or Vast.ai: price cap, your approval, result, verified teardown",
+      "name": "jobs-runner",
+      "source": "./plugins/jobs-runner"
     }
   ]
 }

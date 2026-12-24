@@ -27,7 +27,18 @@ import sys
 from pathlib import Path
 
 #: Word form of a count, as the prose spells it.
-_NUMBER_WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine"}
+_NUMBER_WORDS = {
+    1: "one",
+    2: "two",
+    3: "three",
+    4: "four",
+    5: "five",
+    6: "six",
+    7: "seven",
+    8: "eight",
+    9: "nine",
+    10: "ten",
+}
 #: Roster row label of each package, as the first table cell spells it once emoji and punctuation are removed.
 ROSTER_LABELS = {
     "cc_foundry": "foundry",

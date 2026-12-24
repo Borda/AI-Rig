@@ -51,6 +51,18 @@
         "path": "./plugins/colab-session",
         "source": "local"
       }
+    },
+    {
+      "category": "Productivity",
+      "name": "jobs-runner",
+      "policy": {
+        "authentication": "ON_INSTALL",
+        "installation": "AVAILABLE"
+      },
+      "source": {
+        "path": "./plugins/jobs-runner",
+        "source": "local"
+      }
     }
   ]
 }

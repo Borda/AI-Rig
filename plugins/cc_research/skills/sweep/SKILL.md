@@ -1,7 +1,7 @@
 ---
 name: sweep
 description: End-to-end pipeline with J4 per-command execution approval — auto-configure program.md (accept defaults), run judge+refine loop (up to 3 iterations), then run the campaign. Single command from goal to result.
-argument-hint: '"<goal>" [--team] [--compute=local|colab|docker] [--colab[=<hardware>]] [--codex] [--researcher] [--architect] [--journal] [--hypothesis <path>] [--skip-validation] [--out <path>] [--keep "<items>"]'
+argument-hint: '"<goal>" [--team] [--compute=local|colab|docker|jobs] [--colab[=<hardware>]] [--codex] [--researcher] [--architect] [--journal] [--hypothesis <path>] [--skip-validation] [--out <path>] [--keep "<items>"]'
 allowed-tools: Read, Write, Edit, Bash, Grep, Glob, Agent, Skill, TaskCreate, TaskUpdate, AskUserQuestion
 effort: medium
 disable-model-invocation: true
@@ -88,7 +88,7 @@ Extract `<goal>` — first positional argument (quoted or unquoted string descri
 Extract flags:
 
 - `--colab[=HW]` — passed to plan (Config.compute) and run; if `=HW` present, it becomes the program's `accelerator`; bare `--colab` means `T4`. Run `colab_call.py hardware` to list supported names.
-- `--compute=local|colab|docker` — passed through
+- `--compute=local|colab|docker|jobs` — passed through
 - `--team` — passed through to run
 - `--codex` — passed through to run
 - `--researcher` — passed through to run; combine with `--architect` for dual-agent SOTA + architectural hypothesis pipeline; controls run's R0 hypothesis pass only, never sets `agent_strategy`
@@ -195,8 +195,8 @@ ACCELERATOR='<proposed accelerator, none when unset>'
 PREFERRED_HW='<proposed colab_hw or empty>'
 COLAB_AUTO_KEY='<false when colab_auto is false, otherwise true>'
 case "$COMPUTE_FLAG|$PROGRAM_COMPUTE|$ACCELERATOR|$PREFERRED_HW|$COLAB_AUTO_KEY" in *'<'*'>'*) echo "! BLOCKED — compute placeholders not substituted"; exit 1;; esac
-case "$COMPUTE_FLAG" in ''|--colab|--colab=*|--compute=local|--compute=docker|--compute=colab) ;; *) echo "! BLOCKED — unsupported compute flag"; exit 1;; esac
-case "$PROGRAM_COMPUTE" in ''|local|docker|colab) ;; *) echo "! BLOCKED — compute must be local, docker or colab"; exit 1;; esac
+case "$COMPUTE_FLAG" in ''|--colab|--colab=*|--compute=local|--compute=docker|--compute=colab|--compute=jobs) ;; *) echo "! BLOCKED — unsupported compute flag"; exit 1;; esac
+case "$PROGRAM_COMPUTE" in ''|local|docker|colab|jobs) ;; *) echo "! BLOCKED — compute must be local, docker, colab or jobs"; exit 1;; esac
 case "$ACCELERATOR" in ''|*[!A-Za-z0-9+]*) echo "! BLOCKED — accelerator must be none, gpu, tpu or a hardware name"; exit 1;; esac
 case "$PREFERRED_HW" in *[!A-Za-z0-9+]*) echo "! BLOCKED — colab_hw must be a hardware name"; exit 1;; esac
 set --; [ -n "$COMPUTE_FLAG" ] && set -- "$COMPUTE_FLAG"
@@ -207,7 +207,7 @@ python -I "$PLUGIN_ROOT/bin/colab_call.py" resolve-compute "$@" --accelerator "$
 **Mandatory P-P1 codebase scan** — sweep MUST execute P-P1 to derive `metric_cmd` and `guard_cmd` from codebase. Skipping P-P1 produces program.md with placeholder commands failing at run-time. P-P1 cannot complete (no detectable test runner, no benchmark scripts, no metric command candidates): mark program **INCOMPLETE**, do NOT proceed to S3 — print `! sweep: P-P1 codebase scan could not derive metric_cmd/guard_cmd from <project-root>. Program marked INCOMPLETE — manual configuration required. Run /research:plan "<goal>" interactively to configure.` and stop.
 
 - **P-P2 (config presentation)**: Accept all auto-detected defaults without prompting. Print proposed config as informational block prefixed `sweep: auto-config →` — do NOT wait for confirmation.
-- `--compute=local|docker|colab` → write the selected `compute` value into Config as an explicit choice under the P-P2 accelerator rule. For `--colab[=HW]`, write `compute: colab` and `accelerator: <HW>` from `HW=` (including `T4` for the bare flag) so Judge resolves the same hardware from the program.
+- `--compute=local|docker|colab|jobs` → write the selected `compute` value into Config as an explicit choice under the P-P2 accelerator rule. For `--colab[=HW]`, write `compute: colab` and `accelerator: <HW>` from `HW=` (including `T4` for the bare flag) so Judge resolves the same hardware from the program.
 - **scope_files**: derive from goal string — extract domain-relevant file patterns (e.g. goal mentioning "neural network" → `["*.py", "models/**", "train*.py"]`; goal mentioning "config" or "YAML" → `["*.yaml", "*.yml", "*.json"]`). Default `["**/*.py"]` only when goal gives no domain signals, and never when it would cover an evaluator script (a file named by the derived `metric_cmd`/`guard_cmd`): scope has no exclusion syntax and run's Phase 3 rejects any iteration touching an evaluator file, so narrow the patterns to directories that omit it (e.g. `src/**/*.py`). **Multiple keyword matches**: merge (union) all matched patterns. Always include derived `scope_files` in `sweep: auto-config →` printout — users can't correct silently wrong scope without seeing it.
 - **agent_strategy**: set to value accepted by judge C9 (`auto` / `perf` / `code` / `ml` / `arch`). `--researcher`/`--architect`/`--team` control only run's R0 hypothesis passes and team dispatch — they never force a strategy (a non-ML goal with `--researcher` must not become `ml`; `arch` implementation is not a solution-architect task). Resolve from the goal and derived `metric_cmd` text, first match wins:
   - (1) goal/metric names coupling, cohesion or modularity → `"arch"`.

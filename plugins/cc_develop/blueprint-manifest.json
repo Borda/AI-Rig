@@ -3861,6 +3861,6 @@
       "src": "skills/debug/SKILL.md:371"
     }
   },
-  "plugin": "cc_develop@0.59.3",
+  "plugin": "cc_develop@0.59.4",
   "schema": 2
 }

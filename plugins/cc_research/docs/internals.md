@@ -86,6 +86,7 @@ When the full loop activates:
 
 - Repeated review/fix requests, a second independent review of the same change, or a repeated skill review/fix cycle activate the full loop before the next reviewer dispatch, with its stop rules and round budget.
 - The round budget is a default of 4 review rounds after the baseline when none is stated, none for a request to repeat until clean or resolve all findings.
+- After each round, findings of `medium` or above still open for a third round, counted across linked runs, are grouped by shared cause and their history goes to the advisor tool or Codex (requires `bridge` plugin), which weighs a redesign against more patches; the user decides.
 
 `rules/quality-gates.md` defines and requires:
 

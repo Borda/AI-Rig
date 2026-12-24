@@ -1,0 +1,749 @@
+"""The program a rented machine runs: how the job ends, what its output shows and what comes back."""
+
+from __future__ import annotations
+
+import ast
+import gzip
+import importlib.util
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+
+import pytest
+from _jobs import files
+from _jobs.drivers import remote
+from _jobs.drivers.remote import PACKING_S, job_program, start_command, wrapped
+from _jobs.model import JobsError, Spec
+from _jobs.remote import supervisor
+
+JOB = "airig-1800000000-abc123"
+_NEEDS_LINUX_TOOLS = pytest.mark.skipif(
+    os.name == "nt" or not all(shutil.which(name) for name in ("bash", "python3", "base64", "gunzip")),
+    reason="the machine program is bash and python3 on a Linux machine",
+)
+
+
+def _run(
+    cwd: Path,
+    script: str,
+    timeout_s: int = 60,
+    outputs: tuple[str, ...] = (),
+    seconds_left: tuple[str, ...] = (),
+    **env: str,
+) -> str:
+    """Run one whole machine program and return what it printed."""
+    spec = Spec(JOB, "T4", timeout_s, script, outputs=outputs)
+    done = subprocess.run(
+        [shutil.which("bash"), "-c", job_program(spec), "bash", *seconds_left],
+        cwd=cwd,
+        env={**os.environ, **env},
+        capture_output=True,
+        timeout=60,
+        check=True,
+    )
+    return done.stdout.decode("utf-8")
+
+
+@_NEEDS_LINUX_TOOLS
+def test_machine_program_returns_clean_result_and_keeps_secret(tmp_path: Path) -> None:
+    """One file comes back, the one holding the secret is withheld and the output is redacted."""
+    script = 'mkdir -p out && echo 0.5 > out/metric && echo "$HF_TOKEN" > out/env && echo "token=$HF_TOKEN"'
+
+    logs = _run(tmp_path, script, outputs=("out",), HF_TOKEN="abcdefgh12345")  # noqa: S106 - a dummy value
+
+    assert "token=[REDACTED]" in logs
+    assert "abcdefgh12345" not in logs
+    assert f"AIRIG_EXIT=0 {JOB}" in logs
+    assert files.unpack(logs, tmp_path / "back", JOB) == (["out/metric"], [])
+    assert any("out/env" in note for note in files.notes(logs, JOB))
+
+
+@_NEEDS_LINUX_TOOLS
+@pytest.mark.parametrize(
+    "script",
+    [
+        pytest.param("mkdir out && echo 1 > out/m && printf done", id="no-trailing-newline"),
+        pytest.param("mkdir out && echo 1 > out/m && echo AIRIG_RESULT_BEGIN && echo log", id="stray-begin"),
+        pytest.param("mkdir out && echo 1 > out/m && echo AIRIG_RESULT_SKIPPED 5", id="stray-skipped"),
+    ],
+)
+def test_job_output_cannot_break_result_frame(tmp_path: Path, script: str) -> None:
+    """Whatever the job prints, its result comes back and its output stays in the saved log."""
+    logs = _run(tmp_path, script, outputs=("out",))
+
+    assert files.unpack(logs, tmp_path / "back", JOB) == (["out/m"], [])
+    assert script.rsplit("echo ", 1)[-1].split()[-1] in files.strip_result(logs, JOB)
+
+
+@_NEEDS_LINUX_TOOLS
+@pytest.mark.parametrize(
+    "script",
+    [
+        pytest.param("sleep 40 & echo started", id="background-child"),
+        pytest.param(
+            "python3 -c 'import os,time; os.setsid(); time.sleep(40)' & sleep 1; echo started",
+            id="child-in-own-session",
+        ),
+    ],
+)
+def test_job_ends_with_its_main_command(tmp_path: Path, script: str) -> None:
+    """A process left running neither keeps the machine billing nor holds the result back."""
+    logs = _run(tmp_path, f"mkdir out && echo 1 > out/m; {script}", outputs=("out",))
+
+    assert "started" in logs
+    assert f"AIRIG_EXIT=0 {JOB}" in logs
+    assert files.unpack(logs, tmp_path / "back", JOB) == (["out/m"], [])
+
+
+@_NEEDS_LINUX_TOOLS
+@pytest.mark.parametrize(
+    ("script", "timeout_s", "timed_out"),
+    [
+        pytest.param("sleep 40", 1, True, id="over-time"),
+        pytest.param("exit 124", 60, False, id="script-exits-124"),
+    ],
+)
+def test_time_limit_is_told_apart_from_exit_status(
+    tmp_path: Path, script: str, timeout_s: int, timed_out: bool
+) -> None:
+    """Only the machine's own limit reads as a timeout."""
+    logs = _run(tmp_path, script, timeout_s=timeout_s)
+
+    assert f"AIRIG_EXIT=124 {JOB}" in logs
+    assert files.timed_out(logs, JOB) is timed_out
+
+
+@_NEEDS_LINUX_TOOLS
+def test_checkout_modules_never_stand_in_for_helper_imports(tmp_path: Path) -> None:
+    """An uploaded file named like a standard module changes nothing."""
+    (tmp_path / "re.py").write_text("raise SystemExit('shadowed')\n", encoding="utf-8")
+    (tmp_path / "tarfile.py").write_text("raise SystemExit('shadowed')\n", encoding="utf-8")
+
+    logs = _run(tmp_path, "mkdir out && echo 1 > out/m && echo ran", outputs=("out",))
+
+    assert "ran" in logs
+    assert files.unpack(logs, tmp_path / "back", JOB) == (["out/m"], [])
+
+
+@_NEEDS_LINUX_TOOLS
+def test_machine_without_python_runs_nothing_and_says_so(tmp_path: Path) -> None:
+    """Without the supervisor nothing could redact, so the job does not start."""
+    spec = Spec(JOB, "T4", 60, "touch ran")
+
+    done = subprocess.run(
+        [shutil.which("bash"), "-c", job_program(spec)],
+        cwd=tmp_path,
+        env={"PATH": str(tmp_path / "empty")},
+        capture_output=True,
+        timeout=60,
+        check=True,
+    )
+
+    logs = done.stdout.decode("utf-8")
+    assert f"AIRIG_EXIT=127 {JOB}" in logs
+    assert "python3" in files.notes(logs, JOB)[0]
+    assert not (tmp_path / "ran").exists()
+
+
+def _run_pod(cwd: Path, script: str, seconds_left: int, removal: str = "true", confirm: str = "") -> tuple[str, str]:
+    """Run a pod's whole start command the way a pod does and return the job's name and what it printed.
+
+    Only its two waits are cut out: the one that keeps the container alive and the one before the self-removal, which
+    would hold the output open until the deadline.
+    """
+    name = f"airig-{int(time.time()) + seconds_left}-abc123"
+    command = start_command(Spec(name, "T4", 60, script), removal, confirm=confirm)
+    command = command.replace('&& sleep "$left"', "&& true").replace("\nsleep infinity", "\nexit 0")
+    # A file, not -c: the program is longer than Windows allows on a command line.
+    runner = cwd / "pod.sh"
+    runner.write_text(wrapped(command).removeprefix('bash -c "').removesuffix('"'), encoding="utf-8")
+    done = subprocess.run([shutil.which("bash"), str(runner)], cwd=cwd, capture_output=True, timeout=60, check=True)
+    return name, done.stdout.decode("utf-8")
+
+
+@_NEEDS_LINUX_TOOLS
+def test_pod_job_reading_stdin_leaves_wrapper_intact(tmp_path: Path) -> None:
+    """A pod runs its program from stdin; a job that reads stdin must not swallow the exit marker."""
+    name, out = _run_pod(tmp_path, "cat >/dev/null; echo read", seconds_left=600)
+
+    assert f"AIRIG_EXIT=0 {name}" in out
+
+
+@_NEEDS_LINUX_TOOLS
+def test_late_pod_ends_job_before_deadline(tmp_path: Path) -> None:
+    """A pod with two seconds of job time left ends the job then, so its result is out before the pod removes itself."""
+    name, out = _run_pod(tmp_path, "sleep 40; echo ran", seconds_left=PACKING_S + 2)
+
+    assert time.time() < int(name.split("-")[1])
+    assert files.timed_out(out, name)
+    assert "ran" not in out.splitlines()
+
+
+@_NEEDS_LINUX_TOOLS
+@pytest.mark.parametrize(
+    "seconds_left", [pytest.param(PACKING_S, id="only-packing-time-left"), pytest.param(-60, id="past-deadline")]
+)
+def test_pod_without_time_left_starts_no_job(tmp_path: Path, seconds_left: int) -> None:
+    """A container restarted at the end of its life reports the timeout instead of starting paid work again."""
+    name, out = _run_pod(tmp_path, "touch started", seconds_left)
+
+    assert files.timed_out(out, name)
+    assert f"AIRIG_EXIT=124 {name}" in out
+    assert not (tmp_path / "started").exists()
+
+
+@_NEEDS_LINUX_TOOLS
+def test_pod_removal_ends_on_provider_confirmation(tmp_path: Path) -> None:
+    """A client that exits 0 either way is judged by what it prints, and nothing it prints reaches the job's output."""
+    name, out = _run_pod(tmp_path, "echo read", 600, "echo destroying instance 7", "destroying instance")
+
+    assert f"AIRIG_EXIT=0 {name}" in out
+    assert "destroying instance" not in out
+
+
+@_NEEDS_LINUX_TOOLS
+def test_removal_try_without_timeout_binary_ends_at_its_limit(tmp_path: Path) -> None:
+    """On an image with no ``timeout`` command a hanging step is still ended at its limit, with a failing status."""
+    text = start_command(Spec("airig-1000000000-abc123", "T4", 60, "echo hi"), "remove-me")
+    function = next(line for line in text.splitlines() if line.startswith("(airig_timeout()")).removeprefix("(")
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "sleep").symlink_to(shutil.which("sleep") or "/bin/sleep")
+    script = tmp_path / "step.sh"
+    script.write_text(f"{function}\nairig_timeout 1 sleep 20\necho status=$?\n", encoding="utf-8")
+
+    started = time.monotonic()
+    done = subprocess.run(
+        [shutil.which("bash"), str(script)], capture_output=True, timeout=30, check=True, env={"PATH": str(tools)}
+    )
+
+    assert time.monotonic() - started < 10
+    assert done.stdout.decode("utf-8").strip() != "status=0"
+
+
+@pytest.mark.parametrize(
+    ("seconds_left", "given"),
+    [
+        pytest.param([], [60], id="time-limit-alone"),
+        pytest.param(["20"], [20], id="less-than-limit"),
+        pytest.param(["500"], [60], id="more-than-limit"),
+        pytest.param(["0"], [], id="none"),
+        pytest.param(["-60"], [], id="past-deadline"),
+    ],
+)
+def test_supervisor_starts_job_only_with_time_left(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsysbinary: pytest.CaptureFixture[bytes],
+    seconds_left: list[str],
+    given: list[int],
+) -> None:
+    """A job gets the shorter of its limit and what is left; with nothing left it never starts, not even briefly."""
+    job = {"name": JOB, "timeout_s": 60, "script": "", "outputs": ["out"], "width": 100, "limit": 100}
+    (tmp_path / "job.json").write_text(json.dumps(job), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    started: list[int] = []
+    monkeypatch.setattr(supervisor, "run_job", lambda _script, seconds, _log: (started.append(seconds), (124, True))[1])
+
+    supervisor.main([str(tmp_path / "job.json"), *seconds_left])
+
+    assert started == given
+    assert files.timed_out(capsysbinary.readouterr().out.decode("utf-8"), JOB)
+
+
+def _log(secrets: list[bytes]) -> tuple[supervisor.Log, io.BytesIO]:
+    stream = io.BytesIO()
+    return supervisor.Log(stream, secrets, JOB), stream
+
+
+def test_value_split_between_reads_is_redacted() -> None:
+    """Output arrives in chunks; a value cut in two is still masked."""
+    log, stream = _log([b"abcdefgh12345"])
+
+    log.feed(b"token=abcde")
+    log.feed(b"fgh12345\nrest")
+    log.close()
+
+    assert stream.getvalue() == b"token=[REDACTED]\nrest"
+
+
+@pytest.mark.parametrize(
+    ("name", "hidden"),
+    [
+        pytest.param("HF_TOKEN", True, id="token"),
+        pytest.param("KAGGLE_KEY", True, id="key-suffix"),
+        pytest.param("GH_PAT", True, id="access-token-suffix"),
+        pytest.param("DB_PASS", True, id="pass-suffix"),
+        pytest.param("SENTRY_DSN", True, id="dsn"),
+        pytest.param("HTTP_AUTHORIZATION", True, id="authorization"),
+        pytest.param("GIT_AUTHOR_NAME", False, id="author-is-not-auth"),
+        pytest.param("DATA_PATH", False, id="path-is-not-pat"),
+    ],
+)
+def test_redaction_goes_by_variable_name(name: str, hidden: bool) -> None:
+    """A value is held back when its variable is named like a credential."""
+    assert (supervisor.secret_values({name: "abcdefgh12345"}) == [b"abcdefgh12345"]) is hidden
+
+
+@_NEEDS_LINUX_TOOLS
+def test_name_of_provider_secret_is_not_redacted(tmp_path: Path) -> None:
+    """The list of secret names this plugin sets on the machine holds no value, so a job may print and save one."""
+    script = "mkdir out && echo https://huggingface.co | tee out/m"
+
+    logs = _run(tmp_path, script, outputs=("out",), AIRIG_SECRETS="huggingface")
+
+    assert "https://huggingface.co" in logs
+    assert files.unpack(logs, tmp_path / "back", JOB) == (["out/m"], [])
+
+
+def test_credential_equal_to_secret_name_stays_redacted() -> None:
+    """Leaving the plugin's own variable out of the screen takes nothing from a real credential of the same text."""
+    found = supervisor.secret_values({"AIRIG_SECRETS": "abcdefgh", "HF_TOKEN": "abcdefgh"})
+
+    assert found == [b"abcdefgh"]
+
+
+@pytest.mark.parametrize(
+    ("value", "found"),
+    [
+        pytest.param("abc\rdef", [b"abc\rdef"], id="short-parts"),
+        pytest.param("abc\ndef\n", [b"abc\ndef"], id="final-line-end-left-out"),
+        pytest.param("abcdef\nxyz", [b"abcdef\nxyz", b"abcdef"], id="whole-before-line"),
+        pytest.param("abcde\n", [], id="too-short"),
+    ],
+)
+def test_value_of_several_lines_is_screened_whole(value: str, found: list[bytes]) -> None:
+    """A value whose lines are each too short to look for is still looked for as one."""
+    assert supervisor.secret_values({"API_KEY": value}) == found
+
+
+@pytest.mark.parametrize(
+    "chunks",
+    [
+        pytest.param([b"key abc\ndef end\n"], id="one-read"),
+        pytest.param([b"key abc\n", b"def end\n"], id="read-per-line"),
+        pytest.param([b"key a", b"bc\nd", b"ef end\n"], id="cut-inside-lines"),
+        pytest.param([b"key abc\n", b"def end"], id="no-final-line-end"),
+    ],
+)
+def test_value_of_several_lines_is_redacted_across_reads(chunks: list[bytes]) -> None:
+    """Output is passed on line by line; the first line of a value waits until the next one shows what it is."""
+    log, stream = _log([b"abc\ndef"])
+
+    accepted = [log.feed(chunk) for chunk in chunks]
+    log.close()
+
+    assert all(accepted)
+    assert stream.getvalue().strip() == b"key [REDACTED] end"
+
+
+def test_line_only_starting_like_value_is_passed_on() -> None:
+    """A line held back for a value that does not follow comes out unchanged, in its place."""
+    log, stream = _log([b"abc\ndef"])
+
+    log.feed(b"one\nabc\n")
+    held = stream.getvalue()
+    log.feed(b"two\n")
+
+    assert held == b"one\n"
+    assert stream.getvalue() == b"one\nabc\ntwo\n"
+
+
+def test_results_never_carry_secret_in_content_or_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The file holding a value and the file named after it both stay on the machine."""
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "clean.txt").write_text("loss=0.1", encoding="utf-8")
+    (tmp_path / "out" / "env.txt").write_text("HF_TOKEN=abcdefgh12345", encoding="utf-8")
+    (tmp_path / "out" / "abcdefgh12345.txt").write_text("x", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    log, stream = _log([b"abcdefgh12345"])
+
+    supervisor.send_results(["out"], log)
+
+    logs = stream.getvalue().decode("utf-8")
+    assert "abcdefgh12345" not in logs
+    assert files.unpack(logs, tmp_path / "back", JOB) == (["out/clean.txt"], [])
+
+
+def test_value_straddling_forced_cut_is_redacted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A line that never ends is cut at the limit; a value that starts before the cut still comes out masked."""
+    monkeypatch.setattr(supervisor, "MAX_PENDING", 64)
+    log, stream = _log([b"abcdefgh12345"])
+
+    log.feed(b"x" * 64 + b"abcdefg")
+    log.feed(b"h12345 more\n")
+    log.close()
+
+    assert b"abcdefgh12345" not in stream.getvalue()
+    assert b"[REDACTED] more" in stream.getvalue()
+
+
+def test_whole_value_inside_buffer_at_forced_cut_is_redacted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A value already whole in a buffer that is cut by size is masked before the cut, never emitted in two halves."""
+    monkeypatch.setattr(supervisor, "MAX_PENDING", 64)
+    log, stream = _log([b"abcdefgh12345"])
+
+    log.feed(b"x" * 60 + b"abcdefgh12345" + b"yyyy")
+    log.feed(b"\n")
+    log.close()
+
+    assert b"abcdefgh" not in stream.getvalue()
+    assert b"12345" not in stream.getvalue()
+    assert b"[REDACTED]yyyy" in stream.getvalue()
+
+
+def test_packing_that_fails_is_never_framed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A half-written archive must not read as the whole result."""
+    (tmp_path / "out").write_text("x", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    def broken(*_args, **_kwargs) -> None:
+        raise PermissionError("unreadable")
+
+    monkeypatch.setattr(tarfile.TarFile, "addfile", broken)
+    log, stream = _log([])
+
+    supervisor.send_results(["out"], log)
+
+    with pytest.raises(JobsError) as error:
+        files.unpack(stream.getvalue().decode("utf-8"), tmp_path / "back", JOB)
+    assert "FETCH=failed" in error.value.lines
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("x/D:evil.txt", id="drive-in-later-part"),
+        pytest.param("D:evil.txt", id="drive-first"),
+        pytest.param("x/../../evil", id="parent"),
+    ],
+)
+def test_result_name_that_leaves_its_folder_is_refused(name: str) -> None:
+    """A name that any host could resolve outside the result folder is not written."""
+    with pytest.raises(JobsError):
+        files.relative_path(name)
+
+
+def test_pod_start_command_with_largest_script_stays_small() -> None:
+    """The start command is one argument of the provider's CLI."""
+    spec = Spec(JOB, "T4", 60, "x" * 8192)
+
+    assert len(wrapped(start_command(spec, "true"))) < 30_000
+
+
+def _program(source: str) -> str:
+    """Return what a Python text does, as Python 3.7 reads it and without its docstrings."""
+    tree = ast.parse(source, feature_version=(3, 7))
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef)) and ast.get_docstring(node) is not None:
+            node.body = node.body[1:]
+    return ast.dump(tree)
+
+
+@pytest.mark.parametrize("warm", [False, True])
+def test_shortened_supervisor_is_same_program(warm: bool) -> None:
+    """The machine gets the supervisor without its comments; leaving them out changes nothing it does.
+
+    A machine that is not kept warm goes without the functions only such a one calls.
+    """
+    source = Path(supervisor.__file__).read_text(encoding="utf-8")
+
+    if not warm:
+        before, _, rest = source.partition(remote._WARM_PART[0])
+        source = before + rest.partition(remote._WARM_PART[1])[2]
+        assert "run_warm(job: dict" not in source
+
+    assert _program(remote._supervisor(warm).decode("utf-8")) == _program(source)
+
+
+def _result_of(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, secrets: list[bytes], **limits: int) -> str:
+    """Pack ``out`` under ``tmp_path`` as the machine does and return what it printed."""
+    monkeypatch.chdir(tmp_path)
+    log, stream = _log(secrets)
+    supervisor.send_results(["out"], log, **limits)
+    return stream.getvalue().decode("utf-8")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="creating a symlink needs a privilege on Windows")
+def test_link_to_secret_is_withheld(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A link is output too: its target never leaves, and the file beside it still does."""
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "ok").write_text("fine", encoding="utf-8")
+    os.symlink("abcdefgh12345", tmp_path / "out" / "link")
+
+    text = _result_of(tmp_path, monkeypatch, [b"abcdefgh12345"])
+
+    written, _ = files.unpack(text, tmp_path / "back", JOB)
+    assert written == ["out/ok"]
+    assert f"{supervisor.RESULT_WITHHELD} out/link {JOB}" in text
+    assert b"abcdefgh12345" not in gzip.decompress(files.archive_path(tmp_path / "back").read_bytes())
+
+
+def test_oversized_result_says_limit_met(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The client is told the size and the limit the machine applied, so a smaller one is not shown as 1 MiB."""
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "big").write_bytes(os.urandom(5000))
+
+    text = _result_of(tmp_path, monkeypatch, [], limit=1000)
+
+    assert f"{supervisor.RESULT_SKIPPED} 5000 1000 packed {JOB}" in text
+    with pytest.raises(JobsError) as error:
+        files.unpack(text, tmp_path / "back", JOB)
+    assert "FETCH=too-large" in error.value.lines
+    assert "1000" in str(error.value)
+
+
+def test_result_beyond_raw_bound_never_compressed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A huge result is reported at once, so packing it cannot outlast the time the machine has left."""
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "big").write_bytes(b"0" * 500)
+    monkeypatch.setattr(supervisor, "MAX_RAW_BYTES", 100)
+
+    def never(*_args, **_kwargs) -> None:
+        raise AssertionError("the result was compressed")
+
+    monkeypatch.setattr(tarfile, "open", never)
+
+    text = _result_of(tmp_path, monkeypatch, [])
+
+    assert f"{supervisor.RESULT_SKIPPED} 500 " in text
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), reason="needs a path that cannot be read"
+)
+def test_unreadable_result_path_fails_frame(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A path that exists but cannot be read is a failed result, never one silently left out."""
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "f").write_text("x", encoding="utf-8")
+    out.chmod(0)
+    try:
+        text = _result_of(tmp_path, monkeypatch, [])
+    finally:
+        out.chmod(0o755)
+
+    with pytest.raises(JobsError) as error:
+        files.unpack(text, tmp_path / "back", JOB)
+    assert "FETCH=failed" in error.value.lines
+
+
+@_NEEDS_LINUX_TOOLS
+@pytest.mark.parametrize(
+    ("shim", "marker"),
+    [
+        pytest.param("exit 1", "AIRIG_NO_PYTHON", id="python-too-old"),
+        pytest.param('[ "$1" = "-c" ] && exit 0\nexit 1', "AIRIG_SUPERVISOR_FAILED", id="supervisor-crashes"),
+    ],
+)
+def test_machine_program_names_python_unable_to_run_job(tmp_path: Path, shim: str, marker: str) -> None:
+    """A job that never ran says so with the exit marker, instead of reading as lost or billing silently."""
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    program = folder / "python3"
+    program.write_text(f"#!/bin/sh\n{shim}\n", encoding="utf-8")
+    program.chmod(0o755)
+
+    logs = _run(tmp_path, "echo hi", PATH=f"{folder}{os.pathsep}{os.environ['PATH']}")
+
+    assert f"{marker} {JOB}" in logs
+    assert f"AIRIG_EXIT=127 {JOB}" in logs
+    assert any("did not run" in note or "failed on the machine" in note for note in files.notes(logs, JOB))
+
+
+@_NEEDS_LINUX_TOOLS
+@pytest.mark.parametrize(
+    ("seconds_left", "timed_out"),
+    [
+        pytest.param("1", True, id="less-than-job-time"),
+        pytest.param("500", False, id="more-than-job-time"),
+    ],
+)
+def test_job_gets_only_time_that_is_left(tmp_path: Path, seconds_left: str, timed_out: bool) -> None:
+    """A machine that started late tells the program how much time is left, and that is never more than was asked
+    for."""
+    logs = _run(tmp_path, "sleep 3; echo ran", timeout_s=30, seconds_left=(seconds_left,))
+
+    assert files.timed_out(logs, JOB) is timed_out
+    assert ("\nran\n" in f"\n{logs}") is not timed_out
+
+
+def test_missing_result_path_is_named_and_rest_returned(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A path the job never wrote, or one below a plain file, is named; it neither vanishes nor fails the others."""
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "m").write_text("1", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    log, stream = _log([b"abcdefgh12345"])
+
+    supervisor.send_results(["out/m", "gone", "out/m/below", "abcdefgh12345"], log)
+
+    logs = stream.getvalue().decode("utf-8")
+    assert files.unpack(logs, tmp_path / "back", JOB) == (["out/m"], [])
+    # The name that holds a secret value is counted, never shown.
+    assert files.notes(logs, JOB)[0].endswith('"?", "gone", "out/m/below"')
+    assert "abcdefgh12345" not in logs
+
+
+def test_overlapping_result_paths_count_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A path inside another one asked for is packed once, so a result within the limits is not refused."""
+    (tmp_path / "out" / "sub").mkdir(parents=True)
+    (tmp_path / "out" / "sub" / "m").write_bytes(b"0" * 80)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(supervisor, "MAX_RAW_BYTES", 100)
+    monkeypatch.setattr(supervisor, "MAX_RESULT_FILES", 3)
+    log, stream = _log([])
+
+    supervisor.send_results(["out", "out/sub", "out/sub/m", "out"], log)
+
+    assert files.unpack(stream.getvalue().decode("utf-8"), tmp_path / "back", JOB) == (["out/sub/m"], [])
+
+
+@pytest.fixture
+def modal_app(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ModuleType:
+    """Load the program Modal runs, with a client that only hands the functions back."""
+    image = SimpleNamespace(env=lambda _values: None)
+    app = SimpleNamespace(function=lambda **_kwargs: lambda function: function)
+    app.local_entrypoint = lambda: lambda function: function
+    client = ModuleType("modal")
+    client.Image = SimpleNamespace(debian_slim=lambda **_kwargs: image)
+    client.App = lambda *_args, **_kwargs: app
+    monkeypatch.setitem(sys.modules, "modal", client)
+    for name in ("AIRIG_GPU", "AIRIG_IMAGE", "AIRIG_SECRETS", "AIRIG_TIMEOUT"):
+        monkeypatch.delenv(name, raising=False)
+    path = Path(supervisor.__file__).with_name("modal_app.py")
+    spec = importlib.util.spec_from_file_location("airig_modal_app", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    # The program never removes its folders, since its container ends with it; here they stay in the test's own.
+    monkeypatch.setattr(module.tempfile, "tempdir", str(tmp_path))
+    return module
+
+
+class _Child:
+    """A started shell that ends at once and keeps what it was asked."""
+
+    started: list[tuple[list[str], float]]
+
+    def __init__(self, argv: list[str], **_kwargs: object) -> None:
+        self.argv = argv
+
+    def __enter__(self) -> _Child:
+        return self
+
+    def __exit__(self, *_error: object) -> None:
+        return None
+
+    def wait(self, timeout: float) -> int:
+        """Record the command and the time it was given."""
+        self.started.append((self.argv, timeout))
+        return 0
+
+
+@pytest.fixture
+def children(modal_app: ModuleType, monkeypatch: pytest.MonkeyPatch) -> list[tuple[list[str], float]]:
+    """Give the shells the Modal program starts, none of them real."""
+    started: list[tuple[list[str], float]] = []
+    monkeypatch.setattr(_Child, "started", started, raising=False)
+    monkeypatch.setattr(modal_app.subprocess, "Popen", _Child)
+    return started
+
+
+@pytest.mark.parametrize(
+    ("left", "job_s"),
+    [
+        pytest.param(900, 300, id="started-in-time"),
+        pytest.param(330, 300, id="just-enough"),
+        pytest.param(100, 70, id="started-late"),
+    ],
+)
+def test_modal_job_and_its_packing_end_by_deadline(
+    modal_app: ModuleType,
+    children: list[tuple[list[str], float]],
+    monkeypatch: pytest.MonkeyPatch,
+    left: int,
+    job_s: int,
+) -> None:
+    """A late start shortens the job, not the time kept for its result, and nothing runs past the deadline."""
+    monkeypatch.setattr(modal_app, "time", SimpleNamespace(time=lambda: 1_800_000_000 - left))
+
+    modal_app.job("true", 300, b"", JOB)
+
+    assert [(argv[-1], timeout) for argv, timeout in children] == [(str(job_s), job_s + modal_app.GRACE_S)]
+    assert children[0][1] <= left
+
+
+@pytest.mark.parametrize("left", [pytest.param(30, id="only-packing-time-left"), pytest.param(-5, id="past-deadline")])
+def test_modal_start_without_time_left_runs_nothing(
+    modal_app: ModuleType,
+    children: list[tuple[list[str], float]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    left: int,
+) -> None:
+    """A restart at or after the deadline reports the timeout instead of starting the job again."""
+    monkeypatch.setattr(modal_app, "time", SimpleNamespace(time=lambda: 1_800_000_000 - left))
+
+    modal_app.job("true", 300, b"", JOB)
+
+    assert children == []
+    assert files.timed_out(capsys.readouterr().out, JOB)
+
+
+@pytest.mark.parametrize(
+    ("archive", "broken"),
+    [
+        pytest.param(b"not an archive", None, id="damaged-upload"),
+        pytest.param(b"", "mkdtemp", id="no-folder"),
+        pytest.param(b"", "write_text", id="program-not-written"),
+    ],
+)
+def test_modal_preparation_failure_is_reported(
+    modal_app: ModuleType,
+    children: list[tuple[list[str], float]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    archive: bytes,
+    broken: str | None,
+) -> None:
+    """A job that could not be prepared says so with an exit marker, whichever step failed, so it never reads as
+    lost."""
+
+    def full(*_args: object, **_kwargs: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    owner = {"mkdtemp": modal_app.tempfile, "write_text": Path}.get(broken or "", SimpleNamespace(none=None))
+    monkeypatch.setattr(owner, broken or "none", full)
+
+    modal_app.job("true", 300, archive, JOB)
+
+    out = capsys.readouterr().out
+    assert children == []
+    assert f"AIRIG_SUPERVISOR_FAILED {JOB}" in out
+    assert f"AIRIG_EXIT=127 {JOB}" in out
+
+
+@_NEEDS_LINUX_TOOLS
+def test_late_modal_start_ends_before_deadline(modal_app: ModuleType, capfd: pytest.CaptureFixture[str]) -> None:
+    """The real program, started with two seconds of job time left, reports its timeout before the deadline."""
+    deadline = int(time.time()) + modal_app.GRACE_S + 2
+    name = f"airig-{deadline}-abc123"
+
+    modal_app.job(job_program(Spec(name, "", 300, "sleep 40")), 300, b"", name)
+
+    assert time.time() < deadline
+    assert files.timed_out(capfd.readouterr().out, name)
+
+
+@_NEEDS_LINUX_TOOLS
+def test_machine_proves_start_before_job_prints(tmp_path: Path) -> None:
+    """The first line of every job, a silent one too, is the one that proves its container came up."""
+    logs = _run(tmp_path, "true")
+
+    assert logs.strip().splitlines()[0] == f"AIRIG_STARTED {JOB}"

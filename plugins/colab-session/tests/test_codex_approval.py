@@ -130,6 +130,41 @@ def test_newer_unanswered_ask_voids_approval(tmp_path: Path) -> None:
     assert _APPROVAL.read_answer(_ENV, tmp_path, _QUESTION).state == "missing"
 
 
+def test_unanswered_twin_in_same_call_voids_approval(tmp_path: Path) -> None:
+    """Two matching questions in one call hold one line number, so the one left pending still voids the other's
+    reply."""
+    arguments = json.dumps({"questions": [{"title": _QUESTION, "options": _OPTIONS}] * 2})
+    twin = _item("function_call", name=_TOOL, call_id="call-1", arguments=arguments)
+    _write_rollout(tmp_path / ".codex", twin, _message(_reply_text(index=0)))
+
+    assert _APPROVAL.read_answer(_ENV, tmp_path, _QUESTION).state == "missing"
+
+
+@pytest.mark.parametrize(
+    ("order", "state"),
+    [
+        pytest.param(("Approve", "Decline"), "declined", id="approve-first"),
+        pytest.param(("Decline", "Approve"), "declined", id="decline-first"),
+        pytest.param(("No, do not run it", "Approve"), "declined", id="free-text-first"),
+        pytest.param(("Approve", "No, do not run it"), "invalid", id="free-text-last"),
+    ],
+)
+def test_twin_not_approved_beside_approve_refuses_whatever_order(
+    tmp_path: Path, order: tuple[str, str], state: str
+) -> None:
+    """Two matching questions in one call answered in one reply refuse when either is not Approve, in any order."""
+    arguments = json.dumps({"questions": [{"title": _QUESTION, "options": _OPTIONS}] * 2})
+    twin = _item("function_call", name=_TOOL, call_id="call-1", arguments=arguments)
+    replies = [
+        {"answer": answer, "question": _QUESTION, "questionItemId": json.dumps([_TOOL, "call-1", index])}
+        for index, answer in enumerate(order)
+    ]
+    text = f"<{_REPLY_TAG}>{json.dumps(replies)}</{_REPLY_TAG}>"
+    _write_rollout(tmp_path / ".codex", twin, _message(text))
+
+    assert _APPROVAL.read_answer(_ENV, tmp_path, _QUESTION).state == state
+
+
 def test_newest_reply_decides_when_both_calls_are_answered(tmp_path: Path) -> None:
     """Choose by user reply order even when questions are answered out of call order."""
     approve_second = _message(_reply_text(call_id="call-2"))

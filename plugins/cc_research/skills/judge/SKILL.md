@@ -292,6 +292,8 @@ On success, read `COMPUTE=`, `HW=`, `REQUIRED=`, `AUTO=` and any `WARNING=` (pri
 
 On an automatic route, if the resolver still fails with a transport error or timeout, print one `WARNING=` naming the failure and continue the local dry-run. Use `local` for the execution approval and record the warning in J6. For other unresolved routes, relay any printed guidance, add a `medium` finding "Executability unverified — compute route unresolved (<first printed line>)", show both commands as `not run (compute unresolved)` and continue to J5.
 
+> `COMPUTE=jobs` → skip: the commands run only on a rented machine, and judge never rents. Print `→ Validation skipped (compute is rented — commands run only in the jobs campaign)`, continue to J5, add a `medium` finding "Executability unverified — compute is rented; the first measurement is the first test".
+
 > `COMPUTE=colab` → skip: the commands target the Colab runtime and cannot run here, so no local dry-run. Print `→ Validation skipped (compute resolves to Colab — commands run only on the Colab runtime)`, continue to J5, add a `medium` finding "Executability unverified — compute resolves to Colab; first Colab run is the first test". Medium (not `high`) keeps a remote-compute program APPROVED-able; Docker commands use the sandbox route below.
 
 Execute each command once. **Non-blocking** — program failures become `critical` findings, not hard stops.

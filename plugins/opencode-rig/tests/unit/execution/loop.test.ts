@@ -1,11 +1,14 @@
+import { writeFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import {
   convergence,
   latestPerRound,
   latestRecord,
+  longUnresolved,
   LOOP_SCHEMA,
   progress,
   readLoop,
+  renderLongUnresolved,
   renderProgressTable,
   score,
   WEIGHTS,
@@ -542,5 +545,125 @@ describe("review scope", () => {
       "loop-scope-mixed",
     )
     expect(() => progress([scoped(1, "delta", nits(0)), record(2, nits(0))])).toThrow("loop-scope-mixed")
+  })
+})
+
+describe("long-unresolved findings", () => {
+  const entry = (evidence: string) => ({ found: "a null value is read", evidence, why: "an empty input crashes" })
+  const leak = (extra: Partial<LoopFinding> = {}): LoopFinding => ({
+    signature: "leak",
+    severity: "high",
+    status: "open",
+    ...entry("invariant: guard holds\nclass: leftover\ncomponent: teardown\norigin: earlier-snapshot"),
+    ...extra,
+  })
+
+  /** Write one linked run per entry and return the ledger path and rounds of the last. */
+  function chain(...runs: readonly (readonly (readonly LoopFinding[])[])[]) {
+    const project = Project.withCommit()
+    let path = ""
+    let rows: LoopRecord[] = []
+    for (const [index, rounds] of runs.entries()) {
+      const id = `run-${index + 1}`
+      const folder = `.opencode-rig/runs/rig-challenge/${id}`
+      rows = rounds.map((findings, position) => ({
+        ...record(position + 1, findings),
+        schema: LOOP_SCHEMA,
+        run_id: id,
+      }))
+      project.write(`${folder}/loop.jsonl`, rows.map((row) => JSON.stringify(row) + "\n").join(""))
+      if (index > 0) {
+        const decision = { event: "decision", run_id: id, text: `replacement-run: run-${index}` }
+        project.write(`${folder}/journal.jsonl`, JSON.stringify(decision) + "\n")
+      }
+      path = project.path(`${folder}/loop.jsonl`)
+    }
+    return { path, rows, report: () => longUnresolved(path, rows) }
+  }
+
+  it("counts open rounds over every linked run, oldest first", () => {
+    const { report } = chain([[leak()]], [[leak()]], [[leak()]])
+    expect(report()).toEqual({
+      findings: [
+        {
+          signature: "leak",
+          severity: "high",
+          group: "leftover@teardown",
+          rounds: [
+            { run_id: "run-1", round: 1 },
+            { run_id: "run-2", round: 1 },
+            { run_id: "run-3", round: 1 },
+          ],
+        },
+      ],
+      runs: ["run-1", "run-2", "run-3"],
+    })
+  })
+
+  it("names nothing before the third open round", () => {
+    const { report } = chain([[leak()]], [[leak()]])
+    expect(report().findings).toEqual([])
+    expect(renderLongUnresolved(report())).toBe("Long-unresolved: none.")
+  })
+
+  it.each([
+    ["a new signature with the same invariant", leak({ signature: "reworded" }), ["reworded"]],
+    [
+      "another invariant of the same class and component",
+      leak({ signature: "other", ...entry("invariant: scope holds\nclass: leftover\ncomponent: teardown") }),
+      [],
+    ],
+    ["a finding that is low now", leak({ severity: "low" }), []],
+    ["a finding that is closed now", leak({ status: "fixed" }), []],
+  ])("judges the latest round: %s", (_name, latest, expected) => {
+    const { report } = chain([[leak()]], [[leak()]], [[leak()]], [[latest]])
+    expect(report().findings.map((finding) => finding.signature)).toEqual(expected)
+  })
+
+  it("adds no age for a round that recorded the finding fixed", () => {
+    const { report } = chain([[leak()]], [[leak({ status: "fixed" })]], [[leak()]])
+    expect(report().findings).toEqual([])
+  })
+
+  it("puts the heaviest history first", () => {
+    const old = { ...leak({ signature: "old", severity: "medium" as const }), ...entry("invariant: order holds") }
+    const { report } = chain([[old, leak()]], [[old, leak()]], [[old, leak()]])
+    expect(report().findings.map((finding) => finding.signature)).toEqual(["leak", "old"])
+  })
+
+  it.each([
+    ["a missing run", "replacement-run: run-9"],
+    ["a run that names itself back", "replacement-run: run-2"],
+  ])("still reports what it can read and says so: %s", (_name, text) => {
+    const { path, rows } = chain([[leak()]], [[leak()], [leak()], [leak()]])
+    const first = path.replace("run-2", "run-1").replace("loop.jsonl", "journal.jsonl")
+    writeFileSync(first, JSON.stringify({ event: "decision", run_id: "run-1", text }) + "\n")
+    const report = longUnresolved(path, rows)
+    expect(report.findings.map((finding) => finding.rounds.length)).toEqual([4])
+    expect(report.incomplete).toBeTruthy()
+    expect(renderLongUnresolved(report)).toContain("count them by hand")
+  })
+
+  it("prints the report on a replacement baseline, a new round and a read", async () => {
+    const project = Project.withCommit()
+    project.write("src/a.ts", "export const a = 2\n")
+    const harness = await createHarness(project, { gates: ["true"] })
+    const begin = () => harness.call("rig_evidence", { action: "start", skill: "rig-challenge", paths: ["src"] })
+    const call = (action: string, extra: Record<string, unknown>) =>
+      harness.call("rig_loop", { action, reviewer: "rig-challenger", ...extra })
+    const stopped = await begin()
+    expect((await call("start", { findings: [leak()] })).content).toContain("Long-unresolved: none.")
+    await call("append", { findings: [leak()] })
+    await call("finalize", { stop_reason: "plateau" })
+    await begin()
+    await harness.call("rig_evidence", {
+      action: "record",
+      decision: `replacement-run: ${stopped.metadata.run_id}`,
+    })
+    const baseline = await call("start", { findings: [leak()] })
+    expect(baseline.content).toContain("- leak (high) [leftover@teardown]: open in 3 rounds:")
+    const next = await call("append", { findings: [leak({ severity: "medium" })] })
+    expect(next.content).toContain("- leak (medium) [leftover@teardown]: open in 4 rounds:")
+    expect((await call("read", {})).content).toContain("open in 4 rounds:")
   })
 })

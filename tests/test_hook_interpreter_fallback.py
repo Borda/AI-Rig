@@ -269,6 +269,7 @@ class TestPythonLauncher:
             "bridge_cc-codex",
             "codex-rig",
             "colab-session",
+            "jobs-runner",
         ],
     )
     def test_finds_versioned_only_runtime(self, plugin: str, tmp_path: Path) -> None:

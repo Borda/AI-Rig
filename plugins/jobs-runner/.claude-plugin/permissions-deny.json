@@ -1,0 +1,20 @@
+[
+  "Bash(modal run:*)",
+  "Bash(modal deploy:*)",
+  "Bash(modal shell:*)",
+  "Bash(runpodctl pod create:*)",
+  "Bash(runpodctl create:*)",
+  "Bash(vastai create instance:*)",
+  "Bash(uvx * modal run:*)",
+  "Bash(uvx * modal deploy:*)",
+  "Bash(uvx * modal shell:*)",
+  "Bash(uvx * vastai create instance:*)",
+  "Read(~/.modal.toml)",
+  "Read(~/.runpod/**)",
+  "Read(~/.config/vastai/**)",
+  "Read(~/.vast_api_key)",
+  "Read(~/.config/colab-cli/**)",
+  "Read(~/.config/gcloud/**)",
+  "Read(**/.env)",
+  "Read(**/kaggle.json)"
+]

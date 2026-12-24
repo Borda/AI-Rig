@@ -1,0 +1,21 @@
+{
+  "author": {
+    "name": "Jirka",
+    "url": "https://github.com/Borda/AI-Rig"
+  },
+  "description": "Run one bounded GPU or CPU job on Modal, RunPod or Vast.ai: price cap, your approval, result, verified teardown",
+  "homepage": "https://github.com/Borda/AI-Rig",
+  "hooks": "./hooks/claude-hooks.json",
+  "keywords": [
+    "gpu",
+    "remote-compute",
+    "modal",
+    "runpod",
+    "vast"
+  ],
+  "license": "Apache-2.0",
+  "name": "jobs-runner",
+  "repository": "https://github.com/Borda/AI-Rig",
+  "skills": "./claude-skills/",
+  "version": "0.1.0"
+}

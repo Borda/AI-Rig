@@ -60,6 +60,7 @@
    Scope files: <scope_files>.
    Run clarification: <clarification_prompt>  ← omit this line entirely if clarification_prompt is null
    Colab compute: the lead measures every change on Colab — never call colab_call.py, never request Colab, never return needs_colab_approval.  ← omit entirely if colab_hw null
+   Rented compute (`compute: jobs`): the lead measures every change — never call jobs_call.py or jobs-runner.
    Program constraints: read <program_file> — especially ## Notes, ## Config.
 
    For each hypothesis, produce a JSON object with ALL these fields:
@@ -170,6 +171,7 @@ For each hypothesis in `<RUN_DIR>/team-queue.jsonl` (sorted order, 1-indexed as 
    Run clarification: <clarification_prompt>  ← omit entirely if clarification_prompt null
    Colab hardware: <colab_hw>  ← omit entirely if colab_hw null; include to tailor code to GPU architecture (e.g., bf16/flash-attention on H100, standard fp16 on T4/L4)
    Colab compute: the lead measures every change on Colab — never call colab_call.py, never request Colab, never return needs_colab_approval.  ← omit entirely if colab_hw null
+   Rented compute (`compute: jobs`): the lead measures every change — never call jobs_call.py or jobs-runner.
    Current metric: <metric_cmd key> = <current value> (baseline: <baseline>, direction: <higher|lower>)
    Experiment history: read `.experiments/state/<run-id>/context-<i>.md` for full context block.
    Scope files (read and modify only these): <scope_files>

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+- **Keys stay out of the conversation**: a secret guard hook, on by default in Claude Code and Codex, blocks the common tool calls that would open a credential store such as the Colab or Google Cloud sign-in, or a secrets file such as `.env`, dump the environment or run a command that prints a key, including echoing a variable whose name holds a credential word such as `TOKEN`, `SECRET` or `PASSWD`, in any case, or reading the Hugging Face token store. Without Node.js the guard is off, and Codex says so at session start, also on native Windows. It is a speed bump, not a security boundary. It looks for a secrets file where the shell would find it, also after a plain `cd` or through a `*`, `?` or `[...]` pattern, refuses a recursive search from a folder that holds a credential store, and refuses a command too long to check in time with a request to split it.
+- **Approval cannot be hidden by a twin ask**: on Codex, two identical questions in one call with one left unanswered, or answered with anything but Approve beside an Approve, no longer count as approved. Neither does one question answered two different ways, an Approve followed by a later transcript line that carries a reply or a question but cannot be read, or a transcript that records a spawned thread on any line.
+- **Codex on native Windows**: the skills name the `bin/python.cmd` launcher, so a step there reaches the helper and is refused with its reason instead of failing to start.
+- **A refused command line keeps values to itself**: a value passed the wrong way, such as `--env HF_TOKEN=...` to a subcommand that takes none, is shown as `<value>` instead of being repeated into the conversation, and a wrong limit value is not shown at all.
+- **Project files cannot stand in for Python modules**: run with `PYTHONPATH` naming a project, the `colab-session` command no longer imports a same-named file from there in place of a standard module. The interpreter's own library stays on the search path. What Python imports while it starts, such as `sitecustomize`, still comes from `PYTHONPATH`.
+
 ## 0.4.1
 
 - **Refusals tell their cause**: a refused allocation now records why in its registry entry (`cause`: `entitlement`, `too-many` or `capacity`), so a refusal that waiting cannot clear is told apart from one that may; older entries without it stay readable. When the capacity wait ends, the failure prints `REFUSED_IN_ROW=<n> hw=<types> since=<UTC time>` for the run's newest attempts that were all refused for capacity, also across hardware types; a refusal for another cause, or an older entry with no cause, ends the count, and `since` shows how long the streak spans.

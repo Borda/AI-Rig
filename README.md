@@ -10,9 +10,9 @@ Practical agent workflows for Python, ML, and open-source maintenance. I built A
 
 A few terms you'll meet: an agent is a specialist with one defined role, a skill is a slash command that runs one workflow, a rule is a standing instruction the host loads, and a hook is a script the host runs on an event.
 
-Nine packages serve three runtimes: seven marketplace plugins for Claude Code, four for Codex, and one npm plugin for OpenCode, with `codemap-py`, `bridge_CC-Codex` and `colab-session` shared by Claude Code and Codex.
+Ten packages serve three runtimes: eight marketplace plugins for Claude Code, five for Codex, and one npm plugin for OpenCode, with `codemap-py`, `bridge_CC-Codex`, `colab-session` and `jobs-runner` shared by Claude Code and Codex.
 
-![AI-Rig: nine packages across the Claude Code, Codex and OpenCode runtimes (animated)](docs/assets/images/rig-architecture.svg)
+![AI-Rig: ten packages across the Claude Code, Codex and OpenCode runtimes (animated)](docs/assets/images/rig-architecture.svg)
 
 Four habits I try to build into every workflow:
 
@@ -68,6 +68,7 @@ If you're curious but not ready to commit, two questions can be answered before 
 | Run evidence-first workflows, gates, and Git guardrails in OpenCode      | [![OpenCode](https://img.shields.io/badge/OpenCode-plugin-111827)](https://opencode.ai)                                                                                                                                                      | [⚡ `OpenCode Rig`](plugins/opencode-rig/README.md)       | 11 workflow skills, 12 tools, 8 role agents, an adversarial loop, and an npm-installable TypeScript package               |
 | Hand bounded implement, advise, and review calls between the two hosts   | [![Claude Code](https://img.shields.io/badge/Claude_Code-plugins-D97757)](https://code.claude.com/docs/en/discover-plugins) [![Codex](https://img.shields.io/badge/Codex-plugins-10A37F)](https://developers.openai.com/codex/cli/reference) | [🌉 `bridge_CC-Codex`](plugins/bridge_cc-codex/README.md) | 3 bridge verbs in both directions with explicit models, effort, budgets, compact envelopes, and recursion safety          |
 | Run GPU or TPU work on Google Colab when this machine has no accelerator | [![Claude Code](https://img.shields.io/badge/Claude_Code-plugins-D97757)](https://code.claude.com/docs/en/discover-plugins) [![Codex](https://img.shields.io/badge/Codex-plugins-10A37F)](https://developers.openai.com/codex/cli/reference) | [☁️ `colab-session`](plugins/colab-session/README.md)     | 3 skills: setup, read-only status, and runs with your approval before allocation and a verified release                   |
+| Run one bounded job on Modal, RunPod or Vast.ai and leave nothing rented | Claude Code, Codex                                                                                                                                                                                                                           | [🧾 `jobs-runner`](plugins/jobs-runner/README.md)         | 3 skills: setup, runs with a cost cap and your approval, and cleanup of leftovers                                         |
 
 If you use Claude Code, read the [Claude guide](.claude/README.md). If you use Codex, read the [Codex guide](.codex/README.md). OpenCode installs the npm package directly; its [README](plugins/opencode-rig/README.md) is the host guide.
 
@@ -109,6 +110,7 @@ This is the literal shipped skill inventory. The host guides list every agent, r
 | ⚡ OpenCode Rig    | `/rig-plan`, `/rig-investigate`, `/rig-research`, `/rig-implement`, `/code-review`, `/code-remediate`, `/rig-challenge`, `/rig-optimize`, `/rig-distill`, `/rig-release`, `/rig-health`                                                                                                                                                                                                   |
 | 🌉 bridge_CC-Codex | `implement`, `advise`, `review`, `setup`, plus Claude-side detached-job `status`, `result`, `cancel`; namespaced as `/bridge:...` in Claude Code and `$bridge:...` in Codex                                                                                                                                                                                                               |
 | ☁️ colab-session   | `setup`, `status`, `run`; namespaced as `/colab-session:...` in Claude Code and `$colab-session:...` in Codex                                                                                                                                                                                                                                                                             |
+| 🧾 jobs-runner     | `setup`, `run`, `cleanup`; namespaced as `/jobs-runner:...` in Claude Code and `$jobs-runner:...` in Codex                                                                                                                                                                                                                                                                                |
 
 </details>
 
@@ -116,11 +118,11 @@ This is the literal shipped skill inventory. The host guides list every agent, r
 
 ## 🏗️ How it fits together
 
-| Runtime     | Packages                                                                         | What you get                                                        |
-| ----------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| Claude Code | `foundry`, `oss`, `develop`, `research`, `codemap-py`, `bridge`, `colab-session` | Specialist agents, skills, rules, and hooks loaded from marketplace |
-| Codex       | `codex-rig`, `codemap-py`, `bridge`, `colab-session`                             | Namespaced skills and role cards                                    |
-| OpenCode    | `opencode-rig`                                                                   | npm package: tools, skills, and role agents                         |
+| Runtime     | Packages                                                                                        | What you get                                                        |
+| ----------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Claude Code | `foundry`, `oss`, `develop`, `research`, `codemap-py`, `bridge`, `colab-session`, `jobs-runner` | Specialist agents, skills, rules, and hooks loaded from marketplace |
+| Codex       | `codex-rig`, `codemap-py`, `bridge`, `colab-session`, `jobs-runner`                             | Namespaced skills and role cards                                    |
+| OpenCode    | `opencode-rig`                                                                                  | npm package: tools, skills, and role agents                         |
 
 - `plugins/` is the source of truth; `.claude/` and `.codex/` are host guides and configuration.
 - Specialist roles are requested by name or auto-selected. Claude agents dispatch as `<plugin>:<agent>`; the [Claude guide](.claude/README.md) and [Codex guide](.codex/README.md) list every agent, role, rule, hook, and skill.
@@ -195,6 +197,7 @@ Add other plugins only when you need them, each with `claude plugin install <nam
 | `research`      | Python 3.10+ as bare `python`, `jq`, Git           | `/research:setup`            | Links `research-*.md` rules, merges its own `permissions`, removes its retired allow entries by exact text                                                             |
 | `bridge`        | Claude and Codex CLIs, `codex login`               | `/bridge:setup action=check` | Nothing: it inspects the CLIs without credentials. A plain `/bridge:setup` plans changes and asks before applying them or running a paid check                         |
 | `colab-session` | `uv`, a Google account                             | `/colab-session:setup`       | Checks the pieces it needs and adds one Claude Code permission rule                                                                                                    |
+| `jobs-runner`   | `uv` or `runpodctl`, a provider account            | `/jobs-runner:setup`         | Checks one provider's CLI and sign-in                                                                                                                                  |
 
 Setup details: [foundry](plugins/cc_foundry/docs/skills-maintenance.md#foundry-setup), [oss](plugins/cc_oss/docs/configuration.md#oss-setup), [develop](plugins/cc_develop/docs/debug-review-setup.md#develop-setup), [research](plugins/cc_research/docs/retro-kaggle-setup.md#research-setup).
 
@@ -218,11 +221,12 @@ After the optional installs, one first command each:
 Prerequisite: a current Codex release with stable plugin commands. The commands below match the [official Codex developer command reference](https://developers.openai.com/codex/cli/reference#codex-plugin).
 
 ```bash
-codex plugin marketplace add Borda/AI-Rig --sparse .agents/plugins --sparse plugins/codex-rig --sparse plugins/codemap-py --sparse plugins/bridge_cc-codex --sparse plugins/colab-session
+codex plugin marketplace add Borda/AI-Rig --sparse .agents/plugins --sparse plugins/codex-rig --sparse plugins/codemap-py --sparse plugins/bridge_cc-codex --sparse plugins/colab-session --sparse plugins/jobs-runner
 codex plugin add codex-rig@borda-ai-rig
 codex plugin add codemap-py@borda-ai-rig
 codex plugin add bridge@borda-ai-rig
 codex plugin add colab-session@borda-ai-rig
+codex plugin add jobs-runner@borda-ai-rig
 codex plugin list
 ```
 

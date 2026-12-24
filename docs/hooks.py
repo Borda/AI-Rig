@@ -330,6 +330,12 @@ _SCHEMA_JSON_LD = """\
             "name": "colab-session",
             "description": "Two skills for Claude Code and Codex that run GPU and TPU work on Google Colab with approval before allocation and verified release.",
             "url": "https://borda.github.io/AI-Rig/colab-session/"
+          },
+          {
+            "@type": "SoftwareApplication",
+            "name": "jobs-runner",
+            "description": "Three skills for Claude Code and Codex that run one bounded job on Modal, RunPod or Vast.ai and clean up with a price cap, approval and verified teardown.",
+            "url": "https://borda.github.io/AI-Rig/jobs-runner/"
           }
         ]
       }

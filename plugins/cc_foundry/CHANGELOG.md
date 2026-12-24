@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.94.2
+
+- **Rented-job results are kept**: the session-end sweep now also skips `.temp/jobs-runner/`, where `jobs-runner` saves result files that only another paid run could produce again.
+- **Redesign advice for findings that keep coming back**: after every review round, a stopping one included, a convergence loop now groups `medium` or higher findings still open for a third round, counted across linked runs, and sends their history (what was found, what was tried, why it did not hold) to the advisor tool or to Codex (requires `bridge` plugin) to weigh a redesign against more patches. The answer reaches you per group in the loop's redesign question, and you still decide; with no advisor or Codex available the question says so. At most one consultation per round and six across linked runs. A new read-only `--long-unresolved` report in the loop helper lists those findings and the rounds they were open. A third fix of the same finding is now refused also when its earlier occurrences were in linked runs, until the user's decision on it is recorded with the fix, and a repeat from a linked run needs a recorded root cause. Rounds recorded before are not judged again.
+
 ## 0.94.1
 
 - **Audit reads plugin detail pages**: the README drift check now also scans a plugin's `docs/*.md` pages for `bin/` script references that no longer exist, so a slimmed README that links its detail pages cannot hide stale references there. Check 41 (LLM-first formatting) skips those user-documentation pages, like it already skipped READMEs. Check 24 (skill sequence compatibility) now also checks the workflow chains written on those pages and in the root guides, so a renamed skill in a moved sequence is flagged instead of passing silently.

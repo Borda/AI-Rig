@@ -66,7 +66,8 @@ Each round:
 1. Challenges and collects findings.
 2. Reports the cumulative old/new table.
 3. Resolves feasible authorized findings and escalates unfixable `security`/`critical`/`high` findings.
-4. Repeats until clean, plateau/non-convergence or an eligible early stop (only low and nit findings open; outcome `converged-no-medium`, never clean), subject to authority, evidence, recurrence, stricter caller budgets and the default 4-round budget (not applied to an until-clean or resolve-all request).
+4. Checks for long-unresolved findings: findings of `medium` or above still open for a third round, counted across linked runs, are grouped by shared cause and their history goes to the advisor tool or Codex (requires `bridge` plugin), which weighs a redesign against more patches; the user decides.
+5. Repeats until clean, plateau/non-convergence or an eligible early stop (only low and nit findings open; outcome `converged-no-medium`, never clean), subject to authority, evidence, recurrence, stricter caller budgets and the default 4-round budget (not applied to an until-clean or resolve-all request).
 
 The progress table:
 

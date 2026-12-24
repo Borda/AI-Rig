@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import ast
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -121,3 +124,37 @@ def test_documented_script_bootstraps_sibling_imports(script: str) -> None:
             if _imported_modules(node) & siblings and not any(line < node.lineno for line in bootstraps)
         )
     assert not missing, "\n".join(missing)
+
+
+def test_launcher_never_loads_project_modules(tmp_path: Path) -> None:
+    """A project file named like a standard module stays unloaded, also when PYTHONPATH names the project."""
+    for name in ("argparse", "subprocess", "pathlib", "json"):
+        (tmp_path / f"{name}.py").write_text("raise SystemExit('PROJECT-MODULE')\n", encoding="utf-8")
+
+    done = subprocess.run(
+        [sys.executable, str(_ROOT / "bin" / "colab-session"), "--help"],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(tmp_path)},
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert b"PROJECT-MODULE" not in done.stdout + done.stderr
+
+
+def test_refusal_never_repeats_value_of_unknown_option(tmp_path: Path) -> None:
+    """A token passed the wrong way is named by its option only."""
+    done = subprocess.run(
+        [sys.executable, str(_ROOT / "bin" / "colab-session"), "status", "--env", "HF_TOKEN=plain-planted-value"],
+        cwd=tmp_path,
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert done.returncode != 0
+    said = done.stdout + done.stderr
+    assert b"--env" in said
+    assert b"plain-planted-value" not in said

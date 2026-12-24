@@ -1,0 +1,15 @@
+[
+  "Bash(jobs-runner quote:*)",
+  "Bash(jobs-runner next:*)",
+  "Bash(jobs-runner launch:*)",
+  "Bash(jobs-runner wait:*)",
+  "Bash(jobs-runner stop:*)",
+  "Bash(jobs-runner sweep:*)",
+  "Bash(jobs-runner remove:*)",
+  "Bash(jobs-runner status:*)",
+  "Bash(jobs-runner question:*)",
+  "Bash(jobs-runner log:*)",
+  "Bash(jobs-runner rearm:*)",
+  "Bash(jobs-runner doctor:*)",
+  "Bash(jobs-runner init:*)"
+]

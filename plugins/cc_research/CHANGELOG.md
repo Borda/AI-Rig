@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.42.0
+
+- **Rented compute for campaigns**: `/research:run --compute=jobs` (or `compute: jobs`) measures each iteration on a Modal machine through the `jobs-runner` plugin, after one question that states the cost cap (`jobs_cap_usd`), every command whole and what is uploaded at each measurement (the whole checkout, or `jobs_upload`); a campaign whose question would not fit is refused at quote, and a resume asks again. No run starts renting unless asked to. Interrupting a measurement stops its rented machine and shows whether the release was proven, a config changed after the approval is refused, and only the metric, guard and setup output is copied from the fetched files.
+- **Redesign advice for findings that keep coming back**: after every review round, a stopping one included, a convergence loop now groups `medium` or higher findings still open for a third round, counted across linked runs, and sends their history (what was found, what was tried, why it did not hold) to the advisor tool or to Codex (requires `bridge` plugin) to weigh a redesign against more patches. The answer reaches you per group in the loop's redesign question, and you still decide; with no advisor or Codex available the question says so. At most one consultation per round and six across linked runs. A new read-only `--long-unresolved` report in the loop helper lists those findings and the rounds they were open. A third fix of the same finding is now refused also when its earlier occurrences were in linked runs, until the user's decision on it is recorded with the fix, and a repeat from a linked run needs a recorded root cause. Rounds recorded before are not judged again.
+
 ## 0.41.0
 
 - **Colab CPU and High-RAM**: `--colab=cpu`, `--colab=cpu+highram` and `compute: colab` with `accelerator: cpu` (or another `+highram` token such as `T4+highram`) now request a Colab CPU runtime or the High-RAM shape, and the offline config check accepts the same tokens as the colab-session helper. A CPU runtime is never chosen automatically: `accelerator: cpu` without a Colab route stays local with no fallback warning. `+highram` on `L4` or a TPU is refused.

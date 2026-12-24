@@ -690,6 +690,42 @@ class TestCodexSyncTargets:
         assert (ROOT / ".codex" / "global-session-policy.md").as_posix() in logged_args
         assert f"--codex-home {codex_home.as_posix()}" in logged_args
 
+    def test_jobs_init_runs_helper_setup(self, tmp_path: Path) -> None:
+        """``make jobs-init`` hands the walk to the jobs-runner helper's ``init`` command."""
+        helper = _write_argv_logger(tmp_path / "fake_jobs_run.py", tmp_path / "jobs-init.log")
+
+        result = _run_make(
+            "jobs-init",
+            env=dict(os.environ),
+            extra_vars={"JOBS_HELPER": str(helper.path), "JOBS_LAUNCHER": Path(sys.executable).as_posix()},
+        )
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert helper.log.read_text(encoding="utf-8") == "init"
+
+    def test_sync_without_terminal_never_offers_jobs_setup(
+        self, fake_codex_sync_script: FakeScript, fake_codex_home_sync_script: FakeScript, tmp_path: Path
+    ) -> None:
+        """A captured sync, as an agent or a CI job runs it, asks nothing and contacts no provider."""
+        helper = _write_argv_logger(tmp_path / "fake_jobs_run.py", tmp_path / "jobs-init.log")
+        codex_home = tmp_path / "codex-home"
+        codex_home.mkdir()
+
+        result = _run_make(
+            "sync-codex",
+            env={**os.environ, "CODEX_HOME": str(codex_home), "HOME": str(codex_home)},
+            extra_vars={
+                "CODEX_SYNC_SCRIPT": str(fake_codex_sync_script.path),
+                "CODEX_HOME_SYNC_SCRIPT": str(fake_codex_home_sync_script.path),
+                "JOBS_HELPER": str(helper.path),
+                "JOBS_LAUNCHER": Path(sys.executable).as_posix(),
+                "APPROVE_CLAUDE_CONSENT": "0",
+            },
+        )
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert not helper.log.exists()
+
     @pytest.mark.parametrize("approve", ["yes", "", "2"])
     def test_rejects_invalid_consent_opt_in_before_any_sync(
         self, fake_codex_sync_script: FakeScript, fake_codex_home_sync_script: FakeScript, tmp_path: Path, approve: str

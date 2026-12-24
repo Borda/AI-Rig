@@ -169,6 +169,9 @@ nav:
           - Security and privacy: bridge_cc-codex/security.md
           - Development: bridge_cc-codex/development.md
       - Colab-session: colab-session.md
+      - Jobs-runner:
+          - Overview: jobs-runner.md
+          - Accounts, keys and provider choice: jobs-runner/accounts.md
   - Examples:
       - Codemap-py on Flask: gallery/codemap-py.md
       - Bridge review: gallery/bridge-review.md

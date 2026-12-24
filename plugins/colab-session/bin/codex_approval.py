@@ -53,6 +53,7 @@ class _Asked:
     line: int
     standard_options: bool
     answered: bool = False
+    answer: str = ""
 
 
 def _newest_rollout(sessions: Path, thread_id: str) -> Path | None:
@@ -70,6 +71,11 @@ def _decode(raw: object) -> Any:
         return json.loads(raw)
     except (ValueError, RecursionError):
         return None
+
+
+def _may_answer(raw: bytes) -> bool:
+    """Say whether a line that cannot be decoded may hold a user's answer or a question."""
+    return _REPLY_OPEN.strip("<>").encode() in raw or _QUESTION_TOOL.encode() in raw
 
 
 def _spawned(record: dict[str, Any]) -> bool:
@@ -130,11 +136,14 @@ def _read_rollout(rollout: BinaryIO, question: str) -> CodexAnswer:
     questions: list[_Asked] = []
     repeated_ids: set[str] = set()
     latest: tuple[str, _Asked, str] | None = None
+    unread = False
     for line, raw in enumerate(rollout):
         record = _decode(raw)
         if not isinstance(record, dict):
+            # A cut-short line that carries a reply or a question may hold a newer answer than the one read so far.
+            unread = unread or _may_answer(raw)
             continue
-        if line == 0 and _spawned(record):
+        if _spawned(record):
             return CodexAnswer(CodexState.NO_SESSION, "A spawned Codex thread cannot approve Colab use.")
         item = record.get("payload")
         if record.get("type") != "response_item" or not isinstance(item, dict):
@@ -157,9 +166,16 @@ def _read_rollout(rollout: BinaryIO, question: str) -> CodexAnswer:
         for call_id, index, answer in _user_replies(item, question):
             asked = calls.get(call_id, {}).get(index)
             if asked is not None and call_id not in repeated_ids:
+                # Two different answers to one question approve nothing, whichever was written last.
+                if asked.answered and asked.answer != answer:
+                    answer = ""
                 asked.answered = True
+                asked.answer = answer
                 latest = call_id, asked, answer
+                unread = False
 
+    if unread and latest is not None and latest[2] == "Approve":
+        return CodexAnswer(CodexState.INVALID, "A later line of the Codex transcript cannot be read.")
     if latest is None or latest[0] in repeated_ids:
         return CodexAnswer(CodexState.MISSING, "The Codex transcript has no matching user answer.")
     _, asked, answer = latest
@@ -169,8 +185,15 @@ def _read_rollout(rollout: BinaryIO, question: str) -> CodexAnswer:
         return CodexAnswer(CodexState.DECLINED, "The user declined the Colab request.")
     if answer != "Approve":
         return CodexAnswer(CodexState.INVALID, "The recorded answer differs from Approve and Decline.")
-    if any(other.line > asked.line and not other.answered for other in questions):
+    # An unanswered ask of the same words in the same call stands as late as any other, so it blocks the approval too.
+    if any(other is not asked and other.line >= asked.line and not other.answered for other in questions):
         return CodexAnswer(CodexState.MISSING, "A newer matching question has no user answer yet.")
+    # Two asks of the same words in one reply: any answer but Approve to the other one refuses, whatever the order.
+    if any(
+        other is not asked and other.line >= asked.line and other.answered and other.answer != "Approve"
+        for other in questions
+    ):
+        return CodexAnswer(CodexState.DECLINED, "A matching question at the same or a newer position was not approved.")
     return CodexAnswer(CodexState.APPROVED, "The user approved the exact Colab question.")
 
 

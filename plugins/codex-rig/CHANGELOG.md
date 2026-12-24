@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.60.5
+
+- **Sync installs jobs-runner**: Codex sync now adds and updates the `jobs-runner` plugin beside `colab-session`.
+
+- **Redesign advice for findings that keep coming back**: after every review round, a stopping one included, `challenge-resolve` now groups `medium` or higher findings still open for a third round, counted across linked runs, and takes their history (what was found, what was tried, why it did not hold) to one read-only advisory pass that weighs a redesign against more patches. The answer reaches you per group in the loop's redesign question, and you still decide; with no advisory route the question says so. At most one consultation per round and six across linked runs. A new read-only `--long-unresolved` report in the loop helper lists those findings and the rounds they were open. A third fix of the same finding is now refused also when its earlier occurrences were in linked runs, until the user's decision on it is recorded with the fix, and a repeat from a linked run needs a recorded root cause. Rounds recorded before are not judged again.
+
 ## 0.60.4
 
 - **Calibration reads documentation pages**: the workflow-summary scan now also covers the plugin's `docs/*.md` pages, so a workflow summary that moved out of the slim README is still checked for the same prevention rules.

@@ -68,7 +68,12 @@ exit status are unaffected. A second record for the same round supersedes the fi
 warning. ``--append`` likewise warns, never refuses, when an open finding first reported after round 1 has no
 ``origin:`` entry naming ``original-change``, ``earlier-snapshot``, ``resolver-edit``, ``scope-added`` or ``undated``.
 ``--plateau-kind`` and ``--progress`` print ``stuck``, ``whack-a-mole``, ``mixed`` or ``none`` on stderr for the
-latest review after successful validation and any requested progress reconciliation. ``--brief-arm`` prints
+latest review after successful validation and any requested progress reconciliation.
+``--long-unresolved`` prints one JSON object on stderr naming each ``medium`` or higher finding open in the latest
+completed round that was also open in at least two earlier ones, matched by signature or ``invariant:`` text across
+the whole ``prior_ledger`` chain, with the rounds it was open in, its ``class@component`` as a grouping hint and the
+oldest ledger the chain reaches. It reports on a stopped ledger too and changes no score, status or exit code.
+``--brief-arm`` prints
 ``full`` or ``lean`` for the reviewer-brief pilot and exits. The choice is stable per run directory name and stays
 ``full`` while a ``brief-arm-pause`` file sits beside the run directory. It cannot be combined with another action.
 
@@ -81,7 +86,9 @@ label alone leaves the summary and exit status unchanged and does not establish 
 Use ``--require-clean`` when an acceptance gate must reject every valid non-clean outcome. Add ``--progress`` after each
 completed round to print its cumulative severity table on stderr, leaving machine-readable stdout unchanged. Add
 ``--actions path/to/loop-actions.json`` after parent triage to bind every open finding to a resolution action. The
-current schema 3 names an ``invariant:`` on every action. Recurrence uses signature, invariant or class@component.
+current schema 3 names an ``invariant:`` on every action. Recurrence uses signature, invariant or class@component
+and counts the rounds of every linked earlier run. A fix whose third occurrence only those rounds complete needs a
+``user-decision:`` evidence line.
 Generation two or higher rules out another fix. Missing generation remains readable for older ledgers.
 Schema-1 and schema-2 action records stay readable under their own evidence rules.
 Other exit-1 causes are a rejected round append, unreadable or invalid ledger, prior link or actions, inconsistent
@@ -173,6 +180,8 @@ _PRIOR_LINK_KEYS = {"prior_ledger", "prior_ledger_digest"}
 _MAX_LEDGER_FILE_BYTES = 64 * 1024 * 1024
 #: Most prior links one load follows; a longer chain is refused by name instead of exhausting the recursion limit.
 _MAX_PRIOR_CHAIN = 32
+#: Open rounds, the latest included, after which ``--long-unresolved`` names a finding.
+_LONG_UNRESOLVED_ROUNDS = 3
 #: Evidence prefixes every schema-3 finding carries: what is wrong, what proves it, and the consequence if left.
 _FINDING_ENTRY_PREFIXES = ("found:", "evidence:", "why:")
 #: Finding fields that must match the latest earlier occurrence for a carried finding to omit its entries.
@@ -252,6 +261,8 @@ _ORIGIN_CLASSES = ("original-change", "earlier-snapshot", "resolver-edit", "scop
 _ROUTE_SHAPE = re.compile(r"parent|(?:agent|bridge|codex|other):\S+")
 #: Evidence prefixes a fix action must cover, each naming one kind of proof such as an invariant or a sibling.
 _FIX_EVIDENCE_PREFIXES = (_INVARIANT_PREFIX, "original:", "consumer:", "sibling:", "source-paths:")
+#: Evidence prefix recording what the user decided about a finding that linked runs already reported twice.
+_USER_DECISION_PREFIX = "user-decision:"
 
 
 def _text(value: object) -> bool:
@@ -281,6 +292,7 @@ class _BoundPrior(dict[str, dict[str, Any]]):
         super().__init__(_final_occurrences(payload))
         self.link = link
         self.payload = payload
+        self.earlier = earlier
         # A terminal self-review can hide an earlier open finding in the final occurrences.
         obligations = {
             finding["signature"]: (finding["tier"], finding["structural"])
@@ -1523,7 +1535,13 @@ def early_stop_eligibility(
     return True, "no-medium-or-higher"
 
 
-def validate_actions(ledger: object, payload: object, prior: Mapping[str, dict[str, Any]] | None = None) -> list[str]:
+def validate_actions(
+    ledger: object,
+    payload: object,
+    prior: Mapping[str, dict[str, Any]] | None = None,
+    *,
+    linked_repeats: bool = True,
+) -> list[str]:
     """Bind parent triage and resolution evidence to each open reviewed finding.
 
     Actions schema 3 counts recurrence per invariant: an action's identity is its signature plus every ``invariant:``
@@ -1532,8 +1550,14 @@ def validate_actions(ledger: object, payload: object, prior: Mapping[str, dict[s
     invariant under a known signature and a new route-named signature under a known invariant are therefore both
     repeats. All dispositions enter history; findings sharing a key inside one round count once.
     Actions schemas 1 and 2 count signatures only, requiring root cause for a fix repeated from the previous round and
-    stopping a fix after two earlier open occurrences. ``prior`` is the linked prior ledger's final occurrence of each
-    signature (``resolve_prior``), used only to validate the ledger itself.
+    stopping a fix after two earlier open occurrences.
+
+    ``prior`` is the linked prior ledger's final occurrence of each signature (``resolve_prior``). It validates the
+    ledger, and under actions schema 3 every round of the whole linked chain counts as an earlier round of the newest
+    one: a new run does not start the count again, and rounds recorded before stay as they were accepted. A third
+    occurrence reached only by counting linked rounds may still be fixed when the action records the user's decision as
+    ``user-decision:`` evidence, because a continuation is where a decided redesign lands. ``linked_repeats=False``
+    replays an archived result under the single-run count it was accepted by.
     """
     errors = validate_ledger(ledger, prior)
     if errors:
@@ -1557,6 +1581,8 @@ def validate_actions(ledger: object, payload: object, prior: Mapping[str, dict[s
     related_keys: dict[str, set[str]] = {}
     prior_open: set[str] = set()
     for index, (review, action_value) in enumerate(zip(ledger["rounds"], rounds, strict=True), start=1):
+        if index == len(rounds) and action_version == 3 and linked_repeats and isinstance(prior, _BoundPrior):
+            _count_linked_rounds(ledger, prior, rounds_by_key, related_keys)
         action_keys = _validate_action_round(
             review, action_value, index, action_version, rounds_by_key, related_keys, prior_open, errors
         )
@@ -1568,6 +1594,21 @@ def validate_actions(ledger: object, payload: object, prior: Mapping[str, dict[s
                 if action_version == 3:
                     related_keys.setdefault(key, set()).update(keys)
     return errors
+
+
+def _count_linked_rounds(
+    ledger: dict[str, Any],
+    prior: _BoundPrior,
+    rounds_by_key: dict[str, set[int]],
+    related_keys: dict[str, set[str]],
+) -> None:
+    """Enter every round of the linked earlier runs into the history, numbered 0, -1, -2 and so on, newest first."""
+    earlier = [record for _, run in _linked_runs(ledger, prior, "")[:-1] for record in run["rounds"]]
+    for number, record in enumerate(reversed(earlier)):
+        for keys in _history_keys(record):
+            for key in keys:
+                rounds_by_key.setdefault(key, set()).add(-number)
+                related_keys.setdefault(key, set()).update(keys)
 
 
 def _validate_action_round(
@@ -1717,25 +1758,53 @@ def _recurrence_errors(
     """Return the repeat and third-occurrence errors for one action against every earlier round.
 
     The earlier occurrences are the rounds holding any key transitively connected to the action's keys by findings of
-    earlier rounds. A ``fix`` of a repeat needs root-cause evidence; a ``fix`` once two earlier rounds recorded the
-    invariant is its third occurrence and must stop instead. Other decisions already stop or defer the fix.
+    earlier rounds. A ``fix`` of a repeat needs root-cause evidence; a ``fix`` once two earlier rounds of this run
+    recorded the invariant is its third occurrence and must stop instead. When only the linked earlier runs (rounds
+    numbered 0 and below) complete the count, the fix needs the user's recorded decision. Other decisions already stop
+    or defer the fix.
     """
     if action.get("decision") != "fix":
         return []
     signature = action["signature"]
+    connected = _connected_keys(keys, related_keys)
+    earlier_rounds = set().union(*(rounds_by_key.get(key, set()) for key in connected))
+    errors: list[str] = []
+    if earlier_rounds and action.get("root_cause") is None:
+        errors.append(f"round-{index}-repeat-root-cause-required:{signature}")
+    if sum(number > 0 for number in earlier_rounds) >= 2:
+        errors.append(f"round-{index}-third-occurrence-must-stop:{signature}")
+    elif len(earlier_rounds) >= 2 and _missing_user_decision(action.get("evidence")):
+        errors.append(f"round-{index}-linked-third-occurrence-needs-user-decision:{signature}")
+    return errors
+
+
+def _missing_user_decision(evidence: object) -> bool:
+    """Return whether an action lacks a nonempty ``user-decision:`` line.
+
+    Examples:
+        >>> _missing_user_decision(["user-decision: redesign the reader, 2026-01-02"])
+        False
+        >>> _missing_user_decision(["user-decision:  "]), _missing_user_decision(None)
+        (True, True)
+    """
+    lines = [line for line in evidence if isinstance(line, str)] if isinstance(evidence, list) else []
+    return bool(_missing_prefixes(lines, (_USER_DECISION_PREFIX,)))
+
+
+def _connected_keys(keys: set[str], related_keys: Mapping[str, set[str]]) -> set[str]:
+    """Return the keys plus every key that findings linked to them, directly or through other keys.
+
+    Examples:
+        >>> sorted(_connected_keys({"a"}, {"a": {"b"}, "b": {"c"}, "d": {"a"}}))
+        ['a', 'b', 'c']
+    """
     connected = set(keys)
     pending = list(keys)
     while pending:
         neighbors = related_keys.get(pending.pop(), set()) - connected
         connected.update(neighbors)
         pending.extend(neighbors)
-    earlier_rounds = set().union(*(rounds_by_key.get(key, set()) for key in connected))
-    errors: list[str] = []
-    if earlier_rounds and action.get("root_cause") is None:
-        errors.append(f"round-{index}-repeat-root-cause-required:{signature}")
-    if len(earlier_rounds) >= 2:
-        errors.append(f"round-{index}-third-occurrence-must-stop:{signature}")
-    return errors
+    return connected
 
 
 def _identity_keys(signature: str, evidence: object) -> set[str]:
@@ -1771,6 +1840,95 @@ def _identity_keys(signature: str, evidence: object) -> set[str]:
 def _history_keys(round_record: dict[str, Any]) -> list[set[str]]:
     """Retain every finding's identity in history, including verified-fixed and rejected findings."""
     return [_identity_keys(finding["signature"], finding["evidence"]) for finding in round_record["findings"]]
+
+
+def _recurring_keys(finding: dict[str, Any]) -> set[str]:
+    """Return the keys that make two findings one defect: signature and invariant, never the class@component pair."""
+    keys = _identity_keys(finding["signature"], finding["evidence"])
+    return {key for key in keys if not key.startswith("pair:")}
+
+
+def _linked_runs(payload: dict[str, Any], prior: _BoundPrior | None, name: str) -> list[tuple[str, dict[str, Any]]]:
+    """Return ``(run name, ledger)`` for every run of the linked chain, oldest first and this run last."""
+    runs = [(name, payload)]
+    while prior is not None:
+        runs.append((PurePosixPath(prior.link[0]).parent.name or prior.link[0], prior.payload))
+        prior = prior.earlier
+    return runs[::-1]
+
+
+def _open_rounds(history: list[tuple[str, dict[str, Any]]], keys: set[str]) -> list[dict[str, object]]:
+    """Return one entry for each round that held an open finding with any of these keys, with its heaviest tier."""
+    rounds: list[dict[str, object]] = []
+    for run, record in history:
+        matches = [
+            item
+            for item in record["findings"]
+            if item["disposition"] in _OPEN_DISPOSITIONS and _recurring_keys(item) & keys
+        ]
+        if matches:
+            item = max(matches, key=lambda found: _TIERS[found["tier"]])
+            entry = {"ledger": run, "index": record["index"], "tier": item["tier"], "disposition": item["disposition"]}
+            rounds.append(entry)
+    return rounds
+
+
+def long_unresolved(payload: dict[str, Any], prior: _BoundPrior | None, name: str) -> dict[str, object]:
+    """List the medium or heavier findings, open now, that stayed open across several review rounds.
+
+    Rounds are counted over this ledger and every ledger it links through ``prior_ledger``, because a continuation
+    starts with one round of its own. The latest independent round of that history is the current one.
+
+    Args:
+        payload: A validated ledger.
+        prior: Its bound linked prior, or ``None`` when it links none.
+        name: Run name of this ledger, used to label its rounds.
+
+    Returns:
+        ``long_unresolved``, heaviest history first, and ``chain`` naming how far back the linked history reaches.
+
+    Examples:
+        >>> finding = {"signature": "s", "tier": "medium", "disposition": "open", "evidence": []}
+        >>> rounds = [
+        ...     {"index": n, "reviewer": {"identity": "r", "independent": True}, "findings": [finding]}
+        ...     for n in (1, 2, 3)
+        ... ]
+        >>> report = long_unresolved({"implementation_author": "a", "rounds": rounds}, None, "run")
+        >>> [(item["signature"], item["open_rounds"]) for item in report["long_unresolved"]]
+        [('s', 3)]
+    """
+    runs = _linked_runs(payload, prior, name)
+    history = [
+        (run, record)
+        for run, ledger in runs
+        for record in ledger["rounds"]
+        if _is_independent_round(record, ledger["implementation_author"])
+    ]
+    related: dict[str, set[str]] = {}
+    for _, record in history:
+        for finding in record["findings"]:
+            keys = _recurring_keys(finding)
+            for key in keys:
+                related.setdefault(key, set()).update(keys)
+    found: list[dict[str, Any]] = []
+    for finding in history[-1][1]["findings"] if history else []:
+        if finding["disposition"] not in _OPEN_DISPOSITIONS or _TIERS[finding["tier"]] < _TIERS["medium"]:
+            continue
+        rounds = _open_rounds(history, _connected_keys(_recurring_keys(finding), related))
+        if len(rounds) < _LONG_UNRESOLVED_ROUNDS:
+            continue
+        pairs = sorted(key for key in _identity_keys(finding["signature"], finding["evidence"]) if key[:5] == "pair:")
+        found.append(
+            {
+                "signature": finding["signature"],
+                "tier": finding["tier"],
+                "open_rounds": len(rounds),
+                "rounds": rounds,
+                "group_hint": pairs[0][5:] if pairs else None,
+            }
+        )
+    found.sort(key=lambda item: (-item["open_rounds"], -_TIERS[item["tier"]], item["signature"]))
+    return {"long_unresolved": found, "chain": {"ledgers": len(runs), "rounds": len(history), "oldest": runs[0][0]}}
 
 
 @dataclass(frozen=True)
@@ -2081,6 +2239,11 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="Print stuck, whack-a-mole, mixed or none on stderr for the latest round; informational only.",
     )
     parser.add_argument(
+        "--long-unresolved",
+        action="store_true",
+        help="Print on stderr the medium or higher findings open across several rounds of the linked runs.",
+    )
+    parser.add_argument(
         "--early-stop",
         action="store_true",
         help="Exit 1 for unresolved prior signatures. Otherwise print eligibility and its reason on stderr.",
@@ -2098,6 +2261,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
             or args.require_clean
             or args.progress
             or args.plateau_kind
+            or args.long_unresolved
             or args.early_stop
             or args.actions
         ):
@@ -2182,6 +2346,9 @@ def _report_ledger(args: argparse.Namespace, payload: dict[str, Any], prior: _Bo
     if args.early_stop:
         eligible, early_reason = early_stop_eligibility(payload, prior)
         print(f"early-stop: {'eligible' if eligible else 'not-eligible'} ({early_reason})", file=sys.stderr)
+    if args.long_unresolved:
+        report = long_unresolved(payload, prior, args.ledger.resolve().parent.name)
+        print(json.dumps(report, sort_keys=True), file=sys.stderr)
     print(json.dumps(summary, sort_keys=True))
     if args.require_clean and payload["schema_version"] not in _RECORDING_SCHEMA_VERSIONS:
         print("require-clean-schema-not-current", file=sys.stderr)

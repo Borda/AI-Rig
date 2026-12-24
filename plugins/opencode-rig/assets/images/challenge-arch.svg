@@ -107,7 +107,7 @@ text.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-
 <text class="mono" x="506" y="376" font-size="10.5" fill="#4b559f" font-weight="700" text-anchor="start">SCORE</text>
 <text x="506" y="394" font-size="14" fill="#1c2150" font-weight="700" text-anchor="start">Weighted total</text>
 <text x="506" y="412" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">rig_loop append</tspan> · all assessed</text>
-<text x="506" y="428" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">old + new</text>
+<text x="506" y="428" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">old + new · <tspan font-weight="700" fill="#1c2150">long-unresolved</tspan> list</text>
 <text x="506" y="444" font-size="12" fill="#363d75" font-weight="400" text-anchor="start">progress table every round</text>
 </g>
 <g class="fi" style="--d:0.88s">

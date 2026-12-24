@@ -1,0 +1,32 @@
+#!/usr/bin/env python
+"""Run the jobs-runner helper by name, so one allow rule covers every call: ``jobs-runner <subcommand> ...``.
+
+The helper runs isolated (``-I``) under the interpreter that runs this file, with the same arguments and exit status.
+"""
+
+import os
+import sys
+
+# Started without -I, the interpreter also searches PYTHONPATH, where a project's file could stand in for a standard
+# module. Its entries are dropped before the first import that searches: os and sys are loaded at startup. The
+# interpreter's own library folders stay, also when PYTHONPATH names them.
+_STDLIB = os.path.dirname(os.path.abspath(os.__file__))
+_OWN = {_STDLIB, os.path.join(_STDLIB, "lib-dynload"), os.path.join(os.path.abspath(sys.base_prefix), "DLLs")}
+_OWN = {os.path.normcase(item) for item in _OWN}
+_PROJECT = {
+    os.path.normcase(os.path.abspath(item))
+    for item in [*os.environ.get("PYTHONPATH", "").split(os.pathsep), ""]
+    if item or item == ""
+} - _OWN
+sys.path[:] = [entry for entry in sys.path if os.path.normcase(os.path.abspath(entry)) not in _PROJECT]
+
+import subprocess  # noqa: E402 - after the search path is cleaned
+from pathlib import Path  # noqa: E402
+
+HELPER = Path(__file__).resolve().parent / "jobs_run.py"
+
+if __name__ == "__main__":
+    command = [sys.executable, "-I", str(HELPER), *sys.argv[1:]]
+    if os.name == "nt":
+        sys.exit(subprocess.run(command, check=False).returncode)  # noqa: S603 - fixed interpreter and helper
+    os.execv(sys.executable, command)  # noqa: S606 - fixed interpreter and helper; signals reach the helper

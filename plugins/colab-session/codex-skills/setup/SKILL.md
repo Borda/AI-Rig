@@ -17,6 +17,8 @@ Resolve the installed plugin root once from the absolute path of this skill. Fro
 "PLUGIN_ROOT/bin/python" -I "PLUGIN_ROOT/bin/colab_run.py" available --explicit --full
 ```
 
+On native Windows use `PLUGIN_ROOT/bin/python.cmd` wherever a step names `PLUGIN_ROOT/bin/python`, and in PowerShell put `&` before the quoted launcher.
+
 Run it with `sandbox_permissions="require_escalated"` and a one-line `justification`: the Codex sandbox blocks the network and the uv folders the CLI needs. A denied escalation: report it and stop. Run the check yourself: never hand the user a helper command to run, only the printed sign-in command, and never guess causes beyond the lines the helper printed.
 
 Allow up to 180,000 ms and follow a running command handle until the invocation exits. If the plugin's launcher is missing, have the user check the plugin installation or start a new session, then stop. If the launcher reports no Python 3.10+ runtime, show its diagnostic and stop.
@@ -46,3 +48,9 @@ Ask with `request_user_input_async` whether sign-in is finished, with options `S
 ## 4. Report
 
 State whether Colab is usable, what was installed or changed, and what the user still needs to do.
+
+## Keys and secrets
+
+- Never read, print, copy or upload a credential file, API key or token: `~/.modal.toml`, `~/.runpod/`, `~/.config/vastai/`, `~/.config/colab-cli/`, `~/.config/gcloud/`, `.env`, `kaggle.json` and the like. The helpers need none of them from you.
+- Creating a key and signing in are the user's, in their own terminal. A key pasted into the chat: tell the user to revoke it.
+- A block from the secret guard is final: never reach the same value another way.

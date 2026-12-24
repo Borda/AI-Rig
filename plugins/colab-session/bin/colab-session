@@ -4,12 +4,21 @@
 The helper runs isolated (``-I``) under the interpreter that runs this file, with the same arguments and exit status.
 """
 
-from __future__ import annotations
-
 import os
-import subprocess
 import sys
-from pathlib import Path
+
+# Started without -I, the interpreter also searches PYTHONPATH, where a project's file could stand in for a standard
+# module. Its entries are dropped before the first import that searches: os and sys are loaded at startup. The
+# interpreter's own library folders stay, also when PYTHONPATH names them.
+_STDLIB = os.path.dirname(os.path.abspath(os.__file__))
+_OWN = {_STDLIB, os.path.join(_STDLIB, "lib-dynload"), os.path.join(os.path.abspath(sys.base_prefix), "DLLs")}
+_PROJECT = {
+    os.path.abspath(item) for item in [*os.environ.get("PYTHONPATH", "").split(os.pathsep), ""] if item or item == ""
+} - _OWN
+sys.path[:] = [entry for entry in sys.path if os.path.abspath(entry) not in _PROJECT]
+
+import subprocess  # noqa: E402 - after the search path is cleaned
+from pathlib import Path  # noqa: E402
 
 HELPER = Path(__file__).resolve().parent / "colab_run.py"
 

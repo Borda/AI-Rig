@@ -52,7 +52,7 @@ Baseline: f1_score = 0.820
 [✓ Iter 2/20 — reverted · metric=0.818 (Δ-0.2%) · agent=codex]
 ```
 
-Supported flags are `--resume`, `--team`, `--compute=local|colab|docker`, `--colab[=<hardware>]`, `--codex`, `--researcher`, `--architect`, `--journal`, `--hypothesis <path>`, `--scientist`, `--codemap`, `--no-codemap`, and `--keep "<items>"`.
+Supported flags are `--resume`, `--team`, `--compute=local|colab|docker|jobs`, `--colab[=<hardware>]`, `--codex`, `--researcher`, `--architect`, `--journal`, `--hypothesis <path>`, `--scientist`, `--codemap`, `--no-codemap`, and `--keep "<items>"`.
 
 | Strategy | Agent | Typical goal signals |
 | -- | -- | -- |
@@ -68,6 +68,11 @@ The `ml` and `arch` specialists propose changes without modifying source; `found
 
 - Default execution is local.
 - `--compute=docker` requires a reachable Docker daemon and routes metric/guard verification through the sandbox.
+- `--compute=jobs` measures each committed experiment on a rented Modal machine through the [`jobs-runner`](../../jobs-runner/README.md) plugin. It is used only when asked for, never picked by the accelerator rule.
+  - Set `jobs_cap_usd`, the most one approval may cost: a resume or a new quote asks again with the same cap. `jobs_gpu`, `jobs_setup`, `jobs_image` and `jobs_upload` (what to send instead of the whole checkout) are optional.
+  - One question at the start covers `max_iterations` + 2 measurements. The commands are fixed by it; the upload is whatever git lists in the checkout at each measurement, so ignored data must be fetched by `jobs_setup`.
+  - Interrupting a measurement stops its rented machine before the call ends. Changing the metric, guard, setup, limits, upload paths, GPU or image during a run needs a new approval.
+  - Each measurement is one job on a fresh machine that runs setup, the metric and the guard.
 - `--colab[=HW]` measures each committed experiment on a Colab GPU or TPU through the [`colab-session`](../../colab-session/README.md) plugin, which drives the pinned [`google-colab-cli`](https://github.com/googlecolab/google-colab-cli) without a browser.
   - It needs that plugin, `uv` and a one-time Google sign-in (see [Colab setup](outputs.md#colab-setup)).
   - Bare `--colab` now requests `T4` regardless of the program's accelerator preference; it used to accept whatever notebook was connected, so this is a breaking change.

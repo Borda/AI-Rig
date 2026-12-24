@@ -33,6 +33,7 @@ description: Run a bounded adversarial convergence loop with an independent chal
    - A smaller drop is `slow`. Apply each tripped share's tactic before another dispatch and never repeat the same fix approach. Stop on consecutive slow rounds and hand off for a user decision.
    - Equal total: plateau; stop.
    - Increasing total: non-converging; stop.
+   - A `Long-unresolved` line that names findings, on any round: follow [Long-unresolved findings](../../references/convergence.md#long-unresolved-findings) before the next fix or stop question.
 
 7. **Print progress.** After each validated round, print the cumulative table returned by `rig_loop` per [Convergence](../../references/convergence.md):
 

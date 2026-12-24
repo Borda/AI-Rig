@@ -14,6 +14,8 @@
 #   make sync-opencode OPENCODE_ADOPT_CLAUDE_INSTRUCTIONS=1  # also copy ~/.claude/CLAUDE.md into the global block
 #   make preflight-sync     # check RTK availability without changing installations
 #   make sync-codex APPROVE_CLAUDE_CONSENT=1  # explicitly record standing Claude transfer consent
+#   make jobs-init           # jobs-runner providers: which are ready, and the commands to set up the others
+#   make sync-claude JOBS_INIT=0  # never offer that setup after a sync
 #   make clear-all           # teardown both scopes
 #   make clear-claude        # teardown Claude scope only
 #   make clear-codex         # teardown Codex scope only
@@ -35,7 +37,7 @@ SHELL := /bin/bash
 .NOTPARALLEL:
 .DEFAULT_GOAL := sync-all
 
-PLUGINS := foundry oss develop research codemap-py bridge colab-session
+PLUGINS := foundry oss develop research codemap-py bridge colab-session jobs-runner
 EXTERNAL_PLUGINS := caveman@caveman
 # OpenCode installs one package straight from the repository subdirectory. The package is
 # not on npm yet, so the Git specifier is the supported route; replace it with
@@ -79,6 +81,9 @@ endif
 endif
 TIMEOUT_RUNNER := $(PROJECT_DIR)/scripts/run_with_timeout.py
 VERIFY_PLUGINS_SCRIPT := $(PROJECT_DIR)/scripts/verify_claude_plugins.py
+JOBS_HELPER := $(PROJECT_DIR)/plugins/jobs-runner/bin/jobs_run.py
+JOBS_LAUNCHER := $(PROJECT_DIR)/plugins/jobs-runner/bin/python
+JOBS_INIT ?= 1
 EXTERNAL_PLUGIN_TIMEOUT_SECONDS ?= 120
 
 # Header hierarchy: double-line workflow, heavy section, thin stage.
@@ -101,6 +106,11 @@ endef
 define stage
 printf '\n    ┌%s┐\n    │ %-58.58s │\n    └%s┘\n' '$(STAGE_RULE)' '$(1)' '$(STAGE_RULE)'
 endef
+# Offered only to a person at a terminal: it asks which providers to add and prints the commands to run. It never
+# signs in, and its failure never fails a sync. One line, as every define here.
+define jobs_init_if_needed
+if [ "$(JOBS_INIT)" = 1 ] && [ -t 0 ] && [ -t 1 ]; then "$(JOBS_LAUNCHER)" -I "$(JOBS_HELPER)" init --if-needed || true; fi
+endef
 
 .PHONY: sync-all sync-claude sync-codex sync-opencode clear-all clear-claude clear-codex \
         migrate-marketplace uninstall-claude-plugins refresh-ext-marketplace \
@@ -110,7 +120,7 @@ endef
         register-opencode-rig update-opencode-rig verify-opencode-rig install-opencode-agents setup-opencode \
         banner-claude banner-codex banner-opencode preflight-sync \
         rig-install rig-typecheck rig-test rig-format rig-pack rig-check \
-        prune-benchmarks prune-benchmarks-apply
+        prune-benchmarks prune-benchmarks-apply jobs-init
 
 ## Meta targets ---------------------------------------------------------------
 
@@ -143,25 +153,32 @@ preflight-sync:
 sync-all: preflight-sync
 	@$(call workflow,Full sync - Claude + Codex + OpenCode scopes); \
 	status=0; \
-	$(MAKE) sync-claude || status=1; \
-	$(MAKE) sync-codex APPROVE_CLAUDE_CONSENT=$(APPROVE_CLAUDE_CONSENT) CONSENT_EXPLICIT=$(CONSENT_EXPLICIT) || status=1; \
+	JOBS_INIT=0 $(MAKE) sync-claude || status=1; \
+	JOBS_INIT=0 $(MAKE) sync-codex APPROVE_CLAUDE_CONSENT=$(APPROVE_CLAUDE_CONSENT) CONSENT_EXPLICIT=$(CONSENT_EXPLICIT) || status=1; \
 	$(MAKE) sync-opencode || status=1; \
 	if [ $$status -ne 0 ]; then \
 		echo "⚠ sync-all finished with failures — see output above"; \
 	else \
 		echo "✓ sync-all complete"; \
 	fi; \
+	$(call jobs_init_if_needed); \
 	exit $$status
 
 sync-claude: preflight-sync
 	@$(MAKE) banner-claude migrate-marketplace uninstall-claude-plugins refresh-ext-marketplace update-ext-plugins register-marketplace install-claude-plugins verify-claude-plugins prune-claude-cache warn-stale-claude-sessions && \
 	echo "✓ Claude sync complete"
+	@$(call jobs_init_if_needed)
 
 sync-codex: preflight-sync banner-codex
 	@$(MAKE) install-codex-plugins && \
 	$(MAKE) sync-codex-home-policy && \
 	$(MAKE) sync-codex-bridge-consent && \
 	echo "✓ Codex sync complete"
+	@$(call jobs_init_if_needed)
+
+# The helper's own walk: it only lists, so it rents and removes nothing.
+jobs-init:
+	@"$(JOBS_LAUNCHER)" -I "$(JOBS_HELPER)" init
 
 # The OpenCode registration belongs to opencode.json(c), not to this Makefile: `plugin add`
 # is idempotent and writes the Git specifier into the global config, so other checkouts load

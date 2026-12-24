@@ -49,7 +49,7 @@ compute: local
 | `max_iterations` | 1–50 | 20 | Hard ceiling; set deliberately before a campaign. |
 | `agent_strategy` | `auto`, `perf`, `code`, `ml`, `arch` | `auto` | Auto infers from goal/metric keywords and warns on fallback. |
 | `scope_files` | paths or globs | required | Bounds what ideation may inspect and modify. |
-| `compute` | `local`, `colab`, `docker` | `local` | Routes metric and guard execution. |
+| `compute` | `local`, `colab`, `docker`, `jobs` | `local` | Routes metric and guard execution. |
 | `colab_hw` | hardware name from `colab_call.py hardware` | none | Legacy name for `accelerator`; `--colab=HW` overrides it, an `accelerator` that names a type wins over it, and `gpu` or `tpu` take it only from their own family. |
 | `accelerator` | `none`, `gpu`, `tpu` or a hardware name | `none` | Declares that the metric needs a GPU or TPU; with no local device it routes the run to Colab automatically (default hardware `T4` for a GPU, `v5e1` for a TPU). |
 | `colab_auto` | `true`, `false` | `true` | `false` disables the automatic Colab route; an explicit `--colab` still works. |
