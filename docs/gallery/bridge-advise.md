@@ -4,9 +4,15 @@ Claude Code asked Codex, through the Bridge plugin, a design question about a se
 
 Back to the [Bridge quick start](../../plugins/bridge_cc-codex/README.md#-quick-start), the [review example](bridge-review.md) or the [observed costs](cost-envelopes.md).
 
-## Offline replay with Bridge 0.20.1
+## Offline replay with Bridge 0.20.2
 
-<!-- gallery-record: bridge_cc-codex 0.20.1 -->
+<!-- gallery-record: bridge_cc-codex 0.20.2 -->
+
+On 2026-12-24 UTC, Bridge 0.20.2 read the stored envelope below. We replayed the `advise` request through `run_request` with a simulated Codex child. The child returned the recorded verdict, findings and confidence gaps and left transcript-only details empty.
+
+With a final `turn.completed` event, Bridge returned `complete` with the same verdict, all three findings and confidence 0.98. When we removed only that event, Bridge returned `blocked` even though the child exited with code 0. The replay made no model call. The timing, token counts and model output below still belong to the original live call.
+
+## Offline replay with Bridge 0.20.1
 
 On 2026-12-18 UTC, Bridge 0.20.1 read the stored envelope below. We replayed the `advise` request through `run_request` with a simulated Codex child. The child returned the recorded verdict, findings and confidence gaps and left transcript-only details empty.
 

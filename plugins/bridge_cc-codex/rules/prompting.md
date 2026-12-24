@@ -8,4 +8,6 @@
 
 > Every task asks the callee to name each limit on its result in `confidence_gaps` as `(-0.NN) <limit>`, with one `(-0.00) <reason>` line when nothing limits it. It never asks for a confidence number: the harness derives it as 1.00 minus the deductions and cannot score an empty list (`envelope.md` §Confidence).
 
+> A `review` task states that reporting no findings is a valid result, so the adversarial framing never requires a finding. The task text itself reaches the peer unchanged: the bridge skills tell the caller to state the question and evidence, not its own verdict or a claim that the work works, to mark unchecked assumptions as unverified, and to write no prior confidence score or deduction into the task.
+
 > A partial result is useful. Caller may issue a fresh bounded request containing prior remaining work; read-only calls do not resume a prior session.

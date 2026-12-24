@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import files, ledger
+from . import approval, files, ledger
 from .drivers.base import Driver
 from .model import (
     MAX_KEEP_WARM_S,
@@ -39,6 +39,8 @@ from .model import (
 MAX_QUESTION = 1500
 #: Most commands one question lists, and most launches it covers.
 MAX_COMMANDS, MAX_RUNS = 12, 200
+#: How long a session approval lasts at most, counted from the quote that offered it.
+SESSION_S = 24 * 3600
 
 
 @dataclass
@@ -63,6 +65,10 @@ class Scope:
     idle_stop_s: int = 0
     #: Seconds the machine waits after each experiment for a further one; 0 ends it with its command.
     keep_warm_s: int = 0
+    #: Most the jobs of the agent session may cost together when the user approves the session; 0 does not offer it.
+    session_usd: float = 0
+    #: The agent session that quotes: the only one a session approval can hold for.
+    session: str = ""
 
 
 def _digest(data: bytes) -> str:
@@ -167,6 +173,16 @@ def _render(request: dict[str, Any], limits: dict[str, int]) -> str:
         lines.append(
             f"Kept warm: after each experiment the machine waits up to {request['keep_warm_s']} s for a further one and bills "
             "while it waits, all within the job timeout; every further command is asked for on its own"
+            + (" unless you approve the session" if request.get("session_usd") else "")
+        )
+    if request.get("session_usd"):
+        until = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(request["session_until"]))
+        lines.append(
+            f"{approval.SESSION_OPTION} also starts later jobs on {request['provider']} from this checkout in this agent session "
+            "without a question: any command, GPU and image, together with the jobs above at most "
+            f"{_exact(request['session_usd'])} USD, until the session ends or {until}; other secrets, other paths to "
+            "upload, scripts git does not track and another account ask again"
+            + ("; files added later under the upload paths are included" if request.get("upload") else "")
         )
     if len(request["jobs"]) > 1:
         lines.append(f"Any command may take more than one of the {runs} launches, leaving another one unrun")
@@ -303,7 +319,28 @@ def command_kept(job: object) -> bool:
     )
 
 
-def build(scope: Scope, driver: Driver, base: Path, checkout: Path) -> dict[str, Any]:
+def _session_terms(scope: Scope, together: float, now: float) -> dict[str, Any]:
+    """Return what a request stores when its question offers a session approval.
+
+    Raises:
+        JobsError: The total does not hold the jobs of the question itself, or there is no session to approve.
+    """
+    if not scope.session_usd:
+        return {}
+    if not 0 < scope.session_usd <= 1000:
+        raise JobsError("--session-usd must be above 0 and at most 1000")
+    if not scope.session:
+        raise JobsError("--session-usd needs an agent session; there is no session id here", "APPROVAL=no-session")
+    if together > scope.session_usd + 1e-9:
+        raise JobsError(
+            f"--session-usd {_exact(scope.session_usd)} is below the worst case {rounded_up(together)} USD of these jobs, "
+            "which count toward it",
+            "REFUSED=cap",
+        )
+    return {"session_usd": scope.session_usd, "session_until": int(now) + SESSION_S, "session": scope.session}
+
+
+def build(scope: Scope, driver: Driver, base: Path, checkout: Path, now: float = 0) -> dict[str, Any]:
     """Price the scope, freeze its upload and store the request with its question.
 
     Raises:
@@ -370,6 +407,7 @@ def build(scope: Scope, driver: Driver, base: Path, checkout: Path) -> dict[str,
         "scope_note": getattr(driver, "scope_note", ""),
         "jobs": command_records(scope.commands, checkout),
         "upload": None,
+        **_session_terms(scope, runs * worst, now),
     }
     folder = ledger.private(base) / "requests"
     if scope.uploads:
@@ -396,7 +434,7 @@ def build(scope: Scope, driver: Driver, base: Path, checkout: Path) -> dict[str,
     return request
 
 
-def _checked(request: dict[str, Any]) -> None:
+def checked(request: dict[str, Any]) -> None:
     """Refuse a stored request whose numbers have another type, or no longer fit each other and the cap.
 
     Raises:
@@ -413,6 +451,17 @@ def _checked(request: dict[str, Any]) -> None:
     # A request stored before this limit existed has none.
     fits = fits and ("idle_stop_s" not in request or (number("idle_stop_s", (int,)) and request["idle_stop_s"] >= 0))
     fits = fits and ("keep_warm_s" not in request or (number("keep_warm_s", (int,)) and request["keep_warm_s"] >= 0))
+    # A question that offers no session approval has none of these values.
+    offers = "session_usd" in request or "session_until" in request
+    fits = fits and (
+        not offers
+        or (
+            number("session_usd")
+            and number("session_until", (int,))
+            and request["session_until"] > SESSION_S
+            and isinstance(request.get("session"), str)
+        )
+    )
     # A one-item list renders in the question like the text it holds, and would reach the provider as something else.
     fits = fits and all(isinstance(request.get(key), str) for key in ("id", "provider", "gpu", "image", "checkout"))
     fits = fits and all(
@@ -432,6 +481,7 @@ def _checked(request: dict[str, Any]) -> None:
             and abs(request["worst_usd"] - request["price_hour"] * PRICE_SLACK * (extra + request["timeout_s"]) / 3600)
             < 1e-9
             and request["runs"] * request["worst_usd"] <= request["cap_usd"] + 1e-9
+            and (not offers or request["runs"] * request["worst_usd"] <= request["session_usd"] + 1e-9)
         )
     if fits:
         texts = ("script", "sha256", "from")
@@ -458,7 +508,7 @@ def load(base: Path, request_id: str, checkout: Path) -> tuple[dict[str, Any], b
     if not request_id.isalnum() or not path.is_file():
         raise JobsError(f"no such request: {request_id}; run quote again", "APPROVAL=missing")
     request = ledger.read_json(path)
-    _checked(request)
+    checked(request)
     if request.get("checkout") != str(checkout):
         quoted = plain(str(request.get("checkout")))
         raise JobsError(f"this request was quoted in {quoted}; launch it there or quote again", "REFUSED=checkout")

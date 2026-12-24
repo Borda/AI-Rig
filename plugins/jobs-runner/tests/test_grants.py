@@ -1,0 +1,903 @@
+"""One answer covers later jobs of an agent session on one provider, inside its total and nothing beyond it."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from _jobs import approval, campaign, cli, grants, ledger, lifecycle
+from _jobs.model import Overpriced
+from _jobs_fakes import NOW, STARTED_LINE, FakeClock, FakeDriver, Machine
+
+_ARGV = ("--provider", "modal", "--gpu", "T4", "--timeout", "600", "--cap-usd", "1")
+#: A job that takes 0.714 USD of a total at most.
+_LONG = ("--provider", "modal", "--gpu", "T4", "--timeout", "3000", "--cap-usd", "3")
+_WARM = (*_ARGV, "--keep-warm", "60", "--command", "a")
+#: What one of these jobs can cost at most, as the quote works it out.
+_WORST = 0.269
+
+
+@pytest.fixture
+def context(tmp_path: Path, time_: FakeClock) -> cli.Context:
+    """Give a checkout with a session transcript and the scripted machine."""
+    home = tmp_path / "home"
+    (home / ".claude" / "projects" / "p").mkdir(parents=True)
+    (home / ".claude" / "projects" / "p" / "s1.jsonl").write_text("", encoding="utf-8")
+
+    def started(argv: list[str], _cwd: Path, _log: Path) -> None:
+        ready = lifecycle.heartbeat_path(context.base, argv[argv.index("expire") + 1])
+        ready.parent.mkdir(parents=True, exist_ok=True)
+        ready.touch()
+
+    environ = {"CLAUDE_CODE_SESSION_ID": "s1"}
+    context = cli.Context(cwd=tmp_path, environ=environ, home=home, run=Machine(), clock=time_.clock(), spawn=started)
+    return context
+
+
+@pytest.fixture
+def say(context: cli.Context, capsys: pytest.CaptureFixture[str]) -> Callable[..., list[str]]:
+    """Run one command and return its lines."""
+
+    def run(*argv: str) -> list[str]:
+        capsys.readouterr()
+        cli.run(list(argv), context)
+        return capsys.readouterr().out.splitlines()
+
+    return run
+
+
+def _value(lines: list[str], key: str) -> str:
+    return next(line.partition("=")[2] for line in lines if line.startswith(f"{key}="))
+
+
+def _reason(lines: list[str]) -> str:
+    return next((line for line in lines if line.startswith("SESSION=not-covered")), "")
+
+
+def _answer(context: cli.Context, request: str, answer: str, offers: bool = True) -> str:
+    """Record that the user was asked a request's question, with or without the session option, and what they said."""
+    question = (context.base / "requests" / f"{request}.question.txt").read_text(encoding="utf-8")
+    options = [{"label": label, "description": note} for label, note in approval.choices(offers)]
+    ask = {"question": question, "header": "jobs-run", "multiSelect": False, "options": options}
+    transcript = context.home / ".claude" / "projects" / "p" / "s1.jsonl"
+    call = f"t{len(transcript.read_text(encoding='utf-8').splitlines())}"
+    use = {"type": "tool_use", "id": call, "name": "AskUserQuestion", "input": {"questions": [ask]}}
+    told = {"type": "tool_result", "tool_use_id": call}
+    lines = [
+        {"type": "assistant", "message": {"content": [use]}},
+        {"type": "user", "message": {"content": [told]}, "toolUseResult": {"answers": {question: answer}}},
+    ]
+    with transcript.open("a", encoding="utf-8") as handle:
+        handle.write("".join(json.dumps(line) + "\n" for line in lines))
+    return question
+
+
+def _rented(context: cli.Context) -> int:
+    """Count the machines the provider was asked for."""
+    return sum(call[0] == "run" for call in context.run.calls)
+
+
+def _left(say: Callable) -> float:
+    """Return what the session approval has left, as a quote says it."""
+    return float(_value(say("quote", *_ARGV, "--command", "left"), "SESSION_LEFT_USD"))
+
+
+def _record(context: cli.Context, folder: str = "closed", number: int = 5000, **fields: object) -> str:
+    """Write the record of one more job, as a file nobody checked, and return its name."""
+    name = f"airig-{NOW + number}-abcdef"
+    path = context.base / folder / f"{name}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"name": name, "provider": "modal", **fields}), encoding="utf-8")
+    return name
+
+
+def _git(context: cli.Context, *argv: str) -> None:
+    """Run git in the checkout."""
+    subprocess.run(["git", "-C", str(context.checkout), *argv], check=True, capture_output=True, timeout=30)
+
+
+def _launch(context: cli.Context, say: Callable, request: str) -> list[str]:
+    """Launch a request, let its job end at once and return what the launch said."""
+    context.run.output = STARTED_LINE
+    return say("launch", request, "--wait-seconds", "0")
+
+
+def _end(context: cli.Context, say: Callable, name: str) -> None:
+    """Stop a job, so that its real length counts from now on."""
+    assert "RELEASE=verified" in say("stop", name)
+
+
+@pytest.fixture
+def granted(context: cli.Context, say: Callable, time_: FakeClock) -> str:
+    """Approve the agent session with a total of 1 USD, run and end the first job, and return its request."""
+    request = _value(say("quote", *_ARGV, "--session-usd", "1", "--command", "python a.py"), "REQUEST")
+    _answer(context, request, "Approve agent session")
+    name = _value(_launch(context, say, request), "JOB")
+    time_.at += 60
+    _end(context, say, name)
+    return request
+
+
+class TestQuestion:
+    """The user sees what a session approval allows before giving one."""
+
+    def test_question_names_provider_total_end_and_what_still_asks(self, context: cli.Context, say: Callable) -> None:
+        """The third option is explained in the question itself; its end is 24 hours after the quote."""
+        lines = say("quote", *_ARGV, "--session-usd", "1.5", "--command", "true")
+        question = "\n".join(say("question", _value(lines, "REQUEST")))
+
+        assert "NEXT=ask" in lines
+        assert "Approve agent session also starts later jobs on modal from this checkout" in question
+        assert "at most 1.5 USD, until the session ends or 2027-01-16 08:00:00 UTC" in question
+        assert "other paths to upload, scripts git does not track and another account ask again" in question
+        assert "files added later" not in question
+
+    def test_question_without_total_offers_no_session(self, context: cli.Context, say: Callable) -> None:
+        """An ordinary quote stays as it was."""
+        lines = say("quote", *_ARGV, "--command", "true")
+
+        assert "agent session" not in "\n".join(say("question", _value(lines, "REQUEST")))
+        assert "NEXT=ask" in lines
+
+    @pytest.mark.parametrize("total", ["0.1", "-1", "2000", "nan"])
+    def test_total_must_hold_jobs_of_question(self, total: str, say: Callable) -> None:
+        """A total below the question's own worst case, or no usable amount, is refused."""
+        assert not any(
+            line.startswith("REQUEST=") for line in say("quote", *_ARGV, "--session-usd", total, "--command", "true")
+        )
+
+    @pytest.mark.parametrize("change", [{"session_usd": 900.0}, {"session_until": NOW * 2}, {"session_usd": "1"}])
+    def test_changed_terms_approve_nothing(
+        self, change: dict, context: cli.Context, say: Callable, granted: str
+    ) -> None:
+        """The answer was given to other words, so the stored request no longer matches it."""
+        path = context.base / "requests" / f"{granted}.json"
+        path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), **change}), encoding="utf-8")
+
+        lines = say("quote", *_ARGV, "--command", "true")
+
+        assert "NEXT=ask" in lines
+        assert "APPROVAL=session" not in lines
+
+    @pytest.mark.parametrize("change", [{"session_usd": "1"}, {"session_until": "soon"}, {"session_until": None}])
+    def test_terms_of_another_type_refuse_launch(self, change: dict, context: cli.Context, say: Callable) -> None:
+        """A stored value of another type is named as changed, never a crash."""
+        request = _value(say("quote", *_ARGV, "--session-usd", "1", "--command", "a"), "REQUEST")
+        path = context.base / "requests" / f"{request}.json"
+        path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), **change}), encoding="utf-8")
+
+        assert "APPROVAL=changed" in say("launch", request)
+
+    @pytest.mark.parametrize("change", [{"session_usd": 0.2}, {"session_until": 5}, {"session": 7}, {"id": "other"}])
+    def test_request_that_no_longer_fits_itself_ends_approval(
+        self, change: dict, context: cli.Context, say: Callable, granted: str
+    ) -> None:
+        """A total below its own jobs, an end before any quote, no session or another name: nobody approved that."""
+        path = context.base / "requests" / f"{granted}.json"
+        path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), **change}), encoding="utf-8")
+        if "session" not in change:
+            assert "cannot be read or was changed" in _reason(say("quote", *_ARGV, "--command", "true"))
+
+        assert "APPROVAL=session" not in say("quote", *_ARGV, "--command", "true")
+
+    def test_session_needed_to_offer_its_approval(self, context: cli.Context, say: Callable) -> None:
+        """Without a session id nothing could ever tell whose approval it is."""
+        context.environ = {}
+
+        assert "APPROVAL=no-session" in say("quote", *_ARGV, "--session-usd", "1", "--command", "a")
+
+    def test_warm_machine_says_what_session_approval_changes(self, say: Callable) -> None:
+        """Each further command is asked for, unless this very question can approve them."""
+        plain, offered = (
+            "\n".join(say("question", _value(say("quote", *_WARM, *more), "REQUEST")))
+            for more in ([], ["--session-usd", "1"])
+        )
+
+        assert "every further command is asked for on its own\n" in plain
+        assert "asked for on its own unless you approve the session\n" in offered
+
+    def test_new_total_is_always_asked_for(self, say: Callable, granted: str) -> None:
+        """A standing approval does not raise its own total."""
+        assert "NEXT=ask" in say("quote", *_ARGV, "--session-usd", "5", "--command", "b")
+
+
+class TestCovered:
+    """What the user did not have to be asked about again."""
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            pytest.param([*_ARGV, "--command", "python b.py"], id="other-command"),
+            pytest.param(["--provider", "modal", "--timeout", "60", "--cap-usd", "1", "--command", "x"], id="no-gpu"),
+            pytest.param([*_ARGV, "--image", "python:3.12", "--command", "x", "--fetch", "out"], id="image-and-files"),
+            pytest.param([*_ARGV, "--command", "x", "--runs", "3"], id="three-runs"),
+        ],
+    )
+    def test_later_job_needs_no_question(
+        self, argv: list[str], context: cli.Context, say: Callable, granted: str
+    ) -> None:
+        """Another command, GPU or image within the total is quoted as covered and launched."""
+        quoted = say("quote", *argv)
+        launched = _launch(context, say, _value(quoted, "REQUEST"))
+
+        assert {"APPROVAL=session", "NEXT=launch"} <= set(quoted)
+        assert float(_value(quoted, "SESSION_LEFT_USD")) < 1
+        assert "APPROVAL=session" in launched
+        assert ledger.load(context.base, _value(launched, "JOB"))["grant"] == granted
+
+    def test_plain_approve_covers_its_own_job_only(self, context: cli.Context, say: Callable) -> None:
+        """The first option stays what it was, also in a question that offers the session."""
+        request = _value(say("quote", *_ARGV, "--session-usd", "1", "--command", "a"), "REQUEST")
+        _answer(context, request, "Approve")
+        launched = _launch(context, say, request)
+
+        assert _value(launched, "JOB")
+        assert "APPROVAL=session" not in launched
+        assert "NEXT=ask" in say("quote", *_ARGV, "--command", "b")
+
+    def test_answer_from_question_without_option_approves_nothing(self, context: cli.Context, say: Callable) -> None:
+        """A session answer to a question that never offered it, or offered it with other options, does not count."""
+        plain = _value(say("quote", *_ARGV, "--command", "a"), "REQUEST")
+        _answer(context, plain, "Approve agent session")
+        offered = _value(say("quote", *_ARGV, "--session-usd", "1", "--command", "b"), "REQUEST")
+        _answer(context, offered, "Approve agent session", offers=False)
+
+        assert "APPROVAL=missing" in say("launch", plain)
+        assert "APPROVAL=missing" in say("launch", offered)
+        assert not any(call[0] == "run" for call in context.run.calls)
+
+    def test_declined_job_is_not_started_by_session_approval(
+        self, context: cli.Context, say: Callable, granted: str
+    ) -> None:
+        """Asked all the same, the user said no to this one."""
+        request = _value(say("quote", *_ARGV, "--command", "b"), "REQUEST")
+        _answer(context, request, "Decline", offers=False)
+
+        assert "APPROVAL=declined" in say("launch", request)
+
+    @pytest.mark.parametrize("words", ["No, wait until tomorrow", None], ids=["own-words", "dismissed"])
+    def test_job_user_did_not_approve_is_not_started(
+        self, words: str | None, context: cli.Context, say: Callable, granted: str
+    ) -> None:
+        """Once a job was put to the user, only an approval of it starts it, whatever else they said."""
+        request = _value(say("quote", *_ARGV, "--command", "b"), "REQUEST")
+        _answer(context, request, words, offers=False)
+        before = _rented(context)
+
+        assert "APPROVAL=missing" in _launch(context, say, request)
+        assert _rented(context) == before
+
+    def test_further_experiment_needs_no_question(self, context: cli.Context, say: Callable, granted: str) -> None:
+        """A machine kept warm under the approval takes the next command without one."""
+        warm = [*_ARGV[:5], "600", "--cap-usd", "1", "--keep-warm", "60", "--command", "a"]
+        name = _value(_launch(context, say, _value(say("quote", *warm), "REQUEST")), "JOB")
+        context.run.ended(1)
+        say("wait", name)
+        context.run.on_take = lambda number: context.run.ended(int(number))
+
+        quoted = say("next", name, "--command", "python c.py")
+        launched = say("launch", _value(quoted, "REQUEST"))
+
+        assert {"APPROVAL=session", "NEXT=launch"} <= set(quoted)
+        assert {"EXPERIMENT=2", "RESULT=done"} <= set(launched)
+
+
+class TestNotCovered:
+    """What still asks, each time with the reason."""
+
+    def test_other_provider_asks(self, context: cli.Context, say: Callable, granted: str) -> None:
+        """The approval names one provider."""
+        now = context.clock.now()
+        standing = grants.standing(context.base, context.environ, context.home, "s1", "vast", now)
+
+        assert standing is None
+        assert grants.standing(context.base, context.environ, context.home, "s1", "modal", now)["id"] == granted
+
+    @pytest.mark.parametrize("field", ["provider", "account", "scope", "checkout"])
+    def test_other_place_or_account_asks(self, field: str, context: cli.Context, say: Callable, granted: str) -> None:
+        """Each of them was named in the question."""
+        grant = ledger.read_json(context.base / "requests" / f"{granted}.json")
+        request = {**grant, "id": "r2", field: {"MODAL_PROFILE": "x"} if field == "scope" else "other"}
+
+        with pytest.raises(cli.Refused, match="it is for another"):
+            grants.judge(context.base, grant, request, context.clock.now())
+
+    @pytest.mark.parametrize(
+        ("shown", "asked", "covered"),
+        [
+            pytest.param(None, None, True, id="no-upload"),
+            pytest.param(["src"], ["src/a.py"], True, id="below"),
+            pytest.param(["."], ["src"], True, id="whole-checkout"),
+            pytest.param(["src"], ["src", "data"], False, id="one-more-path"),
+            pytest.param(["src"], ["."], False, id="wider"),
+            pytest.param(None, ["src"], False, id="first-upload"),
+        ],
+    )
+    def test_only_shown_paths_are_uploaded(self, shown: list | None, asked: list | None, covered: bool) -> None:
+        """A path the user did not see in the question asks again."""
+        upload = [{"paths": paths, "include_untracked": False} if paths else None for paths in (shown, asked)]
+        grant, request = ({"secrets": [], "upload": item} for item in upload)
+
+        assert (grants._outside(grant, request) == "") is covered
+
+    def test_untracked_files_and_secrets_ask_unless_shown(self) -> None:
+        """Both can hold what the user never meant to send."""
+        grant = {"secrets": ["hf"], "upload": {"paths": ["."], "include_untracked": False}}
+        untracked = {"secrets": [], "upload": {"paths": ["."], "include_untracked": True}}
+
+        assert "does not track" in grants._outside(grant, untracked)
+        assert "secret" in grants._outside(grant, {"secrets": ["hf", "wandb"], "upload": None})
+        assert not grants._outside(grant, {"secrets": ["hf"], "upload": None})
+        shown = {**grant, "upload": {"paths": ["."], "include_untracked": True}}
+        assert not grants._outside(shown, untracked)
+
+    def test_machine_approved_on_its_own_keeps_asking(self, context: cli.Context, say: Callable, granted: str) -> None:
+        """Its question said that every further command is asked for, so an earlier session approval covers none."""
+        request = _value(say("quote", *_LONG, "--timeout", "6000", "--keep-warm", "60", "--command", "a"), "REQUEST")
+        _answer(context, request, "Approve", offers=False)
+        name = _value(_launch(context, say, request), "JOB")
+        context.run.ended(1)
+        say("wait", name)
+
+        quoted = say("next", name, "--command", "c")
+
+        assert "not rented under this session approval" in _reason(quoted)
+        assert "SESSION=not-covered" in "\n".join(say("launch", _value(quoted, "REQUEST")))
+
+    def test_hand_over_to_machine_that_ended_says_so(self, context: cli.Context, say: Callable, granted: str) -> None:
+        """There is nothing left to ask the user about; without an approval the missing one is still named."""
+        name = _value(_launch(context, say, _value(say("quote", *_WARM), "REQUEST")), "JOB")
+        context.run.ended(1)
+        say("wait", name)
+        request = _value(say("next", name, "--command", "c"), "REQUEST")
+        _end(context, say, name)
+
+        assert "REFUSED=ended" in say("launch", request)
+        say("revoke")
+        assert "APPROVAL=missing" in say("launch", request)
+
+    def test_script_unknown_to_git_asks(self, context: cli.Context, say: Callable, granted: str) -> None:
+        """Its text would leave this computer unseen; one git tracks, or shown untracked files, need no question."""
+        _git(context, "init", "-q")
+        (context.checkout / "notes.sh").write_text("# private\necho hi\n", encoding="utf-8")
+        name = _value(_launch(context, say, _value(say("quote", *_WARM), "REQUEST")), "JOB")
+        context.run.ended(1)
+        say("wait", name)
+
+        assert "script git does not track" in _reason(say("quote", *_ARGV, "--script", "notes.sh"))
+        assert "script git does not track" in _reason(say("next", name, "--script", "notes.sh"))
+        _git(context, "add", "notes.sh")
+        assert "NEXT=launch" in say("quote", *_ARGV, "--script", "notes.sh")
+        shown = {"secrets": [], "upload": {"paths": ["."], "include_untracked": True}}
+        assert not grants._outside(shown, {"secrets": [], "jobs": [{"untracked": True}]})
+
+    def test_file_added_below_shown_path_is_covered_as_question_says(self, context: cli.Context, say: Callable) -> None:
+        """The question names paths; host settings are never part of the whole checkout, so they ask."""
+        for name in ("src/a.py", ".claude/settings.json"):
+            (context.checkout / name).parent.mkdir(exist_ok=True)
+            (context.checkout / name).write_text("{}", encoding="utf-8")
+        _git(context, "init", "-q")
+        _git(context, "add", "src", ".claude")
+        request = _value(say("quote", *_ARGV, "--session-usd", "1", "--upload", ".", "--command", "a"), "REQUEST")
+        assert "files added later under the upload paths are included" in "\n".join(say("question", request))
+        _answer(context, request, "Approve agent session")
+        (context.checkout / "src/b.py").write_text("b", encoding="utf-8")
+        _git(context, "add", "src")
+
+        assert "NEXT=launch" in say("quote", *_ARGV, "--upload", "src", "--command", "b")
+        assert "uploads a path" in _reason(say("quote", *_ARGV, "--upload", ".claude", "--command", "b"))
+
+    @pytest.mark.parametrize("why", ["late", "ended", "revoked", "cleanup", "declined", "other-session"])
+    def test_approval_ends(self, why: str, context: cli.Context, say: Callable, granted: str, time_: FakeClock) -> None:
+        """After 24 hours, with the session, when revoked, with a cleanup of everything or by a later no."""
+        assert "APPROVAL=session" in say("quote", *_ARGV, "--command", "b")
+        if why == "late":
+            time_.at = NOW + 24 * 3600
+        elif why == "ended":
+            ledger.end_session(context.base, "s1", context.clock.now())
+        elif why == "revoked":
+            assert say("revoke") == ["SESSION_APPROVALS=ended providers=modal,runpod,vast sessions=s1"]
+        elif why == "cleanup":
+            assert "SESSION_APPROVALS=ended providers=modal,runpod,vast sessions=all" in say("cleanup", "--all")
+        elif why == "declined":
+            _answer(context, granted, "Decline")
+        else:
+            context.environ = {"CLAUDE_CODE_SESSION_ID": "s2"}
+            (context.home / ".claude" / "projects" / "p" / "s2.jsonl").write_text("", encoding="utf-8")
+
+        quoted = say("quote", *_ARGV, "--command", "c")
+        rented = sum(call[0] == "run" for call in context.run.calls)
+        launched = say("launch", _value(quoted, "REQUEST"))
+
+        assert "NEXT=ask" in quoted
+        # For another session it is as if there never was one.
+        assert bool(_reason(quoted)) is (why != "other-session")
+        assert "APPROVAL=missing" in launched
+        assert sum(call[0] == "run" for call in context.run.calls) == rented
+
+    def test_later_plain_approve_narrows_session(self, context: cli.Context, say: Callable, granted: str) -> None:
+        """Asked the same again, the user approved only the jobs of that question."""
+        _answer(context, granted, "Approve")
+
+        assert "for its own jobs only" in _reason(say("quote", *_ARGV, "--command", "b"))
+
+    def test_refused_newer_terms_do_not_bring_older_ones_back(
+        self, context: cli.Context, say: Callable, granted: str, time_: FakeClock
+    ) -> None:
+        """A newer question decides once it was asked; one only quoted changes nothing."""
+        time_.at += 60
+        newer = _value(say("quote", *_ARGV, "--session-usd", "5", "--command", "b"), "REQUEST")
+        assert "APPROVAL=session" in say("quote", *_ARGV, "--command", "c")
+        _answer(context, newer, "Approve agent session")
+        assert _left(say) == 5
+        _answer(context, newer, "Decline")
+
+        assert "NEXT=ask" in say("quote", *_ARGV, "--command", "c")
+
+    @pytest.mark.parametrize("how", [("revoke",), ("revoke", "--all"), ("cleanup", "--all")], ids=" ".join)
+    def test_revocation_before_first_launch_stands(
+        self, how: tuple[str, ...], context: cli.Context, say: Callable, time_: FakeClock
+    ) -> None:
+        """The answer was given, nothing ran yet and the user took it back: only the question's own job still runs."""
+        request = _value(say("quote", *_ARGV, "--session-usd", "1", "--command", "a"), "REQUEST")
+        _answer(context, request, "Approve agent session")
+        time_.at += 10
+        say(*how)
+        time_.at += 10
+
+        launched = _launch(context, say, request)
+
+        assert _value(launched, "JOB")
+        assert "APPROVAL=session" not in launched
+        assert "revoked" in _reason(say("quote", *_ARGV, "--command", "b"))
+
+    @pytest.mark.parametrize("mark", ["s1", "revoked:s1:modal", "revoked::modal"])
+    def test_end_that_cannot_be_read_ends_approval(
+        self, mark: str, context: cli.Context, say: Callable, granted: str
+    ) -> None:
+        """A damaged mark may be the end of this approval, so the user is asked."""
+        ledger.mark_ended(context.base, mark, 0)
+        assert "APPROVAL=session" in say("quote", *_ARGV, "--command", "b")
+        ledger._ended_path(context.base, mark).write_text("", encoding="utf-8")
+
+        assert "NEXT=ask" in say("quote", *_ARGV, "--command", "b")
+
+    def test_approval_ended_during_launch_rents_nothing(
+        self, context: cli.Context, say: Callable, granted: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The user took it back while the launch still looked for a price and swept."""
+        request = _value(say("quote", *_ARGV, "--command", "b"), "REQUEST")
+        real, before = lifecycle.sweep, _rented(context)
+
+        def slow(*args: object, **more: object) -> object:
+            grants.revoke(context.base, context.clock.now(), ["modal"], "s1")
+            return real(*args, **more)
+
+        monkeypatch.setattr(lifecycle, "sweep", slow)
+
+        assert {"REFUSED=session-ended", "APPROVAL=kept"} <= set(_launch(context, say, request))
+        assert _rented(context) == before
+
+    def test_copied_history_does_not_carry_approval_over(self, context: cli.Context, say: Callable) -> None:
+        """A forked session holds the same answers under a new id: a leftover launch runs, later jobs ask."""
+        two = say("quote", *_ARGV, "--session-usd", "1", "--runs", "2", "--command", "a")
+        _answer(context, _value(two, "REQUEST"), "Approve agent session")
+        _end(context, say, _value(_launch(context, say, _value(two, "REQUEST")), "JOB"))
+        folder = context.home / ".claude" / "projects" / "p"
+        (folder / "s2.jsonl").write_bytes((folder / "s1.jsonl").read_bytes())
+        context.environ = {"CLAUDE_CODE_SESSION_ID": "s2"}
+
+        launched = _launch(context, say, _value(two, "REQUEST"))
+
+        assert _value(launched, "JOB")
+        assert "APPROVAL=session" not in launched
+        assert "NEXT=ask" in say("quote", *_ARGV, "--command", "b")
+
+    def test_transcript_line_that_cannot_be_read_ends_approval(
+        self, context: cli.Context, say: Callable, granted: str
+    ) -> None:
+        """It may hold a later refusal."""
+        with (context.home / ".claude" / "projects" / "p" / "s1.jsonl").open("a", encoding="utf-8") as handle:
+            handle.write('{"tool_result": \n')
+
+        assert "NEXT=ask" in say("quote", *_ARGV, "--command", "b")
+
+    def test_machine_of_other_session_asks(self, context: cli.Context, say: Callable, granted: str) -> None:
+        """Another agent session's machine is not this one's to use."""
+        warm = [*_ARGV[:5], "600", "--cap-usd", "1", "--keep-warm", "60", "--command", "a"]
+        name = _value(_launch(context, say, _value(say("quote", *warm), "REQUEST")), "JOB")
+        ledger.save(context.base, {**ledger.load(context.base, name), "session": "s2"})
+
+        assert "another agent session" in _reason(say("next", name, "--command", "b"))
+
+    def test_leftover_launch_does_not_bring_back_revoked_approval(self, context: cli.Context, say: Callable) -> None:
+        """The question's own jobs stay approved; the session does not come back with them."""
+        two = say("quote", *_ARGV, "--session-usd", "1", "--runs", "2", "--command", "a")
+        request = _value(two, "REQUEST")
+        _answer(context, request, "Approve agent session")
+        _end(context, say, _value(_launch(context, say, request), "JOB"))
+        say("revoke")
+
+        again = _launch(context, say, request)
+
+        assert _value(again, "JOB")
+        assert "APPROVAL=session" not in again
+        assert "NEXT=ask" in say("quote", *_ARGV, "--command", "b")
+
+    def test_older_question_does_not_replace_newer_total(
+        self, context: cli.Context, say: Callable, time_: FakeClock
+    ) -> None:
+        """The user's later answer named the terms that hold now."""
+        older = _value(say("quote", *_ARGV, "--session-usd", "1", "--runs", "2", "--command", "a"), "REQUEST")
+        _answer(context, older, "Approve agent session")
+        _end(context, say, _value(_launch(context, say, older), "JOB"))
+        time_.at += 60
+        newer = _value(say("quote", *_ARGV, "--session-usd", "5", "--command", "b"), "REQUEST")
+        _answer(context, newer, "Approve agent session")
+        _end(context, say, _value(_launch(context, say, newer), "JOB"))
+        _end(context, say, _value(_launch(context, say, older), "JOB"))
+
+        assert float(_value(say("quote", *_ARGV, "--command", "c"), "SESSION_LEFT_USD")) > 4
+
+
+class TestTotal:
+    """The total holds whatever runs at once and however jobs end."""
+
+    def test_open_job_counts_its_worst_case_and_ended_one_its_time(
+        self, context: cli.Context, say: Callable, granted: str, time_: FakeClock
+    ) -> None:
+        """What is left falls by the whole worst case at the launch and rises again once the machine is gone."""
+        before = float(_value(say("quote", *_ARGV, "--command", "b"), "SESSION_LEFT_USD"))
+        name = _value(_launch(context, say, _value(say("quote", *_ARGV, "--command", "b"), "REQUEST")), "JOB")
+        during = float(_value(say("quote", *_ARGV, "--command", "c"), "SESSION_LEFT_USD"))
+        time_.at += 60
+        _end(context, say, name)
+        after = float(_value(say("quote", *_ARGV, "--command", "c"), "SESSION_LEFT_USD"))
+
+        assert before - during == pytest.approx(_WORST, abs=0.01)
+        assert during < after < before
+
+    def test_job_above_what_is_left_asks_and_is_not_launched(
+        self, context: cli.Context, say: Callable, granted: str
+    ) -> None:
+        """A job that still runs holds its worst case, so the next one does not fit."""
+        early = _value(say("quote", *_ARGV, "--command", "late"), "REQUEST")
+        long = ["--provider", "modal", "--gpu", "T4", "--timeout", "3000", "--cap-usd", "1", "--command", "sleep 1"]
+        _launch(context, say, _value(say("quote", *long), "REQUEST"))
+
+        quoted, launched = say("quote", *_ARGV, "--command", "b"), say("launch", early)
+
+        assert "NEXT=ask" in quoted
+        assert "the session approval has left" in _reason(quoted)
+        assert "APPROVAL=missing" in launched
+        assert sum(call[0] == "run" for call in context.run.calls) == 2
+
+    @pytest.mark.parametrize("end", ["none", "revoke", "cleanup", "late"])
+    def test_leftover_launch_never_passes_total(
+        self, end: str, context: cli.Context, say: Callable, time_: FakeClock
+    ) -> None:
+        """The question named one total for its own jobs and the later ones; ending the approval frees none of it."""
+        two = say("quote", *_LONG, "--session-usd", "1.6", "--runs", "2", "--command", "a")
+        request = _value(two, "REQUEST")
+        _answer(context, request, "Approve agent session")
+        for number in range(2):
+            wanted = request if not number else _value(say("quote", *_LONG, "--command", "b"), "REQUEST")
+            name = _value(_launch(context, say, wanted), "JOB")
+            time_.at += 3500
+            _end(context, say, name)
+        if end == "late":
+            time_.at = NOW + 24 * 3600 + 5
+        elif end != "none":
+            say(end, "--all")
+            time_.at += 5
+        before = _rented(context)
+
+        assert "REFUSED=session-total" in _launch(context, say, request)
+        assert _rented(context) == before
+
+    def test_clock_moved_back_leaves_total_unknown(
+        self, context: cli.Context, say: Callable, granted: str, time_: FakeClock
+    ) -> None:
+        """Jobs of a time before the quote would not be found, so none starts then."""
+        time_.at -= 36000
+
+        assert "clock" in _reason(say("quote", *_ARGV, "--command", "b"))
+
+    def test_job_listed_again_after_its_end_still_counts(
+        self, context: cli.Context, say: Callable, granted: str, time_: FakeClock
+    ) -> None:
+        """A machine that came back is removed again; its record keeps the approval and the price."""
+        name = _value(_launch(context, say, _value(say("quote", *_ARGV, "--command", "b"), "REQUEST")), "JOB")
+        time_.at += 300
+        _end(context, say, name)
+        before = _left(say)
+        context.run.apps = [{"app_id": "ap-1", "description": name, "state": "ephemeral (detached)"}]
+        time_.at += 1000
+
+        assert any(line.startswith("SWEPT=") for line in say("sweep", "--provider", "modal"))
+        assert _left(say) < before
+
+    def test_job_listed_again_with_lost_history_leaves_total_unknown(self, context: cli.Context) -> None:
+        """What it ran under cannot be read any more, and the new record says so."""
+        name = _record(context, grant=7)
+        assert lifecycle._stranger(context.base, FakeDriver(), name, None)["damaged"] == ["grant"]
+        ledger.closed_path(context.base, name).write_text("{", encoding="utf-8")
+        entry = lifecycle._stranger(context.base, FakeDriver(), name, None)
+        ledger.save(context.base, {**entry, "provider": "modal"})
+
+        assert ledger.load(context.base, name)["damaged"] == ["grant"]
+
+    @pytest.mark.parametrize("lost", ["price_hour", "created_at", "ended_at"])
+    def test_ended_job_without_its_numbers_leaves_total_unknown(
+        self, lost: str, context: cli.Context, say: Callable, granted: str
+    ) -> None:
+        """It may have run far longer than its estimate."""
+        fields = {"grant": granted, "worst_usd": 0.1, "price_hour": 1.0, "created_at": NOW, "ended_at": NOW + 7200}
+        _record(context, **{key: value for key, value in fields.items() if key != lost})
+
+        assert "not known" in _reason(say("quote", *_ARGV, "--command", "b"))
+
+    def test_job_without_name_in_its_record_is_found_by_its_file(
+        self, context: cli.Context, say: Callable, granted: str
+    ) -> None:
+        """Its cost counts, and the quote does not end in a crash."""
+        before = _left(say)
+        fields = {"grant": granted, "worst_usd": 0.1, "price_hour": 1.0, "created_at": NOW, "ended_at": NOW + 360}
+        _record(context, name=None, **fields)
+
+        assert before - _left(say) == pytest.approx(0.102, abs=0.002)
+
+    @pytest.mark.parametrize(
+        ("fields", "cost"),
+        [
+            pytest.param({"price_hour": 1.0, "created_at": NOW - 7200}, 2.04, id="open-past-its-estimate"),
+            pytest.param({"price_hour": 1.0, "created_at": NOW + 60}, 0.5, id="clock-moved-back"),
+            pytest.param({}, 0.5, id="open-without-price"),
+            pytest.param({"worst_usd": None}, float("inf"), id="open-without-estimate"),
+        ],
+    )
+    def test_open_job_counts_at_least_its_worst_case(self, fields: dict, cost: float) -> None:
+        """What is not proven to have ended may cost more than was estimated, never less."""
+        record = {key: value for key, value in {"worst_usd": 0.5, **fields}.items() if value is not None}
+
+        assert grants._cost({**record, "closed": False}, NOW) == pytest.approx(cost)
+
+    def test_job_that_ended_before_it_began_counts_its_worst_case(self) -> None:
+        """Only a clock moved back meanwhile records that."""
+        record = {"worst_usd": 0.5, "price_hour": 1.0, "created_at": NOW, "ended_at": NOW - 60, "closed": True}
+
+        assert grants._cost(record, NOW) == 0.5
+
+    def test_job_in_both_folders_counts_once_as_open(self, context: cli.Context, say: Callable, granted: str) -> None:
+        """Another command was closing it while the records were read."""
+        before = _left(say)
+        fields = {"grant": granted, "worst_usd": 0.3, "price_hour": 1.0, "created_at": NOW, "running_at": NOW}
+        _record(context, "open", **fields, state="running", id="ap-9")
+        _record(context, "closed", **fields, state="done", ended_at=NOW + 36)
+
+        assert before - _left(say) == pytest.approx(0.3, abs=0.002)
+
+    def test_launch_is_judged_by_its_own_worst_case(
+        self, context: cli.Context, say: Callable, granted: str, time_: FakeClock
+    ) -> None:
+        """Three runs were quoted within the total; the last one counts itself, not all three again."""
+        request = _value(say("quote", *_ARGV, "--runs", "3", "--command", "b"), "REQUEST")
+
+        for _ in range(3):
+            name = _value(_launch(context, say, request), "JOB")
+            time_.at += 1000
+            _end(context, say, name)
+
+    def test_machine_billed_above_approved_price_counts_at_its_own_rate(
+        self, tmp_path: Path, time_: FakeClock, driver: FakeDriver, spec: object, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """It is removed at once, and what it billed until then is known."""
+
+        def verify(_self: object, _id: str, _spec: object) -> list[str]:
+            time_.at += 36.5
+            raise Overpriced("too dear", "REFUSED=price", rate=2.0)
+
+        monkeypatch.setattr(type(driver), "verify", verify, raising=False)
+        meta = {"grant": "g1", "worst_usd": 1.0, "price_hour": 1.0}
+        with pytest.raises(Overpriced):
+            lifecycle.launch(tmp_path, driver, spec, meta, time_.clock())
+        record = json.loads(next((tmp_path / "closed").glob("*.json")).read_text(encoding="utf-8"))
+
+        assert record["ended_at"] >= time_.at
+        assert grants._cost({**record, "closed": True}, time_.at) >= 2.0 * 36.5 / 3600
+
+    def test_every_run_of_quote_counts(self, say: Callable, granted: str) -> None:
+        """Four launches that fit one by one, but not together, are asked for."""
+        argv = [*_ARGV[:-1], "5", "--runs", "4", "--command", "b"]
+
+        assert "the session approval has left" in _reason(say("quote", *argv))
+
+    def test_two_launches_at_once_do_not_pass_total(
+        self, context: cli.Context, say: Callable, granted: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Another launch writes its record after this one was judged; this one sees it before it rents."""
+        request = _value(say("quote", *_ARGV, "--command", "b"), "REQUEST")
+        real, name = lifecycle.sweep, f"airig-{NOW + 5000}-abcdef"
+
+        def slow(*args: object, **more: object) -> object:
+            other = {"name": name, "provider": "modal", "state": "running", "id": "ap-9", "created_at": NOW}
+            more_fields = {"grant": granted, "worst_usd": 0.9, "price_hour": 0.6, "running_at": NOW}
+            ledger.save(context.base, {**other, **more_fields})
+            return real(*args, **more)
+
+        monkeypatch.setattr(lifecycle, "sweep", slow)
+        rented = sum(call[0] == "run" for call in context.run.calls)
+        launched = say("launch", request)
+
+        assert {"REFUSED=session-total", "APPROVAL=kept"} <= set(launched)
+        assert sum(call[0] == "run" for call in context.run.calls) == rented
+
+    @pytest.mark.parametrize("damage", ["unreadable", "no-grant", "no-worst"])
+    def test_record_nobody_can_read_leaves_total_unknown(
+        self, damage: str, context: cli.Context, say: Callable, granted: str
+    ) -> None:
+        """What it spent cannot be told, so the user is asked."""
+        path = context.base / "closed" / f"airig-{NOW + 5000}-abcdef.json"
+        fields = {"no-grant": {"grant": 7}, "no-worst": {"grant": granted, "worst_usd": "x"}}.get(damage, {})
+        record = {"name": path.stem, "provider": "modal", **fields}
+        path.write_text("{" if damage == "unreadable" else json.dumps(record), encoding="utf-8")
+
+        quoted = say("quote", *_ARGV, "--command", "b")
+
+        assert "NEXT=ask" in quoted
+        assert "not known" in _reason(quoted)
+
+    def test_job_that_rented_nothing_costs_nothing(
+        self, context: cli.Context, say: Callable, granted: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A launch refused before the create gives its part of the total back."""
+        quoted = say("quote", *_ARGV, "--command", "b")
+        with monkeypatch.context() as broken:
+            broken.setattr(lifecycle, "MIN_CREATE_S", 10**6)
+            assert "APPROVAL=kept" in say("launch", _value(quoted, "REQUEST"))
+
+        again = say("quote", *_ARGV, "--command", "b")
+
+        assert _value(again, "SESSION_LEFT_USD") == _value(quoted, "SESSION_LEFT_USD")
+
+    @pytest.mark.parametrize("state", ["not-asked", "create-refused"])
+    def test_time_before_refused_create_is_not_spent(
+        self, state: str, context: cli.Context, say: Callable, granted: str
+    ) -> None:
+        """However long the checks took, no machine ran."""
+        before = _value(say("quote", *_ARGV, "--command", "b"), "SESSION_LEFT_USD")
+        times = {"created_at": NOW, "ended_at": NOW + 3000, "price_hour": 0.7, "worst_usd": 0.3}
+        record = {"name": f"airig-{NOW + 5000}-abcdef", "provider": "modal", "state": state, "grant": granted, **times}
+        ledger.write_json(ledger.closed_path(context.base, record["name"]), record)
+
+        assert _value(say("quote", *_ARGV, "--command", "b"), "SESSION_LEFT_USD") == before
+
+    def test_lost_note_about_approval_hides_no_removal(self, context: cli.Context) -> None:
+        """A closed record whose grant cannot be read still proves its machine gone."""
+        name = f"airig-{NOW + 5000}-abcdef"
+        ledger.write_json(ledger.closed_path(context.base, name), {"name": name, "provider": "modal", "grant": 7})
+
+        assert ledger.closed_record(context.base, name)["damaged"] == ["grant"]
+
+
+class TestSeen:
+    """The user can look at a session approval and end it."""
+
+    def test_status_shows_total_and_left(self, context: cli.Context, say: Callable, granted: str) -> None:
+        """One line for each that still stands."""
+        shown = json.loads(_value(say("status"), "SESSION_APPROVAL"))
+
+        assert (shown["provider"], shown["session"], shown["request"]) == ("modal", "s1", granted)
+        assert shown["total_usd"] == 1
+        assert 0 < shown["left_usd"] < 1
+        assert shown["until"] == NOW + campaign.SESSION_S
+        say("revoke", "--provider", "vast")
+        assert any(line.startswith("SESSION_APPROVAL=") for line in say("status"))
+        say("revoke", "--provider", "modal")
+        assert not any(line.startswith("SESSION_APPROVAL=") for line in say("status"))
+
+    def test_revoke_leaves_other_session_unless_all(self, context: cli.Context, say: Callable, granted: str) -> None:
+        """Without --all only this session's approvals end; a shell of no session has to say --all."""
+        context.environ = {"CLAUDE_CODE_SESSION_ID": "s2"}
+        say("revoke")
+        assert _value(say("status"), "SESSION_APPROVAL")
+        context.environ = {}
+        assert any(line.startswith("ERROR=no agent session id") for line in say("revoke"))
+        assert _value(say("status"), "SESSION_APPROVAL")
+
+        say("revoke", "--all")
+
+        assert not any(line.startswith("SESSION_APPROVAL=") for line in say("status"))
+
+    def test_revocation_that_cannot_be_stored_is_named(
+        self, context: cli.Context, say: Callable, granted: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The user must not take a full disk for the end of the approval."""
+
+        def full(*_args: object) -> None:
+            raise OSError("disk full")
+
+        monkeypatch.setattr(cli, "_sweep_targets", lambda *_args: [])
+        assert cli.run(["cleanup", "--all"], context) == 0
+        monkeypatch.setattr(ledger, "mark_ended", full)
+
+        assert any(line.startswith("WARN=the session approvals could not be ended") for line in say("revoke"))
+        assert cli.run(["revoke"], context) == 3
+        assert cli.run(["cleanup", "--all"], context) == 3
+
+    def test_status_lists_only_what_stands(self, context: cli.Context, say: Callable) -> None:
+        """An approval counts from the answer, before any launch, until the user says no; a mere quote is none."""
+        request = _value(say("quote", *_ARGV, "--session-usd", "1", "--command", "a"), "REQUEST")
+        quoted = say("status")
+        _answer(context, request, "Approve agent session")
+        given = say("status")
+        _record(context, grant=7)
+        unknown = say("status")
+        _answer(context, request, "Decline")
+
+        assert [any(line.startswith("SESSION_APPROVAL=") for line in lines) for lines in (quoted, given)] == [
+            False,
+            True,
+        ]
+        assert json.loads(_value(unknown, "SESSION_APPROVAL"))["left_usd"] is None
+        assert not any(line.startswith("SESSION_APPROVAL=") for line in say("status"))
+
+    def test_damaged_request_asks_and_is_named(self, context: cli.Context, say: Callable, granted: str) -> None:
+        """It may hold newer terms, so no older approval is used past it."""
+        (context.base / "requests" / "ab12.json").write_text("{", encoding="utf-8")
+
+        assert "ab12" in _reason(say("quote", *_ARGV, "--command", "b"))
+        assert any("ab12" in line and line.startswith("WARN=") for line in say("status"))
+
+    def test_stored_request_alone_approves_nothing(self, context: cli.Context, say: Callable) -> None:
+        """Everything on disk needs the user's answer in the transcript all the same."""
+        say("quote", *_ARGV, "--session-usd", "1", "--command", "a")
+
+        assert "NEXT=ask" in say("quote", *_ARGV, "--command", "b")
+
+
+def test_codex_session_answer_covers_later_job(context: cli.Context, say: Callable) -> None:
+    """A Codex thread gives and uses the approval by its own record, with the labels alone as options."""
+    thread = "01912abc-56ab-7abc-8000-0123456789ab"
+    context.environ = {"CODEX_THREAD_ID": thread}
+    request = _value(say("quote", *_ARGV, "--session-usd", "1", "--command", "a"), "REQUEST")
+    question = (context.base / "requests" / f"{request}.question.txt").read_text(encoding="utf-8")
+    labels = [label for label, _ in approval.choices(True)]
+    arguments = json.dumps({"questions": [{"title": question, "options": labels}]})
+    tool = "request_user_input_async"
+    call = {"type": "function_call", "name": tool, "call_id": "c1", "arguments": arguments}
+    binding = json.dumps([tool, "c1", 0])
+    reply = json.dumps([{"answer": "Approve agent session", "question": question, "questionItemId": binding}])
+    tag = "send_user_message_question_reply"
+    content = [{"type": "input_text", "text": f"<{tag}>{reply}</{tag}>"}]
+    rows = [call, {"type": "message", "role": "user", "content": content}]
+    rollout = context.home / ".codex" / "sessions" / f"rollout-{thread}.jsonl"
+    rollout.parent.mkdir(parents=True)
+    rollout.write_text(
+        "".join(json.dumps({"type": "response_item", "payload": row}) + "\n" for row in rows), encoding="utf-8"
+    )
+
+    _end(context, say, _value(_launch(context, say, request), "JOB"))
+    quoted = say("quote", *_ARGV, "--command", "b")
+
+    assert {"APPROVAL=session", "NEXT=launch"} <= set(quoted)
+    assert _value(say("status"), "SESSION_APPROVAL")
+    launched = _launch(context, say, _value(quoted, "REQUEST"))
+    assert "APPROVAL=session" in launched
+    _end(context, say, _value(launched, "JOB"))
+    # Codex asks without waiting: a job whose question is still open must not start on the session approval.
+    waiting = _value(say("quote", *_ARGV, "--command", "c"), "REQUEST")
+    text = (context.base / "requests" / f"{waiting}.question.txt").read_text(encoding="utf-8")
+    pending = json.dumps({"questions": [{"title": text, "options": ["Approve", "Decline"]}]})
+    with rollout.open("a", encoding="utf-8") as handle:
+        handle.write(
+            json.dumps({"type": "response_item", "payload": {**call, "call_id": "c2", "arguments": pending}}) + "\n"
+        )
+    assert "APPROVAL=missing" in say("launch", waiting)
+    assert "NEXT=launch" in say("quote", *_ARGV, "--command", "d")
+    with rollout.open("a", encoding="utf-8") as handle:
+        handle.write(f'{{"{tag}\n')
+    assert "NEXT=ask" in say("quote", *_ARGV, "--command", "d")

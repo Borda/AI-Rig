@@ -322,7 +322,7 @@ def test_record_made_from_listing_holds_scope(tmp_path: Path, monkeypatch: pytes
     """A record built for a listed job says where it was listed, so another profile cannot call it gone."""
     monkeypatch.setattr(FakeDriver, "scope", lambda _self: {"profile": "work", "environment": ""})
 
-    stranger = lifecycle._stranger(FakeDriver(), _STEM, "user-a")
+    stranger = lifecycle._stranger(tmp_path, FakeDriver(), _STEM, "user-a")
 
     assert stranger["scope"] == {"profile": "work", "environment": ""}
 

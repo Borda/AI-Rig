@@ -949,7 +949,8 @@ def run_request(
         _observations=observations,
         _warnings=warnings,
     )
-    envelope["findings"][:0] = warnings.values()
+    # after the peer's own findings: callers read findings[0] as the peer's answer
+    envelope["findings"].extend(warnings.values())
     if observations:
         observations[-1]["status"] = envelope["status"]
     changed = _protected_changes(protected_before, request.workspace) if guarded else []
@@ -962,7 +963,7 @@ def run_request(
     try:
         paths = BridgePaths(request.workspace.resolve())
     except (OSError, ValueError, RuntimeError):
-        envelope["findings"].append("Nonblocking result report warning: result report could not be written safely.")
+        envelope["findings"].append(_REPORT_WRITE_WARNING)
     else:
         round_trip = {
             "started_at": started_at,
@@ -2178,10 +2179,7 @@ def _parse_output(stdout: str, host: str) -> ParsedOutput:
                     if int(cutoff[1]) >= int(cutoff[2]):
                         continue
                     truncated = True
-                    instruction_warnings[cutoff[0]] = (
-                        f"Project instructions truncated. Loaded only {cutoff[1]} of {cutoff[2]} bytes. "
-                        "Parent must check omitted rules against the result and any edits before acceptance."
-                    )
+                    instruction_warnings[cutoff[0]] = _TRUNCATION_WARNING.format(loaded=cutoff[1], total=cutoff[2])
                 if not truncated and record_type == "error":
                     advisory = notice or advisory
         _collect_touched(record, touched)
@@ -2475,6 +2473,28 @@ def _first_string(value: dict[str, Any], keys: Iterable[str]) -> str | None:
     return None
 
 
+#: The warnings the harness adds to ``findings``; the write sites below build each one from these.
+_TRUNCATION_WARNING = (
+    "Project instructions truncated. Loaded only {loaded} of {total} bytes. "
+    "Parent must check omitted rules against the result and any edits before acceptance."
+)
+_REPORT_WRITE_WARNING = "Nonblocking result report warning: result report could not be written safely."
+_HEALTH_WRITE_WARNING = "Nonblocking health telemetry warning: health record could not be written safely."
+_REPORT_UPDATE_WARNING = "Nonblocking result report warning: saved report could not be updated with telemetry warnings."
+_TRUNCATION_PATTERN = re.compile(
+    re.escape(_TRUNCATION_WARNING).replace(r"\{loaded\}", "[0-9]+").replace(r"\{total\}", "[0-9]+")
+)
+
+
+def is_harness_warning(text: str) -> bool:
+    """Tell whether a finding is one of the harness's own warnings, matched whole.
+
+    A merged envelope lists these after peer findings. A peer finding that only opens with the same words is not one.
+    """
+    fixed = (_REPORT_WRITE_WARNING, _HEALTH_WRITE_WARNING, _REPORT_UPDATE_WARNING)
+    return text in fixed or _TRUNCATION_PATTERN.fullmatch(text) is not None
+
+
 def _prompt_with_budget(request: Request, *, host: str | None = None) -> str:
     """Add bounded execution context and review-specific adversarial instructions."""
     preamble = (
@@ -2507,6 +2527,7 @@ def _prompt_with_budget(request: Request, *, host: str | None = None) -> str:
     if request.verb == "review":
         preamble += (
             "Perform an adversarial read-only review: identify concrete correctness, safety, and regression risks. "
+            "Reporting no findings is a valid result when none holds. "
             "Do not edit files or invoke write-capable tools.\n\n"
         )
     elif _is_write_verb(request.verb):
@@ -2947,7 +2968,7 @@ def _record_optional_health(
         )
         report_path = paths.relative(report)
     except (ArtifactBoundaryError, OSError):
-        envelope["findings"].append("Nonblocking result report warning: result report could not be written safely.")
+        envelope["findings"].append(_REPORT_WRITE_WARNING)
     try:
         _append_health(
             paths,
@@ -2960,7 +2981,7 @@ def _record_optional_health(
         )
     except (ArtifactBoundaryError, OSError):
         # Fixed diagnostics cannot leak storage paths, and failed telemetry must never replay peer work.
-        envelope["findings"].append("Nonblocking health telemetry warning: health record could not be written safely.")
+        envelope["findings"].append(_HEALTH_WRITE_WARNING)
         if report_path is not None:
             try:
                 _write_json(
@@ -2969,9 +2990,7 @@ def _record_optional_health(
                     paths=paths,
                 )
             except (ArtifactBoundaryError, OSError):
-                envelope["findings"].append(
-                    "Nonblocking result report warning: saved report could not be updated with telemetry warnings."
-                )
+                envelope["findings"].append(_REPORT_UPDATE_WARNING)
     _prune_optional_artifacts(paths)
 
 

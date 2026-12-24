@@ -30,9 +30,14 @@
 
 ## Notable changes
 
-### [Change category]
+> Each category is one collapsed `<details>` block, never a `###` heading: keep the bold `<summary>` label, the blank line after it and the one before `</details>`; an empty category drops its whole block.
+
+<details>
+<summary><b>[Change category]</b></summary>
 
 - **[Feature or affected area]** — [Specific effect and benefit]. [Supporting PR or commit links]
+
+</details>
 
 ## Contributors
 

@@ -2428,7 +2428,7 @@
     },
     "b69bf66ff1c5cd5dae8936385d3a318eab6229951ba301c63f654488556850c6": {
       "kind": "command",
-      "src": "skills/run/modes/jobs-setup.md:53"
+      "src": "skills/run/modes/jobs-setup.md:54"
     },
     "b72eb765d6a306303f5bb00fb3312b698992a2d249c72fc639583780d252aa41": {
       "kind": "command",
@@ -2672,7 +2672,7 @@
     },
     "c67ac4b7c4d49cea6af446cad68bf3841856c05ccb98ae99a7b59dea199e1bec": {
       "kind": "block",
-      "src": "skills/run/modes/jobs-setup.md:80",
+      "src": "skills/run/modes/jobs-setup.md:81",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\nIFS= read -r I < \"${TMPDIR:-/tmp}/research-run-iter-${CSID}\" 2>/dev/null || I=0\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 jobs: run-id sentinel missing\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/jobs_call.py\" --state-file \".experiments/state/$RUN_ID/state.json\" wait --out \".experiments/state/$RUN_ID/jobs/$I\""
     },
     "c73f7e988b8c187b58e43451a17bc474cc44fc81471626815a72a781f5af60e4": {
@@ -2748,7 +2748,7 @@
     },
     "cc0d80548849c5495481b201966d0cecd3d80728cbef24da3ac165b6a4b0f672": {
       "kind": "block",
-      "src": "skills/judge/SKILL.md:486",
+      "src": "skills/judge/SKILL.md:488",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nprintf 'OUT='; python -I \"$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py\" .reports/research judge --branch-date --mkdir"
     },
     "cc1c17791e5127ac77c30e878f11bde3c7481b6c314432e74f16db265f315eb3": {
@@ -3175,7 +3175,7 @@
     },
     "ecf007a5380d40736fc24472b1768f24023f8c3d5dbcf328419392c3ac1ad543": {
       "kind": "block",
-      "src": "skills/run/modes/jobs-setup.md:53",
+      "src": "skills/run/modes/jobs-setup.md:54",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\nIFS= read -r I < \"${TMPDIR:-/tmp}/research-run-iter-${CSID}\" 2>/dev/null || I=0\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 jobs: run-id sentinel missing\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/jobs_call.py\" --state-file \".experiments/state/$RUN_ID/state.json\" measure --out \".experiments/state/$RUN_ID/jobs/$I\""
     },
     "ed06a65eef1dd7391b42c9489178749eafddebb4c547cd0f462944541fa1bf2c": {
@@ -3461,6 +3461,6 @@
       "src": "skills/verify/SKILL.md:87"
     }
   },
-  "plugin": "cc_research@0.42.0",
+  "plugin": "cc_research@0.42.1",
   "schema": 2
 }

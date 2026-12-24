@@ -11,7 +11,7 @@ import os
 from typing import Any
 
 from ..masking import mask
-from ..model import PRICE_SLACK, JobsError, Listing, Refused, Spec
+from ..model import PRICE_SLACK, JobsError, Listing, Overpriced, Refused, Spec
 from .base import CREATE_TIMEOUT_S, Driver, NoContainer, finite, one_line, usable_id, usable_rate
 from .remote import MAX_SCRIPT_BYTES, start_command, wrapped
 
@@ -121,9 +121,10 @@ class Runpod(Driver):
                 "approved price"
             ]
         if spec.price_hour and rate > spec.price_hour * PRICE_SLACK:
-            raise JobsError(
+            raise Overpriced(
                 f"the pod bills {rate:.3f} USD/h, above the approved {spec.price_hour:.3f}; removing it",
                 "REFUSED=price",
+                rate=rate,
             )
         return []
 

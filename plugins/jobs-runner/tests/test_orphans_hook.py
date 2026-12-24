@@ -70,7 +70,7 @@ def test_session_start_removes_overdue_record_in_background(state: Path, tmp_pat
     assert f"  {_OVERDUE}" in message
     assert "nothing was stopped by this warning" in message
     assert future in message
-    _finished(state, "SWEEP=")
+    assert "SWEEP=" in _finished(state, "SWEEP=")
 
 
 def test_unreadable_overdue_record_never_announced_as_removal(state: Path, tmp_path: Path) -> None:
@@ -183,15 +183,9 @@ def test_cleanup_starts_through_the_plugin_launcher(platform: str, expected: lis
     assert [program, last.replace("\\", "/")] == expected
 
 
-def test_session_start_asks_for_gone_watchdogs(state: Path, tmp_path: Path) -> None:
-    """A start with no record past its deadline has the helper start whatever watchdogs are gone.
-
-    The hook runs beside a helper that only records its arguments, so no real watchdog is left behind; what ``rearm``
-    then does is covered through the command line.
-    """
-    (state / "open" / f"{_OVERDUE}.json").unlink()
-    name = f"airig-{int(time.time()) + 3600}-dddddd"
-    _record(state, name, {"name": name, "provider": "modal", "state": "running"})
+@pytest.fixture
+def stand_in(tmp_path: Path) -> Path:
+    """Copy the hook beside a helper that only records its arguments, and return the copied hook."""
     plugin = tmp_path / "plugin"
     (plugin / "hooks").mkdir(parents=True)
     (plugin / "bin").mkdir()
@@ -200,16 +194,67 @@ def test_session_start_asks_for_gone_watchdogs(state: Path, tmp_path: Path) -> N
     for launcher in ("python", "python.cmd"):
         shutil.copy(_HOOK.parents[1] / "bin" / launcher, plugin / "bin" / launcher)
     (plugin / "bin" / "jobs_run.py").write_text(
-        "import sys\nprint(f'ISOLATED={sys.flags.isolated} CALLED=' + ' '.join(sys.argv[1:]), flush=True)\n",
+        "import sys\nprint(f'ISOLATED={sys.flags.isolated} CALLED=' + ' '.join(sys.argv[1:]), flush=True)\n"
+        "sys.exit(3)\n",
         encoding="utf-8",
     )
+    return plugin / "hooks" / _HOOK.name
+
+
+@pytest.mark.parametrize(
+    ("platform", "by_itself"), [pytest.param("win32", True, id="windows"), pytest.param("linux", False, id="posix")]
+)
+def test_detached_process_can_hand_on_the_log(platform: str, by_itself: bool) -> None:
+    """On Windows the hook detaches itself, not the command file, whose Python would write to a console of its own."""
+    node = shutil.which("node")
+    assert node is not None
+    code = (
+        "const [program, argv] = require(process.argv[1]).starter(process.argv[2], ['cleanup', '--session', 's1'], {});"
+        "process.stdout.write(JSON.stringify([program === process.execPath, argv]));"
+    )
+
+    done = subprocess.run([node, "-e", code, str(_HOOK), platform], capture_output=True, timeout=30, check=True)
+
+    own, argv = json.loads(done.stdout)
+    assert own is by_itself
+    assert argv[-3:] == ["cleanup", "--session", "s1"]
+    assert (argv[1:-3] == ["--run-helper"]) is by_itself
+
+
+def test_middle_process_passes_output_and_status(stand_in: Path, tmp_path: Path) -> None:
+    """The process Windows detaches runs the helper through the launcher into its own output, and waits for it."""
+    node = shutil.which("node")
+    assert node is not None
+    log = tmp_path / "helper.log"
+
+    with log.open("wb") as sink:
+        done = subprocess.run(
+            [node, str(stand_in), "--run-helper", "cleanup", "--session", "s1"],
+            stdin=subprocess.DEVNULL,
+            stdout=sink,
+            stderr=sink,
+            timeout=60,
+            check=False,
+        )
+
+    assert log.read_text(encoding="utf-8").strip() == "ISOLATED=1 CALLED=cleanup --session s1"
+    assert done.returncode == 3
+
+
+def test_session_start_asks_for_gone_watchdogs(state: Path, stand_in: Path) -> None:
+    """A start with no record past its deadline has the helper start whatever watchdogs are gone.
+
+    The hook runs beside a helper that only records its arguments, so no real watchdog is left behind; what ``rearm``
+    then does is covered through the command line.
+    """
+    (state / "open" / f"{_OVERDUE}.json").unlink()
+    name = f"airig-{int(time.time()) + 3600}-dddddd"
+    _record(state, name, {"name": name, "provider": "modal", "state": "running"})
     node = shutil.which("node")
     assert node is not None
     payload = json.dumps({"hook_event_name": "SessionStart", "session_id": "s1"}).encode("utf-8")
 
-    subprocess.run(
-        [node, str(plugin / "hooks" / _HOOK.name)], input=payload, capture_output=True, timeout=30, check=True
-    )
+    subprocess.run([node, str(stand_in)], input=payload, capture_output=True, timeout=30, check=True)
 
     assert "ISOLATED=1 CALLED=rearm" in _finished(state, "CALLED=")
 

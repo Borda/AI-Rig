@@ -925,7 +925,7 @@ class TestInterrupt:
         monkeypatch.setattr(cli.campaign, "load", lambda *_args: (request, b""))
         monkeypatch.setattr(cli.campaign, "question", lambda _request: "")
         monkeypatch.setattr(cli.campaign, "spec", lambda _r, _a, _j, name: Spec(name, "T4", 60, "true\n"))
-        monkeypatch.setattr(cli.approval, "check", lambda *_args: None)
+        monkeypatch.setattr(cli.approval, "check", lambda *_args, **_more: False)
         monkeypatch.setattr(_Signed, "launch_price", lambda _self, _gpu: 1.0)
 
         def gate(*_args: object, **_kwargs: object) -> None:

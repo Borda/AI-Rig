@@ -68,6 +68,7 @@ from bridge_call import (
     _GAP_LINE,
     ConfidenceNullReason,
     exact_number,
+    is_harness_warning,
     read_stored_envelope,
     require_within,
     unscored_scope_gap,
@@ -836,6 +837,8 @@ def merge(rows: list[dict[str, object]], workspace: Path | None = None) -> dict[
         for finding in row.get("findings") or []:
             findings.append({"split": row["index"], "finding": finding})
         blockers.extend(f"split {row['index']}: {text}" for text in row.get("blockers") or [])
+    # stable: every scope's peer findings first, so a warning from an earlier scope never leads the list
+    findings.sort(key=lambda item: is_harness_warning(str(item["finding"])))
     confidence, null_reason = _merged_confidence(rows)
     output = {
         "status": status,

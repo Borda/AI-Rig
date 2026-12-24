@@ -42,7 +42,8 @@ python -I "$PLUGIN_ROOT/bin/jobs_call.py" --state-file ".experiments/state/$RUN_
 
 1. Exit 5: print the `INSTALL=` line and stop. Any other non-zero exit: show the output and stop; nothing was rented.
 2. A quote that would not fit the 1,500-character question stops with `REFUSED=question` (a long command or many untracked files): shorten it and quote again. Print the `QUESTION=` file with `cat` (the Read tool adds line numbers, and only the exact text counts) and call `AskUserQuestion` with that text unchanged, header `jobs-run`, `multiSelect` false, no pre-filled answer, nothing appended, and options exactly `Approve` with the description `Rent and run exactly what the question shows` then `Decline` with the description `Rent nothing`, no preview (the helper refuses any other wording as `APPROVAL=missing`). A failed quote states its reason in the `jobs-runner:` lines on standard error: show them.
-3. `Decline`, or no user to ask: stop. Never fall back to another compute route on your own.
+3. `APPROVAL=session` with `NEXT=launch` in the quote: the user already approved this agent session on Modal and the whole campaign fits, so skip the question; tell them `WORST_USD=`, `SESSION_LEFT_USD=` and the number of measurements instead.
+4. `Decline`, or no user to ask: stop. Never fall back to another compute route on your own.
 
 `APPROVAL=used` or `APPROVAL=missing` later (new session, every launch spent) or `REFUSED=price`: run this section again.
 

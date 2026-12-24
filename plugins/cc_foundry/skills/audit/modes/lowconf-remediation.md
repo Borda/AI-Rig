@@ -6,7 +6,7 @@ For each slug where `Score` < **0.80**, run three passes in two waves: A first; 
 
 **Batch consumer**: after the batch re-run exists:
 
-- Use it as the input for the single batch Codex pass, saving its compact findings/status to `<RUN_DIR>/codex-recheck-lowconf-batch.md`.
+- Use it as the input for the single batch Codex pass, sent with this brief (it carries no gap text, so its size does not grow with the slug count): "Review the findings in `<RUN_DIR>/lowconf-batch-rerun.md`. Challenge each finding: real? severity correct? missed issues? Read each source file it names." Save its compact findings/status to `<RUN_DIR>/codex-recheck-lowconf-batch.md`.
 - Selected per-slug docs checks read their source's section in that batch report.
 - After those passes return or time out, spawn one **batch mini-consolidator** to merge `<RUN_DIR>/lowconf-batch-rerun.md`, `codex-recheck-lowconf-batch.md` and the selected `docs-recheck-<slug>.md` files.
 - It writes `<RUN_DIR>/lowconf-batch-remediation.md` for the `aggregate.md` remediation section and stages net-new Step 5 rows to `<RUN_DIR>/summary.jsonl.lowconf-batch.rec`.
@@ -35,9 +35,9 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 python -I "$PLUGIN_ROOT/bin/codex_run_status.py" --state-dir "${TMPDIR:-/tmp}/audit-state-${CSID}"  # timeout: 5000
 ```
 
-If `CODEX_AVAILABLE=true`, resolve every placeholder in the following review brief, then pass that entire rendered brief to `Skill(skill="bridge:review", args="...")`; apply SKILL.md §Bridge quota stop to its result, which turns this pass off for every remaining slug:
+If `CODEX_AVAILABLE=true`, resolve every placeholder in the following review brief, render `<Gap texts>` as the `Gaps:` entries with every `(-0.NN)` deduction and score removed (the deductions reveal the prior score and would anchor the peer), then pass that entire rendered brief to `Skill(skill="bridge:review", args="...")`; apply SKILL.md §Bridge quota stop to its result, which turns this pass off for every remaining slug:
 
-> "Adversarial review of low-confidence findings for `<original-source-file>`. Prior foundry:curator pass scored confidence=<N> — gaps: `<Gaps>`. Challenge each finding: real? severity correct? missed issues? Read source file + prior report `<RUN_DIR>/<slug>-rerun.md`. Return findings ending with a `## Confidence` block per quality-gates.md format (Score, Gaps, Refinements)."
+> "Review the findings for `<original-source-file>`. Open gaps from the prior pass: `<Gap texts>`. Challenge each finding: real? severity correct? missed issues? Read source file + the findings in prior report `<RUN_DIR>/<slug>-rerun.md`."
 
 `bridge:review` runs read-only and writes no audit file: the orchestrator Writes the returned compact envelope's findings and status to `<RUN_DIR>/codex-recheck-<slug>.md` with the Write tool, retaining its artifact link for supporting detail; a non-`complete` bridge status is a coverage gap, so the mini-consolidator sees the unreviewed scope. Never assume the compact reply contains full Markdown or a Confidence block.
 

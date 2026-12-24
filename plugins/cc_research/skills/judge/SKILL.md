@@ -416,13 +416,15 @@ echo "J5A_COMPLEX=$J5A_COMPLEX CODEX_STATUS=$CODEX_STATUS"
 
 `J5A_COMPLEX=false` → print `note: simple program (single scope file, single-phase strategy) — Codex adversarial pass skipped by complexity gate`, record `codex: skipped (complexity gate)` in J6 summary, continue to J5b. `J5A_COMPLEX=true` → proceed below, using `CODEX_STATUS` from the installed-and-enabled bridge probe (the `claude` CLI is not required).
 
-**`CODEX_STATUS=available`**: invoke adversarial review on top 3 critical/high gaps from J2 and J3. Example (replace `<top finding N>` with actual findings):
+**`CODEX_STATUS=available`**: invoke adversarial review on top 3 critical/high gaps from J2 and J3. Example (replace `<top finding N>` with actual findings, and `<PROGRAM_PATH>` with the J3 transcript value, written relative to the workspace root when the file lies inside it, absolute otherwise):
 
 ```text
-Skill(skill="bridge:review", args="Read-only adversarial review of run program. Check <top finding 1>, <top finding 2>, and <top finding 3> in program.md; do not apply fixes.")
+Skill(skill="bridge:review", args="Read-only adversarial review of run program. Check these unverified findings about the program file <PROGRAM_PATH>, each of which may hold or fail: <top finding 1>, <top finding 2>, and <top finding 3>; do not apply fixes.")
 ```
 
 Incorporate Codex findings into overall findings list with `source: "codex"`; a `critical` Codex finding counts as critical in the J6 verdict table.
+
+A Codex reply that only says a listed finding does not hold is not a new finding: write it under `### Codex Review` as `disputed: <finding> — <reason>`; it changes no finding, count or verdict.
 
 Codex stopped on a **harness-classified quota exhaustion** — all three hold: the `bridge:review` result `status` is `blocked` or `timeout`; its `incident` is non-null; the JSON file at that `incident` path (open it with Read) has `fault` equal to `quota-exhausted`. Then:
 
@@ -568,6 +570,7 @@ Snapshot coverage: Git-visible dirty file contents and index, nested repository 
 
 ### Codex Review
 <findings from Codex adversarial review, annotated with source: "codex">
+disputed: <finding> — <reason> [one per reply that only disputes a listed finding; counted nowhere]
 (Skipped — bridge plugin not installed or disabled) [if unavailable]
 (Stopped — `codex-blocked:quota`: Codex out of credits, not retried; Claude-only review) [if quota-stopped]
 

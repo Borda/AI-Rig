@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 
+from collections.abc import Callable
+
 from _jobs.drivers.base import Driver
 from _jobs.lifecycle import Clock
-from _jobs.model import JobsError, Refused, Resource, Spec
+from _jobs.model import JobsError, Refused, Resource, Spec, experiment_name
 
 NOW = 1_800_000_000
 #: What the machine prints before a job runs, the proof that its container came up.
@@ -104,3 +108,63 @@ class FakeClock:
 
     def _sleep(self, seconds: float) -> None:
         self.at += seconds
+
+
+_RATES = {"cpu_hour_cost": "0.05", "mem_gib_hour_cost": "0.01", "gpu_hour_cost_t4": "0.54"}
+
+
+class Machine:
+    """Scripted Modal client with one container that takes experiments and answers with scripted output."""
+
+    def __init__(self) -> None:
+        self.calls: list[list[str]] = []
+        self.apps: list[dict[str, str]] = []
+        self.containers = ["ta-1"]
+        self.output = ""
+        #: What the container says to a hand-over, and what the client's own status is then.
+        self.answer, self.status = "AIRIG_QUEUED", 0
+        self.taken: list[tuple[str, str, str]] = []
+        #: The containers experiments were sent to, and whether the client cannot list them.
+        self.told: list[str] = []
+        self.unlisted = False
+        #: Run when an experiment is taken, before the answer goes out.
+        self.on_take: Callable[[str], None] = lambda _number: None
+
+    def __call__(self, argv, timeout, env):
+        """Answer one client call."""
+        words = list(argv[argv.index("modal") + 1 :])
+        self.calls.append(words)
+        if words[:2] == ["billing", "rates"]:
+            return 0, json.dumps(_RATES), ""
+        if words[0] == "run":
+            self.apps = [{"app_id": "ap-1", "description": env["AIRIG_NAME"], "state": "ephemeral (detached)"}]
+        if words[:2] == ["app", "stop"]:
+            self.apps = [{**app, "state": "stopped"} for app in self.apps]
+        if words[:2] == ["app", "list"]:
+            return 0, json.dumps(self.apps), ""
+        if words[:2] == ["app", "logs"]:
+            tail = int(words[words.index("--tail") + 1])
+            return 0, "".join(self.output.splitlines(keepends=True)[-tail:]), ""
+        if words[:2] == ["container", "list"]:
+            if self.unlisted:
+                return 1, "", "connection lost\n"
+            return 0, json.dumps([{"container_id": item, "app_id": "ap-1"} for item in self.containers]), ""
+        if words[:2] == ["container", "exec"]:
+            if words[2:4] != ["--no-pty", "--"]:
+                # The client reads what follows the container's id as its own options.
+                return 2, "", "No such option: -I\n"
+            self.told.append(words[4])
+            inbox, number, payload = *words[-3:-1], base64.b64decode(words[-1]).decode("utf-8")
+            self.taken.append((inbox, number, payload))
+            self.on_take(number)
+            return self.status, f"{self.answer}\n", "" if self.status == 0 else "connection lost\n"
+        return 0, "", ""
+
+    def ended(self, number: int, code: int = 0) -> None:
+        """Print the exit line of one experiment."""
+        self.output += f"step of {number}\nAIRIG_EXIT={code} {experiment_name(self.name, number)}\n"
+
+    @property
+    def name(self) -> str:
+        """Return the name of the one job."""
+        return self.apps[0]["description"]

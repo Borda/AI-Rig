@@ -2092,6 +2092,156 @@ def linked_default_remediation(standalone_receipts, request: pytest.FixtureReque
     return payload, prefix, caller, target, slot, command, root
 
 
+@pytest.fixture(params=[".git/codex-rig/reports", ".reports/codex"])
+def grouped_review(standalone_receipts, request: pytest.FixtureRequest) -> tuple:
+    """Supply collection and promotion receipts with no directly observed claim."""
+    payload, start, _, caller, _, target, command, _ = standalone_receipts
+    reviews = caller / request.param / "code-review"
+    stage = reviews / "2026-01-02T03-05-05-123456Z-pr-12-child"
+    child = reviews / "pr-12/run-001"
+    child.mkdir(parents=True)
+    identity = {"schema_version": 1, "pr_url": target, "allocated_as": stage.name}
+    (child / "review-entry.json").write_text(json.dumps(identity), encoding="utf-8")
+    collect = command(caller, "collect_pr", f'--target {target} --out "{stage}" --checkout --checkout-mode review', "")
+    grouped = command_record("setup\nallocate", str(stage))
+    promote = command_record("promote\ninspect", f"{child}\nOther output")
+    promote["payload"]["item"]["cwd"] = caller.as_uri()
+    payload["last_assistant_message"] = "Review and remediation are incomplete. Independent review remains pending."
+    return stage, child, [*start, grouped, collect], promote
+
+
+@pytest.mark.integration
+def test_review_collection_recovers_grouped_setup(standalone_receipts, grouped_review) -> None:
+    """Recover a missed promotion only for the collected allocation, without assuming parent authority."""
+    payload, start, _, caller, _, target, command, root = standalone_receipts
+    stage, child, prefix, promote = grouped_review
+    reviews = stage.parent
+    grouped, collect = prefix[-2:]
+    transcript = [*prefix, promote, command_record("inspect")]
+    entry = child / "review-entry.json"
+    identity = json.loads(entry.read_text(encoding="utf-8"))
+    entry.unlink()
+    assert HOOK.evaluate(payload, transcript, root) == {}
+    entry.write_text(json.dumps({**identity, "allocated_as": stage.name + "other"}), encoding="utf-8")
+    assert HOOK.evaluate(payload, transcript, root) == {}
+    entry.write_text(json.dumps({**identity, "pr_url": target.replace("acme", "other")}), encoding="utf-8")
+    assert HOOK.evaluate(payload, transcript, root) == {}
+    entry.write_text(json.dumps(identity), encoding="utf-8")
+    response = HOOK.evaluate(payload, transcript, root)
+    assert response["decision"] == "block"
+    assert "reviewer" in response["reason"]
+    assert "+review" in response["reason"]
+    assert "not new authorization" in response["reason"]
+    other = command(
+        caller, "review_code_safety", f'report-root --checkout "{caller}" --pr-url {target}3', str(reviews.parent)
+    )
+    blocked = "Remediation remains incomplete; zero implemented. First unmet checkpoint: source fetch timed out."
+    assert HOOK.evaluate({**payload, "last_assistant_message": blocked}, transcript, root) == {}
+    pending = "Remediation remains incomplete. Review report validation is still pending."
+    assert HOOK.evaluate(payload, [*start, other, collect, promote], root) == {}
+    assert HOOK.evaluate(payload, [*transcript, other], root) == {}
+    assert HOOK.evaluate({**payload, "last_assistant_message": pending}, transcript, root)["decision"] == "block"
+    assert HOOK.evaluate(payload, [*start, grouped, promote], root) == {}
+    stop = {"type": "response_item", "payload": {"type": "message", "role": "user", "content": "Stop"}}
+    assert HOOK.evaluate(payload, [*prefix, stop, promote], root) == {}
+    failed = command(
+        caller, "collect_pr", f'--target {target} --out "{stage}" --checkout --checkout-mode review', "", 2
+    )
+    assert HOOK.evaluate(payload, [*start, failed, promote], root) == {}
+    assert HOOK.evaluate(payload, [*prefix, failed, promote], root) == {}
+    assert (
+        HOOK.evaluate({**payload, "last_assistant_message": "Which findings should I remediate?"}, transcript, root)
+        == {}
+    )
+    assert HOOK.evaluate({**payload, "stop_hook_active": True}, transcript, root) == {}
+    assert HOOK.evaluate({**payload, "last_assistant_message": "Waiting for your approval."}, transcript, root) == {}
+    complete = command(caller, "find-review-report", f'--complete-run "{child}"', "Validated.")
+    assert HOOK.evaluate(payload, [*transcript, complete], root) == {}
+
+
+@pytest.mark.integration
+def test_grouped_review_replacement(standalone_receipts, grouped_review) -> None:
+    """A replacement must provide its own promotion, even after an earlier successful recovery."""
+    payload, _, _, caller, _, target, command, root = standalone_receipts
+    stage, child, prefix, promote = grouped_review
+    second = stage.with_name(stage.name + "_retry")
+    run = child.with_name("run-002")
+    run.mkdir()
+    identity = {"schema_version": 1, "pr_url": target, "allocated_as": second.name}
+    (run / "review-entry.json").write_text(json.dumps(identity), encoding="utf-8")
+    options = f'--target {target} --out "{second}" --checkout'
+    retry = command(caller, "collect_pr", options, "")
+    failed = command(caller, "collect_pr", options, "", 2)
+    replacement = command_record("promote\ninspect", str(run))
+    replacement["payload"]["item"]["cwd"] = caller.as_uri()
+    first = [*prefix, promote]
+    assert HOOK.evaluate(payload, [*first, failed, replacement], root) == {}
+    assert HOOK.evaluate(payload, [*first, retry, promote], root) == {}
+    assert HOOK.evaluate(payload, [*first, retry, replacement], root)["decision"] == "block"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        pytest.param("Waiting for your decision. Should I review the new head or the old one?", None, id="waiting"),
+        pytest.param("Which head should I review?\n\n1. New head\n2. Old head", None, id="numbered-answers"),
+        pytest.param("**Which head?**\n- New head\n- Old head", None, id="bullet-answers"),
+        pytest.param("Should I wait? Review remains pending.", "block", id="earlier-question"),
+        pytest.param("Checks remaining\n\n1. Review\n2. Validation", "block", id="pending-checks"),
+    ],
+)
+def test_grouped_review_delivered_question(
+    standalone_receipts, grouped_review, message: str, expected: str | None
+) -> None:
+    """Preserve a delivered question without mistaking ordinary status lists for decisions."""
+    payload, *_, root = standalone_receipts
+    _, _, prefix, promote = grouped_review
+    payload["last_assistant_message"] = message
+    assert HOOK.evaluate(payload, [*prefix, promote], root).get("decision") == expected
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("leading", [pytest.param("", id="blank-line"), pytest.param("Other output", id="other-line")])
+def test_grouped_review_requires_first_line(standalone_receipts, grouped_review, leading: str) -> None:
+    """A later path line cannot stand in for the promotion receipt."""
+    payload, _, _, caller, _, _, _, root = standalone_receipts
+    _, child, prefix, _ = grouped_review
+    missed = command_record("inspect\npromote", f"{leading}\n{child}")
+    missed["payload"]["item"]["cwd"] = caller.as_uri()
+    assert HOOK.evaluate(payload, [*prefix, missed], root) == {}
+
+
+@pytest.mark.integration
+def test_grouped_review_late_output(standalone_receipts, grouped_review) -> None:
+    """A late path cannot resurrect the exact run after successful completion."""
+    payload, _, _, caller, _, _, command, root = standalone_receipts
+    _, child, prefix, promote = grouped_review
+    missed = command_record("inspect\npromote", f"Other output\n{child}")
+    missed["payload"]["item"]["cwd"] = caller.as_uri()
+    complete = command(caller, "find-review-report", f'--complete-run "{child}"', "Validated.")
+    failed = command(caller, "find-review-report", f'--complete-run "{child}"', "", 1)
+    sibling = command(caller, "find-review-report", f'--complete-run "{child.parent / "run-002"}"', "Validated.")
+    assert HOOK.evaluate(payload, [*prefix, promote, sibling], root)["decision"] == "block"
+    assert HOOK.evaluate(payload, [*prefix, promote, failed], root)["decision"] == "block"
+    late = command_record("printf", str(child))
+    late["payload"]["item"]["cwd"] = caller.as_uri()
+    assert HOOK.evaluate(payload, [*prefix, missed, complete, late], root) == {}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("separator", [pytest.param(" ", id="spaced"), pytest.param("=", id="equals")])
+def test_grouped_review_direct_promotion(standalone_receipts, grouped_review, separator: str) -> None:
+    """Direct promotions must match the collected stage for either option spelling."""
+    payload, _, _, caller, _, _, command, root = standalone_receipts
+    stage, child, prefix, _ = grouped_review
+    options = f'--skill code-review --root "{stage.parent.parent}" --promote-pr-run{separator}'
+    promote = command(caller, "create_run", f'{options}"{stage}"', str(child))
+    other = command(caller, "create_run", f'{options}"{stage}_other"', str(child))
+    assert HOOK.evaluate(payload, [*prefix, promote], root)["decision"] == "block"
+    assert HOOK.evaluate(payload, [*prefix, other], root) == {}
+
+
 def test_review_before_remediation_checkout(linked_default_remediation) -> None:
     """Continue an admitted nested review before the parent can allocate its delivery checkout."""
     payload, prefix, caller, target, _, command, root = linked_default_remediation

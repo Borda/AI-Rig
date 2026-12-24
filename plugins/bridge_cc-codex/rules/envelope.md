@@ -21,7 +21,7 @@
 > - Label the fragment unverified and use it only to scope a split follow-up, never as findings or a verdict.
 > - Older results without this optional field remain valid; neither envelope schema has an integer version.
 
-> A failed turn loses its candidate answer. Recovery needs a new valid message. A confirmed partial load of project instructions adds a sanitized warning to `findings`, including for successful calls and split scopes. Preserve it until the parent checks the omitted rules. A combined-size notice alone is informational.
+> A failed turn loses its candidate answer. Recovery needs a new valid message. A confirmed partial load of project instructions adds a sanitized warning to `findings`, after the peer's own entries, including for successful calls and split scopes. Preserve it until the parent checks the omitted rules. A combined-size notice alone is informational.
 
 ## Provider stops
 

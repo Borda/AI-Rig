@@ -894,14 +894,15 @@ def test_read_retry_preserves_prior_instruction_warning(tmp_path: Path, monkeypa
     calls = _install_children(
         monkeypatch,
         _child([notice, {"type": "item.completed", "item": second}], timed_out=True),
-        _child([second, third, _answer(_core(findings=["work"])), COMPLETED], returncode=0),
+        _child([second, third, _answer(_core(findings=["work", "more"])), COMPLETED], returncode=0),
     )
     result = bridge_call.run_request(_request(tmp_path, verb="review"))
     assert result["status"] == "complete"
-    first, nested, other, work = result["findings"]
+    # the peer's answer stays at findings[0]; harness warnings follow all of its findings
+    work, more, first, nested, other = result["findings"]
     assert "Loaded only 3 of 10 bytes" in first
     assert "Loaded only 1 of 20 bytes" in nested
     assert "Loaded only 3 of 10 bytes" in other
-    assert work == "work"
+    assert [work, more] == ["work", "more"]
     assert "private" not in str(result["findings"])
     assert len(calls) == 2

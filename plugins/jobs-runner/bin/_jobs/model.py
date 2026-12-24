@@ -111,6 +111,14 @@ class Refused(JobsError):
     """
 
 
+class Overpriced(JobsError):
+    """A rented machine that bills more than was approved, with the hourly rate the provider reported for it."""
+
+    def __init__(self, message: str, *lines: str, rate: float = 0.0) -> None:
+        super().__init__(message, *lines)
+        self.rate = rate
+
+
 @dataclass(frozen=True)
 class Resource:
     """One thing a provider currently lists."""

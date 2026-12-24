@@ -66,6 +66,8 @@ It announces itself: the main conversation sees the skill, and every spawned age
 
 Here is what happens once you approve a standalone run. `batch` allocates the runtime, uploads the approved snapshot, runs any approved setup and the job, downloads listed outputs, and attempts any release it owes. If the helper returns `NEXT=retry`, the skill repeats the same call to resume the existing job.
 
+Before allocating, the skill outlines the runs it intends to make. With two or more, it asks to keep the runtime and holds it for those runs, because Colab may refuse a new one or leave the request pending. It releases after the last planned run, and earlier only when the hardware is very expensive (`A100`, `H100`, `G4`) and the next run is tens of minutes or hours away. A possible later need does not hold a runtime, and a kept runtime bills while idle.
+
 Only one gated call works on a run at a time (`request`, `up`, `sync`, `setup`, `job`, `fetch` and `batch`). A second call answers `LOCKED=1` with `HOLDER=`, a deadline for remote jobs or uploads, and `CHECK_CMD=` for checking assignments. The skill retries its own batch job until its deadline.
 
 Three `LOCKED=1` replies in a row naming other holders, including another batch, end retries, whether they name the same holder or different ones; only a reply without `LOCKED=1` resets the count.
@@ -94,8 +96,6 @@ When spend cannot be read (an unreadable registry record or folder), the limit c
 
 A secret file you name as the env file is redacted from captured output only for values of 8 or more characters. Executed code and output are logged under `~/.config/colab-cli/history/` on your machine.
 
-## Runtimes and cost
-
 ## Keys and secrets
 
 Secure use comes first: **your agent never needs to see a key.**
@@ -108,6 +108,8 @@ Secure use comes first: **your agent never needs to see a key.**
 > The guard reads the text of a tool call, so it is a speed bump and **not a security boundary**: a command written to disguise a path gets through, and it needs Node.js. For a hard guarantee run the agent in a sandbox that cannot read those files. Under Codex it checks shell commands only; on native Windows it has not been run. It is covered by tests; it has not yet been seen blocking a call inside a live Claude Code or Codex session.
 >
 > A secrets file is looked for where the shell would find it: after a plain `cd`, and through an unquoted `*`, `?` or `[...]` pattern. A command too long, or naming too many files, to check within the host's hook time limit is refused. Not followed: a path held in a variable other than `HOME` or printed by another command, `pushd`, `cd` with an option or inside `{` or `if`, `{a,b}` lists, `**` below one level, a path opened by code inside a script, and a copy of a whole folder that holds a store.
+
+## Runtimes and cost
 
 - Each allocation attempt has a name no other holder can carry, the run name, a counter and a random token (`airig-<run>-<n>-x<6 hex digits>`), and a record under `.temp/colab/registry/` before it is requested. Stopping or adopting a runtime by that name can therefore never reach another checkout's runtime or an earlier attempt's. A name an older version wrote without a token is never stopped by name, only by the endpoint its record holds.
 - The helper verifies stops against a server listing. The release verdict covers the whole run, even when `down --name` or hung-job cleanup stops only one allocation. An active registry entry for the run keeps release unverified, and `down --name` prints the stop command for a known runtime it leaves running. The skill follows `NEXT=` and shows the printed stop or check commands if release remains unverified.

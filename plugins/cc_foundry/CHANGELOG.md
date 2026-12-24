@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.94.3
+
+- **Codex calibration and audit briefs**: `/foundry:calibrate` Codex scoring no longer runs as an adversarial review, so its scores are not directly comparable with earlier runs. The low-confidence audit's Codex brief no longer states the prior confidence score or its deductions. Calibration rows now record `codex_scorer`, so earlier review-scored runs are not read as a trend against new ones.
+- **Neutral hypothesis briefs**: `/foundry:investigate` asks Codex to test the top hypothesis as a claim that may hold or fail.
+
 ## 0.94.2
 
 - **Rented-job results are kept**: the session-end sweep now also skips `.temp/jobs-runner/`, where `jobs-runner` saves result files that only another paid run could produce again.

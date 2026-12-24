@@ -544,7 +544,9 @@ archive_paid_source() {
       .agents/plugins/marketplace.json
   ) | (
     cd "$source_root"
-    COPYFILE_DISABLE=1 tar -xf -
+    # The extractor stops at the end-of-archive marker while the writer may still be padding its
+    # last record; closing the pipe then fails the writer and, under pipefail, the whole run.
+    COPYFILE_DISABLE=1 tar -xf - && cat >/dev/null
   )
 }
 

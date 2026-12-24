@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.20.2
+
+- **Less slanted peer requests**: a `review` call now tells the peer that reporting no findings is a valid result, and the advise, review and implement skills tell the caller to state the question and evidence without its own verdict, expected answer or a claim that the work works, to mark unchecked assumptions as unverified, to write no prior confidence score into the brief, and to ask the peer for none.
+- **Peer answer stays first**: truncated-instruction warnings now follow the peer's own findings instead of preceding them, across split scopes too, so whenever the peer returned a finding, the first one is the peer's.
+
 ## 0.20.1
 
 - Split review runs its Git listing from the system `PATH` only, resolved to a full path and stopped with its child processes at the review budget, so a same-named program in the workspace is never run and a stalled listing cannot outlive the budget. A timed-out split review child is stopped through the same process-tree helper.

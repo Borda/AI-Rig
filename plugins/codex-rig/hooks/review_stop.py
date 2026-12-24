@@ -24,6 +24,8 @@ error at an admitted slot. Pause words inside receipt owner IDs or slot paths ar
 the same host output endings. Standalone PR review and remediation bind the invoking checkout's
 report storage to the requested PR. Remediation can resolve storage before admission and bind it at allocation.
 A direct standalone PR promotion can restore missed allocation evidence in the admitted repository's canonical storage.
+When setup commands are grouped, a successful direct review collector and a matching promoted allocation record
+can trigger one diagnostic to recheck authority and ownership. They establish neither a claim nor parent authorization.
 An exact finder can recover a nested linked review's missing promotion receipt when its bounded allocation record
 identifies an observed staging run under the same PR claim.
 An undelivered scope question can recover inventory preparation and question delivery only. The documented incomplete
@@ -291,6 +293,8 @@ def _checked_remediation_run(arguments: list[str], output: str, cwd: str, slot: 
 SLOT_OWNER = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}")
 # A final block ending in a question mark, optionally followed by closing emphasis, code or quote marks.
 TERMINAL_QUESTION = re.compile(r"\?[`*_\"')\]]*$")
+# Free-form answer labels need the preceding question to distinguish a menu from a checklist.
+QUESTION_WITH_CHOICES = re.compile(r"""\?[`*_"')\]]*(?:\s*\n[ \t]*(?:[-*+]|\d+[.)])[ \t]+\S[^\r\n]*){2,}\s*\Z""")
 # Every continuation reason carries the same pause precedence, so no route answers a pending question.
 CONTROLLING_PAUSE = (
     "First honor any user stop, denial, pending question, closed PR or unverified source. If one applies, "
@@ -763,10 +767,10 @@ def _checkout_admission(previous: CheckoutAdmission | None, receipt: CheckoutSlo
     return None
 
 
-def _remediation_collection_target(args: list[str], run: str, number: str, cwd: str) -> str:
-    """Bind a packaged remediation checkout command to this invocation's selected PR and run."""
+def _collection_options(args: list[str]) -> dict[str, str]:
+    """Parse only known checkout options for direct collector receipts."""
     if args.count("--checkout") != 1:
-        return ""
+        return {}
     options: dict[str, str] = {}
     arguments = iter(args)
     for argument in arguments:
@@ -774,8 +778,14 @@ def _remediation_collection_target(args: list[str], run: str, number: str, cwd: 
             continue
         key, sep, value = argument.partition("=")
         if key not in {"--target", "--out", "--checkout-mode", "--timeout-seconds"} or key in options:
-            return ""
+            return {}
         options[key] = value if sep else next(arguments, "")
+    return options
+
+
+def _remediation_collection_target(args: list[str], run: str, number: str, cwd: str) -> str:
+    """Bind a packaged remediation checkout command to this invocation's selected PR and run."""
+    options = _collection_options(args)
     url = options.get("--target", "")
     destination = options.get("--out", "")
     if (
@@ -909,6 +919,8 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
     linked_promotion_pending = False
     remediation_source = checkout_root
     terminal_checkout = ""
+    collected_review: tuple[str, str] | None = None
+    recovered_review = ""
     ordinary_slot = released_slot = review_scope = ""
     diagnostic_index = -1
     diagnostic_run = ""
@@ -1066,6 +1078,19 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
                 diagnostic_reacquired = True
         return True
 
+    def matches_collected_review(destination: str) -> bool:
+        """Bind an unclaimed promotion or completion to the exact collected staging directory."""
+        if not collected_review or owner or slot_receipt_seen:
+            return False
+        stage, target = collected_review
+        number = target.rsplit("/", 1)[-1]
+        parent, _, name = destination.rpartition("/")
+        return (
+            parent == stage.rpartition("/")[0] + f"/pr-{number}"
+            and re.fullmatch(r"run-[0-9]{3,}", name) is not None
+            and _review_allocation_origin(destination, checkout_root, target) == stage
+        )
+
     def rebind_linked_review(destination: str) -> None:
         """Recover a missing promotion receipt using the original allocation identity."""
         nonlocal linked_review_run, linked_promotion_pending
@@ -1110,6 +1135,8 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
             linked_promotion_pending = False
             remediation_source = checkout_root
             terminal_checkout = ""
+            collected_review = None
+            recovered_review = ""
             ordinary_slot = released_slot = review_scope = ""
             diagnostic_index = -1
             diagnostic_run = ""
@@ -1254,7 +1281,15 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
             elif (
                 kind == "message"
                 and data.get("role") == "user"
-                and (runs or historical_pr or early_pr_reports or slot_receipt_seen or queue_calls or queue_processes)
+                and (
+                    runs
+                    or collected_review
+                    or historical_pr
+                    or early_pr_reports
+                    or slot_receipt_seen
+                    or queue_calls
+                    or queue_processes
+                )
             ):
                 # A hook prompt appears as a user message, followed by its host-owned receipt.
                 if (
@@ -1301,7 +1336,15 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
         if index == diagnostic_index and item_type == "HookPrompt":
             continue
         if item_type == "UserMessage":
-            if runs or historical_pr or early_pr_reports or slot_receipt_seen or queue_calls or queue_processes:
+            if (
+                runs
+                or collected_review
+                or historical_pr
+                or early_pr_reports
+                or slot_receipt_seen
+                or queue_calls
+                or queue_processes
+            ):
                 return {}
             continue
         if item_type in {"Reasoning", "AgentMessage"}:
@@ -1417,6 +1460,8 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
         if collector and not {"-h", "--help"}.intersection(args[2:]):
             # A later collector attempt supersedes the previous terminal receipt, even if it fails differently.
             terminal_checkout = ""
+            collected_review = None
+            recovered_review = ""
         slot_helper = bool(args) and _coordinate(args[1], plugin_root) == _coordinate(
             "shared/review_checkout_slot.py", plugin_root
         )
@@ -1444,6 +1489,17 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
                 return {}
         if exit_code != 0 and not (slot_helper or (collector and exit_code == 2)):
             args = []
+        # A batch can print a promotion path. Bind the on-disk allocation as a reminder only.
+        # Neither the path nor the batch exit establishes ownership of an active run.
+        if collected_review and not args and item["status"] == "completed" and exit_code == 0:
+            first = _host_output(output.partition("\n")[0])
+            if (
+                re.fullmatch(r".+[/\\]run-[0-9]{3,}", first)
+                and _command_cwd(item, cwd) == checkout_root
+                and matches_collected_review(destination := _coordinate(first, checkout_root))
+            ):
+                recovered_review = destination
+                continue
         batched_creation = False
         if not args:
             batch_args, batch_output = _linked_worktree_batch(item, output, plugin_root, review_scope)
@@ -1597,6 +1653,22 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
                 pass
             continue
         if collector:
+            if not owner and not slot_receipt_seen and not historical_pr and command_cwd == checkout_root:
+                options = _collection_options(args[2:])
+                url = options.get("--target", "")
+                if (
+                    exit_code == 0
+                    and item["status"] == "completed"
+                    and options.get("--checkout-mode", "review") == "review"
+                    and PR_URL.fullmatch(url)
+                ):
+                    stage = _coordinate(options.get("--out", ""), command_cwd)
+                    parent, _, name = stage.rpartition("/")
+                    if parent in {
+                        checkout_root + "/.git/codex-rig/reports/code-review",
+                        checkout_root + "/.reports/codex/code-review",
+                    } and _pr_stage_name(name, url.rsplit("/", 1)[-1]):
+                        collected_review = stage, url.lower()
             if (
                 remediation_pr is not None
                 and owner == "code-remediate"
@@ -1744,6 +1816,18 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
             if "\n" in report or "\r" in report:
                 return {}
             run = _coordinate(report, command_cwd)
+            if (
+                collected_review
+                and skill == "code-review"
+                and prior == collected_review[0]
+                and command_cwd == checkout_root
+                and item["status"] == "completed"
+                and exit_code == 0
+                and _coordinate(creation.get("--root", ".reports/codex"), command_cwd) == prior.rsplit("/", 2)[0]
+                and matches_collected_review(run)
+            ):
+                recovered_review = run
+                continue
             root = _coordinate(f".reports/codex/{skill}", command_cwd) + "/"
             if review_scope and review_scope != "local" and "--root" not in creation:
                 # The default report root is bound to the original checkout and its admitted PR claim.
@@ -2013,6 +2097,15 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
             else:
                 if "--complete-run" in completion:
                     run = _coordinate(completion["--complete-run"], command_cwd)
+                    # A grouped promotion can go unseen. Retire its collection before any later
+                    # command can print the completed run's path and revive the reminder.
+                    if (
+                        collected_review
+                        and item["status"] == "completed"
+                        and (run == recovered_review or matches_collected_review(run))
+                    ):
+                        collected_review = None
+                        recovered_review = ""
                     if linked_review_command and linked_review_run:
                         rebind_linked_review(run)
                     if runs.get(run) == "code-review" and run not in superseded_reviews:
@@ -2254,6 +2347,25 @@ def evaluate(payload: dict, records: list[dict], plugin_root: str) -> dict:
                 "The checkout slot was acquired before an active run was recorded. This one-time diagnostic grants no "
                 f"authority. {CONTROLLING_PAUSE} Preserve the retained locator and original owner ID. Refresh PR state "
                 "when applicable and resume the existing authorized workflow from its first unmet checkpoint."
+            ),
+        }
+    if recovered_review and collected_review and not owner and not slot_receipt_seen:
+        if (
+            (report_lookup_seen and early_pr_reports != (recovered_review.rsplit("/", 3)[0], collected_review[1]))
+            or QUESTION_WITH_CHOICES.search(message)
+            or re.search(r"\bremediation remains incomplete; zero implemented\b", message, re.I)
+            or any(question.lower() in message.lower() for question in REMEDIATION_QUESTIONS)
+            or len(set(REMEDIATION_MENU_OPTION.findall(message.lower()))) >= 2
+        ):
+            return {}
+        return {
+            "decision": "block",
+            "reason": (
+                f"{UNFINISHED_DIAGNOSTIC}{CONTROLLING_PAUSE} Verify the original invocation, PR state, checkout "
+                "claims and exact collected review before continuing. Collection alone grants no authority. "
+                "For an authorized unfinished review, resume the first unmet checkpoint, dispatch any outstanding "
+                "reviewers and verify the result with --complete-run. Only for an existing explicit +review parent, "
+                "admit the validated result and continue remediation under the original scope."
             ),
         }
     if owner not in runs.values():

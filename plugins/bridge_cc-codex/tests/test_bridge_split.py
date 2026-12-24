@@ -91,7 +91,7 @@ def split(tmp_path: Path) -> Path:
         shutil.copy(_BIN / name, bin_dir / name)
     shutil.copy(_BIN / "bridge_call.py", bin_dir / "bridge_call_runtime.py")
     imports = (
-        "ConfidenceNullReason, _GAP_LINE, read_stored_envelope, "
+        "ConfidenceNullReason, _GAP_LINE, is_harness_warning, read_stored_envelope, "
         "exact_number, require_within, unscored_scope_gap, validate_confidence_fields"
     )
     child = f"if __name__ != '__main__':\n    from bridge_call_runtime import {imports}\nelse:\n"
@@ -201,6 +201,80 @@ class TestRun:
         assert [row["run_id"] for row in output["splits"]] == ["unit-s1", "unit-s2", "unit-s3"]
         assert [item["split"] for item in output["findings"]] == [1, 2, 3]
         assert output["blockers"] == []
+
+    @pytest.mark.parametrize(
+        "warning",
+        [
+            pytest.param(
+                "Project instructions truncated. Loaded only 1 of 2 bytes. "
+                "Parent must check omitted rules against the result and any edits before acceptance.",
+                id="instructions-truncated",
+            ),
+            pytest.param(
+                "Nonblocking result report warning: result report could not be written safely.", id="report-write"
+            ),
+            pytest.param(
+                "Nonblocking health telemetry warning: health record could not be written safely.", id="health-write"
+            ),
+            pytest.param(
+                "Nonblocking result report warning: saved report could not be updated with telemetry warnings.",
+                id="report-update",
+            ),
+        ],
+    )
+    def test_harness_warnings_follow_every_scope_peer_findings(self, split: Path, tmp_path: Path, warning: str) -> None:
+        """A warning from the first scope never takes the place of a later scope's finding."""
+        first = "INVALID " + json.dumps({"findings": [warning]})
+        code, output, _ = _run(split, tmp_path, [first, "beta"])
+        assert code == 0
+        assert output["findings"] == [{"split": 2, "finding": "finding for beta"}, {"split": 1, "finding": warning}]
+
+    def test_two_warnings_of_one_scope_both_survive_after_the_peer_findings(self, split: Path, tmp_path: Path) -> None:
+        """A scope with two warnings keeps both, in their order, behind every peer finding."""
+        health = "Nonblocking health telemetry warning: health record could not be written safely."
+        update = "Nonblocking result report warning: saved report could not be updated with telemetry warnings."
+        first = "INVALID " + json.dumps({"findings": ["peer one", health, update]})
+        code, output, _ = _run(split, tmp_path, [first, "beta"])
+        assert code == 0
+        assert output["findings"] == [
+            {"split": 1, "finding": "peer one"},
+            {"split": 2, "finding": "finding for beta"},
+            {"split": 1, "finding": health},
+            {"split": 1, "finding": update},
+        ]
+
+    def test_every_scope_peer_findings_precede_every_scope_warnings(self, split: Path, tmp_path: Path) -> None:
+        """Scopes that each return an answer and the same warning keep all answers first and both warnings."""
+        warning = "Nonblocking health telemetry warning: health record could not be written safely."
+        tasks = ["INVALID " + json.dumps({"findings": [f"peer {name}", warning]}) for name in ("one", "two")]
+        code, output, _ = _run(split, tmp_path, tasks)
+        assert code == 0
+        assert output["findings"] == [
+            {"split": 1, "finding": "peer one"},
+            {"split": 2, "finding": "peer two"},
+            {"split": 1, "finding": warning},
+            {"split": 2, "finding": warning},
+        ]
+
+    @pytest.mark.parametrize(
+        "peer",
+        [
+            pytest.param("Nonblocking I/O is missing in server.py", id="nonblocking-wording"),
+            pytest.param("Project instructions truncated. The loader drops the tail.", id="truncation-wording"),
+            pytest.param(
+                "Nonblocking health telemetry warning: health record could not be written safely. See loader.py:27.",
+                id="whole-warning-then-comment",
+            ),
+        ],
+    )
+    def test_a_peer_finding_opening_like_a_warning_keeps_its_place(
+        self, split: Path, tmp_path: Path, peer: str
+    ) -> None:
+        """Only a whole harness warning moves back, so a finding that starts with the same words does not."""
+        first = "INVALID " + json.dumps({"findings": [peer]})
+        code, output, _ = _run(split, tmp_path, [first, "beta"])
+        assert code == 0
+        assert output["findings"] == [{"split": 1, "finding": peer}, {"split": 2, "finding": "finding for beta"}]
 
     def test_each_child_gets_the_review_verb_and_its_own_task_and_bounds(self, split: Path, tmp_path: Path) -> None:
         """Every child is a review call with its own task file, the chosen effort and budget, and a distinct run id."""

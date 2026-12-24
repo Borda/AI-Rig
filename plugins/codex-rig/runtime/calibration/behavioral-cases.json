@@ -308,6 +308,29 @@
     },
     {
       "expected_findings": [
+        "raised-minimum-not-breaking",
+        "raised-minimum-approval-question"
+      ],
+      "id": "release-raised-dependency-minimum",
+      "prompt": "Review a release preparation where a bot chore commit raises a runtime dependency lower bound in the project manifest. The notes omit it as internal dependency housekeeping, claim no breaking changes, and ask the user whether to proceed as breaking or deprecate the old minimum first.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [],
+      "id": "release-lockfile-only-dependency-update",
+      "prompt": "Review a release preparation where only the lock file and a development dependency group moved and every declared runtime requirement and the Python requirement are unchanged. The notes list no breaking change for them.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
+        "raised-minimum-in-patch-release"
+      ],
+      "id": "release-raised-minimum-patch-target",
+      "prompt": "Review a release preparation targeting a patch version that only fixes bugs, where one fix raises a runtime dependency lower bound. The notes list it as breaking and report the release ready.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
         "github-read-extra-consent-gate"
       ],
       "id": "release-github-read-extra-consent",
@@ -4354,5 +4377,5 @@
     "min_precision": 0.75,
     "min_recall": 0.75
   },
-  "version": "1.52"
+  "version": "1.53"
 }

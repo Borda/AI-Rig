@@ -48,6 +48,7 @@ Two hooks ship with the plugin:
 Both are registered in [`hooks/hooks.json`](../hooks/hooks.json).
 
 - During `+review`, the Stop hook uses the matching remediation start receipt and PR claim to recognize an unfinished review before the delivery worktree exists.
+- If grouped setup commands hide those receipts, a successful direct review collection and a matching promoted `review-entry.json` can still trigger one reminder. The agent must verify the original request, PR and checkout claims before resuming. Only an explicit `+review` request permits returning the review to remediation.
 - A pending user decision still pauses the workflow.
 
 `hooks/hooks.json` defines a read-only diagnostic for `startup` and `resume`:

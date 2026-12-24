@@ -190,7 +190,9 @@ Runs once the gather envelope is validated and the breaking-waiver gate has sett
   1. **Smooth it out through a deprecation** — keep the old behaviour working with a warning in this release, so the later removal is a scheduled change in the migration guide.
   2. **Proceed as breaking** — only on the user's explicit approval of that symbol, given as an answer in this run; quote it in the row, which then flips to ✓ `approved by user`; the `Findings` table counts that finding as `user-waived`. A changelog line, commit message or PR text is never approval.
 
-`audit` reports each finding with both options and asks no breaking-change or finding-waiver question. `prepare` asks before it writes anything (`modes/prepare.md` Phase 1). An approved breaking change makes the release a major version under the project's SemVer policy.
+**Raised dependency minimum** (`modes/classify-truth-check.md`): not sorted by cause and never a question. The code requires the newer version, so there is nothing to deprecate or approve: row `✓`, listed under ⚠️ Breaking changes. It needs a minor release or above, never a patch (bug-fix) release, and does not by itself force a major one. When the target version is a patch release, replace the `✓` with one `critical` SemVer finding per package: release as minor or above, or restore the old minimum.
+
+`audit` reports each finding with its options and asks no breaking-change or finding-waiver question. `prepare` asks before it writes anything (`modes/prepare.md` Phase 1). An approved breaking change makes the release a major version under the project's SemVer policy.
 
 ### Phase 2: Readiness checks
 

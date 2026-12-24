@@ -17,11 +17,24 @@ import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from types import FrameType
 from typing import Any, NoReturn
 
-from . import approval, campaign, experiments, files, install_hint, journal, ledger, lifecycle, locks, onboarding, warm
+from . import (
+    approval,
+    campaign,
+    experiments,
+    files,
+    grants,
+    install_hint,
+    journal,
+    ledger,
+    lifecycle,
+    locks,
+    onboarding,
+    warm,
+)
 from .drivers import DRIVERS, Runner, make, run_cli
 from .model import PRICE_SLACK, JobsError, Refused, deadline_of, new_name, plain
 from .remote.supervisor import CREDENTIAL_NAME, URL_PASSWORD, value_parts
@@ -148,9 +161,25 @@ def _emit_quietly(lines: Sequence[str]) -> None:
         _emit(*lines)
 
 
+def _path_shaped(value: str, os_name: str) -> bool:
+    r"""Say whether a value is written like an absolute, home or current-folder path of the given system.
+
+    Examples:
+        >>> [_path_shaped(value, "posix") for value in ("/keys", "~/keys", "./keys", "keys", "C:/keys")]
+        [True, True, True, False, False]
+        >>> [_path_shaped(value, "nt") for value in ("C:/keys", r"C:\keys", r"~\keys", r".\keys", "C:keys", "keys")]
+        [True, True, True, True, False, False]
+    """
+    if os_name == "nt":
+        value = value.replace("\\", "/")
+        if PureWindowsPath(value).is_absolute():
+            return True
+    return value.startswith(("/", "~", "./"))
+
+
 def _is_path(value: str) -> bool:
     """Say whether a value is a path that exists here: it names a place, never a secret."""
-    if not value.startswith(("/", "~", "./")):
+    if not _path_shaped(value, os.name):
         return False
     try:
         return Path(value).expanduser().exists()
@@ -232,8 +261,10 @@ def _quote(args: argparse.Namespace, ctx: Context) -> None:
         include_untracked=args.include_untracked,
         idle_stop_s=args.idle_stop,
         keep_warm_s=args.keep_warm,
+        session_usd=args.session_usd,
+        session=_session(ctx),
     )
-    request = campaign.build(scope, driver, ctx.base, ctx.checkout)
+    request = campaign.build(scope, driver, ctx.base, ctx.checkout, ctx.clock.now())
     if request["balance_unknown"]:
         _emit("BALANCE=unknown")
     question = ctx.base / "requests" / f"{request['id']}.question.txt"
@@ -242,8 +273,56 @@ def _quote(args: argparse.Namespace, ctx: Context) -> None:
         f"WORST_USD={campaign.rounded_up(request['runs'] * request['worst_usd'])}",
         f"RUNS={request['runs']}",
         f"QUESTION={question}",
-        "NEXT=ask",
+        # A new total is always the user's to give.
+        *(["NEXT=ask"] if args.session_usd else _asks_or_not(ctx, args.provider, _within(ctx, request))),
     )
+
+
+def _session(ctx: Context) -> str:
+    """Return the id of the agent session this call belongs to, or ""."""
+    return ctx.environ.get("CLAUDE_CODE_SESSION_ID") or ctx.environ.get("CODEX_THREAD_ID") or ""
+
+
+def _within(ctx: Context, request: dict[str, Any]) -> Callable[[dict[str, Any]], list[str]]:
+    """Return the check of a request against a session approval; it gives the line that says what is left."""
+    return lambda grant: [f"SESSION_LEFT_USD={grants.judge(ctx.base, grant, request, ctx.clock.now()):.3f}"]
+
+
+def _asks_or_not(ctx: Context, provider: str, judged: Callable[[dict[str, Any]], list[str]]) -> list[str]:
+    """Return the lines that say whether the user is to be asked, or the session approval covers this."""
+    try:
+        grant = grants.standing(ctx.base, ctx.environ, ctx.home, _session(ctx), provider, ctx.clock.now())
+        if grant is None:
+            return ["NEXT=ask"]
+        return ["APPROVAL=session", *judged(grant), "NEXT=launch"]
+    except Refused as error:
+        return [f"SESSION=not-covered reason={error}", "NEXT=ask"]
+
+
+def _approved(
+    ctx: Context, provider: str, text: str, judged: Callable[[dict[str, Any]], list[str]], offers: bool = False
+) -> tuple[bool, dict[str, Any] | None]:
+    """Require the user's approval of a question, given to it or to the agent session.
+
+    Returns:
+        Whether the question itself was answered for the session, and the session approval that covers it when the
+        question was never put to the user.
+
+    Raises:
+        JobsError: Neither approves it.
+    """
+    try:
+        return approval.check(ctx.environ, ctx.home, text, session=offers), None
+    except approval.NeverAsked as error:
+        # Once the user has seen this question, only its own answer counts, whatever the session approval says.
+        try:
+            grant = grants.standing(ctx.base, ctx.environ, ctx.home, _session(ctx), provider, ctx.clock.now())
+            if grant is None:
+                raise
+            judged(grant)
+        except Refused as why:
+            raise JobsError(str(error), *error.lines, f"SESSION=not-covered reason={why}") from error
+        return False, grant
 
 
 def _next(args: argparse.Namespace, ctx: Context) -> None:
@@ -254,7 +333,20 @@ def _next(args: argparse.Namespace, ctx: Context) -> None:
     )
     request = warm.build(ctx.base, ctx.checkout, entry, _commands(given, ctx), args.fetch or [], ctx.clock.now())
     question = ctx.base / "requests" / f"{request['id']}.question.txt"
-    _emit(f"REQUEST={request['id']}", f"JOB={request['on']}", f"QUESTION={question}", "NEXT=ask")
+    then = _asks_or_not(ctx, entry["provider"], _on_machine(ctx, entry, request))
+    _emit(f"REQUEST={request['id']}", f"JOB={request['on']}", f"QUESTION={question}", *then)
+
+
+def _on_machine(ctx: Context, entry: dict[str, Any], request: dict[str, Any]) -> Callable[[dict[str, Any]], list[str]]:
+    """Return the check of a further experiment on a machine against a session approval."""
+
+    def judged(grant: dict[str, Any]) -> list[str]:
+        if entry.get("session") != _session(ctx):
+            raise Refused("the machine belongs to another agent session")
+        grants.judge_machine(grant, entry, request)
+        return []
+
+    return judged
 
 
 def _continue(args: argparse.Namespace, ctx: Context, request: dict[str, Any]) -> int:
@@ -262,12 +354,13 @@ def _continue(args: argparse.Namespace, ctx: Context, request: dict[str, Any]) -
     started = ctx.clock.now()
     if args.job not in (None, 1):
         raise JobsError("a request for a further experiment has one command; leave --job out")
-    approval.check(ctx.environ, ctx.home, warm.question(request))
     try:
         entry = _entry(ctx, request["on"])
     except JobsError as error:
         if "RELEASE=none-held" not in error.lines:
             raise
+        last = ledger.closed_record(ctx.base, request["on"]) or {}
+        _approved(ctx, request["provider"], warm.question(request), _on_machine(ctx, last, request))
         if not campaign.unused(ctx.base, request):
             raise JobsError(
                 f"{request['on']} has ended, and this approval was handed to it already; `jobs-runner wait "
@@ -277,8 +370,8 @@ def _continue(args: argparse.Namespace, ctx: Context, request: dict[str, Any]) -
             ) from error
         # Its approval was not touched, but there is no machine left that it could be used for.
         raise Refused(f"{request['on']} has ended; quote a new job", *error.lines, "REFUSED=ended") from error
-    session = ctx.environ.get("CLAUDE_CODE_SESSION_ID") or ctx.environ.get("CODEX_THREAD_ID") or ""
-    if entry.get("session", "") != session:
+    _approved(ctx, entry["provider"], warm.question(request), _on_machine(ctx, entry, request))
+    if entry.get("session", "") != _session(ctx):
         raise Refused(f"{request['on']} belongs to another agent session", "REFUSED=session")
     driver = lifecycle.scoped(_budgeted(ctx, entry["provider"], started + CALL_LIMIT_S), entry)
     try:
@@ -413,6 +506,28 @@ def _watch(ctx: Context, provider: str, name: str) -> None:
         ctx.clock.sleep(0.2)
 
 
+def _one_launch(ctx: Context, request: dict[str, Any]) -> Callable[[dict[str, Any]], list[str]]:
+    """Return the check of one launch against a session approval: the launches before it are in the records already."""
+    return _within(ctx, {**request, "runs": 1})
+
+
+def _before_create(
+    ctx: Context, provider: str, name: str, grant: dict[str, Any] | None, counted: dict[str, Any] | None
+) -> None:
+    """Do what must hold between a job's record and its create.
+
+    ``grant`` is the session approval the job starts under without a question, which must still stand. ``counted`` is
+    the one whose total the job counts toward. A job of the question itself has only the second: the user approved it by
+    name, so the end of the session approval does not stop it, and the total does.
+    """
+    why = grants.ended(ctx.base, grant, ctx.clock.now()) if grant else ""
+    if why:
+        raise Refused(f"{why}, nothing was launched", "REFUSED=session-ended")
+    if counted:
+        grants.hold(ctx.base, counted, ctx.clock.now())
+    _watch(ctx, provider, name)
+
+
 def _launch(args: argparse.Namespace, ctx: Context) -> int:
     further = warm.load(ctx.base, args.request, ctx.checkout)
     if further is not None:
@@ -420,7 +535,14 @@ def _launch(args: argparse.Namespace, ctx: Context) -> int:
     # Counted from the start: packing and pricing use this call's time too.
     started = ctx.clock.now()
     request, archive = campaign.load(ctx.base, args.request, ctx.checkout)
-    approval.check(ctx.environ, ctx.home, campaign.question(request))
+    offers = bool(request.get("session_usd"))
+    whole, grant = _approved(
+        ctx, request["provider"], campaign.question(request), _one_launch(ctx, request), offers=offers
+    )
+    # The jobs of the question itself count toward the total it named, also once the approval of later ones has ended.
+    counted = request if whole else grant
+    own = whole and request["session"] == _session(ctx)
+    later = bool(grant) or (own and not grants.ended(ctx.base, request, started))
     driver = replace(make(request["provider"], ctx.run), now=ctx.clock.now, until=started + CALL_LIMIT_S)
     # The question names the default image by the stored text, so that text must still be the driver's.
     if not request["image"] and request.get("default_image") != driver.default_image:
@@ -476,7 +598,9 @@ def _launch(args: argparse.Namespace, ctx: Context) -> int:
             "outputs": list(spec.outputs),
             "checkout": str(ctx.checkout),
             # Ties the resource to the agent session, so that session's end can remove it.
-            "session": ctx.environ.get("CLAUDE_CODE_SESSION_ID") or ctx.environ.get("CODEX_THREAD_ID") or "",
+            "session": _session(ctx),
+            # What the session approval has left is added up from these.
+            **({"grant": counted["id"], "worst_usd": request["worst_usd"]} if counted else {}),
         }
         # Owned from the moment it has a name, so no interrupt falls between the create and the note of it.
         ctx.owned[:] = [(driver, {"name": spec.name, "provider": driver.name})]
@@ -486,7 +610,7 @@ def _launch(args: argparse.Namespace, ctx: Context) -> int:
             spec,
             meta,
             ctx.clock,
-            recorded=lambda name: _watch(ctx, driver.name, name),
+            recorded=lambda name: _before_create(ctx, driver.name, name, grant, counted),
             since=started,
             approved={"scope": request.get("scope", {}), "account": request.get("account", "")},
         )
@@ -523,6 +647,7 @@ def _launch(args: argparse.Namespace, ctx: Context) -> int:
             f"DEADLINE={spec.deadline}",
             f"COMMAND={job}",
             f"LAUNCHES_LEFT={campaign.unused(ctx.base, request)}",
+            *(["APPROVAL=session"] if later else []),
             *[f"WARN={note}" for note in entry.get("notes", [])],
         )
     except BaseException:
@@ -729,6 +854,8 @@ def _cleanup(args: argparse.Namespace, ctx: Context) -> int:
     if args.only:
         return _cleanup_only(args.only, ctx)
     clean = not _unreadable(ctx)
+    # First, so that no session starts another job while the open ones are removed.
+    clean = _end_approvals(ctx, sorted(DRIVERS)) and clean
     used = ledger.providers(ctx.base)
     until = ctx.clock.now() + CALL_LIMIT_S
     for name in sorted(DRIVERS):
@@ -846,6 +973,11 @@ def _status(_args: argparse.Namespace, ctx: Context) -> int:
         keys = ("name", "provider", "id", "state", "deadline", "session", "request")
         _emit("OPEN=" + json.dumps({k: entry.get(k) for k in keys}))
     _emit(f"OPEN_COUNT={len(entries)}")
+    try:
+        for grant in grants.listed(ctx.base, ctx.environ, ctx.home, ctx.clock.now()):
+            _emit("SESSION_APPROVAL=" + json.dumps(grant))
+    except Refused as error:
+        _emit(f"WARN=the session approvals cannot be listed: {error}")
     # Only warned of here: this command may run where nothing it starts could reach a provider.
     _unreadable(ctx)
     for entry in entries:
@@ -857,6 +989,28 @@ def _status(_args: argparse.Namespace, ctx: Context) -> int:
         elif lifecycle.watchdog_gone(ctx.base, name):
             _emit(f"WARN={name} has no running watchdog; run sweep to start one")
     return 0
+
+
+def _end_approvals(ctx: Context, providers: list[str], session: str = "") -> bool:
+    """End the session approvals of one agent session, or of every one, and say whether that could be stored."""
+    try:
+        grants.revoke(ctx.base, ctx.clock.now(), providers, session)
+    except OSError as error:
+        _emit(f"WARN=the session approvals could not be ended ({plain(str(error))}); they may still start jobs")
+        return False
+    _emit(f"SESSION_APPROVALS=ended providers={','.join(providers)} sessions={session or 'all'}")
+    return True
+
+
+def _revoke(args: argparse.Namespace, ctx: Context) -> int:
+    """End session approvals: this agent session's, or every one.
+
+    Jobs that run already go on.
+    """
+    session = "" if args.all else _session(ctx)
+    if not session and not args.all:
+        raise JobsError("no agent session id here; use --all to end every session approval")
+    return 0 if _end_approvals(ctx, [args.provider] if args.provider else sorted(DRIVERS), session) else 3
 
 
 def _question(args: argparse.Namespace, ctx: Context) -> int:
@@ -936,6 +1090,12 @@ def parser() -> argparse.ArgumentParser:
         default=0,
         help="after the command, wait this many seconds for each further experiment (modal)",
     )
+    quote.add_argument(
+        "--session-usd",
+        type=float,
+        default=0,
+        help="also offer to approve this agent session on this provider, up to this total for 24 hours",
+    )
     quote.add_argument("--image", default="")
     quote.add_argument("--command", action="append", help="bash command to run; repeat for more commands")
     quote.add_argument("--script", action="append", help="bash script file to run; repeatable")
@@ -978,6 +1138,9 @@ def parser() -> argparse.ArgumentParser:
     which.add_argument("--only", action="append", help="only the job with this name; repeatable")
     commands.add_parser("status", help="list open ledger entries")
     commands.add_parser("rearm", help="start a new watchdog for every open job whose own has gone")
+    revoke = commands.add_parser("revoke", help="end the session approval of this agent session")
+    revoke.add_argument("--provider", choices=sorted(DRIVERS), help="only the one for this provider")
+    revoke.add_argument("--all", action="store_true", help="those of every agent session")
     commands.add_parser("question", help="print a request's approval question").add_argument("request")
     commands.add_parser("log", help="print the end of a job's saved output").add_argument("job")
     commands.add_parser("doctor", help="check one provider's CLI and sign-in").add_argument(
@@ -1005,6 +1168,7 @@ _COMMANDS = {
     "doctor": _doctor,
     "init": _init,
     "question": _question,
+    "revoke": _revoke,
     "log": _log,
 }
 

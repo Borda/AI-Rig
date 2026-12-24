@@ -21,7 +21,7 @@ Write for reader, not commit author.
 | Deprecated items | Name old API and replacement; omit removal version if unknown |
 | Removed items | State deprecated-since version and migration target; scheduled removal of an already-deprecated API → listed under the guide's Scheduled changes, calm and reassuring (planned, announced earlier, replacement ready, a final reminder), never alarm |
 
-> **Breaking vs Deprecated**: Normal flow is deprecate → announce removal version → Removed. Breaking Changes = rare case where **public API or user-facing behaviour** breaks **immediately** on upgrade, no prior warning, no fallback — including dependency version incompatibilities affecting users directly. Private API and test changes never Breaking Changes. Old behaviour still works (even with deprecation warning) → belongs in Deprecated, not here. When in doubt, not Breaking Changes
+> **Breaking vs Deprecated**: Normal flow is deprecate → announce removal version → Removed. Breaking Changes = rare case where **public API or user-facing behaviour** breaks **immediately** on upgrade, no prior warning, no fallback — including dependency version incompatibilities affecting users directly. A raised runtime dependency minimum is always Breaking Changes: it cannot be deprecated first. Private API and test changes never Breaking Changes. Old behaviour still works (even with deprecation warning) → belongs in Deprecated, not here. When in doubt, not Breaking Changes
 
 Bad/good examples:
 

@@ -7,6 +7,7 @@ listing is unknown, never clean: the entry stays open and the caller prints the 
 from __future__ import annotations
 
 import contextlib
+import math
 import os
 import threading
 import time
@@ -19,6 +20,7 @@ from . import experiments, files, ledger, locks
 from .drivers.base import CREATE_TIMEOUT_S, Driver, NoContainer
 from .model import (
     JobsError,
+    Overpriced,
     Refused,
     Resource,
     Spec,
@@ -206,16 +208,25 @@ def _proof(driver: Driver, entry: dict[str, Any], before: str | None, seen: bool
     return standing
 
 
-def _stranger(driver: Driver, name: str, account: str | None) -> dict[str, Any]:
-    """Return the record of a listed job this machine has none for, with the account it was listed under."""
+def _stranger(base: Path, driver: Driver, name: str, account: str | None) -> dict[str, Any]:
+    """Return the record of a listed job this machine has no open one for, with the account it was listed under.
+
+    A job recorded as ended that lists again goes on counting toward the session approval it ran under.
+    """
     entry: dict[str, Any] = {"name": name, "provider": driver.name, "listed": True}
+    known = ledger.closed_record(base, name) or {}
+    entry.update({key: known[key] for key in ("grant", "worst_usd", "price_hour", "created_at") if key in known})
+    # What it ran under can no longer be read, so no total that may hold it is known.
+    lost = ["grant"] if ledger.lost(known, {"grant"}) or (not known and ledger.closed_path(base, name).exists()) else []
+    if lost:
+        entry["damaged"] = lost
     if account:
         entry["account"] = account
     # Where it was listed: only a listing under the same scope can later say it is gone.
     try:
         scope = driver.scope()
     except JobsError:
-        entry["damaged"] = ["scope"]
+        entry["damaged"] = sorted({"scope", *lost})
     else:
         if any(scope.values()):
             entry["scope"] = scope
@@ -520,7 +531,7 @@ def sweep(base: Path, driver: Driver, clock: Clock) -> Outcome:
         if not item.live:
             continue
         # The recorded entry keeps its session and request, also when this stop fails and it is saved again.
-        entry = _load(base, item.name, driver.name) or _stranger(driver, item.name, before)
+        entry = _load(base, item.name, driver.name) or _stranger(base, driver, item.name, before)
         # The listed id stands in where the record holds none, so an order given by id is found too.
         if deadline_of(item.name) < now or _ordered(base, {**entry, "id": item.id}, now):
             stopped = isolated(item.name, lambda: teardown(base, driver, {**entry, "id": item.id}, "swept", clock))
@@ -608,7 +619,7 @@ def remove(base: Path, driver: Driver, resource_id: str, clock: Clock) -> Outcom
     if not deadline_of(found.name):
         raise JobsError(f"{resource_id} was not created by jobs-runner; remove it with the provider's own tool")
     ledger.order_removal(base, found.name, "removed")
-    entry = _load(base, found.name, driver.name) or _stranger(driver, found.name, account)
+    entry = _load(base, found.name, driver.name) or _stranger(base, driver, found.name, account)
     entry = {**entry, "id": found.id}
     return teardown(base, driver, entry, "removed", clock)
 
@@ -856,6 +867,9 @@ def launch(
         raise Refused(str(error), *error.lines, "RELEASE=none-held") from error
     except BaseException as error:
         entry["create_ended_at"] = clock.now()
+        if isinstance(error, Overpriced):
+            # What it cost until it is gone is counted at the rate it bills.
+            entry["price_hour"] = error.rate
         outcome = teardown(base, driver, entry, "create-failed", clock)
         if isinstance(error, JobsError):
             raise type(error)(str(error), f"JOB={spec.name}", *error.lines, *outcome.lines) from error
@@ -921,7 +935,7 @@ def _close(base: Path, entry: dict[str, Any], state: str, now: float) -> None:
         OSError: The record could not be written.
         ValueError: It holds what cannot be written.
     """
-    ledger.close(base, {**_with_report(base, entry, state), "state": state, "ended_at": int(now)})
+    ledger.close(base, {**_with_report(base, entry, state), "state": state, "ended_at": math.ceil(now)})
 
 
 def _with_report(base: Path, entry: dict[str, Any], state: str) -> dict[str, Any]:
@@ -1043,8 +1057,9 @@ def watchdog_lock(base: Path, name: str) -> Path:
 def watchdog_gone(base: Path, name: str) -> bool:
     """Say whether an open job has no watchdog process behind it.
 
-    A live watchdog holds its lock, and the system frees the lock the moment the process ends: a busy one is never taken
-    for dead, and a killed or restarted one is seen at once. A record made by a sweep or a removal never had one.
+    A live watchdog holds its lock, and the system frees the lock when the process ends: a busy one is never taken for
+    dead, and a killed one is seen by the next look, on Windows a moment later. A record made by a sweep or a removal
+    never had one.
     """
     try:
         if locks.held(watchdog_lock(base, name)):

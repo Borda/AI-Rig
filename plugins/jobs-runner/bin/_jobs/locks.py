@@ -1,8 +1,8 @@
 """Hold a file lock that the operating system drops when its process ends, however it ends.
 
-A held lock therefore proves a live process, with no age to guess: a hard kill or a restart frees it at once. The same
-lock keeps two processes from writing one job's record at the same time. Descriptors are not inherited, so a provider
-client started by the holder never keeps the lock after it.
+A held lock therefore proves a live process, with no age to guess: a hard kill or a restart frees it, on Windows a
+moment after the process ended. The same lock keeps two processes from writing one job's record at the same time.
+Descriptors are not inherited, so a provider client started by the holder never keeps the lock after it.
 """
 
 from __future__ import annotations

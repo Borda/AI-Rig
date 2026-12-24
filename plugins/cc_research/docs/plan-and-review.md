@@ -115,6 +115,7 @@ Notable checks:
 
 - C13 flags a `scope_files` overlap with the metric or guard scripts as high severity.
 - C9b validates `metric_repeats` and `min_delta_pct`, and adds a low advisory when a `perf` or `ml` strategy measures one sample per iteration. The advisory never becomes a Required Change, because repeated runs are a cost you opt into.
+- A Codex reply that only disputes one of the judge's listed findings is shown under `Codex Review` and changes no finding, count or verdict.
 - When the Codex adversarial review ends on a harness-classified `quota-exhausted` bridge fault (read from the incident file, never the verdict text), the judge records `codex-blocked:quota` in the report's `Codex:` header field, does not retry, and finishes the review without Codex.
 - A `{field}` token in the `## Config` block is flagged high, because `run` does not substitute it, and the dry run skips a command that contains one.
 

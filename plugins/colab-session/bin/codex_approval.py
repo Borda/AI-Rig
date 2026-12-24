@@ -31,6 +31,7 @@ class CodexState(str, Enum):
     """Possible outcomes of reading the approval evidence."""
 
     APPROVED = "approved"
+    APPROVED_SESSION = "approved-session"
     DECLINED = "declined"
     MISSING = "missing"
     INVALID = "invalid"
@@ -44,6 +45,8 @@ class CodexAnswer:
 
     state: CodexState
     reason: str
+    #: Whether the question was put to the user at all; tells a missing answer from a question never asked.
+    asked: bool = False
 
 
 @dataclass
@@ -88,14 +91,16 @@ def _spawned(record: dict[str, Any]) -> bool:
     return isinstance(subagent, dict) and isinstance(subagent.get("thread_spawn"), dict)
 
 
-def _matching_questions(arguments: dict[str, Any], question: str, line: int) -> dict[int, _Asked]:
-    """Keep every matching title at its original index, noting whether it offered exactly Approve and Decline.
+def _matching_questions(
+    arguments: dict[str, Any], question: str, line: int, options: tuple[str, ...]
+) -> dict[int, _Asked]:
+    """Keep every matching title at its original index, noting whether it offered exactly the expected options.
 
     An ask with changed, missing or malformed options still counts as the newest ask: its reply must be able to replace
     an older approval.
     """
     return {
-        index: _Asked(line, item.get("options") == ["Approve", "Decline"])
+        index: _Asked(line, item.get("options") == list(options))
         for index, item in enumerate(arguments["questions"])
         if isinstance(item, dict) and item.get("title") == question
     }
@@ -130,13 +135,14 @@ def _user_replies(item: dict[str, Any], question: str) -> Iterator[tuple[str, in
             yield call_id, index, answer
 
 
-def _read_rollout(rollout: BinaryIO, question: str) -> CodexAnswer:
+def _read_rollout(rollout: BinaryIO, question: str, options: tuple[str, ...]) -> CodexAnswer:
     """Track replies to prior matching questions and reject an approval superseded by a pending ask."""
     calls: dict[str, dict[int, _Asked]] = {}
     questions: list[_Asked] = []
     repeated_ids: set[str] = set()
     latest: tuple[str, _Asked, str] | None = None
     unread = False
+    approvals = options[:-1]
     for line, raw in enumerate(rollout):
         record = _decode(raw)
         if not isinstance(record, dict):
@@ -158,7 +164,7 @@ def _read_rollout(rollout: BinaryIO, question: str) -> CodexAnswer:
             # A reused call ID cannot distinguish which call the user answered.
             if call_id in calls:
                 repeated_ids.add(call_id)
-            matches = _matching_questions(arguments, question, line)
+            matches = _matching_questions(arguments, question, line, options)
             calls[call_id] = matches
             # Keep pending questions even when a later call reuses their ID.
             questions.extend(matches.values())
@@ -174,31 +180,48 @@ def _read_rollout(rollout: BinaryIO, question: str) -> CodexAnswer:
                 latest = call_id, asked, answer
                 unread = False
 
-    if unread and latest is not None and latest[2] == "Approve":
+    if unread and latest is not None and latest[2] in approvals:
         return CodexAnswer(CodexState.INVALID, "A later line of the Codex transcript cannot be read.")
     if latest is None or latest[0] in repeated_ids:
-        return CodexAnswer(CodexState.MISSING, "The Codex transcript has no matching user answer.")
+        return CodexAnswer(CodexState.MISSING, "The Codex transcript has no matching user answer.", bool(questions))
     _, asked, answer = latest
     if not asked.standard_options:
-        return CodexAnswer(CodexState.INVALID, "The recorded question options differ from Approve and Decline.")
-    if answer == "Decline":
+        return CodexAnswer(CodexState.INVALID, f"The recorded question options differ from {_named(options)}.")
+    if answer == options[-1]:
         return CodexAnswer(CodexState.DECLINED, "The user declined the Colab request.")
-    if answer != "Approve":
-        return CodexAnswer(CodexState.INVALID, "The recorded answer differs from Approve and Decline.")
+    if answer not in approvals:
+        return CodexAnswer(CodexState.INVALID, f"The recorded answer differs from {_named(options)}.")
     # An unanswered ask of the same words in the same call stands as late as any other, so it blocks the approval too.
     if any(other is not asked and other.line >= asked.line and not other.answered for other in questions):
-        return CodexAnswer(CodexState.MISSING, "A newer matching question has no user answer yet.")
-    # Two asks of the same words in one reply: any answer but Approve to the other one refuses, whatever the order.
-    if any(
-        other is not asked and other.line >= asked.line and other.answered and other.answer != "Approve"
-        for other in questions
-    ):
+        return CodexAnswer(CodexState.MISSING, "A newer matching question has no user answer yet.", True)
+    # Two asks of the same words in one reply: any answer but an approval to the other one refuses, whatever the order.
+    twins = [other.answer for other in questions if other is not asked and other.line >= asked.line and other.answered]
+    if any(other not in approvals for other in twins):
         return CodexAnswer(CodexState.DECLINED, "A matching question at the same or a newer position was not approved.")
+    # The narrower of two approvals is the one that both gave.
+    if all(given != "Approve" for given in [answer, *twins]):
+        return CodexAnswer(CodexState.APPROVED_SESSION, "The user approved the question for the agent session.")
     return CodexAnswer(CodexState.APPROVED, "The user approved the exact Colab question.")
 
 
-def read_answer(environ: Mapping[str, str], home: Path, question: str) -> CodexAnswer:
-    """Return the Codex thread's evidence for the exact Colab question."""
+def _named(options: tuple[str, ...]) -> str:
+    """Join the option labels for a sentence.
+
+    Examples:
+        >>> _named(("Approve", "Decline")), _named(("Approve", "Approve agent session", "Decline"))
+        ('Approve and Decline', 'Approve, Approve agent session and Decline')
+    """
+    return f"{', '.join(options[:-1])} and {options[-1]}"
+
+
+def read_answer(
+    environ: Mapping[str, str], home: Path, question: str, options: tuple[str, ...] = ("Approve", "Decline")
+) -> CodexAnswer:
+    """Return the Codex thread's evidence for the exact question, asked with exactly these options.
+
+    The last option refuses. ``Approve`` approves what the question shows; any other option in between approves it for
+    the agent session and is reported as ``APPROVED_SESSION``.
+    """
     thread_id = environ.get("CODEX_THREAD_ID")
     if not isinstance(thread_id, str) or not _THREAD_ID.fullmatch(thread_id):
         return CodexAnswer(CodexState.NO_SESSION, "There is no usable Codex thread ID.")
@@ -209,7 +232,7 @@ def read_answer(environ: Mapping[str, str], home: Path, question: str) -> CodexA
         path = _newest_rollout(codex_home / "sessions", thread_id)
         if path is not None:
             with path.open("rb") as rollout:
-                return _read_rollout(rollout, question)
+                return _read_rollout(rollout, question, options)
     except (OSError, ValueError, TypeError, RecursionError):
         return CodexAnswer(CodexState.NO_TRANSCRIPT, "The Codex transcript could not be read.")
     return CodexAnswer(CodexState.NO_TRANSCRIPT, "No matching Codex transcript was found.")

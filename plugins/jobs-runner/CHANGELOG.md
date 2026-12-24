@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0
+
+- **One approval for the agent session**: `quote --session-usd TOTAL` adds the answer `Approve agent session` to the approval question. Later jobs on that provider then start without a question, with any command, GPU and image, until the total is used, the session ends or 24 hours pass. A secret, an upload path, untracked files or an untracked script that the question did not show, another account or another provider still ask, and a job you answered with anything but an approval does not start. `status` shows what is left and `jobs-runner revoke` ends it. Without the option every job is asked for as before.
+- **Session cleanup on native Windows**: what the cleanup started at session start or end did is now written to the result file that the message names. Before, that file stayed empty, so a removal that failed in the background went unseen.
+- **Windows paths in credential variables**: a command that names the folder or file a variable such as `GOOGLE_APPLICATION_CREDENTIALS` points at is no longer refused as holding a secret when the path is written the Windows way, such as `C:\keys\app.json`.
+
 ## 0.1.0
 
 - **First release**: run one bounded job on Modal, a RunPod community pod or a Vast.ai instance from Claude Code or Codex, with the skills `run`, `setup` and `cleanup`. The job's output is saved on your machine, and a release is reported only when the provider listing no longer shows the resource.

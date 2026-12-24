@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.42.1
+
+- **Neutral judge brief**: `/research:judge` names the program file it pinned and hands Codex its top findings as unverified. A reply that only disputes one of them is shown under Codex Review and changes no count or verdict.
+- **Campaigns use an approved agent session**: when you approved the agent session for Modal in `jobs-runner` and the whole `--compute=jobs` campaign fits what is left of its total, the campaign starts without a question of its own and tells you its worst case, what is left and the number of measurements.
+
 ## 0.42.0
 
 - **Rented compute for campaigns**: `/research:run --compute=jobs` (or `compute: jobs`) measures each iteration on a Modal machine through the `jobs-runner` plugin, after one question that states the cost cap (`jobs_cap_usd`), every command whole and what is uploaded at each measurement (the whole checkout, or `jobs_upload`); a campaign whose question would not fit is refused at quote, and a resume asks again. No run starts renting unless asked to. Interrupting a measurement stops its rented machine and shows whether the release was proven, a config changed after the approval is refused, and only the metric, guard and setup output is copied from the fetched files.

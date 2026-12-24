@@ -27,7 +27,7 @@ Read-only adversarial release-readiness audit of one part of a release range. Wo
 
 Check specifically: (1) do public docs/examples touched or implied by this part still match current default behavior — not just changed files, but examples elsewhere in docs/ that call the same code path; (2) does the migration guide (if any) place new behavior under the correct version step, not backported into an earlier historical entry; (3) does the changelog/PR narrative account for every commit in range that touches this part's files, including ones bundled into another PR; (4) any new or changed optional dependency reaching a platform without a recorded review/disposition.
 
-You are read-only and must not create files: return every finding in your result with its severity (critical, high, medium, low), its origin (`range` when this part's changed lines introduce or affect the cause, or it concerns what the release ships or claims; `pre-existing` when the cause sits only in unchanged code; unsure → `range`) and exact file:line evidence, plus your confidence.
+You are read-only and must not create files: return every finding in your result with its severity (critical, high, medium, low), its origin (`range` when this part's changed lines introduce or affect the cause, or it concerns what the release ships or claims; `pre-existing` when the cause sits only in unchanged code; unsure → `range`) and exact file:line evidence.
 ```
 
 A wave runner subagent makes the bridge calls, so the waves overlap gather and the readiness checks instead of holding the main thread. Spawn it in the fan-out response, with every `<...>` expanded to its literal value (`<FIRST_WAVE>` = `1`, `<DIGEST_ARG>` empty):

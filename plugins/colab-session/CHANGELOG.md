@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- **One runtime serves all planned runs**: before allocating, the run skill now outlines the runs it intends to make and, with two or more, asks to keep the runtime for them instead of releasing and allocating again, which Colab may refuse or leave pending. It releases after the last planned run, and between runs only for very expensive hardware (`A100`, `H100`, `G4`) with a wait of tens of minutes or more. A possible later need does not hold a runtime. A kept runtime bills while idle.
+
 ## 0.5.0
 
 - **Keys stay out of the conversation**: a secret guard hook, on by default in Claude Code and Codex, blocks the common tool calls that would open a credential store such as the Colab or Google Cloud sign-in, or a secrets file such as `.env`, dump the environment or run a command that prints a key, including echoing a variable whose name holds a credential word such as `TOKEN`, `SECRET` or `PASSWD`, in any case, or reading the Hugging Face token store. Without Node.js the guard is off, and Codex says so at session start, also on native Windows. It is a speed bump, not a security boundary. It looks for a secrets file where the shell would find it, also after a plain `cd` or through a `*`, `?` or `[...]` pattern, refuses a recursive search from a folder that holds a credential store, and refuses a command too long to check in time with a request to split it.

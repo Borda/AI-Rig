@@ -91,6 +91,8 @@ TERMINAL_RECORDS = ("publication.json", "result.json")
 OFFER_FIELDS = {"checkout", "branch", "common_dir", "url", "ref", "source_oid", "expected_oid"}
 FAILED_QUALITY_GATES_FIELD = "failed_quality_gates_sha256"
 EXPLICIT_RESULT_FIELD = "explicit_result_sha256"
+MERGE_RECOVERY_FIELD = "merge_recovery_sha256"
+MERGE_RECOVERY_FILE = "publication-merge-recovery.json"
 ADVISORY_QUALITY_GATES = {"lint", "format", "types", "tests"}
 GITHUB_URL = re.compile(r"https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9_.-]+\.git")
 GIT_OID = re.compile(r"[0-9a-f]{40}")
@@ -137,7 +139,7 @@ def valid_offer_fields(offer: dict) -> bool:
             offer.keys() == OFFER_FIELDS | {field}
             and isinstance(offer[field], str)
             and DIGEST.fullmatch(offer[field]) is not None
-            for field in (FAILED_QUALITY_GATES_FIELD, EXPLICIT_RESULT_FIELD)
+            for field in (FAILED_QUALITY_GATES_FIELD, EXPLICIT_RESULT_FIELD, MERGE_RECOVERY_FIELD)
         )
     )
 
@@ -152,6 +154,7 @@ def read_offer(run: Path, digest: str) -> dict[str, str]:
         not isinstance(offer, dict)
         or not valid_offer_fields(offer)
         or (EXPLICIT_RESULT_FIELD in offer and run.name != REQUEST_DIRECTORY)
+        or (MERGE_RECOVERY_FIELD in offer and run.name != REQUEST_DIRECTORY)
         or (FAILED_QUALITY_GATES_FIELD in offer and run.name not in POST_DELIVERY_DIRECTORIES)
         or (run.name == RECOVERY_DIRECTORY and "after_push" in offer)
         or any(not isinstance(value, str) or not value for value in offer.values())
@@ -862,6 +865,38 @@ def requested_delivery(run: Path, offer: dict[str, str], *, verify_checkout: boo
         raise ValueError("publication-offer-invalid")
     if EXPLICIT_RESULT_FIELD in offer and (run.name != REQUEST_DIRECTORY or not valid_offer_fields(offer)):
         raise ValueError("publication-offer-invalid")
+    if MERGE_RECOVERY_FIELD in offer:
+        if run.name != REQUEST_DIRECTORY or not valid_offer_fields(offer):
+            raise ValueError("publication-offer-invalid")
+        raw = _read_record(run, MERGE_RECOVERY_FILE, limit=REPORT_LIMIT)
+        if hashlib.sha256(raw).hexdigest() != offer[MERGE_RECOVERY_FIELD]:
+            raise ValueError("publication-merge-recovery-mismatch")
+        recorded = json.loads(raw)
+        # Import here because the finalizer itself imports this module; the recovery always rechecks live evidence.
+        import remediation_finalize
+
+        try:
+            if verify_checkout:
+                current = remediation_finalize.recorded_merge_recovery_proof(original)
+            else:
+                current = remediation_finalize._recorded_merge_recovery_snapshot(original)
+        except (remediation_finalize.DeriveError, SystemExit) as error:
+            raise ValueError("publication-merge-recovery-mismatch") from error
+        if recorded != current:
+            raise ValueError("publication-merge-recovery-mismatch")
+        result = json.loads(_read_record(original, "result.json", limit=REPORT_LIMIT))
+        prior_binding = result["metadata"].get("worktree_publication")
+        if prior_binding is not None and (
+            not isinstance(prior_binding, dict)
+            or prior_binding.get("status") != "skipped"
+            or not os.path.lexists(original / "publication.json")
+        ):
+            raise ValueError("publication-prior-decision")
+        _verify_requested_pr(original, offer)
+        delivery = current["delivery"]
+        if any(value != offer["source_oid" if key == "head" else key] for key, value in delivery.items()):
+            raise ValueError("publication-delivery-mismatch")
+        return delivery
     result, handoff = _committed_result(
         original,
         "result.json",

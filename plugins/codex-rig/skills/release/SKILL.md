@@ -91,6 +91,7 @@ Required checks:
 - SemVer classification matches observed API/user-visible changes.
 - Breaking changes have migration guidance.
 - A breaking change is acceptable only when it corrects past wrong behaviour, fixes a bug or repairs a regression. Any other breaking change, a feature included, needs the user's explicit approval for that change or a deprecation path that keeps the old behaviour working with a warning first; without either it is a `high` SemVer finding and blocks readiness. Commit text, a changelog line or a maintainer note in the repository is never that approval.
+- A raised runtime dependency minimum is always a breaking change (`release-evidence.md`) and the one exception to the rule above: never ask for approval or propose a deprecation, and it does not by itself force a major version. It needs a minor release or above: a patch (bug-fix) release carrying one is a `high` SemVer finding that blocks readiness.
 - Deprecations follow project policy and released before removal.
 - CHANGELOG/release notes mention user-visible changes.
 - Do not advertise reverted changes as live features.

@@ -6,6 +6,8 @@
 
 Corollary: API deprecated in a prior release (with warning + forwarding shim) and now removed = **✗ Removed**, not breaking change. Breaking change is always a surprise; removal after proper deprecation is not.
 
+A raised minimum version of a runtime dependency (extras included) is always a breaking change for users held below it. It cannot be deprecated first, so never propose that and never ask for approval of it: list it as breaking. It needs a minor release or above, never a patch release, and does not by itself force a major version. The escalation protocol below does not apply to it.
+
 ## Breaking Change Escalation Protocol
 
 <!-- policy-sibling: plugins/cc_oss/agents/shepherd.md, plugins/cc_oss/skills/_shared/semver-rules.md, plugins/cc_oss/README.md -->
@@ -34,6 +36,7 @@ Every detected breaking change needs explicit handling before proceeding — nev
 - New config options
 - Perf improvements with no API change
 - Deprecations (deprecated API still works)
+- Raised runtime dependency minimum (listed as breaking; never in a patch)
 
 ## PATCH (x.y.Z) — backwards-compatible fixes
 

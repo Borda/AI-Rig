@@ -14,7 +14,8 @@
 //   set of open names.
 //
 // EXIT CODES
-//   0 always: a hook failure must not block a session.
+//   0 always as a hook: a hook failure must not block a session. Started by itself with --run-helper (Windows), it
+//   exits as the helper did.
 
 "use strict";
 
@@ -25,6 +26,8 @@ const os = require("os");
 const path = require("path");
 
 const CODEX = process.argv[2] === "codex";
+const RUN_HELPER = "--run-helper";
+const BIN = path.join(__dirname, "..", "bin");
 const MAX_LISTED = 50;
 const CLEANUP = CODEX ? "$jobs-runner:cleanup" : "/jobs-runner:cleanup";
 
@@ -103,11 +106,32 @@ function launcher(platform, bin, args, env) {
   return [env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"${line}"`], { windowsVerbatimArguments: true }];
 }
 
+// Isolated: no module of the project this hook runs for can stand in for one the helper imports.
+const helperArgs = (command) => ["-I", path.join(BIN, "jobs_run.py"), ...command];
+
+// The process the hook starts detached. On Windows a detached process has no console, so a console program that it
+// starts gets a new one, and the handles of that console replace the log. The launcher is a command file and cannot
+// prevent that for the Python it starts, so there this script runs detached instead and hands the log on.
+function starter(platform, command, env) {
+  if (platform === "win32") return [process.execPath, [__filename, RUN_HELPER, ...command]];
+  return launcher(platform, BIN, helperArgs(command), env).slice(0, 2);
+}
+
+// Run one helper command and stay until it ends: Windows ends the children of a Node process together with it.
+function runHelper(command) {
+  const [program, argv, extra] = launcher(process.platform, BIN, helperArgs(command), process.env);
+  const child = spawn(program, argv, { stdio: ["ignore", "inherit", "inherit"], windowsHide: true, ...extra });
+  child.on("error", (error) => {
+    process.stdout.write(`ERROR=cleanup did not start: ${error}\n`);
+    process.exitCode = 1;
+  });
+  child.on("exit", (code) => {
+    process.exitCode = code ?? 1;
+  });
+}
+
 // Removing takes longer than a session hook may run, so it goes to a process that outlives the hook.
 function startHelper(state, command) {
-  const bin = path.join(__dirname, "..", "bin");
-  // Isolated: no module of the project this hook runs for can stand in for one the helper imports.
-  const args = ["-I", path.join(bin, "jobs_run.py"), ...command];
   const file = path.join(state, "cleanup.log");
   let log = "ignore";
   try {
@@ -115,8 +139,8 @@ function startHelper(state, command) {
   } catch (_) {
     // Without a log the removal still runs; only its record of what it did is lost.
   }
-  const [program, argv, extra] = launcher(process.platform, bin, args, process.env);
-  const options = { cwd: state, detached: true, windowsHide: true, stdio: ["ignore", log, log], ...extra };
+  const [program, argv] = starter(process.platform, command, process.env);
+  const options = { cwd: state, detached: true, windowsHide: true, stdio: ["ignore", log, log] };
   const child = spawn(program, argv, options);
   child.on("error", (error) => {
     try {
@@ -225,7 +249,9 @@ function warning(data) {
   return message(names, now);
 }
 
-if (require.main === module) {
+if (require.main === module && process.argv[2] === RUN_HELPER) {
+  runHelper(process.argv.slice(3));
+} else if (require.main === module) {
   let raw = "";
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (chunk) => (raw += chunk));
@@ -240,4 +266,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { launcher, stateRoot };
+module.exports = { launcher, starter, stateRoot };

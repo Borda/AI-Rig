@@ -8,6 +8,7 @@
   "Bash(jobs-runner remove:*)",
   "Bash(jobs-runner status:*)",
   "Bash(jobs-runner question:*)",
+  "Bash(jobs-runner revoke:*)",
   "Bash(jobs-runner log:*)",
   "Bash(jobs-runner rearm:*)",
   "Bash(jobs-runner doctor:*)",

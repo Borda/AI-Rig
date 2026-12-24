@@ -249,6 +249,7 @@ class TestManifestIdentity:
             "codemap-py": {"path": "./plugins/codemap-py", "source": "local"},
             "codex-rig": {"path": "./plugins/codex-rig", "source": "local"},
             "colab-session": {"path": "./plugins/colab-session", "source": "local"},
+            "jobs-runner": {"path": "./plugins/jobs-runner", "source": "local"},
         }
 
 

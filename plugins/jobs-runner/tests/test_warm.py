@@ -21,71 +21,13 @@ from _jobs.drivers.modal import _LEAVE, _LEAVE_LINE
 from _jobs.drivers.remote import job_program
 from _jobs.model import Spec, deadline_of, experiment_name, inbox_of
 from _jobs.remote import supervisor
-from _jobs_fakes import NOW, STARTED_LINE, FakeClock
+from _jobs_fakes import NOW, STARTED_LINE, FakeClock, Machine
 
 NAME = f"airig-{NOW + 3600}-abcdef"
-_RATES = {"cpu_hour_cost": "0.05", "mem_gib_hour_cost": "0.01", "gpu_hour_cost_t4": "0.54"}
 _ON_LINUX_TOOLS = pytest.mark.skipif(
     os.name == "nt" or not all(shutil.which(name) for name in ("bash", "python3", "base64", "gunzip")),
     reason="the machine program is bash and python3 on a Linux machine",
 )
-
-
-class _Machine:
-    """Scripted Modal client with one container that takes experiments and answers with scripted output."""
-
-    def __init__(self) -> None:
-        self.calls: list[list[str]] = []
-        self.apps: list[dict[str, str]] = []
-        self.containers = ["ta-1"]
-        self.output = ""
-        #: What the container says to a hand-over, and what the client's own status is then.
-        self.answer, self.status = "AIRIG_QUEUED", 0
-        self.taken: list[tuple[str, str, str]] = []
-        #: The containers experiments were sent to, and whether the client cannot list them.
-        self.told: list[str] = []
-        self.unlisted = False
-        #: Run when an experiment is taken, before the answer goes out.
-        self.on_take: Callable[[str], None] = lambda _number: None
-
-    def __call__(self, argv, timeout, env):
-        """Answer one client call."""
-        words = list(argv[argv.index("modal") + 1 :])
-        self.calls.append(words)
-        if words[:2] == ["billing", "rates"]:
-            return 0, json.dumps(_RATES), ""
-        if words[0] == "run":
-            self.apps = [{"app_id": "ap-1", "description": env["AIRIG_NAME"], "state": "ephemeral (detached)"}]
-        if words[:2] == ["app", "stop"]:
-            self.apps = [{**app, "state": "stopped"} for app in self.apps]
-        if words[:2] == ["app", "list"]:
-            return 0, json.dumps(self.apps), ""
-        if words[:2] == ["app", "logs"]:
-            tail = int(words[words.index("--tail") + 1])
-            return 0, "".join(self.output.splitlines(keepends=True)[-tail:]), ""
-        if words[:2] == ["container", "list"]:
-            if self.unlisted:
-                return 1, "", "connection lost\n"
-            return 0, json.dumps([{"container_id": item, "app_id": "ap-1"} for item in self.containers]), ""
-        if words[:2] == ["container", "exec"]:
-            if words[2:4] != ["--no-pty", "--"]:
-                # The client reads what follows the container's id as its own options.
-                return 2, "", "No such option: -I\n"
-            self.told.append(words[4])
-            inbox, number, payload = *words[-3:-1], base64.b64decode(words[-1]).decode("utf-8")
-            self.taken.append((inbox, number, payload))
-            self.on_take(number)
-            return self.status, f"{self.answer}\n", "" if self.status == 0 else "connection lost\n"
-        return 0, "", ""
-
-    def ended(self, number: int, code: int = 0) -> None:
-        """Print the exit line of one experiment."""
-        self.output += f"step of {number}\nAIRIG_EXIT={code} {experiment_name(self.name, number)}\n"
-
-    @property
-    def name(self) -> str:
-        """Return the name of the one job."""
-        return self.apps[0]["description"]
 
 
 @pytest.fixture
@@ -101,7 +43,7 @@ def context(tmp_path: Path, time_: FakeClock) -> cli.Context:
         ready.parent.mkdir(parents=True, exist_ok=True)
         ready.touch()
 
-    context = cli.Context(cwd=tmp_path, environ=environ, home=home, run=_Machine(), clock=time_.clock(), spawn=started)
+    context = cli.Context(cwd=tmp_path, environ=environ, home=home, run=Machine(), clock=time_.clock(), spawn=started)
     return context
 
 
@@ -1612,7 +1554,8 @@ def test_later_experiment_gets_only_time_left(
     run_warm()
 
     assert len(given) == 2
-    assert given[1] <= 49.7 < given[0]
+    # Less than the time slept: a Windows clock moves in steps of about 16 ms, so it can measure a little too little.
+    assert given[0] - given[1] > 0.2
 
 
 def _hand_in(inbox: Path, number: int, *outputs: str) -> None:

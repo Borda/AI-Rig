@@ -559,6 +559,14 @@ class TestPeerContract:
         assert "The harness derives the confidence as 1.00 minus their sum" in prompt
         assert 'say so in one "(-0.00) <reason>" entry' in prompt
 
+    @pytest.mark.parametrize("host", ["codex", "claude"])
+    @pytest.mark.parametrize("verb", ["advise", "review", "implement"])
+    def test_only_review_is_framed_to_find_faults(self, tmp_path: Path, verb: str, host: str) -> None:
+        """Scoring runs through ``advise``, so only ``review`` asks for risks, and it allows finding none."""
+        prompt = bridge_call._prompt_with_budget(_request(tmp_path, verb=verb), host=host)
+        assert ("adversarial" in prompt) is (verb == "review")
+        assert ("Reporting no findings is a valid result" in prompt) is (verb == "review")
+
 
 class TestCodeSetParity:
     """The enum, the public schema and the consumer-facing table name the same closed set."""

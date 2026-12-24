@@ -2097,6 +2097,36 @@ class TestPaidRun:
         assert (Path(env["CODEX_RUN_DIR"]) / "run.log").is_file()
 
     @_skip_windows_posix
+    def test_paid_source_copy_accepts_writes_after_end_of_archive(
+        self,
+        batch_env: tuple[dict[str, str], Path],
+        tmp_path: Path,
+    ) -> None:
+        """The source copy must not break when the archiver is still writing after the archive's end marker.
+
+        Scenario: a `tar` shim delays one zero block behind the archive, so the extractor can finish first and close the
+        pipe on the writer; the paid run must still complete.
+        """
+        env, _ = batch_env
+        real_tar = shutil.which("tar")
+        assert real_tar is not None
+        shim_dir = tmp_path / "tar-shim"
+        shim_dir.mkdir()
+        _write_executable(
+            shim_dir / "tar",
+            "#!/bin/bash\n"
+            f'{shlex.quote(real_tar)} "$@" || exit\n'
+            'case " $* " in\n'
+            '  *" -cf - "*) sleep 1; head -c 10240 /dev/zero || exit 1 ;;\n'
+            "esac\n",
+        )
+        env["PATH"] = f"{shim_dir}{os.pathsep}{env['PATH']}"
+
+        completed = _run_batch("codex", env, "--struct", "--models=gpt-6.1-sol")
+
+        assert completed.returncode == 0, completed.stderr
+
+    @_skip_windows_posix
     def test_claude_runner_failure_stops_batch(
         self,
         batch_env: tuple[dict[str, str], Path],

@@ -37,29 +37,49 @@
 
 [Notable changes]
 
-### 🚀 Added
+> Each category is one collapsed `<details>` block, never a `###` heading: keep the bold `<summary>` label, the blank line after it and the one before `</details>`; an empty category drops its whole block.
+
+<details>
+<summary><b>🚀 Added</b></summary>
 
 - **Feature Name** — what it does and why it matters. (#PR or commit)
 
-### ⚠️ Breaking Changes
+</details>
+
+<details>
+<summary><b>⚠️ Breaking Changes</b></summary>
 
 - **[Area]** — what changed and what callers must do to migrate. (#PR or commit)
 
-### 🌱 Changed
+</details>
+
+<details>
+<summary><b>🌱 Changed</b></summary>
 
 - Behaviour change: old behaviour → new behaviour. (#PR or commit)
 
-### 🗑️ Deprecated
+</details>
+
+<details>
+<summary><b>🗑️ Deprecated</b></summary>
 
 - `OLD_NAME` deprecated in favour of `NEW_NAME`. (#PR or commit)
 
-### ❌ Removed
+</details>
+
+<details>
+<summary><b>❌ Removed</b></summary>
 
 - `OLD_API` removed (deprecated since vX.Y). Migrate to `NEW_API`. (#PR or commit)
 
-### 🔧 Fixed
+</details>
+
+<details>
+<summary><b>🔧 Fixed</b></summary>
 
 - Fixed what was broken when condition. (#PR or commit)
+
+</details>
 
 ## 🏆 Contributors
 

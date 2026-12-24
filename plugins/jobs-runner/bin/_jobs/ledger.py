@@ -168,8 +168,8 @@ def save(base: Path, entry: dict[str, Any]) -> None:
     A field another process added since ``entry`` was read is kept, and a closed job is not opened again by a writer
     that still holds its record. Only an entry built from a listing that shows the machine (``listed``) reopens one. A
     removal order is not part of the record, so no write can lose one. The first reason a job was ended for stays,
-    unless the job itself has said how it ended. What the record lost about the experiments of a machine kept warm stays
-    marked as lost until a whole value takes its place.
+    unless the job itself has said how it ended. What the record lost about its experiments or its session approval
+    stays marked as lost until a whole value takes its place.
 
     Raises:
         ValueError: A field would make the record unreadable; nothing is written then.
@@ -190,7 +190,7 @@ def save(base: Path, entry: dict[str, Any]) -> None:
         stored: dict[str, Any] = {}
         with contextlib.suppress(OSError, ValueError):
             stored = clean(read_json(path))
-        marks = _lost_experiments(given) | _lost_experiments(stored)
+        marks = _lost_notes(given) | _lost_notes(stored)
         stored.pop("damaged", None)
         if stored.get("end_reason") and entry.get("end_reason") not in OWN_ENDS:
             entry = {**entry, "end_reason": stored["end_reason"]}
@@ -207,16 +207,16 @@ def save(base: Path, entry: dict[str, Any]) -> None:
         write_json(path, record)
 
 
-def _lost_experiments(entry: dict[str, Any]) -> set[str]:
-    """Return which fields about the experiments of a machine kept warm a record is marked to have lost.
+def _lost_notes(entry: dict[str, Any]) -> set[str]:
+    """Return which fields about its experiments or its session approval a record is marked to have lost.
 
     Examples:
-        >>> sorted(_lost_experiments({"damaged": ["handed", "price_hour"]})), _lost_experiments({"damaged": True})
+        >>> sorted(_lost_notes({"damaged": ["handed", "price_hour"]})), _lost_notes({"damaged": True})
         (['handed'], set())
     """
     damaged = entry.get("damaged")
     # A record nothing could be read from is stored only as a stand-in, with that mark of its own.
-    return _EXPERIMENTS & set(damaged) if isinstance(damaged, list) else set()
+    return _NOTES & set(damaged) if isinstance(damaged, list) else set()
 
 
 def close(base: Path, entry: dict[str, Any]) -> None:
@@ -304,21 +304,35 @@ def _ended_path(base: Path, session: str) -> Path:
     return base / "ended" / hashlib.sha256(session.encode("utf-8", "surrogateescape")).hexdigest()[:32]
 
 
+def mark_ended(base: Path, name: str, now: float) -> None:
+    """Record when something ended: an agent session, or an approval it was given.
+
+    Raises:
+        OSError: The mark could not be written.
+    """
+    private(base / "ended")
+    _ended_path(base, name).write_text(f"{now}\n", encoding="utf-8")
+
+
 def end_session(base: Path, session: str, now: float) -> None:
     """Record when an agent session asked for its jobs to be removed, for a launch that has no record yet."""
     with contextlib.suppress(OSError):
-        private(base / "ended")
-        _ended_path(base, session).write_text(f"{now}\n", encoding="utf-8")
+        mark_ended(base, session, now)
 
 
-def session_ended(base: Path, session: object, since: float) -> bool:
-    """Say whether the session ended, or asked for its cleanup, at or after ``since``."""
+def session_ended(base: Path, session: object, since: float, unreadable: bool = False) -> bool:
+    """Say whether the session ended, or asked for its cleanup, at or after ``since``.
+
+    ``unreadable`` is the answer for a mark that is there and cannot be read.
+    """
     if not isinstance(session, str) or not session:
         return False
     try:
         return float(_ended_path(base, session).read_text(encoding="utf-8")) >= since
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return False
+    except (OSError, ValueError):
+        return unreadable
 
 
 def clean(record: dict[str, Any]) -> dict[str, Any]:
@@ -414,10 +428,10 @@ def closed_record(base: Path, name: str) -> dict[str, Any] | None:
         record = read_json(closed_path(base, name))
     except (OSError, ValueError):
         return None
-    # A mark kept from an earlier reading names a field that is gone already. What a machine kept warm was given proves
-    # nothing about its removal, so an unreadable note of it hides nothing.
+    # A mark kept from an earlier reading names a field that is gone already. What a machine kept warm was given, or by
+    # which approval it ran, proves nothing about its removal, so an unreadable note of it hides nothing.
     wrong = {key for key, value in record.items() if not _fits(key, value)}
-    return clean(record) if record.get("name") == name and wrong <= _EXPERIMENTS else None
+    return clean(record) if record.get("name") == name and wrong <= _NOTES else None
 
 
 #: What a state, a session and an account look like in a record: text that stays one plain line wherever it is shown.
@@ -500,6 +514,9 @@ _FIELDS: dict[str, Callable[[Any], bool]] = {
     "notes": _texts,
     "fetch": lambda value: isinstance(value, bool),
     "price_hour": _number,
+    # Under a session approval: the request that offered it, and the most this job was allowed to cost.
+    "grant": _matches(_REQUEST),
+    "worst_usd": _number,
     "idle_stop_s": _number,
     # A machine kept warm: how long it waits for a further experiment, how long it may run in all, which provider
     # secrets it holds, its container when its first result was read, the experiments it was given after the first, and
@@ -521,6 +538,8 @@ _FIELDS: dict[str, Callable[[Any], bool]] = {
 
 #: The fields only a machine kept warm has.
 _EXPERIMENTS = {"warm_s", "timeout_s", "secrets", "at", "handed", "reported"}
+#: Notes no removal is steered by: a lost one stays marked, and hides no proven removal.
+_NOTES = _EXPERIMENTS | {"grant", "worst_usd"}
 
 
 def _fits(key: str, value: object) -> bool:

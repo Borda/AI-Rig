@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.76.5
+
+- **Collapsed notable changes**: a release draft now puts each Notable changes category in a collapsed block with a bold label instead of a heading, so readers open only the categories they care about.
+- **Second vitality score**: the independent Codex repo review in `/oss:analyse` vitality no longer runs as an adversarial review, and neither it nor the rework review is asked for its own confidence figure. It may leave an axis with no data unscored, and no divergence is computed for that axis.
+- **Unverified resolve briefs**: `/oss:resolve` comment dispatch hands Codex a follow-up issue as unverified instead of validated, and may answer that the review comment is wrong about the code. An issue the fix pass declines with evidence is reported as disputed and no longer re-dispatched.
+- **Release audit brief**: the Codex pass in `/oss:release audit` is no longer asked for its own confidence figure.
+- **Raised minimum versions are breaking**: `/oss:release` now lists a higher minimum for a runtime dependency or extra as a breaking change, even when a bot or chore commit made it, without asking you to approve or deprecate it. It needs a minor release or above, so `audit` and `prepare` block a patch release that carries one.
+
 ## 0.76.4
 
 - **Redesign advice for findings that keep coming back**: after every review round, a stopping one included, a convergence loop now groups `medium` or higher findings still open for a third round, counted across linked runs, and sends their history (what was found, what was tried, why it did not hold) to the advisor tool or to Codex (requires `bridge` plugin) to weigh a redesign against more patches. The answer reaches you per group in the loop's redesign question, and you still decide; with no advisor or Codex available the question says so. At most one consultation per round and six across linked runs. A new read-only `--long-unresolved` report in the loop helper lists those findings and the rounds they were open. A third fix of the same finding is now refused also when its earlier occurrences were in linked runs, until the user's decision on it is recorded with the fix, and a repeat from a linked run needs a recorded root cause. Rounds recorded before are not judged again.

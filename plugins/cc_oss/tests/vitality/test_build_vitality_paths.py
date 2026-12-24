@@ -141,11 +141,11 @@ class TestAgentsYaml:
         [
             pytest.param(True, True, 1, id="quick-drops-review-agents"),
             pytest.param(False, False, 2, id="full-without-bridge"),
-            pytest.param(False, True, 3, id="full-with-bridge"),
+            pytest.param(False, True, 4, id="full-with-bridge"),
         ],
     )
     def test_line_count_follows_passes_run(self, quick: bool, codex: bool, expected_lines: int) -> None:
-        """One line per agent that ran: quick mode lists one, a full run two, and the bridge adds a third.
+        """One line per agent that ran: quick mode lists one, a full run two, and the bridge adds one per verb it ran.
 
         The list ends up in the report header, so it must not claim review passes that were skipped.
         """
@@ -161,6 +161,7 @@ class TestAgentsYaml:
         Listing it for a run that never used the bridge would misattribute the review.
         """
         assert ("bridge:review" in bvp.agents_yaml(False, codex)) is listed
+        assert ("bridge:advise" in bvp.agents_yaml(False, codex)) is listed
 
 
 class TestRunHelper:

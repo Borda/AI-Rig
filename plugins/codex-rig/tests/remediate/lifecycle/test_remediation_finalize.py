@@ -474,7 +474,9 @@ def _write_worktree_delivery(run: Path, *, recovery: bool = False) -> dict[str, 
 
 
 @pytest.mark.integration
-def test_merge_only_disposition_requires_the_exact_clean_integration(tmp_path: Path) -> None:
+def test_merge_only_disposition_requires_the_exact_clean_integration(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A failed worktree report may describe a target merge without claiming a finding snapshot."""
     repo, checkout, run = (tmp_path / name for name in ("repo", "linked", "run"))
     repo.mkdir()
@@ -499,8 +501,24 @@ def test_merge_only_disposition_requires_the_exact_clean_integration(tmp_path: P
             "invoking_checkout": repo.as_posix(),
         },
         "pr/local-checkout": {"worktree": checkout.as_posix(), "local_branch": "feature"},
-        "pr/target-branch": {"local_head": target},
-        "pr/pr-routing": {"head_oid": pre, "pr_url": "https://github.com/acme/widgets/pull/42"},
+        "pr/target-branch": {
+            "local_head": target,
+            "base_ref": "main",
+            "expected_base_oid": target,
+            "status": "fetched",
+            "expected_base_is_ancestor": True,
+            "remote_ref": target,
+        },
+        "pr/pr-routing": {
+            "head_oid": pre,
+            "pr_url": "https://github.com/acme/widgets/pull/42",
+            "pr_number": 42,
+            "head_ref": "feature",
+            "head_repo": "contributor/widgets",
+            "base_repo": "acme/widgets",
+            "base_ref": "main",
+            "base_oid": target,
+        },
         "pr/merge-resolution": {
             "schema_version": 2,
             "authorization": "explicit-input",
@@ -551,9 +569,143 @@ def test_merge_only_disposition_requires_the_exact_clean_integration(tmp_path: P
     with pytest.raises(SystemExit, match="merge"):
         HELPER.derive_merge_only_disposition(run, metadata, handoff)
     assert handoff["commit_disposition"] == disposition
-    target_record.write_text(json.dumps({"local_head": target}), encoding="utf-8")
+    target_record.write_text(json.dumps(records["pr/target-branch"]), encoding="utf-8")
     HELPER.derive_merge_only_disposition(run, metadata, handoff)
     assert handoff["commit_disposition"] == {**disposition, "status": "not-applicable"}
+    # Recovery verifies the recorded outcome without rewriting it as a committed handoff.
+    assert HELPER.verified_merge_only(run, metadata, handoff, recorded_delivery=True)
+    assert handoff["commit_disposition"]["status"] == "not-applicable"
+    handoff["skill"] = "code-remediate"
+    handoff_bytes = json.dumps(handoff).encode()
+    (run / "final-handoff.json").write_bytes(handoff_bytes)
+    metadata["final_handoff"] = {"handoff_sha256": hashlib.sha256(handoff_bytes).hexdigest()}
+    metadata["final_resolution_table"]["items"] = []
+    result = {"status": "fail", "checks_failed": [], "findings": {"critical": 0}, "metadata": metadata}
+    (run / "result.json").write_text(json.dumps(result), encoding="utf-8")
+    branch_record = {
+        "schema_version": 2,
+        "status": "prepared",
+        "pr_number": 42,
+        "pr_url": "https://github.com/acme/widgets/pull/42",
+        "initial_head": pre,
+        "branch": "feature",
+        "head_ref": "feature",
+        "head_repository": "contributor/widgets",
+    }
+    (run / "remediation-branch.json").write_text(json.dumps(branch_record), encoding="utf-8")
+    pr_record = {
+        "number": 42,
+        "url": "https://github.com/acme/widgets/pull/42",
+        "headRefOid": pre,
+        "headRefName": "feature",
+        "headRepository": "contributor/widgets",
+        "baseRefName": "main",
+        "baseRefOid": target,
+    }
+    (pr / "pr.json").write_text(json.dumps(pr_record), encoding="utf-8")
+    # This fixture isolates merge verification; the representative retained run exercises full artifact validation.
+    monkeypatch.setattr(HELPER, "_validate_promoted_merge_result", lambda _run: None)
+    monkeypatch.setitem(sys.modules, "remediation_finalize", HELPER)
+    proof = HELPER.recorded_merge_recovery_proof(run)
+    assert HELPER.main(["publication-merge-proof", "--run", str(run)]) == 0
+    assert json.loads(capsys.readouterr().out) == proof
+    assert proof["delivery"]["head"] == head
+    assert proof["evidence"]["final-handoff.json"] == hashlib.sha256(handoff_bytes).hexdigest()
+    assert json.loads((run / "final-handoff.json").read_bytes())["commit_disposition"]["status"] == "not-applicable"
+    request = run / "publication-request"
+    request.mkdir()
+    assert HELPER.main(["publication-resume", "--run", str(request)]) == 0
+    assert json.loads(capsys.readouterr().out)["publication"]["status"] == "skipped"
+    proof_bytes = json.dumps(proof).encode()
+    (request / "publication-merge-recovery.json").write_bytes(proof_bytes)
+    assert HELPER.main(["publication-resume", "--run", str(request)]) == 0
+    assert json.loads(capsys.readouterr().out)["publication"]["status"] == "skipped"
+    offer = {
+        **proof["delivery"],
+        "url": "https://github.com/contributor/widgets.git",
+        "ref": "refs/heads/feature",
+        "source_oid": head,
+        "expected_oid": pre,
+        "merge_recovery_sha256": hashlib.sha256(proof_bytes).hexdigest(),
+    }
+    del offer["head"]
+    assert HELPER.worktree_publication.requested_delivery(request, offer) == proof["delivery"]
+    locator_path = run / "remediation-worktree.json"
+    locator_bytes = locator_path.read_bytes()
+    locator = json.loads(locator_bytes)
+    locator["invoking_checkout"] = locator["worktree"]
+    locator_path.write_text(json.dumps(locator), encoding="utf-8")
+    with pytest.raises(HELPER.DeriveError, match="publication-merge-recovery-invalid"):
+        HELPER.recorded_merge_recovery_proof(run)
+    locator_path.write_bytes(locator_bytes)
+    offer_bytes = json.dumps(offer).encode()
+    (request / "publication-offer.json").write_bytes(offer_bytes)
+    assert HELPER.main(["publication-check", "--run", str(request)]) == 0
+    ready = json.loads(capsys.readouterr().out)
+    assert ready["delivery"] == proof["delivery"]
+    (run / "commit-plan.md").write_bytes(original + b"\nChanged evidence.\n")
+    with pytest.raises(ValueError, match="publication-merge-recovery-mismatch"):
+        HELPER.worktree_publication.requested_delivery(request, offer)
+    (run / "commit-plan.md").write_bytes(original)
+    (request / "publication-merge-recovery.json").write_bytes(proof_bytes + b" ")
+    with pytest.raises(ValueError, match="publication-merge-recovery-mismatch"):
+        HELPER.worktree_publication.requested_delivery(request, offer)
+    (request / "publication-merge-recovery.json").write_bytes(proof_bytes)
+    (run / "publication-executed").touch()
+    with pytest.raises(ValueError, match="publication-prior-decision"):
+        HELPER.worktree_publication.requested_delivery(request, offer)
+    (run / "publication-executed").unlink()
+    with pytest.raises(ValueError, match=r"publication-record-missing:publication-attempt\.json"):
+        HELPER.worktree_publication._require_open_run(request, offer, {})
+    approved = {
+        "offer_digest": hashlib.sha256(offer_bytes).hexdigest(),
+        "decision_id": ready["decision_id"],
+        "answer": "Approve",
+    }
+    (request / "publication-attempt.json").write_text(json.dumps(approved), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"publication-record-missing:publication-answer\.json"):
+        HELPER.worktree_publication._require_open_run(request, offer, approved)
+    (request / "publication-answer.json").write_text(json.dumps(approved), encoding="utf-8")
+    assert HELPER.worktree_publication._require_open_run(request, offer, approved) == (
+        "https://github.com/acme/widgets.git",
+        "refs/heads/main",
+        target,
+    )
+    transport = subprocess.run(
+        [
+            sys.executable,
+            str(HELPER.SHARED_DIRECTORY / "worktree_publication.py"),
+            "--run",
+            str(request),
+            "--offer-digest",
+            approved["offer_digest"],
+            "--credential-helper",
+            "osxkeychain",
+        ],
+        capture_output=True,
+        check=False,
+    )
+    assert transport.returncode == 1
+    assert json.loads(transport.stdout)["reason"] == "publication-merge-recovery-mismatch"
+    assert not (request / "publication-executed").exists()
+    (request / "publication-executed").write_bytes((approved["offer_digest"] + "\n").encode("ascii"))
+    (request / "publication-execution-result.json").write_text(
+        json.dumps({"status": "pushed", "offer_digest": approved["offer_digest"]}), encoding="utf-8"
+    )
+    readback = {
+        "ref": offer["ref"],
+        "url": "https://api.github.com/repos/contributor/widgets/git/refs/heads/feature",
+        "object": {"type": "commit", "sha": head},
+    }
+    (request / "publication-readback.json").write_text(json.dumps(readback), encoding="utf-8")
+    (checkout / "later.txt").write_text("later work", encoding="utf-8")
+    assert HELPER.worktree_publication.requested_delivery(request, offer, verify_checkout=False) == proof["delivery"]
+    assert HELPER.main(["publication-resume", "--run", str(request)]) == 0
+    assert json.loads(capsys.readouterr().out)["publication"]["status"] == "verified"
+    (checkout / "later.txt").unlink()
+    counts["implemented"] = 1
+    assert not HELPER.verified_merge_only(run, metadata, handoff, recorded_delivery=True)
+    counts["implemented"] = 0
 
     handoff["commit_disposition"] = disposition.copy()
     (run / "gates.json").write_text(
@@ -574,6 +726,11 @@ def test_merge_only_disposition_requires_the_exact_clean_integration(tmp_path: P
         json.dumps({"execution_cwd": checkout.as_posix(), "checks": [{"id": "tests"}]}), encoding="utf-8"
     )
     (checkout / "finding.txt").write_text("fix", encoding="utf-8")
+    with pytest.raises(ValueError, match="publication-merge-recovery-mismatch"):
+        HELPER.worktree_publication.requested_delivery(request, offer)
+    recorded_handoff = {**handoff, "commit_disposition": {**disposition, "status": "not-applicable"}}
+    with pytest.raises(HELPER.DeriveError, match="publication-delivery-mismatch"):
+        HELPER.verified_merge_only(run, metadata, recorded_handoff, recorded_delivery=True)
     with pytest.raises(HELPER.DeriveError, match="publication-delivery-mismatch"):
         HELPER.derive_merge_only_disposition(run, metadata, handoff)
     git_text(checkout, "add", "finding.txt")

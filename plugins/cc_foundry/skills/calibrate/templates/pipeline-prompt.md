@@ -390,11 +390,11 @@ For each problem, call the read-only Codex bridge skill. Run **sequentially** (n
 
 Each call passes `--timeout-seconds 180` (worst case 432 s, under the foreground Bash cap), so the bridge skill itself stays foreground.
 
-`bridge:review` is read-only — it returns its answer in the call envelope, never writing a file. The public envelope omits `details`, so the score travels as one JSON-object string in `findings[0]`. Call fails or `findings[0]` unparsable: retry once, then fall back to Claude's score alone for that problem (`scorer_mode: "single"`, per Phase 3c below) rather than looping.
+Scoring uses `bridge:advise`, not `bridge:review`: the review verb adds an adversarial fault-finding preamble that would bias the score. `bridge:advise` is read-only — it returns its answer in the call envelope, never writing a file. The public envelope omits `details`, so the score travels as one JSON-object string in `findings[0]`. Call fails or `findings[0]` unparsable: retry once, then fall back to Claude's score alone for that problem (`scorer_mode: "single"`, per Phase 3c below) rather than looping.
 
 - Quota fault: a harness-classified `quota-exhausted` fault (Pre-flight **Quota stop**) is never retried; record it, then score this and every remaining problem with Claude alone.
 
-Skill(skill="bridge:review", args="--timeout-seconds 180 --effort medium Score a calibration response against ground truth.
+Skill(skill="bridge:advise", args="--timeout-seconds 180 --effort medium Score a calibration response against ground truth.
 
 ```text
 Problem ID: \<PROBLEM_ID>
@@ -480,6 +480,7 @@ Compute aggregates (exclude out-of-scope problem from recall/F1/severity/format 
 - `source_mode` = `"dual"` if Codex generation succeeded (`CODEX_GENERATION_FAILED` unset and the validated set holds at least one in-scope `source: "codex"` problem), else `"claude-only"`; decided from the generated problem set, never from the live `bridge-status`, which a later quota stop rewrites
 - `scoring` = `"dual"` if any problem dual-scored, else `"single"`
 - `scorer_batch` = the `SCORER_BATCH` value Phase 3a used (3 unless a maintainer changed it), so a run scored with batched Claude scorers is told apart from older single-scored runs
+- `codex_scorer` = `"advise"` when `scoring` is `"dual"`, else null; dual rows without it used an earlier Codex scorer (`bridge:review`, or the legacy Codex rescue agent before the bridge)
 - `codex_generation_failed` = true if Codex generation attempted but failed, else false
 
 Verdict:
@@ -548,7 +549,7 @@ Verdict, first match wins: `significant` (delta_recall or delta_f1 > 0.10) / `ma
 
 Write single-line JSONL result to `.reports/calibrate/<TIMESTAMP>/<RUN_SLUG>/result.jsonl`: (one line per pipeline run — orchestrating skill appends these across runs to `.notes/logs/calibrations.jsonl`)
 
-`{"ts":"<TIMESTAMP>","target":"<TARGET_LABEL>","problem_set_version":"<PROBLEM_SET_VERSION>","mode":"<MODE>","mean_recall":0.N,"extreme_recall":0.N_or_null,"mean_confidence":0.N,"calibration_bias":0.N,"mean_f1":0.N,"severity_accuracy":0.N,"format_score":0.N,"problems":<N>,"scope_fp":N,"verdict":"...","gaps":["..."],"source_mode":"dual|claude-only","scoring":"dual|single","scorer_batch":N,"scorer_agreement":0.N_or_null,"recall_trivial":0.N_or_null,"recall_low":0.N_or_null,"recall_medium":0.N_or_null,"recall_high":0.N_or_null,"recall_extreme":0.N_or_null,"recall_claude_problems":0.N_or_null,"recall_codex_problems":0.N_or_null,"generator_recall_delta":0.N_or_null,"severity_disputed_count":N,"codex_generation_failed":false,"recall_real":0.N_or_null,"real_weak_hit_rate":0.N_or_null,"real_fp":N,"verdict_tier":"synthetic|real","synthetic_recall":0.N_or_null,"weak_solver_recall_high":0.N_or_null,"weak_solver_recall_extreme":0.N_or_null,"probe_downgraded":N}`
+`{"ts":"<TIMESTAMP>","target":"<TARGET_LABEL>","problem_set_version":"<PROBLEM_SET_VERSION>","mode":"<MODE>","mean_recall":0.N,"extreme_recall":0.N_or_null,"mean_confidence":0.N,"calibration_bias":0.N,"mean_f1":0.N,"severity_accuracy":0.N,"format_score":0.N,"problems":<N>,"scope_fp":N,"verdict":"...","gaps":["..."],"source_mode":"dual|claude-only","scoring":"dual|single","scorer_batch":N,"codex_scorer":"advise"|null,"scorer_agreement":0.N_or_null,"recall_trivial":0.N_or_null,"recall_low":0.N_or_null,"recall_medium":0.N_or_null,"recall_high":0.N_or_null,"recall_extreme":0.N_or_null,"recall_claude_problems":0.N_or_null,"recall_codex_problems":0.N_or_null,"generator_recall_delta":0.N_or_null,"severity_disputed_count":N,"codex_generation_failed":false,"recall_real":0.N_or_null,"real_weak_hit_rate":0.N_or_null,"real_fp":N,"verdict_tier":"synthetic|real","synthetic_recall":0.N_or_null,"weak_solver_recall_high":0.N_or_null,"weak_solver_recall_extreme":0.N_or_null,"probe_downgraded":N}`
 
 **If AB_MODE is true**, append these fields to same JSON line: `"delta_recall":0.N,"delta_f1":0.N,"delta_severity_accuracy":0.N,"delta_format_score":0.N,"token_ratio":0.N,"scope_fp_general":N,"ab_verdict":"significant|marginal|baseline-ahead|inconclusive|no-lift"`
 
@@ -599,6 +600,6 @@ Write foundry:curator response verbatim to `.reports/calibrate/<TIMESTAMP>/<RUN_
 
 Return **only** this compact JSON (no prose before or after):
 
-`{"target":"<TARGET_LABEL>","problem_set_version":"<PROBLEM_SET_VERSION>","mean_recall":0.N,"extreme_recall":0.N_or_null,"mean_confidence":0.N,"calibration_bias":0.N,"mean_f1":0.N,"severity_accuracy":0.N,"format_score":0.N,"scope_fp":N,"verdict":"calibrated|borderline|overconfident|underconfident","gaps":["..."],"proposed_changes":N,"source_mode":"dual|claude-only","scoring":"dual|single","scorer_batch":N,"scorer_agreement":0.N_or_null,"generator_recall_delta":0.N_or_null,"recall_real":0.N_or_null,"weak_solver_recall_high":0.N_or_null,"weak_solver_recall_extreme":0.N_or_null}`
+`{"target":"<TARGET_LABEL>","problem_set_version":"<PROBLEM_SET_VERSION>","mean_recall":0.N,"extreme_recall":0.N_or_null,"mean_confidence":0.N,"calibration_bias":0.N,"mean_f1":0.N,"severity_accuracy":0.N,"format_score":0.N,"scope_fp":N,"verdict":"calibrated|borderline|overconfident|underconfident","gaps":["..."],"proposed_changes":N,"source_mode":"dual|claude-only","scoring":"dual|single","scorer_batch":N,"codex_scorer":"advise"|null,"scorer_agreement":0.N_or_null,"generator_recall_delta":0.N_or_null,"recall_real":0.N_or_null,"weak_solver_recall_high":0.N_or_null,"weak_solver_recall_extreme":0.N_or_null}`
 
 If AB_MODE is true, also include: `"delta_recall":0.N,"delta_f1":0.N,"delta_severity_accuracy":0.N,"delta_format_score":0.N,"token_ratio":0.N,"scope_fp_general":N,"ab_verdict":"significant|marginal|baseline-ahead|inconclusive|no-lift"`

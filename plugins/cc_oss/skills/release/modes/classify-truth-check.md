@@ -26,8 +26,10 @@ Section order (fixed): 🚀 Added → ⚠️ Breaking Changes → 🌱 Changed �
 | Removals | ❌ Removed | Public behavior disappeared after a caller-visible warning or deprecation notice verified at `$BASELINE_REF`. |
 | Bug Fixes | 🔧 Fixed | Correctness fixes |
 | Security | 🔒 Security | Security fixes + CVE dep updates. Security-intent keywords in body always classify here regardless of commit type. OMIT-INTERNAL does NOT apply. |
-| Internal | *(omit)* | Refactors, CI/tooling, deps, housekeeping — omit unless user-impacting |
+| Internal | *(omit)* | Refactors, CI/tooling, deps, housekeeping — omit unless user-impacting (a raised runtime minimum is never Internal) |
 | Reverted | 🔄 Reverted (CHANGELOG only) | Introduced AND reverted within range (REVERT_SET) — net effect zero; omitted from DRAFT.md per Net-state principle |
+
+**Raised dependency minimum**: a higher lower bound on a declared runtime requirement (required dependencies and optional-dependency extras, including a first lower bound on a previously unbounded one) is always ⚠️ Breaking Changes: users held below the new minimum cannot take the release. No deprecation can precede it, so never classify it as 🗑️ Deprecated, ❌ Removed (📅 Scheduled) or Internal, whatever the commit type, author (bot bumps included) or changed paths. Find it by comparing the manifest declarations at `$BASELINE_REF` and HEAD, not from codemap or commit text; one item per package. Lockfile-only updates and development, test, build or CI dependencies do not count. It needs a minor release or above: never ship it in a patch (bug-fix) release, and report a patch target version as wrong.
 
 **Same-release feature+fix dedup**: Fold a fix to never-published behavior into 🚀 Added or omit it. If the fix also changes a different, already-published behavior, surface that part as ⚠️ Breaking Changes only after verifying the affected behavior at `$BASELINE_REF`. The commit body's claim of a caller-visible change is a lead for verification.
 

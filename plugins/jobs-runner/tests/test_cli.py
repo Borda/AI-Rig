@@ -325,7 +325,8 @@ def test_one_approval_covers_its_runs_and_no_more(
     assert statuses == [0, 0, 2]
     assert "APPROVAL=used" in capsys.readouterr().out
     assert sum(call[0] == "run" for call in context.run.calls) == 2
-    assert [started[started.index("expire") :][2:] for started in watchdogs] == [["--provider", "modal"]] * 2
+    middle = ["--detach"] if context.os_name == "nt" else []
+    assert [started[started.index("expire") :][2:] for started in watchdogs] == [["--provider", "modal", *middle]] * 2
 
 
 def test_cap_covers_every_run_together(context: cli.Context, capsys: pytest.CaptureFixture[str]) -> None:
@@ -404,7 +405,7 @@ def test_live_upload_sends_current_files_under_one_approval(
     (repository / ".temp" / "note.txt").write_text("record", encoding="utf-8")
     (repository / ".cache").mkdir()
     (repository / ".cache" / "tools.jsonl").write_text("{}", encoding="utf-8")
-    (repository / "train.py").write_text("print(1)\n", encoding="utf-8")
+    (repository / "train.py").write_text("print(1)\n", encoding="utf-8", newline="\n")
     subprocess.run([git, "-C", str(repository), "add", "train.py"], check=True, timeout=30)
     context.cwd = repository
     argv = ["quote", "--provider", "modal", "--timeout", "60", "--cap-usd", "1", "--command", "python train.py"]
@@ -424,7 +425,7 @@ def test_live_upload_sends_current_files_under_one_approval(
     context.run = _record
 
     first = cli.run(["launch", request], context)
-    (repository / "train.py").write_text("print(2)\n", encoding="utf-8")
+    (repository / "train.py").write_text("print(2)\n", encoding="utf-8", newline="\n")
     second = cli.run(["launch", request], context)
 
     assert (first, second) == (0, 0)
@@ -1504,7 +1505,7 @@ def test_status_flags_overdue_record(context: cli.Context, capsys: pytest.Captur
 
 @pytest.mark.integration
 def test_killed_watchdog_process_is_replaced(context: cli.Context, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A real watchdog holds its lock while it lives, and once it is killed the next command starts another at once."""
+    """A real watchdog holds its lock while it lives, and once it is killed the next command starts another."""
     # The real process finds the ledger from its own home folder.
     monkeypatch.setenv("HOME", str(context.home))
     monkeypatch.setenv("USERPROFILE", str(context.home))
@@ -1523,6 +1524,11 @@ def test_killed_watchdog_process_is_replaced(context: cli.Context, monkeypatch: 
     finally:
         watchdog.kill()
         watchdog.wait(timeout=30)
+    # Windows frees the lock of a killed process a moment later, and there the killed one is only the environment's
+    # launcher, whose Python ends after it.
+    until = time.monotonic() + 30
+    while not lifecycle.watchdog_gone(context.base, name) and time.monotonic() < until:
+        time.sleep(0.1)
     old = time.time() - 3600
     os.utime(heartbeat, (old, old))
     started = _spawned(context)

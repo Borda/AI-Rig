@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.59.5
+
+- **Raised minimum versions are breaking**: the shared SemVer rules used by the develop skills now treat a higher minimum for a runtime dependency as a breaking change, never propose a deprecation or ask for approval, and require a minor release or above, never a patch.
+
 ## 0.59.4
 
 - **Redesign advice for findings that keep coming back**: after every review round, a stopping one included, a convergence loop now groups `medium` or higher findings still open for a third round, counted across linked runs, and sends their history (what was found, what was tried, why it did not hold) to the advisor tool or to Codex (requires `bridge` plugin) to weigh a redesign against more patches. The answer reaches you per group in the loop's redesign question, and you still decide; with no advisor or Codex available the question says so. At most one consultation per round and six across linked runs. A new read-only `--long-unresolved` report in the loop helper lists those findings and the rounds they were open. A third fix of the same finding is now refused also when its earlier occurrences were in linked runs, until the user's decision on it is recorded with the fix, and a repeat from a linked run needs a recorded root cause. Rounds recorded before are not judged again.

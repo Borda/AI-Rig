@@ -153,7 +153,7 @@ def relative_path(raw: str) -> str:
 
 
 #: Left out when the whole checkout is uploaded: run records, reports and host settings.
-_RUNTIME_DIRS = (".temp/", ".experiments/", ".reports/", ".cache/", ".claude/", ".codex/")
+RUNTIME_DIRS = (".temp/", ".experiments/", ".reports/", ".cache/", ".claude/", ".codex/")
 
 
 def upload_path(raw: str) -> str:
@@ -251,7 +251,7 @@ def pack(root: Path, paths: list[str], include_untracked: bool = False) -> Uploa
     modes = _modes(root, wanted)
     skipped: list[str] = []
     if "." in wanted:
-        names = [name for name in names if not name.startswith(_RUNTIME_DIRS)]
+        names = [name for name in names if not name.startswith(RUNTIME_DIRS)]
         # One link, submodule or credential file must not refuse the whole checkout; a path asked for by name does.
         named = [item for item in wanted if item != "."]
         skipped = [

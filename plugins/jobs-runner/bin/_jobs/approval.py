@@ -20,7 +20,25 @@ HEADER = "jobs-run"
 OPTIONS = ("Approve", "Decline")
 #: What the two options say under their labels, so that neither can contradict the question above them.
 DESCRIPTIONS = ("Rent and run exactly what the question shows", "Rent nothing")
+#: The option between them in a question that names a total for the agent session, and what it says.
+SESSION_OPTION = "Approve agent session"
+SESSION_DESCRIPTION = "Also start later jobs without asking, within the session limits the question shows"
 _SESSION = re.compile(r"[A-Za-z0-9_-]{1,128}")
+
+
+class NeverAsked(JobsError):
+    """The question was never put to the user, so there is no answer an earlier approval could contradict."""
+
+
+def choices(session: bool) -> tuple[tuple[str, str], ...]:
+    """Return the labels and descriptions a question offers, in order; the last one refuses.
+
+    Examples:
+        >>> [label for label, _ in choices(False)], [label for label, _ in choices(True)]
+        (['Approve', 'Decline'], ['Approve', 'Approve agent session', 'Decline'])
+    """
+    first, last = zip(OPTIONS, DESCRIPTIONS)
+    return (first, (SESSION_OPTION, SESSION_DESCRIPTION), last) if session else (first, last)
 
 
 def in_codex(environ: Mapping[str, str]) -> bool:
@@ -76,7 +94,7 @@ def _asks(call_input: Any, text: str) -> bool:
     return any(isinstance(item, dict) and item.get("question") == text for item in call_input.get("questions") or [])
 
 
-def _fits(call_input: Any, text: str) -> bool:
+def _fits(call_input: Any, text: str, session: bool = False) -> bool:
     """Return whether a question call asked exactly this, with the fixed header and options and no filled answer."""
     if not isinstance(call_input, dict) or call_input.get("answers"):
         return False
@@ -86,28 +104,29 @@ def _fits(call_input: Any, text: str) -> bool:
             continue
         options = [option for option in item.get("options") or [] if isinstance(option, dict)]
         shown = [(option.get("label"), option.get("description"), option.get("preview")) for option in options]
-        fixed = [(label, note, None) for label, note in zip(OPTIONS, DESCRIPTIONS)]
+        fixed = [(label, note, None) for label, note in choices(session)]
         if item.get("header") != HEADER or shown != fixed or item.get("multiSelect") is True:
             return False
         found = True
     return found
 
 
-def _claude_answer(records: list[dict[str, Any]], text: str) -> str | None:
+def _claude_answer(records: list[dict[str, Any]], text: str, session: bool = False) -> str | None:
     """Return the newest answer the main conversation gave to exactly this question."""
     asked: set[str] = set()
     #: Asked with the same words but another header or options: such a call can refuse, never approve.
     loose: set[str] = set()
     answer = None
+    approvals = [label for label, _ in choices(session)[:-1]]
     for record in records:
-        if record is _UNREAD and answer == OPTIONS[0]:
+        if record is _UNREAD and answer in approvals:
             # What it holds is unknown, so the approval before it no longer stands.
             answer = None
         for block in _blocks(record):
             if record.get("type") == "assistant" and block.get("name") == "AskUserQuestion":
                 if _asks(block.get("input"), text):
                     answer = None
-                if _fits(block.get("input"), text):
+                if _fits(block.get("input"), text, session):
                     asked.add(str(block.get("id")))
                 elif _asks(block.get("input"), text):
                     loose.add(str(block.get("id")))
@@ -116,9 +135,18 @@ def _claude_answer(records: list[dict[str, Any]], text: str) -> str | None:
                 answers = result.get("answers") if isinstance(result, dict) else None
                 answered = isinstance(answers, dict) and block.get("is_error") is not True
                 given = answers.get(text) if answered else None
-                if str(block.get("tool_use_id")) in asked or given != OPTIONS[0]:
+                if str(block.get("tool_use_id")) in asked or given not in approvals:
                     answer = given
     return answer
+
+
+def _was_asked(records: list[dict[str, Any]], text: str) -> bool:
+    """Say whether the main conversation put these words to the user, with whatever options."""
+    return any(
+        record.get("type") == "assistant" and block.get("name") == "AskUserQuestion" and _asks(block.get("input"), text)
+        for record in records
+        for block in _blocks(record)
+    )
 
 
 def _host_note(environ: Mapping[str, str]) -> str:
@@ -139,27 +167,41 @@ def _transcript(environ: Mapping[str, str], home: Path) -> Path:
     return found[-1]
 
 
-def check(environ: Mapping[str, str], home: Path, text: str) -> None:
-    """Require the newest answer to exactly this question to be ``Approve``.
+def check(environ: Mapping[str, str], home: Path, text: str, session: bool = False) -> bool:
+    """Require the newest answer to exactly this question to be an approval.
+
+    ``session`` says that the question named a total for the agent session, so it was to be asked with the third option;
+    asked with another set of options it approves nothing.
+
+    Returns:
+        Whether it was approved for the agent session, not for its own jobs alone.
 
     Raises:
+        NeverAsked: With ``APPROVAL=missing``: the user has not seen this question.
         JobsError: With ``APPROVAL=missing|declined|no-session|no-transcript`` and the reason.
     """
     if in_codex(environ):
-        answer = _codex_reader().read_answer(environ, home, text)
-        if answer.state.value != "approved":
-            raise JobsError("Codex shows no approval of this exact question", f"APPROVAL={answer.state.value}")
-        return
+        labels = tuple(label for label, _ in choices(session))
+        answer = _codex_reader().read_answer(environ, home, text, labels)
+        if answer.state.value not in ("approved", "approved-session"):
+            unseen = answer.state.value == "missing" and not answer.asked
+            kind = NeverAsked if unseen else JobsError
+            raise kind("Codex shows no approval of this exact question", f"APPROVAL={answer.state.value}")
+        return answer.state.value == "approved-session"
     try:
-        answer_text = _claude_answer(_records(_transcript(environ, home)), text)
+        records = _records(_transcript(environ, home))
     except OSError as error:
         raise JobsError(f"the session transcript is unreadable: {error}", "APPROVAL=no-transcript") from error
+    answer_text = _claude_answer(records, text, session)
     if answer_text == OPTIONS[0]:
-        return
+        return False
+    if session and answer_text == SESSION_OPTION:
+        return True
     if answer_text == OPTIONS[1]:
         raise JobsError("the user declined this request", "APPROVAL=declined")
-    raise JobsError(
+    # An answer in the user's own words, or a dismissed question, is no approval and no lack of a question either.
+    raise (JobsError if _was_asked(records, text) else NeverAsked)(
         "no Approve of this exact question; ask from the main conversation with the printed text byte for byte, and "
-        "with the two option descriptions the skill gives." + _host_note(environ),
+        "with the options and descriptions the skill gives." + _host_note(environ),
         "APPROVAL=missing",
     )

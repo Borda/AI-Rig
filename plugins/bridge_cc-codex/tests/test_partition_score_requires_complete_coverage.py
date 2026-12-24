@@ -52,7 +52,7 @@ def split(tmp_path: Path) -> Path:
         "    envelope['run_id'] = sys.argv[sys.argv.index('--run-id') + 1]\n"
         "    print(json.dumps(envelope))\n"
         "else:\n    from bridge_call_runtime import (\n"
-        "        ConfidenceNullReason, _GAP_LINE, read_stored_envelope,\n"
+        "        ConfidenceNullReason, _GAP_LINE, is_harness_warning, read_stored_envelope,\n"
         "        exact_number, require_within, unscored_scope_gap, validate_confidence_fields,\n    )\n",
         encoding="utf-8",
     )

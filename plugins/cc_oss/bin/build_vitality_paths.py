@@ -50,7 +50,7 @@ _QUICK_AGENTS: Final = "  - oss:analyse (orchestrator, --quick: core scoring onl
 #: Agent list shown in the vitality run header for full runs.
 _FULL_AGENTS: Final = "  - oss:analyse (orchestrator)\n  - foundry:challenger (adversarial review)"
 #: Extra agent line appended to the full-run agent list when the Codex review agent is available.
-_CODEX_AGENT: Final = "  - bridge:review (independent repo review + adversarial review)"
+_CODEX_AGENT: Final = "  - bridge:advise (independent repo review)\n  - bridge:review (adversarial review)"
 #: Characters outside the GitHub owner/repository name charset; replaced in report paths.
 _UNSAFE_NAME_RE: Final = re.compile(r"[^A-Za-z0-9._-]")
 

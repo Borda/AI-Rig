@@ -123,6 +123,23 @@ def test_display_acknowledgment_leaves_question_unanswered(tmp_path: Path) -> No
     assert _APPROVAL.read_answer(_ENV, tmp_path, _QUESTION).state == "missing"
 
 
+@pytest.mark.parametrize(
+    ("rows", "asked"),
+    [
+        pytest.param([_call()], True, id="waiting-for-answer"),
+        pytest.param([_call(), _message(_reply_text()), _call("call-2")], True, id="asked-again"),
+        pytest.param([_call(title="Something else?")], False, id="never-asked"),
+    ],
+)
+def test_missing_answer_says_whether_user_was_asked(tmp_path: Path, rows: list[dict[str, Any]], asked: bool) -> None:
+    """A caller can tell a question still waiting for its answer from one the user never saw."""
+    _write_rollout(tmp_path / ".codex", *rows)
+
+    answer = _APPROVAL.read_answer(_ENV, tmp_path, _QUESTION)
+
+    assert (answer.state, answer.asked) == ("missing", asked)
+
+
 def test_newer_unanswered_ask_voids_approval(tmp_path: Path) -> None:
     """An unanswered repeat of the exact question supersedes an earlier approval."""
     _write_rollout(tmp_path / ".codex", _call(), _message(_reply_text()), _call("call-2"))
@@ -312,3 +329,43 @@ def test_spawned_thread_cannot_approve(tmp_path: Path) -> None:
     _write_rollout(tmp_path / ".codex", meta, _call(), _message(_reply_text()))
 
     assert _APPROVAL.read_answer(_ENV, tmp_path, _QUESTION).state == "no-session"
+
+
+_THREE = ("Approve", "Approve agent session", "Decline")
+
+
+@pytest.mark.parametrize(
+    ("asked", "answer", "expected"),
+    [
+        pytest.param(_THREE, "Approve agent session", "approved-session", id="session"),
+        pytest.param(_THREE, "Approve", "approved", id="once"),
+        pytest.param(_THREE, "Decline", "declined", id="declined"),
+        pytest.param(_OPTIONS, "Approve agent session", "invalid", id="option-not-offered"),
+    ],
+)
+def test_reader_asked_for_three_options_tells_them_apart(
+    tmp_path: Path, asked: tuple[str, ...], answer: str, expected: str
+) -> None:
+    """A caller that offers a session approval learns which approval was given."""
+    _write_rollout(tmp_path / ".codex", _call(options=asked), _message(_reply_text(answer)))
+
+    assert _APPROVAL.read_answer(_ENV, tmp_path, _QUESTION, _THREE).state.value == expected
+
+
+def test_session_answer_never_approves_two_option_question(tmp_path: Path) -> None:
+    """Callers without a session approval read a question with a third option as invalid."""
+    _write_rollout(tmp_path / ".codex", _call(options=_THREE), _message(_reply_text("Approve agent session")))
+
+    assert _APPROVAL.read_answer(_ENV, tmp_path, _QUESTION).state.value == "invalid"
+
+
+def test_two_different_approvals_in_one_call_give_narrower_one(tmp_path: Path) -> None:
+    """The same question answered both ways at once approves only what both answers allow."""
+    arguments = json.dumps({"questions": [{"title": _QUESTION, "options": _THREE}] * 2})
+    call = _item("function_call", name=_TOOL, call_id="call-1", arguments=arguments)
+    replies = [
+        _message(_reply_text(answer, index=at)) for at, answer in enumerate(("Approve", "Approve agent session"))
+    ]
+    _write_rollout(tmp_path / ".codex", call, *replies)
+
+    assert _APPROVAL.read_answer(_ENV, tmp_path, _QUESTION, _THREE).state.value == "approved"

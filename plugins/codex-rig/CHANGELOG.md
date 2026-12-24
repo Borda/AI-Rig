@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.60.6
+
+- **Code Remediate** can reverify a recorded integration merge after an interrupted linked-worktree delivery, so an explicit push request can reach the existing publication approval without rewriting the original report.
+- **Collapsed notable changes**: a release draft now puts each Notable changes category in a collapsed block with a bold label instead of a heading, so readers open only the categories they care about.
+- **Joined PR reviews**: When dependency preparation is blocked before reviewers start, the source review now continues and its validated findings are combined with online comments, with failed checks kept visible.
+- **Unfinished PR reviews**: the Stop hook can now prompt the agent to continue a collected review when grouped setup commands hid the active run, including during remediation with `+review`.
+- **Raised minimum versions are breaking**: the release skill now lists a higher minimum for a runtime dependency or extra as a breaking change, even when a bot or chore commit made it, without asking you to approve or deprecate it. It needs a minor release or above, so a patch release carrying one is not ready.
+
 ## 0.60.5
 
 - **Sync installs jobs-runner**: Codex sync now adds and updates the `jobs-runner` plugin beside `colab-session`.

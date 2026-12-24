@@ -408,6 +408,10 @@ def _publication_state(run: Path, delivery: dict[str, Any], *, resume: bool = Fa
                 and run.name != worktree_publication.REQUEST_DIRECTORY
             )
             or (
+                worktree_publication.MERGE_RECOVERY_FIELD in offer
+                and run.name != worktree_publication.REQUEST_DIRECTORY
+            )
+            or (
                 worktree_publication.FAILED_QUALITY_GATES_FIELD in offer
                 and run.name not in worktree_publication.POST_DELIVERY_DIRECTORIES
             )
@@ -1229,14 +1233,17 @@ def derive_merge_only_disposition(run: Path, metadata: dict[str, Any], handoff: 
         handoff["commit_disposition"] = {**handoff["commit_disposition"], "status": "not-applicable"}
 
 
-def verified_merge_only(run: Path, metadata: dict[str, Any], handoff: dict[str, Any]) -> bool:
+def verified_merge_only(
+    run: Path, metadata: dict[str, Any], handoff: dict[str, Any], *, recorded_delivery: bool = False
+) -> bool:
     """Prove an authorized target integration is the only commit the failed delivery claims."""
     disposition = handoff.get("commit_disposition") or {}
+    expected_status = "not-applicable" if recorded_delivery else "committed"
     if (
         metadata.get("mode") != "pr"
         or handoff.get("branch") != "standard"
         or not isinstance(disposition, dict)
-        or disposition.get("status") != "committed"
+        or disposition.get("status") != expected_status
         or disposition.get("evidence") != "commit-plan.md"
         or (run / "commit-plan.md").is_symlink()
         or not (run / "commit-plan.md").is_file()
@@ -1303,6 +1310,95 @@ def verified_merge_only(run: Path, metadata: dict[str, Any], handoff: dict[str, 
         require_integrated=True,
     )
     return True
+
+
+def recorded_merge_recovery_proof(run: Path) -> dict[str, Any]:
+    """Reverify a recorded merge and bind the current evidence without rewriting its historical handoff."""
+    _validate_promoted_merge_result(run)
+    proof = _recorded_merge_recovery_snapshot(run)
+    result = _load(run / "result.json")
+    handoff = _load(run / "final-handoff.json")
+    if not verified_merge_only(run, result["metadata"], handoff, recorded_delivery=True):
+        raise DeriveError("publication-merge-recovery-invalid")
+    locator = _load(run / "remediation-worktree.json")
+    delivery = proof["delivery"]
+    invoking = Path(locator["invoking_checkout"])
+    if not invoking.is_absolute() or invoking.resolve(strict=True) == Path(delivery["checkout"]).resolve(strict=True):
+        raise DeriveError("publication-merge-recovery-invalid")
+    try:
+        worktree_publication._verify_delivery_checkout(delivery, historical=True)
+    except (OSError, ValueError) as error:
+        raise DeriveError("publication-merge-recovery-invalid") from error
+    if proof != _recorded_merge_recovery_snapshot(run):
+        raise DeriveError("publication-merge-recovery-evidence-changed")
+    return proof
+
+
+def _recorded_merge_recovery_snapshot(run: Path) -> dict[str, Any]:
+    """Read retained evidence for report-only comparison without requiring a live checkout."""
+    required = (
+        "result.json",
+        "final-handoff.json",
+        "commit-plan.md",
+        "remediation-worktree.json",
+        "remediation-branch.json",
+        "pr/local-checkout.json",
+        "pr/pr-routing.json",
+        "pr/pr.json",
+        "pr/merge-resolution.json",
+        "pr/target-branch.json",
+    )
+    if (run / "pr").is_symlink() or os.path.lexists(run / "worktree-delivery.json"):
+        raise DeriveError("publication-merge-recovery-invalid")
+    try:
+        evidence = {
+            name: hashlib.sha256(
+                worktree_publication._read_record(run, name, limit=worktree_publication.REPORT_LIMIT)
+            ).hexdigest()
+            for name in required
+        }
+        if os.path.lexists(run / "gates.json"):
+            evidence["gates.json"] = hashlib.sha256(
+                worktree_publication._read_record(run, "gates.json", limit=worktree_publication.REPORT_LIMIT)
+            ).hexdigest()
+        if os.path.lexists(run / "remediation-branch-recovered.json"):
+            evidence["remediation-branch-recovered.json"] = hashlib.sha256(
+                worktree_publication._read_record(run, "remediation-branch-recovered.json")
+            ).hexdigest()
+        result = _load(run / "result.json")
+        handoff = _load(run / "final-handoff.json")
+        metadata = result["metadata"]
+        if (
+            metadata["final_handoff"]["handoff_sha256"] != evidence["final-handoff.json"]
+            or handoff["skill"] != "code-remediate"
+            or not worktree_publication._explicit_result_eligible(run, result)
+        ):
+            raise DeriveError("publication-merge-recovery-invalid")
+        locator = _load(run / "remediation-worktree.json")
+        checkout = _load(run / "pr" / "local-checkout.json")
+        merge = _load(run / "pr" / "merge-resolution.json")
+        delivery = {
+            "checkout": locator["worktree"],
+            "common_dir": locator["git_common_dir"],
+            "branch": checkout["local_branch"],
+            "head": merge["merge_commit"],
+        }
+        for name, digest in evidence.items():
+            current = worktree_publication._read_record(run, name, limit=worktree_publication.REPORT_LIMIT)
+            if hashlib.sha256(current).hexdigest() != digest:
+                raise DeriveError("publication-merge-recovery-evidence-changed")
+    except (KeyError, OSError, TypeError, ValueError) as error:
+        raise DeriveError("publication-merge-recovery-invalid") from error
+    return {"status": "pass", "schema_version": 1, "evidence": evidence, "delivery": delivery}
+
+
+def _validate_promoted_merge_result(run: Path) -> None:
+    """Revalidate the original promoted result before its evidence is reused."""
+    validator = _load_module("codex_rig_validate_artifacts", "validate-artifacts.py")
+    try:
+        validator.validate("code-remediate", run, run / "result.json")
+    except SystemExit as error:
+        raise DeriveError("publication-merge-recovery-result-invalid") from error
 
 
 def derive_events(run: Path, metadata: dict[str, Any]) -> None:
@@ -2813,14 +2909,24 @@ def _publication_resume_action(arguments: argparse.Namespace) -> dict[str, Any]:
             metadata = original_result.get("metadata")
             if not isinstance(metadata, dict) or metadata.get("mode") != "pr":
                 raise DeriveError("publication-promoted-delivery-required")
-            # No offer exists. Verify the committed handoff for reporting only, never recreate authority.
-            if name != "result.json" or not worktree_publication.publication_result_eligible(
+            # A proof without an offer permits only a skipped report, never a publication attempt.
+            proof_path = run / worktree_publication.MERGE_RECOVERY_FILE
+            if os.path.lexists(proof_path):
+                proof, _ = _publication_record(run, worktree_publication.MERGE_RECOVERY_FILE)
+                if proof != recorded_merge_recovery_proof(run.parent):
+                    raise DeriveError("publication-merge-recovery-mismatch")
+            elif name != "result.json" or not worktree_publication.publication_result_eligible(
                 run.parent, original_result
             ):
                 try:
                     worktree_publication._committed_result(run.parent, name, explicit_digest=digest)
-                except (KeyError, TypeError, ValueError, OSError) as error:
-                    raise DeriveError("publication-promoted-delivery-required") from error
+                except (KeyError, TypeError, ValueError, OSError):
+                    try:
+                        if name != "result.json" or run.name != worktree_publication.REQUEST_DIRECTORY:
+                            raise DeriveError("publication-promoted-delivery-required")
+                        recorded_merge_recovery_proof(run.parent)
+                    except (DeriveError, OSError, SystemExit) as recovery_error:
+                        raise DeriveError("publication-promoted-delivery-required") from recovery_error
             publication = {
                 "schema_version": 1,
                 "status": "skipped",
@@ -3127,6 +3233,7 @@ ACTIONS = {
     "ledger": _ledger_action,
     "publication-resume": _publication_resume_action,
     "publication-check": _publication_check_action,
+    "publication-merge-proof": lambda arguments: recorded_merge_recovery_proof(arguments.run),
     "append": lambda arguments: append_record(arguments.run.resolve(), arguments.ledger, arguments.record),
     "start": lambda arguments: start_run_state(
         arguments.run.resolve(), arguments.checkpoint, joined_review=arguments.joined_review
@@ -3173,6 +3280,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     publication_check = actions.add_parser(
         "publication-check", help="Validate an initial or post-delivery offer before asking for native approval."
     )
+    publication_merge_proof = actions.add_parser(
+        "publication-merge-proof", help="Reverify a recorded merge and print its current evidence binding."
+    )
     append = actions.add_parser(
         "append",
         help="Append a staged <ledger>.rec record to a run ledger, then remove it.",
@@ -3218,6 +3328,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         waiver_scope,
         publication_resume,
         publication_check,
+        publication_merge_proof,
         start,
     )
     for action in run_actions:
