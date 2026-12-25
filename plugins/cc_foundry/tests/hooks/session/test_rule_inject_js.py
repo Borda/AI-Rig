@@ -25,6 +25,7 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _contract_path_capability
+from _limits import HANG_LIMIT
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
 HOOK = PLUGIN_ROOT / "hooks" / "rule-inject.js"
@@ -66,7 +67,7 @@ def temp_dir(tmp_path: Path) -> Path:
 def git_repo(tmp_path: Path) -> Path:
     """Empty git repo on branch ``main`` whose unique name keeps commit-guard's legacy sentinel wipe off siblings."""
     repo = tmp_path / f"inject-{uuid.uuid4().hex[:12]}"
-    subprocess.run(["git", "init", "-b", "main", str(repo)], check=True, capture_output=True, timeout=15)
+    subprocess.run(["git", "init", "-b", "main", str(repo)], check=True, capture_output=True, timeout=HANG_LIMIT)
     return repo
 
 
@@ -122,7 +123,7 @@ def _run(payload: str, root: Path, temp: Path, hook: Path = HOOK, cwd: Path | No
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=15,
+        timeout=HANG_LIMIT,
     )
     assert result.returncode == 0, result.stderr
     return result.stdout
@@ -156,17 +157,19 @@ def _owner_stamp(path: Path, raw: bytes, **changes: str) -> None:
         "written_at": "2000-01-01T00:00:00Z",
         **changes,
     }
-    path.write_text(json.dumps(data))
+    path.write_text(json.dumps(data), encoding="utf-8")
 
 
 def _owner_literal(path: Path, raw: bytes, text: str) -> None:
     """Write ``text`` verbatim as the stamp, valid JSON or not."""
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8")
 
 
 def _owner_without_session(path: Path, raw: bytes) -> None:
     """Write a stamp that carries a digest and timestamp but no session id."""
-    path.write_text(json.dumps({"sha256": hashlib.sha256(raw).hexdigest(), "written_at": "2000-01-01T00:00:00Z"}))
+    path.write_text(
+        json.dumps({"sha256": hashlib.sha256(raw).hexdigest(), "written_at": "2000-01-01T00:00:00Z"}), encoding="utf-8"
+    )
 
 
 def _owner_directory(path: Path, raw: bytes) -> None:
@@ -379,7 +382,7 @@ class TestOnlyCallsThatRan:
             capture_output=True,
             text=True,
             encoding="utf-8",
-            timeout=15,
+            timeout=HANG_LIMIT,
         )
         blocked_out = _run(pre_push, plugin, temp_dir)
 
@@ -665,7 +668,7 @@ class TestSkillContractRestore:
             env={**os.environ, "CLAUDE_CODE_SESSION_ID": SESSION_ID},
             check=True,
             capture_output=True,
-            timeout=15,
+            timeout=HANG_LIMIT,
         )
         raw = (plugin / ".temp" / "state" / "skill-contract.md").read_bytes()
 
@@ -778,7 +781,7 @@ def _run_on_damaged_state(tmp_path: Path, damaged: str, damage: Callable[[Path, 
         cwd=project,
         env={**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path), "TMPDIR": str(tmp_path)},
         # Include Node startup on loaded CI runners while retaining a finite deadline for FIFO regressions.
-        timeout=15,
+        timeout=HANG_LIMIT,
     )
     assert result.returncode == 0, result.stderr
     return result.stdout

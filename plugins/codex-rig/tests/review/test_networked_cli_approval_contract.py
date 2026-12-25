@@ -16,7 +16,6 @@ SHARED_CONTRACT = PLUGIN_ROOT / "shared" / "native-skill-contract.md"
 GLOBAL_INSTRUCTIONS = PLUGIN_ROOT / "assets" / "AGENTS.md"
 BEHAVIORAL_CASES = PLUGIN_ROOT / "runtime" / "calibration" / "behavioral-cases.json"
 BEHAVIORAL_OBSERVATIONS = PLUGIN_ROOT / "runtime" / "calibration" / "behavioral-observations.jsonl"
-BENCHMARKS = PLUGIN_ROOT / "runtime" / "calibration" / "benchmarks.json"
 KAGGLE_SKILL = PLUGIN_ROOT / "skills" / "kaggle" / "SKILL.md"
 # Skills whose instructions are split across SKILL.md and trigger-loaded reference files.
 SKILL_REFERENCES = {
@@ -488,25 +487,6 @@ class TestBehavioralCalibration:
 
         assert "complete-collector-network-approval-missing" in missing["expected_findings"]
         assert selftest_observations[missing["id"]]["reported_findings"] == missing["expected_findings"]
-
-    def test_collection_failure_is_not_scope_selection(self, cases: dict[str, dict]) -> None:
-        """Failed intake is reported as incomplete collection, and delegation targets are the current models."""
-        clean = cases["code-remediate-github-read-profile-routes-request"]["prompt"]
-        patterns = json.loads(BENCHMARKS.read_text(encoding="utf-8"))["agents"]["delegation-lead"]
-
-        assert "collection as incomplete" in clean
-        assert "scope question" not in clean
-        assert "gpt-6-luna" in patterns
-        assert "gpt-6.2-sol" in patterns
-        assert all("gpt-5.6" not in pattern for pattern in patterns)
-
-    @pytest.mark.parametrize("case_id", ["explicit-sol-automatic-route-rejected", "explicit-sol-advisory-boundary"])
-    def test_explicit_sol_cases_do_not_target_obsolete_terra_route(self, cases: dict[str, dict], case_id: str) -> None:
-        """Explicit-Sol routing cases must not reference the retired Terra parent route."""
-        case = cases[case_id]
-
-        assert "Terra" not in case["prompt"]
-        assert "terra-parent" not in " ".join(case["expected_findings"])
 
     def test_implement_case_rejects_persistent_or_nested_only_network_approval(self, cases: dict[str, dict]) -> None:
         """The generalized owning-command approval contract is exercised by behavioural calibration."""

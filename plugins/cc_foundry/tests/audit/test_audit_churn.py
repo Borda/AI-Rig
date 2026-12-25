@@ -1,14 +1,19 @@
 """Tests for ``bin/audit_churn.py`` — git-recurrence signal parsing (Phase-5 Layer 3).
 
 Covers commit-subject classification, per-file churn counting from a ``git log --name-only`` dump, and the one-line hint
-naming the dominant commit type. No git process is spawned; every input is a literal string or ``Counter``.
+naming the dominant commit type; every input there is a literal string or ``Counter``. ``TestGitLimit`` replaces the git
+call, so no test reads this repository's history.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import json
+import subprocess
+import sys
 from collections import Counter
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -92,3 +97,27 @@ class TestRecurringTheme:
         A file with no recorded commits has no dominant type, and the report must still render its row.
         """
         assert ch.recurring_theme(Counter()) == ""
+
+
+class TestGitLimit:
+    """The time limit of the two ``git log`` calls behind the signal."""
+
+    @mock.patch.object(ch, "run_bounded", autospec=True, return_value=subprocess.CompletedProcess([], 0, b"", b""))
+    def test_each_git_call_gets_30_seconds(self, mock_run: mock.MagicMock) -> None:
+        """A loaded machine gets 30 s per call before the signal is given up as empty."""
+        assert ch.main([]) == 0
+        assert [call.kwargs["timeout"] for call in mock_run.call_args_list] == [30, 30]
+
+    @mock.patch.object(ch, "_GIT_TIMEOUT_S", 0.5)
+    @mock.patch.object(
+        ch,
+        "program_command",
+        autospec=True,
+        return_value=[sys.executable, "-c", "import threading; threading.Event().wait()"],
+    )
+    def test_git_that_never_ends_gives_the_empty_signal(
+        self, mock_command: mock.MagicMock, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A blocked git is stopped at the limit and reads as no history, never as a traceback."""
+        assert ch.main([]) == 0
+        assert json.loads(capsys.readouterr().out)["commits_analyzed"] == 0

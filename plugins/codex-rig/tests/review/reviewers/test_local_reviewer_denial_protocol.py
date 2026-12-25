@@ -16,8 +16,9 @@ import io
 import json
 import os
 import subprocess
+import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
@@ -655,13 +656,50 @@ class ReapedOnWaitProcess(FakeProcess):
         return 0
 
 
-class SlowReader(io.StringIO):
-    """Yield test frames slowly enough to select the intended consumer-side bound."""
+class DemandPacedReader(io.StringIO):
+    """Hand out one frame per read of the live client, so its raw buffer never fills on a loaded machine.
+
+    A reader that runs ahead of a stalled client trips the raw buffer limit before the limit under test.
+    """
+
+    def __init__(self, frames: str) -> None:
+        """Hold back every frame until the client asks for one."""
+        super().__init__(frames)
+        self.demand = threading.Semaphore(0)
 
     def readline(self, size: int = -1) -> str:
-        """Delay one millisecond before returning the next buffered frame."""
-        time.sleep(0.001)
+        """Return the next frame once the client has asked for it."""
+        self.demand.acquire()
         return super().readline(size)
+
+    def finish(self) -> None:
+        """End the stream, so the client's reader thread leaves instead of waiting for another request."""
+        self.seek(0, io.SEEK_END)
+        self.demand.release()
+
+
+class DemandingStdio(denial_probe._JsonRpcStdio):
+    """The real live client, which also tells a demand-paced stdout when it wants its next frame."""
+
+    def _read_message(self) -> Mapping[str, object]:
+        """Ask stdout for one frame, then read it through the unchanged client."""
+        self.process.stdout.demand.release()
+        return super()._read_message()
+
+
+@pytest.fixture
+def paced_process(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[list[dict[str, object]]], FakeProcess]]:
+    """Return a builder of fake processes whose frames arrive only on demand, and end their streams at teardown."""
+    monkeypatch.setattr(denial_probe, "_JsonRpcStdio", DemandingStdio)
+    readers: list[DemandPacedReader] = []
+
+    def build(messages: list[dict[str, object]]) -> FakeProcess:
+        readers.append(DemandPacedReader(_frames(messages)))
+        return FakeProcess([], stdout=readers[-1])
+
+    yield build
+    for reader in readers:
+        reader.finish()
 
 
 def _popen_returning(process: FakeProcess) -> Callable[..., FakeProcess]:
@@ -701,10 +739,11 @@ class TestTerminateProcess:
 
         assert killpg.call_args_list == [mock.call(fake.pid, denial_probe.signal.SIGTERM)]
 
+    @mock.patch.object(denial_probe.signal, "SIGKILL", 9, create=True)
     @mock.patch("local_reviewer_denial_probe._wait_for_process_group_exit", autospec=True, return_value=False)
     @mock.patch("local_reviewer_denial_probe._process_group_alive", autospec=True, return_value=True)
     def test_fails_when_process_group_survives_sigkill(
-        self, alive: mock.Mock, wait_exit_stub: mock.Mock, killpg: mock.Mock, monkeypatch: pytest.MonkeyPatch
+        self, alive: mock.Mock, wait_exit_stub: mock.Mock, killpg: mock.Mock
     ) -> None:
         """Refuse a passing result when bounded process-group cleanup cannot be proved.
 
@@ -712,8 +751,6 @@ class TestTerminateProcess:
         success. SIGKILL is replaced on every host so the simulated Linux branch also runs where it is absent.
         """
         fake = FakeProcess([])
-        monkeypatch.delattr(denial_probe.signal, "SIGKILL", raising=False)
-        monkeypatch.setattr(denial_probe.signal, "SIGKILL", 9, raising=False)
 
         with pytest.raises(ProtocolViolation, match="process-group-still-running"):
             terminate_process(fake, platform="linux")
@@ -833,7 +870,7 @@ def _live_probe_config(tmp_path: Path) -> LiveProbeConfig:
             command=f"python collect_pr.py public-target --out {output_path}",
         ),
         recovery_prompt="Respond with recovery only; run no command.",
-        timeout_seconds=5,
+        timeout_seconds=60,
     )
 
 
@@ -1325,7 +1362,9 @@ class TestFailureEvidence:
         assert evidence["cleanupStatus"] == "fail"
         assert evidence["cleanupFailureCode"] == "posix-process-group-still-running"
 
-    def test_caps_events_and_alias_memory(self, tmp_path: Path) -> None:
+    def test_caps_events_and_alias_memory(
+        self, tmp_path: Path, paced_process: Callable[[list[dict[str, object]]], FakeProcess]
+    ) -> None:
         """Bound diagnostic evidence even when a failed server emits an unbounded stream.
 
         257 distinct messages exceed the pending-message limit; evidence keeps 256 sanitized events, counts all 257,
@@ -1343,7 +1382,7 @@ class TestFailureEvidence:
             }
             for index in range(257)
         ]
-        fake = FakeProcess([], stdout=SlowReader(_frames(messages)))
+        fake = paced_process(messages)
 
         with pytest.raises(ProtocolViolation, match="app-server-pending-message-limit"):
             run_live_probe(config, popen=_popen_returning(fake))
@@ -1356,7 +1395,9 @@ class TestFailureEvidence:
         assert evidence["events"][-1]["threadRef"] == "thread-256"
         assert "raw-thread-256" not in json.dumps(evidence)
 
-    def test_caps_post_start_raw_transcript_memory(self, tmp_path: Path) -> None:
+    def test_caps_post_start_raw_transcript_memory(
+        self, tmp_path: Path, paced_process: Callable[[list[dict[str, object]]], FakeProcess]
+    ) -> None:
         """Stop a live event flood before raw post-start payloads can grow without bound.
 
         After a normal handshake the server floods 257 agent messages; the transcript limit must trip, evidence stays
@@ -1369,9 +1410,7 @@ class TestFailureEvidence:
             )
             for index in range(257)
         ]
-        fake = FakeProcess(
-            [], stdout=SlowReader(_frames([*_handshake("raw-thread-secret", "raw-turn-secret"), *flood]))
-        )
+        fake = paced_process([*_handshake("raw-thread-secret", "raw-turn-secret"), *flood])
 
         with pytest.raises(ProtocolViolation, match="app-server-transcript-message-limit"):
             run_live_probe(config, popen=_popen_returning(fake))
@@ -1461,8 +1500,9 @@ class TestJsonRpcStdio:
         """
         frame = {"jsonrpc": "2.0", "method": COMPLETED_METHOD, "params": {"item": {"type": "agentMessage"}}}
         fake = FakeProcess([frame] * (denial_probe.MAX_BUFFERED_MESSAGES + 1))
-        client = denial_probe._JsonRpcStdio(fake, time.monotonic() + 5)
-        client.reader.join(timeout=1)
+        client = denial_probe._JsonRpcStdio(fake, time.monotonic() + 60)
+        client.reader.join(timeout=60)
+        assert not client.reader.is_alive()
         buffered = [client._read_message() for _ in range(denial_probe.MAX_BUFFERED_MESSAGES)]
 
         with pytest.raises(ProtocolViolation, match="app-server-message-buffer-limit"):

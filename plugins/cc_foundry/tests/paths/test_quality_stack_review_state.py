@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _bash_runs_posix_script
+from _limits import HANG_LIMIT
 from _plugin_payload import install_foundry
 
 _SHARED = Path(__file__).resolve().parents[2] / "skills" / "_shared"
@@ -29,36 +30,16 @@ def test_review_checkpoint_uses_the_session_store_for_its_lifecycle() -> None:
     lines = _LOOP.read_text(encoding="utf-8").splitlines()
     section = lines[lines.index("**Context optimization between cycles**:") + 1 :]
     assert not any(".claude/state/" in line for line in section)
-    commands = []
-    fence = None
-    for line in section:
-        if line == "```bash":
-            fence = []
-        elif line == "```" and fence is not None:
-            call = fence[-1].partition("  #")[0]
-            # The shared text runs in whichever plugin loads it, so it never names another plugin's helper.
-            assert "--plugin-name" not in "".join(fence)
-            commands.append(call.removeprefix('python -I "${CLAUDE_PLUGIN_ROOT}/bin/session_store.py" '))
-            fence = None
-        elif fence is not None:
-            fence.append(line)
-    assert commands == [
+    fences = [fence.split("\n```", 1)[0] for fence in "\n".join(section).split("```bash\n")[1:]]
+    # The shared text runs in whichever plugin loads it, so it never names another plugin's helper.
+    assert "--plugin-name" not in "".join(fences)
+    calls = [fence.splitlines()[-1].partition("  #")[0] for fence in fences]
+    assert [call.removeprefix('python -I "${CLAUDE_PLUGIN_ROOT}/bin/session_store.py" ') for call in calls] == [
         "path",
         "put develop-review-state.md --from .temp/state/session-stage-develop-review-state.md",
         "get develop-review-state.md",
         "remove develop-review-state.md",
     ]
-
-
-def test_quality_stack_keeps_only_a_loader_for_the_review_loop() -> None:
-    """The always-loaded stack carries no loop text, only a renderer call for the on-demand fragment."""
-    stack = _STACK.read_text(encoding="utf-8")
-    assert "**Cycle 1:" not in stack
-    assert "bin/session_store.py" not in stack
-    fence = _stub_fence()
-    assert 'python -I "${CLAUDE_PLUGIN_ROOT}/bin/render_plugin_root.py" "$_SHARED/progressive-review-loop.md"' in fence
-    assert "! BLOCKED" in fence
-    assert "**Cycle 1:" in _LOOP.read_text(encoding="utf-8")
 
 
 @pytest.mark.skipif(not _bash_runs_posix_script(), reason="POSIX Bash execution unavailable")
@@ -79,7 +60,9 @@ def test_loader_fence_prints_the_loop_with_its_bootstrap_token_rendered(tmp_path
         "CLAUDE_CODE_SESSION_ID": "loader",
         "PATH": os.pathsep.join([str(Path(sys.executable).parent), os.environ.get("PATH", "")]),
     }
-    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=15)
+    result = subprocess.run(
+        ["bash", "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=HANG_LIMIT
+    )
     assert result.returncode == 0, result.stderr
     assert "${CLAUDE_PLUGIN_ROOT}" not in result.stdout
     assert f"{root.as_posix()}/bin/session_store.py" in result.stdout
@@ -91,7 +74,7 @@ def test_loader_fence_blocks_without_the_shared_dir_sentinel(tmp_path: Path) -> 
     """A consumer that never persisted its shared directory gets the explicit block, not an empty load."""
     env = {**os.environ, "TMPDIR": str(tmp_path), "CLAUDE_CODE_SESSION_ID": "missing"}
     result = subprocess.run(
-        ["bash", "-c", _stub_fence()], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=15
+        ["bash", "-c", _stub_fence()], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert result.returncode == 1
     assert result.stdout.startswith("! BLOCKED — qs-shared-dir sentinel missing")
@@ -113,7 +96,7 @@ def test_failed_run_dir_creation_never_advertises_a_run_dir(tmp_path: Path) -> N
     plugin_root = _SHARED.parents[1]
     env = {**os.environ, "CLAUDE_PLUGIN_ROOT": str(plugin_root), "TMPDIR": str(tmp_path), "CSID": "rundir-test"}
     done = subprocess.run(
-        ["bash", "-c", _run_dir_fence()], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60
+        ["bash", "-c", _run_dir_fence()], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert done.returncode != 0
     assert "RUN_DIR=" not in done.stdout

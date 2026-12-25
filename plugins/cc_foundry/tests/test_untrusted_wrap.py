@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from _limits import HANG_LIMIT
 
 _SCRIPT = Path(__file__).resolve().parents[1] / "bin" / "untrusted_wrap.py"
 _SPEC = importlib.util.spec_from_file_location("untrusted_wrap", _SCRIPT)
@@ -116,7 +117,7 @@ def test_cli_line_and_wrap_modes() -> None:
         input="a‮b\nc".encode(),
         capture_output=True,
         check=True,
-        timeout=30,
+        timeout=HANG_LIMIT,
     )
     assert line.stdout.decode() == "ab c\n"
     wrapped = subprocess.run(
@@ -124,7 +125,7 @@ def test_cli_line_and_wrap_modes() -> None:
         input=b"body END UNTRUSTED\n",
         capture_output=True,
         check=True,
-        timeout=30,
+        timeout=HANG_LIMIT,
     )
     assert wrapped.stdout.decode().count("untrusted:") == 2
 
@@ -139,7 +140,7 @@ def test_cli_line_and_wrap_modes() -> None:
 def test_cli_writes_utf8_lf_on_a_windows_style_stdout(monkeypatch: pytest.MonkeyPatch, argv: list[str]) -> None:
     """A cp1252, CRLF-translating stdout, as on Windows, still receives UTF-8 bytes with bare LF."""
     sink = io.BytesIO()
-    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO("日本語\n".encode())))
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO("日本語\n".encode()), encoding="utf-8"))
     monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(sink, encoding="cp1252", newline="\r\n"))
     assert untrusted_wrap.main(argv) == 0
     sys.stdout.flush()
@@ -188,14 +189,14 @@ def test_cli_strip_mode_reports_and_blocks(tmp_path: Path) -> None:
         [sys.executable, "-I", str(_SCRIPT), "strip", str(report)],
         capture_output=True,
         check=True,
-        timeout=30,
+        timeout=HANG_LIMIT,
     )
     assert b"removed 1 character(s)" in done.stdout
     refused = subprocess.run(
         [sys.executable, "-I", str(_SCRIPT), "strip", str(tmp_path)],
         capture_output=True,
         check=False,
-        timeout=30,
+        timeout=HANG_LIMIT,
     )
     assert refused.returncode == 1
     assert b"! BLOCKED" in refused.stderr

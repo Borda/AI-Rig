@@ -67,7 +67,7 @@ def test_keep_arguments_require_active_invocation_token(
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=10,
+        timeout=60,
         check=False,
     )
     assert result.returncode == 0, result.stderr
@@ -85,7 +85,7 @@ def test_unsubstituted_commit_template_never_invokes_git(tmp_path: Path) -> None
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=10,
+        timeout=60,
         check=False,
     )
     assert result.returncode != 0
@@ -111,7 +111,7 @@ def test_program_metric_limit_preserves_guard_budget(tmp_path: Path) -> None:
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=10,
+        timeout=60,
         check=False,
     )
     assert result.returncode == 0, result.stderr

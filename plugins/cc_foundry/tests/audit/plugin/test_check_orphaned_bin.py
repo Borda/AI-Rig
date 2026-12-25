@@ -2,13 +2,24 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import subprocess
 import sys
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from check_orphaned_bin import OrphanFinding, find_orphans, is_referenced, iter_bin_scripts, main
+
+_READ_TEXT = Path.read_text
+
+
+def _refuse_locked(path: Path, *args: object, **kwargs: object) -> str:
+    """Refuse ``locked.md`` the way a host refuses a file without read permission; read any other file."""
+    if path.name == "locked.md":
+        raise PermissionError(errno.EACCES, "denied", str(path))
+    return _READ_TEXT(path, *args, **kwargs)
 
 
 def _write_files(base: Path, files: dict[str, str]) -> None:
@@ -171,6 +182,21 @@ class TestFindOrphans:
         assert (orphans[0].plugin, orphans[0].script) == ("myplugin", script)
         assert script in orphans[0].script_path
 
+    def test_markdown_is_read_once_for_all_scripts(self, tmp_path: Path) -> None:
+        """The number of Markdown reads follows the number of files, not files times scripts.
+
+        Reading every file again for each script made the check minutes long on a slow runner.
+        """
+        scripts = {f"myplugin/bin/tool{n}.py": "# script" for n in range(5)}
+        docs = {f"myplugin/skills/s{n}/SKILL.md": f"calls tool{n}.py" for n in range(4)}
+        _write_files(tmp_path, {**scripts, **docs})
+
+        with mock.patch.object(Path, "read_text", autospec=True, side_effect=Path.read_text) as read_text:
+            orphans = find_orphans(tmp_path)
+
+        assert [orphan.script for orphan in orphans] == ["tool4.py"]
+        assert read_text.call_count == len(docs)
+
 
 class TestMain:
     """Covers the command-line contract and exit codes."""
@@ -227,6 +253,39 @@ class TestMain:
         assert "WARN 32d" in out
         assert "orphan.py" in out
         assert "hint" in out
+
+    @pytest.mark.parametrize(
+        ("caller", "expected_code", "reported"),
+        [
+            pytest.param("calls other.py", 1, True, id="orphan-may-be-named-in-unreadable-file"),
+            pytest.param("calls foo.py", 0, False, id="every-reference-proven-elsewhere"),
+        ],
+    )
+    @mock.patch.object(Path, "read_text", autospec=True, side_effect=_refuse_locked)
+    def test_unreadable_markdown_is_named_beside_the_orphan(
+        self,
+        mock_read: mock.MagicMock,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        caller: str,
+        expected_code: int,
+        reported: bool,
+    ) -> None:
+        """A file the host refuses to open is reported when it could hold the missing reference.
+
+        When readable files already name every script the pass is proven, so the unreadable one changes nothing.
+        """
+        monkeypatch.chdir(tmp_path)
+        _write_files(
+            tmp_path,
+            {"myplugin/bin/foo.py": "# script", "myplugin/skills/SKILL.md": caller, "myplugin/skills/locked.md": "x"},
+        )
+
+        assert main(["--plugins-dir", str(tmp_path)]) == expected_code
+        out = capsys.readouterr().out
+        assert ("myplugin/skills/locked.md - cannot read" in out) is reported
+        assert out.isascii()
 
     def test_exit_2_for_missing_plugins_dir(self, tmp_path: Path) -> None:
         """An explicit ``--plugins-dir`` that does not exist is an argument error."""

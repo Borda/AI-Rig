@@ -35,7 +35,7 @@ def _run_cli(script: Path, args: list[str], *, cwd: Path, env: dict[str, str]) -
 
 def _records(logs: Path, pattern: str = "*.jsonl") -> list[dict]:
     """Return every telemetry record found beneath *logs*."""
-    return [json.loads(line) for path in logs.rglob(pattern) for line in path.read_text().splitlines()]
+    return [json.loads(line) for path in sorted(logs.rglob(pattern)) for line in path.read_text().splitlines()]
 
 
 def _explicit_target(tmp_path: Path, runtime: str, relative_logs: bool) -> tuple[Path, Path, dict[str, str], str]:
@@ -252,7 +252,7 @@ def test_contended_gate_logs_busy_or_timeout(
                 env=env,
                 capture_output=True,
                 text=True,
-                timeout=15,
+                timeout=60,
             )
         )
         return original

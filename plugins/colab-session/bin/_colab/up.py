@@ -60,6 +60,7 @@ from .registry import (
     _save_entry,
     _save_if_current,
     _scan_kept,
+    _skipped_lines,
 )
 from .release import (
     ReleaseVerdict,
@@ -71,7 +72,7 @@ from .release import (
     reserve_stop_budget,
 )
 from .scope import Request
-from .text import _field_text, fenced, new_form, visible_name
+from .text import _field_text, fenced, new_form
 
 
 def _next_name(ctx: Ctx, state: StateFile, before: Listing) -> str:
@@ -215,6 +216,13 @@ def _require_time_for_new(ctx: Ctx, state: StateFile) -> None:
     )
 
 
+def _close_unsent(ctx: Ctx, entry: Entry, account: str | None) -> None:
+    """Close the saved intent of an attempt whose allocation request was never sent to the server."""
+    closed = deepcopy(entry)
+    closed.state, closed.account = EntryState.CLOSED.value, account
+    _save_if_current(ctx, entry, closed)
+
+
 def _attempt(ctx: Ctx, state: StateFile, request: Request) -> Runtime | None:
     """Make one allocation attempt within its wait window; None means a clean capacity refusal."""
     host = ctx.host
@@ -239,18 +247,14 @@ def _attempt(ctx: Ctx, state: StateFile, request: Request) -> Runtime | None:
     _save_entry(ctx, entry)
     if host.clock() > deadline:
         # The intent write can take time too. No server request was made for this name.
-        closed = deepcopy(entry)
-        closed.state, closed.account = EntryState.CLOSED.value, before.account
-        _save_if_current(ctx, entry, closed)
+        _close_unsent(ctx, entry, before.account)
         _capacity_exhausted(ctx, state)
     _begin_release(ctx)
     result = _cli(
         host, ["new", "-s", entry.name, *_hw_flags(request.scope.hw)], timeout=TRANSFER_TIMEOUT_S, extra_env=NEW_ENV
     )
     if result.skipped:
-        closed = deepcopy(entry)
-        closed.state, closed.account = EntryState.CLOSED.value, before.account
-        _save_if_current(ctx, entry, closed)
+        _close_unsent(ctx, entry, before.account)
         _require_time_for_new(ctx, state)
     return _finish_attempt(ctx, state, entry, before, result)
 
@@ -375,6 +379,11 @@ def _capacity_exhausted(ctx: Ctx, state: StateFile) -> NoReturn:
     )
 
 
+def _still_waiting(wait: Wait) -> StillRunning:
+    """Build the answer of a call that ends before the next attempt of a saved capacity wait."""
+    return StillRunning("waiting for capacity; call up again", "UP=waiting", f"NEXT_ATTEMPT_AT={int(wait.next_at)}")
+
+
 def _schedule_retry(ctx: Ctx, state: StateFile, wait_s: float) -> None:
     """After a clean capacity refusal, sleep until the next attempt or save the wait and exit 3.
 
@@ -390,7 +399,7 @@ def _schedule_retry(ctx: Ctx, state: StateFile, wait_s: float) -> None:
     state.block.wait = wait
     state.save()
     if now + delay + NEW_RESERVE_S > ctx.host.call_deadline:
-        raise StillRunning("waiting for capacity; call up again", "UP=waiting", f"NEXT_ATTEMPT_AT={int(wait.next_at)}")
+        raise _still_waiting(wait)
     ctx.host.sleep(delay)
 
 
@@ -407,7 +416,7 @@ def _resume_wait(ctx: Ctx, state: StateFile, wait_s: float) -> None:
         _capacity_exhausted(ctx, state)
     remaining = max(0.0, wait.next_at - now)
     if now + remaining + NEW_RESERVE_S > ctx.host.call_deadline:
-        raise StillRunning("waiting for capacity; call up again", "UP=waiting", f"NEXT_ATTEMPT_AT={int(wait.next_at)}")
+        raise _still_waiting(wait)
     ctx.host.sleep(remaining)
 
 
@@ -497,7 +506,7 @@ def _reconcile_attempts(ctx: Ctx, state: StateFile) -> Runtime | None:
             "registry records of this run cannot be read, so a runtime they stand for may still be assigned; check "
             f"`{_check_command(auth)}` and stop what this run left assigned; {_repair_note(state.block.run)}; then "
             "call up again",
-            *[f"REGISTRY_SKIPPED={visible_name(file)}" for file in unreadable],
+            *_skipped_lines(unreadable),
             _stop_line(None, auth),
         )
     if not entries:

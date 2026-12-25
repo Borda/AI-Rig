@@ -24,6 +24,7 @@ from _parallel_worktrees_support import (
     _load_lifecycle,
     _load_validator,
     _node_worktrees,
+    _prepare_generated_state,
     _prepare_integrated_code_remediate,
     _prepare_remediation,
     _run_grouped_gates,
@@ -54,9 +55,7 @@ def pilot(lifecycle: ModuleType, tmp_path: Path, repository_templates: Repositor
     """Prepare a two-node generated pilot: detached child worktrees exist and nothing is edited yet."""
     plan_path, approval_path, repository = _approved_plan(tmp_path, repository_templates)
     state_path = tmp_path / ".reports" / "codex" / "develop" / "fixture" / "lifecycle.json"
-    state = lifecycle.prepare_write_pilot(
-        plan_path=plan_path, approval_path=approval_path, workspace_root=tmp_path, state_path=state_path
-    )
+    state = _prepare_generated_state(lifecycle, tmp_path, plan_path, approval_path, state_path)
     return Pilot(lifecycle, state_path, state, repository)
 
 

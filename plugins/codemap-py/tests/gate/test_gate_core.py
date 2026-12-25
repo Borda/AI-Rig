@@ -45,6 +45,9 @@ IGNORE_RUNNER_THREAD_FORK_WARNING = pytest.mark.filterwarnings(
     r"ignore:This process \(pid=\d+\) is multi-threaded, use of fork\(\) may lead to deadlocks:DeprecationWarning"
 )
 
+#: Bound for work that must succeed: only a hang reaches it, however loaded the machine is.
+_LIMIT = 60.0
+
 
 # ── worker functions (must be top-level for spawn pickling) ──────────────────
 def _load_current(target: str) -> dict:
@@ -59,27 +62,21 @@ def _load_current(target: str) -> dict:
 def _w_reader_once(index: str, out: str, timeout: float) -> None:
     """Read one gated index snapshot and write its version to an output file."""
     with _rwgate.read_index(index, timeout=timeout) as data:
-        Path(out).write_text(json.dumps({"v": (data or {}).get("v")}))
+        Path(out).write_text(json.dumps({"v": (data or {}).get("v")}), encoding="utf-8")
 
 
-def _w_reader_hold(index: str, ready: str, hold: float, timeout: float, release: Event | None = None) -> None:
-    """Hold a read lease until a delay expires or the parent explicitly releases it."""
-    with _rwgate.read_index(index, timeout=timeout) as data:
-        Path(ready).write_text(json.dumps({"v": (data or {}).get("v")}))
-        if release is None:
-            time.sleep(hold)
-        else:
-            assert release.wait(hold), "parent did not release reader"
+def _w_reader_hold(index: str, ready: str, release: Event) -> None:
+    """Hold a read lease until the parent explicitly releases it."""
+    with _rwgate.read_index(index, timeout=_LIMIT) as data:
+        Path(ready).write_text(json.dumps({"v": (data or {}).get("v")}), encoding="utf-8")
+        assert release.wait(_LIMIT), "parent did not release reader"
 
 
-def _w_reader_loop(index: str, duration: float, timeout: float) -> None:
-    """Exercise repeated bounded reads for the requested duration."""
-    end = time.time() + duration
-    while time.time() < end:
-        try:
-            with _rwgate.read_index(index, timeout=timeout):
-                pass
-        except _rwgate.IndexBusy:
+def _w_reader_loop(index: str, marker: str) -> None:
+    """Repeat gated reads until the writer leaves its completion marker."""
+    end = time.monotonic() + _LIMIT
+    while not Path(marker).exists() and time.monotonic() < end:
+        with _rwgate.read_index(index, timeout=_LIMIT):
             pass
 
 
@@ -87,9 +84,9 @@ def _w_reader_expect_busy(index: str, out: str, timeout: float) -> None:
     """Record whether a gated read succeeds or reports index contention."""
     try:
         with _rwgate.read_index(index, timeout=timeout) as data:
-            Path(out).write_text(json.dumps({"stale": True, "v": (data or {}).get("v")}))
+            Path(out).write_text(json.dumps({"stale": True, "v": (data or {}).get("v")}), encoding="utf-8")
     except _rwgate.IndexBusy:
-        Path(out).write_text(json.dumps({"busy": True}))
+        Path(out).write_text(json.dumps({"busy": True}), encoding="utf-8")
 
 
 def _w_writer_increment(index: str, timeout: float) -> None:
@@ -110,65 +107,58 @@ def _w_writer_marker(index: str, marker: str, timeout: float) -> None:
     def _build(target: Path) -> None:
         """Publish the marker version and completion file."""
         _rwgate.atomic_publish(target, b'{"v": 42}')
-        Path(marker).write_text("done")
+        Path(marker).write_text("done", encoding="utf-8")
 
     _rwgate.write_index(index, _build, timeout=timeout)
 
 
-def _w_writer_slow(index: str, exclusive: float, timeout: float) -> None:
-    """Delay inside an exclusive write lease before publishing version 1."""
+def _w_writer_hold_intent(index: str, ready: str, release: Event | None = None) -> None:
+    """Hold writer intent until released, then publish version 99.
 
-    def _build(target: Path) -> None:
-        """Delay within the lease before publishing the test version."""
-        time.sleep(exclusive)
-        _rwgate.atomic_publish(target, b'{"v": 1}')
-
-    _rwgate.write_index(index, _build, timeout=timeout)
-
-
-def _w_writer_hold_intent(index: str, ready: str, hold: float, release: Event | None = None) -> None:
-    """Hold writer intent until a delay or explicit release, then publish version 99."""
+    A victim that the test kills passes no event: killing a process that waits on a shared event would leave the event's
+    waiter count wrong, and setting it at teardown would then block.
+    """
 
     def _build(target: Path) -> None:
         """Signal writer intent, hold it, and then publish the version."""
-        Path(ready).write_text("x")
+        Path(ready).write_text("x", encoding="utf-8")
         if release is None:
-            time.sleep(hold)
+            time.sleep(_LIMIT)
         else:
-            assert release.wait(hold), "parent did not release writer"
+            assert release.wait(_LIMIT), "parent did not release writer"
         _rwgate.atomic_publish(target, b'{"v": 99}')
 
-    _rwgate.write_index(index, _build, timeout=30.0)
+    _rwgate.write_index(index, _build, timeout=_LIMIT)
 
 
-def _w_writer_crash_midwrite(index: str, ready: str, hold: float) -> None:
+def _w_writer_crash_midwrite(index: str, ready: str) -> None:
     """Leave an orphan temporary payload while simulating a stalled writer."""
 
     def _build(target: Path) -> None:
         """Write an orphan temp payload while holding the lease."""
         tmp = Path(target).parent / f".{Path(target).name}.orphan.tmp"
         tmp.write_bytes(b'{"v": 777}')  # written but never os.replace'd
-        Path(ready).write_text("x")
-        time.sleep(hold)
+        Path(ready).write_text("x", encoding="utf-8")
+        time.sleep(_LIMIT)
 
-    _rwgate.write_index(index, _build, timeout=30.0)
+    _rwgate.write_index(index, _build, timeout=_LIMIT)
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────
-def _wait_file(path: str, timeout: float = 5.0) -> bool:
-    """Wait briefly for a coordination file and report whether it appeared."""
-    end = time.time() + timeout
-    while time.time() < end:
+def _wait_file(path: str) -> bool:
+    """Wait for a coordination file and report whether it appeared."""
+    end = time.monotonic() + _LIMIT
+    while time.monotonic() < end:
         if Path(path).exists():
             return True
         time.sleep(0.01)
     return False
 
 
-def _join(procs: list, timeout: float = 9.0) -> None:
+def _join(procs: list) -> None:
     """Join workers within the test bound and fail if one remains alive."""
     for proc in procs:
-        proc.join(timeout)
+        proc.join(_LIMIT)
         assert not proc.is_alive(), "worker did not finish within bound"
 
 
@@ -185,20 +175,20 @@ def _events(log: str) -> list[dict]:
     """
     if not Path(log).exists():
         return []
-    deadline = time.time() + 2.0
+    deadline = time.monotonic() + _LIMIT
     while True:
         try:
-            text = Path(log).read_text()
+            text = Path(log).read_text(encoding="utf-8")
             break
         except PermissionError:
-            if time.time() > deadline:
+            if time.monotonic() > deadline:
                 raise
             time.sleep(0.005)
     return [json.loads(ln) for ln in text.splitlines() if ln.strip()]
 
 
-def _wait_for_event(log: str, name: str, timeout: float = 6.0) -> None:
-    """Block until *name* appears in the gate event log, or fail the test.
+def _wait_for_event(log: str, name: str, processes: int = 1) -> None:
+    """Block until *processes* different processes logged *name* in the gate event log, or fail the test.
 
     A fixed ``time.sleep`` cannot stand in for this. Spawning a child costs a fresh interpreter, and under a loaded
     parallel run (``pytest -n 4``) that start-up routinely outlasts the tenth-of-a-second a caller would guess, so the
@@ -208,14 +198,14 @@ def _wait_for_event(log: str, name: str, timeout: float = 6.0) -> None:
     Args:
         log: Path to the gate event log.
         name: Event name to wait for.
-        timeout: Seconds to wait before failing.
+        processes: Number of distinct processes that must have logged it.
     """
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if any(event["event"] == name for event in _events(log)):
+    deadline = time.monotonic() + _LIMIT
+    while time.monotonic() < deadline:
+        if len({event["pid"] for event in _events(log) if event["event"] == name}) >= processes:
             return
         time.sleep(0.01)
-    raise AssertionError(f"{name!r} never appeared in the gate event log within {timeout}s")
+    raise AssertionError(f"{name!r} was not logged by {processes} process(es) within {_LIMIT}s")
 
 
 def _start(procs: list) -> None:
@@ -257,7 +247,7 @@ def _pos(events: list[dict], name: str) -> int:
 def _index(tmp_path: Path) -> Path:
     """Publish an initial index (``v=1``) through the gate; return its path."""
     path = tmp_path / "idx.json"
-    _rwgate.write_index(path, lambda t: _rwgate.atomic_publish(t, b'{"v": 1}'), timeout=10.0)
+    _rwgate.write_index(path, lambda t: _rwgate.atomic_publish(t, b'{"v": 1}'), timeout=_LIMIT)
     return path
 
 
@@ -295,18 +285,20 @@ def _clear_instrument():
 
 
 # ── reader / writer coordination ─────────────────────────────────────────────
-def test_reader_before_writer_drains_first(index: Path, tmp_path: Path, eventlog: str) -> None:
+def test_reader_before_writer_drains_first(index: Path, tmp_path: Path, eventlog: str, release: Event) -> None:
     """A reader linearized before a writer must drain before the exclusive phase.
 
-    A reader holds a lease briefly while a writer is started; the append-ordered event log must show the reader's
-    release before the writer's exclusive enter.
+    A reader holds its lease until the writer has taken intent, so the two always overlap; the append-ordered event log
+    must show the reader's release before the writer's exclusive enter.
     """
     ready = str(tmp_path / "r.ready")
-    reader = _SPAWN.Process(target=_w_reader_hold, args=(str(index), ready, 0.5, 5.0))
+    reader = _SPAWN.Process(target=_w_reader_hold, args=(str(index), ready, release))
     reader.start()
     assert _wait_file(ready), "reader never acquired"
-    writer = _SPAWN.Process(target=_w_writer_marker, args=(str(index), str(tmp_path / "w.done"), 5.0))
+    writer = _SPAWN.Process(target=_w_writer_marker, args=(str(index), str(tmp_path / "w.done"), _LIMIT))
     writer.start()
+    _wait_for_event(eventlog, "writer_intent")
+    release.set()
     _join([reader, writer])
 
     ev = _events(eventlog)
@@ -317,21 +309,23 @@ def test_reader_before_writer_drains_first(index: Path, tmp_path: Path, eventlog
     )
 
 
-def test_writer_blocks_later_readers(index: Path, tmp_path: Path, eventlog: str) -> None:
+def test_writer_blocks_later_readers(index: Path, tmp_path: Path, eventlog: str, release: Event) -> None:
     """Once writer intent is live, a later reader waits until release.
 
-    A writer sits in its exclusive phase; a reader started afterwards must open the index only after the writer exits
-    and must see the published value.
+    A writer sits in its exclusive phase until a reader started afterwards reports that it waits; the reader must open
+    the index only after the writer exits and must see the newly published value.
     """
-    writer = _SPAWN.Process(target=_w_writer_slow, args=(str(index), 1.0, 5.0))
+    writer = _SPAWN.Process(target=_w_writer_hold_intent, args=(str(index), str(tmp_path / "w.ready"), release))
     writer.start()
     _wait_for_event(eventlog, "writer_exclusive_enter")
     out = str(tmp_path / "r.out")
-    reader = _SPAWN.Process(target=_w_reader_once, args=(str(index), out, 5.0))
+    reader = _SPAWN.Process(target=_w_reader_once, args=(str(index), out, _LIMIT))
     reader.start()
+    _wait_for_event(eventlog, "reader_wait")
+    release.set()
     _join([writer, reader])
 
-    assert json.loads(Path(out).read_text())["v"] == 1  # reader saw the published value
+    assert json.loads(Path(out).read_text(encoding="utf-8"))["v"] == 99  # reader saw the published value
     ev = _events(eventlog)
     exit_pos = _pos(ev, "writer_exclusive_exit")
     open_positions = [i for i, e in enumerate(ev) if e["event"] == "index_open"]
@@ -339,17 +333,21 @@ def test_writer_blocks_later_readers(index: Path, tmp_path: Path, eventlog: str)
     assert min(open_positions) > exit_pos, "a later reader opened before the writer released"
 
 
-def test_no_index_open_during_exclusive_phase(index: Path, tmp_path: Path, eventlog: str) -> None:
+def test_no_index_open_during_exclusive_phase(index: Path, tmp_path: Path, eventlog: str, release: Event) -> None:
     """Event-order oracle: no reader parses the index inside any exclusive window.
 
-    Four readers race a slow writer; reconstructing the cross-process order from the event log shows whether any
-    ``index_open`` fell between a writer's enter and exit markers.
+    The writer stays in its exclusive phase until all four readers have asked for the index; reconstructing the cross-
+    process order from the event log shows whether any ``index_open`` fell between a writer's enter and exit.
     """
-    writer = _SPAWN.Process(target=_w_writer_slow, args=(str(index), 0.4, 6.0))
+    writer = _SPAWN.Process(target=_w_writer_hold_intent, args=(str(index), str(tmp_path / "w.ready"), release))
     writer.start()
     _wait_for_event(eventlog, "writer_exclusive_enter")
-    readers = [_SPAWN.Process(target=_w_reader_once, args=(str(index), str(tmp_path / f"r{i}"), 6.0)) for i in range(4)]
+    readers = [
+        _SPAWN.Process(target=_w_reader_once, args=(str(index), str(tmp_path / f"r{i}"), _LIMIT)) for i in range(4)
+    ]
     _start(readers)
+    _wait_for_event(eventlog, "reader_wait", processes=4)
+    release.set()
     _join([writer, *readers])
 
     saw_window, opened_inside = _exclusive_window_report(_events(eventlog))
@@ -364,11 +362,11 @@ def test_concurrent_readers_after_update(index: Path, tmp_path: Path) -> None:
     Eight reader processes start together on an idle index; shared leases must never exclude each other.
     """
     outs = [str(tmp_path / f"r{i}.out") for i in range(8)]
-    procs = [_SPAWN.Process(target=_w_reader_once, args=(str(index), out, 6.0)) for out in outs]
+    procs = [_SPAWN.Process(target=_w_reader_once, args=(str(index), out, _LIMIT)) for out in outs]
     _start(procs)
     _join(procs)
 
-    assert [json.loads(Path(out).read_text())["v"] for out in outs] == [1] * 8
+    assert [json.loads(Path(out).read_text(encoding="utf-8"))["v"] for out in outs] == [1] * 8
 
 
 def test_competing_writers_serialize_without_lost_update(index: Path) -> None:
@@ -377,21 +375,22 @@ def test_competing_writers_serialize_without_lost_update(index: Path) -> None:
     Each writer reads, increments and publishes; without mutual exclusion two would read the same version and lose an
     update.
     """
-    procs = [_SPAWN.Process(target=_w_writer_increment, args=(str(index), 8.0)) for _ in range(3)]
+    procs = [_SPAWN.Process(target=_w_writer_increment, args=(str(index), _LIMIT)) for _ in range(3)]
     _start(procs)
     _join(procs)
-    with _rwgate.read_index(index, timeout=5.0) as data:
+    with _rwgate.read_index(index, timeout=_LIMIT) as data:
         assert data["v"] == 1 + 3, "a concurrent writer's update was lost"
 
 
 def test_writer_not_starved_under_reader_load(index: Path, tmp_path: Path) -> None:
     """Writer preference: a sustained reader stream does not starve the writer.
 
-    Six processes read in a loop for over a second while a writer asks for the lease; the writer must still complete.
+    Six processes keep reading until the writer has published, so the writer must get its lease under load that never
+    pauses for it.
     """
     marker = str(tmp_path / "w.done")
-    load = [_SPAWN.Process(target=_w_reader_loop, args=(str(index), 1.2, 5.0)) for _ in range(6)]
-    writer = _SPAWN.Process(target=_w_writer_marker, args=(str(index), marker, 8.0))
+    load = [_SPAWN.Process(target=_w_reader_loop, args=(str(index), marker)) for _ in range(6)]
+    writer = _SPAWN.Process(target=_w_writer_marker, args=(str(index), marker, _LIMIT))
     _start([*load, writer])
     _join([writer, *load])
     assert Path(marker).exists(), "writer was starved by continuous readers"
@@ -409,24 +408,24 @@ def test_reader_timeout_returns_busy_never_stale(
     writer publishes and the new version is readable.
     """
     ready = str(tmp_path / "w.ready")
-    holder = _SPAWN.Process(target=_w_writer_hold_intent, args=(str(index), ready, 30.0, release))
+    holder = _SPAWN.Process(target=_w_writer_hold_intent, args=(str(index), ready, release))
     out = str(tmp_path / "r.out")
     reader = _SPAWN.Process(target=_w_reader_expect_busy, args=(str(index), out, 0.3))
     holder.start()
     assert _wait_file(ready), "writer never took intent"
-    # Deliberately exceed the former timed hold to cover slow spawn/scheduling.
+    # Real time on purpose: a live holder's intent never expires by age. The state holds until ``release``.
     time.sleep(contender_start_delay)
     reader.start()
-    _join([reader], timeout=5.0)
+    _join([reader])
     still_holding = holder.is_alive()
     release.set()
-    _join([holder], timeout=5.0)
+    _join([holder])
 
     assert reader.exitcode == 0
-    assert json.loads(Path(out).read_text()) == {"busy": True}
+    assert json.loads(Path(out).read_text(encoding="utf-8")) == {"busy": True}
     assert still_holding, "writer released before reader timeout"
     assert holder.exitcode == 0
-    with _rwgate.read_index(index, timeout=5.0) as data:
+    with _rwgate.read_index(index, timeout=_LIMIT) as data:
         assert data["v"] == 99, "writer did not publish after release"
 
 
@@ -440,7 +439,7 @@ def test_writer_drain_timeout_returns_busy(
     raise IndexBusy and leave the published index unchanged.
     """
     ready = str(tmp_path / "r.ready")
-    reader = _SPAWN.Process(target=_w_reader_hold, args=(str(index), ready, 30.0, 5.0, release))
+    reader = _SPAWN.Process(target=_w_reader_hold, args=(str(index), ready, release))
     reader.start()
     assert _wait_file(ready), "reader never acquired"
     time.sleep(contender_start_delay)
@@ -448,11 +447,11 @@ def test_writer_drain_timeout_returns_busy(
         _rwgate.write_index(index, lambda t: _rwgate.atomic_publish(t, b'{"v": 2}'), timeout=0.3)
     still_holding = reader.is_alive()
     release.set()
-    _join([reader], timeout=5.0)
+    _join([reader])
 
     assert still_holding, "reader released before writer timeout"
     assert reader.exitcode == 0
-    with _rwgate.read_index(index, timeout=5.0) as data:
+    with _rwgate.read_index(index, timeout=_LIMIT) as data:
         assert data["v"] == 1, "index was mutated despite drain timeout"
 
 
@@ -464,14 +463,14 @@ def test_dead_writer_intent_is_recovered(index: Path, tmp_path: Path) -> None:
     not PID age, and publish.
     """
     ready = str(tmp_path / "w.ready")
-    victim = _SPAWN.Process(target=_w_writer_hold_intent, args=(str(index), ready, 30.0))
+    victim = _SPAWN.Process(target=_w_writer_hold_intent, args=(str(index), ready))
     victim.start()
     assert _wait_file(ready), "victim never took intent"
     victim.kill()  # SIGKILL on POSIX, TerminateProcess on Windows — no cleanup runs
-    victim.join(5.0)
+    _join([victim])
     # next writer must recover the orphaned intent and publish
-    _rwgate.write_index(index, lambda t: _rwgate.atomic_publish(t, b'{"v": 5}'), timeout=5.0)
-    with _rwgate.read_index(index, timeout=5.0) as data:
+    _rwgate.write_index(index, lambda t: _rwgate.atomic_publish(t, b'{"v": 5}'), timeout=_LIMIT)
+    with _rwgate.read_index(index, timeout=_LIMIT) as data:
         assert data["v"] == 5
 
 
@@ -482,16 +481,16 @@ def test_midwrite_crash_preserves_last_index(index: Path, tmp_path: Path) -> Non
     the next clean writer removes the orphan.
     """
     ready = str(tmp_path / "w.ready")
-    victim = _SPAWN.Process(target=_w_writer_crash_midwrite, args=(str(index), ready, 30.0))
+    victim = _SPAWN.Process(target=_w_writer_crash_midwrite, args=(str(index), ready))
     victim.start()
     assert _wait_file(ready), "victim never started build"
     victim.kill()  # SIGKILL on POSIX, TerminateProcess on Windows — no cleanup runs
-    victim.join(5.0)
-    assert json.loads(index.read_text())["v"] == 1, "last complete index was corrupted"
+    _join([victim])
+    assert json.loads(index.read_text(encoding="utf-8"))["v"] == 1, "last complete index was corrupted"
     assert list(index.parent.glob(".idx.json.*.tmp")), "orphan temp expected before recovery"
     # a clean writer recovers: orphan temp removed, new index published
-    _rwgate.write_index(index, lambda t: _rwgate.atomic_publish(t, b'{"v": 6}'), timeout=5.0)
-    assert json.loads(index.read_text())["v"] == 6
+    _rwgate.write_index(index, lambda t: _rwgate.atomic_publish(t, b'{"v": 6}'), timeout=_LIMIT)
+    assert json.loads(index.read_text(encoding="utf-8"))["v"] == 6
     assert not list(index.parent.glob(".idx.json.*.tmp")), "orphan temp not cleaned"
 
 
@@ -503,26 +502,32 @@ def test_same_process_reader_writer_no_false_stale(index: Path) -> None:
     reclaiming its token as dead.
     """
     order: list[str] = []
-    _rwgate.set_instrument(lambda name, fields: order.append(name))
-    hold_started = threading.Event()
+    hold_started, writer_waits = threading.Event(), threading.Event()
+
+    def _record(name: str, fields: dict) -> None:
+        """Keep the event order and report when the writer has taken intent."""
+        order.append(name)
+        if name == "writer_intent":
+            writer_waits.set()
+
+    _rwgate.set_instrument(_record)
 
     def _reader() -> None:
-        """Hold a read lease while the writer attempts to enter."""
-        with _rwgate.read_index(index, timeout=5.0):
+        """Hold a read lease until the writer has asked for the index."""
+        with _rwgate.read_index(index, timeout=_LIMIT):
             hold_started.set()
-            time.sleep(0.3)
+            writer_waits.wait(_LIMIT)
 
     def _writer() -> None:
-        """Attempt the competing write after the reader signals readiness."""
-        hold_started.wait(2.0)
-        _rwgate.write_index(index, lambda t: _rwgate.atomic_publish(t, b'{"v": 2}'), timeout=5.0)
+        """Attempt the competing write."""
+        _rwgate.write_index(index, lambda t: _rwgate.atomic_publish(t, b'{"v": 2}'), timeout=_LIMIT)
 
     tr, tw = threading.Thread(target=_reader), threading.Thread(target=_writer)
     tr.start()
-    hold_started.wait(2.0)
+    assert hold_started.wait(_LIMIT), "reader never acquired"
     tw.start()
-    tr.join(6.0)
-    tw.join(6.0)
+    tr.join(_LIMIT)
+    tw.join(_LIMIT)
     assert order.index("reader_release") < order.index("writer_exclusive_enter")
 
 
@@ -542,26 +547,26 @@ def test_single_registry_handle_serializes_in_process(index: Path) -> None:
 
     def _holder() -> None:
         """Hold the registry mutex until the outer test releases it."""
-        with reg.mutex(time.monotonic() + 5.0):
+        with reg.mutex(time.monotonic() + _LIMIT):
             order.append("a_in")
             holding.set()
-            release.wait(3.0)
+            release.wait(_LIMIT)
             order.append("a_out")
 
     ta = threading.Thread(target=_holder)
     ta.start()
-    assert holding.wait(2.0)
+    assert holding.wait(_LIMIT)
     fd_before = reg._registry_fd()
     # a second thread's acquire must not proceed while A holds (bounded → IndexBusy)
     with pytest.raises(_rwgate.IndexBusy):
         with reg.mutex(time.monotonic() + 0.3):
             order.append("b_in")
     release.set()
-    ta.join(5.0)
+    ta.join(_LIMIT)
     assert "b_in" not in order
     assert order == ["a_in", "a_out"]
     # sequential reacquire reuses the single per-process handle
-    with reg.mutex(time.monotonic() + 5.0):
+    with reg.mutex(time.monotonic() + _LIMIT):
         pass
     assert reg._registry_fd() == fd_before, "registry handle was reopened (trap)"
 
@@ -591,8 +596,8 @@ def test_fork_idle_parent_child_operates(index: Path) -> None:
 
     def _child() -> None:
         """Exercise a complete write/read cycle in the forked child."""
-        _rwgate.write_index(index, lambda t: _rwgate.atomic_publish(t, b'{"v": 3}'), timeout=5.0)
-        with _rwgate.read_index(index, timeout=5.0) as data:
+        _rwgate.write_index(index, lambda t: _rwgate.atomic_publish(t, b'{"v": 3}'), timeout=_LIMIT)
+        with _rwgate.read_index(index, timeout=_LIMIT) as data:
             assert data["v"] == 3
 
     assert _run_in_fork(_child) == 0
@@ -605,7 +610,7 @@ def test_fork_reader_parent_child_sees_foreign_token(index: Path) -> None:
 
     The parent holds a read lease across the fork; the child's writer must see a foreign live token and time out.
     """
-    with _rwgate.read_index(index, timeout=5.0):
+    with _rwgate.read_index(index, timeout=_LIMIT):
 
         def _child() -> None:
             """Attempt a write while the parent reader token remains live."""
@@ -643,7 +648,7 @@ def test_fork_writer_intent_parent_child_blocked(index: Path, tmp_path: Path) ->
         forked["code"] = _run_in_fork(_child)
         _rwgate.atomic_publish(target, b'{"v": 4}')
 
-    _rwgate.write_index(index, _build, timeout=5.0)
+    _rwgate.write_index(index, _build, timeout=_LIMIT)
     assert forked["code"] == 0
 
 
@@ -656,7 +661,7 @@ def test_fork_mutex_holder_parent_child_no_deadlock(index: Path) -> None:
     """
     coord = index.parent / ".index-rw"
     reg = _rwgate._registry_for(coord)
-    with reg.mutex(time.monotonic() + 5.0):
+    with reg.mutex(time.monotonic() + _LIMIT):
 
         def _child() -> None:
             """Attempt a write while the parent holds the registry mutex."""
@@ -705,7 +710,7 @@ def test_build_failure_with_contended_release_propagates_and_recovers(index: Pat
     def _hold_mutex() -> None:
         """Hold the registry mutex through the writer's degraded release path."""
         build_started.wait(3.0)  # writer has intent + is inside build
-        with reg.mutex(time.monotonic() + 5.0):
+        with reg.mutex(time.monotonic() + _LIMIT):
             holder_has_mutex.set()
             let_holder_release.wait(3.0)  # keep the registry mutex through the release window
 
@@ -718,15 +723,15 @@ def test_build_failure_with_contended_release_propagates_and_recovers(index: Pat
     holder = threading.Thread(target=_hold_mutex)
     holder.start()
     with pytest.raises(RuntimeError, match="boom"):  # original error, NOT masked by IndexBusy
-        _rwgate.write_index(index, _build, timeout=5.0)
+        _rwgate.write_index(index, _build, timeout=_LIMIT)
     let_holder_release.set()
     holder.join(5.0)
 
     assert "writer_release_degraded" in seen, "release fallback path was not exercised"
     # OS lock was dropped under contention (no leak); a later writer reclaims + publishes.
-    _rwgate.write_index(index, lambda t: _rwgate.atomic_publish(t, b'{"v": 7}'), timeout=5.0)
+    _rwgate.write_index(index, lambda t: _rwgate.atomic_publish(t, b'{"v": 7}'), timeout=_LIMIT)
     assert not writer_path.exists(), "writer intent leaked after recovery"
-    with _rwgate.read_index(index, timeout=5.0) as data:
+    with _rwgate.read_index(index, timeout=_LIMIT) as data:
         assert data["v"] == 7
 
 

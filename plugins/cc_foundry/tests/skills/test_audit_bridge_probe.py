@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _bash_runs_posix_script, _symlinks_supported
+from _limits import HANG_LIMIT
+from _planted_links import LinkPlanter, each_link_kind
 from _plugin_payload import install_foundry
 
 _CHECKS = Path(__file__).resolve().parents[2] / "skills/audit/templates/checks-setup.md"
@@ -44,7 +46,7 @@ def _run_bridge_block(tmp_path: Path, probe: str) -> subprocess.CompletedProcess
         },
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=HANG_LIMIT,
         check=False,
     )
 
@@ -74,17 +76,14 @@ def test_setup_bridge_check_persists_one_status(tmp_path: Path, probe: str, stat
 @pytest.mark.skipif(
     not _bash_runs_posix_script() or not _symlinks_supported(), reason="POSIX Bash and symlinks are required"
 )
-@pytest.mark.parametrize("link_kind", ["symlink", "hard-link"])
-def test_setup_bridge_check_replaces_planted_status_link(tmp_path: Path, link_kind: str) -> None:
+@each_link_kind
+def test_setup_bridge_check_replaces_planted_status_link(tmp_path: Path, plant_link: LinkPlanter) -> None:
     """A link at the status name is replaced by a private file; the file it pointed at keeps its text."""
     state = tmp_path / "audit-state-probe"
     state.mkdir()
     victim = tmp_path / "project-file.md"
     victim.write_text("precious\n", encoding="utf-8")
-    if link_kind == "symlink":
-        (state / "codex-status").symlink_to(victim)
-    else:
-        os.link(victim, state / "codex-status")
+    plant_link(victim, state / "codex-status")
     result = _run_bridge_block(tmp_path, "printf 'available\\n'")
     assert result.returncode == 0, result.stderr
     assert victim.read_text(encoding="utf-8") == "precious\n"

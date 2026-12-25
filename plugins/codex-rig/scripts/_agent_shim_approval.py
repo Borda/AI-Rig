@@ -45,7 +45,7 @@ from typing import Any, NoReturn
 
 from _agent_shim_lifecycle import LifecycleDataError, TargetObservation, classify_targets, parse_state
 from _agent_shim_observe import FilesystemObservation, RootIdentity, RootObservation
-from _agent_shim_plan import CandidateError, CandidatePlan, Operation, build_candidate
+from _agent_shim_plan import CandidateError, CandidatePlan, _operation_value, build_candidate
 from generate_roles import GeneratedRoster
 
 #: Pattern for a lowercase 64-character hexadecimal SHA-256 digest string.
@@ -185,25 +185,6 @@ def _root_value(observation: RootObservation) -> dict[str, object]:
         "owner": identity["owner"] if identity is not None else None,
         "group": identity["group"] if identity is not None else None,
         "mode": identity["mode"] if identity is not None else None,
-    }
-
-
-def _operation_value(operation: Operation) -> dict[str, object]:
-    """Project one candidate operation into the frozen approval schema."""
-    return {
-        "role_id": operation.role_id,
-        "target_name": operation.target_name,
-        "before_card_path": operation.before_card_path,
-        "before_role_hash": operation.before_role_hash,
-        "after_card_path": operation.after_card_path,
-        "after_role_hash": operation.after_role_hash,
-        "before_exists": operation.before_exists,
-        "before_hash": operation.before_hash,
-        "before_mode": operation.before_mode,
-        "after_exists": operation.after_exists,
-        "after_hash": operation.after_hash,
-        "after_mode": operation.after_mode,
-        "intent": operation.intent,
     }
 
 

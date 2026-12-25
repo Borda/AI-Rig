@@ -138,11 +138,18 @@ PAYLOAD_FILES = (
     ".claude-plugin/plugin.json",
     ".codex-plugin/plugin.json",
     ".codex-mcp.json",
+    "bin/_path_executable.py",
     "bin/bridge_call.py",
     "bin/bridge_consent.py",
     "bin/bridge_diagnose.py",
     "bin/bridge_mcp.py",
     "bin/bridge_setup.py",
+    "bin/bridge_split.py",
+    "bin/bridge_task_path.py",
+    "bin/bridge_usage.py",
+    "bin/python",
+    "bin/python.cmd",
+    "bin/user_questions_mcp.py",
     "rules/cli-baseline.json",
     "rules/claude-transfer-policy.txt",
     "rules/claude-transfer-policy-v1.txt",
@@ -159,18 +166,12 @@ def _installed_payload_identity() -> PayloadIdentity:
     root = Path(__file__).resolve().parents[1]
     missing = [relative for relative in PAYLOAD_FILES if not _regular_payload_file(root / relative)]
     if missing:
-        return {"name": "bridge", "version": "unknown", "complete": False, "fingerprint": None, "missing": missing}
+        return _incomplete_payload(missing)
     try:
         claude = json.loads((root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
         codex = json.loads((root / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError):
-        return {
-            "name": "bridge",
-            "version": "unknown",
-            "complete": False,
-            "fingerprint": None,
-            "missing": ["valid host manifests"],
-        }
+        return _incomplete_payload(["valid host manifests"])
     version = claude.get("version") if isinstance(claude, dict) else None
     if (
         not isinstance(codex, dict)
@@ -179,13 +180,7 @@ def _installed_payload_identity() -> PayloadIdentity:
         or not isinstance(version, str)
         or codex.get("version") != version
     ):
-        return {
-            "name": "bridge",
-            "version": "unknown",
-            "complete": False,
-            "fingerprint": None,
-            "missing": ["matching host manifest identity"],
-        }
+        return _incomplete_payload(["matching host manifest identity"])
     digest = hashlib.sha256()
     for relative in PAYLOAD_FILES:
         normalized = Path(relative).as_posix().encode("utf-8")
@@ -193,6 +188,11 @@ def _installed_payload_identity() -> PayloadIdentity:
         digest.update(normalized)
         digest.update((root / relative).read_bytes())
     return {"name": "bridge", "version": version, "complete": True, "fingerprint": digest.hexdigest(), "missing": []}
+
+
+def _incomplete_payload(missing: list[str]) -> PayloadIdentity:
+    """Describe an installation that cannot be identified, naming what it lacks."""
+    return {"name": "bridge", "version": "unknown", "complete": False, "fingerprint": None, "missing": missing}
 
 
 def _regular_payload_file(path: Path) -> bool:

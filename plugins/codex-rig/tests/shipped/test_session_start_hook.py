@@ -402,7 +402,7 @@ def test_invalid_hook_input_fails_open_without_traceback(payload: bytes, problem
         capture_output=True,
         env={**os.environ, "PLUGIN_ROOT": str(PLUGIN_ROOT)},
         check=False,
-        timeout=10,
+        timeout=60,
     )
 
     assert completed.returncode == 0

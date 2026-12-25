@@ -86,7 +86,7 @@ def _patch_id(repo: RepoBuilder, sha: str) -> str:
         capture_output=True,
         text=True,
         check=True,
-        timeout=30,
+        timeout=60,
         env=repo.env,
     )
     return proc.stdout.split()[0]

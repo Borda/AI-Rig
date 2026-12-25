@@ -52,6 +52,12 @@ def test_every_registered_helper_is_refused_once_unregistered(monkeypatch: pytes
     assert bbm.unlisted_command(command) == f"mutating helper {helper}"
 
 
+def test_replay_guard_states_the_commit_boundary() -> None:
+    """The registration records the effect being auto-allowed: private index, hook-approval boundary, no push."""
+    guard = bbm._MUTATING_HELPERS["resolve_group_replay.py"]
+    assert all(term in guard for term in ("private index", "hook-approval boundary", "never pushes"))
+
+
 def test_unregistered_mutating_helper_block_is_refused() -> None:
     """Adding reviewed helpers must not admit an unknown deleting helper."""
     command = 'python "${CLAUDE_PLUGIN_ROOT}/bin/delete_reports.py"'

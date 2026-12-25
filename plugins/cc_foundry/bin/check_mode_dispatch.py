@@ -35,11 +35,13 @@ Options:
 Output (stdout):
     One finding line per dangling reference:
         MODE-DISPATCH: <file>: references "Mode: X" with no matching header
+    One per file that cannot be read:
+        MODE-DISPATCH: <file>: cannot read — <reason>
     Or a single pass line when clean.
 
 Exit codes:
     0   no dangling references
-    1   one or more dangling references
+    1   one or more dangling references, or a file that cannot be read
     2   argument error
 """
 
@@ -67,19 +69,23 @@ _MAX_FILE_SIZE = 10 * 1024 * 1024
 
 @dataclass
 class Finding:
-    """A dangling mode-dispatch reference.
+    """A dangling mode-dispatch reference, or a file that could not be checked.
 
     Attributes:
         source_file: Path string of the SKILL.md holding the reference.
-        mode_name: Referenced mode name with no matching header.
+        mode_name: Referenced mode name with no matching header; empty when the file cannot be read.
+        read_error: Why the file cannot be read; empty for a dangling reference.
     """
 
     source_file: str
     mode_name: str
+    read_error: str = ""
 
     @property
     def message(self) -> str:
         """Return the canonical one-line finding message."""
+        if self.read_error:
+            return f"MODE-DISPATCH: {self.source_file}: cannot read — {self.read_error}"
         return f'MODE-DISPATCH: {self.source_file}: references "Mode: {self.mode_name}" with no matching header'
 
 
@@ -166,14 +172,17 @@ def check_file(path: Path) -> list[Finding]:
         path: Path to the SKILL.md file.
 
     Returns:
-        List of Finding objects (empty when the file is clean or unreadable).
+        List of Finding objects: empty when the file is clean, over the size limit or deleted since it was listed, and
+        one finding with ``read_error`` set when it cannot be read.
     """
     try:
         if path.stat().st_size > _MAX_FILE_SIZE:
             return []
         text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
+    except FileNotFoundError:
         return []
+    except OSError as error:
+        return [Finding(str(path), "", read_error=str(error))]
 
     headers = extract_mode_headers(text)
     return [Finding(str(path), name) for name in extract_mode_refs(text) if name not in headers]
@@ -213,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
         argv: Optional argument vector (defaults to ``sys.argv[1:]``).
 
     Returns:
-        Process exit code: 0 clean, 1 dangling reference(s) found, 2 argument error.
+        Process exit code: 0 clean, 1 dangling reference(s) or unreadable file(s) found, 2 argument error.
     """
     args = _build_parser().parse_args(argv)
 

@@ -12,7 +12,6 @@ A test run from the repo root itself cannot fail.
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import subprocess
@@ -21,6 +20,7 @@ from pathlib import Path
 
 import _runtime_log as rl
 import pytest
+from _scan_helpers import load_script
 from codemap_py import query, telemetry
 
 _HOOKS_DIR = Path(__file__).resolve().parents[2] / "hooks"
@@ -32,12 +32,7 @@ _LOGS_REL = Path(".cache") / "codemap" / "logs"
 
 def _load_hookutil():
     """Load ``hooks/_hookutil.py`` by path (it is not an importable package member)."""
-    spec = importlib.util.spec_from_file_location("codemap_hookutil_anchoring", _HOOKS_DIR / "_hookutil.py")
-    assert spec
-    assert spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_script(_HOOKS_DIR / "_hookutil.py", "codemap_hookutil_anchoring")
 
 
 @pytest.fixture(name="repo_with_subdir")

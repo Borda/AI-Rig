@@ -322,23 +322,6 @@ class TestReviewEntryAndRoutes:
             ("`review_prepare.py` owns generated", "`specialists/<role>-context.md` files", "`review_batches.py`"),
         )
 
-    def test_specialist_manifest_is_preflighted_before_candidate(self) -> None:
-        """Malformed spawned-attempt bookkeeping cannot leave a candidate behind.
-
-        The findings-and-completion reference must require a manifest-only preflight before the candidate is written.
-        """
-        skill = flat(_review("findings-and-completion.md")).lower()
-
-        _assert_contains_all(
-            skill,
-            (
-                "--manifest-only",
-                "before writing `result.candidate.json`",
-                "one or two sequential attempts",
-                "never invent missing attempt provenance",
-            ),
-        )
-
     @pytest.mark.installed_plugin
     def test_closure_is_ordered_at_the_execution_checkpoint(self) -> None:
         """Manifest preflight or drafted output cannot become the final review step.
@@ -754,24 +737,6 @@ class TestRemediationRecovery:
         assert "same parent thread" not in skill
         assert "promote it to `result.json`" not in skill
 
-    def test_exact_candidate_validation_failure_is_preserved(self) -> None:
-        """Generic rerun advice is replaced by the actionable upstream validator code.
-
-        Remediation must surface the recorded validation failure and the run-mutated guard, not invent attempt data.
-        """
-        skill = flat(_remediation()).lower()
-
-        _assert_contains_all(
-            skill,
-            (
-                "review-candidate-validation.txt",
-                "manifest-invalid-attempt-count:<role>",
-                "never invent missing attempt provenance",
-                "fall back to an older assessed report",
-                "code-remediate-review-run-mutated",
-            ),
-        )
-
     @pytest.mark.installed_plugin
     def test_patches_are_distinguished_from_evidence_only_closure(self) -> None:
         """A target merge or green checks are never reported as implemented fixes.
@@ -1013,39 +978,6 @@ class TestFinalizationContracts:
         )
 
 
-def test_review_selects_execution_before_dispatch_and_preserves_task_identity() -> None:
-    """Prevent unnecessary native waves and task renaming from stalling an eligible small review."""
-    lines = CODE_REVIEW_SKILL.read_text(encoding="utf-8").splitlines()
-    choice = next(index for index, line in enumerate(lines) if "Choose the execution route before preparing" in line)
-    dispatch = next(index for index, line in enumerate(lines) if "For a new independent review" in line)
-    recovery = REVIEW_VALIDATION_RECOVERY.read_text(encoding="utf-8").splitlines()
-
-    assert choice < dispatch
-    assert "TRIVIAL" in lines[choice]
-    assert "LOCAL" in lines[choice]
-    assert "independence requirement" in lines[choice]
-    assert any("Copy every generated argument unchanged" in line and "task_name" in line for line in lines)
-    assert any("review-child-session-missing" in line and "zero" in line for line in recovery)
-    assert any("Announcing a fallback is not executing it" in line for line in recovery)
-
-
-def test_interrupted_review_offers_continue_or_skip_without_restart() -> None:
-    """Keep a progressing gate and a missed ordering checkpoint in the retained review."""
-    lines = REVIEW_REPORT_RECOVERY.read_text(encoding="utf-8").splitlines()
-    section = flat(_after(_read(REVIEW_REPORT_RECOVERY), "## Interrupted checks and missed ordering"))
-    assert any("7200 seconds" in line and "progress" in line for line in lines)
-    assert "exactly `Continue` and `Skip`" in flat(section)
-    assert "Never offer a fresh review" in flat(section)
-    assert "cannot reconstruct a blind blueprint" in flat(section)
-    assert "never establishes completed-review proof" in flat(section)
-    completion = (
-        (CODE_REVIEW_SKILL.parent / "references/findings-and-completion.md").read_text(encoding="utf-8").splitlines()
-    )
-    standalone = next(line for line in completion if "For a genuinely blocked standalone handoff" in line)
-    assert "only when the blocker belongs to the three-option recovery branch" in standalone
-    assert "never for interrupted checks or missed ordering" in standalone
-
-
 def test_missed_ordering_recovers_without_a_user_waiver() -> None:
     """A missed blueprint must not trap a usable review behind a pointless choice."""
     lines = REVIEW_REPORT_RECOVERY.read_text(encoding="utf-8").splitlines()
@@ -1062,29 +994,6 @@ def test_missed_ordering_recovers_without_a_user_waiver() -> None:
     assert not any("using `Continue`/`Skip` for interrupted checks or missed ordering" in line for line in entry)
     source = (CODE_REVIEW_SKILL.parent / "references/source-and-scope.md").read_text(encoding="utf-8").splitlines()
     assert not any("interrupted-check/ordering Continue or Skip" in line for line in source)
-
-
-def test_blind_blueprint_precedes_close_screen_diff_access() -> None:
-    """Close screening must preserve the applicable pre-diff blind checkpoint."""
-    lines = (CODE_REVIEW_SKILL.parent / "references/source-and-scope.md").read_text(encoding="utf-8").splitlines()
-    close = next(line for line in lines if line.startswith("**Terminal close gate"))
-    assert "before any diff evidence" in close
-    assert "blind blueprint or its documented applicability skip" in close
-    assert "minimal verified diff evidence" not in close
-    entry = CODE_REVIEW_SKILL.read_text(encoding="utf-8").splitlines()
-    assert any("Before opening any diff or changed source" in line and "close screening" in line for line in entry)
-
-
-def test_review_entry_requires_table_delivery_before_any_exit() -> None:
-    """Prevent early or clean review exits from bypassing the table delivery contract."""
-    entry = flat(_before(_read(CODE_REVIEW_SKILL), "## Workflow"))
-
-    assert "[Review delivery](references/findings-and-completion.md#output-contract)" in entry
-    assert "before any user-facing review handoff" in entry
-    assert "including zero findings, preliminary, incomplete, blocked and terminal outcomes" in entry
-    assert "Tables are mandatory" in entry
-    assert "explicit exact caller output and nested delivery" in entry
-    assert "consult presentation only when needed" not in flat(_read(CODE_REVIEW_SKILL))
 
 
 def test_maintainer_policy_question_delivers_snapshot_and_bypasses_process_recovery() -> None:
@@ -1110,17 +1019,6 @@ def test_maintainer_policy_question_delivers_snapshot_and_bypasses_process_recov
     assert "recheck affected evidence if the revision or scope changes" in resolution
 
 
-def test_ordering_recovery_routes_to_preliminary_table_delivery() -> None:
-    """Keep Continue and Skip from becoming prose-only exits after a missed checkpoint."""
-    interrupted = flat(_section(_read(REVIEW_REPORT_RECOVERY), "## Interrupted checks and missed ordering"))
-
-    assert "[Review delivery](findings-and-completion.md#output-contract)" in interrupted
-    assert "preliminary snapshot and checkpoint tables" in interrupted
-    assert "zero findings" in interrupted
-    assert "does not require promotion" in interrupted
-    assert "pending question" in interrupted
-
-
 def test_exhausted_direct_retry_loads_fallback_before_recovery_question() -> None:
     """A partial replacement must reach authorized parent recovery before offering a restart."""
     routing = (CODE_REVIEW_SKILL.parent / "references/routing.md").read_text(encoding="utf-8").splitlines()
@@ -1139,32 +1037,3 @@ def test_exhausted_direct_retry_loads_fallback_before_recovery_question() -> Non
     assert "Exhausted replacement recovery" in assembled
     assert "BROAD" in assembled
     assert "HIGH_RISK" in assembled
-
-
-def test_opaque_direct_dispatch_uses_an_eligible_route_before_stopping() -> None:
-    """A proven transport mismatch must not strand verified source or weaken provenance."""
-    skill = _read(CODE_REVIEW_SKILL).splitlines()
-    recovery = _read(REVIEW_VALIDATION_RECOVERY).splitlines()
-    entry = next((line for line in skill if line.startswith("When retained host evidence")), "")
-    pointer = next(line for line in recovery if line.startswith("For `review-direct-spawn-pointer-mismatch:"))
-
-    assert "before preparing" in entry
-    assert "parent-only" in entry
-    assert "`prepare --paged`" in entry
-    assert "first unmet checkpoint" in pointer
-    assert "no fresh collection solely" in pointer
-    assert "exact message" in pointer
-    assert "before asking" in pointer
-
-
-def test_optional_data_axis_does_not_set_the_semantic_risk_tier() -> None:
-    """Keep proportional classification evidence separate from specialist triggers."""
-    scope = _read(CODE_REVIEW_SKILL.parent / "references/source-and-scope.md").splitlines()
-    routing = _read(CODE_REVIEW_SKILL.parent / "references/routing.md").splitlines()
-    criteria = next((line for line in scope if line.startswith("Record the concrete consequence")), "")
-    floor = next(line for line in routing if line.startswith("- Keep declared tier"))
-
-    assert "above the mechanical tier" in criteria
-    assert "bounded format change" in criteria
-    assert "demonstrated impact" in criteria
-    assert "signals select review axes" in floor

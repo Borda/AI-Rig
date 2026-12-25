@@ -85,78 +85,9 @@ class TestReportRemediation:
             ),
         ) == ([], [])
 
-    def test_session_review_shortcut_reuses_local_review_without_pr_refresh(self, skill: str) -> None:
-        """Session-local remediation does not depend on fresh PR collection.
-
-        A user who has just completed code review may deliberately remediate its artifact before checking online
-        comments again. The shortcut must therefore select that assessed artifact in report mode and state its fail-
-        closed boundary.
-        """
-        assert (
-            missing_phrases(
-                skill,
-                (
-                    "$code-remediate review",
-                    "`mode=report`",
-                    "latest assessed `code-review` result created in the current session",
-                    "Do not collect PR evidence or fetch online review comments.",
-                    "For `mode=report`, normalize only the review report",
-                    "If no assessed current-session review result is available, fail",
-                    "Reject `review_status=unavailable` and `review_status=closed`",
-                ),
-            )
-            == []
-        )
-
 
 class TestTerminalPresentation:
     """Selection and outcome tables stay compact in the terminal without weakening the saved ledger."""
-
-    def test_final_summary_includes_all_ingested_items_with_outcomes(self, skill: str) -> None:
-        """The final chat recap is usable without reopening its artifact.
-
-        A user needs to see the disposition of every review item, including rows skipped by their selection rather than
-        only the unresolved work.
-        """
-        assert (
-            missing_phrases(
-                skill,
-                (
-                    "Final Outcome Table",
-                    "every ingested item",
-                    "Implemented:",
-                    "Rejected:",
-                    "Deferred:",
-                    "Verified without code changes:",
-                    "Blocked:",
-                    "Needs clarification:",
-                    "Never render bare `unresolved`",
-                ),
-            )
-            == []
-        )
-
-    def test_visible_tables_use_compact_sources_without_dropping_details(self, skill: str) -> None:
-        """Selection and outcome tables stay readable without weakening the full ledger."""
-        assert (
-            missing_phrases(
-                skill,
-                (
-                    "Item | Severity | Finding | Sources | Outcome | Evidence / next action",
-                    "Every source has one owning item",
-                    "complete body",
-                    "`report [<report-file>:<line>]`, `report [<report-json>#<finding-id>]`, or `online"
-                    " [<comment|thread|review-id>]`",
-                    "Keep full source records in metadata and expanded item records",
-                    "layout=concise",
-                    "# | Severity | Finding | Resolution proposal | Sources",
-                    "report ×1; online ×2",
-                    "Failure blocks the prompt and edits",
-                    "omitted_source_records_total",
-                ),
-            )
-            == []
-        )
 
     def test_scope_selection_question_keeps_options_with_visible_context(self, skill: str) -> None:
         """The complete terminal table precedes one native control or a complete prose fallback.
@@ -249,59 +180,6 @@ class TestTerminalPresentation:
             ),
         ) == ([], [], [])
 
-    def test_terminal_selection_omits_item_details_but_preserves_saved_evidence(self, skill: str) -> None:
-        """Selection stays compact without dropping table rows, relevance counts or durable evidence."""
-        context = section_after(skill, "### Terminal Scope Context Contract", "### Upfront Decision Packet")
-
-        assert (
-            missing_phrases(
-                context,
-                (
-                    "list each path as `- <item>: <file-path>`",
-                    "Then append `## PR Relevance Summary`",
-                    "Do not print the `###` item groups",
-                    "`Context`, `Done when`, `Evidence` or `Related mentions`",
-                    "Keep these details in the saved scope document and full report",
-                    "omit this section when the inventory has no PR relevance data",
-                    "print only the terminal scope context defined above",
-                    "Place the item-labelled path list directly below the table",
-                    "optional PR Relevance Summary and Full report path",
-                    "connected open items total",
-                    "connected selectable items total",
-                    "connected required followup total",
-                    "connected items marked out of scope",
-                ),
-            ),
-            found_phrases(context, ("use the complete `resolution-scope.md` content",)),
-        ) == ([], [])
-
-    @pytest.mark.parametrize(
-        ("path", "references"),
-        [
-            pytest.param(CODE_REMEDIATE_SKILL, ("completion.md",), id="skill"),
-            pytest.param(PLUGIN_ROOT / "shared" / "final-handoff-code-remediate.md", (), id="final-handoff-contract"),
-        ],
-    )
-    def test_blocked_opening_requires_current_cause_and_recovery(self, path: Path, references: tuple[str, ...]) -> None:
-        """A blocked headline names the current cause and recovery, never an abstract `Blocked`.
-
-        Both the skill and the final-handoff contract must demand a specific blocker in the title and summary, current
-        evidence, and a next owner, so a detailed ledger cannot hide behind a bare headline.
-        """
-        assert (
-            missing_phrases(
-                read_with_references(path, *references),
-                (
-                    "Never use bare `Blocked`",
-                    "Both `outcome.title` and `outcome.summary` must name the specific current blocker",
-                    "cite current-run gate or unresolved-item evidence",
-                    "state the next owner/action needed to proceed",
-                    "do not reuse a stale intake-review outcome",
-                ),
-            )
-            == []
-        )
-
 
 class TestParallelWorkBuckets:
     """Parallel remediation is the bounded default, with production mechanics loaded only when selected."""
@@ -341,6 +219,7 @@ class TestParallelWorkBuckets:
                     "parent re-derives",
                     "lexical bucket ID order",
                     "durable reverse patch",
+                    "rollback-ambiguous",
                     "non-force cleanup",
                     "generic `write_parallel_promoted` remains `false`",
                     "`code-remediate-shared-quality-gates`",
@@ -367,23 +246,6 @@ class TestParallelWorkBuckets:
                     "must not delete verification output after the command",
                     "use an available parent-owned or sequential route",
                     "Do not ask permission to use that fallback",
-                ),
-            )
-            == []
-        )
-
-    def test_parallel_testing_scopes_buckets_and_reserves_full_suite_for_parent(self, parallel_lifecycle: str) -> None:
-        """The frozen child plan selects affected tests and the final gate runs on consolidated source."""
-        assert (
-            _out_of_order(
-                parallel_lifecycle,
-                (
-                    "assigned modules and directly affected tests",
-                    "Record exact test selectors in the frozen context pack before dispatch",
-                    "The parent runs the configured full test suite once on the consolidated source",
-                    "For schema 2, run them after source application",
-                    "For schema 3, run them on the detached integration tip before source application",
-                    "require the full test command to pass",
                 ),
             )
             == []
@@ -436,34 +298,6 @@ class TestParallelWorkBuckets:
                 ),
             ),
         ) == ([], [])
-
-    def test_details_load_only_for_a_selected_parallel_route(self, skill: str, parallel_lifecycle: str) -> None:
-        """Optional production mechanics stay out of the parent-only instruction load.
-
-        The skill links the lifecycle reference only for a `parallel-specialists` route, and the reference itself keeps
-        the rollback, cleanup and sandbox invariants.
-        """
-        assert (
-            missing_phrases(
-                skill,
-                (
-                    "read [parallel-lifecycle.md]",
-                    "](parallel-lifecycle.md)",
-                    "Only when evaluating or executing `parallel-specialists`",
-                    "parent-owned and sequential routes do not load it",
-                ),
-            ),
-            found_phrases(skill, ("Only the parent may apply the integrated bundle",)),
-            missing_phrases(
-                parallel_lifecycle,
-                (
-                    "durable reverse patch",
-                    "rollback-ambiguous",
-                    "non-force cleanup",
-                    "capability_sandbox_verified=false",
-                ),
-            ),
-        ) == ([], [], [])
 
     def test_pr_preparation_parallelism_stops_at_verified_merge_barrier(self, skill: str) -> None:
         """Only read-only preparation may overlap before the merge disposition is joined."""

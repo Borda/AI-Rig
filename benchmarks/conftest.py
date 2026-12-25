@@ -48,16 +48,6 @@ def pytest_configure_node(node: Any) -> None:
     node.workerinput["generated_manifest_result"] = (artifacts.generation_count, artifacts.build_error)
 
 
-def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
-    """Restore the pre-session manifest state of an ignored checkout.
-
-    Args:
-        session: Active pytest session that carries the recorded artifacts.
-        exitstatus: Session exit status (unused; required by the hook signature).
-    """
-    manifest_session.finish_session(session)
-
-
 @pytest.fixture(name="generated_manifest_artifacts", scope="session")
 def _generated_manifest_artifacts(pytestconfig: pytest.Config) -> manifest_session.GeneratedManifestArtifacts:
     """Expose session-generated manifest paths and build evidence without rebuilding them.

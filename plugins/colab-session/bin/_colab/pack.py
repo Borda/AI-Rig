@@ -115,6 +115,16 @@ class Pack:
                     tar.addfile(info, io.BytesIO(item.data))
         return raw.getvalue()
 
+    @property
+    def upload_files(self) -> int:
+        """Return how many files an upload carries, the env file included."""
+        return len(self.members) + (1 if self.env else 0)
+
+    @property
+    def upload_bytes(self) -> int:
+        """Return the bytes an upload sends: the archive and the env file, the size the cap is checked against."""
+        return len(self.archive) + (len(self.env.data) if self.env else 0)
+
 
 @dataclass(frozen=True)
 class PackInput:
@@ -578,7 +588,10 @@ def _include_files(ctx: Ctx, target: Path) -> list[Path]:
     found = []
     for folder, dirs, files in os.walk(target, onerror=_unlistable, followlinks=False):
         parent = Path(folder)
-        dirs[:] = [name for name in dirs if not _local_artifact(ctx, (parent / name).relative_to(ctx.root).as_posix())]
+        # By name, so the walk refuses the same link or unreadable folder first on every file system.
+        dirs[:] = sorted(
+            name for name in dirs if not _local_artifact(ctx, (parent / name).relative_to(ctx.root).as_posix())
+        )
         for name in dirs:
             if _is_link(parent / name):
                 raise _link_refusal(ctx.root, parent / name)
@@ -745,7 +758,7 @@ def build_pack(ctx: Ctx, spec: PackInput) -> Pack:
     _refuse_env_key_links(ctx, members, env)
     _refuse_lfs(members)
     pack = Pack(members, env, "worktree" if spec.worktree else "commit", commit, includes)
-    size = len(pack.archive) + (len(env.data) if env else 0)
+    size = pack.upload_bytes
     if size > spec.byte_cap:
         raise Refused(
             f"the archive is {size} bytes, over the {spec.byte_cap}-byte cap", "REFUSED=size", f"BYTES={size}"

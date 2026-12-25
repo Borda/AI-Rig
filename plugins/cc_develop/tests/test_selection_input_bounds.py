@@ -15,11 +15,11 @@ import pytest
 from dev_run_dir import write_sentinel
 
 
-def test_oversized_test_file_is_not_read_as_an_importer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(dtt, "_MAX_TEST_BYTES", 32)
+def test_oversized_test_file_is_not_read_as_an_importer(tmp_path: Path) -> None:
     """Oversized files do not contribute a truncated or unbounded import scan."""
     source = tmp_path / "test_example.py"
     source.write_text("from pkg.mod import f\n" + " " * 100, encoding="utf-8")
-    monkeypatch.setattr(dtt, "_MAX_TEST_BYTES", 32, raising=False)
     corpus = dtt.SuiteFiles(tmp_path)
 
     assert corpus.text(source.name) == ""
@@ -86,13 +86,17 @@ def test_recovery_function_enforces_its_input_limit() -> None:
 def test_repeated_candidates_finish_within_deadline(
     tmp_path: Path, kind: str, text: str, code: str, expected: object
 ) -> None:
-    """Repeated object starts and blank lines do not cause quadratic scans."""
+    """Repeated object starts and blank lines do not cause quadratic scans.
+
+    The limit is on the processor time of the child, which a busy machine does not change.
+    """
     data = tmp_path / f"test_{kind}.py"
     data.write_text(text, encoding="utf-8")
     env = {**os.environ, "PYTHONPATH": str(Path(dtt.__file__).parent)}
+    code += "\nimport time\nassert time.process_time() < 5, 'scan is not linear'"
 
     result = subprocess.run(
-        [sys.executable, "-c", code, str(data)], capture_output=True, text=True, timeout=5, check=True, env=env
+        [sys.executable, "-c", code, str(data)], capture_output=True, text=True, timeout=60, check=True, env=env
     )
 
     assert json.loads(result.stdout) == expected

@@ -93,7 +93,7 @@ MAX_PROTOCOL_EVENTS = 256
 MAX_JSON_RPC_CHARS = 64 * 1024
 MAX_JSON_RPC_BYTES = 64 * 1024
 MAX_BUFFERED_MESSAGES = 16
-READER_CLEANUP_SECONDS = 1.0
+READER_CLEANUP_SECONDS = 60.0
 # Bind the safety boundary once so unrelated tempfile cache resets cannot redirect validation mid-process.
 _SYSTEM_TEMP_ROOT = Path(tempfile.gettempdir()).resolve()
 DIAGNOSTIC_METHODS = frozenset(

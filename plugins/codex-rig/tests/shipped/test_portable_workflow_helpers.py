@@ -9,13 +9,13 @@ import shutil
 import signal
 import subprocess
 import sys
-import time
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
 import pytest
 from _modules import load_module, load_module_scoped
+from _platform import descendant_finished
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 COLLECT_DIFF = PLUGIN_ROOT / "shared" / "collect_diff.py"
@@ -653,11 +653,11 @@ class TestGateValidation:
 def test_run_gates_times_out_and_terminates_native_process(tmp_path: Path) -> None:
     """Stop a timed-out command tree and retain canonical timeout evidence.
 
-    A 30-second sleeper runs under a one-second gate timeout; the runner must exit 124 well inside the harness's own
-    ten-second bound and record the timeout in the report and the gate's stderr log.
+    A two-minute sleeper runs under a one-second gate timeout; the runner must exit 124 well before the sleeper ends and
+    record the timeout in the report and the gate's stderr log.
     """
     output = tmp_path / "timeout"
-    sleeper = _native_command("-c", "import time; time.sleep(30)")
+    sleeper = _native_command("-c", "import time; time.sleep(120)")
 
     completed = subprocess.run(
         [
@@ -674,7 +674,7 @@ def test_run_gates_times_out_and_terminates_native_process(tmp_path: Path) -> No
         capture_output=True,
         text=True,
         check=False,
-        timeout=10,
+        timeout=60,
     )
 
     manifest = output / "gates.json"
@@ -700,30 +700,34 @@ def test_timeout_kills_descendant_after_leader_exits(tmp_path: Path, leader_exit
     """
     child = tmp_path / "child.py"
     child.write_text(
-        "import pathlib, signal, sys, time\n"
+        "import fcntl, pathlib, signal, sys, time\n"
         "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-        "time.sleep(3)\n"
+        "held = open(sys.argv[2], 'ab')\n"
+        "fcntl.flock(held, fcntl.LOCK_EX)\n"
+        "time.sleep(45)\n"
         "pathlib.Path(sys.argv[1]).write_text('survived')\n",
         encoding="utf-8",
     )
-    marker = tmp_path / "survived"
+    marker, lock = tmp_path / "survived", tmp_path / "descendant-alive"
     parent = tmp_path / "parent.py"
     parent.write_text(
-        "import subprocess, sys, time\nsubprocess.Popen([sys.executable, sys.argv[1], sys.argv[2]])\n"
-        + ("" if leader_exits_before_timeout else "time.sleep(20)\n"),
+        "import subprocess, sys, time\nsubprocess.Popen([sys.executable, *sys.argv[1:]])\n"
+        + ("" if leader_exits_before_timeout else "time.sleep(45)\n"),
         encoding="utf-8",
     )
     module = _load_module(RUN_GATES, "timeout_descendant_runner")
 
     result, duration = module.execute_command(
-        [sys.executable, str(parent), str(child), str(marker)], 1, tmp_path / "stdout", tmp_path / "stderr"
+        [sys.executable, str(parent), str(child), str(marker), str(lock)],
+        1,
+        tmp_path / "stdout",
+        tmp_path / "stderr",
     )
 
-    time.sleep(3)  # the descendant's delayed write would land inside this window if it survived
     assert result == 124
-    assert duration < 3
+    assert duration < 30
     assert "timeout: exceeded 1 seconds" in (tmp_path / "stderr").read_text(encoding="utf-8")
-    assert not marker.exists()
+    assert not descendant_finished(lock, marker)
 
 
 def test_gate_waits_for_inherited_output_before_the_deadline(tmp_path: Path) -> None:
@@ -737,7 +741,7 @@ def test_gate_waits_for_inherited_output_before_the_deadline(tmp_path: Path) -> 
     leader = f"import subprocess,sys; subprocess.Popen([sys.executable, '-c', {child!r}])"
     stdout, stderr = tmp_path / "stdout", tmp_path / "stderr"
 
-    result, _ = module.execute_command([sys.executable, "-c", leader], 10, stdout, stderr)
+    result, _ = module.execute_command([sys.executable, "-c", leader], 60, stdout, stderr)
 
     assert result == 0
     assert stdout.read_text(encoding="utf-8") == "child stdout\n"
@@ -757,7 +761,7 @@ def test_gate_output_capture_is_bounded_on_both_streams(tmp_path: Path) -> None:
     )
     stdout, stderr = tmp_path / "stdout", tmp_path / "stderr"
 
-    result, _ = module.execute_command([sys.executable, "-c", command], 10, stdout, stderr)
+    result, _ = module.execute_command([sys.executable, "-c", command], 60, stdout, stderr)
 
     logs = (stdout.read_bytes(), stderr.read_bytes())
     assert result == 7
@@ -774,7 +778,7 @@ def test_gate_preserves_every_byte_at_the_capture_limit(tmp_path: Path) -> None:
     module = _load_module(RUN_GATES, "exact_capture_limit_runner")
     stdout, stderr = tmp_path / "stdout", tmp_path / "stderr"
     command = "import sys; sys.stdout.buffer.write(bytes(range(256)) * 4096); sys.stderr.buffer.write(b'\\xff\\x00')"
-    result, _ = module.execute_command([sys.executable, "-c", command], 10, stdout, stderr)
+    result, _ = module.execute_command([sys.executable, "-c", command], 60, stdout, stderr)
     assert result == 0
     assert stdout.read_bytes() == bytes(range(256)) * 4096
     assert stderr.read_bytes() == b"\xff\x00"

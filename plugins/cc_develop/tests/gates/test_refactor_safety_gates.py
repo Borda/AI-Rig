@@ -37,9 +37,10 @@ def _quality_stack_blocks() -> str:
 def _run(block: str, tmp_path: Path, plugin: Path = _PLUGIN) -> subprocess.CompletedProcess[str]:
     """Run the shipped block with isolated session state and the existing interpreter.
 
-    A stand-in plugin root also receives the real sentinel writer the blocks call for every state file.
+    A stand-in plugin root also receives the real sentinel writer the blocks call for every state file, and the launch
+    helper the copied scripts import.
     """
-    for helper in ("write_sentinel.py", "_sentinel_io.py"):
+    for helper in ("write_sentinel.py", "_sentinel_io.py", "_path_executable.py"):
         if plugin != _PLUGIN and (plugin / "bin").is_dir() and not (plugin / "bin" / helper).exists():
             shutil.copy(_PLUGIN / "bin" / helper, plugin / "bin" / helper)
     env = {
@@ -258,18 +259,6 @@ def test_failed_edit_reverses_only_owned_changes() -> None:
     assert "git restore" in rollback
     assert "pre-existing" in rollback
     assert "concurrent" in rollback
-
-
-def test_team_prompt_loads_the_implementation_obligations() -> None:
-    """The implementation teammate reads loop caps, rollback policy and local review before editing."""
-    lines = _TEAM.read_text(encoding="utf-8").splitlines()
-    prompt = next(line for line in lines if line.startswith("You are a foundry:sw-engineer teammate"))
-    assert "skills/refactor/SKILL.md" in prompt
-    assert "Step 4: Refactor with safety net" in prompt
-    assert "Step 5: Review and close gaps" in prompt
-    assert "5" in prompt
-    assert "1800" in prompt
-    assert "targeted" in prompt
 
 
 @_skip_no_bash
@@ -806,7 +795,9 @@ def _baseline(tmp_path: Path, plugin: Path, files: list[str]) -> subprocess.Comp
 
 
 @_skip_no_bash
-@pytest.mark.parametrize("accepted", [True, False], ids=["stale-acceptance", "pin-ok-then-map-edit"])
+@pytest.mark.parametrize(
+    "accepted", [pytest.param(True, id="stale-acceptance"), pytest.param(False, id="pin-ok-then-map-edit")]
+)
 def test_step_four_entry_blocks_a_map_edited_after_the_gate(tmp_path: Path, accepted: bool) -> None:
     """Repointing the map at a failing test after Step 3 blocks Step 4 until the Step 3 gate runs again."""
     if accepted:
@@ -873,7 +864,9 @@ def test_report_ids_map_back_through_the_file_attribute(tmp_path: Path, layout: 
 
 
 @_skip_no_bash
-@pytest.mark.parametrize("accepted", [False, True], ids=["unmapped-blocks", "accepted-risk-passes"])
+@pytest.mark.parametrize(
+    "accepted", [pytest.param(False, id="unmapped-blocks"), pytest.param(True, id="accepted-risk-passes")]
+)
 def test_baseline_map_blocks_unmapped_special_cases_until_accepted(tmp_path: Path, accepted: bool) -> None:
     """An unmapped special case stops source edits; the accepted-risk block opens a route to Step 4."""
     _pin_fixture(tmp_path, _SPECIAL, None)
@@ -892,7 +885,9 @@ def test_baseline_map_blocks_unmapped_special_cases_until_accepted(tmp_path: Pat
 
 
 @_skip_no_bash
-@pytest.mark.parametrize("accepted", [False, True], ids=["mapped-red-blocks", "accepted-risk-excludes-node"])
+@pytest.mark.parametrize(
+    "accepted", [pytest.param(False, id="mapped-red-blocks"), pytest.param(True, id="accepted-risk-excludes-node")]
+)
 def test_baseline_excludes_only_accepted_failing_nodes(tmp_path: Path, accepted: bool) -> None:
     """An unaccepted failing pin blocks Step 4; once accepted only its node leaves the baseline, its file still runs."""
     _pin_fixture(tmp_path, _TWO_SPECIAL, "F1 · tests/test_pin.py::test_fail\nF2 · tests/test_pin.py::test_pass\n")
@@ -977,7 +972,9 @@ def test_team_gate_two_runs_pins_after_accepted_empty_characterization(tmp_path:
 
 
 @_skip_no_bash
-@pytest.mark.parametrize("present", [True, False], ids=["findings-present", "findings-missing"])
+@pytest.mark.parametrize(
+    "present", [pytest.param(True, id="findings-present"), pytest.param(False, id="findings-missing")]
+)
 def test_boundary_two_checks_the_findings_file(tmp_path: Path, present: bool) -> None:
     """The post-edit compaction boundary refuses to continue without a valid findings file."""
     _scope_findings(tmp_path)

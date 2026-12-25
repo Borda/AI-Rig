@@ -6,6 +6,7 @@ import io
 import json
 import shlex
 from pathlib import Path
+from unittest import mock
 
 import parse_scan_args
 import pytest
@@ -22,12 +23,12 @@ def test_formatted_root_round_trips_apostrophes(root: str) -> None:
     assert shlex.split(raw) == ["--root", root, "--incremental"]
 
 
+@mock.patch.object(summarize_test_impact, "MAX_INPUT_SIZE", 32)
 def test_oversized_query_stdout_is_not_an_empty_selection(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     """Oversized valid JSON fails before the helper persists an incomplete test selection."""
     raw = json.dumps({"test_files": ["tests/test_" + "a" * 80 + ".py"]})
-    monkeypatch.setattr(summarize_test_impact, "MAX_INPUT_SIZE", 32, raising=False)
     monkeypatch.setattr("sys.stdin", io.StringIO(raw))
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     monkeypatch.setenv("CSID", "bounds")
@@ -40,10 +41,10 @@ def test_oversized_query_stdout_is_not_an_empty_selection(
     assert list(tmp_path.iterdir()) == []
 
 
+@mock.patch.object(summarize_test_impact, "MAX_INPUT_SIZE", 32)
 def test_query_stdout_read_has_a_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     """A streaming producer cannot force the helper to request all of stdin."""
     stream = io.StringIO("{}")
-    monkeypatch.setattr(summarize_test_impact, "MAX_INPUT_SIZE", 32, raising=False)
     monkeypatch.setattr("sys.stdin", stream)
     reads: list[int] = []
     original = stream.read
@@ -59,11 +60,11 @@ def test_query_stdout_read_has_a_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     assert reads == [33]
 
 
-def test_stderr_capture_is_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(summarize_test_impact, "MAX_STDERR_SIZE", 32)
+def test_stderr_capture_is_bounded(tmp_path: Path) -> None:
     """Failure diagnostics read only a capped prefix of a provider's stderr file."""
     source = tmp_path / "stderr.log"
     source.write_text("x" * 80, encoding="utf-8")
-    monkeypatch.setattr(summarize_test_impact, "MAX_STDERR_SIZE", 32, raising=False)
 
     result = summarize_test_impact._read_stderr(str(source))
 

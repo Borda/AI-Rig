@@ -24,25 +24,32 @@ from _sentinel_io import write_private_bytes
 from append_ledger import MAX_INPUT_BYTES, _read_source, _validate_paths
 
 
+def _last_result(ledger: Path, iteration: int) -> dict:
+    """Return the newest logged result, empty without a ledger; reject a history not ascending up to ``iteration``."""
+    last: dict = {}
+    if not ledger.exists():
+        return last
+    if not ledger.is_file():
+        raise ValueError("experiment ledger is not a regular file")
+    with ledger.open("rb") as stream:
+        for line in stream:
+            if not line.endswith(b"\n"):
+                raise ValueError("experiments.jsonl does not end with a newline")
+            row = json.loads(line.decode("utf-8"))
+            number = row.get("iteration") if isinstance(row, dict) else None
+            if type(number) is not int or not last.get("iteration", -1) < number <= iteration:
+                raise ValueError("invalid iteration history")
+            last = row
+    return last
+
+
 def _prepare(ledger: Path, iteration: int, logged: bool) -> None:
     """Leave only a new, single result eligible for append, preserving conflicts for inspection."""
     record = ledger.with_name(ledger.name + ".rec")
     _validate_paths(ledger, [record], None, [], [])
     if any(ledger.parent.glob(ledger.name + ".*.rec")):
         raise ValueError("unexpected experiment writer")
-    last = {}
-    if ledger.exists():
-        if not ledger.is_file():
-            raise ValueError("experiment ledger is not a regular file")
-        with ledger.open("rb") as stream:
-            for line in stream:
-                if not line.endswith(b"\n"):
-                    raise ValueError("experiments.jsonl does not end with a newline")
-                row = json.loads(line.decode("utf-8"))
-                number = row.get("iteration") if isinstance(row, dict) else None
-                if type(number) is not int or not last.get("iteration", -1) < number <= iteration:
-                    raise ValueError("invalid iteration history")
-                last = row
+    last = _last_result(ledger, iteration)
     retry = last.get("iteration") == iteration
     if logged and not retry:
         raise ValueError("missing logged outcome")

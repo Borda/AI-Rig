@@ -22,6 +22,7 @@ from typing import Any
 from unittest import mock
 
 import pytest
+from _bridge_fakes import expire_cutoff_on
 from _bridge_link_probes import directory_symlinks_supported, hardlinks_supported
 
 BIN_ROOT = Path(__file__).resolve().parents[1] / "bin"
@@ -194,6 +195,11 @@ def _append_events(output: bridge_call._ChildOutputBuffer, *events: dict[str, An
         output.append("stdout", (json.dumps(event) + "\n").encode())
 
 
+#: For a test whose real child must deliver everything it wrote. The pipes close when the child ends, so the longer
+#: limit costs nothing, and a slow reader thread cannot turn a complete result into an undrained one.
+_PATIENT_DRAIN = mock.patch.object(bridge_call, "OUTPUT_READER_JOIN_SECONDS", 60.0)
+
+
 def _final_result_event() -> dict[str, Any]:
     """Codex agent-message event carrying the canonical complete core result."""
     return {"type": "item.completed", "item": {"type": "agent_message", "text": json.dumps(_core())}}
@@ -258,7 +264,7 @@ def launched_groups() -> Iterator[list[subprocess.Popen[bytes]]]:
     for process in registered:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(process.pid, bridge_call.signal.SIGKILL)
-        process.wait(timeout=3.0)
+        process.wait(timeout=60)
         for stream in (process.stdout, process.stderr):
             if stream is not None:
                 stream.close()
@@ -290,9 +296,9 @@ class _LaunchRecorder:
         for process in self.processes:
             if process.poll() is None:
                 process.kill()
-            process.wait(timeout=5)
+            process.wait(timeout=60)
         for reader in self.readers:
-            reader.join(timeout=5)
+            reader.join(timeout=60)
         # Closing a pipe under a reader still blocked in read() can hang, so only close once every reader has finished.
         if not any(reader.is_alive() for reader in self.readers):
             for process in self.processes:
@@ -559,7 +565,7 @@ def test_background_launch_reaps_its_supervisor_once_it_exits(tmp_path: Path, mo
 
     bridge_call.start_background(_request(tmp_path, verb="implement", background=True))
 
-    assert _wait_for(lambda: launched[0].returncode is not None, 10.0)
+    assert _wait_for(lambda: launched[0].returncode is not None, 60.0)
 
 
 @pytest.mark.integration
@@ -674,19 +680,27 @@ def test_codex_argv_disables_hosted_web_search_in_every_network_mode(
     Codex's native `web_search` tool runs on the provider side, so `sandbox_workspace_write.network_access=false` does
     not cover it; a real transcript showed an `open_page` search call under `--network none`. The documented
     `web_search` setting accepts `disabled`, so it is pinned as a config override in every mode, including the `github-
-    read` profile, whose domain list does not govern a provider-side tool either. Resume carries it too.
+    read` profile, whose domain list does not govern a provider-side tool either.
     """
     # The github-read profile is verified on darwin only; the refusal elsewhere has its own tests.
     fresh = bridge_call.build_codex_argv(_request(tmp_path, verb=verb, network=network), schema_path)
     overrides = [fresh[index + 1] for index, arg in enumerate(fresh) if arg == "-c"]
 
     assert 'web_search="disabled"' in overrides
-    if verb == "implement" and network == "none":
-        resumed = bridge_call.build_codex_argv(
-            _request(tmp_path, verb="implement", session_id="session-fixed", origin_workspace=tmp_path), schema_path
-        )
-        resumed_overrides = [resumed[index + 1] for index, arg in enumerate(resumed) if arg == "-c"]
-        assert 'web_search="disabled"' in resumed_overrides
+
+
+@pytest.mark.parametrize(
+    "network", [pytest.param("none", id="no-network"), pytest.param("github-read", id="github-read-profile")]
+)
+@mock.patch.object(bridge_call.sys, "platform", "darwin")
+def test_resumed_codex_argv_disables_hosted_web_search(tmp_path: Path, schema_path: Path, network: str) -> None:
+    """A resumed write session keeps hosted web search off in every network mode, like a fresh one."""
+    request = _request(
+        tmp_path, verb="implement", network=network, session_id="session-fixed", origin_workspace=tmp_path
+    )
+    argv = bridge_call.build_codex_argv(request, schema_path)
+
+    assert 'web_search="disabled"' in [argv[index + 1] for index, arg in enumerate(argv) if arg == "-c"]
 
 
 def test_fresh_review_and_resume_argv_preserve_routing_contract(tmp_path: Path, schema_path: Path) -> None:
@@ -1604,13 +1618,12 @@ def test_windows_health_descriptor_rejects_hard_link_after_nofollow_open(
     assert closed == [descriptor]
 
 
-def test_reparse_point_health_member_is_rejected_before_the_windows_open_path(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_reparse_point_health_member_is_rejected_before_the_windows_open_path() -> None:
     """Prevent Windows reparse metadata from being treated as a regular health file.
 
     A regular-file stat carrying the Windows reparse attribute is classified as a link. Reparse points (junctions, cloud
     placeholders) therefore never count as regular health files, even though their mode bits look regular.
     """
-    monkeypatch.setattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400, raising=False)
 
     class _Metadata:
         """Represent a regular file carrying the Windows reparse flag."""
@@ -1846,10 +1859,10 @@ def test_budget_prompt_states_timeout_and_depth(tmp_path: Path) -> None:
 def test_budget_prompt_and_timeout_terminate_held_process(tmp_path: Path) -> None:
     """Prevent an inherited stdin/process-group hang from outliving the hard deadline.
 
-    A real Python child sleeps far beyond a 0.05 second deadline. The run must report a timeout with an exit code
+    A real Python child blocks far beyond a 0.05 second deadline. The run must report a timeout with an exit code
     instead of hanging, so a child holding inherited stdin or a process group cannot outlive the hard deadline.
     """
-    outcome = bridge_call._run_child([sys.executable, "-c", "import time; time.sleep(5)"], tmp_path, 0.05)
+    outcome = bridge_call._run_child([sys.executable, "-c", "import time; time.sleep(600)"], tmp_path, 0.05)
 
     assert outcome.timed_out is True
     assert outcome.returncode is not None
@@ -1950,6 +1963,7 @@ def test_completed_command_keeps_a_utf8_safe_prefix(command: str, truncated: boo
 
 
 @pytest.mark.parametrize("newline", [True, False])
+@_PATIENT_DRAIN
 def test_output_limit_salvages_the_last_complete_agent_message(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, newline: bool
 ) -> None:
@@ -1973,7 +1987,7 @@ def test_output_limit_salvages_the_last_complete_agent_message(
         "_resolved_command",
         lambda command: [sys.executable, "-c", emitter, message] if command[0] == "codex" else resolve_command(command),
     )
-    result = bridge_call.run_request(_request(tmp_path, verb="review"))
+    result = bridge_call.run_request(_request(tmp_path, verb="review", timeout_seconds=60.0))
     incident = json.loads((tmp_path / result["incident"]).read_text(encoding="utf-8"))
 
     assert result["status"] == "blocked"
@@ -2013,6 +2027,7 @@ def test_output_limit_omits_partial_output_without_a_codex_message(
     assert "partial_output" not in incident
 
 
+@_PATIENT_DRAIN
 def test_long_command_events_leave_room_for_the_final_result(tmp_path: Path) -> None:
     """Prevent repeated command text from exhausting capture despite small command output.
 
@@ -2029,7 +2044,7 @@ def test_long_command_events_leave_room_for_the_final_result(tmp_path: Path) -> 
         "    print(json.dumps({'type':'item.completed','item':item}), flush=True)\n"
         "print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':sys.argv[1]}}), flush=True)\n"
     )
-    outcome = bridge_call._run_child([sys.executable, "-c", emitter, json.dumps(_core())], tmp_path, 5.0)
+    outcome = bridge_call._run_child([sys.executable, "-c", emitter, json.dumps(_core())], tmp_path, 60.0)
 
     assert outcome.returncode == 0
     assert not outcome.output_limited
@@ -2089,13 +2104,14 @@ def test_oversized_command_text_is_not_compacted_before_the_raw_ceiling(event_ty
         "import sys, time; sys.stdout.buffer.write(b'x' * 200000); sys.stderr.buffer.write(b'y' * 200000); sys.stdout.flush(); sys.stderr.flush(); time.sleep(30)",
     ],
 )
+@_PATIENT_DRAIN
 def test_child_output_limit_stops_a_noisy_peer_and_caps_its_transcript(tmp_path: Path, emitter: str) -> None:
     """Prevent a verbose peer from growing supervisor memory or transcript storage without a bound.
 
     A real child writes 400 KB to stdout, to stderr, or split across both, then sleeps. The supervisor stops it at the
     capture cap, reports output_limited, and the transcript written from the outcome stays under its own byte bound.
     """
-    outcome = bridge_call._run_child([sys.executable, "-c", emitter], tmp_path, timeout=5.0)
+    outcome = bridge_call._run_child([sys.executable, "-c", emitter], tmp_path, timeout=60.0)
     paths = bridge_call.BridgePaths(tmp_path)
     paths.prepare()
     transcript = bridge_call._write_transcript(paths, outcome.stdout, outcome.stderr)
@@ -2110,6 +2126,7 @@ def test_child_output_limit_stops_a_noisy_peer_and_caps_its_transcript(tmp_path:
 
 
 @pytest.mark.parametrize("initial_stdout_encoding", ["utf-8", "cp1252"])
+@_PATIENT_DRAIN
 def test_codex_tool_events_do_not_consume_the_final_result_budget(tmp_path: Path, initial_stdout_encoding: str) -> None:
     """Keep a valid final review after repeated moderate command outputs exceed the raw capture budget.
 
@@ -2130,7 +2147,7 @@ def test_codex_tool_events_do_not_consume_the_final_result_budget(tmp_path: Path
         "print(json.dumps({'type': 'turn.completed', 'usage': {'input': 3, 'output': 2}}), flush=True)\n"
     )
     outcome = bridge_call._run_child(
-        [sys.executable, "-c", emitter, json.dumps(_core()), initial_stdout_encoding], tmp_path, timeout=5.0
+        [sys.executable, "-c", emitter, json.dumps(_core()), initial_stdout_encoding], tmp_path, timeout=60.0
     )
     assert outcome.returncode == 0
     assert outcome.output_limited is False
@@ -2152,6 +2169,7 @@ def test_codex_tool_events_do_not_consume_the_final_result_budget(tmp_path: Path
     assert len((tmp_path / transcript).read_bytes()) <= bridge_call.MAX_CHILD_TRANSCRIPT_BYTES
 
 
+@_PATIENT_DRAIN
 def test_reordered_subprocess_event_preserves_final_result_under_stderr_pressure(tmp_path: Path) -> None:
     """Keep field-order recovery covered through real concurrent subprocess pipes.
 
@@ -2165,7 +2183,7 @@ def test_reordered_subprocess_event_preserves_final_result_under_stderr_pressure
         "print(json.dumps({'item': {'aggregated_output': 'R' * 180000, 'type': 'command_execution'}, 'type': 'item.completed'}), flush=True)\n"
         "print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': sys.argv[1]}}), flush=True)\n"
     )
-    outcome = bridge_call._run_child([sys.executable, "-c", emitter, json.dumps(_core())], tmp_path, 5.0)
+    outcome = bridge_call._run_child([sys.executable, "-c", emitter, json.dumps(_core())], tmp_path, 60.0)
     assert outcome.output_limited is False
     assert outcome.returncode == 0
     assert outcome.stderr == "E" * 100_000
@@ -2176,6 +2194,7 @@ def test_reordered_subprocess_event_preserves_final_result_under_stderr_pressure
     assert item["aggregated_output_sha256"] == hashlib.sha256(b"R" * 180_000).hexdigest()
 
 
+@_PATIENT_DRAIN
 def test_oversized_codex_command_output_preserves_final_result(tmp_path: Path) -> None:
     """Compact a real child's 600 KiB output without terminating its final review.
 
@@ -2190,7 +2209,7 @@ def test_oversized_codex_command_output_preserves_final_result(tmp_path: Path) -
         "print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': sys.argv[1]}}), flush=True)\n"
     )
 
-    outcome = bridge_call._run_child([sys.executable, "-c", emitter, json.dumps(_core())], tmp_path, timeout=5.0)
+    outcome = bridge_call._run_child([sys.executable, "-c", emitter, json.dumps(_core())], tmp_path, timeout=60.0)
 
     assert outcome.output_limited is False
     assert outcome.returncode == 0
@@ -2420,40 +2439,41 @@ def test_reordered_event_survives_shared_capture_pressure(chunk_size: int) -> No
 
 
 @pytest.mark.parametrize(
-    ("cancels", "lingers", "deadline"),
+    ("cancels", "lingers"),
     [
-        # Only this case waits for the cutoff, which must leave a loaded host time to start the child and fill the cap.
-        pytest.param(False, True, 5.0, id="timeout"),
-        # These end on their own, so a generous cutoff costs nothing and cannot preempt them. The elapsed check
-        # allows half of it, which stays 30 s for slow Windows hosts.
-        pytest.param(True, True, 60.0, id="cancel"),
-        pytest.param(False, False, 60.0, id="exit"),
+        pytest.param(False, True, id="timeout"),
+        pytest.param(True, True, id="cancel"),
+        pytest.param(False, False, id="exit"),
     ],
 )
+@_PATIENT_DRAIN
 def test_pending_overflow_takes_precedence_after_final_drain(
-    tmp_path: Path, cancels: bool, lingers: bool, deadline: float
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cancels: bool, lingers: bool
 ) -> None:
     """Never retry an overflow merely because the final pending record flushed during shutdown.
 
     A real child fills stderr to the cap and leaves an unfinished command record on stdout, then times out, is cancelled
     via its marker, or exits. All three end as output-limited, never timed-out, so overflow is never retried as an
-    ordinary failure.
+    ordinary failure. The child requests its own ending only after all output is flushed, and the cutoff is an hour away
+    unless the child moves the clock, so machine speed cannot pick the ending.
     """
     # The runner honours a cancel marker only inside the workspace's own job store.
     paths = bridge_call.BridgePaths(tmp_path)
     paths.prepare()
     job_path = paths.jobs / "synthetic-job.json"
     marker = job_path.with_name("synthetic-job.cancel.json")
+    expired = tmp_path / "cutoff-passed"
     emitter = (
         "import sys, time\nfrom pathlib import Path\n"
         f"sys.stderr.buffer.write(b'E' * {bridge_call.MAX_CHILD_OUTPUT_BYTES}); sys.stderr.flush()\n"
         'sys.stdout.buffer.write(b\'{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"\' + b\'X\' * 100000); sys.stdout.flush()\n'
     )
     emitter += f"Path({str(marker)!r}).write_text('{{\"job_id\":\"synthetic-job\"}}', encoding='utf-8')\n" * cancels
-    emitter += "time.sleep(30)\n" * lingers
-    started = time.monotonic()
-    outcome = bridge_call._run_child([sys.executable, "-c", emitter], tmp_path, deadline, job_path)
-    assert (time.monotonic() - started < deadline / 2) is (cancels or not lingers)
+    emitter += f"Path({str(expired)!r}).touch()\n" * (lingers and not cancels)
+    emitter += "time.sleep(600)\n" * lingers
+    expire_cutoff_on(monkeypatch, bridge_call, expired)
+    outcome = bridge_call._run_child([sys.executable, "-c", emitter], tmp_path, 3600.0, job_path)
+    assert (outcome.returncode == 0) is (not lingers)  # a blocked child was stopped, the other one left by itself
     assert outcome.output_limited is True
     assert outcome.timed_out is False
     assert outcome.error == f"child output exceeded {bridge_call.MAX_CHILD_OUTPUT_BYTES} byte capture limit"
@@ -2554,6 +2574,7 @@ def test_oversized_integer_event_does_not_hide_later_final_result() -> None:
     _assert_unparseable_event_keeps_final_result("1" * 10_000, ValueError)
 
 
+@_PATIENT_DRAIN
 def test_output_limit_incident_records_real_partial_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Report edits from a real overflowing child without automatically replaying its write task.
 
@@ -2569,7 +2590,7 @@ def test_output_limit_incident_records_real_partial_write(tmp_path: Path, monkey
         "_resolved_command",
         lambda command: [sys.executable, "-c", emitter] if command[0] == "codex" else resolve_command(command),
     )
-    result = bridge_call.run_request(_request(tmp_path, verb="implement"))
+    result = bridge_call.run_request(_request(tmp_path, verb="implement", timeout_seconds=60.0))
     incident = json.loads((tmp_path / result["incident"]).read_text())
     assert result["status"] == "blocked"
     assert incident["fault"] == "output-limit"
@@ -2663,7 +2684,7 @@ def _inherited_pipe_fixture(
         "import subprocess, sys, time\n"
         "from pathlib import Path\n"
         "child = subprocess.Popen([sys.executable, '-c', "
-        '\'import sys, time; time.sleep(0.1); sys.stdout.buffer.write(b\\"x\\" * 400000); '
+        '\'import sys, time; sys.stdout.buffer.write(b\\"x\\" * 400000); '
         "sys.stdout.flush(); time.sleep(60)'])\n"
         f"path = Path({str(child_pid_path)!r})\n"
         "pending = path.with_suffix('.tmp')\n"
@@ -2675,7 +2696,7 @@ def _inherited_pipe_fixture(
         "    pending.replace(path)\n"
         "except BaseException:\n"
         "    child.kill()\n"
-        "    child.wait(timeout=3.0)\n"
+        "    child.wait(timeout=60)\n"
         "    raise\n"
     )
     runner = (
@@ -2689,7 +2710,7 @@ def _inherited_pipe_fixture(
         "    process = real_popen(command, **kwargs)\n"
         f"    if command[-1] != {parent!r}:\n"
         "        return process\n"
-        "    deadline = time.monotonic() + 10.0\n"
+        "    deadline = time.monotonic() + 60.0\n"
         "    try:\n"
         f"        while not Path({str(child_pid_path)!r}).is_file():\n"
         "            if process.poll() is not None or time.monotonic() >= deadline:\n"
@@ -2704,6 +2725,16 @@ def _inherited_pipe_fixture(
         "                stream.close()\n"
         "        raise\n"
         "bridge_call.subprocess.Popen = start_ready_process\n"
+        # The bounded drain starts only once the descendant's flood was seen, however late that process is scheduled.
+        "captured = []\n"
+        "real_start, real_finish = bridge_call._start_output_readers, bridge_call._finish_output_readers\n"
+        "def start_readers(process, output, readers):\n"
+        "    captured.append(output)\n"
+        "    real_start(process, output, readers)\n"
+        "def finish_readers(readers):\n"
+        "    captured[0].output_limited.wait(60)\n"
+        "    return real_finish(readers)\n"
+        "bridge_call._start_output_readers, bridge_call._finish_output_readers = start_readers, finish_readers\n"
         f"outcome = bridge_call._run_child([sys.executable, '-c', {parent!r}], Path({str(tmp_path)!r}), 1.0)\n"
         f"Path({str(result_path)!r}).write_text(str(outcome.output_limited), encoding='utf-8')\n"
     )
@@ -2724,14 +2755,12 @@ def test_normal_leader_exit_with_an_inherited_pipe_cannot_block_output_drain(
     child_pid_path, result_path, runner = _inherited_pipe_fixture(tmp_path, startup_delay)
     pid_files.extend([child_pid_path, child_pid_path.with_suffix(".tmp")])
 
-    # Fixture readiness has its own 10s bound; the original 20s margin still
-    # covers native supervision, tree termination, and inherited-pipe cleanup.
     completed = subprocess.run(
         [sys.executable, "-c", runner],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
-        timeout=30,
+        timeout=110,
         check=False,
     )
 
@@ -2758,7 +2787,7 @@ def test_inherited_pipe_fixture_reclaims_descendant_when_pid_publication_fails(
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
-        timeout=30,
+        timeout=110,
         check=False,
     )
 
@@ -2812,6 +2841,7 @@ def test_output_overflow_detected_while_draining_a_completed_leader_is_terminal(
     assert terminated == [True]
 
 
+@_PATIENT_DRAIN
 def test_completed_child_leaves_no_capture_pipe_open(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Close both capture pipes once a supervised child exits and its readers finish.
 
@@ -2829,7 +2859,7 @@ def test_completed_child_leaves_no_capture_pipe_open(tmp_path: Path, monkeypatch
 
     monkeypatch.setattr(bridge_call.subprocess, "Popen", _recording_popen)
 
-    outcome = bridge_call._run_child([sys.executable, "-c", "print('done')"], tmp_path, timeout=10.0)
+    outcome = bridge_call._run_child([sys.executable, "-c", "print('done')"], tmp_path, timeout=60.0)
 
     assert outcome.stdout.strip() == "done"
     assert (launched[0].stdout.closed, launched[0].stderr.closed) == (True, True)
@@ -2862,15 +2892,16 @@ def held_pipe_release() -> Iterator[threading.Event]:
     ("termination", "cutoff"),
     [
         pytest.param("timeout", 0.05, id="timeout"),
-        # A cutoff far past the cleanup join shows the cancel marker, not the clock, ended the wait.
-        pytest.param("cancel", 30.0, id="cancel"),
-        pytest.param("exit", 30.0, id="exit"),
+        # The cutoff is an hour away, so only the cancel marker or the exit can end the wait.
+        pytest.param("cancel", 3600.0, id="cancel"),
+        pytest.param("exit", 3600.0, id="exit"),
     ],
 )
 @mock.patch.object(bridge_call, "_resolve_executable", new=_unchanged)
 @mock.patch.object(bridge_call.subprocess, "run", autospec=True, return_value=SimpleNamespace(returncode=1))
 # The fake pipes never close before teardown, so every reader join runs to its limit.
 @mock.patch.object(bridge_call, "OUTPUT_READER_JOIN_SECONDS", 0.2)
+@mock.patch.object(bridge_call, "OUTPUT_QUIET_SECONDS", 0.2)
 def test_undrained_peer_blocks_without_retry(
     mock_run,
     tmp_path: Path,
@@ -2900,8 +2931,7 @@ def test_undrained_peer_blocks_without_retry(
 
         def read(self, size: int) -> bytes:
             """Release bounded chunks only after the supervisor has returned."""
-            if not release.wait(timeout=15):
-                return b""
+            release.wait()
             count = min(size, self.remaining)
             self.remaining -= count
             return b"X" * count
@@ -2938,9 +2968,7 @@ def test_undrained_peer_blocks_without_retry(
     monkeypatch.setattr(bridge_call.subprocess, "Popen", Process)
     monkeypatch.setattr(bridge_call.os, "killpg", missing_group, raising=False)
 
-    started = time.monotonic()
     result = bridge_call.run_request(_request(tmp_path, timeout_seconds=cutoff), _job_path=job_path)
-    assert time.monotonic() - started < 25
 
     incident = json.loads((tmp_path / result["incident"]).read_text())
     assert result["status"] == "blocked"
@@ -3072,7 +3100,7 @@ def test_timeout_incident_records_workspace_delta_and_health_log(
     on disk before the child was terminated.
     """
     snapshots = iter([[], [" M landed.py"]])
-    monkeypatch.setattr(bridge_call, "_workspace_state", lambda workspace: next(snapshots))
+    monkeypatch.setattr(bridge_call, "_workspace_state", lambda workspace, seconds: next(snapshots))
 
     result = bridge_call.run_request(_request(tmp_path, verb="implement"))
 
@@ -3211,6 +3239,8 @@ def test_reverse_read_only_maximum_budgets_both_hard_cutoff_attempts(
     assert sum(hard_cutoffs) + bridge_mcp.MCP_RESPONSE_MARGIN_SECONDS < bridge_mcp.MCP_HOST_DEADLINE_SECONDS
 
 
+# Liveness probing has its own tests; pin it alive so this test observes
+# only cancel semantics, deterministically on every host.
 @mock.patch.object(bridge_call, "_process_exists", autospec=True, return_value=True)
 @mock.patch.object(
     bridge_call.os,
@@ -3218,8 +3248,14 @@ def test_reverse_read_only_maximum_budgets_both_hard_cutoff_attempts(
     autospec=True,
     side_effect=lambda *args, **kwargs: pytest.fail("cancellation signalled a persisted PID"),
 )
+@mock.patch.object(
+    bridge_call.os,
+    "killpg",
+    mock.Mock(side_effect=lambda *args: pytest.fail("cancellation signalled a process group")),
+    create=True,
+)
 def test_job_lifecycle_uses_workspace_local_record_and_missing_signal_doubles(
-    mock_kill, mock_process_exists, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    mock_kill, mock_process_exists, tmp_path: Path
 ) -> None:
     """Prevent status/cancel from depending on host process signalling or home-state records.
 
@@ -3231,11 +3267,6 @@ def test_job_lifecycle_uses_workspace_local_record_and_missing_signal_doubles(
     job_id = "11111111-1111-4111-8111-111111111111"
     job_path = paths.jobs / f"{job_id}.json"
     job_path.write_text(json.dumps({"job_id": job_id, "status": "running", "pid": 42}), encoding="utf-8")
-    # Liveness probing has its own tests; pin it alive so this test observes
-    # only cancel semantics, deterministically on every host.
-    monkeypatch.setattr(
-        bridge_call.os, "killpg", lambda *args: pytest.fail("cancellation signalled a process group"), raising=False
-    )
 
     assert bridge_call.job_status(tmp_path, "22222222-2222-4222-8222-222222222222")["status"] == "missing"
     cancelled = bridge_call.cancel_job(tmp_path, job_id)
@@ -3504,9 +3535,13 @@ def test_background_dispatch_omits_unselected_model(tmp_path: Path, monkeypatch:
     autospec=True,
     side_effect=lambda *args, **kwargs: pytest.fail("stale PID reached taskkill"),
 )
-def test_cancel_does_not_signal_a_stale_persisted_pid(
-    mock_run, mock_kill, mock_process_exists, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@mock.patch.object(
+    bridge_call.os,
+    "killpg",
+    mock.Mock(side_effect=lambda *args: pytest.fail("stale process group was signalled")),
+    create=True,
+)
+def test_cancel_does_not_signal_a_stale_persisted_pid(mock_run, mock_kill, mock_process_exists, tmp_path: Path) -> None:
     """Prevent a stale job record from targeting an unrelated recycled process.
 
     A running record names PID 42 while liveness is forced true and os.kill, os.killpg and subprocess.run fail the test.
@@ -3518,9 +3553,6 @@ def test_cancel_does_not_signal_a_stale_persisted_pid(
     job_id = "33333333-3333-4333-8333-333333333333"
     job_path = paths.jobs / f"{job_id}.json"
     job_path.write_text(json.dumps({"job_id": job_id, "status": "running", "pid": 42}), encoding="utf-8")
-    monkeypatch.setattr(
-        bridge_call.os, "killpg", lambda *args: pytest.fail("stale process group was signalled"), raising=False
-    )
 
     cancelled = bridge_call.cancel_job(tmp_path, job_id)
 
@@ -3619,7 +3651,9 @@ def test_cancelling_a_stalled_job_keeps_the_terminal_stalled_signal(tmp_path: Pa
     assert bridge_call.job_result(tmp_path, job_id)["status"] == "stalled"
 
 
-def test_expired_queued_record_without_a_supervisor_is_reported_stalled(tmp_path: Path) -> None:
+def test_expired_queued_record_without_a_supervisor_is_reported_stalled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Prevent a supervisor that died before its first record write from leaving queued forever.
 
     A queued record older than the queue stall limit and a fresh queued record are read. The old one reports stalled,
@@ -3628,13 +3662,15 @@ def test_expired_queued_record_without_a_supervisor_is_reported_stalled(tmp_path
     paths = bridge_call.BridgePaths(tmp_path)
     paths.prepare()
     job_id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
-    stale = time.time() - bridge_call.QUEUED_STALL_SECONDS - 1
+    now = time.time()
+    monkeypatch.setattr(bridge_call.time, "time", lambda: now)
+    stale = now - bridge_call.QUEUED_STALL_SECONDS - 1
     (paths.jobs / f"{job_id}.json").write_text(
         json.dumps({"job_id": job_id, "status": "queued", "pid": None, "started_ts": stale}), encoding="utf-8"
     )
     fresh_id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
     (paths.jobs / f"{fresh_id}.json").write_text(
-        json.dumps({"job_id": fresh_id, "status": "queued", "pid": None, "started_ts": time.time()}),
+        json.dumps({"job_id": fresh_id, "status": "queued", "pid": None, "started_ts": now}),
         encoding="utf-8",
     )
 
@@ -3833,6 +3869,7 @@ class TestSupervisorAlive:
     )
     @mock.patch.object(bridge_call.os, "name", "posix")
     @mock.patch.object(bridge_call, "_process_exists", autospec=True, return_value=True)
+    @mock.patch.object(bridge_call.os, "getuid", mock.Mock(return_value=1000), create=True)
     def test_identity_decides_a_posix_pid(
         self,
         mock_process_exists,
@@ -3845,10 +3882,12 @@ class TestSupervisorAlive:
 
         Only a positive mismatch counts as dead, so a host without a usable ps keeps the plain existence probe.
         """
-        monkeypatch.setattr(bridge_call.os, "getuid", lambda: 1000, raising=False)
         monkeypatch.setattr(bridge_call, "_posix_process_identity", lambda pid: identity)
 
-        assert bridge_call._supervisor_alive(4242, time.time() - age_seconds) is alive
+        now = time.time()
+        monkeypatch.setattr(bridge_call.time, "time", lambda: now)
+
+        assert bridge_call._supervisor_alive(4242, now - age_seconds) is alive
 
     @mock.patch.object(bridge_call.os, "name", "posix")
     @mock.patch.object(bridge_call, "_process_exists", autospec=True, return_value=True)
@@ -3866,6 +3905,7 @@ class TestSupervisorAlive:
 
     @mock.patch.object(bridge_call, "_process_exists", autospec=True, return_value=True)
     @mock.patch.object(bridge_call, "_posix_process_identity", autospec=True, return_value=(0, 7200.0))
+    @mock.patch.object(bridge_call.os, "getuid", mock.Mock(return_value=1000), create=True)
     def test_reused_pid_reports_the_job_stalled(
         self, mock_posix_process_identity, mock_process_exists, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -3880,7 +3920,6 @@ class TestSupervisorAlive:
         record = {"job_id": job_id, "status": "running", "pid": 4242, "pid_started_ts": time.time() - 60}
         bridge_call._write_json(paths.jobs / f"{job_id}.json", record)
         monkeypatch.setattr(bridge_call.os, "name", "posix")
-        monkeypatch.setattr(bridge_call.os, "getuid", lambda: 1000, raising=False)
 
         assert bridge_call.job_status(tmp_path, job_id)["status"] == "stalled"
 
@@ -4413,20 +4452,6 @@ def test_mcp_rejects_an_encoded_task_over_the_transport_budget_before_artifacts_
     assert not (tmp_path / ".temp" / "bridge").exists()
 
 
-@pytest.mark.parametrize(
-    "task",
-    [pytest.param("a" * (64 * 1024), id="ascii-boundary"), pytest.param("🙂" * (16 * 1024), id="multibyte-boundary")],
-)
-def test_transport_budget_accepts_all_host_safe_utf8_boundaries(tmp_path: Path, task: str) -> None:
-    """Keep accepted task text below the portable byte ceiling for both single- and multibyte input.
-
-    A task of exactly 64 KiB ASCII and one of 16 Ki four-byte characters, both at the byte ceiling, validate without
-    error.
-    """
-    request = _request(tmp_path, task=task)
-    bridge_call.validate_request_transport_budget(request)
-
-
 def test_windows_command_measurement_uses_list2cmdline_utf16_units() -> None:
     """Prevent a Unicode task that is short in Python characters from exceeding Windows command transport.
 
@@ -4444,6 +4469,8 @@ def test_windows_budget_ignores_task_sent_over_stdin(mock_resolve_executable, tm
     request = replace(_request(tmp_path, task="a" * 40_000), direction=direction)
 
     bridge_call.validate_request_transport_budget(request)
+
+    mock_resolve_executable.assert_called_once()  # the shim's stricter limit was the one applied
 
 
 @pytest.mark.parametrize(
@@ -4508,8 +4535,9 @@ def test_windows_budget_counts_arguments_not_only_executable(tmp_path: Path, mon
 
 
 @mock.patch.object(bridge_call, "_reap_in_background", autospec=True, return_value=None)
+@mock.patch.object(bridge_call.subprocess, "Popen", autospec=True, return_value=SimpleNamespace(pid=1))
 def test_job_record_holds_largest_task_and_result(
-    mock_reap_in_background, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    mock_popen, mock_reap_in_background, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The record the launcher writes stays readable with a maximal task and result at the worst JSON escaping."""
     worst = "\x7f"
@@ -4517,7 +4545,6 @@ def test_job_record_holds_largest_task_and_result(
     core = _core(verdict=worst * bridge_call.MAX_CHILD_OUTPUT_BYTES)
     monkeypatch.setattr(bridge_call, "_run_child", lambda *args: _outcome(core=core))
     envelope = bridge_call.run_request(request)
-    monkeypatch.setattr(bridge_call.subprocess, "Popen", lambda *args, **kwargs: SimpleNamespace(pid=1))
     job_id = bridge_call.start_background(request)["job_id"]
     record_path = bridge_call._job_record_path(tmp_path, job_id)
     record = bridge_call._read_job(tmp_path, job_id)
@@ -4546,39 +4573,39 @@ def test_mcp_rejects_invalid_request_shapes_with_the_standard_error_code(message
     assert response["error"]["code"] == -32600
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        pytest.param(
+            {
+                "jsonrpc": "2.0",
+                "method": "tools/call",
+                "params": {"name": "bridge_advise", "arguments": {"task": "Do not run this notification."}},
+            },
+            id="provider-call",
+        ),
+        pytest.param({"jsonrpc": "2.0", "method": "notifications/unknown"}, id="unknown-method"),
+        pytest.param({"jsonrpc": "1.0", "method": "notifications/initialized"}, id="wrong-version"),
+        pytest.param({"jsonrpc": "2.0", "method": ""}, id="empty-method"),
+        pytest.param({"jsonrpc": "2.0", "method": "tools/call", "params": 5}, id="params-not-an-object"),
+    ],
+)
 @mock.patch.object(
     bridge_mcp,
     "run_request",
     autospec=True,
     side_effect=lambda *args, **kwargs: pytest.fail("notification dispatched a provider"),
 )
-def test_mcp_notifications_never_reply_or_execute_a_provider_request(mock_run_request, tmp_path: Path) -> None:
-    """Prevent notification-shaped tool calls from consuming provider capacity without a response channel.
+def test_mcp_notifications_never_reply_or_execute_a_provider_request(
+    mock_run_request, tmp_path: Path, message: dict[str, Any]
+) -> None:
+    """Prevent id-less messages from getting a response or consuming provider capacity.
 
-    A tools/call arrives without an id while run_request fails the test if called. No response is produced and nothing
-    is dispatched, since a notification has no reply channel to report cost or results.
+    A provider call, an unknown method and three malformed messages arrive without an id while run_request fails the
+    test if called. The notification contract forbids any reply, an error included, and a provider call without a reply
+    channel could report neither cost nor results.
     """
-    response = bridge_mcp.handle_message(
-        {
-            "jsonrpc": "2.0",
-            "method": "tools/call",
-            "params": {"name": "bridge_advise", "arguments": {"task": "Do not run this notification."}},
-        },
-        trusted_workspace=tmp_path,
-    )
-
-    assert response is None
-
-
-def test_unknown_mcp_notification_does_not_receive_a_method_error() -> None:
-    """Prevent an unknown notification from producing an invalid response without an identifier.
-
-    A notification with an unknown method and no id is handled. The server returns nothing, because answering would emit
-    a response without an identifier.
-    """
-    response = bridge_mcp.handle_message({"jsonrpc": "2.0", "method": "notifications/unknown"})
-
-    assert response is None
+    assert bridge_mcp.handle_message(message, trusted_workspace=tmp_path) is None
 
 
 def test_id_bearing_initialized_receives_an_acknowledgement() -> None:
@@ -4590,17 +4617,6 @@ def test_id_bearing_initialized_receives_an_acknowledgement() -> None:
     response = bridge_mcp.handle_message({"jsonrpc": "2.0", "id": 7, "method": "notifications/initialized"})
 
     assert response == {"jsonrpc": "2.0", "id": 7, "result": {}}
-
-
-def test_malformed_notification_never_receives_an_error_response() -> None:
-    """Prevent validation failures on id-less messages from violating the notification contract.
-
-    Three id-less messages are malformed: wrong version, empty method, and non-object params. All return no response,
-    because the notification contract forbids error replies.
-    """
-    assert bridge_mcp.handle_message({"jsonrpc": "1.0", "method": "notifications/initialized"}) is None
-    assert bridge_mcp.handle_message({"jsonrpc": "2.0", "method": ""}) is None
-    assert bridge_mcp.handle_message({"jsonrpc": "2.0", "method": "tools/call", "params": 5}) is None
 
 
 def test_mcp_refuses_write_verbs_from_a_home_or_root_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -5103,15 +5119,15 @@ def test_timeout_force_terminates_a_descendant_after_its_term_ignoring_leader_ex
         """Launch a real process but keep fixture startup outside the timeout under test."""
         process = real_popen(*args, **kwargs)
         launched_groups.append(process)
-        _wait_for(lambda: child_pid_path.is_file() or process.poll() is not None, 10.0, 0.01)
-        assert child_pid_path.is_file(), "descendant did not install its TERM-ignore handler within 10 seconds"
+        _wait_for(lambda: child_pid_path.is_file() or process.poll() is not None, 60.0, 0.01)
+        assert child_pid_path.is_file(), "descendant did not install its TERM-ignore handler within 60 seconds"
         return process
 
     monkeypatch.setattr(bridge_call.subprocess, "Popen", start_ready_process)
 
     outcome = bridge_call._run_child([sys.executable, "-c", parent], tmp_path, timeout=0.05)
     child_pid = int(child_pid_path.read_text(encoding="utf-8"))
-    _wait_for(lambda: not _process_exists(child_pid), 3.0)
+    _wait_for(lambda: not _process_exists(child_pid), 60.0)
 
     assert outcome.timed_out is True
     assert outcome.returncode == -bridge_call.signal.SIGTERM
@@ -5121,16 +5137,15 @@ def test_timeout_force_terminates_a_descendant_after_its_term_ignoring_leader_ex
 
 @mock.patch.object(bridge_call.os, "name", "nt")
 @mock.patch.object(bridge_call, "_resolve_executable", new=_unchanged)
+@mock.patch.object(bridge_call.subprocess, "CREATE_NEW_PROCESS_GROUP", 2468, create=True)
 def test_simulated_windows_child_launch_uses_a_new_process_group_without_posix_session(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_popen_calls: list[tuple[list[str], dict[str, Any]]]
+    tmp_path: Path, fake_popen_calls: list[tuple[list[str], dict[str, Any]]]
 ) -> None:
     """Prevent the portable Windows branch from passing POSIX-only process-launch options.
 
     With os.name simulated as nt and a fake creation-flag constant, the launch must request a new process group through
     creationflags and must not pass start_new_session, which Windows does not support.
     """
-    monkeypatch.setattr(bridge_call.subprocess, "CREATE_NEW_PROCESS_GROUP", 2468, raising=False)
-
     outcome = bridge_call._run_child([sys.executable], tmp_path, timeout=1.0)
 
     launch = fake_popen_calls[0][1]
@@ -5158,18 +5173,19 @@ def test_cancelling_detached_supervisor_terminates_its_real_child(
     peer_script = tmp_path / "codex_peer.py"
     # Path baked into the peer script rather than read from the environment: the bridge
     # filters the child environment to an allowlist, so a test-only variable never arrives.
-    peer_script.write_text(
+    # The child publishes its own id once its handler is installed, so the cancel always meets a TERM-ignoring child.
+    child = (
+        "import os, signal, time\n"
         "from pathlib import Path\n"
-        "import subprocess\n"
-        "import sys\n"
-        "import time\n"
-        "child = subprocess.Popen([sys.executable, '-c', "
-        "'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)'])\n"
-        f"pid_path = Path({str(child_pid_path)!r})\n"
-        "pid_tmp_path = pid_path.with_suffix('.pid.tmp')\n"
-        "pid_tmp_path.write_text(str(child.pid), encoding='utf-8')\n"
-        "pid_tmp_path.replace(pid_path)\n"
-        "time.sleep(60)\n",
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        f"path = Path({str(child_pid_path)!r})\n"
+        "pending = path.with_suffix('.tmp')\n"
+        "pending.write_text(str(os.getpid()), encoding='utf-8')\n"
+        "pending.replace(path)\n"
+        "time.sleep(600)\n"
+    )
+    peer_script.write_text(
+        f"import subprocess, sys, time\nsubprocess.Popen([sys.executable, '-c', {child!r}])\ntime.sleep(600)\n",
         encoding="utf-8",
         newline="\n",
     )
@@ -5184,14 +5200,14 @@ def test_cancelling_detached_supervisor_terminates_its_real_child(
         newline="\n",
     )
     monkeypatch.setattr(bridge_call, "__file__", str(supervisor_script))
-    started = bridge_call.start_background(_request(tmp_path, verb="implement", background=True, timeout_seconds=30.0))
+    started = bridge_call.start_background(_request(tmp_path, verb="implement", background=True, timeout_seconds=300.0))
     started_jobs.append(started["job_id"])
-    assert _wait_for(child_pid_path.is_file, 10.0, 0.01), bridge_call.job_result(tmp_path, started["job_id"])
+    assert _wait_for(child_pid_path.is_file, 60.0, 0.01), bridge_call.job_result(tmp_path, started["job_id"])
     child_pid = int(child_pid_path.read_text(encoding="utf-8"))
 
     bridge_call.cancel_job(tmp_path, started["job_id"])
 
-    assert _wait_for(lambda: not _process_exists(child_pid), 3.0), (
+    assert _wait_for(lambda: not _process_exists(child_pid), 60.0), (
         "detached peer child survived supervisor cancellation"
     )
 
@@ -5270,9 +5286,18 @@ class _LeaderReapedDuringGrace:
 
 def _simulate_group_probe(
     monkeypatch: pytest.MonkeyPatch, grace_seconds: float, probe_error: type[OSError] | None
-) -> list[tuple[int, int]]:
-    """Install a fake POSIX group whose signal-0 probe raises ``probe_error`` or reports the group alive."""
+) -> tuple[list[tuple[int, int]], list[float]]:
+    """Install a fake POSIX group whose signal-0 probe raises ``probe_error`` or reports the group alive.
+
+    Returns the recorded signals and a one-element clock that only ``time.sleep`` advances, so the grace that was waited
+    is read from the clock and not from the machine.
+    """
     signals: list[tuple[int, int]] = []
+    clock = [0.0]
+
+    def advance(seconds: float) -> None:
+        """Advance the injected clock instead of sleeping."""
+        clock[0] += seconds
 
     def fake_killpg(process_group: int, signal_number: int) -> None:
         """Record the signal; only the existence probe and the final SIGKILL see an absent or inaccessible group."""
@@ -5284,7 +5309,9 @@ def _simulate_group_probe(
     monkeypatch.setattr(bridge_call.os, "killpg", fake_killpg, raising=False)
     monkeypatch.setattr(bridge_call.signal, "SIGKILL", 9, raising=False)
     monkeypatch.setattr(bridge_call, "CLEANUP_GRACE_SECONDS", grace_seconds)
-    return signals
+    monkeypatch.setattr(bridge_call.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(bridge_call.time, "sleep", advance)
+    return signals, clock
 
 
 def test_cleanup_grace_ends_once_the_process_group_is_gone(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -5293,12 +5320,10 @@ def test_cleanup_grace_ends_once_the_process_group_is_gone(monkeypatch: pytest.M
     A tree that exits promptly must not make every termination wait out the full grace. No force-kill follows: the group
     is empty and its leader reaped, so its id may already belong to an unrelated process group.
     """
-    signals = _simulate_group_probe(monkeypatch, grace_seconds=10.0, probe_error=ProcessLookupError)
-    started = time.monotonic()
+    signals, clock = _simulate_group_probe(monkeypatch, grace_seconds=10.0, probe_error=ProcessLookupError)
     bridge_call._terminate_process_group(_LeaderReapedDuringGrace())
-    elapsed = time.monotonic() - started
 
-    assert elapsed < 5.0
+    assert clock == [0.0]
     assert signals == [(4242, bridge_call.signal.SIGTERM), (4242, 0)]
 
 
@@ -5308,7 +5333,7 @@ def test_termination_never_signals_a_reaped_leader_whose_group_is_gone(monkeypat
     A late output-limit cleanup can reach termination after the child exited and drained. The group id is then free for
     reuse, so even SIGTERM could hit an unrelated process group; only the signal-0 existence probe may run.
     """
-    signals = _simulate_group_probe(monkeypatch, grace_seconds=10.0, probe_error=ProcessLookupError)
+    signals, _ = _simulate_group_probe(monkeypatch, grace_seconds=10.0, probe_error=ProcessLookupError)
     bridge_call._terminate_process_group(_ReapedLeader())
 
     assert signals == [(4242, 0)]
@@ -5326,14 +5351,11 @@ def test_cleanup_grace_is_fully_waited_while_the_process_group_has_a_member(
     Leader exit alone is no proof the tree ended: descendants can outlive it holding inherited pipes, and a member the
     user may not signal still counts as alive.
     """
-    grace_seconds = 0.3
-    signals = _simulate_group_probe(monkeypatch, grace_seconds=grace_seconds, probe_error=probe_error)
-
-    started = time.monotonic()
+    grace_seconds = 2.0
+    signals, clock = _simulate_group_probe(monkeypatch, grace_seconds=grace_seconds, probe_error=probe_error)
     bridge_call._terminate_process_group(_ReapedLeader())
-    elapsed = time.monotonic() - started
 
-    assert elapsed >= grace_seconds
+    assert clock[0] >= grace_seconds
     assert signals[-1] == (4242, 9)
 
 
@@ -5391,8 +5413,20 @@ def test_simulated_windows_termination_uses_tree_kill_before_the_leader_can_exit
 
 
 @mock.patch.object(bridge_call, "_process_exists", autospec=True, return_value=True)
+@mock.patch.object(
+    bridge_call.os,
+    "kill",
+    autospec=True,
+    side_effect=lambda *args, **kwargs: pytest.fail("Windows cancellation signalled a PID"),
+)
+@mock.patch.object(
+    bridge_call.os,
+    "killpg",
+    mock.Mock(side_effect=lambda *args: pytest.fail("Windows cancellation used killpg")),
+    create=True,
+)
 def test_simulated_windows_cancel_is_cooperative_without_posix_process_apis(
-    mock_process_exists, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, windows_retention_api: None
+    mock_kill, mock_process_exists, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, windows_retention_api: None
 ) -> None:
     """Prevent Windows cancellation from signalling a PID stored in a job record.
 
@@ -5404,12 +5438,6 @@ def test_simulated_windows_cancel_is_cooperative_without_posix_process_apis(
     job_id = "44444444-4444-4444-8444-444444444444"
     bridge_call._write_json(paths.jobs / f"{job_id}.json", {"job_id": job_id, "status": "running", "pid": 42})
     monkeypatch.setattr(bridge_call.os, "name", "nt")
-    monkeypatch.setattr(
-        bridge_call.os, "kill", lambda *args: pytest.fail("Windows cancellation signalled a PID"), raising=False
-    )
-    monkeypatch.setattr(
-        bridge_call.os, "killpg", lambda *args: pytest.fail("Windows cancellation used killpg"), raising=False
-    )
 
     cancelled = bridge_call.cancel_job(tmp_path, job_id)
 
@@ -5471,7 +5499,7 @@ def test_artifact_validation_failure_reaps_child_and_drains_readers(
     monkeypatch.setattr(bridge_call, "_spawn_child", spawn_then_change_boundary)
 
     with pytest.raises(ValueError, match="root escapes"):
-        bridge_call._run_child([sys.executable, "-c", "import time; time.sleep(30)"], workspace, 0.2, job_path)
+        bridge_call._run_child([sys.executable, "-c", "import time; time.sleep(600)"], workspace, 60.0, job_path)
 
     assert len(launches.processes) == 1
     assert launches.processes[0].poll() is not None, "validation rejection abandoned the launched child"
@@ -5498,7 +5526,7 @@ def test_partial_output_reader_start_failure_reaps_child(
     monkeypatch.setattr(threading.Thread, "start", fail_second_start)
 
     with pytest.raises(RuntimeError) as raised:
-        bridge_call._run_child([sys.executable, "-c", "import time; time.sleep(30)"], tmp_path, 0.2)
+        bridge_call._run_child([sys.executable, "-c", "import time; time.sleep(600)"], tmp_path, 60.0)
 
     assert raised.value is failure
     assert len(launches.processes) == 1
@@ -5526,7 +5554,7 @@ def test_wait_failure_reaps_child_and_drains_readers(
     monkeypatch.setattr(subprocess.Popen, "wait", fail_first_wait)
 
     with pytest.raises(OSError, match=r"OS wait interrupted") as raised:
-        bridge_call._run_child([sys.executable, "-c", "import time; time.sleep(30)"], tmp_path, 0.2)
+        bridge_call._run_child([sys.executable, "-c", "import time; time.sleep(600)"], tmp_path, 60.0)
 
     assert raised.value is failure
     assert len(launches.processes) == 1

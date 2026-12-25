@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from _audit_harness import install
 from _hook_env import _bash_runs_posix_script, _symlinks_supported
+from _limits import HANG_LIMIT
 
 HOOKS = Path(__file__).resolve().parents[2] / "hooks"
 _node = pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
@@ -30,7 +31,7 @@ def _run(hook: str, root: Path, payload: dict) -> str:
         capture_output=True,
         cwd=root,
         env={**os.environ, "TMPDIR": str(root), "HOME": str(root), "USERPROFILE": str(root)},
-        timeout=10,
+        timeout=HANG_LIMIT,
         check=True,
     ).stdout
 
@@ -99,7 +100,7 @@ def test_report_gate_rejects_linked_sentinel(tmp_path: Path, hook: str, export: 
         text=True,
         capture_output=True,
         check=True,
-        timeout=10,
+        timeout=HANG_LIMIT,
     )
     assert json.loads(got.stdout) is None
 
@@ -166,7 +167,7 @@ def test_monitor_write_commands_remain_guarded(tmp_path: Path, hook: str, comman
         capture_output=True,
         text=True,
         cwd=tmp_path,
-        timeout=10,
+        timeout=HANG_LIMIT,
         env={**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)},
         check=False,
     )
@@ -212,7 +213,7 @@ def test_monitor_registration_dispatches_rewrite(tmp_path: Path) -> None:
         capture_output=True,
         text=True,
         cwd=tmp_path,
-        timeout=10,
+        timeout=HANG_LIMIT,
         check=True,
         env={**os.environ, "CLAUDE_PLUGIN_ROOT": str(HOOKS.parent)},
     )

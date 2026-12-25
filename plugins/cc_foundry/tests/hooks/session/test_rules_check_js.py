@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _symlinks_supported
+from _limits import HANG_LIMIT
 
 HOOK = Path(__file__).resolve().parents[3] / "hooks" / "rules-check.js"
 _requires_node = pytest.mark.skipif(shutil.which("node") is None, reason="node executable not available")
@@ -53,7 +54,13 @@ def _run(config: Path, root: Path, payload: str = '{"hook_event_name":"SessionSt
     """Run the hook and return its stdout."""
     env = {**os.environ, "CLAUDE_CONFIG_DIR": str(config), "CLAUDE_PLUGIN_ROOT": str(root)}
     result = subprocess.run(
-        ["node", str(HOOK)], input=payload, env=env, capture_output=True, text=True, encoding="utf-8", timeout=15
+        ["node", str(HOOK)],
+        input=payload,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=HANG_LIMIT,
     )
     assert result.returncode == 0, result.stderr
     return result.stdout

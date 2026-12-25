@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.2
+
+- **A session approval covers only what you saw**: after `Approve agent session`, a later request that adds a program scope entry, a tracked file whose name looks secret or an env key too short to redact now asks again instead of uploading without a question.
+- **A damaged transcript line cannot hide a Decline**: on Claude Code, an approval no longer counts when a later unreadable transcript line still shows part of a question or an answer, so you are asked again. A line nested too deep to read no longer ends the call with an internal error.
+- **Your state file is not overwritten**: when another program replaces the state file with content that is not a JSON object during a call, the call stops with an error and leaves the file as it is.
+- **Same answer on every run**: when two transcripts of one session are equally old, the approval is always read from the same one. A refused include or fetch destination that has several problems always names the same one first.
+
 ## 0.5.1
 
 - **One runtime serves all planned runs**: before allocating, the run skill now outlines the runs it intends to make and, with two or more, asks to keep the runtime for them instead of releasing and allocating again, which Colab may refuse or leave pending. It releases after the last planned run, and between runs only for very expensive hardware (`A100`, `H100`, `G4`) with a wait of tens of minutes or more. A possible later need does not hold a runtime. A kept runtime bills while idle.

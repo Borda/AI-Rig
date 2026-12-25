@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compatibility shim forwarding legacy exclusions imports to :mod:`codemap_py.scanner`.
 
-``scan-query`` imports this bare module name after inserting ``bin/`` onto its own ``sys.path``; this shim prepends
+Legacy callers import this bare module name after inserting ``bin/`` onto their own ``sys.path``; this shim prepends
 ``<plugin-root>/src`` to the process import path, then replaces its own entry in ``sys.modules`` with the real package
 module so every attribute access — including the exclusion parsers/matchers a test monkeypatches — reaches the one
 authoritative implementation. The exclusion rules (``SKIP_DIRS``, ``Exclusions``, ``_load_exclusions``,
@@ -9,7 +9,8 @@ authoritative implementation. The exclusion rules (``SKIP_DIRS``, ``Exclusions``
 the file-discovery/parsing code that scan-index's writer side owns; the reader (scan-query) must apply the SAME rules,
 so this shim keeps it pointed at the one implementation.
 
-consumers: bin/scan-query — imported as bare ``_exclusions``; not a standalone executable
+consumers: legacy importers of bare ``_exclusions`` (the query engine imports the package directly); not a standalone
+executable
 """
 
 from __future__ import annotations

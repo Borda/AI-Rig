@@ -8,6 +8,7 @@ consumer reads is the one the harness writes, and check it against the incident 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import sys
@@ -362,6 +363,14 @@ class TestExitPaths:
         assert cancelled["confidence_gaps"] == ["(-0.20) tests not run"]
 
 
+#: Every reason code beside every final status, with whether the validator's table admits the pair.
+_REASON_STATUS_CASES = [
+    pytest.param(reason, status, status in bridge_call.CONFIDENCE_REASON_STATUSES[reason], id=f"{reason}-with-{status}")
+    for reason in sorted(REASON_CODES)
+    for status in sorted(bridge_call.FINAL_STATUSES)
+]
+
+
 class TestEnvelopeBoundary:
     """The public validator rejects an envelope whose confidence fields contradict each other or its gaps."""
 
@@ -454,22 +463,19 @@ class TestEnvelopeBoundary:
         with pytest.raises(ValueError, match="cannot accompany status"):
             bridge_call.validate_envelope(envelope)
 
-    @pytest.mark.parametrize("reason", sorted(REASON_CODES))
-    def test_accepts_every_status_the_table_allows_for_a_reason(self, reason: str) -> None:
+    @pytest.mark.parametrize(("reason", "status", "admitted"), _REASON_STATUS_CASES)
+    def test_accepts_every_status_the_table_allows_for_a_reason(self, reason: str, status: str, admitted: bool) -> None:
         """Exactly the statuses of the reason's table row validate; every other final status is refused."""
-        for status in sorted(bridge_call.FINAL_STATUSES):
-            envelope = {
-                **_scored_envelope(),
-                "status": status,
-                "confidence": None,
-                "confidence_gaps": [],
-                "confidence_null_reason": reason,
-            }
-            if status in bridge_call.CONFIDENCE_REASON_STATUSES[reason]:
-                assert bridge_call.validate_envelope(envelope)["confidence_null_reason"] == reason
-            else:
-                with pytest.raises(ValueError, match="cannot accompany status"):
-                    bridge_call.validate_envelope(envelope)
+        envelope = {
+            **_scored_envelope(),
+            "status": status,
+            "confidence": None,
+            "confidence_gaps": [],
+            "confidence_null_reason": reason,
+        }
+        refused = pytest.raises(ValueError, match="cannot accompany status")
+        with contextlib.nullcontext() if admitted else refused:
+            assert bridge_call.validate_envelope(envelope)["confidence_null_reason"] == reason
 
     def test_legacy_stored_envelope_is_read_as_not_recorded(self) -> None:
         """An envelope written before the confidence fields existed is upgraded on read, never rejected."""
@@ -568,17 +574,35 @@ class TestPeerContract:
         assert ("Reporting no findings is a valid result" in prompt) is (verb == "review")
 
 
+def _admitted_values(node: dict[str, Any]) -> set[str]:
+    """Return the values one ``enum`` or ``const`` schema node admits."""
+    return set(node["enum"]) if "enum" in node else {node["const"]}
+
+
 class TestCodeSetParity:
     """The enum, the public schema and the consumer-facing table name the same closed set."""
+
+    @pytest.fixture
+    def harness_schema(self) -> dict[str, Any]:
+        """Load the public envelope schema."""
+        return json.loads((PLUGIN_ROOT / "schemas" / "harness-envelope.schema.json").read_text(encoding="utf-8"))
+
+    @pytest.fixture
+    def documented_rows(self) -> list[tuple[str, str]]:
+        """Read the reason code and Status cell of each table row in the envelope rule's Confidence section."""
+        lines = (PLUGIN_ROOT / "rules" / "envelope.md").read_text(encoding="utf-8").splitlines()
+        start = lines.index("## Confidence")
+        end = next(index for index in range(start + 1, len(lines)) if lines[index].startswith("## "))
+        rows = [[cell.strip() for cell in line.split("|")] for line in lines[start:end] if line.startswith("| `")]
+        return [(cells[1].strip("`"), cells[2]) for cells in rows]
 
     def test_enum_matches_the_documented_set(self) -> None:
         """Adding or dropping a code is a contract change every reader must see."""
         assert set(bridge_call.CONFIDENCE_NULL_REASONS) == REASON_CODES
 
-    def test_harness_schema_enum_matches(self) -> None:
+    def test_harness_schema_enum_matches(self, harness_schema: dict[str, Any]) -> None:
         """The public schema accepts exactly the closed set plus null."""
-        schema = json.loads((PLUGIN_ROOT / "schemas" / "harness-envelope.schema.json").read_text(encoding="utf-8"))
-        enum = schema["properties"]["confidence_null_reason"]["enum"]
+        enum = harness_schema["properties"]["confidence_null_reason"]["enum"]
         assert set(enum) - {None} == REASON_CODES
         assert None in enum
 
@@ -589,12 +613,13 @@ class TestCodeSetParity:
             pytest.param("confidence_null_reason", {"const": "not-recorded"}, "maxItems", 0, id="legacy-no-gaps"),
         ],
     )
-    def test_schema_constrains_gap_counts(self, field: str, condition: dict[str, str], keyword: str, size: int) -> None:
+    def test_schema_constrains_gap_counts(
+        self, harness_schema: dict[str, Any], field: str, condition: dict[str, str], keyword: str, size: int
+    ) -> None:
         """The schema constrains the gap counts the shared confidence validator requires."""
-        schema = json.loads((PLUGIN_ROOT / "schemas" / "harness-envelope.schema.json").read_text(encoding="utf-8"))
         matching = [
             clause["then"]["properties"].get("confidence_gaps", {}).get(keyword)
-            for clause in schema["allOf"]
+            for clause in harness_schema["allOf"]
             if clause["if"]["properties"].get(field) == condition
         ]
         assert matching == [size]
@@ -606,45 +631,29 @@ class TestCodeSetParity:
         with pytest.raises(ValueError, match="confidence_gaps"):
             bridge_call.validate_confidence_fields({**_scored_envelope(), **bad_fields})
 
-    def test_envelope_rule_table_lists_every_code_once(self) -> None:
+    def test_envelope_rule_table_lists_every_code_once(self, documented_rows: list[tuple[str, str]]) -> None:
         """The consumer-facing table in the envelope rule has one row per code."""
-        lines = (PLUGIN_ROOT / "rules" / "envelope.md").read_text(encoding="utf-8").splitlines()
-        start = lines.index("## Confidence")
-        end = next(index for index in range(start + 1, len(lines)) if lines[index].startswith("## "))
-        rows = [line for line in lines[start:end] if line.startswith("| `")]
-        codes = [row.split("|")[1].strip().strip("`") for row in rows]
-        assert sorted(codes) == sorted(REASON_CODES)
+        assert sorted(code for code, _ in documented_rows) == sorted(REASON_CODES)
 
-    def test_reason_status_pairs_match_the_documented_table(self) -> None:
+    def test_reason_status_pairs_match_the_documented_table(self, documented_rows: list[tuple[str, str]]) -> None:
         """The Status column of each table row is the set of statuses the validator accepts for that code."""
-        lines = (PLUGIN_ROOT / "rules" / "envelope.md").read_text(encoding="utf-8").splitlines()
-        start = lines.index("## Confidence")
-        end = next(index for index in range(start + 1, len(lines)) if lines[index].startswith("## "))
-        documented: dict[str, set[str]] = {}
-        for line in lines[start:end]:
-            if not line.startswith("| `"):
-                continue
-            cells = [cell.strip() for cell in line.split("|")]
-            code, status_cell = cells[1].strip("`"), cells[2]
-            documented[code] = (
-                set(bridge_call.FINAL_STATUSES) if status_cell == "any" else set(re.findall(r"`(\w+)`", status_cell))
-            )
+        documented = {
+            code: set(bridge_call.FINAL_STATUSES) if cell == "any" else set(re.findall(r"`(\w+)`", cell))
+            for code, cell in documented_rows
+        }
         assert documented == {code: set(statuses) for code, statuses in bridge_call.CONFIDENCE_REASON_STATUSES.items()}
 
-    def test_harness_schema_pairs_match_the_validator(self) -> None:
+    @pytest.mark.parametrize("reason", sorted(REASON_CODES))
+    def test_harness_schema_pairs_match_the_validator(self, harness_schema: dict[str, Any], reason: str) -> None:
         """The public schema's ``allOf`` pairs allow, for each code, the statuses the Python validator allows."""
-        schema = json.loads((PLUGIN_ROOT / "schemas" / "harness-envelope.schema.json").read_text(encoding="utf-8"))
-        for reason in sorted(REASON_CODES):
-            allowed = set(bridge_call.FINAL_STATUSES)
-            for clause in schema["allOf"]:
-                condition = clause["if"]["properties"].get("confidence_null_reason")
-                if condition is None:
-                    continue
-                members = set(condition["enum"]) if "enum" in condition else {condition["const"]}
-                if reason in members and "status" in clause["then"]["properties"]:
-                    status = clause["then"]["properties"]["status"]
-                    allowed &= set(status["enum"]) if "enum" in status else {status["const"]}
-            assert allowed == set(bridge_call.CONFIDENCE_REASON_STATUSES[reason]), reason
+        rows = [
+            _admitted_values(clause["then"]["properties"]["status"])
+            for clause in harness_schema["allOf"]
+            if reason in _admitted_values(clause["if"]["properties"].get("confidence_null_reason", {"enum": []}))
+            and "status" in clause["then"]["properties"]
+        ]
+        admitted = set(bridge_call.FINAL_STATUSES).intersection(*rows)
+        assert admitted == set(bridge_call.CONFIDENCE_REASON_STATUSES[reason])
 
     @pytest.mark.parametrize(
         ("relative_path", "phrases"),
@@ -670,7 +679,8 @@ class TestCodeSetParity:
                     "no wave carries a `confidence`, the last one included",
                     "Derive the partition score yourself after the last wave",
                     "the lowest `splits[].confidence` across every wave's rows",
-                    "every wave has an empty `skipped` list",
+                    "only when every group of every wave has one and every wave has an empty `skipped` list",
+                    "withhold the partition score",
                     "report each skipped path and reason once as a gap without a deduction",
                     "Report the whole-partition score separately from per-wave confidence",
                     "never take the minimum over the scored groups alone",
@@ -925,33 +935,21 @@ class TestSplitMerge:
         assert (output["confidence"], output["confidence_null_reason"]) == (0.8, None)
 
     @pytest.mark.parametrize(
-        ("stdout", "error", "code"),
+        ("supervised", "code"),
         [
-            pytest.param("", None, "empty-result", id="no-envelope"),
-            pytest.param(json.dumps({"status": "error", "error": "refused"}), None, "invalid-request", id="refused"),
-            pytest.param(None, OSError("cannot launch"), "peer-unavailable", id="not-run"),
+            pytest.param((2, ""), "empty-result", id="no-envelope"),
+            pytest.param((2, json.dumps({"status": "error", "error": "refused"})), "invalid-request", id="refused"),
+            pytest.param(OSError("cannot launch"), "peer-unavailable", id="not-run"),
         ],
     )
     def test_helper_filled_rows_name_their_cause(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        stdout: str | None,
-        error: Exception | None,
-        code: str,
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, supervised: tuple[int, str] | Exception, code: str
     ) -> None:
         """A scope row the helper fills itself carries the bridge code for why no envelope was read."""
-
-        def _supervise(command: list[str], budget: float) -> tuple[int, str]:
-            """Return the canned child output or raise the canned launch error."""
-            if error is not None:
-                raise error
-            return 2, stdout or ""
-
-        monkeypatch.setattr(bridge_split, "_supervise", _supervise)
         monkeypatch.setattr(bridge_split, "_scratch_path", lambda: tmp_path / "scope.txt")
         options = bridge_split._parser().parse_args(["--plan-file", str(tmp_path / "plan.json")])
         options.workspace = tmp_path
         options.run_id = "split-fixed"
-        row = bridge_split._run_scope(1, "Review src/app.py.", options)
+        with mock.patch.object(bridge_split, "_supervise", autospec=True, side_effect=[supervised]):
+            row = bridge_split._run_scope(1, "Review src/app.py.", options)
         assert (row["confidence"], row["confidence_null_reason"]) == (None, code)

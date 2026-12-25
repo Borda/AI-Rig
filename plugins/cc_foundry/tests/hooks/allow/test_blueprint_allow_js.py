@@ -48,6 +48,7 @@ import render_plugin_root as renderer
 from _blueprint_vectors import VECTORS, vector_params
 from _hook_env import _symlinks_supported
 from _hook_io import is_allowed
+from _limits import HANG_LIMIT
 
 HOOK = Path(__file__).resolve().parents[3] / "hooks" / "blueprint-allow.js"
 
@@ -123,7 +124,7 @@ def _run_node(
     """Run ``node`` once, pinning ``CLAUDE_PLUGIN_ROOT`` to ``plugin_root`` when one is given."""
     env = {**os.environ, "CLAUDE_PLUGIN_ROOT": str(plugin_root)} if plugin_root else None
     return subprocess.run(
-        ["node", *args], input=stdin, capture_output=True, encoding="utf-8", env=env, timeout=10, check=False
+        ["node", *args], input=stdin, capture_output=True, encoding="utf-8", env=env, timeout=HANG_LIMIT, check=False
     )
 
 

@@ -21,13 +21,16 @@ Behavioural areas covered:
 
 from __future__ import annotations
 
+import functools
 import json
 import shutil
 import subprocess
-from datetime import datetime, timedelta, timezone
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from _frozen_clock import ago
+from _limits import HANG_LIMIT
 from project_state_dir import project_state_dir
 
 HOOK = "session-restore.js"
@@ -40,15 +43,18 @@ HOOK_PATH = Path(__file__).resolve().parents[3] / "hooks" / HOOK
 
 
 def _iso(minutes_ago: float = 0) -> str:
-    """Format a relative UTC timestamp to whole seconds for handover age checks.
+    """Return the UTC stamp a handover written ``minutes_ago`` before the frozen instant carries.
 
-    >>> earliest = datetime.now(timezone.utc) - timedelta(minutes=5, seconds=1)
-    >>> stamp = _iso(5)
-    >>> parsed = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    >>> earliest <= parsed <= datetime.now(timezone.utc) - timedelta(minutes=5)
-    True
+    >>> _iso(5)
+    '2026-01-15T11:55:00Z'
     """
-    return (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return ago(minutes_ago * 60).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@pytest.fixture(name="run_hook")
+def _frozen_run_hook(run_hook: Callable, frozen_clock: tuple[str, str]) -> Callable:
+    """Run the hook at the instant ``_iso`` counts from, so the 30-minute window has an exact edge."""
+    return functools.partial(run_hook, node_args=frozen_clock)
 
 
 def _write_handover(
@@ -214,7 +220,7 @@ class TestSilence:
         Bypasses ``run_hook`` deliberately because it JSON-encodes its payload.
         """
         result = subprocess.run(
-            ["node", str(HOOK_PATH)], input="not json at all", capture_output=True, text=True, timeout=15
+            ["node", str(HOOK_PATH)], input="not json at all", capture_output=True, text=True, timeout=HANG_LIMIT
         )
 
         assert (result.returncode, result.stdout) == (0, "")
@@ -344,7 +350,9 @@ class TestConsumption:
         assert "consumed: true" in doc.read_text(encoding="utf8")
         assert not (project_state_dir(tmp_path) / "session" / "LATEST").exists()
 
-    def test_failed_consumed_mark_clears_unchanged_pointer(self, run_hook, tmp_path: Path) -> None:
+    def test_failed_consumed_mark_clears_unchanged_pointer(
+        self, run_hook, frozen_clock: tuple[str, str], tmp_path: Path
+    ) -> None:
         """A failed document write still retires the unchanged pointer and prevents a second injection."""
         doc = _write_handover(tmp_path)
         before = doc.read_bytes()
@@ -361,12 +369,12 @@ class TestConsumption:
 
         payload = _payload(tmp_path)
         first = subprocess.run(
-            ["node", "--require", str(fault), str(HOOK_PATH)],
+            ["node", *frozen_clock, "--require", str(fault), str(HOOK_PATH)],
             cwd=tmp_path,
             input=json.dumps(payload).encode(),
             capture_output=True,
             check=True,
-            timeout=30,
+            timeout=HANG_LIMIT,
         )
 
         assert b"[session] restored" in first.stdout

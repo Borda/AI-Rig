@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 import dev_issue_fetch_wrap
+import dev_run_dir
 import dev_setup_worktree_wrap
 import pytest
 
@@ -145,6 +146,20 @@ class TestIssueFetchWrap:
         dev_issue_fetch_wrap.main(["wrap", "fix", "5"])
 
         assert mock_fetch.call_args.args[2] == "owner/repo"
+
+    @mock.patch.object(dev_run_dir, "_owned_by_caller", autospec=True, return_value=False)
+    @mock.patch("dev_issue_fetch_wrap._fetch", autospec=True, return_value=("body", 0))
+    def test_ignores_an_upstream_sentinel_of_another_user(self, mock_fetch, mock_owned, tmp_env: Path) -> None:
+        """A repository name another local user planted never reaches the fetcher; it counts as no override.
+
+        The name is predictable and the temp directory may be shared, so the file could otherwise redirect the issue
+        fetch to a repository its author controls.
+        """
+        (tmp_env / f"dev-upstream-{_CSID}").write_text("planted/repo\n", encoding="utf-8")
+
+        dev_issue_fetch_wrap.main(["wrap", "fix", "5"])
+
+        assert mock_fetch.call_args.args[2] == ""
 
 
 class TestSetupWorktreeWrap:

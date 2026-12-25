@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _bash_runs_posix_script
+from _limits import HANG_LIMIT
 
 _PLUGINS = Path(__file__).resolve().parents[3]
 _CHECKS_SKILLS_BASH = _PLUGINS / "cc_foundry" / "skills" / "audit" / "templates" / "checks-skills-bash.md"
@@ -133,7 +134,7 @@ def probe_tree(tmp_path: Path) -> Callable[[str, str], Path]:
     return _place
 
 
-def _run_block(shell: str, block: str, cwd: Path, timeout: int = 30) -> subprocess.CompletedProcess[str]:
+def _run_block(shell: str, block: str, cwd: Path, timeout: int = HANG_LIMIT) -> subprocess.CompletedProcess[str]:
     """Run an audit check ``block`` in ``shell`` from ``cwd`` and capture its text output."""
     return subprocess.run([shell, "-c", block], cwd=cwd, capture_output=True, encoding="utf-8", timeout=timeout)
 
@@ -297,5 +298,5 @@ class TestCheck23e:
         The blueprint danger filter denies these spellings by name on the evidence that no shipped block needs them;
         this keeps that premise true as skills change.
         """
-        proc = _run_block(shell, _check_block("23e"), _PLUGINS.parent, timeout=60)
+        proc = _run_block(shell, _check_block("23e"), _PLUGINS.parent, timeout=HANG_LIMIT)
         assert [line for line in proc.stdout.splitlines() if not line.startswith("===")] == [], proc.stderr

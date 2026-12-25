@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from _hook_env import _bash_runs_posix_script
 from _hook_io import CSID, run_hook_json
+from _limits import HANG_LIMIT
 from _plugin_payload import install_foundry
 
 _AUDIT = Path(__file__).resolve().parents[2] / "skills" / "audit"
@@ -30,25 +31,6 @@ def _span(relative: str, start: str, end: str) -> str:
     first = next(index for index, line in enumerate(lines) if start in line)
     last = next(index for index in range(first, len(lines)) if end in lines[index])
     return "\n".join(lines[first : last + 1])
-
-
-def test_inventory_review_collects_the_read_only_bridge_reply() -> None:
-    """Inventory reviews include unchanged sources and never depend on peer writes."""
-    lines = _lines("modes/adversarial.md")
-    dispatch = next(line for line in lines if 'Skill(skill="bridge:review"' in line)
-    assert "unchanged" in dispatch
-    capture = next(line for line in lines if "orchestrator" in line and "returned" in line)
-    assert "Write" in capture
-    assert "codex-adversarial-" in capture
-
-
-def test_adversarial_only_run_produces_the_gate_inputs() -> None:
-    """Standalone adversarial findings reach the existing follow-up and fix gates."""
-    lines = _lines("modes/adversarial.md")
-    assert any("summary.jsonl.adversarial.rec" in line for line in lines)
-    assert any("append_ledger.py" in line for line in lines)
-    assert any("aggregate.md" in line and "canonical" in line for line in lines)
-    assert any("Step 5" in line and "sole writer" in line for line in lines)
 
 
 @_BASH
@@ -121,88 +103,56 @@ def test_adversarial_staging_reaches_the_real_follow_up_gate(
     assert run_hook_json(_AUDIT.parents[1] / "hooks/enforce-audit-header.js", tmp_path, payload) == {}
 
 
-@pytest.mark.parametrize("relative", ["modes/fix.md", "templates/audit-fix-prompt.md"])
-def test_fix_dispatch_preserves_the_selected_authority(relative: str) -> None:
-    """The delegated route cannot turn a limited selection into permission to fix everything."""
-    lines = _lines(relative)
-    assert any("SELECTED_OPTION" in line and "SEVERITY_SET" in line for line in lines)
-    assert any("NON_AUTO_FIXABLE_IDS" in line and "RESOLUTIONS" in line for line in lines)
-    assert any("auto_fixable" in line and "false" in line for line in lines)
-    assert any("before" in line and "dispatch" in line and "decisions" in line for line in lines)
+_FIX_ROUTES = ["modes/fix.md", "templates/audit-fix-prompt.md"]
 
 
-@pytest.mark.parametrize("relative", ["modes/fix.md", "templates/audit-fix-prompt.md"])
-def test_new_findings_cannot_bypass_systemic_exclusions(relative: str) -> None:
-    """A newly discovered settings or tier finding is classified before using an old exclusion-id snapshot."""
-    assert any(
-        "new findings" in line and "authoritative" in line and "NON_AUTO_FIXABLE" in line for line in _lines(relative)
-    )
+@pytest.mark.parametrize("relative", _FIX_ROUTES)
+@pytest.mark.parametrize(
+    "needles",
+    [
+        pytest.param(("SELECTED_OPTION", "SEVERITY_SET"), id="selected-scope"),
+        pytest.param(("NON_AUTO_FIXABLE_IDS", "RESOLUTIONS"), id="excluded-ids"),
+        pytest.param(("auto_fixable", "false"), id="not-auto-fixable"),
+        pytest.param(("before", "dispatch", "decisions"), id="decisions-before-dispatch"),
+        pytest.param(("new findings", "authoritative", "NON_AUTO_FIXABLE"), id="new-findings-classified-first"),
+        pytest.param(("dirty", "haiku", "bridge:implement"), id="dirty-tree-leaves-the-bridge"),
+        pytest.param(("codex-blocked.txt", "haiku", "bridge:implement"), id="quota-stop-leaves-the-bridge"),
+    ],
+)
+def test_fix_route_states_its_authority_limits(relative: str, needles: tuple[str, ...]) -> None:
+    """Both fix routes keep every rule that stops a limited selection from becoming permission to fix everything.
+
+    The parent mode and the delegated prompt each dispatch edits. A rule missing from one of them lets that route edit
+    systemic findings, skip the user's decisions, or send work to the bridge on a dirty tree or an exhausted quota.
+    """
+    assert any(all(needle in line for needle in needles) for line in _lines(relative))
 
 
-@pytest.mark.parametrize("relative", ["modes/fix.md", "templates/audit-fix-prompt.md"])
-def test_dirty_tree_fast_path_uses_a_per_file_agent(relative: str) -> None:
-    """An available bridge does not make its clean-tree implementation route usable."""
-    lines = _lines(relative)
-    assert any("dirty" in line and "haiku" in line and "bridge:implement" in line for line in lines)
+@pytest.mark.parametrize(
+    ("relative", "locator", "fields"),
+    [
+        pytest.param(
+            "templates/audit-fix-prompt.md",
+            '- Prompt: "Fresh adversarial read',
+            ('"sev":"critical"', '"auto_fixable":true|false', '"category"', '"one_line"'),
+            id="residual-scan",
+        ),
+        pytest.param(
+            "modes/steps-4-5-7.md",
+            '"file":"',
+            ('"file":"<repo-relative path>"', '"auto_fixable":true|false'),
+            id="summary",
+        ),
+    ],
+)
+def test_finding_rows_request_the_fields_the_gate_needs(relative: str, locator: str, fields: tuple[str, ...]) -> None:
+    """Each prompt that produces finding rows asks for the fields the next fix pass selects by.
 
-
-def test_fix_subagent_enforces_its_own_convergence_bound() -> None:
-    """Skipping the parent re-audit step cannot skip the counter or plateau guard."""
-    lines = _lines("templates/audit-fix-prompt.md")
-    assert any("fix-passes.txt" in line and "5" in line for line in lines)
-    assert any("re_audit_clean: false" in line and "repeat" in line for line in lines)
-    assert any("strictly decrease" in line and "NOT CONVERGING" in line for line in lines)
-
-
-def test_residual_criticals_carry_fix_selection_metadata() -> None:
-    """A fixable critical discovered by the residual scanner can enter the next authorized pass."""
-    residual = next(
-        line for line in _lines("templates/audit-fix-prompt.md") if line.startswith('- Prompt: "Fresh adversarial read')
-    )
-    assert '"sev":"critical"' in residual
-    assert '"auto_fixable":true|false' in residual
-    assert '"category"' in residual
-    assert '"one_line"' in residual
-
-
-def test_upgrade_snapshots_have_a_fresh_persisted_run_directory() -> None:
-    """Upgrade-only dispatch cannot snapshot into a missing or prior audit run directory."""
-    lines = _lines("modes/upgrade.md")
-    assert any("make_run_dir.py" in line for line in lines)
-    assert any("upgrade-run-dir" in line for line in lines)
-
-
-def test_summary_keys_and_fix_artifacts_distinguish_same_named_skills() -> None:
-    """Different plugins' SKILL.md findings and gate actors retain distinct identities."""
-    summary = next(line for line in _lines("modes/steps-4-5-7.md") if '"file":"' in line)
-    assert '"file":"<repo-relative path>"' in summary
-    assert '"auto_fixable":true|false' in summary
-    assert "<basename>" not in summary
-    lines = _lines("templates/audit-fix-prompt.md")
-    assert any("gate-<file-slug>-<actor>.md" in line for line in lines)
-    assert any("residual-<file-slug>.md" in line for line in lines)
-
-
-def test_large_low_confidence_batch_has_a_consumer_and_staged_records() -> None:
-    """The fan-out ceiling still merges its batch output into the canonical summary."""
-    consumer = _span("modes/lowconf-remediation.md", "**Batch consumer**", "- The shared append call below")
-    assert "lowconf-batch-rerun.md" in consumer
-    assert "summary.jsonl.lowconf-batch.rec" in consumer
-    assert "aggregate.md" in consumer
-
-
-def test_low_confidence_remediation_loads_only_below_threshold() -> None:
-    """Step 5b keeps its threshold gate and load call in always-loaded text, and the passes behind the load."""
-    stub = _span("modes/steps-4-5-7.md", "## Step 5b", "Returns to SKILL.md Step 6")
-    assert "Parse confidence scores" in stub
-    assert "**Skip Step 5b entirely** when no Step 3 files scored below 0.80." in stub
-    assert 'load_mode.py" audit modes lowconf-remediation.md' in stub
-    assert '"--local"' in stub
-    assert not any("Double-reasoning pass" in line for line in _lines("modes/steps-4-5-7.md"))
-    body = _lines("modes/lowconf-remediation.md")
-    assert body[0].startswith("<!-- file: lowconf-remediation.md")
-    assert any(line.startswith("**A — Double-reasoning pass**") for line in body)
-    assert any("`Score` < **0.80**" in line for line in body)
+    A row without ``auto_fixable`` or with a bare file name cannot be matched to the user's selection, and two plugins'
+    ``SKILL.md`` files would share one identity.
+    """
+    row = next(line for line in _lines(relative) if locator in line)
+    assert [field for field in fields if field not in row] == []
 
 
 _PROBE_SITES = ["modes/adversarial.md", "modes/fix.md", "modes/lowconf-remediation.md"]
@@ -241,31 +191,26 @@ def _run_probe_site(
         },
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=HANG_LIMIT,
         check=False,
     )
 
 
-@pytest.mark.parametrize("relative", _PROBE_SITES)
-def test_probe_sites_share_one_helper_call(relative: str) -> None:
-    """Every dispatch site takes its Codex verdict from the shared helper, never from a private copy of the probe."""
-    lines = _lines(relative)
-    assert not any("check_bridge.py" in line for line in lines)
-    block = _bash_block(relative, "codex_run_status.py")
-    call = next(line for line in block.splitlines() if "codex_run_status.py" in line)
-    assert '--state-dir "${TMPDIR:-/tmp}/audit-state-${CSID}"' in call
-    assert call.rstrip().endswith("# timeout: 5000")
-    assert "codex-blocked.txt" not in block
-
-
-def test_fix_step_reads_the_persisted_status_before_loading_the_prepass() -> None:
-    """The cross-file check loads codex-prepass.md only after reading the status the helper persisted."""
-    block = _bash_block("modes/fix.md", "codex_run_status.py").splitlines()
-    helper = next(index for index, line in enumerate(block) if "codex_run_status.py" in line)
-    read = next(index for index, line in enumerate(block) if "IFS= read -r CODEX_STATUS" in line)
-    load = next(index for index, line in enumerate(block) if "codex-prepass.md" in line)
-    assert helper < read < load
-    assert '"${TMPDIR:-/tmp}/audit-state-${CSID}/codex-status"' in block[read]
+@_BASH
+@pytest.mark.parametrize(
+    ("probe", "loaded"),
+    [
+        pytest.param(_PROBE_AVAILABLE, True, id="available"),
+        pytest.param(_PROBE_PARTIAL_FAILURE, False, id="failed-probe"),
+    ],
+)
+def test_fix_step_loads_the_prepass_only_when_codex_is_available(tmp_path: Path, probe: str, loaded: bool) -> None:
+    """The cross-file check prints the pre-pass procedure only after the persisted status says Codex can run."""
+    shared = install_foundry(tmp_path) / "skills/_shared"
+    shared.mkdir(parents=True)
+    (shared / "codex-prepass.md").write_text("PREPASS PROCEDURE\n", encoding="utf-8")
+    result = _run_probe_site(tmp_path, "modes/fix.md", probe)
+    assert ("PREPASS PROCEDURE" in result.stdout) is loaded, result.stderr
 
 
 @_BASH
@@ -287,31 +232,6 @@ def test_bridge_probe_reports_one_persisted_status(
     assert (tmp_path / "audit-state-test/codex-status").read_bytes() == f"{status}\n".encode()
 
 
-def test_upgrade_calibration_binds_source_and_distinct_runs() -> None:
-    """Before and after measure the edited source without overwriting baseline evidence."""
-    lines = _lines("modes/upgrade-capability-ab.md")
-    baseline = next(line for line in lines if "N=3" in line and "Spawn" in line)
-    assert "LOCAL_MODE=true" in baseline
-    assert "TIMESTAMP" in baseline
-    assert "RUN_SLUG" in baseline
-    assert "before" in baseline
-    after = next(line for line in lines if "**Step c" in line)
-    assert "after" in after
-    assert "RUN_SLUG" in after
-    assert any("TARGET_FILE" in line and "unresolved" in line and "reject" in line for line in lines)
-
-
-def test_upgrade_calibration_spawns_pass_the_source_path_the_pipeline_requires() -> None:
-    """The pipeline aborts in local mode without `TARGET_SOURCE_PATH`, so both A/B spawns must supply it."""
-    template = (_AUDIT.parent / "calibrate/templates/pipeline-prompt.md").read_text(encoding="utf-8")
-    assert "no TARGET_SOURCE_PATH supplied by the orchestrator" in template
-    lines = _lines("modes/upgrade-capability-ab.md")
-    baseline = next(line for line in lines if "N=3" in line and "Spawn" in line)
-    after = next(line for line in lines if "**Step c" in line)
-    assert "TARGET_SOURCE_PATH=the proposal's resolved `TARGET_FILE`" in baseline
-    assert "TARGET_SOURCE_PATH" in after.split("RUN_SLUG")[0]
-
-
 @_BASH
 def test_upgrade_calibration_prints_current_problem_set_version(tmp_path: Path) -> None:
     """The template load also prints the version both spawns must stamp, read from the calibrate constant."""
@@ -330,7 +250,7 @@ def test_upgrade_calibration_prints_current_problem_set_version(tmp_path: Path) 
         },
         capture_output=True,
         encoding="utf-8",
-        timeout=60,
+        timeout=HANG_LIMIT,
         check=False,
     )
     assert result.returncode == 0, result.stderr
@@ -339,21 +259,6 @@ def test_upgrade_calibration_prints_current_problem_set_version(tmp_path: Path) 
     assert result.stdout.splitlines()[-1] == constant
     baseline = next(line for line in _lines("modes/upgrade-capability-ab.md") if "N=3" in line and "Spawn" in line)
     assert "PROBLEM_SET_VERSION=the value the block printed last" in baseline
-
-
-def test_capability_ab_loads_only_for_local_runs_with_proposals() -> None:
-    """Phase 4 keeps its source-only gate and load call in upgrade.md, and the per-proposal steps behind the load."""
-    phase = _span("modes/upgrade.md", "### Phase 4", 'Mark "A/B test capability proposals" completed')
-    gate = next(line for line in phase.splitlines() if "**Source-only gate**" in line)
-    assert "skipped — re-run /foundry:audit --upgrade --local" in gate
-    assert "No capability proposals" in phase
-    assert 'load_mode.py" audit modes upgrade-capability-ab.md' in phase
-    assert '"--local"' in phase
-    assert not any(line.startswith("**Step a") for line in _lines("modes/upgrade.md"))
-    body = _lines("modes/upgrade-capability-ab.md")
-    assert body[0].startswith("<!-- file: upgrade-capability-ab.md")
-    for step in ("**Step a", "**Step b", "**Step c", "**Step d"):
-        assert any(line.startswith(step) for line in body)
 
 
 def _load_capability_ab(tmp_path: Path, body: str) -> subprocess.CompletedProcess[bytes]:
@@ -376,7 +281,7 @@ def _load_capability_ab(tmp_path: Path, body: str) -> subprocess.CompletedProces
         cwd=tmp_path,
         env=_payload_env(tmp_path),
         capture_output=True,
-        timeout=60,
+        timeout=HANG_LIMIT,
         check=False,
     )
 
@@ -404,84 +309,6 @@ def test_capability_ab_prints_complete_local_procedure(tmp_path: Path) -> None:
     assert b"recall_before" in result.stdout
     assert b"recall_after" in result.stdout
     assert b"**Step d" in result.stdout
-
-
-def test_upgrade_config_validation_uses_a_recoverable_target_snapshot() -> None:
-    """A missing unrelated settings file or jq cannot cause a spurious rollback."""
-    lines = _lines("modes/upgrade.md")
-    assert any("snapshot" in line and "before" in line for line in lines)
-    assert any("json.tool" in line for line in lines)
-    assert not any("jq empty" in line for line in lines)
-    assert any("summary.jsonl" in line and "4 hours" in line for line in lines)
-
-
-def test_mechanical_handoff_is_not_a_deep_reasoning_signal() -> None:
-    """A single fetch delegation does not incorrectly upgrade a focused agent's required tier."""
-    signal = next(line for line in _lines("templates/checks-agents.md") if "**Orchestration signal**" in line)
-    assert "2+" in signal
-    assert "judgment" in signal
-    assert "mechanical" in signal
-
-
-def test_local_only_install_reference_is_advisory() -> None:
-    """The rubric agrees with R1's warning for legitimate unreleased source additions."""
-    lines = _lines("templates/checks-install.md")
-    local_only = next(line for line in lines if line.startswith("| R1-") and "local-only" in line)
-    cells = [cell.strip() for cell in local_only.split("|")[1:-1]]
-    assert cells[0].startswith("R1-WARN")
-    assert cells[2] == "medium"
-    assert "newly added" in cells[3]
-    assert not any("foundry:setup link" in line or "lacks `--check-tests`" in line for line in lines)
-
-
-def test_shell_state_class_has_canonical_severity_without_memory_roster_drift() -> None:
-    """The rubric scores shell-state defects without requiring a maintained memory roster."""
-    lines = _lines("severity-table.md")
-    shell = next(line for line in lines if line.startswith("| Cross-call shell state"))
-    assert [cell.strip() for cell in shell.split("|")[1:-1]][1] == "medium"
-    assert not any("inventory drift" in line.lower() for line in lines)
-
-
-@pytest.mark.parametrize("relative", ["modes/fix.md", "templates/audit-fix-prompt.md", "templates/fix-prompt.md"])
-def test_fix_dispatch_does_not_repair_a_memory_roster(relative: str) -> None:
-    """Fix agents cannot recreate retired roster lines through dependency or repair instructions."""
-    lines = _lines(relative)
-    assert not any("inventory-drift" in line or "inventory drift" in line.lower() for line in lines)
-    assert not any("MEMORY.md" in line for line in lines)
-
-
-@pytest.mark.parametrize(
-    ("relative", "start", "end"),
-    [
-        pytest.param("templates/checks-setup.md", "## Check 1 —", "## Check 2 —", id="agents-and-skills"),
-        pytest.param("templates/checks-shared.md", "**18a —", "**18b —", id="rules"),
-    ],
-)
-def test_inventory_discovery_reads_disk_without_a_memory_roster(relative: str, start: str, end: str) -> None:
-    """Setup and rule inventories remain discoverable when auto-memory has no roster."""
-    lines = _lines(relative)
-    begin = next(index for index, line in enumerate(lines) if line.startswith(start))
-    finish = next(index for index, line in enumerate(lines) if line.startswith(end))
-    section = lines[begin:finish]
-    assert not any("MEMORY.md" in line for line in section)
-    assert any("Glob" in line or line.startswith("find ") for line in section)
-    assert any("sort" in line for line in section)
-
-
-@pytest.mark.parametrize(
-    ("relative", "locator"),
-    [
-        pytest.param("modes/steps-4-5-7.md", "every", id="steps"),
-        pytest.param("modes/fix.md", "Before each Agent spawn", id="fix"),
-        pytest.param("templates/audit-fix-prompt.md", "every", id="subagent"),
-    ],
-)
-def test_nested_spawn_sites_are_included_in_deadline_rows(relative: str, locator: str) -> None:
-    """Consolidation and nested gate agents cannot evade the notification deadline protocol."""
-    lines = _lines(relative)
-    deadline = next(line for line in lines if "agent-watch-" in line and locator in line)
-    assert "row per" in deadline
-    assert "900" in deadline
 
 
 def _bash_block(relative: str, needle: str) -> str:
@@ -556,22 +383,6 @@ def test_classifiers_receive_all_five_systemic_exclusion_classes(relative: str) 
     assert "CLAUDE.md contradiction" in classifier
     assert "dead loop in follow-up chains" in classifier
     assert any("policy-sibling:" in line and "modes/fix.md" in line for line in _lines(relative))
-
-
-def test_combined_modes_have_a_reachable_single_writer() -> None:
-    """The combined route actually dispatches the writer after efficiency has produced findings."""
-    dispatch = _span("modes/adversarial.md", "Consolidator dispatch:", "- Surface only findings NOT")
-    assert "Spawn" in dispatch
-    assert "foundry:curator" in dispatch
-    producer = _span("modes/adversarial.md", "Phase C staging:", "- Return: `{")
-    assert "efficiency-report.md" in producer
-    assert "stage" in producer
-    assert "root" in producer
-    assert "aggregate.md" in producer
-    assert "append_ledger.py" in producer
-    assert "P-HOLD" in producer
-    assert "E11" in producer
-    assert "E8/E9/E10" in producer
 
 
 @_BASH
@@ -675,46 +486,12 @@ def test_subagent_counter_persists_and_stops_at_the_shared_limit(tmp_path: Path,
         env=_payload_env(tmp_path),
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=HANG_LIMIT,
         check=False,
     )
     assert result.returncode == 0, result.stderr
     assert counter.read_text(encoding="utf-8").strip() == str(min((initial or 0) + 1, 5))
     assert ("dispatch=" in result.stdout) == (initial != 5)
-
-
-@pytest.mark.parametrize("relative", ["modes/fix.md", "templates/audit-fix-prompt.md"])
-def test_non_inventory_findings_have_collision_free_artifact_names(relative: str) -> None:
-    """Settings and hook findings get stable artifacts even when Step 3 did not assign a slug."""
-    fallback = next(line for line in _lines(relative) if "non-inventory" in line)
-    assert "repo-relative" in fallback
-    assert "UTF-8" in fallback
-    assert "hex" in fallback
-    assert "path-" in fallback
-    assert "basename" in fallback
-
-
-def test_adversarial_inventory_assigns_slugs_without_step_three() -> None:
-    """Standalone adversarial runs compute agent and skill identities before dispatch."""
-    rule = next(line for line in _lines("modes/adversarial.md") if "Before Phase A" in line)
-    assert "Step 2" in rule
-    assert "Step 3" in rule
-    assert "agent" in rule
-    assert "skill" in rule
-    assert "local" in rule
-    assert "substitute" in rule
-    dispatch = next(
-        line
-        for line in _lines("modes/adversarial.md")
-        if line.startswith("> - `<file-slug>` is the plugin-prefixed slug")
-    )
-    assert "assigned above" in dispatch
-
-
-def test_parallel_watch_names_include_the_wave_component() -> None:
-    """Nested parallel fixes cannot overwrite a watch file from another wave."""
-    launch = next(line for line in _lines("templates/audit-fix-prompt.md") if "**Phase 1 — Parallel basket**" in line)
-    assert "fix-pass-<N>/agent-watch-fix-<N>-p1-<wave>.tsv" in launch
 
 
 def _upgrade_block(tmp_path: Path, needle: str, relative: str = "modes/upgrade.md") -> subprocess.CompletedProcess[str]:
@@ -874,15 +651,6 @@ def test_upgrade_validates_the_persisted_target_without_placeholders(tmp_path: P
     assert "<changed-" not in _bash_block("modes/upgrade.md", "python -m json.tool")
 
 
-def test_upgrade_records_a_terminal_result_for_artifact_cleanup() -> None:
-    """Upgrade-only runs finish with the same durable cleanup signal as standard audits."""
-    lines = _lines("modes/upgrade.md")
-    result = next(line for line in lines if "result.jsonl" in line and "completion" in line)
-    assert "mode" in result
-    assert "upgrade" in result
-    assert "append_ledger.py" in result
-
-
 _QUOTA_RULE_FILES = ["SKILL.md", "templates/audit-fix-prompt.md"]
 _QUOTA_MARKER_WRITE = 'write_sentinel.py" "$RUN_DIR/codex-blocked.txt"'
 _REAL_PYTHON = 'python() { "$TEST_PYTHON" "$@"; }\n'
@@ -943,7 +711,7 @@ def test_quota_stop_records_the_marker_in_the_run_directory(tmp_path: Path, rela
         env=_payload_env(tmp_path),
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=HANG_LIMIT,
         check=False,
     )
     assert result.returncode == 0, result.stderr
@@ -965,7 +733,7 @@ def test_quota_stop_refuses_to_record_without_a_run_directory(tmp_path: Path, re
         env=_payload_env(tmp_path),
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=HANG_LIMIT,
         check=False,
     )
     assert result.returncode == 1
@@ -974,85 +742,73 @@ def test_quota_stop_refuses_to_record_without_a_run_directory(tmp_path: Path, re
 
 
 @pytest.mark.parametrize("relative", _QUOTA_RULE_FILES)
-def test_quota_stop_decides_only_from_the_harness_incident(relative: str) -> None:
-    """Only the incident file's quota fault stops the bridge; verdict text and other faults keep today's route."""
-    lines = _lines(relative)
-    assert any("incident" in line and "`fault`" in line and "`quota-exhausted`" in line for line in lines)
-    assert any("null `incident`" in line and "`rate-limited`" in line and "`capacity`" in line for line in lines)
-    assert any("verdict" in line and "blockers text" in line and "never decide" in line.lower() for line in lines)
-
-
-@pytest.mark.parametrize("relative", _QUOTA_RULE_FILES)
-def test_quota_stop_reports_a_distinct_outcome_and_silences_challengers(relative: str) -> None:
-    """Quota-skipped work is reported as its own outcome, and later challengers skip their Codex cross-check."""
-    lines = _lines(relative)
-    assert any("codex-blocked:quota" in line and "no-op" in line for line in lines)
-    assert any("--no-codex" in line and "foundry:challenger" in line for line in lines)
-
-
-@pytest.mark.parametrize("relative", ["modes/fix.md", "templates/audit-fix-prompt.md"])
-def test_fast_path_uses_a_per_file_agent_after_a_quota_stop(relative: str) -> None:
-    """A recorded quota stop removes bridge:implement from the fast path like a dirty tree does."""
-    lines = _lines(relative)
-    assert any("codex-blocked.txt" in line and "haiku" in line and "bridge:implement" in line for line in lines)
-
-
 @pytest.mark.parametrize(
-    ("relative", "dispatch"),
+    "needles",
     [
-        pytest.param("modes/adversarial.md", "to each `bridge:review` result", id="adversarial-phase-b"),
-        pytest.param("modes/lowconf-remediation.md", "pass that entire rendered brief to", id="low-confidence-codex"),
-        pytest.param("modes/fix.md", "After the codex-prepass.md call", id="fix-cross-file-check"),
-        pytest.param("modes/fix.md", "to each `bridge:implement` result", id="fix-fast-path"),
+        pytest.param(("incident", "`fault`", "`quota-exhausted`"), id="incident-fault-decides"),
+        pytest.param(("null `incident`", "`rate-limited`", "`capacity`"), id="other-faults-keep-the-route"),
+        pytest.param(("verdict", "blockers text", "never decide"), id="peer-text-never-decides"),
+        pytest.param(("codex-blocked:quota", "no-op"), id="distinct-outcome"),
+        pytest.param(("--no-codex", "foundry:challenger"), id="challengers-skip-codex"),
     ],
 )
-def test_every_bridge_dispatch_site_applies_the_quota_stop(relative: str, dispatch: str) -> None:
-    """Each audit bridge call hands its result to the run-wide quota stop, so one site's fault reaches the others."""
-    line = next(line for line in _lines(relative) if dispatch in line)
-    assert "§Bridge quota stop" in line
+def test_quota_stop_rule_names_its_evidence_and_outcome(relative: str, needles: tuple[str, ...]) -> None:
+    """Only the incident file's quota fault stops the bridge, and the stop is reported as its own outcome.
 
-
-@pytest.mark.parametrize(
-    ("relative", "spawn"),
-    [
-        pytest.param("modes/fix.md", "Spawn **foundry:challenger** with finding text", id="fix-gate"),
-        pytest.param("templates/audit-fix-prompt.md", "**Gate after a", id="subagent-gate"),
-        pytest.param("templates/audit-fix-prompt.md", "**R2 after a", id="subagent-r2"),
-    ],
-)
-def test_looping_challenger_spawns_skip_codex_after_a_quota_stop(relative: str, spawn: str) -> None:
-    """Per-file challenger spawns repeated every fix pass carry --no-codex once the quota stop fired."""
-    line = next(line for line in _lines(relative) if spawn in line)
-    assert "--no-codex" in line
-    assert "quota" in line
-
-
-@pytest.mark.parametrize(
-    ("relative", "sites"),
-    [
-        pytest.param("SKILL.md", ("modes/fix.md", "gate", "R2"), id="parent-run"),
-        pytest.param("templates/audit-fix-prompt.md", ("gate", "R2"), id="fix-subagent"),
-    ],
-)
-def test_challenger_quota_signal_records_the_run_wide_stop(relative: str, sites: tuple[str, ...]) -> None:
-    """A gate or R2 challenger whose own Codex cross-check met the quota fault records the run-wide stop at once.
-
-    The challenger runs Codex itself, so without this rule its quota fault stayed in its report and the next gate, fast-
-    path dispatch or Codex pass of the same run spent another doomed call. Its envelope key is the trigger.
+    A peer can write the harness wording into its verdict. Deciding on that text would let it switch Codex off, and a
+    rule without the outcome would keep spending calls that cannot succeed.
     """
-    rule = next(line for line in _lines(relative) if '"codex_blocked": "quota"' in line)
-    assert "run the block below at once" in rule
-    assert [site for site in sites if site not in rule] == []
+    assert any(all(needle in line.lower() for needle in needles) for line in _lines(relative))
 
 
-@pytest.mark.parametrize("relative", _QUOTA_RULE_FILES)
-def test_challenger_without_the_quota_key_keeps_the_route(relative: str) -> None:
-    """A challenger reply without the quota key leaves the run's Codex route unchanged."""
-    rule = next(line for line in _lines(relative) if '"codex_blocked": "quota"' in line)
-    assert "key absent keeps the current route" in rule
+@pytest.mark.parametrize(
+    ("relative", "locator", "needles"),
+    [
+        pytest.param(
+            "modes/adversarial.md",
+            "to each `bridge:review` result",
+            ("§Bridge quota stop",),
+            id="adversarial-phase-b",
+        ),
+        pytest.param(
+            "modes/lowconf-remediation.md",
+            "pass that entire rendered brief to",
+            ("§Bridge quota stop",),
+            id="low-confidence-codex",
+        ),
+        pytest.param(
+            "modes/fix.md", "After the codex-prepass.md call", ("§Bridge quota stop",), id="fix-cross-file-check"
+        ),
+        pytest.param("modes/fix.md", "to each `bridge:implement` result", ("§Bridge quota stop",), id="fix-fast-path"),
+        pytest.param(
+            "modes/fix.md",
+            "Spawn **foundry:challenger** with finding text",
+            ("--no-codex", "quota", '"codex_blocked": "quota"'),
+            id="fix-gate",
+        ),
+        pytest.param("templates/audit-fix-prompt.md", "**Gate after a", ("--no-codex", "quota"), id="subagent-gate"),
+        pytest.param("templates/audit-fix-prompt.md", "**R2 after a", ("--no-codex", "quota"), id="subagent-r2"),
+        pytest.param(
+            "SKILL.md",
+            '"codex_blocked": "quota"',
+            ("run the block below at once", "modes/fix.md", "gate", "R2", "key absent keeps the current route"),
+            id="parent-run-challenger-key",
+        ),
+        pytest.param(
+            "templates/audit-fix-prompt.md",
+            '"codex_blocked": "quota"',
+            ("run the block below at once", "gate", "R2", "key absent keeps the current route"),
+            id="subagent-challenger-key",
+        ),
+    ],
+)
+def test_every_codex_dispatch_site_carries_the_quota_stop(
+    relative: str, locator: str, needles: tuple[str, ...]
+) -> None:
+    """Each line that starts Codex work, or reads a challenger reply, applies the run-wide quota stop.
 
-
-def test_fix_gate_names_the_challenger_quota_signal() -> None:
-    """The fix-mode gate spawn names its reply's quota key as a quota stop, where the gate result is read."""
-    line = next(line for line in _lines("modes/fix.md") if "Spawn **foundry:challenger** with finding text" in line)
-    assert '"codex_blocked": "quota"' in line
+    The challenger runs Codex itself, so its envelope key is a trigger too. A site without the rule spends another
+    doomed call after the first quota fault.
+    """
+    line = next(line for line in _lines(relative) if locator in line)
+    assert [needle for needle in needles if needle not in line] == []

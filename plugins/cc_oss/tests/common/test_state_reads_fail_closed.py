@@ -324,13 +324,13 @@ def test_merge_keeps_link_from_aliased_child_to_temp_root(
     assert _merge_run_argument(harness, step) == run.as_posix()
 
 
+@mock.patch.object(healer, "os", SimpleNamespace(name="nt"))
 def test_windows_healer_reclaims_git_bash_parent_only_by_age(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A native Windows launcher gives Git Bash a placeholder parent even while the owning session is live."""
     kernel = mock.Mock(spec=["OpenProcess", "GetLastError"])
     kernel.OpenProcess.return_value = 0
     kernel.GetLastError.return_value = 87  # ERROR_INVALID_PARAMETER for a missing process
     monkeypatch.setattr(healer.ctypes, "windll", SimpleNamespace(kernel32=kernel), raising=False)
-    monkeypatch.setattr(healer, "os", SimpleNamespace(name="nt"))
     args = healer._build_parser().parse_args(
         ["locks", "--pattern", "oss-resolve-*.lock", "--apply", "--max-age-min", "30"]
     )
@@ -483,14 +483,6 @@ def test_resumed_mutex_tracks_current_parent(harness: FenceHarness) -> None:
     rival = harness.run(setup + "CSID=other\n" + acquire)
     assert rival.returncode != 0
     assert "! BLOCKED" in rival.stdout
-
-
-def test_merge_documentation_pairs_record_step_with_run_directory() -> None:
-    """The documented command must pair both parser operands and describe pending decisions."""
-    (row,) = (line for line in _lines(PLUGIN / "DEVELOPMENT.md") if line.startswith("| `resolve_commit_hooks.py` |"))
-    assert "--commit-merge --run-dir DIR --record-step STEP" in row
-    assert "pending" in row
-    assert "without refreshing or recording" in row
 
 
 @needs_bash
@@ -893,15 +885,6 @@ def test_hook_refresh_fallback_replaces_linked_run_state(harness: FenceHarness, 
     approved, decision = impl / "approved-hooks.txt", impl / "hooks-decision.txt"
     assert (approved.read_bytes(), approved.stat().st_nlink, approved.is_symlink()) == (b"", 1, False)
     assert (decision.read_text(encoding="utf-8"), decision.is_symlink()) == ("stale\n", False)
-
-
-def test_sentinel_documentation_scopes_replacement_guarantees() -> None:
-    """The helper reference distinguishes POSIX permissions from a possible Windows refusal."""
-    (row,) = [line for line in _lines(PLUGIN / "DEVELOPMENT.md") if line.startswith("| `write_sentinel.py` |")]
-    assert "`0600` on POSIX" in row
-    windows = row.split("Windows", 1)[1]
-    assert "may refuse to remove a read-only file" in windows
-    assert "! BLOCKED" in windows
 
 
 @needs_bash

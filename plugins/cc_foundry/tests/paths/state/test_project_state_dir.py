@@ -14,6 +14,7 @@ from unittest import mock
 import project_state_dir as resolver
 import pytest
 from _hook_env import _symlinks_supported
+from _limits import HANG_LIMIT
 
 PLUGIN = Path(__file__).resolve().parents[3]
 SCRIPT = PLUGIN / "bin" / "project_state_dir.py"
@@ -63,7 +64,7 @@ def test_resolvers_agree_on_windows_git_path_components(
 ) -> None:
     """Check Windows path components on every host without accessing a network share."""
     env = {**_env(tmp_path), "CLAUDE_CONFIG_DIR": config}
-    js = subprocess.run(["node", "-e", WINDOWS_STATE_PATH, str(JS)], capture_output=True, env=env, timeout=30)
+    js = subprocess.run(["node", "-e", WINDOWS_STATE_PATH, str(JS)], capture_output=True, env=env, timeout=HANG_LIMIT)
     monkeypatch.setattr(resolver, "os", SimpleNamespace(environ=env, path=ntpath))
 
     assert bool(js.returncode) == refused, js.stderr
@@ -92,7 +93,7 @@ def test_state_key_fixed_vectors(tmp_path: Path, canonical: str, expected: str) 
     js = subprocess.check_output(
         ["node", "-e", "console.log(require(process.argv[1]).projectKey(process.argv[2]))", str(JS), canonical],
         env=_env(tmp_path),
-        timeout=30,
+        timeout=HANG_LIMIT,
     )
     assert _project_key(canonical) == js.decode("utf-8").strip() == expected
 
@@ -111,12 +112,12 @@ def test_resolvers_find_checkout_without_reading_marker(tmp_path: Path, custom_c
         env.pop("CLAUDE_CONFIG_DIR")
     key = hashlib.sha256(checkout.resolve().as_posix().encode()).hexdigest()[:16]
     expected = config / "state" / "projects" / ("Long" * 10 + f"-{key}")
-    py = subprocess.check_output([sys.executable, "-I", str(SCRIPT)], cwd=nested, env=env, timeout=30)
+    py = subprocess.check_output([sys.executable, "-I", str(SCRIPT)], cwd=nested, env=env, timeout=HANG_LIMIT)
     js = subprocess.check_output(
         ["node", "-e", "console.log(require(process.argv[1]).projectStatePath(process.cwd()))", str(JS)],
         cwd=nested,
         env=env,
-        timeout=30,
+        timeout=HANG_LIMIT,
     )
     assert Path(py.decode().strip()) == Path(js.decode().strip()) == expected
     assert not config.exists()
@@ -132,7 +133,9 @@ def test_resolvers_use_physical_case(tmp_path: Path) -> None:
     alternate.mkdir(exist_ok=True)
     expected_checkout = physical if aliases else alternate
     key = hashlib.sha256(expected_checkout.resolve().as_posix().encode()).hexdigest()[:16]
-    py = subprocess.check_output([sys.executable, "-I", str(SCRIPT), str(alternate)], env=_env(tmp_path), timeout=30)
+    py = subprocess.check_output(
+        [sys.executable, "-I", str(SCRIPT), str(alternate)], env=_env(tmp_path), timeout=HANG_LIMIT
+    )
     js = subprocess.check_output(
         [
             "node",
@@ -142,7 +145,7 @@ def test_resolvers_use_physical_case(tmp_path: Path) -> None:
             str(alternate),
         ],
         env=_env(tmp_path),
-        timeout=30,
+        timeout=HANG_LIMIT,
     )
     assert Path(py.decode().strip()) == Path(js.decode().strip())
     assert Path(py.decode().strip()).name == f"{expected_checkout.name}-{key}"
@@ -153,7 +156,7 @@ def _both(
 ) -> tuple[subprocess.CompletedProcess[str], subprocess.CompletedProcess[str]]:
     """Run the Python helper and the JavaScript module from one checkout."""
     py = subprocess.run(
-        [sys.executable, "-I", str(SCRIPT)], cwd=checkout, env=env, capture_output=True, text=True, timeout=30
+        [sys.executable, "-I", str(SCRIPT)], cwd=checkout, env=env, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     js = subprocess.run(
         ["node", "-e", "console.log(require(process.argv[1]).projectStatePath(process.cwd()))", str(JS)],
@@ -161,7 +164,7 @@ def _both(
         env=env,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=HANG_LIMIT,
     )
     return py, js
 

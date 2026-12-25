@@ -263,10 +263,13 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # fail closed: R2 and the Docker wrapper read this file, and a kept `bridge` would reopen outbound access
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}" none || { echo "! BLOCKED — cannot store sandbox_network=none"; exit 1; }
 for _P in .experiments/state; do [ ! -L "$_P" ] || { echo "! BLOCKED — $_P is a link; an earlier sandboxed command may have left it"; exit 1; }; done
+mkdir -p .experiments/state || exit 1
 RUN_ID=$(date -u +%Y-%m-%dT%H-%M-%SZ)
+# mkdir without -p claims the id: two runs started in one second must not share a directory
+until mkdir ".experiments/state/${RUN_ID}" 2>/dev/null; do [ -d ".experiments/state/${RUN_ID}" ] || { echo "! BLOCKED — cannot create .experiments/state/${RUN_ID}"; exit 1; }; sleep 1; RUN_ID=$(date -u +%Y-%m-%dT%H-%M-%SZ); done
 RUN_DIR=".experiments/${RUN_ID}"  # hypothesis pipeline + journal outputs (per <constants> note)
 STATE_DIR=".experiments/state/${RUN_ID}"  # per-iteration artifacts (state.json, experiments.jsonl, diary.md)
-mkdir -p "$RUN_DIR" "$STATE_DIR" || exit 1  # timeout: 5000 — both dirs created before any Write to either
+mkdir -p "$RUN_DIR" || exit 1  # timeout: 5000 — both dirs exist before any Write to either
 [ -f .experiments/.gitignore ] || python -I "$PLUGIN_ROOT/bin/write_sentinel.py" .experiments/.gitignore '*' || exit $?;  # self-ignore: run artifacts never dirty R2 check 1 or Phase 3 porcelain where project doesn't ignore .experiments/
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-run-id-${CSID}" "$RUN_ID" || exit $?;  # persist for Phase 8 contract write (Check 41: fresh shell)
 ```
@@ -277,10 +280,13 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # fail closed: R2 and the Docker wrapper read this file, and a kept `bridge` would reopen outbound access
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}" bridge || { echo "! BLOCKED — cannot store sandbox_network=bridge"; exit 1; }
 for _P in .experiments/state; do [ ! -L "$_P" ] || { echo "! BLOCKED — $_P is a link; an earlier sandboxed command may have left it"; exit 1; }; done
+mkdir -p .experiments/state || exit 1
 RUN_ID=$(date -u +%Y-%m-%dT%H-%M-%SZ)
+# mkdir without -p claims the id: two runs started in one second must not share a directory
+until mkdir ".experiments/state/${RUN_ID}" 2>/dev/null; do [ -d ".experiments/state/${RUN_ID}" ] || { echo "! BLOCKED — cannot create .experiments/state/${RUN_ID}"; exit 1; }; sleep 1; RUN_ID=$(date -u +%Y-%m-%dT%H-%M-%SZ); done
 RUN_DIR=".experiments/${RUN_ID}"  # hypothesis pipeline + journal outputs (per <constants> note)
 STATE_DIR=".experiments/state/${RUN_ID}"  # per-iteration artifacts (state.json, experiments.jsonl, diary.md)
-mkdir -p "$RUN_DIR" "$STATE_DIR" || exit 1  # timeout: 5000 — both dirs created before any Write to either
+mkdir -p "$RUN_DIR" || exit 1  # timeout: 5000 — both dirs exist before any Write to either
 [ -f .experiments/.gitignore ] || python -I "$PLUGIN_ROOT/bin/write_sentinel.py" .experiments/.gitignore '*' || exit $?;  # self-ignore: run artifacts never dirty R2 check 1 or Phase 3 porcelain where project doesn't ignore .experiments/
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-run-id-${CSID}" "$RUN_ID" || exit $?;  # persist for Phase 8 contract write (Check 41: fresh shell)
 ```

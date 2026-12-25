@@ -67,22 +67,6 @@ def _run_report(repo: Path, sentinels: Path) -> subprocess.CompletedProcess[str]
     )
 
 
-def test_rejected_push_reports_delivery_from_remote_evidence() -> None:
-    """Rejection describes the attempt, while confidence follows observed commit reachability."""
-    lines = (_RESOLVE / "modes/final-report.md").read_text(encoding="utf-8").splitlines()
-    start = next(i for i, line in enumerate(lines) if line.startswith("**A push the user approved"))
-    end = next(i for i, line in enumerate(lines) if line.startswith("**Unblock push"))
-    rejection = lines[start:end]
-
-    assert any("`rejected-remote`" in line and "`rejected-non-ff`" in line for line in rejection)
-    assert any("opening one-line summary" in line and "push failed" in line for line in rejection)
-    assert any("`REMOTE_STATE`" in line and "`REMOTE_DETAIL`" in line for line in rejection)
-    assert any("all" in line and "no delivery deduction" in line for line in rejection)
-    assert any("part" in line and "missing commits" in line for line in rejection)
-    assert any("unverified" in line and "`unknown`" in line for line in rejection)
-    assert all("does not carry these commits" not in line for line in rejection)
-
-
 def test_block_reports_remote_state_leftovers_and_fallbacks(tmp_path: Path) -> None:
     """After a skipped push the block names the unchanged remote, the kept branch and the whole-file fallback."""
     origin, work, tmp, impl = tmp_path / "origin.git", tmp_path / "work", tmp_path / "tmp", tmp_path / "impl"

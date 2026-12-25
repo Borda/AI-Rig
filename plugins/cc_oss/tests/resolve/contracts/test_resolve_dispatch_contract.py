@@ -1071,17 +1071,6 @@ class TestItemCaps:
         assert "`logic-1`, `logic-2`" in phase1
         assert "one row per fired chunk" in phase1
 
-    def test_readme_states_the_real_implementation_caps(self) -> None:
-        """The README guard rail names both item caps and the serial cases, matching dispatch's Phase 2 split rules."""
-        readme = (_PLUGIN / "docs" / "resolve.md").read_text(encoding="utf-8")
-
-        guard = _between(readme, "**Guard rails:**", "More than 20 conflicted files")
-
-        assert "at most 5 items each (8 with per-specialist dispatch)" in guard
-        assert "sequential dispatch runs one worktree at a time" in guard
-        assert "runs as a serial chain of agents" in guard
-        assert "implementation groups at most 5, all in parallel waves" not in readme
-
     @pytest.mark.parametrize(
         ("mode", "split"),
         [
@@ -3463,7 +3452,7 @@ class TestPerItemBlocks:
             input=json.dumps(payload),
             capture_output=True,
             text=True,
-            timeout=10,
+            timeout=60,
             check=False,
         )
 

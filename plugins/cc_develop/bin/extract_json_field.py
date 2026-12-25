@@ -147,22 +147,21 @@ def main(argv: list[str] | None = None) -> int:
     Returns:
         0 on success, 1 if no object was recovered, 2 if the field is absent, or 3 on usage error.
     """
-    raw = list(sys.argv[1:] if argv is None else argv)
+    args = list(sys.argv[1:] if argv is None else argv)
 
     # Handle ``-h/--help`` via argparse, then treat positionals opaquely. The <json-or-text>
     # blob may begin with ``--``, which argparse would reject as an unknown option — so the
     # positionals are NOT fed through parse_args, and the missing-field case keeps exit 3
     # (argparse's own missing-required exit is 2).
-    if raw and raw[0] in {"-h", "--help"}:
+    if args and args[0] in {"-h", "--help"}:
         parser = argparse.ArgumentParser(
             prog="extract_json_field.py",
             description="Recover a JSON object from text and print a field.",
         )
         parser.add_argument("field", nargs="?", help="Top-level field name, or '.'/'_object' for the whole object.")
         parser.add_argument("text", nargs="?", help="JSON-or-text blob; omit or pass '-' to read stdin.")
-        parser.parse_args(raw)  # exits 0 after printing help
+        parser.parse_args(args)  # exits 0 after printing help
 
-    args = raw
     if not args:
         print(
             "Usage: extract_json_field.py <field> [<json-or-text>]",

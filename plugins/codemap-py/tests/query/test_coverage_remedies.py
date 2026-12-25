@@ -262,11 +262,11 @@ class TestCoOccurringReducers:
 
         assert verdict == (False, "stale")
 
-    def test_wide_complete_keeps_the_first_graph_veto(self):
-        """The legacy wide helper still names only the first graph-level reducer."""
-        verdict = coverage._wide_complete(_base(untracked_py=["scratch.py"], collision_count=1))
+    def test_whole_graph_answer_names_the_first_graph_veto(self, block):
+        """A whole-graph answer with only graph-level reducers names the first of them as its reason."""
+        cov = block(_base(untracked_py=["scratch.py"], collision_count=1), command="central")
 
-        assert verdict == (False, "untracked")
+        assert (cov["query_complete"], cov["completeness_reason"]) == (False, "untracked")
 
 
 class TestCompactBlock:

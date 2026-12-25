@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 from unittest import mock
 
+import _path_executable
 import dev_run_repro
 import pytest
 from dev_run_dir import read_sentinel
@@ -221,6 +222,12 @@ class TestRefusals:
         assert (rc, capsys.readouterr().out.startswith("usage:")) == (2, True)
 
 
+def _stop_without_confirmation(proc: subprocess.Popen) -> bool:
+    """Stop the child for real, then report that its exit could not be confirmed."""
+    _path_executable.kill_tree(proc)
+    return False
+
+
 class TestRunTail:
     """``run_tail`` against a real subprocess, no mocks — the child process is the contract."""
 
@@ -249,3 +256,18 @@ class TestRunTail:
         """
         with pytest.raises(subprocess.TimeoutExpired):
             dev_run_repro.run_tail([sys.executable, "-c", "import time; print('start', flush=True); time.sleep(30)"])
+
+    @mock.patch.object(dev_run_repro, "kill_tree", autospec=True, side_effect=_stop_without_confirmation)
+    def test_names_unconfirmed_cleanup_and_keeps_the_first_error(
+        self, mock_kill_tree: mock.MagicMock, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A runner that may still be alive is named on stderr, and the error that ended the run reaches the caller.
+
+        The output consumer fails on the first line, which stops the run. Without the notice a leftover test process
+        would keep running with nothing to point at it.
+        """
+        emit = mock.create_autospec(print, side_effect=OSError("output unavailable"))
+        with pytest.raises(OSError, match="output unavailable"):
+            dev_run_repro.run_tail([sys.executable, "-c", "print('line')"], emit=emit)
+        mock_kill_tree.assert_called_once()
+        assert "runner cleanup unconfirmed" in capsys.readouterr().err

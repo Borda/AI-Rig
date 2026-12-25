@@ -259,11 +259,10 @@ class Driver:
         *,
         timeout: float = CALL_TIMEOUT_S,
         env: Mapping[str, str] | None = None,
-        check: bool = True,
     ) -> str:
-        """Run a CLI call and return its stdout, raising on a non-zero status unless ``check`` is off."""
+        """Run a CLI call and return its stdout, raising on a non-zero status."""
         status, out, err = self.run(argv, self.bounded(timeout), {**self.own_env(), **self.pinned, **(env or {})})
-        if check and status != 0:
+        if status != 0:
             detail = (err or out).strip().splitlines()
             # A start command is an argument thousands of characters long; it says nothing about the failure.
             words = " ".join(word for word in argv if len(word) <= 40)

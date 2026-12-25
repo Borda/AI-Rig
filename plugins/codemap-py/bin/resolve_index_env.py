@@ -42,7 +42,6 @@ import argparse
 import contextlib
 import os
 import re
-import shlex
 import stat
 import subprocess
 import sys
@@ -60,7 +59,13 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
-from _sentinel_io import check_session_directory, physical_path, sentinel_dir, write_private_text  # noqa: E402
+from _sentinel_io import (  # noqa: E402
+    _entry_identity,
+    check_session_directory,
+    physical_path,
+    sentinel_dir,
+    write_private_text,
+)
 
 #: Program name used as the argparse ``prog`` and as the prefix of this script's stderr messages.
 _SCRIPT_NAME = "resolve_index_env"
@@ -344,35 +349,11 @@ def parse_resolver_output(stdout: str) -> tuple[str, str]:
     return proj, index
 
 
-def format_eval_line(proj: str, index: str) -> str:
-    """Return a single eval-safe assignment line for ``PROJ`` and ``INDEX``.
-
-    Uses :func:`shlex.quote` so any embedded single quotes, spaces, or shell
-    metacharacters survive the round-trip through ``eval``.
-
-    Args:
-        proj: Project name string.
-        index: Index file path string.
-
-    Returns:
-        Single line of the form ``PROJ=<quoted> INDEX=<quoted>`` (no trailing newline).
-
-    Examples:
-        >>> format_eval_line("myproj", "/opt/index.json")
-        'PROJ=myproj INDEX=/opt/index.json'
-        >>> format_eval_line("proj with space", "/opt/index.json")
-        "PROJ='proj with space' INDEX=/opt/index.json"
-        >>> "PROJ='proj'" in format_eval_line("proj'q", "/opt/x.json")
-        True
-    """
-    return f"PROJ={shlex.quote(proj)} INDEX={shlex.quote(index)}"
-
-
 def _build_parser() -> argparse.ArgumentParser:
     """Construct the argparse parser for this script."""
     parser = argparse.ArgumentParser(
         prog=_SCRIPT_NAME,
-        description="Resolve codemap PROJ + INDEX and emit eval-safe assignments.",
+        description="Resolve codemap PROJ + INDEX and write them to session-scoped temp files.",
         add_help=True,
     )
     parser.add_argument(
@@ -452,25 +433,6 @@ def _write_temp_vars(proj: str, index: str, prefix: str = "codemap") -> None:
                 with contextlib.suppress(OSError):
                     target.unlink(missing_ok=True)
             raise
-
-
-def _entry_identity(path: Path) -> tuple[int, int, int, int] | None:
-    """Return what tells the entry at ``path`` apart from a later one: device, inode, modification time and size.
-
-    The time and size guard against inode reuse and catch a rewrite in place. ``None`` means no entry, or one that
-    cannot be inspected. Mirrors the identity ``_sentinel_io.write_private_bytes`` compares on its own failure path.
-
-    Examples:
-        >>> import tempfile
-        >>> with tempfile.TemporaryDirectory() as d:
-        ...     _entry_identity(Path(d) / "absent") is None
-        True
-    """
-    try:
-        info = os.lstat(path)
-    except OSError:
-        return None
-    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size
 
 
 def _run_resolver(plugin_root: str) -> str:

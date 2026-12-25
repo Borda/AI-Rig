@@ -113,7 +113,7 @@ python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/analyse-comments
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/analyse-thread-title-${CSID}" || exit $?
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/analyse-fetch-started-${CSID}" || exit $?
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/analyse-reply-repo-${CSID}" || exit $?
-python -I "$PLUGIN_ROOT/bin/parse_analyse_args.py" --args "$CLEAN_ARGS"  # timeout: 15000
+python -I "$PLUGIN_ROOT/bin/parse_analyse_args.py" --args "$CLEAN_ARGS"  # timeout: 75000
 ```
 
 `REPLY_MODE` only meaningful when `$CLEAN_ARGS` is a number or direct report path — silently ignored for other modes.

@@ -4,30 +4,19 @@ from __future__ import annotations
 
 import ast
 import json
-import sys
 from collections import deque
 from functools import cache
 from pathlib import Path
 
-# Transitional seam: exclusion rules live in codemap_py.scanner, but this
-# module still reaches them through the old bare-name ``_exclusions`` import
-# (bin/_exclusions.py, itself a shim onto codemap_py.scanner) via a
-# bin/-relative sys.path insert, the same route bin/scan-index used to take.
-# Every other import below is a direct package-internal import.
-# parents[3] not [2]: this file sits one level deeper than the pre-split query.py
-#: Plugin bin/ directory, added to sys.path so the _exclusions shim can be imported.
-_BIN = Path(__file__).resolve().parents[3] / "bin"
-if str(_BIN) not in sys.path:
-    sys.path.insert(0, str(_BIN))
-from codemap_py import query_state as state  # noqa: E402
-from codemap_py.call_inference import INFERRED_KEY  # noqa: E402
-from codemap_py.scanner import _is_pytest_fixture_decorator, discovery  # noqa: E402
-from codemap_py.schema import MOCK_PATCHES_MIN_VER, VALID_CALL_RESOLUTIONS  # noqa: E402
+from codemap_py import query_state as state
+from codemap_py.call_inference import INFERRED_KEY
+from codemap_py.scanner import _is_pytest_fixture_decorator, discovery
+from codemap_py.schema import MOCK_PATCHES_MIN_VER, VALID_CALL_RESOLUTIONS
 
-from . import index_io  # noqa: E402
-from .coverage import _CALL_GRAPH_NOT_COVERED, _cmd_coverage  # noqa: E402
-from .errors import _exit_symbol_not_found, _exit_target_not_found  # noqa: E402
-from .index_io import (  # noqa: E402
+from . import index_io
+from .coverage import _CALL_GRAPH_NOT_COVERED, _cmd_coverage
+from .errors import _exit_symbol_not_found, _exit_target_not_found
+from .index_io import (
     _get_rev_graph,
     _get_rev_import_graph,
     _get_symbol_map,
@@ -38,7 +27,7 @@ from .index_io import (  # noqa: E402
     _SymbolTarget,
     build_module_map,
 )
-from .output import _collectible_test, _print, _pytest_command  # noqa: E402
+from .output import _collectible_test, _print, _pytest_command
 
 #: Method suffix whose static callers the scanner records on the owning class: ``Foo()`` is an edge to ``mod::Foo``.
 _INIT_SUFFIX = ".__init__"

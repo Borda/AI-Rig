@@ -265,7 +265,7 @@ def test_review_writers_stream_values() -> None:
     """All review record writers send their JSON on stdin."""
     offenders = [
         path.name
-        for path in REVIEW_MODES.glob("*.md")
+        for path in sorted(REVIEW_MODES.glob("*.md"))
         if any(
             'run_record.py" set' in line and " --value " in line
             for line in path.read_text(encoding="utf-8").splitlines()

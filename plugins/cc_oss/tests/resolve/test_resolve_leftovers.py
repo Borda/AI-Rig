@@ -278,8 +278,8 @@ def test_all_leftover_calls_share_a_budget_below_the_fence(
         """Advance a simulated wall clock by the time each real Git call would take."""
         nonlocal elapsed
         timeouts.append(timeout)
-        elapsed += min(4, timeout)
-        if timeout < 4:
+        elapsed += min(20, timeout)
+        if timeout < 20:
             raise subprocess.TimeoutExpired(argv, timeout)
         return run(argv, env=_ENV, timeout=timeout, **options)
 

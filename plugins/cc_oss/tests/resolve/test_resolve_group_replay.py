@@ -9,6 +9,8 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
+import types
 from pathlib import Path
 from unittest import mock
 
@@ -51,18 +53,29 @@ def _git(repo: Path, *args: str, env: dict[str, str] | None = None) -> str:
     ).stdout.strip()
 
 
-def _bound_each_commit(monkeypatch: pytest.MonkeyPatch, seconds: float) -> None:
-    """Cap every ``git commit`` process the hook helper starts at ``seconds``, whatever the call's budget has left."""
-    real_run = resolve_commit_hooks.run_inherited
+def _expire_once_hook_runs(monkeypatch: pytest.MonkeyPatch, started: Path) -> None:
+    """Let the time limit of a started process expire when a hook has created ``started``, not after some seconds.
 
-    def run(cmd: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess[bytes]:
-        """Run the command, shortening only a commit's timeout."""
-        timeout = kwargs.get("timeout")
-        if "commit" in cmd and isinstance(timeout, (int, float)):
-            kwargs["timeout"] = min(float(timeout), seconds)
-        return real_run(cmd, *args, **kwargs)  # type: ignore[call-overload]
+    The hook that creates the file then blocks, so the process is certainly still running and the real cleanup has to
+    stop it. A process that ends without the file returns its own exit code.
+    """
 
-    monkeypatch.setattr(resolve_commit_hooks, "run_inherited", run)
+    class HookGatedPopen(subprocess.Popen):
+        """A real process whose first wait ends on the hook's file instead of on the clock."""
+
+        expired = False
+
+        def wait(self, timeout: float | None = None) -> int:
+            """Report one expiry as soon as the file exists; every other wait is the real one."""
+            while not self.expired and self.poll() is None:
+                if started.exists():
+                    self.expired = True
+                    raise subprocess.TimeoutExpired(self.args, timeout or 0)
+                time.sleep(0.02)
+            return super().wait(timeout=timeout)
+
+    popen = types.SimpleNamespace(**{**vars(subprocess), "Popen": HookGatedPopen})
+    monkeypatch.setattr(resolve_commit_hooks, "subprocess", popen)
 
 
 def _edit_line(repo: Path, name: str, number: int, text: str) -> None:
@@ -573,13 +586,15 @@ def test_commit_call_failure_after_head_advances_records_the_spent_group(
             "    p.write_bytes(text + b'# formatted\\n')\n    raise SystemExit(1)\n"
         )
         _approve_hook(repo, tmp_path / "hooks", formatter, monkeypatch)
-    payload = "import time\ntime.sleep(8)\n" if times_out else "pass\n"
+    started = tmp_path / "post-commit-started"
+    blocking = f"import pathlib, time\npathlib.Path({str(started)!r}).touch()\ntime.sleep(60)\n"
+    payload = blocking if times_out else "pass\n"
     digest = _approve_hook(repo, tmp_path / "hooks", payload, monkeypatch, name="post-commit")
     monkeypatch.setenv("RESOLVE_APPROVED_HOOKS", digest)
     if times_out:
-        # Bound each commit process on its own: a whole-call budget also counts the formatter attempt and the git
-        # calls between the two attempts, which on a slow Windows runner used it up before the commit landed.
-        _bound_each_commit(monkeypatch, 4)
+        # Git runs the post-commit hook after the commit landed, so an expiry tied to it never comes too early,
+        # however slow the machine is.
+        _expire_once_hook_runs(monkeypatch, started)
     else:
 
         def nonzero_after_commit(executable: str, args: list[str], files: list[str], timeout: float) -> int:
@@ -767,12 +782,12 @@ def test_commit_budget_is_shared_by_both_hook_attempts(
 ) -> None:
     """A formatter hook slow on both attempts runs out of one shared budget, so the call never outlasts its timeout.
 
-    Each attempt alone fits the timeout; only a budget shared by the first attempt and the retry stops the second.
+    Each attempt alone fits the timeout; only a budget shared by the first attempt and the retry stops the second. The
+    commits and the hook are real, and a simulated clock charges each attempt 2000 of the 3000 seconds.
     """
     repo, _, _ = grouped_run
     payload = (
-        "import sys, time\nfrom pathlib import Path\n"
-        "time.sleep(2)\n"
+        "import sys\nfrom pathlib import Path\n"
         "p = Path('extra.py')\n"
         "if 'formatted' not in p.read_text(encoding='utf-8'):\n"
         "    p.write_text('EXTRA = 1  # formatted\\n', encoding='utf-8', newline='\\n')\n"
@@ -780,8 +795,25 @@ def test_commit_budget_is_shared_by_both_hook_attempts(
     )
     monkeypatch.setenv("RESOLVE_APPROVED_HOOKS", _approve_hook(repo, tmp_path / "hooks", payload, monkeypatch))
     head = _git(repo, "rev-parse", "HEAD")
+    real_run = resolve_commit_hooks.run_inherited
+    elapsed = 0.0
+    limits = []
+
+    def slow_commit(cmd: list[str], *, timeout: float, **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        """Charge a commit to the simulated clock, and expire it when its limit is shorter than it takes."""
+        nonlocal elapsed
+        if "commit" in cmd:
+            limits.append(timeout)
+            elapsed += 2000
+            if timeout < 2000:
+                raise subprocess.TimeoutExpired(cmd, timeout)
+        return real_run(cmd, timeout=timeout, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(resolve_commit_hooks, "time", types.SimpleNamespace(monotonic=lambda: elapsed))
+    monkeypatch.setattr(resolve_commit_hooks, "run_inherited", slow_commit)
     with pytest.raises(subprocess.TimeoutExpired):
-        commit_with_hooks("git", ["commit", "-q", "-m", "slow"], ["extra.py"], 3)
+        commit_with_hooks("git", ["commit", "-q", "-m", "slow"], ["extra.py"], 3000)
+    assert limits == [3000, 1000]
     assert _git(repo, "rev-parse", "HEAD") == head
     with pytest.raises(subprocess.TimeoutExpired):
         commit_with_hooks("git", ["commit", "-q", "-m", "late"], None, 0)
@@ -1048,7 +1080,7 @@ def test_refresh_attributes_replay_that_leaves_head_unchanged(tmp_path: Path, mo
     head_tree = _git(repo, "rev-parse", "HEAD^{tree}")
     later = replay.load_item_commits(impl_dir)["2"]
     monkeypatch.chdir(repo)
-    git = replay.Git("git", CallBudget.starting_now(30), three_way=True)
+    git = replay.Git("git", CallBudget.starting_now(240), three_way=True)
 
     assert replay._refresh_target(git, impl_dir, head_tree, head_tree, {path}, {path: {"2": later}}) == (
         head_tree,

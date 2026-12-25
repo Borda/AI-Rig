@@ -118,6 +118,7 @@ if str(SHARED_DIRECTORY) not in sys.path:
 import final_handoff  # noqa: E402
 import review_checkout_slot  # noqa: E402
 import worktree_publication  # noqa: E402
+from _path_executable import run_bounded  # noqa: E402
 from create_run import PR_URL_PATTERN, same_pr_url  # noqa: E402
 from review_evidence_validation import closed_review_handoff, closed_review_notes, review_commit_label  # noqa: E402
 
@@ -2426,6 +2427,7 @@ def _step(summary: dict[str, Any], name: str, action: Any) -> bool:
             "review-notes-input-invalid": "Pass an existing regular authored notes file directly inside this run.",
             "review-notes-input-outside-run": "Place the authored notes directly inside this run and pass that filename.",
             "review-notes-input-conflict": "Reconcile the authored text with the existing review-notes.md, then finalize from that canonical report.",
+            "result-artifact-path-mismatch": "Pass this run's own result.json as --artifact-path.",
             "missing-review-note-sections": "Complete the listed report sections from retained evidence, then rerun with the authored notes.",
         }.get(error_kind)
         if error_kind == "review-next-step-repeats-resolution":
@@ -2443,6 +2445,9 @@ def _step(summary: dict[str, Any], name: str, action: Any) -> bool:
                 repair_hint = f"Correct {code} in the handoff draft using its retained evidence."
             if repair_hint:
                 summary["errors"].append({"step": name, "code": code, "hint": repair_hint})
+        if not summary["errors"]:
+            hint = repair_hint or summary["next_action"]["action"]
+            summary["errors"].append({"step": name, "code": code, "hint": hint})
         return False
     summary["steps"].append({"step": name, "status": "pass", **({"detail": detail} if detail else {})})
     return True
@@ -2779,11 +2784,14 @@ def _review_validate(arguments: argparse.Namespace, run: Path, summary: dict[str
         command += ["--parent-thread-id", arguments.parent_thread_id]
     if arguments.codex_home:
         command += ["--codex-home", str(arguments.codex_home)]
-    completed = subprocess.run(command, capture_output=True, text=True, check=False)  # noqa: S603 - argv list, no shell
+    try:
+        completed = run_bounded(command, timeout=300)
+    except subprocess.TimeoutExpired as error:
+        raise DeriveError("review-validator:timed-out") from error
     try:
         report = json.loads(completed.stdout)
-    except json.JSONDecodeError:
-        lines = (completed.stderr or completed.stdout).strip().splitlines()
+    except ValueError:
+        lines = (completed.stderr or completed.stdout).decode("utf-8", "replace").strip().splitlines()
         raise DeriveError("review-validator:" + (lines[-1] if lines else str(completed.returncode))) from None
     if completed.returncode != 0 or report.get("status") != "pass":
         validator = _load_module("codex_rig_validate_artifacts", "validate-artifacts.py")

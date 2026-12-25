@@ -93,8 +93,8 @@ Anchoring:
 
     Exit codes:
     0 — nothing changed
-    1 — a Git command failed, the snapshot file is unreadable, or a fingerprinted path was unreadable at snapshot:
-        treat exactly like 3
+    1 — a Git command failed or ran over 30 seconds, the snapshot file is unreadable, or a fingerprinted path was
+        unreadable at snapshot: treat exactly like 3
     2 — bad arguments
     3 — a fingerprinted path changed or became unreadable; the JSON on stdout lists each one
 
@@ -122,7 +122,7 @@ from typing import NamedTuple
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _path_executable import program_command
+from _path_executable import program_command, run_bounded
 
 SCHEMA = 5
 _MAX_IGNORED_GROUPS = 128
@@ -171,6 +171,8 @@ _UNREADABLE = "unreadable"
 _UNREADABLE_DIGEST = re.compile(rf"(?:^|:){_UNREADABLE}:(?:[0-9]+|tree)$")
 # Integrity measurements read existing objects and must never trigger a partial clone's lazy fetch.
 _GIT_ENV = os.environ | {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
+#: Seconds one local Git query or metadata tool may run.
+_CHILD_TIMEOUT_SECONDS = 30
 _SLOT_HOLD = (
     "Shared Git or invoking checkout drift was detected, or verification could not establish isolation. "
     "Stop execution, drain all writers and preserve the failed interval and checkout. If this run owns a review slot, "
@@ -202,9 +204,15 @@ class IntegrityError(Exception):
 
 
 def _git(repo: str, *args: str, optional: bool = False, reject_warnings: bool = False) -> bytes:
-    """Run one read-only Git command in ``repo``; an ``optional`` query that exits non-zero yields empty output."""
-    cmd = ["git", "-c", "core.fsmonitor=false", "-C", repo, *args]
-    done = subprocess.run(program_command(cmd[0], cmd[1:]), capture_output=True, check=False, env=_GIT_ENV)  # noqa: S603 - fixed argv, no shell
+    """Run one read-only Git command in ``repo``; an ``optional`` query that exits non-zero yields empty output.
+
+    A query stopped at its time limit is an error even when ``optional``: empty output would read as "nothing recorded".
+    """
+    command = program_command("git", ["-c", "core.fsmonitor=false", "-C", repo, *args])
+    try:
+        done = run_bounded(command, timeout=_CHILD_TIMEOUT_SECONDS, env=_GIT_ENV)
+    except subprocess.TimeoutExpired as exc:
+        raise IntegrityError(f"git {' '.join(args)} timed out in {repo}") from exc
     if reject_warnings and done.stderr:
         raise IntegrityError("Git could not provide a warning-free ref inventory", 3)
     if done.returncode and not optional:
@@ -305,12 +313,12 @@ def _expand(paths: Iterable[Path]) -> list[Path]:
 
 def _lock_stat_output(*argv: str) -> bytes:
     """Read metadata using the platform's fixed system tools in a stable locale and timezone."""
-    result = subprocess.run(  # noqa: S603 - callers provide the system executable and fixed options, no shell
+    result = run_bounded(
         program_command(argv[0], argv[1:]),
-        capture_output=True,
-        check=True,
+        timeout=_CHILD_TIMEOUT_SECONDS,
         env=os.environ | {"TZ": "UTC0", "LC_ALL": "C"},
     )
+    result.check_returncode()
     return result.stdout
 
 
@@ -342,7 +350,7 @@ def _empty_lock_identity(path: Path, st: os.stat_result) -> str | None:
             extended = (birth, flags[0])
         else:
             return None
-    except (OSError, subprocess.CalledProcessError):
+    except (OSError, subprocess.SubprocessError):
         return None
     return f"{path}:empty-lock:{st.st_mode:o}:{st.st_dev}:{st.st_ino}:{st.st_uid}:{st.st_gid}:{st.st_mtime_ns}:{extended!r}"
 

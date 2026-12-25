@@ -365,7 +365,7 @@ def test_interrupted_publication_recovers_without_mixed_completed_report(
     assert not (output / "gates.json").exists()
     assert (output / "gate-attempts/001/gates.json").read_bytes() == prior
     validator = _load_validator()
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit, match="gate-publication-in-progress"):
         validator._validate_gates(output)
     assert validator._validate_gates(output / "gate-attempts/001")["checks_failed"] == []
     assert _run_lint_gate(tmp_path, output, None, _python_command("print('third')")).returncode == 0

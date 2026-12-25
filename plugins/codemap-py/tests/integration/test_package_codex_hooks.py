@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 from pathlib import Path
 
 import pytest
+from _scan_helpers import load_script
 from codemap_py import integration
 
 _PLUGIN_ROOT = Path(__file__).parents[2]
@@ -15,12 +15,7 @@ _PLUGIN_ROOT = Path(__file__).parents[2]
 
 def _load_script(name: str):
     """Import one packaging script without treating ``scripts`` as a package."""
-    spec = importlib.util.spec_from_file_location(name, _PLUGIN_ROOT / "scripts" / f"{name}.py")
-    assert spec
-    assert spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_script(_PLUGIN_ROOT / "scripts" / f"{name}.py", name)
 
 
 _BUILD = _load_script("build_package")

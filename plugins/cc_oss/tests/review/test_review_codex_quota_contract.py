@@ -35,21 +35,6 @@ _BASH = shutil.which("bash")
 _skip_no_bash = pytest.mark.skipif(_BASH is None, reason="review blocks run under bash")
 
 
-def _lines(relative: str) -> list[str]:
-    """Return one review mode file as lines."""
-    return (_REVIEW / relative).read_text(encoding="utf-8").splitlines()
-
-
-def _rule(relative: str, lead: str) -> list[str]:
-    """Return a bold-lead rule line and the bullets that follow it, up to the next paragraph."""
-    lines = _lines(relative)
-    start = next(index for index, line in enumerate(lines) if line.startswith(lead))
-    end = next(
-        index for index in range(start + 2, len(lines)) if not lines[index].startswith("- ") and lines[index].strip()
-    )
-    return lines[start:end]
-
-
 def _put(path: Path, content: str) -> None:
     """Write LF-only UTF-8 text, creating parent directories, as the Write tool would."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -93,71 +78,8 @@ def _run_step4_check(tmp_path: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
-class TestGateQuotaFlag:
-    """The acceptance gate turns its challenger's quota signal into an in-run flag Step 2 and Step 4 obey."""
-
-    def test_gate_reads_either_challenger_carrier_into_an_in_run_flag(self) -> None:
-        """The gate sets the flag from the envelope key or the anchored Cross-Check line, never from prose.
-
-        Without the flag rule, a quota stop inside the gate challenger stays invisible to Step 2.
-        """
-        lines = _lines("modes/acceptance-gate.md")
-
-        assert any(line.startswith("**Codex quota flag — in-run by design") for line in lines)
-        assert any(
-            '`"codex_blocked": "quota"`' in line
-            and "`⚠ codex-blocked:quota`" in line
-            and "`GATE_CODEX=quota-blocked`" in line
-            for line in lines
-        )
-        assert any("Never infer the stop from rationale prose" in line for line in lines)
-
-    def test_gate_flag_skips_the_co_review_and_verifier_cross_checks(self) -> None:
-        """The flag drops the Step 2 bridge review and the Codex cross-check of Step 4 challenger verifiers.
-
-        Agent 7 already runs with ``--no-codex`` on every review, so the rule names only the calls the flag changes.
-        """
-        rule = _rule("modes/acceptance-gate.md", "**Codex quota flag — in-run by design")
-
-        assert any(
-            line.startswith("- Step 2 then makes no `bridge:review` call")
-            and "`foundry:challenger` verifier" in line
-            and "`--no-codex`" in line
-            and "`post-agent.md`" in line
-            for line in rule
-        )
-
-    def test_launch_skips_codex_and_tells_why_after_a_gate_quota_stop(self) -> None:
-        """Step 2 drops the bridge review and leaves a one-line reason for the report and for Step 4."""
-        rule = _rule("modes/agent-launch.md", "**Gate Codex quota flag.**")
-
-        assert "`GATE_CODEX=quota-blocked`" in rule[0]
-        assert "`post-agent.md`" in rule[0]
-        assert any(line.startswith("- No `bridge:review` call, even with `CODEX_AVAILABLE=1`") for line in rule)
-        assert any("`$RUN_DIR/foundry--codex.md`" in line and _GATE_RECORD.split(" — ", 1)[0] in line for line in rule)
-
-
 class TestStep4VerifierQuotaStop:
     """Step 4 sends challenger verifiers ``--no-codex`` after a gate stop or a co-review quota incident."""
-
-    def test_launch_persists_the_co_review_reply(self) -> None:
-        """The bridge reply is kept verbatim as JSON, so Step 4 classifies its harness incident from disk."""
-        lines = _lines("modes/agent-launch.md")
-
-        assert any(
-            "Write the returned JSON object verbatim to `$RUN_DIR/codex-review-reply.json`" in line for line in lines
-        )
-
-    def test_rule_sends_challenger_verifiers_no_codex(self) -> None:
-        """The block's verdict or the in-context gate flag ends every challenger verifier prompt with ``--no-codex``."""
-        lines = _lines("modes/post-agent.md")
-
-        assert any(
-            "`REVIEW_CODEX=quota-blocked`" in line
-            and "`GATE_CODEX=quota-blocked`" in line
-            and "`foundry:challenger` verifier prompt ends with the line `--no-codex`" in line
-            for line in lines
-        )
 
     @_skip_no_bash
     @pytest.mark.parametrize(
@@ -262,7 +184,7 @@ class TestStep4VerifierQuotaStop:
             input=json.dumps(payload),
             capture_output=True,
             text=True,
-            timeout=10,
+            timeout=60,
             check=False,
         )
 

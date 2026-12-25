@@ -1032,7 +1032,7 @@ def test_unauthorized_result_leaves_cursor_in_place(
 
 def _write_judge_report(origin: Path, verdict: str) -> None:
     """Replace the approved fixture's judge report with one carrying ``verdict``."""
-    report = next((origin / ".reports/research").glob("judge-*.md"))
+    (report,) = (origin / ".reports/research").glob("judge-*.md")
     text = report.read_text(encoding="utf-8").replace("Verdict: APPROVED", f"Verdict: {verdict}")
     report.write_text(text, encoding="utf-8", newline="\n")
 
@@ -1200,21 +1200,6 @@ def test_post_loop_sweep_refuses_to_run_inside_variant(campaign: tuple[Path, Pat
     assert result.returncode == 1
     assert "! BLOCKED — not in the original project directory" in result.stdout
     assert not (variant / ".temp").exists()
-
-
-def test_revert_conflict_cleans_up_before_cursor_moves() -> None:
-    """An interruption after the cursor moved would resume at the next variant and abandon the conflicted checkout."""
-    lines = _SKILL.read_text(encoding="utf-8").splitlines()
-    rule = next(line for line in lines if line.startswith("If revert produces merge conflicts:"))
-    assert rule.index("4f (cleanup) first") < rule.index("run 4g's block")
-
-
-def test_harmful_class_always_names_noise_threshold() -> None:
-    """Every place that defines the harmful class also excludes effects within run-to-run noise, as the ranking does."""
-    lines = _SKILL.read_text(encoding="utf-8").splitlines()
-    definitions = [line for line in lines if ("-5%`" in line and "armful" in line) or "IMPORTANCE_HARMFUL_PCT:" in line]
-    assert len(definitions) == 3
-    assert all("|importance_pct| > threshold_pct" in line for line in definitions)
 
 
 @_requires_bash

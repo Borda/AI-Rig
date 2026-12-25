@@ -25,14 +25,16 @@ def test_relative_hit_keeps_parent_components(tmp_path: Path, monkeypatch: pytes
     assert programs.program_command("tool", ["check"]) == [expected, "check"]
 
 
-def test_windows_fallback_anchors_relative_path_entry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(programs, "_WINDOWS", True)
+@mock.patch.object(shutil, "which", autospec=True, return_value="tool.exe")
+def test_windows_fallback_anchors_relative_path_entry(
+    which: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Dropping a checkout hit also binds the replacement to the lookup directory."""
     monkeypatch.chdir(tmp_path)
     installed = tmp_path / "tools"
     installed.mkdir()
     (installed / "tool.exe").touch()
-    monkeypatch.setattr(programs, "_WINDOWS", True)
-    monkeypatch.setattr(shutil, "which", lambda name, path: "tool.exe")
     monkeypatch.setenv("PATHEXT", ".exe")
     assert programs.find_on_path("tool", path="tools") == os.path.join(os.getcwd(), "tools", "tool.exe")
 
@@ -72,12 +74,11 @@ def test_system_program_rejects_non_system_paths(system32: Path, monkeypatch: py
     assert programs.system_program("taskkill.exe") is None
 
 
-def test_posix_system_program_uses_path(monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(programs, "_WINDOWS", False)
+@mock.patch.object(shutil, "which", autospec=True, side_effect={"cygpath": os.path.join("tools", "cygpath")}.get)
+def test_posix_system_program_uses_path(which: mock.Mock) -> None:
     """A POSIX system command follows the same PATH lookup and anchoring rules."""
-    monkeypatch.setattr(programs, "_WINDOWS", False)
-    hit = os.path.join("tools", "cygpath")
-    monkeypatch.setattr(shutil, "which", lambda name: hit if name == "cygpath" else None)
-    assert programs.system_program("cygpath") == os.path.join(os.getcwd(), hit)
+    assert programs.system_program("cygpath") == os.path.join(os.getcwd(), "tools", "cygpath")
 
 
 @pytest.mark.parametrize(
@@ -92,7 +93,7 @@ def test_posix_system_program_uses_path(monkeypatch: pytest.MonkeyPatch) -> None
 def test_windows_kill_reports_tree_result(
     system32: Path, monkeypatch: pytest.MonkeyPatch, codes: list[int], confirmed: bool
 ) -> None:
-    """A direct kill alone cannot prove tree cleanup, and the final wait always has a deadline."""
+    """The leader is always killed too, but only the system utility proves tree cleanup; the final wait is bounded."""
     tool = system32 / "taskkill.exe"
     tool.touch()
     process = mock.Mock(spec=subprocess.Popen, pid=123)
@@ -111,6 +112,7 @@ def test_windows_kill_reports_tree_result(
     monkeypatch.setattr(subprocess, "run", run)
     assert programs.kill_tree(process) is confirmed
     assert calls == [[str(tool), "/T", "/F", "/PID", "123"]] * len(codes)
+    process.kill.assert_called_once_with()
     process.wait.assert_called_once_with(timeout=programs._DRAIN_GRACE)
 
 
@@ -122,16 +124,19 @@ def test_missing_taskkill_still_stops_leader(system32: Path) -> None:
     process.wait.assert_called_once_with(timeout=programs._DRAIN_GRACE)
 
 
-def test_posix_wait_timeout_prevents_confirmation(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Even a delivered group signal cannot confirm cleanup if the leader never exits."""
-    monkeypatch.setattr(programs, "_WINDOWS", False)
-    killpg = mock.Mock()
-    monkeypatch.setattr(os, "killpg", killpg, raising=False)
-    monkeypatch.setattr(signal, "SIGKILL", 9, raising=False)
+@mock.patch.object(programs, "_WINDOWS", False)
+@mock.patch.object(signal, "SIGKILL", 9, create=True)
+@mock.patch.object(os, "killpg", create=True, new_callable=mock.Mock)
+def test_posix_wait_timeout_prevents_confirmation(killpg: mock.Mock) -> None:
+    """Group and leader are both signalled, yet cleanup stays unconfirmed if the leader never exits.
+
+    The doubles stand in where the host lacks the POSIX API.
+    """
     process = mock.Mock(spec=subprocess.Popen, pid=123)
     process.wait.side_effect = subprocess.TimeoutExpired("tool", 5)
     assert programs.kill_tree(process) is False
     killpg.assert_called_once_with(123, 9)
+    process.kill.assert_called_once_with()
 
 
 @pytest.mark.parametrize("data", [None, b"input"])

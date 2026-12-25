@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 import resolve_shared_path
+from _limits import HANG_LIMIT
 
 
 @pytest.mark.parametrize("own_checkout", [True, False])
@@ -34,7 +35,7 @@ def test_source_manifest_requires_executing_resolver_repository(tmp_path: Path, 
         capture_output=True,
         text=True,
         check=False,
-        timeout=10,
+        timeout=HANG_LIMIT,
     )
 
     assert result.returncode == (0 if own_checkout else 1)

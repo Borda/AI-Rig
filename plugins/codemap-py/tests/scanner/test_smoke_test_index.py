@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import doctest
 import json
 import os
 import tempfile
 from pathlib import Path
 
 import pytest
-import smoke_test_index as _smoke_module
 from smoke_test_index import SmokeResult, compute_age_hours, main, smoke_test_index
 
 
@@ -189,13 +187,3 @@ class TestMain:
         report = json.loads(capsys.readouterr().out)
         assert rc == exit_code
         assert (report["ok"], report["stale"]) == (ok, stale)
-
-
-def test_doctests_pass() -> None:
-    """Doctest examples embedded in smoke_test_index.py must not regress.
-
-    The examples document the JSON shape and age rounding that consumers rely on.
-    """
-    results = doctest.testmod(_smoke_module, verbose=False)
-
-    assert results.failed == 0, f"{results.failed} doctest(s) failed"

@@ -1013,6 +1013,11 @@ def _git_commit(repo: Path, message: str) -> None:
         subprocess.run([GIT, "-C", str(repo), *args], env=env, check=True, capture_output=True)
 
 
+def _command_as_remote(marker: Path) -> str:
+    """Return a remote that git, when it reads the value as an option, turns into a command creating ``marker``."""
+    return f"--upload-pack=echo ran > '{marker.as_posix()}'"
+
+
 @pytest.fixture(name="registry")
 def _registry(tmp_path: Path) -> ScratchRegistry:
     """Build a marketplace clone declaring alpha 1.2.0 (manifest) and beta 2.0.0 (catalog entry), with no installs."""
@@ -1137,6 +1142,61 @@ class TestVerifyClaudePlugins:
 
         assert result.returncode != 0
         assert "✗ marketplace clone is at" in result.stdout
+
+    @pytest.mark.skipif(GIT is None, reason="git is not available on this host")
+    def test_remote_shaped_like_git_option_runs_no_command(self, registry: ScratchRegistry, tmp_path: Path) -> None:
+        """A remote that looks like ``--upload-pack=<command>`` is a remote git cannot read, never a command to run."""
+        _install(registry, [{"version": "1.2.0"}])
+        marker = tmp_path / "ran"
+
+        result = _verify(registry, MARKETPLACE_REMOTE=_command_as_remote(marker))
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "marketplace clone freshness unchecked" in result.stdout
+        assert not marker.exists()
+
+
+@_requires_gnu_make
+@pytest.mark.integration
+@pytest.mark.skipif(GIT is None, reason="git is not available on this host")
+class TestRegisterMarketplace:
+    """Registration compares the checkout with the remote before it hands the remote to the Claude CLI."""
+
+    def test_warns_when_remote_is_at_another_commit(
+        self, fake_claude: FakeClaude, sandbox_home: Path, tmp_path: Path
+    ) -> None:
+        """An ordinary remote is still read: its HEAD differs from this checkout, so the stale-install note appears."""
+        remote = tmp_path / "remote"
+        remote.mkdir()
+        (remote / "change.txt").write_text("other", encoding="utf-8")
+        _git_commit(remote, "other")
+
+        result = _run_make(
+            "register-marketplace",
+            env=_claude_env(fake_claude, sandbox_home),
+            extra_vars={"MARKETPLACE": "demo", "MARKETPLACE_REMOTE": remote.as_posix()},
+        )
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        # ASCII only: GNU make on Windows re-encodes other characters of a recipe on their way to the shell.
+        assert "cache will install the REMOTE commit" in result.stdout
+        assert f"plugin marketplace add {remote.as_posix()}" in fake_claude.log.read_text(encoding="utf-8")
+
+    def test_remote_shaped_like_git_option_runs_no_command(
+        self, fake_claude: FakeClaude, sandbox_home: Path, tmp_path: Path
+    ) -> None:
+        """A remote that looks like ``--upload-pack=<command>`` counts as unreachable; git never runs the command."""
+        marker = tmp_path / "ran"
+
+        result = _run_make(
+            "register-marketplace",
+            env=_claude_env(fake_claude, sandbox_home),
+            extra_vars={"MARKETPLACE": "demo", "MARKETPLACE_REMOTE": _command_as_remote(marker)},
+        )
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "skipping SHA check" in result.stdout
+        assert not marker.exists()
 
 
 @_requires_gnu_make

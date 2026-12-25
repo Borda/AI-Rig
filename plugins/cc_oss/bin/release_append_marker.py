@@ -70,6 +70,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import quote
@@ -80,6 +81,9 @@ if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
 from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
+
+#: Seconds allowed for each local git call.
+_LOCAL_TIMEOUT = 30
 
 #: git argv guard: sha reaches `git merge-base --is-ancestor <sha> ...` argv,
 #: so a value starting with '-' would be parsed as an option. Not applied to
@@ -199,7 +203,7 @@ def _is_valid_commit(sha: str) -> bool:
         return False
     result = run_bounded(
         program_command(git, ["merge-base", "--is-ancestor", "--end-of-options", sha, "HEAD"]),
-        timeout=5,
+        timeout=_LOCAL_TIMEOUT,
     )
     return result.returncode == 0
 
@@ -234,7 +238,7 @@ def _tag_advanced_past(marker_sha: str, last_tag: str) -> bool:
         return False
     result = run_bounded(
         program_command(git, ["merge-base", "--is-ancestor", "--end-of-options", marker_sha, last_tag]),
-        timeout=5,
+        timeout=_LOCAL_TIMEOUT,
     )
     return result.returncode == 0
 
@@ -318,21 +322,21 @@ def _range_start_on_endpoint(git: str, start: str, endpoint: str) -> str | None:
     """Resolve a range start and require it to precede the completed endpoint."""
     resolved = run_bounded(
         program_command(git, ["rev-parse", "--verify", "--end-of-options", f"{start}^{{commit}}"]),
-        timeout=5,
+        timeout=_LOCAL_TIMEOUT,
     )
     if resolved.returncode != 0:
         return None
     start_sha = resolved.stdout.decode("utf-8").strip()
     ancestor = run_bounded(
         program_command(git, ["merge-base", "--is-ancestor", "--end-of-options", start_sha, endpoint]),
-        timeout=5,
+        timeout=_LOCAL_TIMEOUT,
     )
     return start_sha if ancestor.returncode == 0 else None
 
 
 def unique_root_commit(root: Path, git: str) -> str:
     """Require one root commit as the first release baseline without marker or tag."""
-    roots = run_bounded(program_command(git, ["rev-list", "--max-parents=0", "HEAD"]), cwd=root, timeout=5)
+    roots = run_bounded(program_command(git, ["rev-list", "--max-parents=0", "HEAD"]), cwd=root, timeout=_LOCAL_TIMEOUT)
     values = roots.stdout.decode("utf-8").splitlines()
     if roots.returncode != 0 or len(values) != 1 or not _SHA_RE.fullmatch(values[0]):
         raise ValueError("first release baseline needs one reachable root commit")
@@ -351,7 +355,7 @@ def _live_baseline(branch: str, last_tag: str, endpoint: str, git: str) -> tuple
     if last_tag:
         tag = run_bounded(
             program_command(git, ["rev-parse", "--verify", "--end-of-options", f"{last_tag}^{{commit}}"]),
-            timeout=5,
+            timeout=_LOCAL_TIMEOUT,
         )
         tag_sha = tag.stdout.decode("utf-8").strip() if tag.returncode == 0 else ""
         if not _is_valid_commit(tag_sha):
@@ -380,11 +384,13 @@ def _read_range_and_draft(range_file: str, draft_path: str) -> tuple[str, str, b
 
 def _resolve_head_and_endpoint(git: str, branch: str, end: str) -> tuple[str, str] | str:
     """Resolve HEAD and the completed-range endpoint, requiring the current attached branch."""
-    branch_proc = run_bounded(program_command(git, ["symbolic-ref", "--quiet", "--short", "HEAD"]), timeout=5)
-    head = run_bounded(program_command(git, ["rev-parse", "--verify", "HEAD^{commit}"]), timeout=5)
+    branch_proc = run_bounded(
+        program_command(git, ["symbolic-ref", "--quiet", "--short", "HEAD"]), timeout=_LOCAL_TIMEOUT
+    )
+    head = run_bounded(program_command(git, ["rev-parse", "--verify", "HEAD^{commit}"]), timeout=_LOCAL_TIMEOUT)
     endpoint = run_bounded(
         program_command(git, ["rev-parse", "--verify", "--end-of-options", f"{end}^{{commit}}"]),
-        timeout=5,
+        timeout=_LOCAL_TIMEOUT,
     )
     current_branch = branch_proc.stdout.decode("utf-8").strip()
     if branch_proc.returncode or current_branch != branch or head.returncode or endpoint.returncode:
@@ -465,13 +471,15 @@ def _load_and_validate_receipt(
 
 def _verify_marker_matches_head(git: str, branch: str, receipt: dict, end: str, sha: str) -> str | None:
     """Confirm the attached branch, HEAD, and completed-range endpoint agree with the marker sha."""
-    branch_proc = run_bounded(program_command(git, ["symbolic-ref", "--quiet", "--short", "HEAD"]), timeout=5)
+    branch_proc = run_bounded(
+        program_command(git, ["symbolic-ref", "--quiet", "--short", "HEAD"]), timeout=_LOCAL_TIMEOUT
+    )
     if branch_proc.returncode != 0 or branch_proc.stdout.decode("utf-8").strip() != branch:
         return "release marker requires the current attached branch"
-    head = run_bounded(program_command(git, ["rev-parse", "--verify", "HEAD^{commit}"]), timeout=5)
+    head = run_bounded(program_command(git, ["rev-parse", "--verify", "HEAD^{commit}"]), timeout=_LOCAL_TIMEOUT)
     endpoint = run_bounded(
         program_command(git, ["rev-parse", "--verify", "--end-of-options", f"{end}^{{commit}}"]),
-        timeout=5,
+        timeout=_LOCAL_TIMEOUT,
     )
     if (
         head.returncode != 0
@@ -643,8 +651,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "receipt":
             return cmd_receipt(args)
         return cmd_write(args)
-    except FileNotFoundError as error:
-        # A batch launcher may refuse a ref. Never infer ancestry from a command that could not start.
+    except (FileNotFoundError, subprocess.SubprocessError) as error:
+        # A batch launcher may refuse a ref. Never infer ancestry from a command that could not start or finish.
         print(f"Error: {error}", file=sys.stderr)
         return 1
 

@@ -274,6 +274,29 @@ def tmp_dir() -> Path:
     return Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
 
 
+def iso_now() -> str:
+    """Return the compact UTC timestamp format used by codemap telemetry.
+
+    Examples:
+        >>> len(iso_now()), iso_now()[-1]
+        (20, 'Z')
+    """
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def exhausted_sentinel(session_id: object) -> Path:
+    """Return the per-session sentinel ``record-exhausted.py`` writes and ``guard-redundant-scan.py`` reads.
+
+    Both hooks take the path from here: two copies that drifted apart would not raise, one hook would write a file
+    the other never reads and the deny would silently stop firing.
+
+    Examples:
+        >>> exhausted_sentinel("abc-123").name
+        'codemap-exhausted-abc-123'
+    """
+    return tmp_dir() / f"codemap-exhausted-{session_key(session_id)}"
+
+
 def write_sentinel(path: Path, content: str) -> None:
     """Replace sentinel content only after opening an owned, identity-checked regular file.
 

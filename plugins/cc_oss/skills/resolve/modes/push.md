@@ -47,6 +47,8 @@ IFS= read -r HEAD_REF < "${TMPDIR:-/tmp}/resolve-remote-head-ref-${CSID}" 2>/dev
 IFS= read -r BASE_REF < "${TMPDIR:-/tmp}/resolve-base-ref-${CSID}" 2>/dev/null || BASE_REF=""
 # renamed fork: remote URL needs headRepository.name; empty → upstream name
 IFS= read -r FORK_REPO < "${TMPDIR:-/tmp}/resolve-head-repo-name-${CSID}" 2>/dev/null || FORK_REPO=""
+# fork owner may be called `origin`: without this the base repo's remote would pass as the fork
+IFS= read -r IS_CROSS_REPO < "${TMPDIR:-/tmp}/resolve-is-cross-repo-${CSID}" 2>/dev/null || IS_CROSS_REPO=""
 # --worktree: an approval is bound to the checkout it was asked from, so the push must name the worktree (`git -C <path> push …`)
 IFS= read -r _WTON < "${TMPDIR:-/tmp}/oss-resolve-worktree-${CSID}" 2>/dev/null || _WTON=false
 _WTF="${TMPDIR:-/tmp}/resolve-push-worktree-${CSID}"
@@ -59,10 +61,10 @@ fi
 printf 'WT_PUSH='; cat "$_WTF"
 # target may have moved since Step 9 (push question idles for hours); runs first so derive_fork_remote's exit stays the block's
 python -I "$PLUGIN_ROOT/bin/check_base_fresh.py" --base-ref "$BASE_REF"  # timeout: 90000
-python -I "$PLUGIN_ROOT/bin/derive_fork_remote.py" --fork-remote "$FORK_REMOTE" --head-ref "$HEAD_REF" --base-ref "$BASE_REF" --fork-repo "$FORK_REPO"  # timeout: 10000
+python -I "$PLUGIN_ROOT/bin/derive_fork_remote.py" --fork-remote "$FORK_REMOTE" --head-ref "$HEAD_REF" --base-ref "$BASE_REF" --fork-repo "$FORK_REPO" --cross-repo "$IS_CROSS_REPO"  # timeout: 315000
 ```
 
-The block exits non-zero (`! BLOCKED` — uncommitted changes or stale suite pass, fork remote or head ref unresolved, push scope not computable) → never push and never ask about an unknown scope; record `not-attempted` (**Record the push outcome** below, which retires the run approval) and continue to Step 11. If the current local branch differs from the remote `HEAD_REF`, use the explicit-refspec manual-push hand-off below without attempting plain `git push`; the alias must never become a new remote branch. Otherwise note the printed `BASE_FRESH` for the push confirmation and the printed `WT_PUSH`, then branch on the printed `PUSH_AUTH`.
+The block exits non-zero (`! BLOCKED` — uncommitted changes or stale suite pass, fork remote or head ref unresolved, a remote that pushes to another repository than the PR head's or could not be read or added, push scope not computable) → never push and never ask about an unknown scope; record `not-attempted` (**Record the push outcome** below, which retires the run approval) and continue to Step 11. If the current local branch differs from the remote `HEAD_REF`, use the explicit-refspec manual-push hand-off below without attempting plain `git push`; the alias must never become a new remote branch. Otherwise note the printed `BASE_FRESH` for the push confirmation and the printed `WT_PUSH`, then branch on the printed `PUSH_AUTH`.
 
 **Recheck the candidate before pushing.** In the same checkout as the scope block, run this after any approval or drift question and immediately before every push command below, including the fallback after a blocked run push. A refusal records `not-attempted` and continues to Step 11.
 

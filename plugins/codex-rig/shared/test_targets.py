@@ -33,8 +33,8 @@ One JSON object: ``targets`` (sorted repository-relative test files), ``sources`
 
 ## Failure
 
-A Git error or unreadable root exits ``2`` with a stable code. Codemap absence, failure, or a stale index falls back to
-heuristics and is reported in ``codemap``; it is never fatal.
+A Git error, a Git call over 30 seconds or an unreadable root exits ``2`` with a stable code. Codemap absence, failure,
+or a stale index falls back to heuristics and is reported in ``codemap``; it is never fatal.
 """
 
 from __future__ import annotations
@@ -64,7 +64,7 @@ if str(SHARED_DIRECTORY) not in sys.path:
     sys.path.insert(0, str(SHARED_DIRECTORY))
 
 import codemap_adapter  # noqa: E402
-from _path_executable import program_command  # noqa: E402
+from _path_executable import program_command, run_bounded  # noqa: E402
 
 try:
     import tomllib
@@ -74,6 +74,8 @@ except ModuleNotFoundError:  # Python 3.10 uses pytest's optional backport.
     except ModuleNotFoundError:
         tomllib = None
 
+#: Seconds one local Git query may run.
+GIT_TIMEOUT_SECONDS = 30
 PYTEST_CONFIGS = ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")
 CONFIG_NAMES = {*PYTEST_CONFIGS, "conftest.py", "noxfile.py", "setup.py"}
 PARALLEL_OPTION = re.compile(
@@ -97,24 +99,29 @@ class TargetError(Exception):
     """Report an input problem that prevents choosing targets."""
 
 
+def _git_output(root: Path, *arguments: str) -> bytes:
+    """Run one read-only Git command in ``root``, whatever repository an inherited ``GIT_*`` variable names."""
+    environment = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
+    try:
+        completed = run_bounded(
+            program_command("git", ["-C", str(root), *arguments]), timeout=GIT_TIMEOUT_SECONDS, env=environment
+        )
+    except subprocess.TimeoutExpired as error:
+        raise TargetError(f"git-timed-out:{arguments[0]}") from error
+    if completed.returncode:
+        raise TargetError(f"git-failed:{arguments[0]}")
+    return completed.stdout
+
+
 def _git(root: Path, *arguments: str) -> list[str]:
     """Return the non-empty output lines of one read-only Git command."""
-    completed = subprocess.run(
-        program_command("git", ["-C", str(root), *arguments]), capture_output=True, text=True, check=False
-    )
-    if completed.returncode != 0:
-        raise TargetError(f"git-failed:{arguments[0]}")
-    return [line for line in completed.stdout.splitlines() if line.strip()]
+    return [line for line in _git_output(root, *arguments).decode("utf-8", "replace").splitlines() if line.strip()]
 
 
 def _git_paths(root: Path, *arguments: str) -> list[str]:
     """Decode NUL-delimited paths independently of Git quoting and physical line separators."""
-    completed = subprocess.run(
-        program_command("git", ["-C", str(root), arguments[0], "-z", *arguments[1:]]), capture_output=True, check=False
-    )
-    if completed.returncode:
-        raise TargetError(f"git-failed:{arguments[0]}")
-    return [os.fsdecode(name) for name in completed.stdout.split(b"\0") if name]
+    output = _git_output(root, arguments[0], "-z", *arguments[1:])
+    return [os.fsdecode(name) for name in output.split(b"\0") if name]
 
 
 def _base_revision(root: Path, base: str) -> str:

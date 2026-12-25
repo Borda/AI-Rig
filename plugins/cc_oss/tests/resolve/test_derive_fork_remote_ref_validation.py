@@ -119,10 +119,14 @@ class TestMainRefusesBadNames:
         """
 
         def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
-            """Answer the count, diffstat and last-commit lookups by git subcommand."""
-            return completed_bytes(
-                stdout={"rev-list": "1", "diff": " 1 file changed", "log": "fix: docs"}.get(cmd[1], "")
-            )
+            """Answer the remote, count, diffstat and last-commit lookups by git subcommand."""
+            answers = {
+                "remote": "https://github.com/ok/.github.git",
+                "rev-list": "1",
+                "diff": " 1 file changed",
+                "log": "fix: docs",
+            }
+            return completed_bytes(stdout=answers.get(cmd[1], ""))
 
         git.side_effect = fake_run
         assert dfr.main(["--fork-remote", "ok", "--head-ref", "x", "--fork-repo=.github"]) == 0
@@ -140,7 +144,7 @@ class TestForkRepoOverride:
 
         def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
             """Fail the fork remote lookup, answer origin's HTTPS URL, and accept every other command."""
-            if cmd[:4] == ["git", "remote", "get-url", "contrib"]:
+            if cmd[:3] == ["git", "remote", "get-url"] and cmd[-1] == "contrib":
                 return completed_bytes(returncode=1)
             if cmd[:3] == ["git", "remote", "get-url"]:
                 return completed_bytes(stdout="https://github.com/upstream/repo.git")

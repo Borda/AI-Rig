@@ -37,7 +37,6 @@ import re
 import stat
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -106,9 +105,7 @@ def now_ms() -> int:
     return int(time.time() * 1000)
 
 
-def tmp_dir() -> Path:
-    """Return the temp directory this hook's sentinel files live in."""
-    return Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
+tmp_dir = _hookutil.tmp_dir
 
 
 def read_timestamp(path: Path) -> int | None:

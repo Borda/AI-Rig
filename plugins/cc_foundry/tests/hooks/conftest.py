@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from _frozen_clock import node_clock_args
 from _hook_env import _hook_tmp_base
 
 
@@ -18,6 +19,12 @@ def _isolated_claude_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
     monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+
+
+@pytest.fixture(name="frozen_clock", scope="session")
+def _frozen_clock(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
+    """Return the node options that run a hook at ``_frozen_clock.NOW``."""
+    return node_clock_args(tmp_path_factory.mktemp("frozen-clock"))
 
 
 @pytest.fixture(name="sid")

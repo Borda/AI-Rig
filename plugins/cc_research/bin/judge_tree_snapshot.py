@@ -38,13 +38,27 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
-from _path_executable import program_command  # noqa: E402
+from _path_executable import program_command, run_bounded  # noqa: E402
+
+#: Seconds one Git call may take; it only ends a hang, since hashing a large working tree is slow but finite.
+_GIT_TIMEOUT_SEC = 60
 
 
 def _git(root: Path, *args: str) -> bytes:
-    """Read Git state without running hooks, external diff commands or index refresh writes."""
-    command = program_command("git", ["--no-optional-locks", "-C", str(root), *args])
-    return subprocess.check_output(command)  # noqa: S603 — internal Git argv, no shell.
+    """Read Git state without running hooks, external diff commands or index refresh writes.
+
+    Git's own messages are passed on to stderr.
+
+    Raises:
+        subprocess.SubprocessError: Git failed or exceeded its time limit.
+        OSError: Git could not be started.
+    """
+    result = run_bounded(
+        program_command("git", ["--no-optional-locks", "-C", str(root), *args]), timeout=_GIT_TIMEOUT_SEC
+    )
+    sys.stderr.write(result.stderr.decode("utf-8", errors="replace"))
+    result.check_returncode()
+    return result.stdout
 
 
 def _file_state(path: Path) -> dict[str, str] | None:
@@ -131,7 +145,7 @@ def main(argv: list[str] | None = None) -> int:
             json.dump(snapshot, stream, sort_keys=True)
         if baseline is not None:
             _report_changes(baseline, snapshot)
-    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as exc:
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
         print(f"J4 snapshot failed: {exc}", file=sys.stderr)
         return 1
     return 0

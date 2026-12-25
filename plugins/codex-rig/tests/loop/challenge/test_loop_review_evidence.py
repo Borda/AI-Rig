@@ -117,7 +117,7 @@ def test_cli_reports_malformed_json_without_traceback(
         capture_output=True,
         text=True,
         check=False,
-        timeout=10,
+        timeout=60,
     )
     assert completed.returncode == status
     assert completed.stderr == diagnostic + "\n"
@@ -2851,6 +2851,12 @@ def _historical_disposition_artifacts(challenge: _Challenge, assembly: _Assembly
     (out / "historical-summary.fixture.json").write_bytes((out / "inspection-summary.json").read_bytes())
 
 
+def _child_rollout(codex_home: Path) -> Path:
+    """Return the one original child transcript; a second match is an error, never a silent pick."""
+    (child,) = (codex_home / "sessions").glob("rollout-child-*.jsonl")
+    return child
+
+
 def _disposition_recovery_flow(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -2876,7 +2882,7 @@ def _disposition_recovery_flow(
     assert assembly.process.returncode != 0
     if damage.startswith("previous-"):
         _historical_disposition_artifacts(challenge, assembly, damage)
-    child = next((assembly.home / "sessions").glob("rollout-child-*.jsonl"))
+    child = _child_rollout(assembly.home)
     original_bytes = child.read_bytes()
     rows = [json.loads(line) for line in original_bytes.decode().splitlines()]
     old_path = rows[0]["payload"]["agent_path"]
@@ -3124,7 +3130,7 @@ class TestNativeChallengeDispositionRecovery:
         assert "review-" in result.stderr
         assert not result.stdout.strip()
         assert not (challenge.review / "repair-dispatch.challenger.json").exists()
-        assert next((assembly.home / "sessions").glob("rollout-child-*.jsonl")).read_bytes() == original_bytes
+        assert _child_rollout(assembly.home).read_bytes() == original_bytes
 
     @pytest.mark.integration
     def test_recovery_reaches_strict_loop_intake(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -3137,7 +3143,7 @@ class TestNativeChallengeDispositionRecovery:
         assert len(item["attempts"]) == 2
         assert item["selected_attempt"] == 2
         assert b'"disposition": "resolved"' in (challenge.review / item["attempts"][0]["raw_output_path"]).read_bytes()
-        assert next((assembly.home / "sessions").glob("rollout-child-*.jsonl")).read_bytes() == original_bytes
+        assert _child_rollout(assembly.home).read_bytes() == original_bytes
         _record_corrected_findings(bound)
         _validate_bound(bound)
 

@@ -15,17 +15,15 @@ rest replace ``subprocess.run`` so path and exit-code logic is exercised without
 
 from __future__ import annotations
 
-import importlib.util
 import subprocess
 from pathlib import Path
 from unittest import mock
 
 import pytest
+from _scan_helpers import load_script
 
 _SCRIPT = Path(__file__).resolve().parents[3] / "bin" / "resolve_proj_index.py"
-_spec = importlib.util.spec_from_file_location("codemap_resolve_proj_index", _SCRIPT)
-_mod = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
-_spec.loader.exec_module(_mod)  # type: ignore[union-attr]
+_mod = load_script(_SCRIPT, "codemap_resolve_proj_index")
 
 compute_proj_index = _mod.compute_proj_index
 main = _mod.main

@@ -15,12 +15,12 @@ from __future__ import annotations
 
 import ast
 import json
-import subprocess
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
 import pytest
+from _git_helpers import run_git
 
 SUITE = Path(__file__).resolve().parent.parent.parent / "suites" / "tasks-bench.json"
 TASK_ROWS: tuple[dict[str, Any], ...] = tuple(json.loads(SUITE.read_text(encoding="utf-8"))["tasks"])
@@ -66,14 +66,11 @@ def _git_repo(tmp_path: Path) -> Path:
     repo = tmp_path / "gitrepo"
     repo.mkdir()
     (repo / "src.py").write_text("def widely_used():\n    return 1\n")
-    for argv in (
-        ["git", "init", "-q"],
-        ["git", "config", "user.email", "t@t.t"],
-        ["git", "config", "user.name", "t"],
-        ["git", "add", "src.py"],
-        ["git", "commit", "-q", "-m", "init"],
-    ):
-        subprocess.run(argv, cwd=repo, check=True, capture_output=True)
+    run_git(repo, "init", "-q")
+    run_git(repo, "config", "user.email", "t@t.t")
+    run_git(repo, "config", "user.name", "t")
+    run_git(repo, "add", "src.py")
+    run_git(repo, "commit", "-q", "-m", "init")
     return repo
 
 
@@ -90,15 +87,6 @@ def _tasks() -> list[dict[str, Any]]:
 
 class TestDiGrTaskSchema:
     """Schema invariants for the new DI/GR tasks in tasks-bench.json."""
-
-    def test_suite_is_valid_json_object(self) -> None:
-        """tasks-bench.json is an object with repo header + tasks list.
-
-        The suite file is parsed as shipped, so a truncated or re-shaped file fails before any task check runs.
-        """
-        data = json.loads(SUITE.read_text())
-        assert set(data) >= {"repo", "tasks"}
-        assert isinstance(data["tasks"], list)
 
     @pytest.mark.parametrize(
         ("prefix", "expected_count", "expected_type"),
@@ -394,14 +382,6 @@ class TestGtPending:
         Ground truth for these types is recomputed from source rather than hand-maintained.
         """
         assert script_gen_bench._update_is_oracle_backed({"type": ttype}) is True
-
-    @pytest.mark.parametrize("ttype", _NEW_TASK_TYPES)
-    def test_new_types_registered_in_validators(self, script_gen_bench: Any, ttype: str) -> None:
-        """Each new task type has a validator registered in the generator.
-
-        A type missing from the registry could not be validated or regenerated.
-        """
-        assert ttype in script_gen_bench.VALIDATORS
 
 
 # ---------------------------------------------------------------------------

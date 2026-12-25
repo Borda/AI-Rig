@@ -181,7 +181,7 @@ print(tomllib.load(open('pyproject.toml','rb'))['project']['name'])" 2>/dev/null
 _EXTRACT_SCRIPT="${CLAUDE_PLUGIN_ROOT}/bin/extract_changed_symbols.py"
 [ -f "$_EXTRACT_SCRIPT" ] || { echo "⚠ extract_changed_symbols.py not found — verify oss plugin installation"; exit 1; }
 [ -f "${CLAUDE_PLUGIN_ROOT}/bin/search_downstream_consumers.py" ] || { echo "⚠ search_downstream_consumers.py not found — verify oss plugin installation"; exit 1; }
-CHANGED_SYMBOLS=$(python -I "$_EXTRACT_SCRIPT" "$DIFF_RANGE") || { echo "[shepherd] ERROR: symbol extraction failed"; exit 1; }
+CHANGED_SYMBOLS=$(python -I "$_EXTRACT_SCRIPT" "$DIFF_RANGE") || { echo "[shepherd] ERROR: symbol extraction failed"; exit 1; }  # timeout: 75000
 
 if [ -z "$CHANGED_SYMBOLS" ]; then
     echo "[shepherd] INCOMPLETE: bounded extractor returned no symbols — downstream impact unverified; manual assessment required"

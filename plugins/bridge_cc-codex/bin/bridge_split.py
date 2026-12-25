@@ -86,9 +86,13 @@ MAX_PARTITION_PATHS = 5000
 #: The skipped reason for a file name no reviewer can be handed safely; such a path is shown escaped.
 UNUSABLE_NAME = "name is not a printable UTF-8 relative path"
 RANGE_END_PATTERN = re.compile(r"[A-Za-z0-9._/~^@{}:+][A-Za-z0-9._/~^@{}:+-]*")
-#: Seconds all Git and file reading for one partition may take. It is added to the 575 second worst case of one wave, so
-#: the helper finishes inside the 595 second Bash timeout the review skill gives a synchronous caller.
+#: Seconds all Git and file reading for one partition may take at no cost to the reviews. It is added to the 575 second
+#: worst case of one wave, so the helper finishes inside the 595 second Bash timeout the review skill gives a
+#: synchronous caller.
 LISTING_BUDGET_SECONDS = 15.0
+#: Seconds a slow listing may take on top, as a share of the soft budget. The scopes of the wave give the same time
+#: back, which costs them at most a twelfth of that budget and leaves the end of the call where it was.
+LISTING_OVERRUN_SHARE = 0.2
 #: Largest task text one review child accepts, in UTF-8 bytes; mirrors ``MAX_TASK_UTF8_BYTES`` in ``bridge_call.py``.
 TASK_BYTE_LIMIT = 64 * 1024
 #: Bytes kept free in each group's task for its part numbering.
@@ -227,7 +231,10 @@ def _remaining(deadline: float) -> float:
     """Return the seconds left before ``deadline``; raise ``ValueError`` once the listing budget is spent."""
     left = deadline - time.monotonic()
     if left <= 0:
-        raise ValueError(f"listing the partition passed its {LISTING_BUDGET_SECONDS:g} second budget")
+        raise ValueError(
+            f"listing the partition took longer than {LISTING_BUDGET_SECONDS:g} seconds plus "
+            f"{LISTING_OVERRUN_SHARE:g} times --timeout-seconds"
+        )
     return left
 
 
@@ -536,8 +543,10 @@ def _working_tree_listing(
     return weights, skipped, f"Working tree against {commit}", pin
 
 
-def read_partition(path: Path, workspace: Path, max_weight: int, max_files: int) -> Partition:
-    """Return the groups one partition file expands to.
+def read_partition(
+    path: Path, workspace: Path, max_weight: int, max_files: int, listing_seconds: float = LISTING_BUDGET_SECONDS
+) -> Partition:
+    """Return the groups one partition file expands to, listing them within ``listing_seconds``.
 
     Raises:
         ValueError: The file is unsafe or malformed, names none or more than one of ``range``, ``against`` and
@@ -550,7 +559,7 @@ def read_partition(path: Path, workspace: Path, max_weight: int, max_files: int)
     revisions, paths, against = spec.get("range"), spec.get("paths"), spec.get("against")
     if sum(item is not None for item in (revisions, paths, against)) != 1:
         raise ValueError('--partition-file needs exactly one of "range", "against" or "paths"')
-    deadline = time.monotonic() + LISTING_BUDGET_SECONDS
+    deadline = time.monotonic() + listing_seconds
     skipped: list[dict[str, str]] = []
     if against is not None:
         if not isinstance(against, str):
@@ -804,10 +813,11 @@ def _split_incident(rows: list[dict[str, object]], workspace: Path | None) -> st
         store = (workspace / INCIDENT_STORE).resolve()
         for raw in paths:
             try:
-                record = (workspace / raw).resolve()
-                if not record.is_relative_to(store) or record.is_symlink():
+                named = workspace / raw
+                record = named.resolve()
+                if named.is_symlink() or not record.is_relative_to(store):
                     continue
-                fault = json.loads(record.read_text(encoding="utf-8")).get("fault")
+                fault = json.loads(_read_anchored(record, "incident record")).get("fault")
             except (OSError, ValueError, AttributeError, RuntimeError):
                 continue
             if fault == "quota-exhausted":
@@ -883,7 +893,10 @@ def _select_scopes(options: argparse.Namespace) -> tuple[list[tuple[int, str]], 
         raise ValueError("--max-weight and --max-files must be at least 1")
     if options.wave > 1 and options.expect_digest is None:
         raise ValueError("--wave above 1 needs --expect-digest, the partition_digest the first wave reported")
-    partition = read_partition(options.partition_file, options.workspace, options.max_weight, options.max_files)
+    listing_seconds = LISTING_BUDGET_SECONDS + LISTING_OVERRUN_SHARE * options.timeout_seconds
+    partition = read_partition(
+        options.partition_file, options.workspace, options.max_weight, options.max_files, listing_seconds
+    )
     digest = partition_digest(partition)
     if options.expect_digest is not None and options.expect_digest != digest:
         raise ValueError(
@@ -958,7 +971,13 @@ def main(argv: list[str] | None = None) -> int:
             options.timeout_seconds, DEFAULT_SOFT_SECONDS, "seconds", "--timeout-seconds exceeds the split limit"
         )
         options.run_id = options.run_id or f"split-{uuid4().hex[:12]}"
+        started = time.monotonic()
         indexed, extra = _select_scopes(options)
+        overrun = time.monotonic() - started - LISTING_BUDGET_SECONDS
+        if options.partition_file is not None and overrun > 0:
+            # Both attempts of a scope give the time back; the envelope names the budget the scopes really had.
+            options.timeout_seconds -= overrun / (2 * HARD_CUTOFF_MULTIPLIER)
+            extra["timeout_seconds"] = options.timeout_seconds
         with ThreadPoolExecutor(max_workers=max(1, len(indexed))) as pool:
             rows = list(pool.map(lambda item: _run_scope(item[0], item[1], options), indexed))
         output = account_for_later_waves({**merge(rows, options.workspace), **extra})

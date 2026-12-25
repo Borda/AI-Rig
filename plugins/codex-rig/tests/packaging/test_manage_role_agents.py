@@ -150,7 +150,7 @@ def _write_plugin_list_codex(path: Path, version: str) -> None:
         },
         separators=(",", ":"),
     )
-    path.write_text(f"#!/bin/sh\nprintf '%s' '{payload}'\n")
+    path.write_text(f"#!/bin/sh\nprintf '%s' '{payload}'\n", encoding="utf-8")
     path.chmod(0o700)
 
 

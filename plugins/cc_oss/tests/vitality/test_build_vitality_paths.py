@@ -109,6 +109,22 @@ class TestResolveVersionFile:
         monkeypatch.setattr(bvp.Path, "home", staticmethod(lambda: tmp_path))
         assert bvp.resolve_version_file().parts[-3] == "0.10.0"
 
+    @pytest.mark.parametrize("reverse", [pytest.param(False, id="listed-by-name"), pytest.param(True, id="reversed")])
+    def test_equal_precedence_is_decided_by_path(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reverse: bool
+    ) -> None:
+        """Versions that differ only in build metadata give one answer, whichever the file system lists first.
+
+        SemVer gives both the same precedence. Both listing orders are forced here, because one host shows only its own.
+        """
+        _install_cached_version(tmp_path, "1.2.3+build.2")
+        _install_cached_version(tmp_path, "1.2.3+build.1")
+        glob = Path.glob
+        monkeypatch.setattr(bvp.Path, "home", staticmethod(lambda: tmp_path))
+        monkeypatch.setattr(Path, "glob", lambda self, pattern: sorted(glob(self, pattern), reverse=reverse))
+
+        assert bvp.resolve_version_file().parts[-3] == "1.2.3+build.2"
+
     def test_fallback_is_anchored_to_script(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """A checkout's current directory cannot substitute its manifest for the running plugin."""
         monkeypatch.setattr(bvp.Path, "home", staticmethod(lambda: tmp_path))

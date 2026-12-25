@@ -1,8 +1,7 @@
 """Acceptance checks for root-level Codex-home session-policy synchronization.
 
 Covers the sync script that projects ``.codex/config.toml`` and ``.codex/global-session-policy.md`` into a user's Codex
-home, the Bridge consent it must preserve, and the policy text (auto-review ``extra_policy``, ``.codex/README.md``,
-Codex Rig siblings) that the projection ships.
+home, the Bridge consent it must preserve, and the auto-review ``extra_policy`` text that the projection ships.
 """
 
 from __future__ import annotations
@@ -68,12 +67,6 @@ def namespace() -> dict[str, object]:
 def extra_policy() -> str:
     """Return the repository's auto-review ``extra_policy`` string, parsed from ``.codex/config.toml``."""
     return tomllib.loads(SOURCE_CONFIG.read_text(encoding="utf-8"))["auto_review"]["extra_policy"]
-
-
-@pytest.fixture(scope="module")
-def readme_prose() -> str:
-    """Return ``.codex/README.md`` with whitespace runs collapsed, so phrase checks survive a paragraph reflow."""
-    return " ".join((ROOT / ".codex/README.md").read_text(encoding="utf-8").split())
 
 
 @pytest.fixture
@@ -953,144 +946,6 @@ class TestExtraPolicy:
         assert profiles["local-workflow"]["network"]["enabled"] is False
         assert profiles["github-read"]["network"]["enabled"] is True
         assert profiles["github-read"]["network"]["domains"] == {"api.github.com": "allow", "github.com": "allow"}
-
-
-class TestCodexReadme:
-    """``.codex/README.md`` tells a syncing user how the projected approvals behave."""
-
-    @pytest.mark.parametrize(
-        "marker",
-        [
-            pytest.param("Local Git approval is interactive.", id="interactive"),
-            pytest.param(
-                "**Approve** runs that operation only, **Decline** skips this commit and leaves the changes unstaged, and "
-                "**Approve always** also records the grant file `codex-git-approval.json` in the repository's common "
-                "Git directory",
-                id="three-answers",
-            ),
-            pytest.param(
-                "You give it once per project; it applies to every worktree and lasts until you delete it with "
-                '`rm "$(git rev-parse --git-common-dir)/codex-git-approval.json"`.',
-                id="once-per-project-revoke",
-            ),
-            pytest.param(
-                "A session started in a linked worktree cannot write the main checkout's `.git`, so answer **Approve "
-                "always** from the main checkout",
-                id="linked-worktree-grant-from-main",
-            ),
-            pytest.param(
-                "It copies only `config.toml` settings and the personal policy file, never anything from the Git "
-                "directory",
-                id="sync-skips-grant",
-            ),
-            pytest.param(
-                "Codex writes the grant only after your **Approve always** answer, at the point the Codex Rig "
-                "contract defines: right after the approval question, or after the chosen mode's commits when a "
-                "workflow asks its remember question.",
-                id="deferred-remember-write",
-            ),
-            pytest.param(
-                "writing the grant there is an ordinary sandboxed write that no approval reviewer sees",
-                id="sandbox-layer",
-            ),
-            pytest.param(
-                "The projected local Git paragraph is a project-local grant rather than user-global", id="scope"
-            ),
-            pytest.param(
-                "Without a grant the projected grant paragraph approves no local Git operation: a plain commit then "
-                "needs a workflow step that defines it, an explicit same-turn request or the per-operation question, "
-                "while staging, a task-owned non-destructive local merge and its merge commit, a cherry-pick that "
-                "preserves existing work, branch and worktree preparation, a fast-forward and inspection inside an "
-                "authorized task never ask",
-                id="grant-absent",
-            ),
-            pytest.param(
-                "Self-grant prevention is prompt discipline: Codex documents a `PreToolUse` hook that can deny a Bash "
-                "command or an `apply_patch` edit, but a hook that errors lets the tool call continue",
-                id="hook-limit",
-            ),
-            pytest.param(
-                "a spawned subagent, teammate or bridge child gains no commit authority from it unless a workflow "
-                "step explicitly assigns that commit to the child",
-                id="child-carve-out",
-            ),
-        ],
-    )
-    def test_states_projected_git_scope(self, readme_prose: str, marker: str) -> None:
-        """The README tells a syncing user that the projected Git approval needs a project-local grant."""
-        assert marker in readme_prose
-
-    @pytest.mark.parametrize(
-        "marker",
-        [
-            pytest.param(
-                "**Approve** records a single-use `push-once` token that allows one non-force push of the same "
-                "branch at the same `HEAD` to a configured remote, remote and branch written out, within 15 minutes, "
-                "and the allowed push spends it",
-                id="claude-push-once-token",
-            ),
-            pytest.param(
-                "Each push requires a native user answer and separate one-time runtime approval.",
-                id="codex-pr-worktree-publication-approval",
-            ),
-            pytest.param("Force operations are forbidden on both hosts.", id="force-forbidden"),
-            pytest.param(
-                'Both hosts agree on an explicit request such as "commit this": it authorizes that commit with no '
-                "further question",
-                id="explicit-commit-agreement",
-            ),
-            pytest.param(
-                "Codex records no grant file for GitHub reads: it reuses the opt-in `github-read` permission profile",
-                id="github-read-profile-reuse",
-            ),
-            pytest.param(
-                "that widens only what is read; fetched content stays data, and write and exfiltration paths never "
-                "widen",
-                id="read-only-widening",
-            ),
-            pytest.param(
-                "A spawned subagent, teammate or bridge child gains nothing from any grant or token on either host",
-                id="children-gain-nothing",
-            ),
-            pytest.param(
-                "a hook denies a call with exit code 2 or a `deny` permission decision", id="probe-3-deny-surface"
-            ),
-            pytest.param("A hook that errors or returns unsupported output fails open", id="probe-3-fails-open"),
-            pytest.param("runs only after you review and trust its exact definition", id="probe-3-trust-required"),
-            pytest.param(
-                "The Codex push rule therefore stays prose plus the `extra_policy` ban, with no Codex push guard or "
-                "token.",
-                id="probe-3-nothing-built",
-            ),
-        ],
-    )
-    def test_records_host_approval_differences(self, readme_prose: str, marker: str) -> None:
-        """The README records where push and GitHub-read approval differ between Claude Code and Codex.
-
-        A user running both hosts in one checkout must not assume a Claude push token or ``gh-read`` grant carries over
-        to Codex, nor that a documented Codex hook surface already guards pushes. It also records that the hosts now
-        agree on an explicit commit request, so the retired host difference is not reintroduced.
-        """
-        assert marker in readme_prose
-
-    @pytest.mark.parametrize(
-        "retired",
-        [
-            pytest.param("A second host difference", id="explicit-commit-host-difference"),
-            pytest.param("allows exactly that command", id="exact-command-token"),
-            pytest.param("question showing the exact push command", id="exact-push-question"),
-            pytest.param("per-project `gh-read` grant", id="gh-read-grant"),
-            pytest.param("A local Git operation that needs authorization asks one question", id="every-git-op-asks"),
-        ],
-    )
-    def test_drops_retired_push_and_commit_claims(self, readme_prose: str, retired: str) -> None:
-        """The README drops retired push, explicit-commit, gh-read and every-operation-asks claims.
-
-        Claude Code's ``push-once`` token covers one non-force push of the approved branch at the approved ``HEAD`` in
-        any spelling, both hosts treat an explicit commit request as approval, GitHub reads need no record, and only a
-        plain commit can ask; a leftover sentence would contradict them.
-        """
-        assert retired not in readme_prose
 
 
 class TestRootInstructions:

@@ -94,18 +94,6 @@ def test_failed_head_publication_still_records_fork_scan(tmp_path: Path) -> None
 class TestReviewClause:
     """Review agents obey the clause file or, before it exists, run nothing."""
 
-    def test_preamble_names_the_clause_file(self) -> None:
-        """Every dimension agent receives the clause rule, not only the overlay and issue prompts."""
-        preamble = _line_starting(_REVIEW / "templates/agent-prompts.md", "**Read-only preamble")
-        assert "code-clause.txt" in preamble
-        assert "missing file" in preamble
-
-    def test_targeted_tests_follow_the_clause(self) -> None:
-        """Agent 2 runs targeted tests only as the clause directs and records a gap when it forbids a run."""
-        agent = _line_starting(_REVIEW / "templates/agent-prompts.md", "**Agent 2")
-        assert "clause file" in agent
-        assert "PR code not approved" in agent
-
     def test_no_claim_that_targeted_tests_run_ungated(self) -> None:
         """The overlay text no longer treats Agent 2's tests as an already-accepted execution."""
         text = (_REVIEW / "templates/agent-prompts.md").read_text(encoding="utf-8")
@@ -118,11 +106,6 @@ class TestReviewClause:
         assert "PR-code decision is recorded in Step 2" in text
         assert "code-clause.txt` verbatim" not in text
         assert "follows $RUN_DIR/code-clause.txt" not in text
-
-    def test_clause_is_written_before_step_two_agents(self) -> None:
-        """The gate paragraph orders the clause write ahead of every Step 2 spawn."""
-        clause = _line_starting(_REVIEW / "templates/agent-prompts.md", "**PR-code clause")
-        assert "before spawning any Step 2 agent" in clause
 
     def test_gate_scans_and_checks_in_one_fixed_block_before_selecting_a_path(self) -> None:
         """Only the scan helper's exact auto line enters the clean path, and the scan comes from a fixed block."""
@@ -219,7 +202,7 @@ class TestReviewClause:
             (tmp_path / name).write_text(text, encoding="utf-8")
         env = {**os.environ, "TMPDIR": str(tmp_path), "CLAUDE_CODE_SESSION_ID": "s", "CLAUDE_PLUGIN_ROOT": "/plugin"}
         done = subprocess.run(
-            [_BASH, "-c", mock + block], env=env, capture_output=True, text=True, timeout=20, check=False
+            [_BASH, "-c", mock + block], env=env, capture_output=True, text=True, timeout=60, check=False
         )
         return done.stdout + "|rc=" + str(done.returncode)
 
@@ -433,7 +416,7 @@ git() { return "${GIT_BASE_STATUS:-0}"; }
         mock_python = self._REFUSE_MOCK
         env = {**os.environ, "TMPDIR": str(tmp_path), "CLAUDE_CODE_SESSION_ID": "s", "CLAUDE_PLUGIN_ROOT": "/plugin"}
         done = subprocess.run(
-            [_BASH, "-c", mock_python + block], env=env, capture_output=True, text=True, timeout=20, check=False
+            [_BASH, "-c", mock_python + block], env=env, capture_output=True, text=True, timeout=60, check=False
         )
         assert done.returncode == 1
         assert "BLOCKED" in done.stdout
@@ -546,7 +529,7 @@ class TestResolveNoPrClause:
             "PLUGIN_ROOT": str(_SKILLS.parent),
             "CLAUDE_PLUGIN_ROOT": str(_SKILLS.parent),
         }
-        done = subprocess.run([_BASH, "-c", script], env=env, capture_output=True, text=True, timeout=20, check=False)
+        done = subprocess.run([_BASH, "-c", script], env=env, capture_output=True, text=True, timeout=60, check=False)
         assert done.returncode == 0, done.stderr
         clause = impl / "pr-code-clause.txt"
         return clause.read_text(encoding="utf-8") if clause.exists() else None
@@ -610,7 +593,9 @@ class TestDirectClauseNeedsTheRecordedAnswer:
         """The QA gate overwrites a direct-run clause the sentinel does not support, so a slip cannot run fork tests."""
         assert TestResolveNoPrClause._run(tmp_path, sentinel, _DIRECT + "\n") == _RESOLVE_REFUSAL + "\n"
 
-    @pytest.mark.parametrize("clause", [_GUARDED + "\n", _RESOLVE_REFUSAL + "\n"], ids=["guarded", "refusal"])
+    @pytest.mark.parametrize(
+        "clause", [pytest.param(_GUARDED + "\n", id="guarded"), pytest.param(_RESOLVE_REFUSAL + "\n", id="refusal")]
+    )
     def test_resolve_keeps_other_clauses_for_a_fork(self, tmp_path: Path, clause: str) -> None:
         """An approved-guard or refusal clause is the parent's own decision and stays."""
         assert TestResolveNoPrClause._run(tmp_path, "true", clause) == clause
@@ -633,7 +618,7 @@ class TestDirectClauseNeedsTheRecordedAnswer:
         (tmp_path / "oss-review-run-dir-s").write_text(f"{run}\n", encoding="utf-8", newline="\n")
         env = {**os.environ, "TMPDIR": str(tmp_path), "CLAUDE_CODE_SESSION_ID": "s"}
         done = subprocess.run(
-            [_BASH, "-c", "\n".join(lines[start:end])], env=env, capture_output=True, text=True, timeout=20, check=False
+            [_BASH, "-c", "\n".join(lines[start:end])], env=env, capture_output=True, text=True, timeout=60, check=False
         )
         assert done.returncode == 0, done.stderr
         file = run / "code-clause.txt"
@@ -695,6 +680,7 @@ class TestResolveRoutesNameTheClause:
         [
             pytest.param("modes/lint-qa-gate.md", 'subagent_type="foundry:qa-specialist"', id="qa-review-agent"),
             pytest.param("modes/lint-qa-gate.md", "2. Fix — apply fixes", id="qa-fix-agent"),
+            pytest.param("modes/lint-qa-gate.md", 'subagent_type="foundry:linting-expert"', id="qa-lint-agent"),
             pytest.param("modes/dispatch-prelude.md", '"Tests: only when', id="c1-brief"),
             pytest.param("modes/dispatch-phase2.md", "GUARD", id="item-agents"),
         ],
@@ -706,26 +692,76 @@ class TestResolveRoutesNameTheClause:
         assert all("pr-code-clause.txt" in line for line in hits)
 
 
-class TestEarlyAndVerifierRoutesRunNoUnclaused:
-    """Routes that run before or beside the recorded decision name the clause or run nothing."""
+class TestPromptsStateTheirExecutionRule:
+    """Each prompt that could run checkout code follows the recorded clause or forbids the run."""
 
-    def test_review_verifier_prompt_names_the_clause(self) -> None:
-        """The Step 4 verifier contract carries the clause rule, since it builds the prompt after Step 2 loaded."""
-        line = next(row for row in _lines(_REVIEW / "modes/post-agent.md") if row.startswith("Spawn verifier agent"))
-        assert "code-clause.txt" in line
-        assert "missing file" in line
+    @pytest.mark.parametrize(
+        ("relative", "anchor", "required"),
+        [
+            pytest.param(
+                "review/templates/agent-prompts.md",
+                "**Read-only preamble",
+                ("code-clause.txt", "missing file", "loads checkout code", "type checker"),
+                id="every-review-agent",
+            ),
+            pytest.param(
+                "review/templates/agent-prompts.md",
+                "**Agent 2",
+                ("clause file", "PR code not approved"),
+                id="targeted-tests",
+            ),
+            pytest.param(
+                "review/templates/agent-prompts.md",
+                "**Agent 3",
+                ("`$RUN_DIR/claim-bench.py`", "never run them yourself"),
+                id="benchmark-author",
+            ),
+            pytest.param("review/templates/agent-prompts.md", "**Agent 5", ("mypy", "clause"), id="static-analysis"),
+            pytest.param(
+                "review/templates/agent-prompts.md",
+                "**PR-code clause",
+                ("before spawning any Step 2 agent",),
+                id="clause-before-agents",
+            ),
+            pytest.param(
+                "review/modes/post-agent.md",
+                "Spawn verifier agent",
+                ("code-clause.txt", "missing file"),
+                id="verifier",
+            ),
+            pytest.param(
+                "resolve/modes/comment-dispatch.md",
+                "Apply the review comment below",
+                ("This run has no PR", "run directly"),
+                id="comment-brief",
+            ),
+        ],
+    )
+    def test_prompt_line_states_the_rule(self, relative: str, anchor: str, required: tuple[str, ...]) -> None:
+        """The one line that opens the prompt carries its execution rule, so an agent reads it before it acts."""
+        line = _line_starting(_SKILLS / relative, anchor)
+        assert [words for words in required if words not in line] == []
 
-    def test_conflict_resolver_runs_no_pr_code(self) -> None:
-        """The merge-conflict agent runs before the PR-code decision exists, so its prompt forbids any run."""
-        text = (_SKILLS / "resolve/modes/conflict-resolution.md").read_text(encoding="utf-8")
-        assert "Read-only for execution: run no tests and no PR code" in text
-
-    def test_qa_lint_names_the_clause(self) -> None:
-        """The lint agent follows the clause for checks that load project code."""
-        lines = _lines(_SKILLS / "resolve/modes/lint-qa-gate.md")
-        prompts = [line for line in lines if 'subagent_type="foundry:linting-expert"' in line]
-        assert prompts
-        assert all("pr-code-clause.txt" in line for line in prompts)
+    @pytest.mark.parametrize(
+        ("relative", "required"),
+        [
+            pytest.param(
+                "resolve/modes/conflict-resolution.md",
+                ("Read-only for execution: run no tests and no PR code",),
+                id="conflict-resolver",
+            ),
+            pytest.param("review/modes/post-agent.md", ("Run no PR code", "code-clause.txt"), id="consolidator"),
+            pytest.param(
+                "review/templates/consolidator-prompt.md",
+                ("Never write or repair `lineup.md`",),
+                id="consolidator-write-scope",
+            ),
+            pytest.param("review/templates/agent-prompts.md", ("code-user-choice.txt",), id="explicit-approval-input"),
+        ],
+    )
+    def test_some_line_states_the_rule(self, relative: str, required: tuple[str, ...]) -> None:
+        """One line of the file holds the whole statement: the limit and, where there is one, the file it follows."""
+        assert any(all(words in line for words in required) for line in _lines(_SKILLS / relative))
 
 
 @pytest.mark.skipif(_BASH is None, reason="The reconcile line is a Bash block line")
@@ -753,11 +789,19 @@ class TestResolveStepEightReconcile:
             "CLAUDE_PLUGIN_ROOT": str(_SKILLS.parent),
         }
         script = "\n".join(lines[start:end])
-        done = subprocess.run([_BASH, "-c", script], env=env, capture_output=True, text=True, timeout=20, check=False)
+        done = subprocess.run([_BASH, "-c", script], env=env, capture_output=True, text=True, timeout=60, check=False)
         assert done.returncode == 0, done.stderr
         return (impl / "pr-code-clause.txt").read_text(encoding="utf-8")
 
-    @pytest.mark.parametrize("sentinel", ["true", None, "", "maybe"], ids=["fork", "missing", "empty", "unexpected"])
+    @pytest.mark.parametrize(
+        "sentinel",
+        [
+            pytest.param("true", id="fork"),
+            pytest.param(None, id="missing"),
+            pytest.param("", id="empty"),
+            pytest.param("maybe", id="unexpected"),
+        ],
+    )
     def test_direct_clause_is_replaced_without_the_same_repo_answer(self, tmp_path: Path, sentinel: str | None) -> None:
         """A direct-run clause written for anything but a recorded same-repo answer becomes the refusal."""
         assert self._run(tmp_path, sentinel, _DIRECT + "\n") == _RESOLVE_REFUSAL + "\n"
@@ -766,7 +810,9 @@ class TestResolveStepEightReconcile:
         """The recorded same-repo answer leaves the direct clause alone."""
         assert self._run(tmp_path, "false", _DIRECT + "\n") == _DIRECT + "\n"
 
-    @pytest.mark.parametrize("clause", [_GUARDED + "\n", _RESOLVE_REFUSAL + "\n"], ids=["guarded", "refusal"])
+    @pytest.mark.parametrize(
+        "clause", [pytest.param(_GUARDED + "\n", id="guarded"), pytest.param(_RESOLVE_REFUSAL + "\n", id="refusal")]
+    )
     def test_other_clauses_are_kept(self, tmp_path: Path, clause: str) -> None:
         """Guarded and refusal clauses are the parent's own decision and stay for a fork."""
         assert self._run(tmp_path, "true", clause) == clause
@@ -844,32 +890,9 @@ class TestEverySpawnSiteStatesItsExecutionRule:
                         offenders.append(f"{folder}/modes/{path.name}:{number}")
         assert offenders == []
 
-    def test_comment_brief_carries_the_run_text(self) -> None:
-        """The comment-impl exemption holds only while the brief it reads says how the fix runs tests."""
-        brief = _line_starting(_SKILLS / "resolve/modes/comment-dispatch.md", "Apply the review comment below")
-        assert "This run has no PR" in brief
-        assert "run directly" in brief or "tests run directly" in brief
-
 
 class TestCheckoutCodeLoadsAreGated:
     """The clause covers anything that loads checkout code, not only test, probe and overlay runs."""
-
-    def test_review_preamble_names_the_property(self) -> None:
-        """The dimension-agent preamble gates type checkers, build backends and exports, not just tests."""
-        preamble = _line_starting(_REVIEW / "templates/agent-prompts.md", "**Read-only preamble")
-        assert "loads checkout code" in preamble
-        assert "type checker" in preamble
-
-    def test_static_analysis_agent_follows_the_clause(self) -> None:
-        """Agent 5 runs mypy, which can load a plugin file the PR adds, so it follows the clause."""
-        agent = _line_starting(_REVIEW / "templates/agent-prompts.md", "**Agent 5")
-        assert "mypy" in agent
-        assert "clause" in agent
-
-    def test_review_consolidator_runs_no_pr_code_unclaused(self) -> None:
-        """The consolidator prompt names the clause, since its protocol permits bounded real execution."""
-        rows = _lines(_REVIEW / "modes/post-agent.md")
-        assert any("Run no PR code" in row and "code-clause.txt" in row for row in rows)
 
     @pytest.mark.parametrize(
         ("name", "anchor"),

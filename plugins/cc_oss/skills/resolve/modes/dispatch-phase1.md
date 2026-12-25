@@ -77,7 +77,7 @@ IFS= read -r PR_NUMBER < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" 2>/dev/null
 # no-PR report mode never runs Step 4, so a PR head oid left from an earlier run must not be compared
 case "$PR_NUMBER" in ''|n/a|*[!0-9]*) PR_HEAD_OID="" ;; esac
 if [ -f "$REPORT_FILE" ]; then
-    python -I "$PLUGIN_ROOT/bin/merge_action_items.py" --items "$IMPL_DIR/action-items.jsonl" --recheck-verdicts --review-dir "$(dirname "$REPORT_FILE")" --current-head "$PR_HEAD_OID" || exit 1  # timeout: 15000
+    python -I "$PLUGIN_ROOT/bin/merge_action_items.py" --items "$IMPL_DIR/action-items.jsonl" --recheck-verdicts --review-dir "$(dirname "$REPORT_FILE")" --current-head "$PR_HEAD_OID" || exit 1  # timeout: 600000
 else
     echo "→ no review report consumed — no verdicts to re-check"
 fi
@@ -197,7 +197,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing"; exit 1; }
 # challenger signal only (envelope field or anchored Cross-Check line), never prose; helper globs, so zsh never aborts
-_CH_FAULT=$(python -I "$PLUGIN_ROOT/bin/bridge_quota_check.py" --challenger "$IMPL_DIR" 'challenge-verdicts-*.json') || _CH_FAULT=none  # timeout: 15000
+_CH_FAULT=$(python -I "$PLUGIN_ROOT/bin/bridge_quota_check.py" --challenger "$IMPL_DIR" 'challenge-verdicts-*.json') || _CH_FAULT=none  # timeout: 45000
 # a C1 marker keeps its item id: the partial-edit handoff reads it
 if [ "$_CH_FAULT" = quota-exhausted ] && [ ! -e "$IMPL_DIR/c1-quota-blocked.txt" ]; then python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/c1-quota-blocked.txt" "codex-blocked:quota source=challenger" || exit $?; fi
 if [ -e "$IMPL_DIR/c1-quota-blocked.txt" ]; then echo "CHALLENGER_CODEX=off — codex-blocked:quota this run: end every later foundry:challenger prompt with --no-codex; no C1 call"; else echo "CHALLENGER_QUOTA=none"; fi

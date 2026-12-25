@@ -262,10 +262,10 @@ class TestRunJqWriteErrorPaths:
 
     @mock.patch("_path_executable.find_on_path", autospec=True, return_value=str(Path.cwd() / "jq.cmd"))
     @mock.patch("jq_write.run_bounded", autospec=True, side_effect=subprocess.TimeoutExpired("jq", 30))
-    def test_windows_batch_timeout_preserves_target(self, run, lookup, json_target, monkeypatch) -> None:
+    @mock.patch.object(jq_write.sys, "platform", "win32")
+    def test_windows_batch_timeout_preserves_target(self, run, lookup, json_target) -> None:
         """A batch launch receives quoted arguments and a timeout cannot publish partial output."""
         target = json_target({})
-        monkeypatch.setattr(jq_write.sys, "platform", "win32")
         assert jq_write._run_jq_into(target, target, ".", []) == 2
         assert run.call_args.args[0] == f'"{lookup.return_value}" "." "{target}"'
         assert target.read_bytes() == b"{}"
@@ -509,16 +509,16 @@ class TestTempFileIsPrivate:
         assert json.loads(target.read_text(encoding="utf-8")) == {"x": 2}
 
     @mock.patch.object(jq_write, "run_bounded", autospec=True, return_value=_fake_jq("{}\n"))
+    @mock.patch.object(os, "replace", wraps=os.replace)
     def test_temp_file_sits_beside_target_under_another_name(
-        self, run, lookup, json_target: Callable[[object], Path]
+        self, replace, run, lookup, json_target: Callable[[object], Path]
     ) -> None:
         """The temp file shares the target's directory (same filesystem for the rename) but not its fixed ``.tmp`` name.
 
         Staying on the target's filesystem keeps the final replace atomic.
         """
         target = json_target({})
-        with mock.patch.object(os, "replace", wraps=os.replace) as replace:
-            rc = jq_write.run_jq_write(target, ".", [])
+        rc = jq_write.run_jq_write(target, ".", [])
         names = [str(call.args[0]) for call in replace.call_args_list]
 
         assert rc == 0
@@ -526,15 +526,17 @@ class TestTempFileIsPrivate:
         assert names[0] != str(target.parent / "obj.json.tmp")
 
     @mock.patch.object(jq_write, "run_bounded", autospec=True, return_value=_fake_jq("{}\n"))
-    def test_two_calls_use_different_temp_names(self, run, lookup, json_target: Callable[[object], Path]) -> None:
+    @mock.patch.object(os, "replace", wraps=os.replace)
+    def test_two_calls_use_different_temp_names(
+        self, replace, run, lookup, json_target: Callable[[object], Path]
+    ) -> None:
         """Back-to-back calls on one target never reuse a temp name, which is what keeps concurrent calls apart.
 
         Two calls stand in for two concurrent writers: a name collision here is the truncation race.
         """
         target = json_target({})
-        with mock.patch.object(os, "replace", wraps=os.replace) as replace:
-            assert jq_write.run_jq_write(target, ".", []) == 0
-            assert jq_write.run_jq_write(target, ".", []) == 0
+        assert jq_write.run_jq_write(target, ".", []) == 0
+        assert jq_write.run_jq_write(target, ".", []) == 0
         assert len({call.args[0] for call in replace.call_args_list}) == 2
 
     @mock.patch.object(jq_write, "run_bounded", autospec=True, return_value=_fake_jq("{}\n"))

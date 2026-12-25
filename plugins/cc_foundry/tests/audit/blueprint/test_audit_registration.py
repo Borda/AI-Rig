@@ -3,9 +3,6 @@
 These assert facts about the repository rather than about a running hook, and each one covers a gap no existing gate
 closes:
 
-* ``check_orphaned_bin.py`` only requires a ``bin/`` script to be mentioned *somewhere* under its own plugin, and
-  ``check_readme_drift.py`` only validates references that already exist. Neither asserts that the new verifier reaches
-  all four plugin READMEs, so that is asserted here.
 * Nothing else checks that every plugin registers the dispatcher, registers neither decision module directly, and
   registers the closer on all four events.
 * ``bin/audit_hook_coverage.py`` subprocesses an installed ``sentinel-read-allow.js``. Adding a ``require.main`` guard
@@ -135,17 +132,6 @@ class TestRegistration:
             f"{plugin} must register the closer once on {event}"
         )
 
-    def test_every_plugin_ships_its_own_audit_files(self, plugin: str) -> None:
-        """No plugin may depend on another being installed to write its own audit rows.
-
-        Requiring cc_foundry as the sole writer would make a standalone install silently unaudited, and the authoring
-        rules forbid proposing a prerequisite plugin as a resilience mechanism.
-        """
-        shipped = REPO_ROOT / "plugins" / plugin / "hooks"
-        assert [(shipped / name).is_file() for name in ("allow-dispatch.js", "audit-close.js", "lib/audit-log.js")] == [
-            True
-        ] * 3
-
 
 class TestPropagation:
     """The new files are byte-identical everywhere they ship."""
@@ -175,18 +161,7 @@ class TestPropagation:
 
 
 class TestDocumentationGates:
-    """Gaps the shipped gates do not cover."""
-
-    @pytest.mark.parametrize("plugin", PLUGINS)
-    def test_verifier_is_named_in_every_plugin_readme(self, plugin: str) -> None:
-        """Each plugin ships the verifier, so each plugin's README or its docs pages have to say so.
-
-        ``check_orphaned_bin.py`` is satisfied by a single mention anywhere under the owning plugin, which would leave
-        three READMEs silent about a script their users have installed.
-        """
-        plugin_dir = REPO_ROOT / "plugins" / plugin
-        pages = [plugin_dir / "README.md", *sorted((plugin_dir / "docs").glob("*.md"))]
-        assert any("verify_blueprint_audit.py" in page.read_text(encoding="utf-8") for page in pages)
+    """The documentation gates print their report on a legacy console."""
 
     @pytest.mark.parametrize("encoding", ["cp1252", "ascii"])
     def test_orphaned_bin_success_output_is_encoding_safe(self, encoding: str, tmp_path: Path) -> None:

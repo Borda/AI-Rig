@@ -90,8 +90,8 @@ _DEFAULT_MARKER = "borda-ai-rig/foundry/"
 #: unconditional loading nor ``paths:`` frontmatter matching.
 _RULE_PREFIX = "foundry-"
 
-#: Marker is used in substring matches against `readlink` output (see
-#: `_is_foundry_managed`). Restricting to filesystem-safe characters prevents a
+#: The marker is accepted for the shared CLI interface and authorises nothing: ownership
+#: is proved by path lineage. Restricting to filesystem-safe characters prevents a
 #: caller from sneaking shell metacharacters or path traversal sequences past
 #: downstream consumers that may interpret matches loosely.
 _MARKER_ALLOWED = re.compile(r"[A-Za-z0-9_/.-]+")
@@ -250,35 +250,6 @@ def _readlink(path: Path) -> str | None:
         return _strip_extended_prefix(os.readlink(path))
     except OSError:
         return None
-
-
-def _is_foundry_managed(target: str, marker: str) -> bool:
-    """Check whether a link target contains the Foundry ownership marker.
-
-    The marker is written with forward slashes (``borda-ai-rig/foundry/``), so a
-    native Windows target spelled with backslashes never matched it and both
-    unconditional purge scopes silently did nothing. The separator-normalised
-    form is tested as well; the raw test is kept first so a POSIX path
-    containing a literal backslash cannot change meaning.
-
-    Args:
-        target: ``readlink`` output (link's stored target, not resolved).
-        marker: Substring identifying foundry-owned paths.
-
-    Returns:
-        True iff ``marker`` appears in ``target``, with either separator style.
-
-    Examples:
-        >>> target = "/home/x/.claude/plugins/cache/borda-ai-rig/foundry/0.17.0/rules/x.md"
-        >>> _is_foundry_managed(target, "borda-ai-rig/foundry/")
-        True
-        >>> target = "C:\\\\Users\\\\x\\\\cache\\\\borda-ai-rig\\\\foundry\\\\0.40.0\\\\skills\\\\a"
-        >>> _is_foundry_managed(target, "borda-ai-rig/foundry/")
-        True
-        >>> _is_foundry_managed("/home/x/local/file.md", "borda-ai-rig/foundry/")
-        False
-    """
-    return marker in target or marker in target.replace("\\", "/")
 
 
 def _is_current(target: str, plugin_root: Path) -> bool:

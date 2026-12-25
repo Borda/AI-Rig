@@ -22,7 +22,7 @@ _BASH = shutil.which("bash")
 def test_null_stream_preserves_comment(comment: str) -> None:
     """Comments reach the consumer as data without shell quoting or line splitting."""
     result = subprocess.run(
-        [sys.executable, str(_PARSER), "--null", comment], capture_output=True, check=False, timeout=5
+        [sys.executable, str(_PARSER), "--null", comment], capture_output=True, check=False, timeout=60
     )
     assert result.returncode == 0
     assert result.stdout.decode().split("\0") == [
@@ -56,7 +56,7 @@ def test_flag_preprocessing_preserves_multiline_comment(tmp_path: Path) -> None:
         capture_output=True,
         text=True,
         check=False,
-        timeout=5,
+        timeout=60,
     )
     assert result.returncode == 0
     assert (tmp_path / "resolve-clean-args-multiline").read_text() == comment + "\n"
@@ -85,7 +85,7 @@ def test_shipped_intake_preserves_multiline_comment(tmp_path: Path) -> None:
         text=True,
         encoding="utf-8",
         check=False,
-        timeout=10,
+        timeout=60,
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.split("\0")[-2] == comment

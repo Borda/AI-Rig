@@ -703,8 +703,11 @@ def row_shape_error(row: object) -> str | None:
     ):
         return "tool_use.name must be a string"
     usage = message.get("usage")
-    if usage is None:
-        return None
+    return None if usage is None else _usage_shape_error(usage)
+
+
+def _usage_shape_error(usage: object) -> str | None:
+    """Name the first malformed field of a message's usage, its per-iteration entries included."""
     if not isinstance(usage, dict):
         return "message.usage must be an object"
     iterations = usage.get("iterations")
@@ -1407,7 +1410,7 @@ def _session_date_lines(session: Session) -> list[str]:
     ]
 
 
-def render_session_detail(session: Session, *, top_n: int, every: int = 10) -> list[str]:
+def render_session_detail(session: Session, *, top_n: int) -> list[str]:
     """Render cost buckets, cache rebuilds and the agent roster for a whole session."""
     lines = [
         "## Tokens & cost",

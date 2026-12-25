@@ -27,9 +27,9 @@ import re
 from pathlib import Path
 
 import pytest
+from _repo_files import PLUGINS_DIR, plugin_files
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-PLUGINS_DIR = REPO_ROOT / "plugins"
+REPO_ROOT = PLUGINS_DIR.parent
 
 #: Reviewed spawn sites allowed to pass worktree isolation, as (repo-relative file, ``subagent_type`` value) pairs.
 #: Each one is a parallel or speculative writer whose orchestrator transplants the result back into its own tree.
@@ -114,7 +114,7 @@ def _documented_isolated_spawns() -> set[tuple[str, str]]:
     Returns:
         ``(repo-relative POSIX path, subagent_type)`` pairs, one per isolated ``Agent(...)`` line.
     """
-    shipped = (path for path in PLUGINS_DIR.rglob("*.md") if "tests" not in path.relative_to(PLUGINS_DIR).parts)
+    shipped = (path for path in plugin_files("*.md") if "tests" not in path.relative_to(PLUGINS_DIR).parts)
     return {
         (path.relative_to(REPO_ROOT).as_posix(), subagent)
         for path in shipped

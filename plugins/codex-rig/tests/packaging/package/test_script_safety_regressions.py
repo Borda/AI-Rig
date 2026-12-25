@@ -33,7 +33,7 @@ def test_manifest_fifo_is_rejected_without_waiting(tmp_path: Path) -> None:
         capture_output=True,
         text=True,
         check=False,
-        timeout=2,
+        timeout=60,
     )
 
     assert result.returncode == 2

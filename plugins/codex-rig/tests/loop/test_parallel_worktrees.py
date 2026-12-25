@@ -22,6 +22,7 @@ from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+from unittest import mock
 
 import pytest
 from _artifact_files import read_json
@@ -684,6 +685,37 @@ class TestCodeRemediateOverlap:
         application = lifecycle.apply_code_remediate_source(state_path=state_path)
         assert application["applied_paths"] == ["bucket-a.txt"]
         assert _read(repository / "bucket-a.txt") == "".join(expected)
+
+    def test_expired_patch_command_is_not_recorded_as_conflict(
+        self, lifecycle: ModuleType, tmp_path: Path, repository_templates: RepositoryTemplates
+    ) -> None:
+        """Report a patch command stopped at its time limit as a failure, not as a conflict to reconcile.
+
+        Both buckets own the same file, so a failed second patch normally asks the parent for a resolution. A command
+        that was stopped proves no conflict: integration fails with the time limit as its reason.
+        """
+        plan_path, approval_path, _ = _overlapping_code_remediate_plan(tmp_path, repository_templates, "baseline-a\n")
+        state_path = plan_path.parent / "production-lifecycle.json"
+        state = _prepare_remediation(lifecycle, tmp_path, plan_path, approval_path)
+        _write_in_worktrees(tmp_path, state, ["bucket-a.txt"] * 2, CHILD_EDITS)
+        handovers = _create_handovers(lifecycle, state_path, state, "Completed shared-file edit.")
+        lifecycle.join_child_handovers(state_path=state_path, handovers=handovers)
+        second_patch = _collect_all(lifecycle, state_path, state)[1]["patch_path"]
+        real_run = lifecycle.run_bounded
+
+        def expire_second_patch(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+            """Stop the command that checks the second patch and run every other one."""
+            if "apply" in command and Path(command[-1]).name == Path(str(second_patch)).name:
+                raise subprocess.TimeoutExpired(command, 1)
+            return real_run(command, **kwargs)
+
+        with (
+            mock.patch.object(lifecycle, "run_bounded", autospec=True, side_effect=expire_second_patch),
+            pytest.raises(lifecycle.PilotError, match=r"^git-command-timed-out:apply$"),
+        ):
+            lifecycle.integrate_write_pilot(state_path=state_path)
+
+        assert read_json(state_path)["integration_status"] == "failed"
 
     def test_conflicting_edits_require_recorded_parent_reconciliation(
         self, lifecycle: ModuleType, tmp_path: Path, repository_templates: RepositoryTemplates

@@ -11,6 +11,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from _limits import HANG_LIMIT
 
 SHELL_GIT = Path(__file__).resolve().parents[3] / "hooks" / "lib" / "shell-git.js"
 NODE = shutil.which("node")
@@ -27,7 +28,7 @@ PROBE = (
 def _read(command: str) -> dict:
     """Lex `command` with the git target and return what the lexer reported."""
     proc = subprocess.run(
-        [NODE, "-e", PROBE, str(SHELL_GIT), command], capture_output=True, text=True, check=True, timeout=30
+        [NODE, "-e", PROBE, str(SHELL_GIT), command], capture_output=True, text=True, check=True, timeout=HANG_LIMIT
     )
     return json.loads(proc.stdout)
 

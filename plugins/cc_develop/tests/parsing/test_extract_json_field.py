@@ -101,14 +101,6 @@ class TestRecoverJsonObject:
         """
         assert recover_json_object(text) is None
 
-    @pytest.mark.parametrize("alias", [".", "_object", ""])
-    def test_whole_object_alias_is_registered(self, alias: str) -> None:
-        """Whole-object aliases (``.``, ``_object``, empty) are in the alias set the CLI consults.
-
-        The CLI treats these field names as "print the full object"; dropping one silently turns it into a lookup.
-        """
-        assert alias in extract_json_field._WHOLE_OBJECT_ALIASES
-
 
 class TestFormatField:
     """Each JSON value type prints in the form shell callers expect."""
@@ -159,7 +151,7 @@ class TestMain:
         rc = extract_json_field.main([field, text])
         assert (rc, capsys.readouterr().out.strip()) == (0, expected)
 
-    @pytest.mark.parametrize("alias", [".", "_object"])
+    @pytest.mark.parametrize("alias", [".", "_object", ""])
     def test_whole_object_alias_prints_compact_json(self, alias: str, capsys: pytest.CaptureFixture[str]) -> None:
         """Whole-object aliases print compact JSON of the full recovered object.
 

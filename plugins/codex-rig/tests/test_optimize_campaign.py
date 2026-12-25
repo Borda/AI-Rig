@@ -293,7 +293,7 @@ def test_corrupt_history_and_exhausted_budget_stop_resume(campaign: tuple[Path, 
 
 def reconstruct_fixture_source(repo: Path, variant: Path, config: Path) -> None:
     """Rebuild regular-file fixture source from retained Git patches and exact raw identity."""
-    names = set(json.loads(config.read_text())["scope_files"])
+    names = set(json.loads(config.read_text(encoding="utf-8"))["scope_files"])
     for arguments in (("ls-tree", "-r", "--name-only", "-z", "HEAD"), ("ls-files", "-z")):
         names.update(os.fsdecode(name) for name in git_bytes(repo, *arguments).split(b"\0") if name)
     retained: dict[str, tuple[bytes, int] | None] = {}

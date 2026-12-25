@@ -59,7 +59,7 @@ DEFAULT_TIMEOUTS = {"implement": 600.0, "advise": 120.0, "review": 300.0}
 MAX_TIMEOUT_SECONDS_BY_VERB = {"implement": 1200.0, "advise": 350.0, "review": 350.0}
 #: Maximum unresolved detached jobs admitted in one workspace, including stalled supervisors.
 MAX_BACKGROUND_JOBS = 4
-#: Maximum wait for another process to finish its optional health-ledger write.
+#: Seconds a call waits for another process's health-ledger write even when it has no time left.
 HEALTH_LOCK_TIMEOUT_SECONDS = 2.0
 #: Envelope fields returned to the caller, in order; every child answer must supply all of them.
 CORE_FIELDS = ("status", "verdict", "findings", "files_touched", "remaining", "blockers")
@@ -93,6 +93,20 @@ CLEANUP_GRACE_SECONDS = 2.0
 CLEANUP_POLL_SECONDS = 0.01
 #: Seconds allowed for all child output-reader threads to finish during one join attempt.
 OUTPUT_READER_JOIN_SECONDS = 2.0
+#: Seconds an ended child's readers may go without new output, while its attempt has time left, before a surviving
+#: descendant is taken to hold the pipe open.
+OUTPUT_QUIET_SECONDS = 10.0
+#: Longest total wait for the readers of one ended child, however much output still arrives.
+OUTPUT_DRAIN_SECONDS = 60.0
+#: Seconds per attempt reserved after the hard cutoff for stopping the child and draining its output. Windows needs the
+#: most: 5 s for taskkill, 2 s to reap the leader and 2 s to join the readers after a stop at the cutoff; 2 s to join,
+#: 5 s for taskkill and 2 s to join again when the leader exits right at the cutoff, already reaped.
+TERMINATION_DRAIN_SECONDS = 9.0
+#: Longest wait for one of the bridge's own steps around the peer while the call has time left.
+OWN_STEP_SECONDS = 30.0
+#: Seconds the ``git status`` before a write peer may take at no cost to the peer, and the one after it always gets.
+GIT_BEFORE_SECONDS = 8.0
+GIT_AFTER_SECONDS = 10.0
 # The prompt reaches the peer on stdin, so no process argument limit applies to it. These caps bound what one call
 # sends to the provider and stores in a job record.
 #: Largest task text, in UTF-8 bytes, a request may carry before it is rejected as over the transport budget.
@@ -445,6 +459,48 @@ def _validate_string_list(value: Any, field: str) -> None:
         raise ValueError(f"model result {field} must contain strings")
 
 
+def _validate_partial_output(value: dict[str, Any]) -> None:
+    """Admit a partial-output fragment only when it is bounded UTF-8 text from a blocked Codex child."""
+    fragment = value["partial_output"]
+    if not isinstance(fragment, str):
+        raise ValueError("partial_output must be a UTF-8 string of at most 4 KiB")
+    try:
+        fragment_size = len(fragment.encode("utf-8"))
+    except UnicodeEncodeError as error:
+        raise ValueError("partial_output must be valid UTF-8") from error
+    if fragment_size > MAX_CHILD_FRAGMENT_BYTES:
+        raise ValueError("partial_output must be a UTF-8 string of at most 4 KiB")
+    if value["status"] != "blocked" or value["direction"] != "claude_to_codex":
+        raise ValueError("partial_output is only an unverified fragment from a blocked Codex child")
+
+
+def _is_measure(value: Any) -> bool:
+    """Report whether a value is a finite, non-negative number that every JSON reader accepts.
+
+    Examples:
+        >>> [_is_measure(value) for value in (0, 2.5, True, -1, float("nan"), float("inf"), 10**400)]
+        [True, True, False, False, False, False, False]
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value) and value >= 0
+    except OverflowError:  # an integer beyond the float range
+        return False
+
+
+def _validate_observed_metrics(value: dict[str, Any]) -> None:
+    """Check the depth, duration, cost and token counts a public envelope reports."""
+    if isinstance(value["depth"], bool) or not isinstance(value["depth"], int) or value["depth"] < 0:
+        raise ValueError("public envelope depth must be a non-negative integer")
+    if not _is_measure(value["duration_seconds"]):
+        raise ValueError("public envelope duration_seconds must be finite and non-negative")
+    if value["cost"] is not None and not _is_measure(value["cost"]):
+        raise ValueError("public envelope cost must be null or finite and non-negative")
+    if not isinstance(value["tokens"], dict) or not all(map(_is_measure, value["tokens"].values())):
+        raise ValueError("public envelope tokens must be a mapping of finite non-negative numbers")
+
+
 def validate_envelope(value: Any) -> dict[str, Any]:
     """Validate and return the public harness-enriched result envelope.
 
@@ -480,34 +536,8 @@ def validate_envelope(value: Any) -> dict[str, Any]:
     }:
         raise ValueError("public envelope has unsupported routing metadata")
     if "partial_output" in value:
-        fragment = value["partial_output"]
-        if not isinstance(fragment, str):
-            raise ValueError("partial_output must be a UTF-8 string of at most 4 KiB")
-        try:
-            fragment_size = len(fragment.encode("utf-8"))
-        except UnicodeEncodeError as error:
-            raise ValueError("partial_output must be valid UTF-8") from error
-        if fragment_size > MAX_CHILD_FRAGMENT_BYTES:
-            raise ValueError("partial_output must be a UTF-8 string of at most 4 KiB")
-        if value["status"] != "blocked" or value["direction"] != "claude_to_codex":
-            raise ValueError("partial_output is only an unverified fragment from a blocked Codex child")
-    if isinstance(value["depth"], bool) or not isinstance(value["depth"], int) or value["depth"] < 0:
-        raise ValueError("public envelope depth must be a non-negative integer")
-    if (
-        isinstance(value["duration_seconds"], bool)
-        or not isinstance(value["duration_seconds"], (int, float))
-        or value["duration_seconds"] < 0
-    ):
-        raise ValueError("public envelope duration_seconds must be non-negative")
-    if value["cost"] is not None and (
-        isinstance(value["cost"], bool) or not isinstance(value["cost"], (int, float)) or value["cost"] < 0
-    ):
-        raise ValueError("public envelope cost must be null or non-negative")
-    if not isinstance(value["tokens"], dict) or not all(
-        not isinstance(token, bool) and isinstance(token, (int, float)) and token >= 0
-        for token in value["tokens"].values()
-    ):
-        raise ValueError("public envelope tokens must be a mapping of non-negative numbers")
+        _validate_partial_output(value)
+    _validate_observed_metrics(value)
     for field in ("model", "effort", "run_id", "transcript_path"):
         if not isinstance(value[field], str) or not value[field]:
             raise ValueError(f"public envelope {field} must be a non-empty string")
@@ -910,7 +940,7 @@ def _lower_effort_retry(request: Request, budget: float) -> Request | None:
     retry_effort = _lower_effort(request.effort, request.supported_efforts)
     if retry_effort is None:
         return None
-    retry = Request(**{**request.__dict__, "timeout_seconds": budget, "effort": retry_effort})
+    retry = replace(request, timeout_seconds=budget, effort=retry_effort)
     try:
         validate_request_transport_budget(retry)
     except ValueError:
@@ -935,6 +965,9 @@ def run_request(
     """
     started = time.monotonic()
     started_at = time.time()
+    # The bound callers plan with: the hard cutoff of every attempt plus the reserve for stopping it.
+    attempts = 1 if _is_write_verb(request.verb) else 2
+    call_end = started + attempts * (request.timeout_seconds * CHILD_TIMEOUT_MULTIPLIER + TERMINATION_DRAIN_SECONDS)
     observations: list[dict[str, Any]] = []
     warnings: dict[str, str] = {}
     guarded = _is_write_verb(request.verb) and _attempt == 0
@@ -948,6 +981,7 @@ def run_request(
         _job_path=_job_path,
         _observations=observations,
         _warnings=warnings,
+        _call_end=call_end,
     )
     # after the peer's own findings: callers read findings[0] as the peer's answer
     envelope["findings"].extend(warnings.values())
@@ -980,6 +1014,7 @@ def run_request(
             elapsed_seconds=time.monotonic() - started,
             telemetry={**_runtime_identity(), "attempts": observations},
             round_trip=round_trip,
+            call_end=call_end,
         )
     return envelope
 
@@ -994,6 +1029,7 @@ def _run_request_attempt(
     _job_path: Path | None = None,
     _observations: list[dict[str, Any]] | None = None,
     _warnings: dict[str, str] | None = None,
+    _call_end: float | None = None,
 ) -> dict[str, Any]:
     """Run one attempt of :func:`run_request`, including its bounded lower-effort retry."""
     if not math.isfinite(request.timeout_seconds) or request.timeout_seconds <= 0:
@@ -1007,7 +1043,7 @@ def _run_request_attempt(
         # A corrupted depth variable or negative caller depth must surface as
         # a structured result, not as an opaque transport error; the envelope
         # itself needs a valid depth, so the rejected value is clamped there.
-        reportable = Request(**{**request.__dict__, "depth": max(request.depth, 0)})
+        reportable = replace(request, depth=max(request.depth, 0))
         return _terminal_envelope(
             _unstarted_context(reportable, paths),
             "blocked",
@@ -1024,7 +1060,7 @@ def _run_request_attempt(
         return _terminal_envelope(
             _unstarted_context(request, paths), "blocked", str(error), null_reason=ConfidenceNullReason.INVALID_REQUEST
         )
-    effective_request = Request(**{**request.__dict__, "effort": effective_effort})
+    effective_request = replace(request, effort=effective_effort)
     schema_path = Path(__file__).resolve().parents[1] / "schemas" / "envelope.schema.json"
     command = (
         build_codex_argv(effective_request, schema_path)
@@ -1057,7 +1093,7 @@ def _run_request_attempt(
                 null_reason=ConfidenceNullReason.REFUSED,
             )
         # from here on the request describes the child: its prompt, cutoff, retries and incidents use what remains
-        effective_request = Request(**{**effective_request.__dict__, "timeout_seconds": float(remaining)})
+        effective_request = replace(effective_request, timeout_seconds=float(remaining))
         try:
             # the budget renders with ``{:g}``, whose length is not monotone (1e+06 vs 999998), so the shorter budget
             # can still lengthen the prompt past the transport cap; a retry revalidates and would raise there
@@ -1072,8 +1108,17 @@ def _run_request_attempt(
             )
         command = build_codex_argv(effective_request, schema_path)
     child_budget = effective_request.timeout_seconds
-    before_delta = _workspace_state(effective_request.workspace) if _is_write_verb(effective_request.verb) else None
     child_cutoff = child_budget * CHILD_TIMEOUT_MULTIPLIER
+    before_delta = None
+    if _is_write_verb(effective_request.verb):
+        snapshot_started = time.monotonic()
+        reserve = child_cutoff - child_budget
+        before_delta = _workspace_state(
+            effective_request.workspace, min(OWN_STEP_SECONDS, GIT_BEFORE_SECONDS + reserve)
+        )
+        # A slow snapshot is paid from the reserve above the soft budget, so the end of the call does not move.
+        overrun = max(0.0, time.monotonic() - snapshot_started - GIT_BEFORE_SECONDS)
+        child_cutoff = max(child_budget, child_cutoff - overrun)
     started = time.monotonic()
     attempt_started_at = time.time()
     if _job_path is None:
@@ -1132,7 +1177,8 @@ def _run_request_attempt(
         """Report the write verb's observed workspace changes; ``None`` when no delta was computed."""
         if not _is_write_verb(effective_request.verb):
             return None
-        return _workspace_delta(before_delta, effective_request.workspace, event_info.touched)
+        seconds = _own_step_seconds(GIT_AFTER_SECONDS, _call_end)
+        return _workspace_delta(before_delta, effective_request.workspace, event_info.touched, seconds)
 
     if outcome.output_limited:
         return _terminal_envelope(
@@ -1178,6 +1224,7 @@ def _run_request_attempt(
                 _job_path=_job_path,
                 _observations=_observations,
                 _warnings=_warnings,
+                _call_end=_call_end,
             )
         classified = (
             (failure_line(event_info.failure, failure_kind, effective_request.direction),)
@@ -1254,6 +1301,7 @@ def _run_request_attempt(
                 _job_path=_job_path,
                 _observations=_observations,
                 _warnings=_warnings,
+                _call_end=_call_end,
             )
         return _provider_stop_envelope(
             observed, event_info, failure_kind, reason, _delta(), _prior_incident, returncode
@@ -1493,6 +1541,7 @@ class _ChildOutputBuffer:
     pending_stdout: bytearray = dataclass_field(default_factory=bytearray)
     pending_record_limit: int = MAX_CHILD_RECORD_BYTES
     captured_bytes: int = 0
+    received_chunks: int = 0
     last_agent_message: str | None = None
     output_limited: threading.Event = dataclass_field(default_factory=threading.Event)
     finalized: threading.Event = dataclass_field(default_factory=threading.Event)
@@ -1501,6 +1550,7 @@ class _ChildOutputBuffer:
     def append(self, stream: str, chunk: bytes) -> None:
         """Compact complete stdout records and enforce the retained-output budget."""
         with self.lock:
+            self.received_chunks += 1
             if self.finalized.is_set() or self.output_limited.is_set():
                 return
             if stream == "stderr":
@@ -1810,19 +1860,23 @@ def _wait_for_child(
     """Supervise one running child until capture overflow, cancellation, the hard cutoff, or its own exit.
 
     Returns whether the cutoff was reached, the cooperative-cancellation reason when there is one, whether both output
-    readers drained inside the cleanup grace, and whether this call already terminated the child's process group. The
-    last flag lets the caller skip a second group signal: once the group is gone and its leader reaped, its id can be
-    recycled, and a repeated signal could reach an unrelated process group.
+    readers drained, and whether this call already terminated the child's process group. The last flag lets the caller
+    skip a second group signal: once the group is gone and its leader reaped, its id can be recycled, and a repeated
+    signal could reach an unrelated process group.
+
+    A child that exits by itself may be drained until the cutoff it was allowed to run to, and a stopped child until the
+    end of the stop reserve, so neither wait moves the end of the attempt.
     """
+    attempt_end = deadline + TERMINATION_DRAIN_SECONDS
     while True:
         if output.output_limited.is_set():
             _terminate_process_group(process)
-            return False, None, _finish_output_readers(readers), True
+            return False, None, _drain_output(readers, output, attempt_end), True
         if job_path is not None and _job_cancel_requested(job_path, paths=paths):
             _terminate_process_group(process)
-            return False, "cancelled by job owner", _finish_output_readers(readers), True
+            return False, "cancelled by job owner", _drain_output(readers, output, attempt_end), True
         if process.poll() is not None:
-            drained = _finish_output_readers(readers)
+            drained = _drain_output(readers, output, deadline)
             if not drained:
                 # A completed leader is not enough to close inherited pipes:
                 # terminate the remaining group before returning its bounded output.
@@ -1832,7 +1886,7 @@ def _wait_for_child(
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             _terminate_process_group(process)
-            return True, None, _finish_output_readers(readers), True
+            return True, None, _drain_output(readers, output, attempt_end), True
         # A child finishing inside the last interval must win over the cutoff.
         try:
             process.wait(timeout=min(0.05, remaining))  # launch-ok: poll only until the peer deadline.
@@ -1912,6 +1966,30 @@ def _read_child_stream(stream_name: str, stream: Any, output: _ChildOutputBuffer
         output.append(stream_name, chunk)
 
 
+def _drain_output(readers: list[threading.Thread], output: _ChildOutputBuffer, until: float) -> bool:
+    """Wait for the readers of an ended child and report whether they reached the end of its output.
+
+    A reader that gets no processor time must not turn a finished answer into a blocked one, so after the assured join
+    the wait goes on until ``until``: as long as output keeps arriving, at most :data:`OUTPUT_DRAIN_SECONDS` in all, and
+    :data:`OUTPUT_QUIET_SECONDS` without any. Silence for that long means a descendant holds the pipe open.
+    """
+    started = last_output = time.monotonic()
+    received = output.received_chunks
+    drained = _finish_output_readers(readers)
+    while not drained:
+        now = time.monotonic()
+        if output.received_chunks != received:
+            received, last_output = output.received_chunks, now
+        remaining = min(until, started + OUTPUT_DRAIN_SECONDS, last_output + OUTPUT_QUIET_SECONDS) - now
+        waiting = [reader for reader in readers if reader.is_alive()]
+        if waiting and remaining <= 0:
+            return False
+        if waiting:
+            waiting[0].join(timeout=min(0.05, remaining))
+        drained = not waiting
+    return True
+
+
 def _finish_output_readers(readers: list[threading.Thread]) -> bool:
     """Join output readers after child exit without letting inherited pipes extend the supervisor lifetime."""
     deadline = time.monotonic() + OUTPUT_READER_JOIN_SECONDS
@@ -1976,25 +2054,6 @@ def _resolved_command(command: list[str]) -> list[str]:
     if _is_windows_batch_shim(resolved):
         raise OSError(errno.EACCES, "Windows batch peer shims are refused; use a native executable", command[0])
     return [resolved, *command[1:]]
-
-
-def _drain_terminated_child(process: subprocess.Popen[str]) -> tuple[str, str]:
-    """Collect buffered output after a group kill without blocking forever.
-
-    A surviving grandchild can hold the inherited pipe write ends open past the group kill; an unbounded
-    ``communicate()`` would then outlive every documented cutoff, so the drain itself is bounded.
-    """
-    try:
-        return process.communicate(timeout=5)  # launch-ok: limit the post-termination drain before retrying the kill.
-    except subprocess.TimeoutExpired:
-        process.kill()
-    try:
-        return process.communicate(timeout=2)  # launch-ok: close inherited pipes if the final drain times out.
-    except (subprocess.TimeoutExpired, OSError):
-        for stream in (process.stdout, process.stderr):
-            if stream is not None:
-                stream.close()
-        return "", ""
 
 
 def _terminate_process_group(process: subprocess.Popen[str]) -> None:
@@ -2101,36 +2160,44 @@ def _terminate_windows_process_tree(pid: int) -> bool:
 def _parse_output(stdout: str, host: str) -> ParsedOutput:
     """Parse Codex JSONL or Claude print JSON into normalized observed data."""
     records = _json_records(stdout)
-    if host == "claude":
-        # The host decides the parse shape; inferring it from the record count
-        # would silently drop cost, usage, and session data whenever a second
-        # parseable line appears on stdout.
-        record = _claude_record(records)
-        # An is_error result never carries a model core: decoding its string
-        # payload (for example "429") would displace the structured error.
-        if not isinstance(record, dict):
-            core = record
-        elif record.get("is_error") is True:
-            core = None
-        else:
-            core = _decode_possible_json(record.get("structured_output", record.get("result", record)))
-        usage = record.get("usage", record.get("modelUsage", {})) if isinstance(record, dict) else {}
-        aggregate_cost = _cost_from(record) if isinstance(record, dict) else None
-        # Only a provider error record, or a record with no usable answer, can carry a failure: stray ``message`` or
-        # ``error`` keys beside a valid answer must not displace it.
-        failure = (
-            _provider_failure(record)
-            if isinstance(record, dict) and (record.get("is_error") is True or core is None)
-            else None
-        )
-        return ParsedOutput(
-            core,
-            _number_fields(usage),
-            aggregate_cost if aggregate_cost is not None else _cost_from(usage),
-            record.get("session_id") if isinstance(record, dict) else None,
-            failure,
-            _observed_models(records),
-        )
+    # The host decides the parse shape; inferring it from the record count
+    # would silently drop cost, usage, and session data whenever a second
+    # parseable line appears on stdout.
+    return _parse_claude_records(records) if host == "claude" else _parse_codex_records(records)
+
+
+def _parse_claude_records(records: list[Any]) -> ParsedOutput:
+    """Read the answer, usage, session and failure from Claude's single print-mode response document."""
+    record = _claude_record(records)
+    # An is_error result never carries a model core: decoding its string
+    # payload (for example "429") would displace the structured error.
+    if not isinstance(record, dict):
+        core = record
+    elif record.get("is_error") is True:
+        core = None
+    else:
+        core = _decode_possible_json(record.get("structured_output", record.get("result", record)))
+    usage = record.get("usage", record.get("modelUsage", {})) if isinstance(record, dict) else {}
+    aggregate_cost = _cost_from(record) if isinstance(record, dict) else None
+    # Only a provider error record, or a record with no usable answer, can carry a failure: stray ``message`` or
+    # ``error`` keys beside a valid answer must not displace it.
+    failure = (
+        _provider_failure(record)
+        if isinstance(record, dict) and (record.get("is_error") is True or core is None)
+        else None
+    )
+    return ParsedOutput(
+        core,
+        _number_fields(usage),
+        aggregate_cost if aggregate_cost is not None else _cost_from(usage),
+        record.get("session_id") if isinstance(record, dict) else None,
+        failure,
+        _observed_models(records),
+    )
+
+
+def _parse_codex_records(records: list[Any]) -> ParsedOutput:
+    """Follow Codex turn framing so only the current completed turn supplies the answer."""
     core: Any = None
     candidate: Any = None
     framed = False
@@ -2314,11 +2381,7 @@ def _number_fields(value: Any) -> dict[str, float]:
     if not isinstance(value, dict):
         return {}
     cost_fields = {"cost", "cost_usd", "total_cost_usd"}
-    return {
-        str(key): float(item)
-        for key, item in value.items()
-        if key not in cost_fields and not isinstance(item, bool) and isinstance(item, (int, float)) and item >= 0
-    }
+    return {str(key): float(item) for key, item in value.items() if key not in cost_fields and _is_measure(item)}
 
 
 def _cost_from(value: Any) -> float | None:
@@ -2327,7 +2390,7 @@ def _cost_from(value: Any) -> float | None:
         return None
     for key in ("cost", "cost_usd", "total_cost_usd"):
         candidate = value.get(key)
-        if not isinstance(candidate, bool) and isinstance(candidate, (int, float)) and candidate >= 0:
+        if _is_measure(candidate):
             return float(candidate)
     return None
 
@@ -2572,7 +2635,7 @@ def _request_with_trusted_depth(request: Request) -> Request:
     """Prevent caller input from lowering the transport-owned recursion depth."""
     if request.depth < 0:
         raise ValueError("depth must be a non-negative integer")
-    return Request(**{**request.__dict__, "depth": max(request.depth, _trusted_inherited_depth())})
+    return replace(request, depth=max(request.depth, _trusted_inherited_depth()))
 
 
 def _next_bridge_depth() -> int:
@@ -2589,15 +2652,23 @@ def _write_transcript(paths: BridgePaths, stdout: str, stderr: str) -> str:
     return paths.relative(path)
 
 
-def _workspace_state(workspace: Path) -> list[str] | None:
+def _own_step_seconds(assured: float, call_end: float | None) -> float:
+    """Return how long one of the bridge's own steps after the peer may take.
+
+    A step may use the time its call has left, up to :data:`OWN_STEP_SECONDS`, so a busy machine costs patience instead
+    of evidence. The ``assured`` seconds apply even with no time left, which keeps the latest end of a call fixed.
+    """
+    return assured if call_end is None else max(assured, min(OWN_STEP_SECONDS, call_end - time.monotonic()))
+
+
+def _workspace_state(workspace: Path, seconds: float = GIT_AFTER_SECONDS) -> list[str] | None:
     """Capture a porcelain snapshot, or ``None`` when Git or a repository is absent or the probe failed.
 
-    The probe is bounded: a hung ``git status`` (stale ``index.lock``, stalled
-    network filesystem) runs before any request budget is armed and must not
-    block dispatch outside every documented cutoff.
+    The probe is bounded by ``seconds``: a hung ``git status`` (stale ``index.lock``, stalled network filesystem) must
+    not block a call outside every documented cutoff.
     """
     try:
-        # launch-ok: the resolved Git status probe has a separate ten-second pre-dispatch limit.
+        # launch-ok: the caller bounds the resolved Git status probe by the time its call can spare.
         result = subprocess.run(  # noqa: S603 - executable resolved from PATH, explicit argv.
             # A write-capable child can set core.fsmonitor in the repository config;
             # git status would run that command here, outside the child's sandbox.
@@ -2609,7 +2680,7 @@ def _workspace_state(workspace: Path) -> list[str] | None:
             encoding="utf-8",
             errors="replace",
             check=False,
-            timeout=10,
+            timeout=seconds,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -2718,7 +2789,9 @@ def _reported_change(path: str, workspace: Path) -> str:
     return f"file_change {cleaned[:_MAX_REPORTED_PATH_CHARS]}"
 
 
-def _workspace_delta(before: list[str] | None, workspace: Path, touched: Iterable[str] = ()) -> list[str] | None:
+def _workspace_delta(
+    before: list[str] | None, workspace: Path, touched: Iterable[str] = (), seconds: float = GIT_AFTER_SECONDS
+) -> list[str] | None:
     """Return the observed workspace changes of a failed or killed implementation, or ``None`` when unknown.
 
     The result joins two independent observations: porcelain lines that appeared since spawn, and ``file_change
@@ -2726,7 +2799,7 @@ def _workspace_delta(before: list[str] | None, workspace: Path, touched: Iterabl
     untracked before the call, where the porcelain line does not change. ``None`` means no delta could be computed,
     which is different from an empty list; even an empty list is advisory and does not prove that no edit landed.
     """
-    after = _workspace_state(workspace)
+    after = _workspace_state(workspace, seconds)
     changed = None
     if before is not None and after is not None:
         before_set = set(before)
@@ -2957,6 +3030,7 @@ def _record_optional_health(
     elapsed_seconds: float | None = None,
     telemetry: dict[str, Any] | None = None,
     round_trip: dict[str, Any] | None = None,
+    call_end: float | None = None,
 ) -> None:
     """Keep final local evidence without allowing optional storage failures to erase peer delivery."""
     report_path = None
@@ -2978,6 +3052,7 @@ def _record_optional_health(
             elapsed_seconds=elapsed_seconds,
             telemetry=telemetry,
             round_trip=round_trip,
+            call_end=call_end,
         )
     except (ArtifactBoundaryError, OSError):
         # Fixed diagnostics cannot leak storage paths, and failed telemetry must never replay peer work.
@@ -3095,7 +3170,8 @@ def _retention_inventory(paths: BridgePaths) -> dict[Path, os.stat_result]:
     for directory, pattern in patterns.items():
         with _retention_parent(paths, directory / ".scan") as descriptor:
             with os.scandir(directory if descriptor is None else descriptor) as entries:
-                for entry in entries:
+                # A directory lists its entries in arbitrary order; sorting keeps every later choice repeatable.
+                for entry in sorted(entries, key=lambda item: item.name):
                     if not re.fullmatch(pattern, entry.name):
                         continue
                     # Windows path stat and fstat can disagree; all compared identities must come from handles.
@@ -3235,7 +3311,7 @@ def _prune_artifacts(paths: BridgePaths) -> None:
             records[path] = value
     references = {path: _retention_references(value, members) for path, value in records.items()}
     groups, protected = _retention_groups(paths, records, references)
-    for path in _expired_artifacts(inventory, groups, protected):
+    for path in sorted(_expired_artifacts(inventory, groups, protected)):
         original = inventory.get(path)
         if original is not None:
             metadata = _retention_metadata(paths, path)
@@ -3249,9 +3325,13 @@ def _expired_artifacts(
 ) -> set[Path]:
     """Select expired completions and orphan evidence after excluding every still-retained reference."""
     cutoff = time.time() - 30 * 86400
-    ordered = sorted(groups.values(), key=lambda group: max(inventory[p].st_mtime for p in group if p in inventory))
+    # Names carry the creation time, so they rank completions whose files share one modification time.
+    ranked = sorted(
+        groups.items(),
+        key=lambda item: (max(inventory[p].st_mtime for p in item[1] if p in inventory), item[0].name),
+    )
     candidates = set()
-    for index, group in enumerate(reversed(ordered)):
+    for index, (_, group) in enumerate(reversed(ranked)):
         modified = max(inventory[p].st_mtime for p in group if p in inventory)
         if index >= 200 or modified < cutoff:
             candidates.update(group)
@@ -3308,6 +3388,7 @@ def _append_health(
     elapsed_seconds: float | None = None,
     telemetry: dict[str, Any] | None = None,
     round_trip: dict[str, Any] | None = None,
+    call_end: float | None = None,
 ) -> None:
     """Append one local accounting record with direct links to the retained result and incident evidence."""
     payload = {
@@ -3342,14 +3423,14 @@ def _append_health(
     payload["ts"] = time.time()
     path = paths._member(paths.root / "health.jsonl", check_leaf=False)
     row = json.dumps(payload, sort_keys=True) + "\n"
-    with _retention_parent(paths, path) as descriptor, _health_lock(paths, descriptor):
+    with _retention_parent(paths, path) as descriptor, _health_lock(paths, descriptor, call_end):
         _rotate_health(paths, path, len(row.encode("utf-8")), descriptor)
         with _open_regular_append(path, dir_fd=descriptor) as stream:
             stream.write(row)
 
 
 @contextmanager
-def _health_lock(paths: BridgePaths, parent_descriptor: int | None) -> Iterator[None]:
+def _health_lock(paths: BridgePaths, parent_descriptor: int | None, call_end: float | None = None) -> Iterator[None]:
     """Serialize rotation and flushed appends on a persistent inode released by the OS after a crash."""
     descriptor = _open_regular_descriptor(paths.root / ".health-lock", dir_fd=parent_descriptor, read_write=True)
     try:
@@ -3368,7 +3449,7 @@ def _health_lock(paths: BridgePaths, parent_descriptor: int | None) -> Iterator[
             def acquire() -> None:
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
-        deadline = time.monotonic() + HEALTH_LOCK_TIMEOUT_SECONDS
+        deadline = time.monotonic() + _own_step_seconds(HEALTH_LOCK_TIMEOUT_SECONDS, call_end)
         while True:
             try:
                 acquire()
@@ -3495,7 +3576,7 @@ def start_background(request: Request) -> dict[str, Any]:
 def _check_background_capacity(paths: BridgePaths) -> None:
     """Count unresolved reservations, retaining stalled jobs whose peer exit is unknown."""
     unresolved = 0
-    for path in paths.jobs.glob("*.json"):
+    for path in sorted(paths.jobs.glob("*.json")):
         if path.name.endswith(".cancel.json"):
             continue
         record = _read_job(paths.workspace, path.stem)
@@ -3710,9 +3791,7 @@ def _process_exists(pid: int) -> bool:
                 check=False,
                 timeout=10,
             )
-        except subprocess.TimeoutExpired:
-            return True
-        except OSError:
+        except (OSError, subprocess.TimeoutExpired):
             return True
         return probe.returncode == 0 and f'"{pid}"' in probe.stdout
     try:

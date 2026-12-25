@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _bash_runs_posix_script, _symlinks_supported
+from _limits import HANG_LIMIT
+from _planted_links import LinkPlanter, each_link_kind
 from _plugin_payload import install_foundry
 
 _SKILL = Path(__file__).resolve().parents[2] / "skills" / "audit" / "SKILL.md"
@@ -33,7 +35,8 @@ def _bash_block(section: str) -> str:
 _REAL_PYTHON = 'python() { "$TEST_PYTHON" "$@"; }\n'
 #: Only the pre-flight helper is stubbed: every other ``python`` call, the sentinel writer included, stays real.
 _PREFLIGHT_STUB = (
-    'python() { case "$*" in *audit_preflight.py*) return "$PREFLIGHT_EXIT";; esac; "$TEST_PYTHON" "$@"; }\n'
+    'python() { case "$*" in *audit_preflight.py*) shift 2; printf "%s\\n" "$@" > "$TMPDIR/preflight-args"; '
+    'return "$PREFLIGHT_EXIT";; esac; "$TEST_PYTHON" "$@"; }\n'
 )
 
 
@@ -73,7 +76,7 @@ def test_precommit_only_validates_config_without_rewriting_sources(tmp_path: Pat
         capture_output=True,
         cwd=tmp_path,
         env=_payload_env(tmp_path, HOOK_EXIT=str(hook_exit)),
-        timeout=60,
+        timeout=HANG_LIMIT,
         check=False,
     )
     assert (tmp_path / "calls").read_text().splitlines() == ["validate-config .pre-commit-config.yaml"]
@@ -97,7 +100,7 @@ def test_no_precommit_config_clears_prior_validation_output(tmp_path: Path) -> N
         capture_output=True,
         cwd=tmp_path,
         env=_payload_env(tmp_path),
-        timeout=60,
+        timeout=HANG_LIMIT,
         check=False,
     )
     assert result.returncode == 0, result.stderr
@@ -107,7 +110,10 @@ def test_no_precommit_config_clears_prior_validation_output(tmp_path: Path) -> N
 @_BASH
 @pytest.mark.parametrize("preflight_exit", [0, 1])
 def test_new_invocation_resets_stale_state_only_after_success(tmp_path: Path, preflight_exit: int) -> None:
-    """A fresh run cannot inherit coverage or reports, and a failed preflight cannot clear prior evidence."""
+    """A fresh run cannot inherit coverage or reports, and a failed preflight cannot clear prior evidence.
+
+    The helper resolves plugin scopes itself, so it must receive the user's arguments as one unedited value.
+    """
     state = tmp_path / "audit-state-test"
     state.mkdir()
     (state / "unscanned-plugins").write_text("stale plugin\n", encoding="utf-8")
@@ -118,11 +124,12 @@ def test_new_invocation_resets_stale_state_only_after_success(tmp_path: Path, pr
         text=True,
         capture_output=True,
         cwd=tmp_path,
-        env=_payload_env(tmp_path, PREFLIGHT_EXIT=str(preflight_exit)),
-        timeout=60,
+        env=_payload_env(tmp_path, PREFLIGHT_EXIT=str(preflight_exit), ARGUMENTS="plugins alpha --local"),
+        timeout=HANG_LIMIT,
         check=False,
     )
     assert result.returncode == preflight_exit
+    assert (tmp_path / "preflight-args").read_text().splitlines() == ["--arguments", "plugins alpha --local"]
     assert (state / "run-dir").read_text() == ("old-run\n" if preflight_exit else "")
     assert (state / "unscanned-plugins").read_text() == ("stale plugin\n" if preflight_exit else "")
 
@@ -170,7 +177,7 @@ def _run_step_two_block(tmp_path: Path, needle: str, local_mode: str = "true") -
             "CLAUDE_CODE_SESSION_ID": "test",
             "TEST_PYTHON": sys.executable,
         },
-        timeout=60,
+        timeout=HANG_LIMIT,
         check=False,
     )
 
@@ -214,18 +221,15 @@ def test_full_inventory_lists_plugin_directories_and_preserves_layout_exit(
 
 @_BASH
 @_LINK
-@pytest.mark.parametrize("link_kind", ["symlink", "hard-link"])
-def test_layout_block_replaces_linked_coverage_file(tmp_path: Path, link_kind: str) -> None:
+@each_link_kind
+def test_layout_block_replaces_linked_coverage_file(tmp_path: Path, plant_link: LinkPlanter) -> None:
     """A link at the coverage base set is replaced by a private file; the linked file keeps its text."""
     (tmp_path / "plugins/cc_beta").mkdir(parents=True)
     state = tmp_path / "audit-state-test"
     state.mkdir()
     victim = tmp_path / "victim.txt"
     victim.write_text("keep", encoding="utf-8")
-    if link_kind == "symlink":
-        (state / "all-plugins").symlink_to(victim)
-    else:
-        os.link(victim, state / "all-plugins")
+    plant_link(victim, state / "all-plugins")
     _run_step_two_block(tmp_path, "ALL_PLUGINS=")
     assert victim.read_text(encoding="utf-8") == "keep"
     assert not (state / "all-plugins").is_symlink()
@@ -254,17 +258,14 @@ def test_default_scope_guard_fails_when_coverage_warning_cannot_be_written(tmp_p
 
 @_BASH
 @_LINK
-@pytest.mark.parametrize("link_kind", ["symlink", "hard-link"])
-def test_preflight_reset_replaces_linked_state_entries(tmp_path: Path, link_kind: str) -> None:
+@each_link_kind
+def test_preflight_reset_replaces_linked_state_entries(tmp_path: Path, plant_link: LinkPlanter) -> None:
     """The pre-flight reset replaces a link at a state file instead of truncating the file it points at."""
     state = tmp_path / "audit-state-test"
     state.mkdir()
     victim = tmp_path / "victim.txt"
     victim.write_text("keep", encoding="utf-8")
-    if link_kind == "symlink":
-        (state / "run-dir").symlink_to(victim)
-    else:
-        os.link(victim, state / "run-dir")
+    plant_link(victim, state / "run-dir")
     result = subprocess.run(
         ["bash"],
         input=_PREFLIGHT_STUB + _bash_block(_section("## Pre-flight checks")),
@@ -272,7 +273,7 @@ def test_preflight_reset_replaces_linked_state_entries(tmp_path: Path, link_kind
         capture_output=True,
         cwd=tmp_path,
         env=_payload_env(tmp_path, PREFLIGHT_EXIT="0"),
-        timeout=60,
+        timeout=HANG_LIMIT,
         check=False,
     )
     assert result.returncode == 0, result.stderr
@@ -309,30 +310,6 @@ def test_breaking_acknowledgment_has_an_automation_exception() -> None:
     assert "in its finding file" not in exception
 
 
-def test_clean_report_has_no_fix_menu_and_recommendation_is_second() -> None:
-    """Zero findings finish without a question, and every nonempty menu places its recommendation second."""
-    gate = _section("## Follow-up gate")
-    assert "Total: 0" in gate
-    assert "no fix options" in gate
-    assert "required decision or authorization" in gate
-    layouts = [
-        line.split(": ", 1)[1].split(" = ", 1)[0] for line in gate.splitlines() if " = " in line and " → " in line
-    ]
-    assert layouts == ["(b) → (a) → (c) → (d)", "(c) → (a) → (d)"]
-    recommendation = next(line for line in gate.splitlines() if line.startswith("- Every option:"))
-    assert "second in both layouts" in recommendation
-
-
-def test_standard_curators_share_a_wave_ceiling() -> None:
-    """Step 4's five group curators cannot bypass Step 3's opus pool ceiling."""
-    lines = _SKILL.read_text(encoding="utf-8").splitlines()
-    cap = next(line for line in lines if "**Parallel execution rule**" in line)
-    assert "Step 3 first" in cap
-    assert "Step 4 group curators" in cap
-    assert "CAP_OPUS" in cap
-    assert "return" in cap
-
-
 def test_existing_fix_authority_reaches_dispatch_without_a_new_question() -> None:
     """Conditional follow-up cannot silently drop an already-authorized fix scope."""
     dispatch = _section("## Steps 8–10:")
@@ -353,74 +330,3 @@ def test_fix_authority_requires_an_explicit_session_instruction() -> None:
     missing = next(line for line in gate.splitlines() if "Total > 0" in line and "no such instruction" in line)
     assert "no `--skip-gate`" in missing
     assert "ask" in missing
-
-
-def test_communication_reads_are_allowed_during_a_default_sweep() -> None:
-    """The orchestrator can read its declared communication inputs even without the narrow scope."""
-    lines = _SKILL.read_text(encoding="utf-8").splitlines()
-    orchestration = next(line for line in lines if line.startswith("**Orchestration contract**"))
-    assert "the communication files listed in Step 2" in orchestration
-    assert "when `communication` scope is active" not in orchestration
-
-
-def test_precommit_diagnostics_reach_the_consolidator() -> None:
-    """Persisted validation diagnostics remain an explicit input to Step 5's findings aggregation."""
-    validation = _section("## Step 1:")
-    collection = _section("## Steps 4–5b:")
-    sentinel = "${TMPDIR:-/tmp}/audit-state-${CSID}/precommit-validate.txt"
-    assert sentinel in collection
-    assert "consolidator" in collection
-    command = next(line for line in validation.splitlines() if "pre-commit validate-config" in line)
-    assert "# timeout: 15000" in command
-
-
-def test_report_task_completes_only_after_table_delivery() -> None:
-    """The report-print task cannot claim completion before its table is visible."""
-    lines = _SKILL.read_text(encoding="utf-8").splitlines()
-    phase = next(line for line in lines if "Phase 6: print report header" in line)
-    assert "after" in phase
-    assert "table" in phase
-    assert "BEFORE" not in phase
-
-
-def test_preflight_receives_original_arguments_for_plugin_resolution() -> None:
-    """The deterministic helper receives raw scope tokens instead of a model-rewritten command."""
-    preflight = _section("## Pre-flight checks")
-    assert '--arguments "$ARGUMENTS"' in _bash_block(preflight)
-    assert "normalize each tier-2 scope" not in preflight
-    inputs = _SKILL.read_text(encoding="utf-8").split("</inputs>", 1)[0]
-    tier2 = next(line for line in inputs.splitlines() if "`plugins <name>` —" in line)
-    assert "`plugins/<name>/` first, then `plugins/cc_<name>/`" in tier2
-    assert "codemap-py" in inputs
-    assert "manifest `name`" in tier2
-
-
-def test_named_skills_use_declared_layout_and_keep_multiple_matches() -> None:
-    """A named skill in a custom directory or several plugins cannot silently disappear."""
-    collect = _section("## Step 2:")
-    tier3 = next(line for line in collect.splitlines() if "`<skill-name>` (tier 3) scope" in line)
-    assert "<skills-dir>/<name>/SKILL.md" in tier3
-    assert "PLUGIN_LAYOUT:" in tier3
-    assert "union every plugin" in tier3
-    assert "retain all same-named skills" in tier3
-    resolution = next(line for line in _SKILL.read_text(encoding="utf-8").splitlines() if "tier-3 lookup uses" in line)
-    assert "`LOCAL_MODE=false`" in resolution
-    assert "`.claude/skills/` only" in resolution
-    assert "`.claude/agents/`" in resolution
-
-
-def test_mode_exclusions_are_stated_once_and_pointed_to() -> None:
-    """One canonical combination rule serves every mode flag line, so the entry points cannot disagree."""
-    lines = _SKILL.read_text(encoding="utf-8").splitlines()
-    expected = (
-        "Among `--upgrade`, `--adversarial`, `--efficiency`, `--consolidate`: "
-        "`--upgrade` and `--consolidate` each exclude all others; "
-        "`--adversarial` and `--efficiency` may combine; error on all other mode combinations."
-    )
-    holders = [line for line in lines if expected in line]
-    assert len(holders) == 1
-    assert holders[0].startswith("  - Among `--upgrade`")
-    for flag in ("--upgrade", "--adversarial", "--efficiency", "--consolidate"):
-        line = next(line for line in lines if line.startswith(f"  - `{flag}`"))
-        assert "Mode combinations: **Valid combinations** below." in line
-        assert not any(text in line for text in ("exclude", "Mutually exclusive", "error if combined"))

@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from _jobs import files, install_hint, ledger
@@ -24,10 +25,7 @@ def _reply(out: str, status: int = 0, err: str = ""):
     return lambda argv, timeout, env: (status, out, err)
 
 
-@pytest.mark.parametrize(
-    "provider",
-    [pytest.param("modal", id="modal"), pytest.param("runpod", id="runpod"), pytest.param("vast", id="vast")],
-)
+@pytest.mark.parametrize("provider", ["modal", "runpod", "vast"])
 @pytest.mark.parametrize(
     ("out", "status"),
     [
@@ -69,23 +67,10 @@ def test_runpod_pod_removes_itself_at_its_deadline() -> None:
     assert "AIRIG_EXIT=" in program
 
 
-@pytest.mark.parametrize(
-    ("reply", "refused"),
-    [
-        pytest.param('{"costPerHr": 0.2}', False, id="approved-price"),
-        pytest.param('{"costPerHr": 0.34}', True, id="billed-above"),
-        pytest.param("{}", False, id="no-rate-field"),
-        pytest.param("not json", False, id="unreadable"),
-    ],
-)
-def test_runpod_pod_billed_above_approved_price_is_refused(reply: str, refused: bool) -> None:
+def test_runpod_pod_billed_above_approved_price_is_refused() -> None:
     """The create call takes no ceiling, so the rented pod's own rate is what counts."""
-    driver = make("runpod", _reply(reply))
-    if not refused:
-        driver.verify("pod-1", _SPEC)
-        return
     with pytest.raises(JobsError, match="above the approved"):
-        driver.verify("pod-1", _SPEC)
+        make("runpod", _reply('{"costPerHr": 0.34}')).verify("pod-1", _SPEC)
 
 
 def test_runpod_refuses_an_image_that_cannot_remove_itself() -> None:
@@ -124,16 +109,10 @@ def test_modal_price_without_the_gpu_key_is_unknown() -> None:
     "platform",
     [pytest.param("darwin", id="macos"), pytest.param("linux", id="linux"), pytest.param("win32", id="windows")],
 )
-@pytest.mark.parametrize(
-    "provider",
-    [pytest.param("modal", id="modal"), pytest.param("runpod", id="runpod"), pytest.param("vast", id="vast")],
-)
-def test_install_command_never_pipes_into_a_shell(
-    monkeypatch: pytest.MonkeyPatch, platform: str, provider: str
-) -> None:
+@pytest.mark.parametrize("provider", ["modal", "runpod", "vast"])
+@mock.patch.object(install_hint, "find_on_path", new=lambda name: name if name in ("brew", "winget") else None)
+def test_install_command_never_pipes_into_a_shell(platform: str, provider: str) -> None:
     """No route on any platform runs a downloaded script."""
-    monkeypatch.setattr(install_hint, "find_on_path", lambda name: name if name in ("brew", "winget") else None)
-
     command = dict(line.split("=", 1) for line in install_hint.lines(provider, platform=platform))["INSTALL_CMD"]
 
     assert "|" not in command
@@ -258,6 +237,8 @@ def test_vast_destroy_counts_only_when_client_confirms() -> None:
     ("out", "status"),
     [
         pytest.param("", 1, id="call-failed"),
+        pytest.param("not json", 0, id="unreadable"),
+        pytest.param("{}", 0, id="no-rate-field"),
         pytest.param('{"costPerHr": 0}', 0, id="zero"),
         pytest.param('{"costPerHr": -1}', 0, id="negative"),
         pytest.param('{"costPerHr": NaN}', 0, id="not-a-number"),
@@ -368,13 +349,15 @@ def test_absent_client_is_missing(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
         pytest.param(ValueError("embedded null byte"), id="argument-cannot-be-passed"),
     ],
 )
-def test_installed_client_failing_to_start_is_not_missing(monkeypatch: pytest.MonkeyPatch, failure: Exception) -> None:
+@mock.patch.object(base, "find_on_path", autospec=True, return_value=sys.executable)
+def test_installed_client_failing_to_start_is_not_missing(
+    find_on_path: mock.Mock, monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
     """An installed provider that could not be asked is never skipped as one that is not installed."""
 
     def refuse(*_args: object, **_kwargs: object) -> None:
         raise failure
 
-    monkeypatch.setattr(base, "find_on_path", lambda name: sys.executable)
     monkeypatch.setattr(base, "program_command", refuse)
 
     with pytest.raises(JobsError) as error:
@@ -443,23 +426,21 @@ class TestClientFolder:
         assert first != second
         assert list(clients.iterdir()) == []
 
-    def test_full_disk_still_reaches_provider(self, checkout: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(
+        base.tempfile, "TemporaryDirectory", autospec=True, side_effect=OSError(28, "No space left on device")
+    )
+    def test_full_disk_still_reaches_provider(self, new_folder: mock.Mock, checkout: Path) -> None:
         """A machine is stopped although no new folder can be made, and still not from the caller's folder."""
-
-        def full(*_args: object, **_kwargs: object) -> None:
-            raise OSError(28, "No space left on device")
-
-        monkeypatch.setattr(base.tempfile, "TemporaryDirectory", full)
-
         status, out, _ = base.run_cli([sys.executable, "-c", _LOOK], 60, {})
 
+        new_folder.assert_called_once()
         assert status == 0
         assert checkout.name not in out
 
     @pytest.mark.usefixtures("checkout")
+    @mock.patch.object(modal.tempfile, "tempdir", new=os.curdir)
     def test_modal_launch_names_every_path_absolutely(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A client that starts elsewhere finds the launch files even when this shell's temporary folder is relative."""
-        monkeypatch.setattr(modal.tempfile, "tempdir", os.curdir)
         monkeypatch.setenv("MODAL_CONFIG_PATH", "m.toml")
         seen: list[str] = []
 

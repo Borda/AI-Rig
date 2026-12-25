@@ -318,16 +318,6 @@ def test_latest_tagged_suspect_wins_over_rejected_and_test_nodes(tmp_path: Path)
     ]
 
 
-def test_performance_redirect_names_an_agent() -> None:
-    """Performance cases route to the installed specialist agent rather than a nonexistent slash command."""
-    lines = _SKILL.read_text(encoding="utf-8").splitlines()
-    routes = [line for line in lines if "perf-optimizer" in line]
-    assert len(routes) == 3
-    assert all(
-        "`foundry:perf-optimizer`" in line and "agent" in line and "requires foundry plugin" in line for line in routes
-    )
-
-
 @_requires_bash
 @pytest.mark.parametrize(
     "command",

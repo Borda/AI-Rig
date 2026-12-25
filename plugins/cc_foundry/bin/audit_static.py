@@ -31,7 +31,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 #: Directory of the check scripts, resolved from this file so registry script names map to real paths.
@@ -40,6 +39,7 @@ BIN = Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
 
 from _path_executable import run_bounded  # noqa: E402
+from _report_io import write_umask_report  # noqa: E402
 
 #: Registry of deterministic checks. `script` is a bin/ filename; `kind` selects
 #: how the scope is passed. `globs` (files kind) are patterns relative to scope.
@@ -175,25 +175,7 @@ def run_checks(scope: Path) -> list[dict[str, object]]:
 
 def _write_jsonl(output: Path, results: list[dict[str, object]]) -> None:
     """Replace the report atomically without following links in its output directory."""
-    current = output.absolute().parent
-    trusted = {Path.cwd(), Path(tempfile.gettempdir()).absolute()}
-    while current not in trusted:
-        if current.is_symlink():
-            raise OSError(f"refusing symlinked report directory: {current}")
-        parent = current.parent
-        if parent == current:
-            break
-        current = parent
-    fd, staging = tempfile.mkstemp(prefix=f".{output.name}.", suffix=".tmp", dir=output.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write("".join(json.dumps(r) + "\n" for r in results))
-        mask = os.umask(0)
-        os.umask(mask)
-        os.chmod(staging, 0o666 & ~mask)
-        os.replace(staging, output)
-    finally:
-        Path(staging).unlink(missing_ok=True)
+    write_umask_report(output, "".join(json.dumps(r) + "\n" for r in results))
 
 
 def main(argv: list[str] | None = None) -> int:

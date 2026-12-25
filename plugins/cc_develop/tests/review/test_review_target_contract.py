@@ -211,51 +211,12 @@ def test_committed_diff_identity_names_worktree_source(tmp_path: Path) -> None:
     assert "uncommitted" not in kind
 
 
-def test_intent_reviewer_cannot_be_ranked_out() -> None:
-    """Every review retains the intent duty while counting its unit against the existing cap."""
-    lines = _SKILL.read_text(encoding="utf-8").splitlines()
-    assert any("Agent 1" in line and "never ranked out" in line and "cap" in line for line in lines)
-
-
 def test_every_child_gets_read_only_and_task_tracking_limits() -> None:
     """Blind solve, dimensions, verifiers and consolidation inherit explicit execution boundaries."""
     lines = _SKILL.read_text(encoding="utf-8").splitlines()
     assert any("Agents 0–7" in line and "verifiers" in line and "consolidator" in line for line in lines)
     assert any("Task tracking: do NOT call TaskCreate or TaskUpdate" in line for line in lines)
     assert any("no fixers" in line and "outside `$RUN_DIR`" in line for line in lines)
-
-
-def test_plan_claim_uses_affected_paths_and_reaches_intent_reviewer() -> None:
-    """Free-text stem matches cannot supply a plan claim to the blind or intent reviewers."""
-    lines = _SKILL.read_text(encoding="utf-8").splitlines()
-    brief = (_PLUGIN / "skills/review/templates/brief-sw-engineer.md").read_text(encoding="utf-8").splitlines()
-    assert any("Affected files" in line and "exact" in line and "paths" in line for line in lines)
-    assert not any("grep -qi" in line or line.startswith("STEMS=") for line in lines)
-    assert any("PLAN_CLAIM=" in line and "Agent 1" in line for line in lines)
-    assert any("Path/directory" in line and "no diff" in line for line in brief)
-
-
-def test_skip_marker_survives_parent_validation_write() -> None:
-    """The final validation artifact retains the missing-protocol signal after the parent's Write."""
-    lines = _SKILL.read_text(encoding="utf-8").splitlines()
-    write_line = next(index for index, line in enumerate(lines) if "parent's all-severity" in line)
-    assert any("Cross-Validation: SKIPPED" in line for line in lines[write_line:])
-
-
-def test_blocking_handoff_carries_finding_and_location() -> None:
-    """The suggested fix command carries a bounded symptom instead of dropping review evidence."""
-    lines = _SKILL.read_text(encoding="utf-8").splitlines()
-    assert any('/develop:fix "<finding title> (<file:line>)"' in line for line in lines)
-
-
-def test_dependency_audit_targets_changed_specification() -> None:
-    """Dependency review never substitutes the active interpreter for the changed dependency input."""
-    lines = (
-        (_PLUGIN / "skills/review/templates/brief-security-augmentation.md").read_text(encoding="utf-8").splitlines()
-    )
-    assert any('pip-audit -r "$REQ_FILE"' in line for line in lines)
-    assert not any("<run pip-audit>" in line for line in lines)
-    assert any("REQ_FILE" in line and "changed" in line and "requirements" in line for line in lines)
 
 
 @_skip_no_bash

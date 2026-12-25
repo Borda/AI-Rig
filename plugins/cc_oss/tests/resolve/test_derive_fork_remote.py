@@ -84,7 +84,7 @@ class TestEnsureForkRemote:
         ``git remote get-url`` succeeds for the fork remote, so no ``add`` command may be issued.
         """
         git.side_effect = lambda *_a, **_k: completed_bytes(stdout="git@github.com:contrib/repo.git")
-        dfr.ensure_fork_remote("contrib", 5)
+        assert dfr.ensure_fork_remote("contrib", 5) is True
         assert not any("add" in cmd for cmd in _commands(git))
 
     def test_adds_when_missing(self, git: mock.Mock, capsys: pytest.CaptureFixture[str]) -> None:
@@ -92,17 +92,19 @@ class TestEnsureForkRemote:
 
         The fork remote lookup fails while origin resolves to an SSH URL, so the new remote must be SSH as well.
         """
+        remotes = {"origin": "git@github.com:upstream/repo.git"}
 
         def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
-            """Fail the fork remote lookup, answer origin's, and accept everything else."""
-            if cmd[:3] == ["git", "remote", "get-url"] and cmd[3] == "contrib":
-                return completed_bytes(returncode=1)
+            """Answer lookups from the known remotes, store an added one, and accept everything else."""
             if cmd[:3] == ["git", "remote", "get-url"]:
-                return completed_bytes(stdout="git@github.com:upstream/repo.git")
+                known = remotes.get(cmd[-1])
+                return completed_bytes(stdout=known) if known else completed_bytes(returncode=2)
+            if cmd[:3] == ["git", "remote", "add"]:
+                remotes[cmd[3]] = cmd[4]
             return completed_bytes()
 
         git.side_effect = fake_run
-        dfr.ensure_fork_remote("contrib", 5)
+        assert dfr.ensure_fork_remote("contrib", 5) is True
         assert "→ Added remote contrib → git@github.com:contrib/repo.git" in capsys.readouterr().out
 
 
@@ -190,9 +192,17 @@ class TestMain:
     def test_blocks_when_scope_uncomputable(self, git: mock.Mock, capsys: pytest.CaptureFixture[str]) -> None:
         """With no commit count, Step 10 never pushes a scope it cannot describe.
 
-        Every git command fails, so the commit count is unavailable and the run stops with the "could not be computed"
-        notice.
+        The remote is the expected fork but every other git command fails, so the commit count is unavailable and the
+        run stops with the "could not be computed" notice.
         """
+
+        def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+            """Answer the remote lookups and fail everything else."""
+            if cmd[:3] == ["git", "remote", "get-url"]:
+                return completed_bytes(stdout="https://github.com/contrib/repo.git")
+            return completed_bytes(returncode=1)
+
+        git.side_effect = fake_run
         assert dfr.main(_FORK_ARGS) == 1
         assert "push scope could not be computed" in capsys.readouterr().out
 
@@ -203,7 +213,9 @@ class TestMain:
         """
 
         def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
-            """Answer the commit count, diffstat and last-commit lookups, and accept everything else."""
+            """Answer the remote, commit count, diffstat and last-commit lookups, and accept everything else."""
+            if "get-url" in cmd:
+                return completed_bytes(stdout="https://github.com/contrib/repo.git")
             if "rev-list" in cmd:
                 return completed_bytes(stdout="2")
             if "diff" in cmd:

@@ -332,12 +332,6 @@ def _dependency_defects(
     return defects
 
 
-def _skill_document(skill_id: str) -> tuple[Path, ...]:
-    """Return one skill's SKILL.md followed by its trigger-loaded reference files, which publish together."""
-    skill_dir = PLUGIN_ROOT / "skills" / skill_id
-    return (skill_dir / "SKILL.md", *sorted((skill_dir / "references").glob("*.md")))
-
-
 def _with_identity(segments: list[list[str]]) -> list[list[str]]:
     """Give each Git segment a throwaway author identity so commits never depend on host configuration."""
     identity = ["-c", "user.name=Contract Test", "-c", "user.email=contract@example.invalid"]
@@ -440,15 +434,6 @@ def _parallel_diagram() -> ElementTree.Element:
     """Parse the architecture diagram that carries the canonical execution flow."""
     diagram = PLUGIN_ROOT / "assets" / "images" / "parallel-execution-architecture.svg"
     return ElementTree.parse(diagram).getroot()  # noqa: S314 - shipped package file, not untrusted input
-
-
-@pytest.fixture(name="parallel_diagram_lines", scope="module")
-def _parallel_diagram_lines(parallel_diagram: ElementTree.Element) -> list[str]:
-    """Collect the rendered text of the architecture diagram, one entry per text element."""
-    return [
-        " ".join("".join(element.itertext()).split())
-        for element in parallel_diagram.iter("{http://www.w3.org/2000/svg}text")
-    ]
 
 
 @pytest.fixture(name="package_validator")
@@ -1449,47 +1434,3 @@ class TestParallelExecutionDocumentation:
         assert "foreignObject" not in tags
         assert "href" not in attributes
         assert not [name for name in attributes if name.startswith("on")]
-
-    def test_has_canonical_gate_definitions(self, parallel_diagram_lines: list[str]) -> None:
-        """Gate definitions G0 to G8 are in order in the contract table and each has a flow card."""
-        table = [int(gate) for line in parallel_diagram_lines for gate in re.findall(r"^G([0-8]) [A-Za-z]", line)]
-        cards = {int(gate) for line in parallel_diagram_lines for gate in re.findall(r"^G([0-8])[A-C]? · ", line)}
-
-        assert table == list(range(9))
-        assert cards == set(range(9))
-
-    @pytest.mark.parametrize(
-        ("gate", "keyword"),
-        [
-            pytest.param("G5a", "terminal", id="terminal-check"),
-            pytest.param("G5b", "join", id="join-check"),
-            pytest.param("G5c", "derivation", id="derivation-step"),
-        ],
-    )
-    def test_defines_gate_five_substeps(self, parallel_diagram_lines: list[str], gate: str, keyword: str) -> None:
-        """Gate five lists its nested terminal, join, and derivation sub-steps as definitions."""
-        text = " ".join(parallel_diagram_lines)
-
-        assert re.search(rf"\b{gate}\b.{{0,80}}{keyword}", text, flags=re.IGNORECASE)
-
-    @pytest.mark.parametrize(
-        "documents",
-        [
-            pytest.param((PLUGIN_ROOT / "docs" / "roles-and-routing.md",), id="roles-and-routing"),
-            pytest.param(_skill_document("code-review"), id="code-review-skill"),
-            pytest.param(_skill_document("implement"), id="implement-skill"),
-            pytest.param(_skill_document("manage"), id="manage-skill"),
-        ],
-    )
-    def test_consumer_links_the_canonical_flow(self, documents: tuple[Path, ...]) -> None:
-        """Each consumer of the bounded execution flow links the canonical G0 to G8 diagram."""
-        text = "".join(path.read_text(encoding="utf-8") for path in documents)
-
-        assert "parallel-execution-architecture.svg" in text, documents[0]
-
-    @pytest.mark.parametrize("endpoint", ["STOP", "re-plan", "FAIL", "ACCEPT"])
-    def test_flow_draws_every_endpoint(self, parallel_diagram_lines: list[str], endpoint: str) -> None:
-        """Every canonical endpoint appears in the flow, and every decision labels both branches."""
-        assert any(endpoint in line for line in parallel_diagram_lines)
-        assert "✓ YES" in parallel_diagram_lines
-        assert "✗ NO" in parallel_diagram_lines

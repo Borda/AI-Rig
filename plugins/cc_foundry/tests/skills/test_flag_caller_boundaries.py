@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from _limits import HANG_LIMIT
 
 _PLUGIN = Path(__file__).resolve().parents[2]
 _PARSER = _PLUGIN / "bin/parse-skill-flags.py"
@@ -42,7 +43,7 @@ def test_raw_blob_cannot_configure_the_helper(
         capture_output=True,
         encoding="utf-8",
         check=False,
-        timeout=10,
+        timeout=HANG_LIMIT,
     )
     assert result.returncode == 0, result.stderr
     values = dict(token.split("=", 1) for token in shlex.split(result.stdout))
@@ -73,7 +74,7 @@ def test_setup_approval_uses_the_shared_flag_parser(
         capture_output=True,
         encoding="utf-8",
         check=False,
-        timeout=10,
+        timeout=HANG_LIMIT,
     )
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "foundry-setup-approve-setup-boundary").read_text(encoding="utf-8") == expected + "\n"

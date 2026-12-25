@@ -22,7 +22,7 @@ from _develop_text import bash_blocks
 _PLUGIN = Path(__file__).resolve().parents[2]
 _CSID = "setup-stop"
 _BASH = shutil.which("bash")
-pytestmark = pytest.mark.skipif(_BASH is None, reason="documented shell recipes require bash")
+_requires_bash = pytest.mark.skipif(_BASH is None, reason="documented shell recipes require bash")
 
 
 def _block(skill: str, marker: str) -> str:
@@ -91,6 +91,7 @@ def _team_mode_written(tmp_path: Path) -> bool:
 
 
 @pytest.mark.parametrize("skill", ["fix", "refactor"])
+@_requires_bash
 def test_flag_parsing_block_completes_without_failing_helper(skill: str, tmp_path: Path) -> None:
     """Control: with every helper real, the merged flag-parsing block exits 0 and reaches ``dev_parse_args.py``."""
     result = _run(_block(skill, "/bin/extract-keep-flag.py"), tmp_path, arguments="tidy the module", skill=skill)
@@ -107,6 +108,7 @@ def test_flag_parsing_block_completes_without_failing_helper(skill: str, tmp_pat
         pytest.param("refactor", "extract-keep-flag.py", 2, id="refactor-keep-flag"),
     ],
 )
+@_requires_bash
 def test_flag_parsing_block_stops_on_failing_earlier_helper(
     skill: str, helper: str, status: int, tmp_path: Path
 ) -> None:
@@ -120,6 +122,7 @@ def test_flag_parsing_block_stops_on_failing_earlier_helper(
 
 
 @pytest.mark.parametrize("skill", ["feature", "fix", "refactor"])
+@_requires_bash
 def test_run_directory_block_completes_when_it_can_be_created(skill: str, tmp_path: Path) -> None:
     """Control: the block holding ``dev_run_dir.py --persist`` reaches ``dev_parse_args.py`` with the real helper."""
     result = _run(_block(skill, 'dev_run_dir.py" --persist'), tmp_path, arguments="tidy the module", skill=skill)
@@ -129,6 +132,7 @@ def test_run_directory_block_completes_when_it_can_be_created(skill: str, tmp_pa
 
 
 @pytest.mark.parametrize("skill", ["feature", "fix", "refactor"])
+@_requires_bash
 def test_run_directory_failure_stops_block(skill: str, tmp_path: Path) -> None:
     """A ``.developments`` that is a regular file fails the real helper; the block ends before flag parsing.
 
@@ -146,6 +150,7 @@ def test_run_directory_failure_stops_block(skill: str, tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("sentinel", ["dev-fix-diag-file", "dev-fix-gate-p1", "dev-fix-test-path"])
+@_requires_bash
 def test_fix_setup_stops_when_a_sentinel_write_fails(sentinel: str, tmp_path: Path) -> None:
     """A sentinel the block cannot write stops it, so an earlier run's diagnosis or gate is never reused.
 
@@ -161,6 +166,7 @@ def test_fix_setup_stops_when_a_sentinel_write_fails(sentinel: str, tmp_path: Pa
 
 
 @pytest.mark.parametrize("skill", ["debug", "feature", "fix", "refactor"])
+@_requires_bash
 def test_agent_resolution_stops_when_required_load_fails(skill: str, tmp_path: Path) -> None:
     """A failed ``agent-resolution.md`` load ends the block; the later ``runner-detection.md`` load never runs."""
     block = _failing_helper("dev_load_shared.py", 5, "agent-resolution.md") + _block(
@@ -173,6 +179,7 @@ def test_agent_resolution_stops_when_required_load_fails(skill: str, tmp_path: P
     assert _calls(tmp_path) == ["agent-resolution.md"]
 
 
+@_requires_bash
 def test_debug_mode_selection_stops_when_mode_sentinel_unwritable(tmp_path: Path) -> None:
     """A mode sentinel that cannot be written fails the block instead of printing a slug for a half-set-up run.
 
@@ -188,6 +195,7 @@ def test_debug_mode_selection_stops_when_mode_sentinel_unwritable(tmp_path: Path
     assert "SLUG=" not in result.stdout
 
 
+@_requires_bash
 def test_debug_mode_selection_replaces_planted_symlink(tmp_path: Path) -> None:
     """A symlink planted at the mode sentinel is replaced, so the file it points at keeps its content."""
     victim = tmp_path / "victim.txt"
@@ -210,6 +218,7 @@ def test_debug_mode_selection_replaces_planted_symlink(tmp_path: Path) -> None:
     )
 
 
+@_requires_bash
 def test_debug_mode_selection_replaces_hard_linked_sentinel(tmp_path: Path) -> None:
     """A hard link at the mode sentinel is replaced, so writing the mode never truncates the other name."""
     victim = tmp_path / "victim.txt"
@@ -228,6 +237,7 @@ def test_debug_mode_selection_replaces_hard_linked_sentinel(tmp_path: Path) -> N
     assert (victim.read_text(encoding="utf-8"), sentinel.read_text(encoding="utf-8")) == ("precious\n", "symptom\n")
 
 
+@_requires_bash
 def test_debug_mode_selection_prints_slug_when_every_write_succeeds(tmp_path: Path) -> None:
     """Control: with a writable sentinel directory the block records ``symptom`` mode and prints the slug."""
     result = _run(
@@ -242,6 +252,7 @@ def test_debug_mode_selection_prints_slug_when_every_write_succeeds(tmp_path: Pa
     assert (tmp_path / f"dev-debug-mode-{_CSID}").read_text(encoding="utf-8").strip() == "symptom"
 
 
+@_requires_bash
 def test_debug_missing_slug_recovery_names_block_writing_slug(tmp_path: Path) -> None:
     """The BLOCKED text for a missing slug sentinel points at a block that still exists and writes that sentinel."""
     result = _run(_block("debug", "dev-debug-slug sentinel missing"), tmp_path)

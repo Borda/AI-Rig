@@ -66,6 +66,12 @@ def _make_runs(parent: Path, statuses: dict[str, str]) -> None:
         _make_run(parent, run_id, status)
 
 
+def _make_aged_runs(parent: Path, runs: list[tuple[str, str, int]]) -> None:
+    """Create one run directory per ``(run id, status, age in seconds)`` row under ``parent``."""
+    for run_id, status, age in runs:
+        _make_run(parent, run_id, status, mtime=_NOW - age)
+
+
 def _stamp_completion(run: Path, completion: str) -> None:
     """Set a terminal time independently of filesystem timestamps."""
     state = run / "state.json"
@@ -103,28 +109,22 @@ class TestFindRunIdNoFilter:
         (first / "note.md").touch()
         assert find_run_id(tmp_path) == "second"
 
-    def test_latest_completed_wins(self, tmp_path: Path) -> None:
-        """Latest completed run wins by mtime even when older runs also completed."""
-        _make_run(tmp_path, "old-run", "completed", mtime=_NOW - 100)
-        _make_run(tmp_path, "new-run", "completed", mtime=_NOW)
-
-        assert find_run_id(tmp_path) == "new-run"
-
-    def test_skips_incomplete_runs(self, tmp_path: Path) -> None:
-        """Runs without a terminal status are skipped even when newest.
+    @pytest.mark.parametrize(
+        ("runs", "expected"),
+        [
+            pytest.param([("old", "completed", 100), ("new", "completed", 0)], "new", id="latest-completed"),
+            pytest.param([("done", "completed", 100), ("active", "running", 0)], "done", id="newer-run-incomplete"),
+            pytest.param([("winner", "goal-achieved", 0)], "winner", id="goal-achieved-is-terminal"),
+        ],
+    )
+    def test_returns_latest_terminal_run(self, tmp_path: Path, runs: list[tuple[str, str, int]], expected: str) -> None:
+        """The newest run with a terminal status wins; each row is ``(run id, status, age in seconds)``.
 
         A run still in progress must never be resumed as if it had finished.
         """
-        _make_run(tmp_path, "old-completed", "completed", mtime=_NOW - 100)
-        _make_run(tmp_path, "newer-running", "running", mtime=_NOW)
+        _make_aged_runs(tmp_path, runs)
 
-        assert find_run_id(tmp_path) == "old-completed"
-
-    def test_accepts_goal_achieved_status(self, tmp_path: Path) -> None:
-        """A goal-achieved run counts as completed."""
-        _make_run(tmp_path, "winner", "goal-achieved")
-
-        assert find_run_id(tmp_path) == "winner"
+        assert find_run_id(tmp_path) == expected
 
     @pytest.mark.parametrize(
         "statuses",

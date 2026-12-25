@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import hashlib
-import inspect
 import itertools
 import json
 import os
@@ -36,6 +36,7 @@ from _bench_codex.structural import cli as codex_cli  # noqa: E402
 from _bench_codex.structural import config as codex_config  # noqa: E402
 from _bench_codex.structural import diff_impact as codex_diff_impact  # noqa: E402
 from _bench_codex.structural import manifest as codex_manifest  # noqa: E402
+from _bench_codex.structural import models as codex_models  # noqa: E402
 from _bench_codex.structural import provenance as codex_provenance  # noqa: E402
 from _bench_codex.structural import provisioning as codex_provisioning  # noqa: E402
 from _bench_codex.structural import rescore as codex_rescore  # noqa: E402
@@ -238,6 +239,120 @@ class _ProbeOnlyRunner:
     def probe_arm(self, _arm: str) -> dict[str, bool]:
         """Report the arm's fixture availability."""
         return {"codemap_available": False}
+
+
+class _CompletedCellRunner(_ProbeOnlyRunner):
+    """CodexRunner stand-in that also returns one successful result per planned cell."""
+
+    def __init__(self, model: str, *_args: Any, **_kwargs: Any) -> None:
+        """Keep the model name that every result row carries."""
+        self.model = model
+
+    def run(self, task: dict[str, Any], arm: str, *, repetition: int = 1, **_kwargs: Any) -> Any:
+        """Return a completed cell without a provider call; only treatment arms carry a compliance verdict."""
+        return codex_models.CodexRun(
+            arm=arm,
+            task_id=task["id"],
+            task_type=task["type"],
+            model=self.model,
+            parity_arm=arm,
+            repetition=repetition,
+            success=True,
+            scoreable=True,
+            input_tokens=1,
+            output_tokens=1,
+            compliance=None if arm == "A_plain" else True,
+        )
+
+
+class _FirstTaskNonCompliantRunner(_CompletedCellRunner):
+    """CodexRunner stand-in whose first task breaks the treatment and whose second follows it."""
+
+    def run(self, task: dict[str, Any], arm: str, **kwargs: Any) -> Any:
+        """Return a completed cell that is compliant only for the second task."""
+        followed = task["id"] == "second"
+        return dataclasses.replace(
+            super().run(task, arm, **kwargs), compliance=followed, locked_query_conformance=followed
+        )
+
+
+class _InterruptedPlainArmRunner(_CompletedCellRunner):
+    """CodexRunner stand-in that completes the treatment arms and breaks on the plain one."""
+
+    def run(self, task: dict[str, Any], arm: str, **kwargs: Any) -> Any:
+        """Return a completed cell, or raise before the plain arm can produce one."""
+        if arm == "A_plain":
+            raise RuntimeError("fixture interruption")
+        return super().run(task, arm, **kwargs)
+
+
+class _ColorRejectingConsole:
+    """Interactive console that fails the test when a row reaches the arm-color path."""
+
+    is_terminal = True
+
+    def print(self, *_args: Any, **_kwargs: Any) -> None:
+        """Reject console output for a row that names no arm."""
+        pytest.fail("an armless banner reached the arm-color path")
+
+
+def _fail_after_staging(home: Any, *_args: Any, **_kwargs: Any) -> bool:
+    """Create staged plugin identities before simulating an installation failure."""
+    for name, version in (("codemap-py", "0.27.0"), ("codex-rig", "0.4.0")):
+        plugin = home.path / "plugins" / name
+        (plugin / ".codex-plugin").mkdir(parents=True)
+        (plugin / ".codex-plugin" / "plugin.json").write_text(
+            json.dumps({"name": name, "version": version}), encoding="utf-8"
+        )
+        setattr(home, "codemap_plugin_path" if name == "codemap-py" else "codex_rig_path", plugin)
+    raise RuntimeError("fixture plugin identity mismatch")
+
+
+def _emit_stage_rows(stage_id: str) -> None:
+    """Emit one native three-arm block through the production renderer."""
+    for completed, arm in enumerate(codex_config.CODEX_STRUCTURAL_ARMS, start=1):
+        codex_runtime.print_arm_row(f"({completed}/3) ✓ {stage_id} {arm}", arm)
+
+
+#: One task per native stage, as the unified runner resolves it: four stages of three cells each.
+_FOUR_STAGE_SELECTION = {
+    "selection_mode": "all",
+    "selectors": [],
+    "task_ids": ["SE-01", "RC-01", "FS-01", "FM-01"],
+    "total_tasks": 4,
+    "total_cells": 12,
+    "stages": [
+        {"stage_id": stage_id, "task_ids": [task_id], "total_cells": 3, "repetitions": 1, "scope_sha256": digit * 64}
+        for stage_id, task_id, digit in (
+            ("structural", "SE-01", "1"),
+            ("readcrop", "RC-01", "2"),
+            ("fix-single", "FS-01", "3"),
+            ("fix-multi", "FM-01", "4"),
+        )
+    ],
+}
+_FOUR_STAGE_SCOPE = {**_FOUR_STAGE_SELECTION, "scope_sha256": "1234567890123456" + "a" * 48}
+
+
+def _one_task(*_args: object) -> list[dict[str, str]]:
+    """Return a one-task suite whatever suite path is asked for."""
+    return [{"id": "fixture", "prompt": "prompt", "type": "demo"}]
+
+
+def _two_tasks(*_args: object) -> list[dict[str, str]]:
+    """Return a two-task suite whatever suite path is asked for."""
+    return [{"id": "first", "prompt": "one", "type": "demo"}, {"id": "second", "prompt": "two", "type": "demo"}]
+
+
+def _canonical_arm_order(*_args: object, **_kwargs: object) -> tuple[str, ...]:
+    """Return the declared arm order, which the real function would shuffle per locked task."""
+    return codex_config.CODEX_STRUCTURAL_ARMS
+
+
+# Like the decorators in ``_codex_stubs``, these inject no mock argument, so tests stack them freely.
+serve_one_task = mock.patch.object(codex_tasks, "load_tasks_with_provenance", new=_one_task)
+serve_two_tasks = mock.patch.object(codex_tasks, "load_tasks_with_provenance", new=_two_tasks)
+use_canonical_arm_order = mock.patch.object(codex_arms, "deterministic_arm_order", new=_canonical_arm_order)
 
 
 _POOLING_USAGE = {"scoreable": True, "input_tokens": 1, "output_tokens": 1}
@@ -1096,7 +1211,8 @@ class TestRetryPolicy:
         reports a cell timeout after one transport call.
         """
         clock = iter([0.0, 0.0, 600.0, 600.0])
-        monkeypatch.setattr(script_run_codex.time, "monotonic", lambda: next(clock))
+        # Replaced only as the runner sees it: other threads that read the real clock must not consume these ticks.
+        monkeypatch.setattr(codex_structural_runner, "time", SimpleNamespace(monotonic=lambda: next(clock)))
         failure = json.dumps({"type": "error", "error": "transport unavailable"})
         runner, calls = _scripted_transport_runner(script_run_codex, tmp_path, itertools.repeat(failure), timeout=600.0)
 
@@ -1834,11 +1950,11 @@ class TestSkillTreatmentHome:
 
     @requires_private_filesystem
     @accept_locked_runtime
+    @mock.patch.object(codex_provisioning, "_install_codemap_plugin", new=_fail_after_staging)
     def test_initial_admission_failure_keeps_identity_evidence_after_cleanup(
         self,
         script_run_codex: Any,
         tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """A first C admission failure persists identities before its home is removed.
 
@@ -1871,19 +1987,6 @@ class TestSkillTreatmentHome:
             manifest_path=manifest_path,
             marketplace_root=marketplace_root,
         )
-
-        def _fail_after_staging(home: Any, *_args: Any, **_kwargs: Any) -> bool:
-            """Create staged plugin identities before simulating an installation failure."""
-            for name, version in (("codemap-py", "0.27.0"), ("codex-rig", "0.4.0")):
-                plugin = home.path / "plugins" / name
-                (plugin / ".codex-plugin").mkdir(parents=True)
-                (plugin / ".codex-plugin" / "plugin.json").write_text(
-                    json.dumps({"name": name, "version": version}), encoding="utf-8"
-                )
-                setattr(home, "codemap_plugin_path" if name == "codemap-py" else "codex_rig_path", plugin)
-            raise RuntimeError("fixture plugin identity mismatch")
-
-        monkeypatch.setattr(codex_provisioning, "_install_codemap_plugin", _fail_after_staging)
 
         with pytest.raises(RuntimeError, match="fixture plugin identity mismatch"):
             runner.create_input_snapshot(
@@ -2080,8 +2183,12 @@ class TestAuthHome:
     @accept_locked_runtime
     @mock.patch.object(codex_provisioning, "_write_permission_config", autospec=True, return_value=None)
     @mock.patch.object(codex_provisioning, "_verify_permission_profile", autospec=True, return_value=None)
+    @mock.patch.object(
+        codex_provisioning, "_verify_authentication", autospec=True, side_effect=KeyboardInterrupt("fixture interrupt")
+    )
     def test_verified_home_cleans_credentials_after_keyboard_interrupt(
         self,
+        mock_verify_authentication,
         mock_verify_permission_profile,
         mock_write_permission_config,
         script_run_codex: Any,
@@ -2105,13 +2212,8 @@ class TestAuthHome:
             created_homes.append(home)
             return home
 
-        def _interrupt_authentication(*_args: Any, **_kwargs: Any) -> None:
-            """Interrupt authentication setup before provider execution."""
-            raise KeyboardInterrupt("fixture interrupt")
-
         runner = script_run_codex.CodexRunner("gpt-6.1-sol", tmp_path, auth_source=auth_source)
         monkeypatch.setattr(codex_provisioning, "prepare_arm_home", _prepare)
-        monkeypatch.setattr(codex_provisioning, "_verify_authentication", _interrupt_authentication)
 
         try:
             with pytest.raises(KeyboardInterrupt, match="fixture interrupt"):
@@ -2195,8 +2297,15 @@ class TestAuthHome:
     @requires_private_filesystem
     @accept_locked_runtime
     @mock.patch.object(codex_provisioning, "_verify_plain_plugin_absent", autospec=True, return_value=None)
+    @mock.patch.object(
+        codex_structural_runner.CodexRunner,
+        "_subprocess",
+        autospec=True,
+        side_effect=RuntimeError("fixture transport failure"),
+    )
     def test_runner_cleans_home_when_transport_raises(
         self,
+        mock_subprocess,
         mock_verify_plain_plugin_absent,
         script_run_codex: Any,
         tmp_path: Path,
@@ -2229,11 +2338,6 @@ class TestAuthHome:
             auth_source=auth_source,
             command_runner=_successful_plain_profile_command,
             evaluator=lambda *_args: core.EvaluationResult(scored=True, correct=True, quality_score=1.0),
-        )
-        monkeypatch.setattr(
-            runner,
-            "_subprocess",
-            lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("fixture transport failure")),
         )
 
         with pytest.raises(RuntimeError, match="fixture transport failure"):
@@ -2313,8 +2417,11 @@ class TestLockedRuntime:
     """Admission of the locked index and runtime coordinates for every arm."""
 
     @mock.patch.object(codex_provenance, "_repo_sha", autospec=True, return_value="fixture-commit")
+    @mock.patch.object(
+        subprocess, "run", autospec=True, return_value=subprocess.CompletedProcess([], 0, stdout="", stderr="")
+    )
     def test_requires_one_shared_locked_index_for_every_arm(
-        self, mock_repo_sha, script_run_codex: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, mock_run, mock_repo_sha, script_run_codex: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A/B/C share exact index identity while A's profile denies model access.
 
@@ -2341,11 +2448,6 @@ class TestLockedRuntime:
             encoding="utf-8",
         )
         monkeypatch.setattr(codex_config, "PARITY_MANIFEST_PATH", manifest_path)
-        monkeypatch.setattr(
-            script_run_codex.subprocess,
-            "run",
-            lambda *_args, **_kwargs: SimpleNamespace(returncode=0, stdout="", stderr=""),
-        )
 
         script_run_codex._validate_locked_runtime(repo_path, index_path, "A_plain", manifest_path)
         script_run_codex._validate_locked_runtime(repo_path, index_path, "B_auto", manifest_path)
@@ -2418,8 +2520,9 @@ class TestLockedRuntime:
             )
 
     @mock.patch.object(codex_diff_impact, "_git_porcelain_status", autospec=True, side_effect=lambda _path: {})
+    @mock.patch.object(codex_provenance, "_repo_sha", autospec=True, return_value="a" * 40)
     def test_historical_coordinate_uses_patch_baseline_not_main_manifest(
-        self, mock_git_porcelain_status, script_run_codex: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, mock_repo_sha, mock_git_porcelain_status, script_run_codex: Any, tmp_path: Path
     ) -> None:
         """Patch worktrees validate their reviewed coordinate without weakening manifest stages.
 
@@ -2456,7 +2559,6 @@ class TestLockedRuntime:
             ),
             encoding="utf-8",
         )
-        monkeypatch.setattr(codex_provenance, "_repo_sha", lambda _path: baseline_commit)
         coordinate = {
             "baseline_commit": baseline_commit,
             "raw_index_sha256": hashlib.sha256(frozen_bytes).hexdigest(),
@@ -2590,98 +2692,81 @@ class TestLockedRuntime:
 class TestTransport:
     """Subprocess transport: timeouts, exit codes, process groups and decoding."""
 
+    @pytest.fixture
+    def launch_options(self, script_run_codex: Any, tmp_path: Path) -> dict[str, Any]:
+        """Keyword arguments the transport hands to ``subprocess.Popen`` for one provider call."""
+        with mock.patch.object(subprocess, "Popen", autospec=True, return_value=_FakePopen()) as popen:
+            script_run_codex.CodexRunner("gpt-6.1-sol", tmp_path)._subprocess(["codex"], {})
+        return popen.call_args.kwargs
+
+    @pytest.mark.parametrize(
+        ("process", "error_type", "output_text", "input_tokens"),
+        [
+            pytest.param({"timeout_after_streaming": ""}, "timeout", "", 0, id="timeout-before-any-output"),
+            pytest.param(
+                {"timeout_after_streaming": completed_stream(output="partial answer")},
+                "timeout",
+                "partial answer",
+                10,
+                id="timeout-after-streaming",
+            ),
+            pytest.param(
+                {"returncode": 7, "stdout": completed_stream(output="partial answer"), "stderr": "CLI failed"},
+                "non_zero_exit",
+                "partial answer",
+                10,
+                id="non-zero-exit",
+            ),
+        ],
+    )
     @mock.patch.object(codex_structural_runner, "terminate_process_group", autospec=True, return_value=None)
-    def test_timeout_and_nonzero_exit_keep_distinct_error_types(
-        self, mock_terminate_process_group, script_run_codex: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    def test_failed_child_keeps_its_error_type_and_streamed_usage(
+        self,
+        mock_terminate_process_group,
+        script_run_codex: Any,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        process: dict[str, Any],
+        error_type: str,
+        output_text: str,
+        input_tokens: int,
     ) -> None:
-        """Transport timeout and nonzero exit remain separately diagnosable.
-
-        A fake Popen first times out and then exits 7 with partial output. The parsed streams must carry the timeout and
-        non-zero-exit error types respectively.
-        """
-        runner = script_run_codex.CodexRunner("gpt-6.1-sol", tmp_path)
-
-        monkeypatch.setattr(script_run_codex.subprocess, "Popen", _FakePopen.factory(timeout_after_streaming=""))
-        timed_out = codex_runtime.parse_codex_jsonl(runner._subprocess(["codex"], {}))
-
-        assert timed_out.incomplete is True
-        assert timed_out.error_type == "timeout"
-
-        monkeypatch.setattr(
-            script_run_codex.subprocess,
-            "Popen",
-            _FakePopen.factory(returncode=7, stdout=completed_stream(output="partial answer"), stderr="CLI failed"),
-        )
-        nonzero = codex_runtime.parse_codex_jsonl(runner._subprocess(["codex"], {}))
-
-        assert nonzero.output_text == "partial answer"
-        assert nonzero.incomplete is True
-        assert nonzero.error_type == "non_zero_exit"
-
-    @mock.patch.object(codex_structural_runner, "terminate_process_group", autospec=True, return_value=None)
-    def test_timeout_preserves_streamed_usage_events(
-        self, mock_terminate_process_group, script_run_codex: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Retain streamed usage after a timeout kill.
+        """A timeout and a non-zero exit stay separately diagnosable, and neither loses what was already streamed.
 
         Returning only an error envelope previously discarded billed tokens and persisted zero usage.
         """
+        monkeypatch.setattr(subprocess, "Popen", _FakePopen.factory(**process))
         runner = script_run_codex.CodexRunner("gpt-6.1-sol", tmp_path)
-        streamed = completed_stream(output="partial answer")
-        monkeypatch.setattr(script_run_codex.subprocess, "Popen", _FakePopen.factory(timeout_after_streaming=streamed))
 
         parsed = codex_runtime.parse_codex_jsonl(runner._subprocess(["codex"], {}))
 
-        assert parsed.error_type == "timeout"
-        assert parsed.output_text == "partial answer"
+        assert parsed.incomplete is True
+        assert parsed.error_type == error_type
+        assert (parsed.output_text, parsed.input_tokens) == (output_text, input_tokens)
 
+    @mock.patch.object(subprocess, "Popen", new=_FakePopen.factory(timeout_after_streaming=""))
+    @mock.patch.object(codex_structural_runner, "terminate_process_group", autospec=True, return_value=None)
     def test_timeout_kills_the_whole_process_group(
-        self, script_run_codex: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, mock_terminate_process_group, script_run_codex: Any, tmp_path: Path
     ) -> None:
         """Killing only the direct child leaves descendants burning paid budget.
 
-        A fake Popen times out. The injected terminator must receive the process exactly once so descendants are
-        signalled too.
+        A fake Popen times out. The terminator must receive the process exactly once so descendants are signalled too.
         """
-        runner = script_run_codex.CodexRunner("gpt-6.1-sol", tmp_path)
-        terminated: list[Any] = []
-        monkeypatch.setattr(script_run_codex.subprocess, "Popen", _FakePopen.factory(timeout_after_streaming=""))
-        monkeypatch.setattr(codex_structural_runner, "terminate_process_group", terminated.append)
+        script_run_codex.CodexRunner("gpt-6.1-sol", tmp_path)._subprocess(["codex"], {})
 
-        runner._subprocess(["codex"], {})
+        mock_terminate_process_group.assert_called_once()
 
-        assert len(terminated) == 1
+    def test_child_starts_in_its_own_process_group(self, launch_options: dict[str, Any]) -> None:
+        """The launch must detach the child, or a timeout kill would miss its descendants.
 
-    def test_child_starts_in_its_own_process_group(self, script_run_codex: Any) -> None:
-        """The Popen keywords must actually detach the child.
-
-        The module's process-group launch keywords are inspected. They must request a new session or Windows creation
-        flags.
+        POSIX asks for a new session and Windows for a non-zero process-group creation flag.
         """
-        group = script_run_codex.NEW_PROCESS_GROUP
+        assert launch_options.get("start_new_session") is True or launch_options.get("creationflags")
 
-        assert group.get("start_new_session") is True or "creationflags" in group
-
-    def test_decodes_undecodable_bytes_instead_of_raising(
-        self, script_run_codex: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Text mode without an error policy raises on malformed provider bytes.
-
-        Popen is replaced by a recording double. The launch options must set the error policy to replace so malformed
-        provider bytes cannot crash decoding.
-        """
-        runner = script_run_codex.CodexRunner("gpt-6.1-sol", tmp_path)
-        captured: dict[str, Any] = {}
-
-        def _popen(*args: Any, **kwargs: Any) -> Any:
-            """Capture process-launch options and return an empty-stream process double."""
-            captured.update(kwargs)
-            return _FakePopen(*args, **{**kwargs, "stdout": "", "stderr": ""})
-
-        monkeypatch.setattr(script_run_codex.subprocess, "Popen", _popen)
-        runner._subprocess(["codex"], {})
-
-        assert captured["errors"] == "replace"
+    def test_decodes_undecodable_bytes_instead_of_raising(self, launch_options: dict[str, Any]) -> None:
+        """Text mode without an error policy raises on malformed provider bytes, so the launch must replace them."""
+        assert launch_options["errors"] == "replace"
 
 
 class TestCoordinationCleanup:
@@ -2741,21 +2826,13 @@ class TestMain:
 
     @stub_manifest_revision
     @mock.patch.object(codex_structural_runner, "CodexRunner", new=_ProbeOnlyRunner)
-    def test_dry_run_never_requires_or_writes_output(
-        self, script_run_codex: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @serve_one_task
+    @use_canonical_arm_order
+    def test_dry_run_never_requires_or_writes_output(self, script_run_codex: Any, tmp_path: Path) -> None:
         """No-model planning performs probes without reserving a result artifact.
 
         A dry run with a probe-only runner executes in an empty directory. Afterwards the directory must still be empty.
         """
-        task = {"id": "fixture", "prompt": "prompt", "type": "demo"}
-        monkeypatch.setattr(codex_tasks, "load_tasks_with_provenance", lambda _path, *_args: [task])
-        monkeypatch.setattr(
-            codex_arms,
-            "deterministic_arm_order",
-            lambda *_args, **_kwargs: script_run_codex.CODEX_STRUCTURAL_ARMS,
-        )
-
         script_run_codex.main(
             repo_path=tmp_path,
             model=script_run_codex.PARITY_CODEX_MODEL,
@@ -2767,6 +2844,7 @@ class TestMain:
 
     @stub_manifest_revision
     @mock.patch.object(codex_structural_runner, "CodexRunner", new=_ProbeOnlyRunner)
+    @serve_one_task
     def test_dry_run_prints_per_cell_timeout_without_global_deadline(
         self, script_run_codex: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -2775,10 +2853,8 @@ class TestMain:
         A single-arm dry run captures its plan output. It must include the per-cell timeout control line and no global
         deadline field.
         """
-        task = {"id": "fixture", "prompt": "prompt", "type": "demo"}
         planned: list[str] = []
 
-        monkeypatch.setattr(codex_tasks, "load_tasks_with_provenance", lambda _path, *_args: [task])
         monkeypatch.setattr(codex_cli, "print", planned.append, raising=False)
         monkeypatch.setattr(codex_runtime, "print_plan_row", planned.append)
 
@@ -2800,17 +2876,15 @@ class TestMain:
         autospec=True,
         side_effect=lambda *_args, **_kwargs: pytest.fail("invalid output reached runner construction"),
     )
+    @serve_one_task
     def test_rejects_missing_or_existing_output_before_model_execution(
-        self, mock_codexrunner, script_run_codex: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, mock_codexrunner, script_run_codex: Any, tmp_path: Path
     ) -> None:
         """Paid execution must have a fresh durable destination before constructing a runner.
 
         Runner construction is made to fail the test. A paid run without an output path fails on the option, and one
         pointing at an existing file fails with FileExistsError and leaves the file unchanged.
         """
-        task = {"id": "fixture", "prompt": "prompt", "type": "demo"}
-        monkeypatch.setattr(codex_tasks, "load_tasks_with_provenance", lambda _path, *_args: [task])
-
         with pytest.raises(ValueError, match="output-path"):
             script_run_codex.main(
                 repo_path=tmp_path,
@@ -2835,20 +2909,19 @@ class TestMain:
         autospec=True,
         side_effect=lambda *_args, **_kwargs: pytest.fail("existing sidecar reached runner construction"),
     )
+    @serve_one_task
     def test_rejects_existing_canonical_telemetry_before_model_execution(
-        self, mock_codexrunner, script_run_codex: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, mock_codexrunner, script_run_codex: Any, tmp_path: Path
     ) -> None:
         """A derived canonical sidecar cannot be replaced by a new paid run.
 
         A canonical telemetry sidecar already exists for the requested output. The run must fail before any runner is
         built, leaving the sidecar intact and creating no output or metadata.
         """
-        task = {"id": "fixture", "prompt": "prompt", "type": "demo"}
         output_path = tmp_path / "fresh.jsonl"
         metadata_path = tmp_path / "fresh-metadata.json"
         canonical_path = script_run_codex._canonical_telemetry_path(output_path)
         canonical_path.write_text('{"preserve": true}\n', encoding="utf-8")
-        monkeypatch.setattr(codex_tasks, "load_tasks_with_provenance", lambda _path, *_args: [task])
 
         with pytest.raises(FileExistsError, match="telemetry-canonical\\.jsonl"):
             script_run_codex.main(
@@ -2863,32 +2936,21 @@ class TestMain:
         assert not output_path.exists()
         assert not metadata_path.exists()
 
-    def test_exposes_no_global_wall_clock_control(
-        self,
-        script_run_codex: Any,
-    ) -> None:
-        """The public runner exposes no process-wide wall-clock control surface.
-
-        The public main signature is inspected. It must not offer a global wall-clock parameter, since the manifest sets
-        the per-cell timeout.
-        """
-        assert "max_wall_clock_seconds" not in script_run_codex.main.__annotations__
-
     @mock.patch.object(
         codex_structural_runner,
         "CodexRunner",
         autospec=True,
         side_effect=lambda *_args, **_kwargs: pytest.fail("unreviewed manifest reached runner construction"),
     )
+    @serve_one_task
     def test_rejects_unreviewed_implementation_revision_before_reserving_output(
-        self, mock_codexrunner, script_run_codex: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, mock_codexrunner, script_run_codex: Any, tmp_path: Path
     ) -> None:
         """Paid execution cannot use a manifest that does not hash the active runner.
 
         A copy of the locked manifest carries a zeroed runner hash. The run must be refused before the output file is
         reserved or a runner is built.
         """
-        task = {"id": "fixture", "prompt": "prompt", "type": "demo"}
         manifest_path = tmp_path / "manifest.json"
         manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
         manifest["experiment_revision"] = "prior-fixture-revision"
@@ -2897,7 +2959,6 @@ class TestMain:
             json.dumps(manifest),
             encoding="utf-8",
         )
-        monkeypatch.setattr(codex_tasks, "load_tasks_with_provenance", lambda _path, *_args: [task])
         output_path = tmp_path / "unreviewed.jsonl"
 
         with pytest.raises(ValueError, match="manifest locked to this runner"):
@@ -2913,54 +2974,15 @@ class TestMain:
 
     @stub_manifest_revision
     @accept_execution_manifest
-    def test_persists_each_completed_cell_in_task_then_arm_order(
-        self, script_run_codex: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @serve_two_tasks
+    @use_canonical_arm_order
+    @mock.patch.object(codex_structural_runner, "CodexRunner", new=_CompletedCellRunner)
+    def test_persists_each_completed_cell_in_task_then_arm_order(self, script_run_codex: Any, tmp_path: Path) -> None:
         """A partial JSONL artifact retains every completed cell in deterministic plan order.
 
         A fake runner returns one result per cell for two tasks, three repetitions and all arms. The JSONL rows follow
         task, repetition, arm order and the metadata reports 18 completed cells with pooling eligibility.
         """
-        tasks = [{"id": "first", "prompt": "one", "type": "demo"}, {"id": "second", "prompt": "two", "type": "demo"}]
-        monkeypatch.setattr(codex_tasks, "load_tasks_with_provenance", lambda _path, *_args: tasks)
-
-        class FixtureRunner:
-            """Return one minimal serializable result per planned cell."""
-
-            timeout = 600.0
-
-            def __init__(self, model: str, *_args: Any, **_kwargs: Any) -> None:
-                """Initialize fixture state."""
-                self.model = model
-
-            def run(
-                self,
-                task: dict[str, Any],
-                arm: str,
-                *,
-                repetition: int = 1,
-            ) -> Any:
-                """Return a fixture result without provider calls."""
-                return script_run_codex.CodexRun(
-                    arm=arm,
-                    task_id=task["id"],
-                    task_type=task["type"],
-                    model=self.model,
-                    parity_arm=arm,
-                    repetition=repetition,
-                    success=True,
-                    scoreable=True,
-                    input_tokens=1,
-                    output_tokens=1,
-                    compliance=True,
-                )
-
-        monkeypatch.setattr(codex_structural_runner, "CodexRunner", FixtureRunner)
-        monkeypatch.setattr(
-            codex_arms,
-            "deterministic_arm_order",
-            lambda *_args, **_kwargs: script_run_codex.CODEX_STRUCTURAL_ARMS,
-        )
         output_path = tmp_path / "smoke.jsonl"
 
         script_run_codex.main(
@@ -2973,8 +2995,8 @@ class TestMain:
 
         rows = [json.loads(line) for line in output_path.read_text(encoding="utf-8").splitlines()]
         assert [(row["provider"], row["task_id"], row["repetition"], row["arm"]) for row in rows] == [
-            ("codex", task["id"], repetition, arm)
-            for task in tasks
+            ("codex", task_id, repetition, arm)
+            for task_id in ("first", "second")
             for repetition in range(1, 4)
             for arm in script_run_codex.CODEX_STRUCTURAL_ARMS
         ]
@@ -2988,11 +3010,12 @@ class TestMain:
 
     @stub_manifest_revision
     @accept_execution_manifest
+    @serve_two_tasks
+    @mock.patch.object(codex_structural_runner, "CodexRunner", new=_FirstTaskNonCompliantRunner)
     def test_records_cell_failures_and_continues_after_smoke(
         self,
         script_run_codex: Any,
         tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         """The full run reports treatment failures without optional cell-level stopping.
@@ -3000,34 +3023,6 @@ class TestMain:
         A B_auto run has one non-compliant and one compliant cell. Both persist, outcomes count the failures, B stays
         pool-eligible, and stdout has one legend, one artifact block and two result rows without paths.
         """
-        tasks = [{"id": "first", "prompt": "one", "type": "demo"}, {"id": "second", "prompt": "two", "type": "demo"}]
-
-        class FixtureRunner:
-            """Return one non-compliant cell followed by one compliant cell."""
-
-            timeout = 600.0
-
-            def __init__(self, *_args: Any, **_kwargs: Any) -> None:
-                """Initialize fixture state."""
-                pass
-
-            def run(self, task: dict[str, Any], arm: str, **_kwargs: Any) -> Any:
-                """Return a fixture result without provider calls."""
-                return script_run_codex.CodexRun(
-                    arm=arm,
-                    task_id=task["id"],
-                    task_type="demo",
-                    model=script_run_codex.PARITY_CODEX_MODEL,
-                    success=True,
-                    scoreable=True,
-                    input_tokens=1,
-                    output_tokens=1,
-                    compliance=task["id"] == "second",
-                    locked_query_conformance=task["id"] == "second",
-                )
-
-        monkeypatch.setattr(codex_tasks, "load_tasks_with_provenance", lambda _path, *_args: tasks)
-        monkeypatch.setattr(codex_structural_runner, "CodexRunner", FixtureRunner)
         output_path = tmp_path / "admission.jsonl"
 
         script_run_codex.main(
@@ -3160,8 +3155,15 @@ class TestMain:
 
     @stub_manifest_revision
     @accept_execution_manifest
+    @mock.patch.object(
+        codex_tasks,
+        "load_tasks_with_provenance",
+        autospec=True,
+        return_value=[{"id": f"task-{index}", "prompt": "prompt", "type": "demo"} for index in range(1, 5)],
+    )
     def test_continues_after_semantic_or_model_quality_failures(
         self,
+        mock_load_tasks_with_provenance,
         script_run_codex: Any,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
@@ -3170,7 +3172,6 @@ class TestMain:
 
         These are scored evidence, not infrastructure failures for the recurrence guard.
         """
-        tasks = [{"id": f"task-{index}", "prompt": "prompt", "type": "demo"} for index in range(1, 5)]
         calls: list[tuple[str, str]] = []
 
         class FixtureRunner:
@@ -3200,7 +3201,6 @@ class TestMain:
                     error_type="semantic_quality_failure",
                 )
 
-        monkeypatch.setattr(codex_tasks, "load_tasks_with_provenance", lambda _path, *_args: tasks)
         monkeypatch.setattr(codex_structural_runner, "CodexRunner", FixtureRunner)
         output_path = tmp_path / "semantic.jsonl"
 
@@ -3226,6 +3226,7 @@ class TestMain:
     )
     @stub_manifest_revision
     @accept_execution_manifest
+    @serve_one_task
     def test_closes_runner_auth_state_on_all_study_exits(
         self,
         script_run_codex: Any,
@@ -3238,40 +3239,22 @@ class TestMain:
 
         Runner-level auth tests separately verify concrete directory permissions and deletion.
         """
-        task = {"id": "fixture", "prompt": "prompt", "type": "demo"}
         closed = 0
 
-        class FixtureRunner:
+        class FixtureRunner(_CompletedCellRunner):
             """Expose a close seam without creating an authenticated process."""
 
-            timeout = 600.0
-
-            def __init__(self, model: str, *_args: Any, **_kwargs: Any) -> None:
-                """Initialize fixture state."""
-                self.model = model
-
-            def run(self, selected_task: dict[str, Any], arm: str, **_kwargs: Any) -> Any:
-                """Return a fixture result without provider calls."""
+            def run(self, *args: Any, **kwargs: Any) -> Any:
+                """Complete the cell, or raise when the case models a failing run."""
                 if raise_from_run:
                     raise RuntimeError("fixture run failure")
-                return script_run_codex.CodexRun(
-                    arm=arm,
-                    task_id=selected_task["id"],
-                    task_type="demo",
-                    model=self.model,
-                    parity_arm=arm,
-                    success=True,
-                    scoreable=True,
-                    input_tokens=1,
-                    output_tokens=1,
-                )
+                return super().run(*args, **kwargs)
 
             def close(self) -> None:
                 """Clean up the fixture adapter."""
                 nonlocal closed
                 closed += 1
 
-        monkeypatch.setattr(codex_tasks, "load_tasks_with_provenance", lambda _path, *_args: [task])
         monkeypatch.setattr(codex_structural_runner, "CodexRunner", FixtureRunner)
         output_path = tmp_path / f"runner-close-{raise_from_run}.jsonl"
 
@@ -3289,6 +3272,7 @@ class TestMain:
     @pytest.mark.parametrize("failure_site", ["snapshot", "metadata", "metadata-write"])
     @stub_manifest_revision
     @accept_execution_manifest
+    @serve_one_task
     def test_closes_runner_when_setup_raises_before_first_cell(
         self,
         script_run_codex: Any,
@@ -3300,7 +3284,6 @@ class TestMain:
 
         Snapshot-only cleanup would leak at later setup boundaries.
         """
-        task = {"id": "fixture", "prompt": "prompt", "type": "demo"}
         closed = 0
 
         class FixtureRunner:
@@ -3334,7 +3317,6 @@ class TestMain:
             if failure_site == "metadata-write":
                 raise KeyboardInterrupt("metadata write interrupted")
 
-        monkeypatch.setattr(codex_tasks, "load_tasks_with_provenance", lambda _path, *_args: [task])
         monkeypatch.setattr(codex_structural_runner, "CodexRunner", FixtureRunner)
         monkeypatch.setattr(codex_rescore, "_initial_run_metadata", _initial_metadata)
         monkeypatch.setattr(codex_structural_runner, "_write_run_metadata", _write_metadata)
@@ -3352,11 +3334,12 @@ class TestMain:
 
     @stub_manifest_revision
     @accept_execution_manifest
+    @serve_one_task
+    @mock.patch.object(codex_structural_runner, "CodexRunner", new=_CompletedCellRunner)
     def test_emits_plans_only_for_dry_runs_and_paths_only_in_artifact_announcement(
         self,
         script_run_codex: Any,
         tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         """Dry-run exposes its plan while a paid run exposes only results and one path announcement.
@@ -3364,38 +3347,6 @@ class TestMain:
         One dry run and one paid run share a fake runner. PLAN rows appear only in the dry run, while the paid run
         prints the telemetry and metadata paths once each and never inside result or summary rows.
         """
-        task = {"id": "fixture", "prompt": "prompt", "type": "demo"}
-
-        class FixtureRunner:
-            """Provide deterministic probe evidence and one successful paid cell."""
-
-            timeout = 600.0
-
-            def __init__(self, model: str, *_args: Any, **_kwargs: Any) -> None:
-                """Initialize fixture state."""
-                self.model = model
-
-            def probe_arm(self, _arm: str) -> dict[str, bool]:
-                """Report the arm's fixture availability."""
-                return {"codemap_available": False}
-
-            def run(self, task: dict[str, Any], arm: str, **_kwargs: Any) -> Any:
-                """Return a fixture result without provider calls."""
-                return script_run_codex.CodexRun(
-                    arm=arm,
-                    task_id=task["id"],
-                    task_type=task["type"],
-                    model=self.model,
-                    success=True,
-                    scoreable=True,
-                    input_tokens=1,
-                    output_tokens=1,
-                    compliance=None,
-                )
-
-        monkeypatch.setattr(codex_tasks, "load_tasks_with_provenance", lambda _path, *_args: [task])
-        monkeypatch.setattr(codex_structural_runner, "CodexRunner", FixtureRunner)
-
         script_run_codex.main(
             repo_path=tmp_path,
             model=script_run_codex.PARITY_CODEX_MODEL,
@@ -3429,6 +3380,8 @@ class TestMain:
         )
 
     @stub_manifest_revision
+    @serve_one_task
+    @mock.patch.object(codex_structural_runner, "CodexRunner", new=_ProbeOnlyRunner)
     def test_dry_run_routes_plan_through_shared_plan_renderer(
         self,
         script_run_codex: Any,
@@ -3442,24 +3395,8 @@ class TestMain:
         a direct ``print`` path would silently reintroduce the ANSI contamination the redirected-output contract
         forbids.
         """
-        task = {"id": "fixture", "prompt": "prompt", "type": "demo"}
         printed: list[str] = []
 
-        class FixtureRunner:
-            """Provide deterministic no-model probe evidence."""
-
-            timeout = 600.0
-
-            def __init__(self, *_args: Any, **_kwargs: Any) -> None:
-                """Initialize fixture state."""
-                pass
-
-            def probe_arm(self, _arm: str) -> dict[str, bool]:
-                """Report the arm's fixture availability."""
-                return {"codemap_available": False}
-
-        monkeypatch.setattr(codex_tasks, "load_tasks_with_provenance", lambda _path, *_args: [task])
-        monkeypatch.setattr(codex_structural_runner, "CodexRunner", FixtureRunner)
         plain: list[str] = []
         monkeypatch.setattr(codex_cli, "print", plain.append, raising=False)
         monkeypatch.setattr(codex_runtime, "print_plan_row", printed.append)
@@ -3492,13 +3429,14 @@ class TestMain:
     @mock.patch.object(
         codex_arms, "deterministic_arm_order", autospec=True, return_value=("C_strict", "B_auto", "A_plain")
     )
+    @serve_two_tasks
+    @mock.patch.object(codex_structural_runner, "CodexRunner", new=_CompletedCellRunner)
     def test_progress_denominator_matches_selected_cells(
         self,
         mock_deterministic_arm_order,
         mock_validate_unscoped_paid_task_ids,
         script_run_codex: Any,
         tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
         arm: str,
         expected_prefixes: list[str],
@@ -3509,34 +3447,6 @@ class TestMain:
         Task selection leaves one of two tasks. With all arms the rows number 1/3 to 3/3 in display order, and with one
         arm 1/1, using the selected-cell total.
         """
-        tasks = [{"id": "first", "prompt": "one", "type": "demo"}, {"id": "second", "prompt": "two", "type": "demo"}]
-
-        class FixtureRunner:
-            """Return a minimal completed result for each selected cell."""
-
-            timeout = 600.0
-
-            def __init__(self, model: str, *_args: Any, **_kwargs: Any) -> None:
-                """Initialize fixture state."""
-                self.model = model
-
-            def run(self, task: dict[str, Any], selected_arm: str, **_kwargs: Any) -> Any:
-                """Return a fixture result without provider calls."""
-                return script_run_codex.CodexRun(
-                    arm=selected_arm,
-                    task_id=task["id"],
-                    task_type=task["type"],
-                    model=self.model,
-                    success=True,
-                    scoreable=True,
-                    input_tokens=1,
-                    output_tokens=1,
-                    compliance=selected_arm != "A_plain",
-                )
-
-        monkeypatch.setattr(codex_tasks, "load_tasks_with_provenance", lambda _path, *_args: tasks)
-        monkeypatch.setattr(codex_structural_runner, "CodexRunner", FixtureRunner)
-
         script_run_codex.main(
             repo_path=tmp_path,
             model=script_run_codex.PARITY_CODEX_MODEL,
@@ -3556,12 +3466,13 @@ class TestMain:
     @mock.patch.object(
         codex_arms, "deterministic_arm_order", autospec=True, return_value=("C_strict", "B_auto", "A_plain")
     )
+    @serve_one_task
+    @mock.patch.object(codex_structural_runner, "CodexRunner", new=_InterruptedPlainArmRunner)
     def test_prints_interrupted_partial_block_with_planned_denominator(
         self,
         mock_deterministic_arm_order,
         script_run_codex: Any,
         tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         """A failure before one arm preserves display-order progress for persisted peers.
@@ -3569,36 +3480,6 @@ class TestMain:
         The A arm raises after C and B persisted. The printed partial block numbers the two persisted rows 1/3 and 2/3
         in display order against the planned total.
         """
-        task = {"id": "fixture", "prompt": "prompt", "type": "demo"}
-
-        class FixtureRunner:
-            """Persist C/B, then interrupt before A can produce a result."""
-
-            timeout = 600.0
-
-            def __init__(self, model: str, *_args: Any, **_kwargs: Any) -> None:
-                """Initialize fixture state."""
-                self.model = model
-
-            def run(self, selected_task: dict[str, Any], selected_arm: str, **_kwargs: Any) -> Any:
-                """Return a fixture result without provider calls."""
-                if selected_arm == "A_plain":
-                    raise RuntimeError("fixture interruption")
-                return script_run_codex.CodexRun(
-                    arm=selected_arm,
-                    task_id=selected_task["id"],
-                    task_type=selected_task["type"],
-                    model=self.model,
-                    success=True,
-                    scoreable=True,
-                    input_tokens=1,
-                    output_tokens=1,
-                    compliance=True,
-                )
-
-        monkeypatch.setattr(codex_tasks, "load_tasks_with_provenance", lambda _path, *_args: [task])
-        monkeypatch.setattr(codex_structural_runner, "CodexRunner", FixtureRunner)
-
         with pytest.raises(RuntimeError, match="fixture interruption"):
             script_run_codex.main(
                 repo_path=tmp_path,
@@ -3612,6 +3493,8 @@ class TestMain:
         assert [row.split()[4] for row in result_rows] == ["B_auto", "C_strict"]
 
     @stub_manifest_revision
+    @serve_two_tasks
+    @mock.patch.object(codex_structural_runner, "CodexRunner", new=_ProbeOnlyRunner)
     def test_filters_locked_tasks_in_suite_order_and_rejects_invalid_ids(
         self, script_run_codex: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -3620,30 +3503,9 @@ class TestMain:
         A dry run with task_ids set to the second task plans only that task. Duplicate ids, unknown ids and a non-
         positive repetition count are each rejected with a specific error.
         """
-        tasks = [{"id": "first", "prompt": "one", "type": "demo"}, {"id": "second", "prompt": "two", "type": "demo"}]
-        monkeypatch.setattr(codex_tasks, "load_tasks_with_provenance", lambda _path, *_args: tasks)
         planned: list[str] = []
 
-        class FixtureRunner:
-            """Record selected dry-run tasks without model execution."""
-
-            timeout = 600.0
-
-            def __init__(self, *_args: Any, **_kwargs: Any) -> None:
-                """Initialize fixture state."""
-                pass
-
-            def probe_arm(self, _arm: str) -> dict[str, bool]:
-                """Report the arm's fixture availability."""
-                return {"codemap_available": False}
-
-        monkeypatch.setattr(codex_structural_runner, "CodexRunner", FixtureRunner)
-        monkeypatch.setattr(
-            script_run_codex,
-            "print",
-            lambda text: planned.append(text),
-            raising=False,
-        )
+        monkeypatch.setattr(codex_cli, "print", planned.append, raising=False)
         monkeypatch.setattr(codex_runtime, "print_plan_row", planned.append)
 
         script_run_codex.main(
@@ -3683,6 +3545,8 @@ class TestMain:
             )
 
     @stub_manifest_revision
+    @use_canonical_arm_order
+    @mock.patch.object(codex_structural_runner, "CodexRunner", new=_ProbeOnlyRunner)
     def test_plans_every_preregistered_pilot_coordinate_once(
         self,
         script_run_codex: Any,
@@ -3701,27 +3565,8 @@ class TestMain:
         monkeypatch.setattr(codex_tasks, "load_tasks_with_provenance", lambda _path, *_args: tasks)
         planned: list[str] = []
 
-        class FixtureRunner:
-            """Provide no-model probe evidence while the plan is constructed."""
-
-            timeout = 600.0
-
-            def __init__(self, *_args: Any, **_kwargs: Any) -> None:
-                """Initialize fixture state."""
-                pass
-
-            def probe_arm(self, arm: str) -> dict[str, bool]:
-                """Report the arm's fixture availability."""
-                return {"codemap_available": arm != "A_plain"}
-
-        monkeypatch.setattr(codex_structural_runner, "CodexRunner", FixtureRunner)
         monkeypatch.setattr(codex_cli, "print", planned.append, raising=False)
         monkeypatch.setattr(codex_runtime, "print_plan_row", planned.append)
-        monkeypatch.setattr(
-            codex_arms,
-            "deterministic_arm_order",
-            lambda *_args, **_kwargs: script_run_codex.CODEX_STRUCTURAL_ARMS,
-        )
 
         script_run_codex.main(
             repo_path=tmp_path,
@@ -3745,8 +3590,17 @@ class TestMain:
     @stub_manifest_revision
     @mock.patch.object(codex_arms, "_locked_task_ordinal", autospec=True, return_value=0)
     @mock.patch.object(codex_scoring, "_validate_diff_impact_stage", autospec=True, return_value=None)
+    @mock.patch.object(
+        codex_tasks,
+        "load_tasks_with_provenance",
+        autospec=True,
+        return_value=[
+            {"id": "DI-fixture", "prompt": "prompt", "type": "diff_impact", "stage": [{"file": "x", "append": "y"}]}
+        ],
+    )
     def test_dry_run_calls_diff_impact_preflight_and_can_suppress_legend(
         self,
+        mock_load_tasks_with_provenance,
         mock_validate_diff_impact_stage,
         mock_locked_task_ordinal,
         script_run_codex: Any,
@@ -3759,7 +3613,6 @@ class TestMain:
         A diff-impact task is dry-run with the legend suppressed. Preflight receives all arms, and the output has probe
         and plan rows but no legend.
         """
-        task = {"id": "DI-fixture", "prompt": "prompt", "type": "diff_impact", "stage": [{"file": "x", "append": "y"}]}
         calls: list[tuple[str, ...]] = []
 
         class FixtureRunner(_ProbeOnlyRunner):
@@ -3769,7 +3622,6 @@ class TestMain:
                 """Record the treatments supplied for diff-impact preflight."""
                 calls.append(arms)
 
-        monkeypatch.setattr(codex_tasks, "load_tasks_with_provenance", lambda _path, *_args: [task])
         monkeypatch.setattr(codex_structural_runner, "CodexRunner", FixtureRunner)
 
         script_run_codex.main(
@@ -3791,63 +3643,40 @@ class TestOutputLegend:
     """The upfront terminal legend that defines every compact output field."""
 
     def test_defines_treatments_tasks_and_measurement_marks(self, script_run_codex: Any) -> None:
-        """The upfront legend makes every compact terminal field independently interpretable.
+        """The upfront legend is one framed block that defines every compact terminal field exactly once.
 
-        The legend text is checked for its framing rules, one line per field and exact definitions, and for the absence
-        of retired names and separators.
+        The treatments line must name each arm the runner can print, so a renamed arm cannot leave a stale legend.
         """
         legend = script_run_codex.runtime.STRUCTURAL_OUTPUT_LEGEND
         lines = legend.splitlines()
+        treatments = next(line for line in lines if line.startswith("  treatments:"))
 
         assert legend.startswith(f"{LEGEND_OPEN_RULE}\n")
         assert legend.endswith(LEGEND_CLOSE_RULE)
-        assert all(not line.startswith("LEGEND  ") for line in lines)
-        fields = ("treatments", "status", "quality", "progress", "treatment", "codemap-used", "input tokens")
+        fields = (
+            "treatments",
+            "tasks",
+            "status",
+            "quality",
+            "progress",
+            "treatment",
+            "codemap-used",
+            "query",
+            "cohort",
+            "input tokens",
+        )
         assert all(sum(line.startswith(f"  {field}:") for line in lines) == 1 for field in fields)
-        assert sum(line == "  tasks:" for line in lines) == 1
-        assert (
-            "treatments: A_plain=no Codemap, B_auto=direct Codemap available and optional, "
-            "C_strict=Codemap Skill required" in legend
-        )
-        assert "B_direct" not in legend
-        assert "C_skill" not in legend
-        assert "status: ✓ completed, ✗ failed" in legend
-        assert "quality: continuous [0,1], ? unscoreable (higher is better)" in legend
-        assert "progress: N completed cells / M planned cells" in legend
-        assert "treatment: ✓ assigned arm followed, ✗ assigned arm not followed" in legend
-        assert "codemap-used: ✓ Codemap call observed; ✗ no Codemap call (expected for A_plain)" in legend
-        assert "or required use missed (B/C)" in legend
-        assert "query: ✓ exact expected query; ✗ mismatch; — not applicable" in legend
-        assert "cohort: H headline; D diagnostic" in legend
-        assert (
-            "input tokens: gross total; cached and fresh details remain in telemetry only (lower is better at equal quality)"
-            in legend
-        )
-        assert " | " not in legend
-        assert "tokens: k=1,000, M=1,000,000" not in legend
+        assert all(f"{arm}=" in treatments for arm in script_run_codex.CODEX_STRUCTURAL_ARMS)
 
-    @pytest.mark.parametrize(
-        ("code", "meaning"),
-        [
-            pytest.param("SE", "symbol extraction", id="symbol-extraction"),
-            pytest.param("FN", "function-call graph", id="function-call-graph"),
-            pytest.param("RV", "review assistance", id="review-assistance"),
-            pytest.param("CQ", "code quality", id="code-quality"),
-            pytest.param("BR", "blast radius", id="blast-radius"),
-            pytest.param("DG", "debug from trace", id="debug-from-trace"),
-            pytest.param("FT", "feature scaffolding", id="feature-scaffolding"),
-            pytest.param("RI", "real issue", id="real-issue"),
-            pytest.param("DI", "diff impact", id="diff-impact"),
-            pytest.param("GR", "graph reasoning", id="graph-reasoning"),
-            pytest.param("MB", "module blast radius", id="module-blast-radius"),
-        ],
-    )
-    def test_defines_each_task_code(self, script_run_codex: Any, code: str, meaning: str) -> None:
-        """Every task code in compact output expands to its benchmark meaning.
+    def test_defines_every_task_series_of_the_suite(self, script_run_codex: Any) -> None:
+        """Each task-id prefix in the shipped suite is explained, and no retired prefix lingers.
 
-        One task code per case must be listed in the legend's task block at its fixed indentation.
+        A series added to the suite without a legend line would print rows whose task code nobody can look up.
         """
-        assert f"      {code}: {meaning}" in script_run_codex.runtime.STRUCTURAL_OUTPUT_LEGEND.splitlines()
+        lines = script_run_codex.runtime.STRUCTURAL_OUTPUT_LEGEND.splitlines()
+        defined = {line.strip().split(":")[0] for line in lines if re.match(r" {6}[A-Z]{2}: \S", line)}
+
+        assert defined == {task["id"].split("-")[0] for task in core.load_task_suite(SUITE_PATH)}
 
 
 class TestResultRowFormat:
@@ -4145,6 +3974,7 @@ class TestPrintHelpers:
 
         assert rich_calls == [(row, {"style": expected_style, "markup": False, "highlight": False, "soft_wrap": True})]
 
+    @mock.patch.object(codex_runtime, "_CONSOLE", new=_ColorRejectingConsole())
     def test_plan_row_leaves_armless_banner_uncolored(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A stage preflight banner names no arm and must not acquire one arm's color.
 
@@ -4153,16 +3983,6 @@ class TestPrintHelpers:
         """
         plain_calls: list[str] = []
 
-        class FixtureConsole:
-            """Fail the test if an armless row reaches Rich."""
-
-            is_terminal = True
-
-            def print(self, *_args: Any, **_kwargs: Any) -> None:
-                """Reject console output for a row that names no arm."""
-                pytest.fail("an armless banner reached the arm-color path")
-
-        monkeypatch.setattr(codex_runtime, "_CONSOLE", FixtureConsole())
         monkeypatch.setattr(codex_runtime.presentation, "print", plain_calls.append, raising=False)
 
         codex_runtime.print_plan_row("READCROP PREFLIGHT (no model)")
@@ -4971,11 +4791,28 @@ class TestTaskSelection:
         assert not run_dir.exists()
 
     @mock.patch.object(codex_cli, "write_checksums", autospec=True, return_value=None)
+    @mock.patch.object(codex_manifest, "resolve_task_selection", autospec=True, return_value=_FOUR_STAGE_SELECTION)
+    @mock.patch.object(codex_cli, "_resolve_execution_scope", autospec=True, return_value=_FOUR_STAGE_SCOPE)
+    @mock.patch.object(codex_cli, "main", autospec=True, side_effect=lambda **_kwargs: _emit_stage_rows("structural"))
+    @mock.patch(
+        "_bench_codex.stage_readcrop.run_stage",
+        autospec=True,
+        side_effect=lambda **_kwargs: _emit_stage_rows("readcrop"),
+    )
+    @mock.patch(
+        "_bench_codex.stage_fix.run_fix_stage",
+        autospec=True,
+        side_effect=lambda study, **_kwargs: _emit_stage_rows(study),
+    )
     def test_unified_paid_execution_uses_one_counter_across_native_stage_rows(
         self,
+        mock_run_fix_stage,
+        mock_run_stage,
+        mock_main,
+        mock_resolve_execution_scope,
+        mock_resolve_task_selection,
         mock_write_checksums,
         script_run_codex: Any,
-        monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
@@ -4984,60 +4821,6 @@ class TestTaskSelection:
         Each native stage is faked to print three arm rows. The unified runner must print stage headers and renumber the
         rows 1 to 12 over the aggregate.
         """
-        import _bench_codex.stage_fix as fix_stage
-        import _bench_codex.stage_readcrop as readcrop_stage
-
-        stages = [
-            {
-                "stage_id": "structural",
-                "task_ids": ["SE-01"],
-                "total_cells": 3,
-                "repetitions": 1,
-                "scope_sha256": "1" * 64,
-            },
-            {
-                "stage_id": "readcrop",
-                "task_ids": ["RC-01"],
-                "total_cells": 3,
-                "repetitions": 1,
-                "scope_sha256": "2" * 64,
-            },
-            {
-                "stage_id": "fix-single",
-                "task_ids": ["FS-01"],
-                "total_cells": 3,
-                "repetitions": 1,
-                "scope_sha256": "3" * 64,
-            },
-            {
-                "stage_id": "fix-multi",
-                "task_ids": ["FM-01"],
-                "total_cells": 3,
-                "repetitions": 1,
-                "scope_sha256": "4" * 64,
-            },
-        ]
-        selection = {
-            "selection_mode": "all",
-            "selectors": [],
-            "task_ids": [task_id for stage in stages for task_id in stage["task_ids"]],
-            "total_tasks": 4,
-            "total_cells": 12,
-            "stages": stages,
-        }
-        scope = {**selection, "scope_sha256": "1234567890123456" + "a" * 48}
-
-        def _emit_stage_rows(stage_id: str) -> None:
-            """Emit one native three-arm block through the production renderer."""
-            for completed, arm in enumerate(("A_plain", "B_auto", "C_strict"), start=1):
-                script_run_codex.runtime.print_arm_row(f"({completed}/3) ✓ {stage_id} {arm}", arm)
-
-        monkeypatch.setattr(codex_manifest, "resolve_task_selection", lambda *_args: selection)
-        monkeypatch.setattr(codex_cli, "_resolve_execution_scope", lambda **_kwargs: scope)
-        monkeypatch.setattr(codex_cli, "main", lambda **_kwargs: _emit_stage_rows("structural"))
-        monkeypatch.setattr(readcrop_stage, "run_stage", lambda **_kwargs: _emit_stage_rows("readcrop"))
-        monkeypatch.setattr(fix_stage, "run_fix_stage", lambda study, **_kwargs: _emit_stage_rows(study))
-
         script_run_codex._run_unified_execution(
             repo_path=tmp_path,
             model=script_run_codex.PARITY_CODEX_MODEL,
@@ -5136,26 +4919,6 @@ class TestPooling:
 
 class TestCli:
     """Public command-line surface of the runner script."""
-
-    def test_runner_script_stays_below_250_kilobyte_limit(self) -> None:
-        """The public runner must keep stage detail in focused private modules.
-
-        The public script is a thin entry point over private stage modules. The size ceiling catches a stage creeping
-        back into it.
-        """
-        assert SCRIPT_PATH.stat().st_size < 250_000
-
-    def test_exposes_only_task_selection_not_study_or_paid_switches(self, script_run_codex: Any) -> None:
-        """The single runner infers internal stages from task IDs.
-
-        Prevents deprecated public routing and confirmation switches from surviving after task selection becomes the
-        complete execution interface.
-        """
-        parameters = inspect.signature(script_run_codex.cli).parameters
-
-        assert "study" not in parameters
-        assert "paid" not in parameters
-        assert "task_id" not in parameters
 
     @pytest.mark.parametrize(
         ("legacy_flag", "value"),

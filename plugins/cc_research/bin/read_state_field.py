@@ -29,11 +29,16 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any
+
+# Isolated Python omits the script directory; restore it for the sibling import.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _allowed_roots import is_within_allowed_roots  # noqa: E402
 
 #: Largest state file parsed; a run's state.json is a few kilobytes, so anything bigger is refused before loading.
 MAX_STATE_BYTES = 16 * 1024 * 1024
@@ -42,9 +47,7 @@ MAX_STATE_BYTES = 16 * 1024 * 1024
 def _validate_state_path(raw: str) -> tuple[Path | None, str]:
     """Resolve ``raw`` and confirm it is a regular file inside an allowed root.
 
-    Permitted roots mirror the sibling scripts in this directory (retro_analyze.py,
-    verify_patient_split.py): the current working directory, its ``.experiments``
-    subdirectory, ``~/.claude/projects``, and the OS temp directory.
+    The permitted roots are those of :func:`_allowed_roots.is_within_allowed_roots`.
 
     Args:
         raw: Raw value from the ``state_file`` positional argument.
@@ -62,18 +65,7 @@ def _validate_state_path(raw: str) -> tuple[Path | None, str]:
     if not candidate.is_file():
         return None, f"not a regular file: {candidate}"
     resolved = candidate.resolve()
-    project_root = Path.cwd().resolve()
-    allowed_roots = [
-        project_root,
-        (project_root / ".experiments").resolve(),
-        (Path(os.path.expanduser("~")) / ".claude" / "projects").resolve(),
-        Path(tempfile.gettempdir()).resolve(),
-    ]
-    for root in allowed_roots:
-        try:
-            resolved.relative_to(root)
-        except ValueError:
-            continue
+    if is_within_allowed_roots(resolved):
         return candidate, ""
     return None, f"outside allowed roots (project root, .experiments/, ~/.claude/projects, tempdir): {resolved}"
 

@@ -448,6 +448,64 @@ def test_unresolved_support_does_not_claim_complete_impact(tmp_path, scan_index,
     assert "fixture" in result["index"]["note"]
 
 
+#: Three functions of which an edit touches only the outer two, so a merged or shifted hunk names ``middle``.
+_SPACED_TEMPLATE = (
+    "def first():\n    return {value}\n\n\ndef middle():\n    return 0\n\n\ndef last():\n    return {value}\n"
+)
+
+
+@pytest.fixture(name="spaced_project", scope="module")
+def _spaced_project(tmp_path_factory: pytest.TempPathFactory, scan_index: Path) -> tuple[Path, Path]:
+    """Build and index one repository whose working tree edits ``first`` and ``last`` around an untouched ``middle``."""
+    root = tmp_path_factory.mktemp("spaced") / "proj"
+    write_tree(root, {"lib.py": _SPACED_TEMPLATE.format(value=1)})
+    _init_committed_repo(root)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("CODEMAP_LOGGING", "false")  # the autouse gate is function-scoped, so it is off during setup
+        run_scan(scan_index, root)
+    write_tree(root, {"lib.py": _SPACED_TEMPLATE.format(value=2)})
+    return root, index_path_for(root)
+
+
+class TestUserDiffSettings:
+    """The user's own ``git diff`` settings never change which symbols count as changed."""
+
+    @pytest.mark.parametrize(
+        "settings",
+        [
+            pytest.param({}, id="defaults"),
+            pytest.param({"diff.external": "echo external"}, id="external-diff"),
+            pytest.param({"color.ui": "always"}, id="colour-always"),
+            pytest.param(
+                {"diff.shifted.textconv": "f() { printf '\\n\\n\\n\\n'; cat \"$1\"; }; f"}, id="textconv-moves-lines"
+            ),
+            pytest.param({"diff.interHunkContext": "20"}, id="hunks-merged"),
+            pytest.param({"diff.noprefix": "true"}, id="no-prefix"),
+            pytest.param({"diff.mnemonicPrefix": "true"}, id="mnemonic-prefix"),
+        ],
+    )
+    def test_only_edited_symbols_are_named(
+        self, spaced_project, scan_query, tmp_path, monkeypatch, settings: dict[str, str]
+    ):
+        """Only the two edited functions are reported, whatever the user configured for reading diffs.
+
+        A replaced or coloured diff has no readable hunk header, which counts every symbol as changed; merged hunks add
+        the untouched function; a converter that moves lines names the untouched function instead of the edited ones.
+        """
+        root, index_path = spaced_project
+        attributes = tmp_path / "attributes"
+        attributes.write_text("*.py diff=shifted\n", encoding="utf-8")
+        for position, (key, value) in enumerate({"core.attributesFile": attributes.as_posix(), **settings}.items()):
+            monkeypatch.setenv(f"GIT_CONFIG_KEY_{position}", key)
+            monkeypatch.setenv(f"GIT_CONFIG_VALUE_{position}", value)
+        monkeypatch.setenv("GIT_CONFIG_COUNT", str(len(settings) + 1))
+
+        data = _diff_impact(scan_query, root, index_path)
+
+        (entry,) = data["changed_modules"]
+        assert entry["changed_symbols"] == ["lib::first", "lib::last"]
+
+
 class TestDiffFileMode:
     """``--diff-file`` feeds the change set from a fetched unified diff (PR-review mode)."""
 

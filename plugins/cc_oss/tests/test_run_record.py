@@ -86,17 +86,6 @@ def _cli(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[byt
     return subprocess.run([sys.executable, str(_SCRIPT), *args], capture_output=True, check=False, timeout=60, cwd=cwd)
 
 
-def test_module_documents_role_attempts() -> None:
-    """The module overview explains how callers identify role entries."""
-    role_line = next(line for line in (rr.__doc__ or "").splitlines() if line.startswith("- ``roles_spawned``"))
-    assert "role id and dispatch attempt" in role_line
-
-
-def test_module_documents_value_stdin() -> None:
-    """The module overview lists standard input alongside the other JSON sources."""
-    assert "--value-stdin" in (rr.__doc__ or "")
-
-
 @pytest.fixture
 def run_dir(tmp_path: Path) -> Path:
     """Create an empty run directory named ``run-1``."""

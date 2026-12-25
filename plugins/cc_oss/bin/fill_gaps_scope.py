@@ -414,7 +414,7 @@ def _parse_prior_findings(content: bytes) -> list:
     """Decode the same JSONL snapshot that the plan fingerprints."""
     if len(content) > _MAX_JSONL_BYTES:
         raise ValueError(f"findings.jsonl is over the {_MAX_JSONL_BYTES}-byte cap")
-    return [json.loads(line) for line in content.decode("utf-8").splitlines() if line.strip()]
+    return [json.loads(line) for line in content.decode("utf-8").split("\n") if line.strip()]
 
 
 def _load_prior(run_dir: Path) -> tuple[dict, list, str, dict[str, str]]:

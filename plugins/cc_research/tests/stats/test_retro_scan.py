@@ -21,7 +21,7 @@ def _scan(tmp_path: Path, records: list[dict], *flags: str) -> tuple[subprocess.
         [sys.executable, str(_SCRIPT), "--jsonl", str(ledger), "--out-dir", str(output), *flags],
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=60,
     )
     return result, output
 

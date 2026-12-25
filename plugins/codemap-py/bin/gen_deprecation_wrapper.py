@@ -73,22 +73,6 @@ _IMPORT_MAP = {
 }
 
 
-def _import_for_decorator(decorator: str) -> str:
-    """Return the ``from deprecate import ...`` line for *decorator*.
-
-    Retained for its own pinned direct-call tests and doctest below. The runtime
-    path in :func:`gen_wrapper_from_decorator` does not call this — it calls
-    :func:`_decorator_func_name` once and reuses the result for both the import
-    line and the ``def``/``class`` stub choice, rather than parsing twice.
-
-    >>> _import_for_decorator("@deprecated_class(target=New, deprecated_in='1.0', remove_in='2.0')")
-    'from deprecate import deprecated_class'
-    >>> _import_for_decorator("@deprecated(target=bar, deprecated_in='1.0', remove_in='2.0')")
-    'from deprecate import deprecated'
-    """
-    return _import_line_for_name(_decorator_func_name(decorator), decorator)
-
-
 def _import_line_for_name(func_name: str, decorator: str) -> str:
     """Return the ``from deprecate import ...`` line for *func_name*.
 

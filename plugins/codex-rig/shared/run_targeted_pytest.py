@@ -23,7 +23,8 @@ reports underneath the run directory.
 ## Failure
 
 Propagate the child's exit status, including expected regression failures. Invalid arguments or launch errors
-fail the invocation before a test result is available.
+fail the invocation before a test result is available. A run over two hours, the default limit of a project gate, is
+stopped with exit status 124.
 
 ## Used by
 
@@ -42,6 +43,9 @@ from pathlib import Path
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _path_executable import program_command
+
+#: Seconds the project's pytest may run, equal to the default limit of a project gate in ``run_gates.py``.
+PYTEST_TIMEOUT_SECONDS = 7200
 
 
 def protected_pytest_environment(environment: dict[str, str], output: Path, run_directory: Path) -> dict[str, str]:
@@ -76,9 +80,16 @@ def main() -> int:
     if os.path.dirname(executable) and not os.path.isabs(executable):
         args.command[0] = str(args.checkout.resolve() / executable)
     try:
+        # launch-ok: pytest stays in the caller's process group, so an interrupt of the caller reaches it.
         result = subprocess.run(  # noqa: S603 - argv from program_command, no shell, user-requested project pytest
-            program_command(args.command[0], args.command[1:]), cwd=args.checkout, env=environment, check=False
+            program_command(args.command[0], args.command[1:]),
+            cwd=args.checkout,
+            env=environment,
+            check=False,
+            timeout=PYTEST_TIMEOUT_SECONDS,
         )
+    except subprocess.TimeoutExpired:
+        parser.exit(124, f"project pytest command timed out after {PYTEST_TIMEOUT_SECONDS} seconds\n")
     except OSError as error:
         parser.exit(2, f"could not start project pytest command: {error}\n")
     return 128 - result.returncode if result.returncode < 0 else result.returncode

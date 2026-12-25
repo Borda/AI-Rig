@@ -78,7 +78,7 @@ def _run(block: str, cwd: Path, sentinels: dict[str, str], arguments: str = "") 
             encoding="utf-8",
             capture_output=True,
             check=False,
-            timeout=30,
+            timeout=60,
         )
 
 

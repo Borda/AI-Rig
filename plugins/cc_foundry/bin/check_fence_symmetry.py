@@ -83,7 +83,7 @@ def check_file(path: Path) -> list[str]:
         >>> import os; os.unlink(p)
     """
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
         return [f"{path}: cannot read — {exc}"]
 

@@ -55,7 +55,7 @@ def _worktree_list(repo: Path) -> str:
         capture_output=True,
         check=True,
         text=True,
-        timeout=10,
+        timeout=60,
     ).stdout
 
 

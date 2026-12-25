@@ -304,14 +304,43 @@ def _ended_path(base: Path, session: str) -> Path:
     return base / "ended" / hashlib.sha256(session.encode("utf-8", "surrogateescape")).hexdigest()[:32]
 
 
+def ended_at(base: Path, name: str) -> float | None:
+    """Return when something last ended: None when it never did, infinity for a mark that cannot be read.
+
+    An empty or damaged mark may be the end of anything, so it is later than every time.
+    """
+    try:
+        when = float(_ended_path(base, name).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return math.inf
+    return when if math.isfinite(when) else math.inf
+
+
 def mark_ended(base: Path, name: str, now: float) -> None:
     """Record when something ended: an agent session, or an approval it was given.
+
+    Every mark is later than the one it replaces, whatever the clock says, so each end can be told from those before it.
 
     Raises:
         OSError: The mark could not be written.
     """
     private(base / "ended")
-    _ended_path(base, name).write_text(f"{now}\n", encoding="utf-8")
+    path = _ended_path(base, name)
+    with locks.locked(_lock_path(base, f"ended-{path.name}")):
+        before = ended_at(base, name)
+        if before is not None and before < math.inf:
+            now = max(now, math.nextafter(before, math.inf))
+        temporary = path.with_name(f".{path.name}.{os.getpid()}")
+        try:
+            temporary.write_text(f"{now}\n", encoding="utf-8")
+            os.replace(temporary, path)
+        except OSError:
+            # Windows replaces no file that is being read. Written in place, a half mark counts as an end too.
+            path.write_text(f"{now}\n", encoding="utf-8")
+            with contextlib.suppress(OSError):
+                temporary.unlink(missing_ok=True)
 
 
 def end_session(base: Path, session: str, now: float) -> None:
@@ -320,19 +349,12 @@ def end_session(base: Path, session: str, now: float) -> None:
         mark_ended(base, session, now)
 
 
-def session_ended(base: Path, session: object, since: float, unreadable: bool = False) -> bool:
-    """Say whether the session ended, or asked for its cleanup, at or after ``since``.
-
-    ``unreadable`` is the answer for a mark that is there and cannot be read.
-    """
+def session_ended(base: Path, session: object, since: float) -> bool:
+    """Say whether the session ended, or asked for its cleanup, at or after ``since``; an unreadable mark says yes."""
     if not isinstance(session, str) or not session:
         return False
-    try:
-        return float(_ended_path(base, session).read_text(encoding="utf-8")) >= since
-    except FileNotFoundError:
-        return False
-    except (OSError, ValueError):
-        return unreadable
+    when = ended_at(base, session)
+    return when is not None and when >= since
 
 
 def clean(record: dict[str, Any]) -> dict[str, Any]:

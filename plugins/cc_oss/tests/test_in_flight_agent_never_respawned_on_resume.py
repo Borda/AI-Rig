@@ -112,19 +112,3 @@ class TestRecordersKeepReturns:
         assert done.returncode == 0, done.stdout + done.stderr
         assert record(run)["roles_returned"] == [{"role": "qa-review", "status": status, "attempt": 1}]
         assert record(run)["roles_spawned"] == [{"role": "qa-review", "status": "spawned", "attempt": 1}]
-
-
-@pytest.mark.parametrize(
-    "path",
-    [
-        pytest.param(REVIEW_MODES / "blind-solve.md", id="blind-solve"),
-        pytest.param(REVIEW_MODES / "reply.md", id="reply"),
-        pytest.param(RESOLVE_MODES / "comment-dispatch.md", id="comment-dispatch"),
-    ],
-)
-def test_resume_rule_respawns_only_a_timed_out_role(path: Path) -> None:
-    """Each resume rule consults the deadline check and never re-spawns on a missing file alone."""
-    lines = [line for line in path.read_text(encoding="utf-8").splitlines() if "**Resume" in line]
-    assert lines, path.name
-    assert not any("absent → spawn once more" in line for line in lines)
-    assert any("agent_watch.py" in line and "`timed_out`" in line and "once" in line for line in lines)

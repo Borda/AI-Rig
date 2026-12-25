@@ -113,11 +113,16 @@ def _install_status(plugins: Path) -> str:
 
     cache = plugins / "cache" / MARKETPLACE / TARGET_PLUGIN
     try:
-        for root in cache.iterdir():
-            if not (root / ".orphaned_at").exists() and _has_payload(root):
-                return _STATUS_AVAILABLE
+        roots = sorted(cache.iterdir())
     except OSError:
-        pass
+        return _STATUS_ABSENT
+    for root in roots:
+        try:
+            orphaned = (root / ".orphaned_at").exists()
+        except OSError:
+            continue  # one unreadable version must not hide a usable one
+        if not orphaned and _has_payload(root):
+            return _STATUS_AVAILABLE
     return _STATUS_ABSENT
 
 

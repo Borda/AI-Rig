@@ -81,14 +81,13 @@ def _issue_token(home: Path) -> str:
 
 def _verify_token(home: Path, token: str) -> None:
     """Raise ``ValueError`` unless ``token`` matches the unexpired outstanding record."""
-    path = home / TOKEN_FILE
     try:
-        _metadata(path)
-        record = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        raise ValueError(
-            "operator token not issued or already used; run issue-token in the operator terminal"
-        ) from None
+        content, identity = _read(home / TOKEN_FILE)
+    except FileNotFoundError:  # used up between the check and the read
+        identity = None
+    if identity is None:
+        raise ValueError("operator token not issued or already used; run issue-token in the operator terminal")
+    record = json.loads(content.decode("utf-8"))
     expires_at = record.get("expires_at") if isinstance(record, dict) else None
     digest = record.get("sha256") if isinstance(record, dict) else None
     if type(expires_at) is not int or not isinstance(digest, str):
@@ -398,7 +397,8 @@ def main(argv: list[str] | None = None) -> int:
         config = _parse(text)
         extra = _extra(config)
         block = POLICY_PATH.read_text(encoding="utf-8").strip()
-        state = _state(extra, block, LEGACY_POLICY_PATH.read_text(encoding="utf-8").strip())
+        legacy_block = LEGACY_POLICY_PATH.read_text(encoding="utf-8").strip()
+        state = _state(extra, block, legacy_block)
         if args.action == "check":
             reviewer = config.get("approvals_reviewer")
             report = {
@@ -426,7 +426,6 @@ def main(argv: list[str] | None = None) -> int:
                 f"Non-interactive grant --approve needs a one-time {TOKEN_ENV} minted by issue-token in that terminal"
             )
         # Only this exact marked text is added, upgraded or removed; surrounding user policy survives.
-        legacy_block = LEGACY_POLICY_PATH.read_text(encoding="utf-8").strip()
         replacement = _replace_extra(text, _updated_policy(extra, args.action, state, block, legacy_block))
         upgrade = " (replaces the superseded v1 block)" if state == "outdated" and args.action == "grant" else ""
         print(

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import collections
+import contextlib
 import errno
 import json
 import platform
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 import colab_run
 import pytest
@@ -23,12 +25,12 @@ from _colab_fakes import (
     GUARD_CMD,
     METRIC_CMD,
     PROFILE_CMD,
-    T4_ENV,
     Harness,
     Outcome,
     entry_record,
     other_live_call,
     own_sibling,
+    set_baseline,
     write_entry,
 )
 
@@ -41,11 +43,42 @@ def _verdict(outcome: Outcome) -> str | None:
     return last.removeprefix("RELEASE=") if last.startswith("RELEASE=") else None
 
 
-def _set_baseline(harness: Harness, tmp_path: Path, accelerator: str) -> None:
-    """Store a baseline fingerprint measured on another accelerator."""
-    result = tmp_path / "baseline.json"
-    result.write_text(json.dumps({"schema": 1, "env": {**T4_ENV, "accelerator": accelerator}}), encoding="utf-8")
-    harness.call("state", "fingerprint", "set", "--from-result", str(result))
+def _entry_states(harness: Harness) -> list[str]:
+    """Return the state of every registry entry, oldest first."""
+    return [entry["state"] for entry in harness.registry()]
+
+
+def _adopt_during_release(ready: Harness, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Let another call adopt a runtime under the run's name while the listing after the next stop is answered.
+
+    Returns the list the adopted endpoint lands in; that listing's answer misses it.
+    """
+    adopted: list[str] = []
+
+    def adopt_after_answer() -> None:
+        """Record a new runtime under the run's name, as an adopting ``up`` does, after the listing is built."""
+        ready.fake.on_sessions = None
+        endpoint = ready.fake.assign("airig-demo-1")
+        adopted.append(endpoint)
+        data = json.loads(ready.state_path.read_text(encoding="utf-8"))
+        data["colab"]["runtime"] = {
+            "name": "airig-demo-1",
+            "endpoint": endpoint,
+            "hw": "T4",
+            "allocated_at": ready.clock.now,
+        }
+        ready.state_path.write_text(json.dumps(data), encoding="utf-8")
+
+    stop = ready.fake._cmd_stop
+
+    def stop_then_adopt(args: list[str], timeout: float) -> colab_run.CliResult:
+        """Stop, then let the next listing's answer miss the adoption that follows it."""
+        result = stop(args, timeout)
+        ready.fake.on_sessions = adopt_after_answer
+        return result
+
+    monkeypatch.setattr(ready.fake, "_cmd_stop", stop_then_adopt)
+    return adopted
 
 
 def _hung(harness: Harness, *, stop_works: bool) -> Outcome:
@@ -110,13 +143,15 @@ class TestRunIdentity:
         assert harness.fake.endpoint_of("airig-demo-1") is None
 
     @pytest.mark.parametrize(
-        ("name", "claimed"),
+        ("name", "verdict", "left"),
         [
-            pytest.param("airig-demo-1-x0a1b2c", True, id="own-name-with-token"),
-            pytest.param("airig-demo-1-1-x0a1b2c", False, id="name-of-run-demo-1"),
+            pytest.param("airig-demo-1-x0a1b2c", "verified", [], id="own-name-with-token"),
+            pytest.param("airig-demo-1-1-x0a1b2c", "none-held", ["gpu-t4-s-ep1"], id="name-of-run-demo-1"),
         ],
     )
-    def test_moved_run_claims_only_own_run_names(self, harness: Harness, name: str, claimed: bool) -> None:
+    def test_moved_run_claims_only_own_run_names(
+        self, harness: Harness, name: str, verdict: str, left: list[str]
+    ) -> None:
         """A record whose state file is gone is this run's only when its name parses as this run's, token or not.
 
         Run ``demo`` owns ``airig-demo-1-x0a1b2c``; ``airig-demo-1-1-x0a1b2c`` is attempt 1 of run ``demo-1`` and is
@@ -127,8 +162,8 @@ class TestRunIdentity:
         gone = harness.root / "gone" / "state.json"
         write_entry(harness, entry_record(name, gone, harness.clock.now, state="active", endpoint=endpoint))
         outcome = harness.call("down")
-        assert (harness.fake.endpoint_of(name) is None) == claimed, outcome.text
-        assert (outcome.code, _verdict(outcome)) == (0, "verified" if claimed else "none-held")
+        assert list(harness.fake.assignments) == left, outcome.text
+        assert (outcome.code, _verdict(outcome)) == (0, verdict)
 
 
 class TestDownVerdict:
@@ -184,22 +219,31 @@ class TestDownVerdict:
         assert ready.fake.endpoint_of("airig-demo-1") is not None
 
     def test_proven_release_is_verified(self, ready: Harness) -> None:
-        """A runtime stopped and absent from a counting listing ends ``down`` with ``RELEASE=verified``."""
+        """A runtime stopped and absent from a counting listing ends ``down`` with ``RELEASE=verified``.
+
+        The registry entry closes and the state file forgets the runtime.
+        """
         outcome = ready.call("down")
-        assert (outcome.code, _verdict(outcome)) == (0, "verified")
+        assert (outcome.code, _verdict(outcome)) == (0, "verified"), outcome.text
         assert outcome.value("NEXT") is None
+        assert outcome.value("RELEASED") == "1 name=airig-demo-1 endpoint=gpu-t4-s-ep1"
+        assert _entry_states(ready) == ["closed"]
+        assert ready.block()["runtime"] is None
 
     @pytest.mark.parametrize(
-        "failure",
+        "blind",
         [
-            pytest.param({"stop_noop": True}, id="still-listed-after-stops"),
-            pytest.param({"usage_failures": ["", _NETWORK] * 8}, id="listing-not-counting"),
+            pytest.param(lambda h: setattr(h.fake, "stop_noop", True), id="still-listed-after-stops"),
+            pytest.param(lambda h: h.fake.usage_failures.extend(["", _NETWORK] * 8), id="listing-not-counting"),
         ],
     )
-    def test_unproven_release_is_unverified(self, ready: Harness, failure: dict) -> None:
-        """A stop whose absence no counting listing proved ends with ``RELEASE=unverified`` and exit 4."""
-        for key, value in failure.items():
-            setattr(ready.fake, key, value)
+    def test_unproven_release_is_unverified(self, ready: Harness, blind: Callable[[Harness], None]) -> None:
+        """A stop whose absence no counting listing proved ends with ``RELEASE=unverified`` and exit 4.
+
+        ``sessions`` can exit 0 with nothing listed when sign-in failed; only the usage bracket makes it evidence. The
+        record and the state runtime stay, and the stop command is printed.
+        """
+        blind(ready)
         outcome = ready.call("down")
         assert (outcome.code, outcome.value("COLAB_FAIL"), _verdict(outcome)) == (
             colab_run.Exit.INFRA,
@@ -207,7 +251,11 @@ class TestDownVerdict:
             "unverified",
         )
         assert outcome.lines[-2:] == ["NEXT=report-and-stop", "RELEASE=unverified"]
-        assert f" stop={colab_run.CLI_COMMAND} stop -s gpu-t4-s-ep1" in outcome.text
+        assert outcome.value("RELEASED") == (
+            f"0 name=airig-demo-1 endpoint=gpu-t4-s-ep1 stop={colab_run.CLI_COMMAND} stop -s gpu-t4-s-ep1"
+        )
+        assert _entry_states(ready) == ["active"]
+        assert ready.block()["runtime"]["endpoint"] == "gpu-t4-s-ep1"
 
     def test_down_explains_unproven_endpoint_after_counting_scan(self, harness: Harness) -> None:
         """A successful listing leaves ownership in doubt without implying the CLI was blocked."""
@@ -344,10 +392,12 @@ class TestStopVerdict:
         assert outcome.lines[-3:] == ["NEXT=down", "THEN=re-measure", "RELEASE=unverified"]
 
     def test_fenced_runtime_reports_unverified(self, ready: Harness) -> None:
-        """A gated call that meets a runtime whose release was not proven ends with ``RELEASE=unverified``."""
+        """A gated call that meets a runtime whose release was not proven puts no new work on it."""
         _hung(ready, stop_works=False)
+        uploads = len(ready.fake.commands("upload"))
         outcome = ready.call("sync")
-        assert (outcome.value("FENCED"), _verdict(outcome)) == ("unreleased", "unverified")
+        assert (outcome.code, outcome.value("FENCED")) == (colab_run.Exit.INFRA, "unreleased")
+        assert len(ready.fake.commands("upload")) == uploads
         assert outcome.lines[-2:] == ["NEXT=down", "RELEASE=unverified"]
         assert outcome.values("THEN") == []
 
@@ -362,6 +412,7 @@ class TestStopVerdict:
         ready.fake.stop_noop = False
         released = ready.call(refused.value("NEXT") or "")
         assert (released.code, _verdict(released)) == (0, "verified")
+        assert released.value("RELEASED") == "1 name=airig-demo-1 endpoint=gpu-t4-s-ep1"
         assert ready.fake.endpoint_of("airig-demo-1") is None
         allocated = ready.call("up")
         assert (allocated.code, allocated.value("RUNTIME")) == (0, "airig-demo-2")
@@ -382,12 +433,15 @@ class TestStopVerdict:
         assert (outcome.code, _verdict(outcome)) == (colab_run.Exit.INFRA, "unverified")
         assert ready.call("down").lines[-1] == "RELEASE=unverified"
 
-    def test_environment_change_reports_verified_release(self, harness: Harness, tmp_path: Path) -> None:
+    def test_environment_change_reports_verified_release(self, harness: Harness) -> None:
         """Hardware unlike the baseline is released before any upload, and the stop says the release was proven."""
-        _set_baseline(harness, tmp_path, "L4")
+        set_baseline(harness, accelerator="L4")
         harness.approve()
         outcome = harness.call("up")
         assert (outcome.code, _verdict(outcome)) == (colab_run.Exit.REFUSED, "verified")
+        assert outcome.value("ENV_CHANGED") == "baseline colab L4, allocated T4"
+        assert harness.fake.assignments == {}
+        assert harness.fake.commands("upload") == []
 
     @pytest.mark.parametrize(
         ("form", "expected"),
@@ -463,37 +517,37 @@ class TestUnreadableRecord:
 class TestStopCommands:
     """Only an endpoint the pinned pattern accepts ever enters a printed stop command; anything else gets the check."""
 
-    @pytest.mark.parametrize(
-        ("step", "code"),
-        [
-            pytest.param(("job", "--kind", "metric", "--command", METRIC_CMD), colab_run.Exit.REFUSED, id="fenced-job"),
-            pytest.param(("down",), colab_run.Exit.ERROR, id="down"),
-        ],
-    )
-    def test_runtime_with_damaged_endpoint_refused_without_stop_command(
-        self, ready: Harness, step: tuple[str, ...], code: int
-    ) -> None:
-        """A state runtime whose endpoint is not endpoint-shaped is unreadable; its text never enters a command line.
-
-        A gated call stops nothing. ``down`` stops only what the registry records under this state file, by the record's
-        own name and endpoint, and names the check that lists every assignment.
-        """
+    @staticmethod
+    def _call_with_damaged_endpoint(ready: Harness, *step: str) -> Outcome:
+        """Fence the runtime, damage its endpoint in the state file and run one call; its text enters no command."""
         data = json.loads(ready.state_path.read_text(encoding="utf-8"))
         data["colab"]["runtime"]["endpoint"] = "ep1 ; touch x"
         ready.state_path.write_text(json.dumps(data), encoding="utf-8")
         fence = {"schema": 1, "holder": "unreleased", "deadline": 0.0, "token": "f" * 32}
         ready.lock_path.write_text(json.dumps(fence), encoding="utf-8")
         outcome = ready.call(*step)
-        assert (outcome.code, outcome.value("ERROR")) == (code, None), outcome.text
+        assert outcome.value("ERROR") is None, outcome.text
         assert outcome.value("STOP_CMD") is None
         assert not any("stop -s" in line or "touch" in line for line in outcome.lines)
+        return outcome
+
+    def test_gated_call_with_damaged_endpoint_stops_nothing(self, ready: Harness) -> None:
+        """A state runtime whose endpoint is not endpoint-shaped is unreadable, so a gated call refuses untouched."""
+        outcome = self._call_with_damaged_endpoint(ready, "job", "--kind", "metric", "--command", METRIC_CMD)
+        assert outcome.code == colab_run.Exit.REFUSED, outcome.text
+        assert ready.fake.commands("stop") == []
+
+    def test_down_with_damaged_endpoint_stops_only_recorded_runtime(self, ready: Harness) -> None:
+        """``down`` stops what the registry records under this state file, by the record's own name and endpoint.
+
+        It names the check that lists every assignment, since the damaged state may stand for another runtime.
+        """
+        outcome = self._call_with_damaged_endpoint(ready, "down")
+        assert outcome.code == colab_run.Exit.ERROR, outcome.text
         assert {call[-1] for call in ready.fake.commands("stop")} <= {"airig-demo-1", "gpu-t4-s-ep1"}
-        if step == ("down",):
-            assert ready.fake.assignments == {}
-            assert outcome.value("CHECK_CMD") == f"{colab_run.CLI_COMMAND} sessions"
-            assert outcome.lines[-1] == "RELEASE=unverified"
-        else:
-            assert ready.fake.commands("stop") == []
+        assert ready.fake.assignments == {}
+        assert outcome.value("CHECK_CMD") == f"{colab_run.CLI_COMMAND} sessions"
+        assert outcome.lines[-1] == "RELEASE=unverified"
 
     def test_unverified_release_of_unseen_endpoint_names_check_command(self, harness: Harness) -> None:
         """An allocation whose endpoint was never seen is named with the check command, never ``stop -s <name>``."""
@@ -615,9 +669,11 @@ class TestUnreadableStateRecovery:
         assert outcome.value("CHECK_CMD") == f"{colab_run.CLI_COMMAND} sessions"
         assert (outcome.code, _verdict(outcome)) == (colab_run.Exit.ERROR, "unverified")
 
-    @pytest.mark.parametrize("name", [pytest.param(None, id="whole-run"), pytest.param("airig-demo-1", id="named")])
+    @pytest.mark.parametrize(
+        "flags", [pytest.param((), id="whole-run"), pytest.param(("--name", "airig-demo-1"), id="named")]
+    )
     def test_unreadable_state_names_surviving_candidate_with_stop_command(
-        self, ready: Harness, name: str | None
+        self, ready: Harness, flags: tuple[str, ...]
     ) -> None:
         """Every holding still recorded under an unreadable state path is printed, open candidates included.
 
@@ -627,7 +683,7 @@ class TestUnreadableStateRecovery:
         candidate = {"endpoint": unproven, "state": "open", "seen_at": ready.clock.now}
         write_entry(ready, entry_record("airig-demo-2", ready.state_path, ready.clock.now, candidates=[candidate]))
         ready.state_path.write_text("{", encoding="utf-8")
-        outcome = ready.call("down", *(("--name", name) if name else ()))
+        outcome = ready.call("down", *flags)
         assert outcome.value("CANDIDATE") == (
             f"{unproven} registry=airig-demo-2 ownership=unproven stop={colab_run.CLI_COMMAND} stop -s {unproven}"
         ), outcome.text
@@ -710,7 +766,7 @@ class TestUnreadableStateScans:
         assert (outcome.code, outcome.value("ERROR")) == (colab_run.Exit.ERROR, "unreadable")
 
     def test_readable_state_scan_keeps_live_runtime_unchanged(self, ready: Harness) -> None:
-        """A readable state file still marks its own runtime ``LIVE=`` without a stop command, beside no failure."""
+        """A readable state file marks its own runtime ``LIVE=``, not an orphan and without a stop command."""
         outcome = ready.call("orphans")
         assert (outcome.code, outcome.value("ORPHANS"), outcome.value("ORPHAN")) == (0, "0", None), outcome.text
         assert outcome.value("LIVE") == "airig-demo-1 endpoint=gpu-t4-s-ep1"
@@ -871,13 +927,13 @@ class TestReleaseGateSingleCaller:
         assert harness.fake.assignments == {}
 
     @pytest.mark.parametrize(
-        "holder",
+        "named",
         [
-            pytest.param(None, id="lease-of-job-cell"),
-            pytest.param(4242, id="legacy-lease-naming-process"),
+            pytest.param({}, id="lease-of-job-cell"),
+            pytest.param({"pid": 4242, "node": platform.node()}, id="legacy-lease-naming-process"),
         ],
     )
-    def test_hung_job_without_live_holder_releases(self, ready: Harness, holder: int | None) -> None:
+    def test_hung_job_without_live_holder_releases(self, ready: Harness, named: dict) -> None:
         """A job past its deadline with no result and no live caller ends ``hung`` with its runtime released.
 
         The lease records the job cell; one an older helper wrote may also name a process, which decides nothing.
@@ -886,10 +942,8 @@ class TestReleaseGateSingleCaller:
         step = ("job", "--kind", "metric", "--command", METRIC_CMD)
         first = ready.call(*step)
         assert first.code == colab_run.Exit.RUNNING, first.text
-        if holder is not None:
-            record = json.loads(ready.lock_path.read_text(encoding="utf-8"))
-            record.update(pid=holder, node=platform.node())
-            ready.lock_path.write_text(json.dumps(record), encoding="utf-8")
+        record = json.loads(ready.lock_path.read_text(encoding="utf-8"))
+        ready.lock_path.write_text(json.dumps({**record, **named}), encoding="utf-8")
         before = _cli_counts(ready)
         ready.clock.now = float(first.value("DEADLINE") or "0") + 1
         done = ready.call(*step)
@@ -899,22 +953,37 @@ class TestReleaseGateSingleCaller:
         assert ready.fake.assignments == {}
 
     @pytest.mark.parametrize(
-        ("live_call", "verdict"),
-        [pytest.param(False, "verified", id="job-cell-running"), pytest.param(True, "unverified", id="live-call")],
+        ("beside", "note", "record_kept", "verdict"),
+        [
+            pytest.param(lambda _h: contextlib.nullcontext(), "", False, "verified", id="job-cell-running"),
+            pytest.param(
+                lambda h: other_live_call(h, "job"),
+                f" records=kept stop={colab_run.CLI_COMMAND} stop -s gpu-t4-s-ep1",
+                True,
+                "unverified",
+                id="live-call",
+            ),
+        ],
     )
-    def test_explicit_down_stops_beside_running_work(self, ready: Harness, live_call: bool, verdict: str) -> None:
-        """``down`` stays unconditional: it stops the runtime while a job cell or another live call still holds it."""
+    def test_explicit_down_stops_beside_running_work(
+        self,
+        ready: Harness,
+        beside: Callable[[Harness], contextlib.AbstractContextManager[None]],
+        note: str,
+        record_kept: bool,
+        verdict: str,
+    ) -> None:
+        """``down`` stays unconditional: it stops the runtime while a job cell or another live call still holds it.
+
+        Beside a live call the registry record stays, so the release is not reported as proven.
+        """
         ready.fake.job_mode = "pending"
         assert ready.call("job", "--kind", "metric", "--command", METRIC_CMD).code == colab_run.Exit.RUNNING
         before = _cli_counts(ready)
-        if live_call:
-            with other_live_call(ready, "job"):
-                done = ready.call("down")
-            assert "records=kept" in (done.value("RELEASED") or "")
-            assert (ready.repo / ".temp/colab/registry/airig-demo-1.json").is_file()
-        else:
+        with beside(ready):
             done = ready.call("down")
-            assert done.value("RELEASED") == "1 name=airig-demo-1 endpoint=gpu-t4-s-ep1"
+        assert done.value("RELEASED") == f"1 name=airig-demo-1 endpoint=gpu-t4-s-ep1{note}"
+        assert (ready.repo / ".temp/colab/registry/airig-demo-1.json").is_file() is record_kept
         assert done.value("RELEASE") == verdict, done.text
         assert _delta(before, _cli_counts(ready)) == {"usage": 2, "sessions": 1, "stop": 1, "whoami": 2}
         assert ready.fake.assignments == {}
@@ -983,52 +1052,35 @@ class TestReleaseGate:
         assert ready.fake.commands("stop") == []
         assert ready.call("sync").value("COLAB_FAIL") == "limit"
 
-    def test_down_keeps_runtime_recorded_during_its_listing(self, ready: Harness) -> None:
+    def test_down_keeps_runtime_recorded_during_its_listing(
+        self, ready: Harness, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """A runtime record another call writes while ``down`` lists is kept, and ``down`` does not claim release.
 
         Before, the listing taken before that record cleared it, ``RELEASE=verified`` was printed and the runtime
         another call adopted under the same name kept billing with no record left.
         """
-        adopted: list[str] = []
-
-        def adopt_after_answer() -> None:
-            """Record a new runtime under the run's name, as an adopting ``up`` does, after the listing is built."""
-            ready.fake.on_sessions = None
-            endpoint = ready.fake.assign("airig-demo-1")
-            adopted.append(endpoint)
-            data = json.loads(ready.state_path.read_text(encoding="utf-8"))
-            data["colab"]["runtime"] = {
-                "name": "airig-demo-1",
-                "endpoint": endpoint,
-                "hw": "T4",
-                "allocated_at": ready.clock.now,
-            }
-            ready.state_path.write_text(json.dumps(data), encoding="utf-8")
-
-        stop = ready.fake._cmd_stop
-
-        def stop_then_adopt(args: list[str], timeout: float) -> colab_run.CliResult:
-            """Stop, then let the next listing's answer miss the adoption that follows it."""
-            result = stop(args, timeout)
-            ready.fake.on_sessions = adopt_after_answer
-            return result
-
-        ready.fake._cmd_stop = stop_then_adopt  # type: ignore[method-assign]
+        adopted = _adopt_during_release(ready, monkeypatch)
         outcome = ready.call("down")
         assert adopted, outcome.text
         assert (outcome.code, _verdict(outcome)) == (colab_run.Exit.INFRA, "unverified"), outcome.text
         assert ready.block()["runtime"]["endpoint"] == adopted[0]
 
 
-@pytest.mark.parametrize("readable", [pytest.param(True, id="down"), pytest.param(False, id="unreadable-state")])
+@pytest.mark.parametrize(
+    "arrange",
+    [
+        pytest.param(lambda _h: None, id="down"),
+        pytest.param(lambda h: h.state_path.write_text("broken", encoding="utf-8"), id="unreadable-state"),
+    ],
+)
 def test_unsaved_scan_still_reports_candidate_and_stops_runtime(
-    ready: Harness, monkeypatch: pytest.MonkeyPatch, readable: bool
+    ready: Harness, monkeypatch: pytest.MonkeyPatch, arrange: Callable[[Harness], object]
 ) -> None:
     """A failed registry write keeps newly seen candidates and their stop commands visible."""
     unnamed = ready.fake.assign("?")
     write_entry(ready, entry_record("airig-demo-2", ready.state_path, ready.clock.now, baseline=["gpu-t4-s-ep1"]))
-    if not readable:
-        ready.state_path.write_text("broken", encoding="utf-8")
+    arrange(ready)
     _deny_registry_writes(monkeypatch)
     done = ready.call("down")
     assert ready.fake.commands("stop") == [["stop", "-s", "gpu-t4-s-ep1"]], done.text
@@ -1065,27 +1117,44 @@ def test_orphan_dismissal_continues_after_entry_write_failure(
     assert not second.exists()
 
 
-@pytest.mark.parametrize("step", [pytest.param(("down",), id="down"), pytest.param(("sync",), id="limit")])
-def test_unreadable_binding_keeps_own_stop(ready: Harness, step: tuple[str, ...]) -> None:
+def _damage_binding(ready: Harness, _monkeypatch: pytest.MonkeyPatch) -> None:
+    """Leave the run's binding record unreadable before the call starts."""
+    ready.lock_path.with_name("owner.json").write_text("broken", encoding="utf-8")
+
+
+def _damage_binding_during_harvest(ready: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Damage the binding once a gated call, already past its entry gate, downloads a finished job's result."""
+    download = ready.fake._cmd_download
+    ready.fake.job_mode = "pending"
+    waiting = ready.call("job", "--kind", "metric", "--command", METRIC_CMD)
+    assert waiting.code == colab_run.Exit.RUNNING, waiting.text
+    ready.fake.finish_pending()
+
+    def damage_then_download(args: list[str], timeout: float) -> colab_run.CliResult:
+        """Damage the binding, then answer the download."""
+        _damage_binding(ready, monkeypatch)
+        return download(args, timeout)
+
+    monkeypatch.setattr(ready.fake, "_cmd_download", damage_then_download)
+
+
+@pytest.mark.parametrize(
+    ("damage", "step"),
+    [
+        pytest.param(_damage_binding, "down", id="down"),
+        pytest.param(_damage_binding_during_harvest, "sync", id="limit"),
+    ],
+)
+def test_unreadable_binding_keeps_own_stop(
+    ready: Harness,
+    monkeypatch: pytest.MonkeyPatch,
+    damage: Callable[[Harness, pytest.MonkeyPatch], None],
+    step: str,
+) -> None:
     """An unreadable owner leaves the verdict unverified while the state runtime is still stopped."""
-    owner = ready.lock_path.with_name("owner.json")
-    if step == ("sync",):
-        original = ready.fake._cmd_download
-        ready.fake.job_mode = "pending"
-        waiting = ready.call("job", "--kind", "metric", "--command", METRIC_CMD)
-        assert waiting.code == 3
-        ready.fake.finish_pending()
-
-        def damage_owner(args: list[str], timeout: float) -> colab_run.CliResult:
-            """Damage the binding after the automatic call passed its entry gate."""
-            owner.write_text("broken", encoding="utf-8")
-            return original(args, timeout)
-
-        ready.fake._cmd_download = damage_owner
-    else:
-        owner.write_text("broken", encoding="utf-8")
+    damage(ready, monkeypatch)
     ready.clock.now += 121 * 60
-    done = ready.call(*step)
+    done = ready.call(step)
     assert ready.fake.commands("stop") == [["stop", "-s", "gpu-t4-s-ep1"]], done.text
     assert done.value("RELEASE") == "unverified", done.text
 
@@ -1146,11 +1215,11 @@ def test_batch_failed_allocation_uses_stop_reserve(harness: Harness, monkeypatch
     assert not harness.fake.assignments
 
 
-def test_slow_verification_leaves_time_to_stop_each_holding(ready: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(colab_app, "CALL_BUDGET_S", 55)
+def test_slow_verification_leaves_time_to_stop_each_holding(ready: Harness) -> None:
     """Scanning and verifying one stop cannot exhaust the time for another known stop."""
     sibling = own_sibling(ready)
     ready.fake.call_seconds.update(usage=12, sessions=9, stop=7)
-    monkeypatch.setattr(colab_app, "CALL_BUDGET_S", 55)
     done = ready.call("down")
     assert ready.fake.commands("stop") == [["stop", "-s", "gpu-t4-s-ep1"], ["stop", "-s", sibling]], done.text
     assert not ready.fake.assignments
@@ -1367,21 +1436,31 @@ def test_lost_registry_record_never_lets_another_account_release(ready: Harness)
     assert done.lines[-1] == "RELEASE=unverified", done.text
 
 
-@pytest.mark.parametrize("switch_back", [pytest.param(True, id="switched-back"), pytest.param(False, id="stays")])
-def test_listing_that_names_allocation_during_release_decides_its_account(
-    harness: Harness, monkeypatch: pytest.MonkeyPatch, switch_back: bool
-) -> None:
-    """Once a listing shows the allocation under another account, only that account's listing can release it."""
+def _switch_account_after_sync(harness: Harness) -> str | None:
+    """Sign in to another account that lists the held runtime and stops it only by endpoint; return the earlier one."""
     harness.tokens = ["x0a1b2c"]
     harness.ready()
     owner = harness.fake.account
     harness.fake.account = "other@example.invalid"
     harness.fake.stop_by_name_noop = True
+    return owner
+
+
+def test_account_listing_allocation_during_release_proves_it(harness: Harness) -> None:
+    """Once a listing shows the allocation under another account, that account's listing can release it."""
+    _switch_account_after_sync(harness)
+    done = harness.call("down")
+    assert (done.lines[-1], done.value("ACCOUNT")) == ("RELEASE=verified", None), done.text
+
+
+def test_sign_in_switched_back_during_release_proves_nothing(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The earlier account's listing can no longer release an allocation another account's listing showed."""
+    owner = _switch_account_after_sync(harness)
     real = harness.fake._cmd_stop
 
     def stop(args: list[str], timeout: float) -> colab_run.CliResult:
         """Sign back in to the earlier account just before the stop by endpoint."""
-        if switch_back and args[args.index("-s") + 1] in harness.fake.assignments:
+        if args[args.index("-s") + 1] in harness.fake.assignments:
             harness.fake.account = owner
             harness.fake.hidden.update(harness.fake.assignments)
             harness.fake.stop_noop = True
@@ -1389,37 +1468,49 @@ def test_listing_that_names_allocation_during_release_decides_its_account(
 
     monkeypatch.setattr(harness.fake, "_cmd_stop", stop)
     done = harness.call("down")
-    expected = ("RELEASE=unverified", "changed") if switch_back else ("RELEASE=verified", None)
-    assert (done.lines[-1], done.value("ACCOUNT")) == expected, done.text
-    if switch_back:
-        again = harness.call("down")
-        assert again.lines[-1] == "RELEASE=unverified", again.text
+    again = harness.call("down")
+    assert (done.lines[-1], done.value("ACCOUNT")) == ("RELEASE=unverified", "changed"), done.text
+    assert again.lines[-1] == "RELEASE=unverified", again.text
+
+
+def _expire_sign_in(harness: Harness, _monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every ``usage`` call answer as an expired sign-in does."""
+    harness.fake.usage_failures.extend(["Response: 401 Unauthorized"] * 20)
+
+
+def _switch_account(harness: Harness, _monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sign in to an account that does not list the runtime."""
+    _other_account(harness)
+
+
+def _switch_account_and_fail_release(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sign in to another account and make the registry-driven release fail after its stops."""
+    _other_account(harness)
+    real = colab_down._release_recorded_under
+
+    def fail_after(ctx: colab_context.Ctx, name: str | None = None) -> list[str]:
+        """Release, then fail the way a record write or a CLI step can."""
+        real(ctx, name)
+        raise colab_errors.ColabError("release failed midway")
+
+    monkeypatch.setattr(colab_down, "_release_recorded_under", fail_after)
 
 
 @pytest.mark.parametrize(
-    ("blind", "stop_fails"),
+    "blind",
     [
-        pytest.param(_other_account, False, id="another-account"),
-        pytest.param(lambda h: h.fake.usage_failures.extend(["Response: 401 Unauthorized"] * 20), False, id="expired"),
-        pytest.param(_other_account, True, id="release-failed-midway"),
+        pytest.param(_switch_account, id="another-account"),
+        pytest.param(_expire_sign_in, id="expired"),
+        pytest.param(_switch_account_and_fail_release, id="release-failed-midway"),
     ],
 )
 def test_unreadable_state_still_names_sign_in_steps(
-    ready: Harness, monkeypatch: pytest.MonkeyPatch, blind: Callable[[Harness], None], stop_fails: bool
+    ready: Harness, monkeypatch: pytest.MonkeyPatch, blind: Callable[[Harness, pytest.MonkeyPatch], None]
 ) -> None:
     """A release driven by the registry alone names the sign-in cause like the readable path does."""
     ready.fake.stop_noop = True
-    blind(ready)
+    blind(ready, monkeypatch)
     ready.state_path.write_text("{", encoding="utf-8")
-    if stop_fails:
-        real = colab_down._release_recorded_under
-
-        def fail_after(ctx: colab_context.Ctx, name: str | None = None) -> list[str]:
-            """Release, then fail the way a record write or a CLI step can."""
-            real(ctx, name)
-            raise colab_errors.ColabError("release failed midway")
-
-        monkeypatch.setattr(colab_down, "_release_recorded_under", fail_after)
     done = ready.call("down")
     assert (done.value("GUIDANCE"), done.lines[-1]) == ("auth", "RELEASE=unverified"), done.text
 
@@ -1727,24 +1818,33 @@ def test_allocation_listed_across_sign_in_change_is_never_published_without_owne
     assert (done.lines[-1], harness.fake.assignments) == ("RELEASE=verified", {}), done.text
 
 
-_JOB = ("job", "--kind", "metric", "--command", METRIC_CMD)
+def _fail_uploads(ready: Harness) -> tuple[str, ...]:
+    """Make every runner and spec upload fail, then name the ``sync`` that meets it."""
+    ready.fake.failing_uploads.update({"spec.json", "colab_vm_runner.py"})
+    return ("sync",)
+
+
+def _leave_job_running(ready: Harness) -> tuple[str, ...]:
+    """Leave a job without a result, then name the call that harvests it."""
+    ready.fake.job_mode = "pending"
+    step = ("job", "--kind", "metric", "--command", METRIC_CMD)
+    assert ready.call(*step).code == colab_run.Exit.RUNNING
+    return step
 
 
 @pytest.mark.parametrize(
-    "call",
+    "arrange",
     [
-        pytest.param(("sync",), id="sync-upload-fails"),
-        pytest.param(_JOB, id="job-without-result"),
-        pytest.param(("up",), id="up-confirms-runtime"),
+        pytest.param(_fail_uploads, id="sync-upload-fails"),
+        pytest.param(_leave_job_running, id="job-without-result"),
+        pytest.param(lambda _ready: ("up",), id="up-confirms-runtime"),
     ],
 )
-def test_held_runtime_without_recorded_owner_is_never_lost_or_switched(ready: Harness, call: tuple[str, ...]) -> None:
+def test_held_runtime_without_recorded_owner_is_never_lost_or_switched(
+    ready: Harness, arrange: Callable[[Harness], tuple[str, ...]]
+) -> None:
     """A listing that cannot speak for a runtime with no recorded owner names no switch and keeps it held."""
-    if call == _JOB:
-        ready.fake.job_mode = "pending"
-        assert ready.call(*call).code == colab_run.Exit.RUNNING
-    else:
-        ready.fake.failing_uploads.update({"spec.json", "colab_vm_runner.py"})
+    call = arrange(ready)
     _set_registry_owner(ready, "unrecorded")
     ready.fake.hidden.update(ready.fake.assignments)
     done = ready.call(*call)
@@ -1893,7 +1993,7 @@ def test_release_keeps_closing_balance_so_unlimited_run_shows_spend(ready: Harne
     assert block["units_spent"] == pytest.approx(0.6)
 
 
-def test_unverified_release_still_keeps_closing_balance(ready: Harness) -> None:
+def test_unverified_release_still_keeps_closing_balance(ready: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
     """A release whose verification fails still stores the balance its listing read, so its spend is not lost.
 
     The unverified release is the one where the runtime may still bill, so it is the one whose spend matters most.
@@ -1901,29 +2001,7 @@ def test_unverified_release_still_keeps_closing_balance(ready: Harness) -> None:
     assert ready.call("preflight", "--hw", "T4").code == 0
     before = len(ready.block()["readings"])
     ready.fake.balance = "99.10"
-
-    def adopt_after_answer() -> None:
-        """Record a new runtime under the run's name, as an adopting ``up`` does, after the listing is built."""
-        ready.fake.on_sessions = None
-        endpoint = ready.fake.assign("airig-demo-1")
-        data = json.loads(ready.state_path.read_text(encoding="utf-8"))
-        data["colab"]["runtime"] = {
-            "name": "airig-demo-1",
-            "endpoint": endpoint,
-            "hw": "T4",
-            "allocated_at": ready.clock.now,
-        }
-        ready.state_path.write_text(json.dumps(data), encoding="utf-8")
-
-    stop = ready.fake._cmd_stop
-
-    def stop_then_adopt(args: list[str], timeout: float) -> colab_run.CliResult:
-        """Stop, then let the next listing's answer miss the adoption that follows it."""
-        result = stop(args, timeout)
-        ready.fake.on_sessions = adopt_after_answer
-        return result
-
-    ready.fake._cmd_stop = stop_then_adopt  # type: ignore[method-assign]
+    _adopt_during_release(ready, monkeypatch)
     done = ready.call("down")
     assert done.value("RELEASE") == "unverified", done.text
     block = ready.block()

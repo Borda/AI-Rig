@@ -200,7 +200,7 @@ def _alter_delivered_context(parent_path: Path, spawn_call_id: str) -> None:
             payload["arguments"] = json.dumps(arguments)
             altered += 1
     assert altered
-    parent_path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    parent_path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
 
 
 @pytest.mark.timeout(300)

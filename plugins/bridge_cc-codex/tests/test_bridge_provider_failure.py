@@ -11,6 +11,7 @@ import json
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -613,6 +614,58 @@ class TestProvenance:
         assert _incident(tmp_path, result)["fault"] == "timeout"
 
 
+class TestObservedNumbers:
+    """Counts and costs a provider reports reach the envelope only as numbers every JSON reader accepts."""
+
+    @pytest.mark.parametrize(
+        "number",
+        [
+            pytest.param(float("inf"), id="infinity"),
+            pytest.param(float("nan"), id="nan"),
+            pytest.param(10**400, id="integer-beyond-float"),
+        ],
+    )
+    def test_unusable_provider_numbers_are_dropped(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, number: float
+    ) -> None:
+        """The answer and the usable counter survive; the unusable counter and cost are left out."""
+        completed = {"type": "turn.completed", "usage": {"input_tokens": 3, "output_tokens": number, "cost": number}}
+        _install_children(monkeypatch, _child([_answer(_core()), completed], returncode=0))
+
+        result = bridge_call.run_request(_request(tmp_path), host="codex")
+
+        assert result["status"] == "complete"
+        assert (result["tokens"], result["cost"]) == ({"input_tokens": 3.0}, None)
+        json.dumps(result, allow_nan=False)
+
+    @pytest.mark.parametrize(
+        ("field", "wrap"),
+        [
+            pytest.param("duration_seconds", lambda number: number, id="duration"),
+            pytest.param("cost", lambda number: number, id="cost"),
+            pytest.param("tokens", lambda number: {"input_tokens": number}, id="tokens"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "number", [pytest.param(float("inf"), id="infinity"), pytest.param(float("nan"), id="nan")]
+    )
+    def test_envelope_with_non_finite_number_is_refused(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        field: str,
+        wrap: Callable[[float], object],
+        number: float,
+    ) -> None:
+        """An ordinary number passes the validator; NaN and infinity in the same field do not."""
+        _install_children(monkeypatch, _child([_answer(_core()), COMPLETED], returncode=0))
+        result = bridge_call.run_request(_request(tmp_path), host="codex")
+        bridge_call.validate_envelope({**result, field: wrap(0.25)})
+
+        with pytest.raises(ValueError, match=field):
+            bridge_call.validate_envelope({**result, field: wrap(number)})
+
+
 class TestWriteDelta:
     """The write verb reports observed workspace changes on every blocked path; ``null`` means not computed."""
 
@@ -620,7 +673,7 @@ class TestWriteDelta:
     def _snapshots(monkeypatch: pytest.MonkeyPatch, before: list[str] | None, after: list[str] | None) -> None:
         """Make the porcelain snapshot return ``before`` at spawn and ``after`` once the child finished."""
         states = iter([before, after])
-        monkeypatch.setattr(bridge_call, "_workspace_state", lambda workspace: next(states))
+        monkeypatch.setattr(bridge_call, "_workspace_state", lambda workspace, seconds: next(states))
 
     @pytest.mark.parametrize(
         "records",
@@ -830,7 +883,7 @@ def test_write_timeout_returns_parent_handoff_without_replay(
 ) -> None:
     """A timed-out write always leaves a bounded handoff even if Git observation failed."""
     snapshots = iter([[], after])
-    monkeypatch.setattr(bridge_call, "_workspace_state", lambda workspace: next(snapshots))
+    monkeypatch.setattr(bridge_call, "_workspace_state", lambda workspace, seconds: next(snapshots))
     calls = _install_children(monkeypatch, _child([], timed_out=True))
     result = bridge_call.run_request(_request(tmp_path, verb="implement"))
     assert result["status"] == "timeout"

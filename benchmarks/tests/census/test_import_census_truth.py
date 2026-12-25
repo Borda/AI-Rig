@@ -33,18 +33,59 @@ def test_plain_package_edges_name_the_module_the_statement_names(tmp_path: Path)
     assert truth.script_directory_only == frozenset()
 
 
-def test_parent_packages_executed_on_the_way_are_not_edges(tmp_path: Path) -> None:
-    """Importing ``pkg.sub.mod`` yields only the ``mod`` edge, never ``pkg/__init__.py`` or ``pkg/sub/__init__.py``."""
-    root = _write(
-        tmp_path,
-        {
-            "pkg/__init__.py": "",
-            "pkg/sub/__init__.py": "",
-            "pkg/sub/mod.py": "",
-            "pkg/user.py": "import pkg.sub.mod\nfrom .sub import mod\n",
-        },
-    )
-    assert build_truth(root).edges == {("pkg/user.py", "pkg/sub/mod.py")}
+@pytest.mark.parametrize(
+    ("files", "edges"),
+    [
+        # Neither ``pkg/__init__.py`` nor ``pkg/sub/__init__.py`` is an edge, although Python runs both.
+        pytest.param(
+            {
+                "pkg/__init__.py": "",
+                "pkg/sub/__init__.py": "",
+                "pkg/sub/mod.py": "",
+                "pkg/user.py": "import pkg.sub.mod\nfrom .sub import mod\n",
+            },
+            {("pkg/user.py", "pkg/sub/mod.py")},
+            id="parent-packages-are-not-edges",
+        ),
+        # A bare import inside a package is absolute: there is no implicit relative import.
+        pytest.param(
+            {"pkg/__init__.py": "", "pkg/a.py": "import b\n", "pkg/b.py": ""},
+            frozenset(),
+            id="package-file-skips-its-own-directory",
+        ),
+        # ``src/`` joins the search path, so ``import lib`` from the root reaches ``src/lib``.
+        pytest.param(
+            {
+                "src/lib/__init__.py": "",
+                "src/lib/core.py": "from lib import helpers\n",
+                "src/lib/helpers.py": "",
+                "tests/test_core.py": "from lib.core import thing\n",
+            },
+            {("src/lib/core.py", "src/lib/helpers.py"), ("tests/test_core.py", "src/lib/core.py")},
+            id="src-layout-root",
+        ),
+        # A plain script has no package to anchor a relative import.
+        pytest.param(
+            {"scripts/a.py": "from . import b\n", "scripts/b.py": ""},
+            frozenset(),
+            id="relative-import-outside-a-package",
+        ),
+        # A star import targets the module; a module importing itself adds no self-edge.
+        pytest.param(
+            {"pkg/__init__.py": "", "pkg/mod.py": "import pkg.mod\n", "pkg/user.py": "from pkg.mod import *\n"},
+            {("pkg/user.py", "pkg/mod.py")},
+            id="star-import-and-self-import",
+        ),
+    ],
+)
+def test_edges_follow_the_import_rules(
+    tmp_path: Path, files: dict[str, str], edges: set[tuple[str, str]] | frozenset[tuple[str, str]]
+) -> None:
+    """Each import rule yields exactly the edges to the modules its statements name.
+
+    Every case is one small repository for one rule, so a failing ID names the resolution rule that broke.
+    """
+    assert build_truth(_write(tmp_path, files)).edges == edges
 
 
 def test_script_directory_resolves_bare_sibling_imports(tmp_path: Path) -> None:
@@ -65,29 +106,6 @@ def test_script_directory_resolves_bare_sibling_imports(tmp_path: Path) -> None:
     assert truth.script_directory_only == script_edges
 
 
-def test_package_file_does_not_search_its_own_directory(tmp_path: Path) -> None:
-    """A bare ``import sibling`` inside a package does not resolve to the sibling file (no implicit relative import)."""
-    root = _write(tmp_path, {"pkg/__init__.py": "", "pkg/a.py": "import b\n", "pkg/b.py": ""})
-    assert build_truth(root).edges == frozenset()
-
-
-def test_nested_source_root_resolves_src_layout(tmp_path: Path) -> None:
-    """``src/`` joins the search path, so ``import lib`` from the root reaches ``src/lib``."""
-    root = _write(
-        tmp_path,
-        {
-            "src/lib/__init__.py": "",
-            "src/lib/core.py": "from lib import helpers\n",
-            "src/lib/helpers.py": "",
-            "tests/test_core.py": "from lib.core import thing\n",
-        },
-    )
-    assert build_truth(root).edges == {
-        ("src/lib/core.py", "src/lib/helpers.py"),
-        ("tests/test_core.py", "src/lib/core.py"),
-    }
-
-
 @pytest.mark.parametrize(
     "body",
     [
@@ -102,21 +120,6 @@ def test_every_import_node_counts(tmp_path: Path, body: str) -> None:
     """Imports inside functions, ``try`` blocks and ``TYPE_CHECKING`` blocks are edges."""
     root = _write(tmp_path, {"pkg/__init__.py": "", "pkg/target.py": "", "pkg/user.py": body})
     assert build_truth(root).edges == {("pkg/user.py", "pkg/target.py")}
-
-
-def test_relative_import_outside_a_package_is_ignored(tmp_path: Path) -> None:
-    """A relative import in a plain script has no package to anchor it and yields nothing."""
-    root = _write(tmp_path, {"scripts/a.py": "from . import b\n", "scripts/b.py": ""})
-    assert build_truth(root).edges == frozenset()
-
-
-def test_star_import_and_self_import(tmp_path: Path) -> None:
-    """``from pkg.mod import *`` targets ``pkg/mod.py``; a module importing itself yields no self-edge."""
-    root = _write(
-        tmp_path,
-        {"pkg/__init__.py": "", "pkg/mod.py": "import pkg.mod\n", "pkg/user.py": "from pkg.mod import *\n"},
-    )
-    assert build_truth(root).edges == {("pkg/user.py", "pkg/mod.py")}
 
 
 def test_universe_skips_build_venv_and_virtualenv_trees(tmp_path: Path) -> None:

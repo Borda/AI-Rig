@@ -60,10 +60,8 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import sys
-import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
@@ -75,25 +73,11 @@ if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
 from dev_run_dir import (  # noqa: E402  # sibling bin/ script; link-safe, owner-checked writes
+    _sentinel_dir,
     make_private_dirs,
+    sentinel_path,
     write_atomic,
 )
-
-
-def _csid() -> str:
-    """Return this session's file-naming scope suffix, resolved fresh on every call.
-
-    Prefers an explicit ``CSID`` (exported by the calling bash block), falls back to
-    ``CLAUDE_CODE_SESSION_ID`` (set by Claude Code itself), and finally ``"shared"``
-    when neither is present. Resolved as a function rather than a module constant so
-    callers (and tests) can change the environment between calls and see it take effect.
-
-    Examples:
-        >>> isinstance(_csid(), str) and len(_csid()) > 0
-        True
-    """
-    return os.environ.get("CSID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "shared"
-
 
 # ---------------------------------------------------------------------------
 # Spec parsing
@@ -282,8 +266,8 @@ def _extract_codemap_flag(spec: FlagSpec, clean: str) -> tuple[str, str]:
     Double-condition guard: ``--no-codemap`` wins; ``--codemap`` only sets strict
     when ``--no-codemap`` absent.
     """
-    no_pattern = re.compile(r"(?<!\S)--no-codemap(?![A-Za-z0-9_-])")
-    yes_pattern = re.compile(r"(?<!\S)--codemap(?![A-Za-z0-9_-])")
+    no_pattern = _token_pattern("no-codemap")
+    yes_pattern = _token_pattern("codemap")
     if no_pattern.search(clean) is not None:
         return "off", yes_pattern.sub("", no_pattern.sub("", clean))
     if yes_pattern.search(clean) is not None:
@@ -341,10 +325,7 @@ def extract_flags(arguments: str, specs: list[FlagSpec]) -> tuple[dict[str, str]
     clean = arguments
 
     for spec in specs:
-        handler = _FLAG_HANDLERS.get(spec.kind)
-        if handler is None:
-            continue
-        result[spec.var], clean = handler(spec, clean)
+        result[spec.var], clean = _FLAG_HANDLERS[spec.kind](spec, clean)
 
     # Normalise whitespace in clean args
     clean = " ".join(clean.split())
@@ -385,11 +366,6 @@ def run(arguments: str, spec_tokens: list[str]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _spec(kind: SpecType, flag: str, var: str, default: str) -> FlagSpec:
-    """Tiny helper so the registry table below stays compact and readable."""
-    return FlagSpec(kind=kind, flag=flag, var=var, default=default)
-
-
 # Per-skill flag declarations. Keep in sync with each skill's SKILL.md.
 # Each entry: (FlagSpec, legacy_filename_or_None).
 #
@@ -401,69 +377,69 @@ def _spec(kind: SpecType, flag: str, var: str, default: str) -> FlagSpec:
 #: ``--keep "<items>"`` for the skills that accept it. Listed first in every skill so its quoted text is cut out of the
 #: argument string before any other flag is matched; ``--team`` inside the items must not toggle team mode. The value
 #: itself is persisted by ``extract-keep-flag.py``; this spec only keeps it out of the clean args.
-_KEEP_ENTRY: tuple[FlagSpec, str | None] = (_spec(SpecType.STR, "keep", "KEEP_ITEMS", ""), None)
+_KEEP_ENTRY: tuple[FlagSpec, str | None] = (FlagSpec(SpecType.STR, "keep", "KEEP_ITEMS", ""), None)
 
 #: Flag declarations for each skill, paired with the legacy temp-file name its downstream blocks still read.
 SKILL_SPECS: dict[str, list[tuple[FlagSpec, str | None]]] = {
     "feature": [
         _KEEP_ENTRY,
-        (_spec(SpecType.STR, "plan", "PLAN_FILE", ""), None),
-        (_spec(SpecType.STR, "issue", "ISSUE_REF", ""), None),
-        (_spec(SpecType.NEG_BOOL, "no-challenge", "CHALLENGE_ENABLED", "true"), "dev-challenge-enabled"),
-        (_spec(SpecType.BOOL, "challenge", "CHALLENGE_FORCED", "false"), "dev-challenge-forced"),
-        (_spec(SpecType.BOOL, "team", "TEAM_MODE", "false"), "dev-team-mode"),
-        (_spec(SpecType.BOOL, "worktree", "WORKTREE_ENABLED", "false"), None),
-        (_spec(SpecType.NEG_BOOL, "no-batch", "BATCH_ENABLED", "true"), None),
-        (_spec(SpecType.BOOL, "accept-no-plan", "ACCEPT_NO_PLAN", "false"), "dev-accept-no-plan"),
-        (_spec(SpecType.CODEMAP, "", "CODEMAP_RAW", "auto"), "dev-codemap-raw"),
-        (_spec(SpecType.STR, "repo", "REPO_NAME", ""), "dev-upstream"),
+        (FlagSpec(SpecType.STR, "plan", "PLAN_FILE", ""), None),
+        (FlagSpec(SpecType.STR, "issue", "ISSUE_REF", ""), None),
+        (FlagSpec(SpecType.NEG_BOOL, "no-challenge", "CHALLENGE_ENABLED", "true"), "dev-challenge-enabled"),
+        (FlagSpec(SpecType.BOOL, "challenge", "CHALLENGE_FORCED", "false"), "dev-challenge-forced"),
+        (FlagSpec(SpecType.BOOL, "team", "TEAM_MODE", "false"), "dev-team-mode"),
+        (FlagSpec(SpecType.BOOL, "worktree", "WORKTREE_ENABLED", "false"), None),
+        (FlagSpec(SpecType.NEG_BOOL, "no-batch", "BATCH_ENABLED", "true"), None),
+        (FlagSpec(SpecType.BOOL, "accept-no-plan", "ACCEPT_NO_PLAN", "false"), "dev-accept-no-plan"),
+        (FlagSpec(SpecType.CODEMAP, "", "CODEMAP_RAW", "auto"), "dev-codemap-raw"),
+        (FlagSpec(SpecType.STR, "repo", "REPO_NAME", ""), "dev-upstream"),
     ],
     "fix": [
         _KEEP_ENTRY,
-        (_spec(SpecType.STR, "plan", "PLAN_FILE", ""), None),
-        (_spec(SpecType.STR, "diagnosis", "DIAG_FILE", ""), None),
-        (_spec(SpecType.NEG_BOOL, "no-challenge", "CHALLENGE_ENABLED", "true"), "dev-challenge-enabled"),
-        (_spec(SpecType.BOOL, "challenge", "CHALLENGE_FORCED", "false"), "dev-challenge-forced"),
-        (_spec(SpecType.BOOL, "accept-no-plan", "ACCEPT_NO_PLAN", "false"), "dev-accept-no-plan"),
-        (_spec(SpecType.BOOL, "team", "TEAM_MODE", "false"), "dev-team-mode"),
-        (_spec(SpecType.BOOL, "worktree", "WORKTREE_ENABLED", "false"), None),
-        (_spec(SpecType.CODEMAP, "", "CODEMAP_RAW", "auto"), "dev-codemap-raw"),
-        (_spec(SpecType.STR, "repo", "REPO_NAME", ""), "dev-upstream"),
+        (FlagSpec(SpecType.STR, "plan", "PLAN_FILE", ""), None),
+        (FlagSpec(SpecType.STR, "diagnosis", "DIAG_FILE", ""), None),
+        (FlagSpec(SpecType.NEG_BOOL, "no-challenge", "CHALLENGE_ENABLED", "true"), "dev-challenge-enabled"),
+        (FlagSpec(SpecType.BOOL, "challenge", "CHALLENGE_FORCED", "false"), "dev-challenge-forced"),
+        (FlagSpec(SpecType.BOOL, "accept-no-plan", "ACCEPT_NO_PLAN", "false"), "dev-accept-no-plan"),
+        (FlagSpec(SpecType.BOOL, "team", "TEAM_MODE", "false"), "dev-team-mode"),
+        (FlagSpec(SpecType.BOOL, "worktree", "WORKTREE_ENABLED", "false"), None),
+        (FlagSpec(SpecType.CODEMAP, "", "CODEMAP_RAW", "auto"), "dev-codemap-raw"),
+        (FlagSpec(SpecType.STR, "repo", "REPO_NAME", ""), "dev-upstream"),
     ],
     "debug": [
         _KEEP_ENTRY,
-        (_spec(SpecType.STR, "issue", "ISSUE_REF", ""), None),
-        (_spec(SpecType.NEG_BOOL, "no-challenge", "CHALLENGE_ENABLED", "true"), "dev-challenge-enabled"),
-        (_spec(SpecType.BOOL, "challenge", "CHALLENGE_FORCED", "false"), "dev-challenge-forced"),
-        (_spec(SpecType.BOOL, "team", "TEAM_MODE", "false"), "dev-team-mode"),
-        (_spec(SpecType.BOOL, "worktree", "WORKTREE_ENABLED", "false"), None),
-        (_spec(SpecType.CODEMAP, "", "CODEMAP_RAW", "auto"), "dev-codemap-raw"),
-        (_spec(SpecType.STR, "ci-run", "CI_RUN_ID", ""), "dev-ci-run-id"),
-        (_spec(SpecType.STR, "repo", "REPO_NAME", ""), "dev-upstream"),
+        (FlagSpec(SpecType.STR, "issue", "ISSUE_REF", ""), None),
+        (FlagSpec(SpecType.NEG_BOOL, "no-challenge", "CHALLENGE_ENABLED", "true"), "dev-challenge-enabled"),
+        (FlagSpec(SpecType.BOOL, "challenge", "CHALLENGE_FORCED", "false"), "dev-challenge-forced"),
+        (FlagSpec(SpecType.BOOL, "team", "TEAM_MODE", "false"), "dev-team-mode"),
+        (FlagSpec(SpecType.BOOL, "worktree", "WORKTREE_ENABLED", "false"), None),
+        (FlagSpec(SpecType.CODEMAP, "", "CODEMAP_RAW", "auto"), "dev-codemap-raw"),
+        (FlagSpec(SpecType.STR, "ci-run", "CI_RUN_ID", ""), "dev-ci-run-id"),
+        (FlagSpec(SpecType.STR, "repo", "REPO_NAME", ""), "dev-upstream"),
     ],
     "refactor": [
         _KEEP_ENTRY,
-        (_spec(SpecType.STR, "plan", "PLAN_FILE", ""), None),
-        (_spec(SpecType.NEG_BOOL, "no-challenge", "CHALLENGE_ENABLED", "true"), "dev-challenge-enabled"),
-        (_spec(SpecType.BOOL, "challenge", "CHALLENGE_FORCED", "false"), "dev-challenge-forced"),
-        (_spec(SpecType.BOOL, "team", "TEAM_MODE", "false"), "dev-team-mode"),
-        (_spec(SpecType.BOOL, "worktree", "WORKTREE_ENABLED", "false"), None),
-        (_spec(SpecType.NEG_BOOL, "no-batch", "BATCH_ENABLED", "true"), None),
-        (_spec(SpecType.BOOL, "accept-no-plan", "ACCEPT_NO_PLAN", "false"), "dev-accept-no-plan"),
-        (_spec(SpecType.CODEMAP, "", "CODEMAP_RAW", "auto"), "dev-codemap-raw"),
+        (FlagSpec(SpecType.STR, "plan", "PLAN_FILE", ""), None),
+        (FlagSpec(SpecType.NEG_BOOL, "no-challenge", "CHALLENGE_ENABLED", "true"), "dev-challenge-enabled"),
+        (FlagSpec(SpecType.BOOL, "challenge", "CHALLENGE_FORCED", "false"), "dev-challenge-forced"),
+        (FlagSpec(SpecType.BOOL, "team", "TEAM_MODE", "false"), "dev-team-mode"),
+        (FlagSpec(SpecType.BOOL, "worktree", "WORKTREE_ENABLED", "false"), None),
+        (FlagSpec(SpecType.NEG_BOOL, "no-batch", "BATCH_ENABLED", "true"), None),
+        (FlagSpec(SpecType.BOOL, "accept-no-plan", "ACCEPT_NO_PLAN", "false"), "dev-accept-no-plan"),
+        (FlagSpec(SpecType.CODEMAP, "", "CODEMAP_RAW", "auto"), "dev-codemap-raw"),
     ],
     "plan": [
-        (_spec(SpecType.NEG_BOOL, "no-challenge", "CHALLENGE_ENABLED", "true"), "dev-challenge-enabled"),
-        (_spec(SpecType.CODEMAP, "", "CODEMAP_RAW", "auto"), "dev-codemap-raw"),
-        (_spec(SpecType.INT, "max-depth", "MAX_DEPTH", "3"), None),
+        (FlagSpec(SpecType.NEG_BOOL, "no-challenge", "CHALLENGE_ENABLED", "true"), "dev-challenge-enabled"),
+        (FlagSpec(SpecType.CODEMAP, "", "CODEMAP_RAW", "auto"), "dev-codemap-raw"),
+        (FlagSpec(SpecType.INT, "max-depth", "MAX_DEPTH", "3"), None),
     ],
     "review": [
         _KEEP_ENTRY,
-        (_spec(SpecType.NEG_BOOL, "no-challenge", "CHALLENGE_ENABLED", "true"), "dev-review-challenge-enabled"),
-        (_spec(SpecType.BOOL, "challenge", "CHALLENGE_FORCED", "false"), "dev-review-challenge-forced"),
-        (_spec(SpecType.BOOL, "worktree", "WORKTREE_ENABLED", "false"), None),
-        (_spec(SpecType.BOOL, "full", "FANOUT_FULL", "false"), "dev-review-fanout-full"),
-        (_spec(SpecType.CODEMAP, "", "CODEMAP_RAW", "auto"), "dev-review-codemap-enabled"),
+        (FlagSpec(SpecType.NEG_BOOL, "no-challenge", "CHALLENGE_ENABLED", "true"), "dev-review-challenge-enabled"),
+        (FlagSpec(SpecType.BOOL, "challenge", "CHALLENGE_FORCED", "false"), "dev-review-challenge-forced"),
+        (FlagSpec(SpecType.BOOL, "worktree", "WORKTREE_ENABLED", "false"), None),
+        (FlagSpec(SpecType.BOOL, "full", "FANOUT_FULL", "false"), "dev-review-fanout-full"),
+        (FlagSpec(SpecType.CODEMAP, "", "CODEMAP_RAW", "auto"), "dev-review-codemap-enabled"),
     ],
 }
 
@@ -522,7 +498,7 @@ def _per_skill_filename(skill: str, spec: FlagSpec) -> str:
         True
     """
     key = spec.flag or (SpecType.CODEMAP.value if spec.kind == SpecType.CODEMAP else spec.var.lower())
-    return f"dev-{skill}-{key}-{_csid()}"
+    return sentinel_path(f"dev-{skill}-{key}").name
 
 
 def _value_filename(skill: str, spec: FlagSpec) -> str:
@@ -538,22 +514,7 @@ def _value_filename(skill: str, spec: FlagSpec) -> str:
         ... ).startswith("dev-review-challenge-enabled-")
         True
     """
-    return f"dev-{skill}-{spec.var.lower().replace('_', '-')}-{_csid()}"
-
-
-def _write_sentinel(path: Path, value: str) -> None:
-    """Write ``value`` plus a newline to ``path`` atomically; a plain ``write_text`` would follow a planted symlink."""
-    write_atomic(path, value)
-
-
-def _tmp_dir() -> Path:
-    """Return the directory temp files are written to (mirrors shell ``${TMPDIR:-/tmp}`` — tmpdir-exempt: base dir only,
-    not a filename).
-
-    Per-file session suffixing happens in ``_per_skill_filename``/``write_skill_files``, not here.
-    """
-    tmp_fallback = tempfile.gettempdir() if os.name == "nt" else "/tmp"  # noqa: S108 - shell default of ${TMPDIR:-/tmp}
-    return Path(os.environ.get("TMPDIR") or tmp_fallback)
+    return sentinel_path(f"dev-{skill}-{spec.var.lower().replace('_', '-')}").name
 
 
 def write_skill_files(skill: str, arguments: str, tmp_dir: Path | None = None) -> dict[str, str]:
@@ -602,7 +563,7 @@ def write_skill_files(skill: str, arguments: str, tmp_dir: Path | None = None) -
         )
         sys.exit(1)
 
-    target_dir = tmp_dir if tmp_dir is not None else _tmp_dir()
+    target_dir = tmp_dir if tmp_dir is not None else _sentinel_dir()
     make_private_dirs(target_dir)  # any directory created here is 0700; an existing temp dir keeps its mode
 
     entries = SKILL_SPECS[skill]
@@ -611,13 +572,13 @@ def write_skill_files(skill: str, arguments: str, tmp_dir: Path | None = None) -
 
     for spec, legacy in entries:
         value = values[spec.var]
-        _write_sentinel(target_dir / _per_skill_filename(skill, spec), value)
+        write_atomic(target_dir / _per_skill_filename(skill, spec), value)
         if spec.kind == SpecType.NEG_BOOL:
-            _write_sentinel(target_dir / _value_filename(skill, spec), value)
+            write_atomic(target_dir / _value_filename(skill, spec), value)
         if legacy is not None:
-            _write_sentinel(target_dir / f"{legacy}-{_csid()}", value)
+            write_atomic(target_dir / sentinel_path(legacy).name, value)
     # Write CLEAN_ARGS (flags stripped) to a per-skill file so callers avoid eval
-    _write_sentinel(target_dir / f"dev-{skill}-clean-args-{_csid()}", _clean)
+    write_atomic(target_dir / sentinel_path(f"dev-{skill}-clean-args").name, _clean)
     if "WORKTREE_ENABLED" in values:
         slug = ""
         if values["WORKTREE_ENABLED"] == "true":
@@ -633,9 +594,9 @@ def write_skill_files(skill: str, arguments: str, tmp_dir: Path | None = None) -
                 goal = "HEAD"
             if goal:
                 slug = re.sub(r"[^a-z0-9]+", "-", goal.lower()).strip("-")[:48].rstrip("-") or "goal"
-        _write_sentinel(target_dir / f"dev-{skill}-worktree-slug-{_csid()}", slug)
+        write_atomic(target_dir / sentinel_path(f"dev-{skill}-worktree-slug").name, slug)
     for key, derive in _DERIVED_SENTINELS.get(skill, {}).items():
-        _write_sentinel(target_dir / f"dev-{skill}-{key}-{_csid()}", derive(_clean))
+        write_atomic(target_dir / sentinel_path(f"dev-{skill}-{key}").name, derive(_clean))
     return values
 
 

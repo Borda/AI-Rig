@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import stat
@@ -14,6 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from _bridge_fakes import expire_cutoff_on
 from _bridge_link_probes import directory_symlinks_supported, file_symlinks_supported, hardlinks_supported
 
 BIN_ROOT = Path(__file__).resolve().parents[1] / "bin"
@@ -174,26 +176,28 @@ def _install_accounting_peer(
     emitter.write_text(
         "import sys, time\nfrom pathlib import Path\n"
         "runs = Path('accounting-runs.txt')\n"
-        # Exercise a retry scheduled out beyond a subsecond cutoff before it can record its start.
-        "if runs.exists(): time.sleep(0.8)\n"
         "first = not runs.exists()\n"
         "with runs.open('a') as stream: stream.write('run\\n')\n"
         f"fault = {first_fault!r}\n"
         f"failed = (first and fault == 'unsupported-effort') or (not first and {fail_retry!r})\n"
         f"output = {_accounting_output(host, failed=True)!r} if failed else {_accounting_output(host)!r}\n"
         "print(output, flush=True)\n"
-        "time.sleep(10 if first and fault == 'timeout' else 0.06)\n"
+        # The marker moves the supervisor's clock past the cutoff, so only this finished attempt times out.
+        "if first and fault == 'timeout':\n"
+        "    Path('attempt-stalled').touch()\n"
+        "    time.sleep(600)\n"
         "sys.exit(1 if failed else 0)\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(bridge_call, f"build_{host}_argv", lambda *_: [sys.executable, str(emitter)])
+    monkeypatch.setattr(bridge_call, "OUTPUT_READER_JOIN_SECONDS", 60.0)
+    expire_cutoff_on(monkeypatch, bridge_call, workspace / "attempt-stalled")
     return bridge_call.Request(
         verb="review",
         task="Inspect local changes.",
         model="fixture",
         effort="medium",
-        # Accounting assertions need startup headroom; the ten-second peer stall still exercises a real timeout.
-        timeout_seconds=5,
+        timeout_seconds=60,
         depth=0,
         run_id="accounting",
         workspace=workspace,
@@ -236,12 +240,13 @@ def deliver(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[dict[s
         """Run the local peer for ``core`` and return the delivered envelope."""
         emitter = _write_peer(tmp_path, core)
         monkeypatch.setattr(bridge_call, "build_claude_argv", lambda *_: [sys.executable, str(emitter)])
+        monkeypatch.setattr(bridge_call, "OUTPUT_READER_JOIN_SECONDS", 60.0)
         request = bridge_call.Request(
             verb="implement",
             task="Deliver local changes.",
             model="fixture",
             effort="medium",
-            timeout_seconds=10,
+            timeout_seconds=60,
             depth=0,
             run_id="delivery",
             workspace=tmp_path,
@@ -325,8 +330,8 @@ class TestHealthTelemetry:
         assert _pick(result, PEER_FACTS) == _pick(core, PEER_FACTS)
         assert result["findings"][:1] == core["findings"]
         assert not any("health telemetry warning" in item for item in result["findings"])
-        assert json.loads(health_path.read_text())["status"] == "complete"
-        assert protected.read_text() == "unchanged\n"
+        assert json.loads(health_path.read_text(encoding="utf-8"))["status"] == "complete"
+        assert protected.read_text(encoding="utf-8") == "unchanged\n"
         _assert_child_delivered_once(tmp_path)
 
     @pytest.mark.integration
@@ -348,8 +353,8 @@ class TestHealthTelemetry:
         assert result["verdict"] == INVALID_VERDICT
         assert incident["reason"] == result["verdict"]
         assert not any("health telemetry warning" in item for item in result["findings"])
-        assert json.loads(health_path.read_text())["status"] == "blocked"
-        assert protected.read_text() == "unchanged\n"
+        assert json.loads(health_path.read_text(encoding="utf-8"))["status"] == "blocked"
+        assert protected.read_text(encoding="utf-8") == "unchanged\n"
         _assert_child_delivered_once(tmp_path)
 
     @pytest.mark.integration
@@ -377,7 +382,7 @@ class TestHealthTelemetry:
         assert _pick(result, PEER_FACTS) == _pick(core, PEER_FACTS)
         assert result["findings"][:1] == core["findings"]
         assert any(HEALTH_WARNING in item for item in result["findings"])
-        assert protected.read_text() == "unchanged\n"
+        assert protected.read_text(encoding="utf-8") == "unchanged\n"
         _assert_child_delivered_once(tmp_path)
 
     @pytest.mark.integration
@@ -404,7 +409,7 @@ class TestHealthTelemetry:
         assert result["verdict"] == INVALID_VERDICT
         assert incident["reason"] == result["verdict"]
         assert any(HEALTH_WARNING in item for item in result["findings"])
-        assert protected.read_text() == "unchanged\n"
+        assert protected.read_text(encoding="utf-8") == "unchanged\n"
         _assert_child_delivered_once(tmp_path)
 
     @pytest.mark.integration
@@ -459,16 +464,17 @@ class TestHealthTelemetry:
         source = (
             "import json, os, sys\nfrom pathlib import Path\n"
             f"sys.path.insert(0, {str(BIN_ROOT)!r})\nimport bridge_call\n"
+            "bridge_call.OUTPUT_READER_JOIN_SECONDS = 60.0\n"
             f"workspace = Path({str(tmp_path)!r})\nhealth = Path({str(health_path)!r})\n"
             f"bridge_call.build_claude_argv = lambda *_: [sys.executable, {str(emitter)!r}]\n"
             f"{race_patch}"
             "request = bridge_call.Request(verb='implement', task='Deliver.', model='fixture', effort='medium', "
-            "timeout_seconds=1, depth=0, run_id='fifo', workspace=workspace, direction='codex_to_claude')\n"
+            "timeout_seconds=60, depth=0, run_id='fifo', workspace=workspace, direction='codex_to_claude')\n"
             "print(json.dumps(bridge_call.run_request(request, host='claude')))\n"
         )
 
         completed = subprocess.run(
-            [sys.executable, "-c", source], capture_output=True, text=True, timeout=3, check=True
+            [sys.executable, "-c", source], capture_output=True, text=True, timeout=90, check=True
         )
 
         result = json.loads(completed.stdout)
@@ -490,6 +496,8 @@ class TestFinalResultAccounting:
     ) -> None:
         """Record one final summary and a lossless private report for either bridge direction."""
         request = _install_accounting_peer(tmp_path, monkeypatch, host)
+        # A wall clock that only moves forward: a host clock correction must not reorder the recorded times.
+        monkeypatch.setattr(bridge_call.time, "time", itertools.count(time.time()).__next__)
 
         result = bridge_call.run_request(request, host=host)
 

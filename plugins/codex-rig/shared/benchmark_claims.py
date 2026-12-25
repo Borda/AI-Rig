@@ -127,7 +127,11 @@ def host_spec() -> dict[str, Any]:
                 (line.split(":", 1)[1].strip() for line in info.splitlines() if line.startswith("model name")),
                 cpu_model,
             )
-            total = next(line for line in Path("/proc/meminfo").read_text().splitlines() if line.startswith("MemTotal"))
+            total = next(
+                line
+                for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines()
+                if line.startswith("MemTotal")
+            )
             memory = int(total.split()[1]) * 1024
         except (OSError, StopIteration, ValueError, IndexError):
             pass

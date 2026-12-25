@@ -8,68 +8,22 @@ command-line entry point.
 
 from __future__ import annotations
 
-import importlib.machinery
-import importlib.util
 import sys
 from enum import Enum
 from pathlib import Path
 
 import pytest
+from _scan_helpers import load_script
 
 _BIN = Path(__file__).parent.parent.parent / "bin" / "gen_deprecation_wrapper.py"
 
 
-def _load() -> object:
-    """Load the extensionless generator module under test."""
-    loader = importlib.machinery.SourceFileLoader("gen_deprecation_wrapper", str(_BIN))
-    spec = importlib.util.spec_from_loader("gen_deprecation_wrapper", loader)
-    mod = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
-    sys.modules["gen_deprecation_wrapper"] = mod
-    spec.loader.exec_module(mod)  # type: ignore[union-attr]
-    return mod
-
-
-_mod = _load()
+_mod = load_script(_BIN, "gen_deprecation_wrapper", register=True)
 generate = _mod.generate
 gen_function_wrapper = _mod.gen_function_wrapper
 gen_class_wrapper = _mod.gen_class_wrapper
 gen_wrapper_from_decorator = _mod.gen_wrapper_from_decorator
 SymbolType = _mod.SymbolType
-
-
-class TestImportForDecorator:
-    """The import line inferred from a decorator expression."""
-
-    @pytest.mark.parametrize(
-        ("line", "expected_import"),
-        [
-            pytest.param(
-                "@deprecated_class(target=New, deprecated_in='1.0', remove_in='2.0')",
-                "from deprecate import deprecated_class",
-                id="deprecated-class-wins-over-deprecated",
-            ),
-            pytest.param(
-                "@deprecated(target=bar, deprecated_in='1.0', remove_in='2.0')",
-                "from deprecate import deprecated",
-                id="plain-deprecated",
-            ),
-        ],
-    )
-    def test_decorator_maps_to_its_import(self, line, expected_import):
-        """The decorator name picks its import line; ``deprecated_class`` must not match just ``deprecated``.
-
-        ``deprecated_class`` contains ``deprecated``, so the check order decides whether a class decorator gets the
-        right import.
-        """
-        assert _mod._import_for_decorator(line) == expected_import
-
-    def test_unrecognised_decorator_raises(self):
-        """A decorator naming neither pydeprecate API raises ``ValueError`` instead of guessing an import.
-
-        A custom decorator has no known import, and silently emitting the wrong one would generate a broken module.
-        """
-        with pytest.raises(ValueError, match="Cannot infer import"):
-            _mod._import_for_decorator("@some_other_decorator()")
 
 
 class TestGenerate:
@@ -250,7 +204,7 @@ class TestWrapperFromDecorator:
         """
         code = gen_wrapper_from_decorator(decorator, name)
 
-        assert expected_import in code
+        assert expected_import in code.splitlines()  # whole line: one import is a prefix of the other
         assert expected_stub in code
 
     def test_removed_in_appears_in_comment(self):

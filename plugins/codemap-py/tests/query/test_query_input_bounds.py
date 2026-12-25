@@ -40,10 +40,19 @@ def test_separated_unbounded_quantifiers_are_rejected(pattern):
 
 
 @pytest.mark.parametrize(
-    "pattern", [r"\*\*\*\*", "[+*][+*][+*][+*]", "^Auth.*Handler$", "a{1,4}b{1,4}", "a{1,}b{1,}c{1,}d{1,}!"]
+    "pattern",
+    [
+        r"\*\*\*\*",
+        "[+*][+*][+*][+*]",
+        "^Auth.*Handler$",
+        "a{1,4}b{1,4}",
+        "a{1,}b{1,}c{1,}d{1,}!",
+        ".*Auth.*Token.*Cache.*",
+        r"get_\w+_by_\w+_and_\w+_or_\w+",
+    ],
 )
 def test_literal_or_bounded_quantifiers_remain_searchable(pattern):
-    """Literal patterns and separated name filters run under the regex deadline."""
+    """Literal patterns and ordinary multi-repeat name filters run under the deadline, never refused by repeat count."""
     assert not symbols._is_dangerous_regex(pattern)
 
 

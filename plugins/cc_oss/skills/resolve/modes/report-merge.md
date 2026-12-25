@@ -37,7 +37,7 @@ IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null |
 IFS= read -r INTAKE_DEGRADED < "${TMPDIR:-/tmp}/resolve-intake-degraded-${CSID}" 2>/dev/null || INTAKE_DEGRADED=""
 # the script picks findings.jsonl beside the report (else mints the parsed $IMPL_DIR copy) and persists its path;
 # --intake-accepted admits only the report accepted at Gap triage, compared by file identity (relative vs absolute spelling)
-python -I "$PLUGIN_ROOT/bin/merge_action_items.py" --items "$IMPL_DIR/action-items.jsonl" --report-file "$REPORT_FILE" --impl-dir "$IMPL_DIR" --persist-findings "${TMPDIR:-/tmp}/resolve-findings-file-${CSID}" --intake-accepted "$INTAKE_DEGRADED" --candidates  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/merge_action_items.py" --items "$IMPL_DIR/action-items.jsonl" --report-file "$REPORT_FILE" --impl-dir "$IMPL_DIR" --persist-findings "${TMPDIR:-/tmp}/resolve-findings-file-${CSID}" --intake-accepted "$INTAKE_DEGRADED" --candidates  # timeout: 45000
 _MERGE_RC=$?
 # run record beside the sentinels: the findings file the script persisted, and the intake acceptance (mirrored here when Report source resolution ran before this run dir existed)
 IFS= read -r _FINDINGS < "${TMPDIR:-/tmp}/resolve-findings-file-${CSID}" 2>/dev/null || _FINDINGS=""
@@ -60,7 +60,7 @@ IFS= read -r INTAKE_DEGRADED < "${TMPDIR:-/tmp}/resolve-intake-degraded-${CSID}"
 _PAIRS=$(grep -c . "$IMPL_DIR/report-links.jsonl" 2>/dev/null) || _PAIRS=0
 jq -bcn --argjson pairs "$_PAIRS" '{file: "report-links.jsonl", pairs: $pairs}' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision report-links --step report-merge --value-stdin || { echo "! BLOCKED — run record refused the write (reason above); report-links.jsonl stays the live state"; exit 1; }  # timeout: 5000
 [ -n "$INTAKE_DEGRADED" ] && [ "$INTAKE_DEGRADED" -ef "$REPORT_FILE" ] && ACCEPT_DEGRADED="--accept-degraded" || ACCEPT_DEGRADED=""
-python -I "$PLUGIN_ROOT/bin/merge_action_items.py" --items "$IMPL_DIR/action-items.jsonl" --findings "$FINDINGS" --links "$IMPL_DIR/report-links.jsonl" ${ACCEPT_DEGRADED:+$ACCEPT_DEGRADED}  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/merge_action_items.py" --items "$IMPL_DIR/action-items.jsonl" --findings "$FINDINGS" --links "$IMPL_DIR/report-links.jsonl" ${ACCEPT_DEGRADED:+$ACCEPT_DEGRADED}  # timeout: 45000
 ```
 
 - The printed summary's `deduped_exact + deduped_semantic` is the `<M>` and `appended` is the `<K>` of the merge summary line below. These count survivor and standalone items, not folded rows: `findings = already_merged + <M> + <K> + folded`. `fold_orphans` rows remain included in `<M>` or `<K>`, never in `folded`.

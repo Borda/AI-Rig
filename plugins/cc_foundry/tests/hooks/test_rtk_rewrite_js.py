@@ -30,6 +30,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 import pytest
+from _limits import HANG_LIMIT
 
 HOOK = Path(__file__).resolve().parent.parent.parent / "hooks" / "rtk-rewrite.js"
 PERMISSIONS = HOOK.parent.parent / ".claude-plugin" / "permissions-allow.json"
@@ -42,7 +43,9 @@ _skip_rtk_unavailable = pytest.mark.skipif(
 
 def _run_payload(payload: dict) -> subprocess.CompletedProcess:
     """Feed one PreToolUse payload to the hook and return the finished process."""
-    return subprocess.run(["node", str(HOOK)], input=json.dumps(payload), capture_output=True, text=True, timeout=10)
+    return subprocess.run(
+        ["node", str(HOOK)], input=json.dumps(payload), capture_output=True, text=True, timeout=HANG_LIMIT
+    )
 
 
 def _run(command: str) -> dict:

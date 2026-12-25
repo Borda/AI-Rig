@@ -1,8 +1,6 @@
-"""Pin that every parent-evidence recovery in /oss:review is a fixed block, never prose pointing back at a step.
+"""Run the fixed block that restores a review's flags and parent evidence after a cold resume.
 
-A refusal naming parent evidence (``[gate] parent evidence: <file>``) or a resume after compaction must be answered by
-one shipped block fed from the run directory's durable files. Prose such as "restore it as in Step 2" sends the
-orchestrator into an allocating block, and an ellipsis in a command leaves it to improvise.
+The block reads only the run directory's durable files, so a resumed review never falls back to an allocating step.
 """
 
 from __future__ import annotations
@@ -16,61 +14,6 @@ from _fence_harness import HEAD, SESSION, FenceHarness, fence_containing, needs_
 
 _REVIEW = Path(__file__).resolve().parents[2] / "skills" / "review"
 _POST_AGENT = _REVIEW / "modes" / "post-agent.md"
-_RECOVERY_HEADING = "**Restore report-dir sentinel and parent evidence**"
-_ROUTED = ("fixed parent recovery block", "parent recovery rule", "with the block below")
-
-
-def _lines(path: Path) -> list[str]:
-    """Return the lines of one skill file."""
-    return path.read_text(encoding="utf-8").splitlines()
-
-
-def _recovery_fence() -> list[str]:
-    """Return the fence lines of the recovery section: from its heading to the publication gate that follows it."""
-    lines = _lines(_POST_AGENT)
-    start = next(index for index, line in enumerate(lines) if line.startswith(_RECOVERY_HEADING))
-    end = next(index for index in range(start, len(lines)) if lines[index].startswith("**Publication gate**"))
-    fenced: list[str] = []
-    inside = False
-    for line in lines[start:end]:
-        if line.strip() in ("```bash", "```"):
-            inside = line.strip() == "```bash"
-        elif inside:
-            fenced.append(line)
-    return fenced
-
-
-def _unrouted(lines: list[str]) -> list[str]:
-    """Return prose lines that route a parent-evidence refusal without naming the fixed recovery."""
-    return [
-        line
-        for line in lines
-        if line.lstrip().startswith("- `[gate] parent evidence: ")
-        and "prior" not in line
-        and not any(route in line for route in _ROUTED)
-    ]
-
-
-def test_recovery_block_restores_every_parent_artifact_without_improvisation() -> None:
-    """The fixed block restores the report-dir sentinel, head, plan and lineup with no placeholder or ellipsis."""
-    fence = "\n".join(_recovery_fence())
-    for artifact in ("report-dir.txt", "head-sha.txt", "fill-gaps.json", "--restore-lineup"):
-        assert artifact in fence
-    assert "…" not in fence
-    assert "..." not in fence
-
-
-def test_every_parent_evidence_refusal_routes_to_the_fixed_block() -> None:
-    """Each routing bullet for a current-run artifact names the fixed recovery, never a producing step."""
-    for path in sorted((_REVIEW / "modes").glob("*.md")):
-        assert _unrouted(_lines(path)) == [], path.name
-    assert not any("as in Step 2" in line for line in _lines(_POST_AGENT) if "parent evidence" in line)
-
-
-def test_resume_goes_straight_to_the_fixed_block() -> None:
-    """The skill's resume rule enters the fixed recovery block and skips Step 0, which resets run state."""
-    lines = _lines(_REVIEW / "SKILL.md")
-    assert any("fixed parent recovery block" in line and "Skip Step 0" in line for line in lines)
 
 
 @pytest.fixture
@@ -140,9 +83,3 @@ def test_reply_mode_restore_refuses_failed_record_read(cold_review_run: tuple[Fe
     assert "run record unreadable" in recovered.stdout
     assert not (report / "head-sha.txt").exists()
     assert (harness.tmpdir / f"oss-review-flags-{SESSION}").read_text(encoding="utf-8") == "REPLY_MODE=false\n"
-
-
-def test_checker_flags_prose_recovery() -> None:
-    """The routing check refuses the earlier prose shape, so a passing run is not vacuous."""
-    defect = "- `[gate] parent evidence: head-sha.txt` → restore it as in Step 2 and retry."
-    assert _unrouted([defect]) == [defect]

@@ -11,7 +11,7 @@ import contextlib
 import errno
 import os
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 
 #: The system whose locking call applies.
@@ -51,7 +51,7 @@ def release(handle: int) -> None:
     os.close(handle)
 
 
-def acquire(path: Path, wait_s: float = 0.0, sleep: Callable[[float], None] = time.sleep) -> int | None:
+def acquire(path: Path, wait_s: float = 0.0) -> int | None:
     """Take the lock of ``path`` and return its handle, or None when another holder keeps it past ``wait_s``.
 
     Raises:
@@ -71,7 +71,7 @@ def acquire(path: Path, wait_s: float = 0.0, sleep: Callable[[float], None] = ti
             if time.monotonic() >= until:
                 os.close(handle)
                 return None
-            sleep(_RETRY_S)
+            time.sleep(_RETRY_S)
 
 
 def held(path: Path) -> bool:

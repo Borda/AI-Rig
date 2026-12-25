@@ -410,32 +410,23 @@ def extract_subprocess_calls(
     return results
 
 
-# Pytest fixtures injected at runtime — no static definition in any conftest.
-# Listed so test functions taking these as parameters are not flagged unknown.
-_PYTEST_BUILTIN_FIXTURES: frozenset[str] = frozenset(
-    {
-        "tmp_path",
-        "tmp_path_factory",
-        "tmpdir",
-        "tmpdir_factory",
-        "monkeypatch",
-        "mocker",
-        "caplog",
-        "capsys",
-        "capfd",
-        "capsysbinary",
-        "capfdbinary",
-        "request",
-        "pytestconfig",
-        "fixture_union",
-        "recwarn",
-        "cache",
-        "doctest_namespace",
-        "record_property",
-        "record_xml_attribute",
-        "record_testsuite_property",
-    }
-)
+def _conftest_depth(path: str) -> int:
+    """Return the directory depth of a conftest path; deeper conftests shadow shallower ones.
+
+    A bare ``conftest.py`` at the project root has depth 0; ``tests/conftest.py``
+    has depth 1, and so on. Used to sort the conftest list so deeper conftests
+    are processed last and win on collision via dict-update semantics.
+
+    Examples:
+        >>> _conftest_depth("conftest.py")
+        0
+        >>> _conftest_depth("tests/conftest.py")
+        1
+        >>> _conftest_depth("tests/unit/conftest.py")
+        2
+    """
+    parts = Path(path).parts
+    return max(len(parts) - 1, 0)
 
 
 def _is_pytest_fixture_decorator(decorator: ast.expr) -> tuple[bool, str | None]:
@@ -603,19 +594,16 @@ def extract_fixture_uses(
         are fixture dependencies — used by ``fixture-graph`` to walk
         dependency trees in conftest modules).
 
-    Each candidate is resolved against three sources, in this order:
+    Each candidate is resolved against two sources, in this order:
 
       1. ``defined_fixtures`` — fixtures defined in the same module (local
          conftest/test-file fixtures shadow everything else).
       2. ``all_conftest_exports`` — fixtures exported by any conftest reachable
          in the project, with the closest conftest already resolved by the caller.
-      3. :data:`_PYTEST_BUILTIN_FIXTURES` — pytest's runtime-injected fixtures
-         (``tmp_path``, ``monkeypatch``, ``mocker``…); emitted with
-         ``scope=None`` / ``defined_in=None``.
 
-    Unknown names (plugin fixtures, fixtures defined in non-indexed conftests)
-    are emitted with ``scope=None`` / ``defined_in=None`` so the caller can still
-    surface them without inventing a source.
+    Every other name (pytest's own fixtures such as ``tmp_path``, plugin fixtures,
+    fixtures defined in non-indexed conftests) is emitted with ``scope=None`` /
+    ``defined_in=None`` so the caller can still surface it without inventing a source.
 
     Each fixture name is emitted at most once per module, even when consumed by
     multiple test functions — the caller's interest is reverse-dependency, not

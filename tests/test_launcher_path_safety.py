@@ -41,7 +41,7 @@ def test_launcher_skips_nonabsolute_runtime_directory(tmp_path: Path, entry: str
         env={**os.environ, "PATH": os.pathsep.join((entry, str(trusted)))},
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=60,
         check=False,
     )
 

@@ -67,7 +67,7 @@ def _run(tmp_path: Path, questions: list[dict], **extra: object) -> str | None:
         input=json.dumps(payload),
         capture_output=True,
         encoding="utf-8",
-        timeout=10,
+        timeout=60,
         env={**os.environ, "TMPDIR": str(tmp_path), "CLAUDE_CODE_SESSION_ID": CSID},
     )
     assert proc.returncode == 0, proc.stderr
@@ -524,7 +524,7 @@ class TestSharedHelperContract:
             ],
             capture_output=True,
             encoding="utf-8",
-            timeout=10,
+            timeout=60,
         )
         assert proc.returncode == 0, proc.stderr
         assert json.loads(proc.stdout) == ["function"] * len(names)

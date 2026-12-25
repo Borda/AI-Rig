@@ -130,14 +130,14 @@ def stale_entries(directory: Path, days: int, now: float | None = None) -> list[
         now: epoch seconds to measure against; defaults to the current time.
 
     Returns:
-        Matching paths sorted oldest first, so a caller printing them shows the most
-        obviously disposable ones at the top.
+        Matching paths sorted oldest first, then by name, so a caller printing them shows the
+        most obviously disposable ones at the top.
     """
     if not directory.is_dir():
         return []
     cutoff = (time.time() if now is None else now) - days * _SECONDS_PER_DAY
     matches = [child for child in directory.iterdir() if child.lstat().st_mtime < cutoff]
-    return sorted(matches, key=lambda p: p.lstat().st_mtime)
+    return sorted(matches, key=lambda p: (p.lstat().st_mtime, p.name))
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:

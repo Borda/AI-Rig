@@ -33,9 +33,10 @@ _WRITER_CALLS = (
 )
 
 
-def _ids(paths: list[Path]) -> list[str]:
-    """Return plugin-relative POSIX names so a failure names the Markdown file."""
-    return [path.relative_to(_PLUGIN).as_posix() for path in paths]
+#: Runs a test once per skill Markdown file; the plugin-relative POSIX name makes a failure name the file.
+_each_markdown = pytest.mark.parametrize(
+    "path", [pytest.param(path, id=path.relative_to(_PLUGIN).as_posix()) for path in _MARKDOWN]
+)
 
 
 def _blocks(path: Path) -> list[ShellBlock]:
@@ -43,10 +44,16 @@ def _blocks(path: Path) -> list[ShellBlock]:
     return fenced_shell_blocks(read_text(path))
 
 
+def _calls_writer_unresolved(block: ShellBlock) -> bool:
+    """Tell whether a block calls the writer through ``$PLUGIN_ROOT`` before any line resolves that variable."""
+    before, call, _ = "\n".join(block.lines).partition("$PLUGIN_ROOT/bin/write_sentinel.py")
+    return bool(call) and not _RESOLVER_RE.search(before)
+
+
 class TestSessionPathsUseWriter:
     """No fenced block redirects into a path built from ``TMPDIR`` or ``CSID``."""
 
-    @pytest.mark.parametrize("path", _MARKDOWN, ids=_ids(_MARKDOWN))
+    @_each_markdown
     def test_no_redirect_writes_session_path(self, path: Path) -> None:
         """A ``>`` whose target is a session sentinel, or a variable holding one, is reported with its file line.
 
@@ -70,22 +77,17 @@ class TestSessionPathsUseWriter:
 class TestWriterCallsResolvePluginRoot:
     """A block that calls the writer first resolves the plugin root in the same shell."""
 
-    @pytest.mark.parametrize("path", _MARKDOWN, ids=_ids(_MARKDOWN))
+    @_each_markdown
     def test_resolver_precedes_every_writer_call(self, path: Path) -> None:
         """Each block holding a writer call has the resolver line before the first call.
 
         Bash state does not carry between calls, so an unset ``$PLUGIN_ROOT`` would name ``/bin/write_sentinel.py``.
         """
-        missing = []
-        for block in _blocks(path):
-            text = "\n".join(block.lines)
-            first_call = text.find("$PLUGIN_ROOT/bin/write_sentinel.py")
-            if first_call >= 0 and not _RESOLVER_RE.search(text[:first_call]):
-                missing.append(f"{path.name}:{block.first_line}")
+        missing = [f"{path.name}:{block.first_line}" for block in _blocks(path) if _calls_writer_unresolved(block)]
 
         assert missing == []
 
-    @pytest.mark.parametrize("path", _MARKDOWN, ids=_ids(_MARKDOWN))
+    @_each_markdown
     def test_every_writer_call_uses_isolated_python_and_resolved_root(self, path: Path) -> None:
         """Each line naming the writer invokes it as ``python -I "$PLUGIN_ROOT/bin/write_sentinel.py"``.
 

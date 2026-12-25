@@ -25,6 +25,8 @@ def test_begin_refuses_non_sha_marker(run: mock.Mock, tmp_path: Path, marker: st
         publisher.begin(tmp_path, "main", "CHANGELOG.md", marker_sha=marker, range_start="HEAD")
 
 
+# the PATH lookup keeps the bare name here, so the argv assertion holds on any host
+@mock.patch.object(publisher, "program_command", lambda program, arguments: [program, *arguments])
 @mock.patch("release_append_publish.run_bounded", autospec=True)
 def test_begin_terminates_merge_base_options(run: mock.Mock, tmp_path: Path) -> None:
     """A valid endpoint is passed after Git's explicit option terminator."""
@@ -32,11 +34,7 @@ def test_begin_terminates_merge_base_options(run: mock.Mock, tmp_path: Path) -> 
     head = "a" * 40
     run.side_effect = [subprocess.CompletedProcess([], 0, stdout=head.encode()), subprocess.CompletedProcess([], 1)]
 
-    # the PATH lookup keeps the bare name here, so the argv assertion holds on any host
-    with (
-        mock.patch.object(publisher, "program_command", lambda program, arguments: [program, *arguments]),
-        pytest.raises(ValueError, match="not on gathered HEAD"),
-    ):
+    with pytest.raises(ValueError, match="not on gathered HEAD"):
         publisher.begin(tmp_path, "main", "CHANGELOG.md", marker_sha=marker, range_start="HEAD")
 
     assert run.call_args.args[0] == ["git", "merge-base", "--is-ancestor", "--end-of-options", marker, head]
@@ -68,8 +66,12 @@ def test_setup_reports_refused_skill_without_publishing(
 
 
 def test_revert_subject_with_long_whitespace_is_bounded() -> None:
-    """Long internal whitespace retains the subject without quadratic matching time."""
-    subject = "x" + " " * 100_000 + "y"
+    """Long internal whitespace retains the subject without quadratic matching time.
+
+    The input is long enough that quadratic matching runs far past the limit, while linear matching needs a moment, so
+    machine load cannot change the verdict.
+    """
+    subject = "x" + " " * 1_000_000 + "y"
     code = "import runpy,sys; m=runpy.run_path(sys.argv[1]); print(next(iter(m['_reverted_subjects']({'x':sys.stdin.read()}))))"
 
     result = subprocess.run(
@@ -78,7 +80,7 @@ def test_revert_subject_with_long_whitespace_is_bounded() -> None:
         text=True,
         capture_output=True,
         check=True,
-        timeout=3,
+        timeout=60,
     )
 
     assert result.stdout == subject + "\n"

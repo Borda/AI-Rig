@@ -467,6 +467,28 @@ class TestHeadContinuity:
                 "ambiguous changed inline version producers",
                 id="reordered-unnamed-dicts",
             ),
+            # A deleted writer ends its version family; a renamed one or a dropped field does not.
+            pytest.param(
+                'def old():\n    return {"schema": 3}\ndef kept():\n    return {"schema": 3}\n',
+                'def kept():\n    return {"schema": 3}\n',
+                0,
+                "removed from HEAD",
+                id="deleted-producer",
+            ),
+            pytest.param(
+                'def old():\n    return {"schema": 3}\n',
+                'def new():\n    return {"schema": 1}\n',
+                1,
+                "removed from HEAD",
+                id="renamed-producer-cannot-hide-downgrade",
+            ),
+            pytest.param(
+                'def old():\n    return {"schema": 3}\n',
+                "def old():\n    return {}\n",
+                1,
+                "removed from HEAD",
+                id="field-dropped-by-live-producer",
+            ),
             # A dynamic or augmented mutation of a committed static version cannot evade the gate.
             pytest.param(
                 "SCHEMA_VERSION = 1\n",

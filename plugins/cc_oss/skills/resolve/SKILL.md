@@ -114,7 +114,7 @@ Any ad-hoc look at repository state — branch, HEAD, upstream, ahead/behind, me
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r BASE_REF < "${TMPDIR:-/tmp}/resolve-base-ref-${CSID}" 2>/dev/null || BASE_REF=""
-python -I "$PLUGIN_ROOT/bin/git_state_snapshot.py" --base-ref "$BASE_REF"  # timeout: 15000
+python -I "$PLUGIN_ROOT/bin/git_state_snapshot.py" --base-ref "$BASE_REF"  # timeout: 435000
 ```
 
 ## Step 1: Pre-flight

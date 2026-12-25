@@ -269,7 +269,7 @@ def _locate_helper(home: Path, env_root: str | None) -> Path | None:
             and (v / "bin" / "get_plugin_install_path.py").is_file()
         ]
         if versions:
-            versions.sort(key=lambda pair: pair[0])
+            versions.sort(key=lambda pair: (pair[0], pair[1].name))  # the name decides between build variants
             return versions[-1][1] / "bin" / "get_plugin_install_path.py"
     own_helper = Path(__file__).resolve().with_name("get_plugin_install_path.py")
     if own_helper.is_file():
@@ -363,7 +363,7 @@ def _tier2_cache(home: Path, plugin: str, subdir: str) -> Path | None:
             candidates.append((key, target))
     if not candidates:
         return None
-    candidates.sort(key=lambda pair: pair[0])
+    candidates.sort(key=lambda pair: (pair[0], pair[1].as_posix()))  # the name decides between build variants
     return candidates[-1][1]
 
 

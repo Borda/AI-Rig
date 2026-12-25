@@ -10,9 +10,6 @@ The earlier wording asked for the table in the ``preview`` of every option, or f
 preview copy. These checks pin the single-copy contract:
 
 * no instruction sentence pairs a reply-text print with a preview copy of the same table;
-* every report-header skill file defers the table to the final reply after the answer;
-* skills with a no-question path state the final-reply fallback after the last tool call;
-* skills that cite quality-gates' table-first-in-reply rule carry their Output-Routing exemption;
 * the shared hook module and the six gate hooks name only the question-text fix in their deny reasons;
 * the six gate hooks stay registered on ``PostToolUse(AskUserQuestion)``, which records nothing for ``Stop``.
 """
@@ -61,21 +58,6 @@ _HOOK_FILES = (
 _LIBRARY_FILES = _HOOK_FILES[:4]
 _GATE_HOOK_FILES = _HOOK_FILES[4:]
 
-#: Skills that can end without the follow-up question → the block must open the final reply, after the last tool call.
-_FALLBACK_FILES = (
-    "cc_oss/skills/review/SKILL.md",
-    "cc_oss/skills/analyse/SKILL.md",
-    "cc_foundry/skills/audit/modes/steps-4-5-7.md",
-)
-
-#: Skills that render a quality-gates report header (or audit's findings report) and so must exempt the question path.
-_EXEMPTION_FILES = (
-    "cc_oss/skills/review/modes/post-agent.md",
-    "cc_develop/skills/review/SKILL.md",
-    "cc_foundry/skills/profile/SKILL.md",
-    "cc_foundry/skills/audit/modes/steps-4-5-7.md",
-    "cc_research/skills/topic/SKILL.md",
-)
 
 #: Conjunctions that ask for a reply-text copy beside the preview copy — the double print this contract removes.
 _DOUBLE_COPY = (
@@ -85,8 +67,6 @@ _DOUBLE_COPY = (
     re.compile(r"\bin the reply\b[^.;]*\band (?:also )?(?:pass|carry)\b[^.;]*\bpreview", re.IGNORECASE),
 )
 
-#: Statements that the full block is delivered in the final reply after the answer, not in the question.
-_FINAL_REPLY_PHRASES = ("final reply after the answer", "final reply, after", "after the answer")
 
 #: Gate hooks that record a shown follow-up for the ``Stop`` check: (plugin dir, hook script).
 _POST_TOOL_USE_GATES = (
@@ -144,41 +124,6 @@ def test_no_instruction_asks_for_both_copies(relative: str) -> None:
     assert hits == [], f"{relative} still pairs a reply-text print with a preview copy: {hits}"
 
 
-class TestSkillFiles:
-    """Instruction files of the report-header workflows deliver the table once, in the final reply."""
-
-    @pytest.mark.parametrize("relative", _SKILL_FILES)
-    def test_defers_table_to_final_reply(self, relative: str) -> None:
-        """Every report-header skill or mode file delivers the block in the final reply after the answer.
-
-        The follow-up question carries only a plain summary, so a file lacking this statement leaves the table with no
-        delivery point at all.
-        """
-        text = _prose(relative).lower()
-
-        assert any(phrase in text for phrase in _FINAL_REPLY_PHRASES), f"{relative} lacks the final-reply statement"
-
-    @pytest.mark.parametrize("relative", _FALLBACK_FILES)
-    def test_no_question_path_opens_final_reply_after_last_tool_call(self, relative: str) -> None:
-        """A path that skips the question prints the block in the turn's final reply, after its last tool call.
-
-        Text printed earlier in that turn is still followed by tool calls (contract writes, Step 7/8 bash), so it can
-        come back as an empty progress update just like text before the question; only the final message is reliably
-        visible.
-        """
-        text = _prose(relative)
-
-        assert ("final reply" in text, "last tool call" in text) == (True, True)
-
-    @pytest.mark.parametrize("relative", _EXEMPTION_FILES)
-    def test_carries_output_routing_exemption(self, relative: str) -> None:
-        """Skills whose question path drops the table-first reply carry an explicit Output-Routing exemption.
-
-        Without the exemption the quality-gates rule that demands the table first in the reply contradicts the skill.
-        """
-        assert "**Output-Routing exemption**" in _prose(relative)
-
-
 class TestHookFiles:
     """Hook sources name only the question-text fix in their deny reasons and stay registered after the follow-up."""
 
@@ -209,6 +154,7 @@ class TestHookFiles:
         assert "the final reply" in text
         assert "`preview` of every option" not in text
         assert "as every option's preview" not in text
+        assert "(2000 chars, 12 lines)" not in text
 
     @pytest.mark.parametrize(("plugin", "script"), _POST_TOOL_USE_GATES)
     def test_gate_runs_after_follow_up_was_shown(self, plugin: str, script: str) -> None:

@@ -49,7 +49,7 @@ def test_invalid_utf8_keeps_stdio_open_and_cancels_pending_at_eof(
         input=b"\n".join((first, second, invalid_frame, ping)) + b"\n",
         capture_output=True,
         cwd=tmp_path,
-        timeout=10,
+        timeout=60,
         check=False,
     )
 

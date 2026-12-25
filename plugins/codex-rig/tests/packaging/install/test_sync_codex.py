@@ -13,6 +13,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
+from unittest import mock
 
 import pytest
 from _modules import load_module
@@ -314,30 +315,26 @@ def test_check_only_workflow_reaches_instruction_health_before_refresh_boundary(
 class TestPythonPrerequisite:
     """Both sync actions check the interpreter before running any command."""
 
-    def test_missing_tomli_stops_python310(
-        self, sync: ModuleType, monkeypatch: pytest.MonkeyPatch, action: str
-    ) -> None:
+    @mock.patch.object(sys, "version_info", (3, 10, 0))
+    @mock.patch.object(importlib.util, "find_spec", autospec=True, return_value=None)
+    def test_missing_tomli_stops_python310(self, find_spec: mock.Mock, sync: ModuleType, action: str) -> None:
         """A missing parser must stop either sync action before invoking a command.
 
         On Python 3.10 the TOML parser is the `tomli` backport; without it the profile cannot be read or written.
         """
-        monkeypatch.setattr(sync.sys, "version_info", (3, 10, 0))
-        monkeypatch.setattr(importlib.util, "find_spec", lambda name: None)
-
         with pytest.raises(sync.SyncError, match="tomli"):
             _run_sync(sync, [action], _forbidden_run)
 
+    @mock.patch.object(sys, "version_info", (3, 9, 6))
+    @mock.patch.object(importlib.util, "find_spec", autospec=True, return_value=None)
     def test_unsupported_python_is_named_before_tomli(
-        self, sync: ModuleType, monkeypatch: pytest.MonkeyPatch, action: str
+        self, find_spec: mock.Mock, sync: ModuleType, action: str
     ) -> None:
         """An unsupported interpreter is named as such, not misreported as a missing tomli on Python 3.10.
 
         The interpreter reports 3.9.6 and no `tomli` is importable. Sync must name the version floor and never mention
         `tomli`, because installing the backport would not make Python 3.9 usable and would send the user the wrong way.
         """
-        monkeypatch.setattr(sync.sys, "version_info", (3, 9, 6))
-        monkeypatch.setattr(importlib.util, "find_spec", lambda name: None)
-
         with pytest.raises(sync.SyncError, match=r"Python 3\.10 or newer; found Python 3\.9\.6") as raised:
             _run_sync(sync, [action], _forbidden_run)
 
@@ -1202,24 +1199,34 @@ def test_sync_calls_older_payload_installer_without_plugin_root(sync: ModuleType
     assert len(installer_calls) == 3
 
 
-@pytest.mark.parametrize("present", [True, False])
-def test_removal_requires_confirmed_absence(sync: ModuleType, present: bool) -> None:
-    """Never continue an installation when a failed removal leaves a disabled plugin installed."""
-    plugin = _PLUGIN_IDS[0]
-    entries = [{"pluginId": plugin, "enabled": False}] if present else []
+def _failed_removal(installed: list[dict[str, object]]) -> Runner:
+    """Return a runner that refuses every removal and then reports ``installed`` as the plugin inventory."""
 
     def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
         """Answer a failed removal followed by a structured inventory."""
         if command[2] == "remove":
             return subprocess.CompletedProcess(command, 1, "", "plugin not installed")
         assert command[2] == "list"
-        return subprocess.CompletedProcess(command, 0, json.dumps({"installed": entries}), "")
+        return subprocess.CompletedProcess(command, 0, json.dumps({"installed": installed}), "")
 
+    return run
+
+
+def test_failed_removal_of_a_still_installed_plugin_stops_sync(sync: ModuleType) -> None:
+    """Never continue an installation when a failed removal leaves a disabled plugin installed."""
     output = io.StringIO()
-    if present:
-        with pytest.raises(sync.SyncError, match="remove"):
-            sync._remove_managed_plugins(run, output, (("Example", plugin),))
-        assert "[ok]" not in output.getvalue()
-    else:
-        sync._remove_managed_plugins(run, output, (("Example", plugin),))
-        assert "not installed" in output.getvalue()
+    run = _failed_removal([{"pluginId": _PLUGIN_IDS[0], "enabled": False}])
+
+    with pytest.raises(sync.SyncError, match="remove"):
+        sync._remove_managed_plugins(run, output, (("Example", _PLUGIN_IDS[0]),))
+
+    assert "[ok]" not in output.getvalue()
+
+
+def test_failed_removal_of_an_absent_plugin_continues(sync: ModuleType) -> None:
+    """A failed removal is harmless once the inventory confirms that the plugin is absent."""
+    output = io.StringIO()
+
+    sync._remove_managed_plugins(_failed_removal([]), output, (("Example", _PLUGIN_IDS[0]),))
+
+    assert "not installed" in output.getvalue()

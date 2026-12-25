@@ -18,12 +18,12 @@ No claude subprocess is launched by any test in this module.
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
 import pytest
+from _git_helpers import run_git
 
 SUITE = Path(__file__).resolve().parent.parent.parent / "suites" / "tasks-bench.json"
 
@@ -119,17 +119,12 @@ class TestProvenanceFingerprints:
         repo = tmp_path / "r"
         repo.mkdir()
         (repo / "f.txt").write_text("x")
-        for argv in (
-            ["git", "init", "-q"],
-            ["git", "config", "user.email", "t@t.t"],
-            ["git", "config", "user.name", "t"],
-            ["git", "add", "f.txt"],
-            ["git", "commit", "-q", "-m", "init"],
-        ):
-            subprocess.run(argv, cwd=repo, check=True, capture_output=True)
+        run_git(repo, "init", "-q")
+        run_git(repo, "add", "f.txt")
+        run_git(repo, "-c", "user.email=t@t.t", "-c", "user.name=t", "commit", "-q", "-m", "init")
         sha = script_run_bench._repo_sha(repo)
         assert len(sha) == 40
-        assert sha != "unknown"
+        assert sha == run_git(repo, "rev-parse", "HEAD")
 
     def test_index_sha_missing_file_is_unknown(self, script_run_bench: Any) -> None:
         """A missing index file degrades to 'unknown' rather than raising."""
@@ -267,13 +262,12 @@ class TestRunnerResume:
         runner.index_sha = "i0"
         return runner
 
-    def test_resume_hit_skips_execution(
-        self, script_run_bench: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @mock.patch("run_claude_structural.BenchRunner._execute", autospec=True)
+    def test_resume_hit_skips_execution(self, mock_execute, script_run_bench: Any, tmp_path: Path) -> None:
         """A matching cache entry is reused (resumed=True) and _execute is never called.
 
         The cache holds a correct result under the exact six-field key; the real execution path is replaced by a mock
-        that fails the test if reached, which would mean a paid model call on an already-answered cell.
+        that must stay unused: a call would mean a paid model call on an already-answered cell.
         """
         task = _task("SE-01")
         task_hash = script_run_bench._task_hash(task)
@@ -281,12 +275,10 @@ class TestRunnerResume:
         cached = _result_line("SE-01", "plain", "haiku", task_hash=task_hash, correct=True)
         cached["task_type"] = "symbol_extraction"
         runner = self._runner(script_run_bench, tmp_path, {key: cached})
-        execute = mock.Mock(side_effect=AssertionError("_execute must not run on a resume hit"))
-        monkeypatch.setattr(runner, "_execute", execute)
 
         run = runner.run(task, "plain")
 
-        execute.assert_not_called()
+        mock_execute.assert_not_called()
         assert run.resumed is True
         assert run.quality.correct is True
         assert run.repo_sha == "repo-sha-fixture"

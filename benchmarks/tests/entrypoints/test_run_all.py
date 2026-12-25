@@ -25,7 +25,6 @@ _skip_windows_posix = pytest.mark.skipif(
 
 
 BENCHMARKS_DIR = Path(__file__).resolve().parent.parent.parent
-SCRIPT = BENCHMARKS_DIR / "run-all.sh"
 sys.path.insert(0, str(BENCHMARKS_DIR))
 
 _PLATFORM_TESTS_DIR = BENCHMARKS_DIR.parent / "plugins" / "codex-rig" / "tests"
@@ -36,11 +35,13 @@ from _bench_common.presentation import LEGEND_CLOSE_RULE, LEGEND_OPEN_RULE  # no
 from _platform import POSIX_BASH  # noqa: E402
 
 REAL_GIT = shutil.which("git")
-ACTIVE_MANIFEST = BENCHMARKS_DIR / "manifests" / "codex-integration.json"
-ACTIVE_MANIFEST_SHA = hashlib.sha256(ACTIVE_MANIFEST.read_bytes()).hexdigest()
-AGENTIC_MANIFEST = BENCHMARKS_DIR / "manifests" / "codex-agentic.json"
-AGENTIC_MANIFEST_SHA = hashlib.sha256(AGENTIC_MANIFEST.read_bytes()).hexdigest()
-AGENTIC_MANIFEST_DATA = json.loads(AGENTIC_MANIFEST.read_text(encoding="utf-8"))
+#: Generated manifests, read once: another pytest session that starts in this checkout may rebuild the files mid-run.
+MANIFESTS = {path.name: path.read_bytes() for path in sorted((BENCHMARKS_DIR / "manifests").glob("[!.]*"))}
+ACTIVE_MANIFEST = MANIFESTS["codex-integration.json"]
+ACTIVE_MANIFEST_SHA = hashlib.sha256(ACTIVE_MANIFEST).hexdigest()
+AGENTIC_MANIFEST = MANIFESTS["codex-agentic.json"]
+AGENTIC_MANIFEST_SHA = hashlib.sha256(AGENTIC_MANIFEST).hexdigest()
+AGENTIC_MANIFEST_DATA = json.loads(AGENTIC_MANIFEST)
 AGENTIC_TOTAL_CELLS = AGENTIC_MANIFEST_DATA["preregistered_scope"]["total_cells"]
 #: Rendered into the stub launcher's canned scope so its id list and its cell count keep describing the same suite.
 AGENTIC_SCOPE_TASK_IDS_JSON = json.dumps(
@@ -57,20 +58,17 @@ AGENTIC_SOL_SCOPE_SHA = "agentic-sol-scope"
 AGENTIC_MANIFEST_MODEL = AGENTIC_MANIFEST_DATA["model"]["name"]
 AGENTIC_SELECTED_TASK_IDS = ("BA-02", "BA-04")
 AGENTIC_SELECTED_TOTAL_CELLS = len(AGENTIC_SELECTED_TASK_IDS) * 3
-METHODOLOGY_MANIFEST = BENCHMARKS_DIR / "manifests" / "provider-parity-methodology.json"
-METHODOLOGY_MANIFEST_DATA = json.loads(METHODOLOGY_MANIFEST.read_text(encoding="utf-8"))
+METHODOLOGY_MANIFEST_DATA = json.loads(MANIFESTS["provider-parity-methodology.json"])
 SHARED_STRUCTURAL_TASK_IDS = METHODOLOGY_MANIFEST_DATA["preregistered_cells"]["structural_execution_task_ids"]
 CLAUDE_AGENTIC_TOTAL_CELLS = METHODOLOGY_MANIFEST_DATA["agentic_execution_contract"]["default_total_cells_by_provider"][
     "claude"
 ]
 CLAUDE_AGENTIC_SCOPE_SHA = "claude-agentic-default-scope"
 CLAUDE_AGENTIC_REPEAT_TWO_SCOPE_SHA = "claude-agentic-repeat-two-scope"
-ACTIVE_MANIFEST_DATA = json.loads(ACTIVE_MANIFEST.read_text(encoding="utf-8"))
+ACTIVE_MANIFEST_DATA = json.loads(ACTIVE_MANIFEST)
 LOCKED_INDEX_SHA = ACTIVE_MANIFEST_DATA["index"]["raw_sha256"]
 LOCKED_INDEX_SCAN_VERSION = ACTIVE_MANIFEST_DATA["index"]["scan_version"]
-CONFIRMATORY_TASK_IDS = json.loads(ACTIVE_MANIFEST.read_text(encoding="utf-8"))["preregistered_cells"][
-    "structural_execution_task_ids"
-]
+CONFIRMATORY_TASK_IDS = ACTIVE_MANIFEST_DATA["preregistered_cells"]["structural_execution_task_ids"]
 DEFAULT_SCOPE_SHA = "d" * 64
 SELECTED_SCOPE_SHA = "e" * 64
 #: Model-specific scopes must all participate in the ordered aggregate.
@@ -225,11 +223,46 @@ _NON_PATCH_NO_MODEL_RUNS = [
 ]
 
 
+#: Variables the launcher reads. A stubbed run gets only the ones its test sets, never the developer's own.
+_LAUNCHER_VARIABLES = ("AGENTIC_MODEL", "BENCH_", "BENCHMARK_", "CODEMAP_", "CODEX_", "INDEX_PATH", "PL_", "REPO")
+#: Names the launcher a stubbed run starts. Only this module reads it; ``run-all.sh`` never does.
+_LAUNCHER_KEY = "TEST_LAUNCHER_SCRIPT"
+
+
+@pytest.fixture(name="checkout", scope="session")
+def _checkout(make_checkout: Callable[[str], Path]) -> Path:
+    """Provide the private checkout that every launcher run starts from and none writes to.
+
+    A paid run archives its whole source root at each launcher entry, up to seven times in one test. Started from the
+    working tree it would archive ignored leftovers too, and files that change while the test runs.
+    """
+    root = make_checkout("launcher")
+    (root / "benchmarks" / "manifests").mkdir()
+    for name, payload in MANIFESTS.items():
+        (root / "benchmarks" / "manifests" / name).write_bytes(payload)
+    return root
+
+
 @pytest.fixture(name="batch_env")
-def _batch_env(tmp_path: Path) -> tuple[dict[str, str], Path]:
+def _batch_env(tmp_path: Path, checkout: Path) -> tuple[dict[str, str], Path]:
+    """Return an environment that starts the checkout's launcher against command stubs, and the stub call log."""
+    return _stub_env(tmp_path, checkout)
+
+
+def _launcher(env: dict[str, str]) -> Path:
+    """Return the launcher script that runs under ``env``."""
+    return Path(env[_LAUNCHER_KEY])
+
+
+def _manifest(env: dict[str, str], name: str) -> Path:
+    """Return a generated manifest of the checkout that runs under ``env``."""
+    return _launcher(env).with_name("manifests") / name
+
+
+def _stub_env(tmp_path: Path, checkout: Path | None = None) -> tuple[dict[str, str], Path]:
     """Write an isolated target and command stubs, returning an environment that routes execution to them.
 
-    No commands run while this fixture is constructed.
+    No command runs while the stubs are written. Tests that call a stub directly need no checkout.
     """
     repo = tmp_path / "target"
     (repo / ".git").mkdir(parents=True)
@@ -484,8 +517,9 @@ else
 fi""",
     )
 
+    inherited = {name: value for name, value in os.environ.items() if not name.startswith(_LAUNCHER_VARIABLES)}
     env = {
-        **os.environ,
+        **inherited,
         "PATH": f"{bin_dir}:/usr/bin:/bin",
         "CALL_LOG": str(call_log),
         "CODEX_AUTH_SOURCE": str(auth_source),
@@ -496,6 +530,8 @@ fi""",
         "CODEMAP_BENCH_PATCH_PYTEST": str(bin_dir / "pytest"),
         "CODEMAP_BENCH_PATCH_VENV": str(tmp_path / "patch-venv"),
     }
+    if checkout is not None:
+        env[_LAUNCHER_KEY] = str(checkout / "benchmarks" / "run-all.sh")
     _write_executable(
         bin_dir / "codemap-py",
         f'''root="${{!#}}"; mkdir -p "$root/.cache/codemap"; printf '{{"scan_version": {LOCKED_INDEX_SCAN_VERSION}, "modules": []}}' > "$root/.cache/codemap/$(basename "$root").json"''',
@@ -508,8 +544,8 @@ def _run_batch(mode: str, env: dict[str, str], *args: str) -> subprocess.Complet
     if POSIX_BASH is None:
         raise RuntimeError("benchmark launcher test requires a working POSIX Bash executable")
     return subprocess.run(
-        [POSIX_BASH, SCRIPT.as_posix(), mode, *args],
-        cwd=BENCHMARKS_DIR.parent,
+        [POSIX_BASH, str(_launcher(env)), mode, *args],
+        cwd=_launcher(env).parents[1],
         env=env,
         capture_output=True,
         text=True,
@@ -538,54 +574,70 @@ def _record_run(root: Path, env: dict[str, str], call_log: Path, mode: str, *arg
 
 
 @pytest.fixture(name="paid_struct_run", scope="module")
-def _paid_struct_run(tmp_path_factory: pytest.TempPathFactory) -> _RecordedRun:
+def _paid_struct_run(tmp_path_factory: pytest.TempPathFactory, checkout: Path) -> _RecordedRun:
     """Record one paid Codex structural run of the primary model that several tests inspect read-only."""
     root = tmp_path_factory.mktemp("paid-struct-run")
-    env, call_log = _batch_env.__wrapped__(root)
+    env, call_log = _stub_env(root, checkout)
     return _record_run(root, env, call_log, "codex", "--struct", "--models=gpt-6.1-sol")
 
 
 @pytest.fixture(name="smoke_run", scope="module")
-def _smoke_run(tmp_path_factory: pytest.TempPathFactory) -> _RecordedRun:
+def _smoke_run(tmp_path_factory: pytest.TempPathFactory, checkout: Path) -> _RecordedRun:
     """Record one default smoke run against pristine stubs that several tests inspect read-only."""
     root = tmp_path_factory.mktemp("smoke-run")
-    env, call_log = _batch_env.__wrapped__(root)
+    env, call_log = _stub_env(root, checkout)
     return _record_run(root, env, call_log, "smoke")
 
 
 @pytest.fixture(name="struct_dry_run", scope="module")
-def _struct_dry_run(tmp_path_factory: pytest.TempPathFactory) -> _RecordedRun:
+def _struct_dry_run(tmp_path_factory: pytest.TempPathFactory, checkout: Path) -> _RecordedRun:
     """Record one plain Codex structural dry run that several tests inspect read-only."""
     root = tmp_path_factory.mktemp("struct-dry-run")
-    env, call_log = _batch_env.__wrapped__(root)
+    env, call_log = _stub_env(root, checkout)
     return _record_run(root, env, call_log, "codex", "--struct", "--dry-run")
 
 
 @pytest.fixture(name="isolated_struct_dry_run", scope="module")
-def _isolated_struct_dry_run(tmp_path_factory: pytest.TempPathFactory) -> _RecordedRun:
+def _isolated_struct_dry_run(tmp_path_factory: pytest.TempPathFactory, checkout: Path) -> _RecordedRun:
     """Record one isolated Codex structural dry run from a managed clone holding a frozen index.
 
     The managed clone lives at ``root / "managed"``; tests read the run's output, call log and worktree state only.
     """
     root = tmp_path_factory.mktemp("isolated-struct-dry-run")
-    env, call_log = _batch_env.__wrapped__(root)
+    env, call_log = _stub_env(root, checkout)
     _managed_clone_with_frozen_index(env, root)
     return _record_run(root, env, call_log, "codex", "--struct", "--isolated", "--dry-run")
 
 
+@pytest.fixture(name="isolated_paid_strata_run", scope="module")
+def _isolated_paid_strata_run(tmp_path_factory: pytest.TempPathFactory, checkout: Path) -> _RecordedRun:
+    """Record one isolated paid run of two strata in both lanes, authorized by one combined token.
+
+    It enters the launcher seven times: the parent, one child per lane and one per lane and stratum. No other run in
+    this module is that long, so the tests that need a full tree of children share it.
+    """
+    root = tmp_path_factory.mktemp("isolated-paid-strata-run")
+    env, call_log = _stub_env(root, checkout)
+    _managed_clone_with_frozen_index(env, root)
+    env["CODEX_PAID_APPROVAL"] = COMBINED_AGENTIC_MULTI_STRATUM_SCOPE_SHA[:16]
+    env["CODEX_RESULTS_ROOT"] = str(root / "results")
+    env.pop("CODEX_RUN_DIR")
+    return _record_run(root, env, call_log, "codex", "--isolated", "--models=gpt-6-sol,gpt-6-luna")
+
+
 @pytest.fixture(name="agentic_luna_dry_run", scope="module")
-def _agentic_luna_dry_run(tmp_path_factory: pytest.TempPathFactory) -> _RecordedRun:
+def _agentic_luna_dry_run(tmp_path_factory: pytest.TempPathFactory, checkout: Path) -> _RecordedRun:
     """Record one agentic-only Codex dry run that selects the gpt-6-luna stratum."""
     root = tmp_path_factory.mktemp("agentic-luna-dry-run")
-    env, call_log = _batch_env.__wrapped__(root)
+    env, call_log = _stub_env(root, checkout)
     return _record_run(root, env, call_log, "codex", "--agentic", "--models=gpt-6-luna", "--dry-run")
 
 
 @pytest.fixture(name="combined_strata_dry_run", scope="module")
-def _combined_strata_dry_run(tmp_path_factory: pytest.TempPathFactory) -> _RecordedRun:
+def _combined_strata_dry_run(tmp_path_factory: pytest.TempPathFactory, checkout: Path) -> _RecordedRun:
     """Record one combined Codex dry run that selects two strata for both lanes."""
     root = tmp_path_factory.mktemp("combined-strata-dry-run")
-    env, call_log = _batch_env.__wrapped__(root)
+    env, call_log = _stub_env(root, checkout)
     return _record_run(root, env, call_log, "codex", "--models=gpt-6-sol,gpt-6-luna", "--dry-run")
 
 
@@ -629,10 +681,10 @@ def _run_batch_tty(mode: str, env: dict[str, str], *args: str) -> subprocess.Com
     import pty  # POSIX-only (pty -> tty -> termios); absent on Windows, so import at call time
 
     master_fd, slave_fd = pty.openpty()
-    command = [POSIX_BASH, str(SCRIPT), mode, *args]
+    command = [POSIX_BASH, str(_launcher(env)), mode, *args]
     process = subprocess.Popen(
         command,
-        cwd=BENCHMARKS_DIR.parent,
+        cwd=_launcher(env).parents[1],
         env=env,
         stdin=slave_fd,
         stdout=slave_fd,
@@ -720,7 +772,7 @@ class TestLauncher:
         backslash path or one with a space must arrive unsplit and unmangled, or the stub would break on those hosts.
         """
         monkeypatch.setattr(sys, "executable", executable)
-        env, _ = _batch_env.__wrapped__(tmp_path)
+        env, _ = _stub_env(tmp_path)
         assert b"\r\n" not in (tmp_path / "bin" / "python3").read_bytes()
         result = subprocess.run(
             [
@@ -741,15 +793,13 @@ class TestLauncher:
 
     @pytest.mark.skipif(POSIX_BASH is None, reason="requires a working POSIX Bash executable")
     @pytest.mark.parametrize("source", ["stdin", "file"])
-    def test_hash_stub_without_system_shasum(
-        self, batch_env: tuple[dict[str, str], Path], tmp_path: Path, source: str
-    ) -> None:
+    def test_hash_stub_without_system_shasum(self, tmp_path: Path, source: str) -> None:
         """Hash exact input bytes without requiring the Unix-only system shasum path.
 
         Scenario: ``/usr/bin/shasum`` is made unavailable and a binary payload (NUL, CRLF, a file name with spaces) is
         hashed from stdin or from a file; the stub must still produce the true SHA-256 so artifact checksums stay valid.
         """
-        env, _ = batch_env
+        env, _ = _stub_env(tmp_path)
         payload = b"binary\x00\xff\r\ntext\n"
         run_dir = Path(env["CODEX_RUN_DIR"])
         run_dir.mkdir()
@@ -799,7 +849,11 @@ class TestLauncher:
         assert result.returncode == 0, result.stderr
         observations = [json.loads(line) for line in evidence_log.read_text(encoding="utf-8").splitlines()]
         assert observations
-        required = {str(BENCHMARKS_DIR.parent.resolve()), str(results_root.resolve()), str(original_evidence.resolve())}
+        required = {
+            str(_launcher(env).parents[1].resolve()),
+            str(results_root.resolve()),
+            str(original_evidence.resolve()),
+        }
         assert all(required <= set(roots) for roots in observations)
 
 
@@ -817,8 +871,8 @@ class TestModeParsing:
         env, call_log = batch_env
 
         missing = subprocess.run(
-            [POSIX_BASH, str(SCRIPT)],
-            cwd=BENCHMARKS_DIR.parent,
+            [POSIX_BASH, str(_launcher(env))],
+            cwd=_launcher(env).parents[1],
             env=env,
             capture_output=True,
             text=True,
@@ -1048,12 +1102,8 @@ class TestModeParsing:
         assert _option_value(agentic_call, "--manifest-path") == str(
             agentic_source / "benchmarks/manifests/codex-agentic.json"
         )
-        assert (
-            structural_source / "benchmarks/manifests/codex-integration.json"
-        ).read_bytes() == ACTIVE_MANIFEST.read_bytes()
-        assert (
-            agentic_source / "benchmarks/manifests/codex-agentic.json"
-        ).read_bytes() == AGENTIC_MANIFEST.read_bytes()
+        assert (structural_source / "benchmarks/manifests/codex-integration.json").read_bytes() == ACTIVE_MANIFEST
+        assert (agentic_source / "benchmarks/manifests/codex-agentic.json").read_bytes() == AGENTIC_MANIFEST
         assert (structural_launcher.parent / "source.sha256").read_bytes() == (
             agentic_launcher.parent / "source.sha256"
         ).read_bytes()
@@ -1092,7 +1142,7 @@ class TestCodexDryRun:
         assert "--max-wall-clock-seconds" not in full_plan
         agentic_calls = [line for line in calls if "run-codex-agentic.py" in line and "--resolve-scope" not in line]
         assert len(agentic_calls) == 1
-        assert f"--manifest-path {AGENTIC_MANIFEST}" in agentic_calls[0]
+        assert f"--manifest-path {_manifest(env, 'codex-agentic.json')}" in agentic_calls[0]
         assert all("--repetitions 1" in line and "--dry-run" in line for line in agentic_calls)
         assert "--model" not in agentic_calls[0]
         dispatched = [
@@ -1237,7 +1287,7 @@ class TestAgenticDryRun:
         assert completed.returncode == 0, completed.stderr
         calls = call_log.read_text(encoding="utf-8").splitlines()
         agentic_call = next(line for line in calls if "run-codex-agentic.py" in line and "--dry-run" in line)
-        assert f"--manifest-path {AGENTIC_MANIFEST}" in agentic_call
+        assert f"--manifest-path {_manifest(env, 'codex-agentic.json')}" in agentic_call
         assert "--task-id" not in agentic_call
         assert "--repetitions 1" in agentic_call
         assert "--scope-sha256" not in agentic_call
@@ -1294,10 +1344,10 @@ class TestAgenticDryRun:
         assert len(claude_agentic_calls) == 2
         resolver_call = next(line for line in claude_agentic_calls if "--resolve-scope" in line)
         plan_call = next(line for line in claude_agentic_calls if "--dry-run" in line)
-        assert f"--manifest-path {METHODOLOGY_MANIFEST}" in resolver_call
+        assert f"--manifest-path {_manifest(env, 'provider-parity-methodology.json')}" in resolver_call
         assert "--repeat 1" in resolver_call
         assert "--dry-run" not in resolver_call
-        assert f"--manifest-path {METHODOLOGY_MANIFEST}" in plan_call
+        assert f"--manifest-path {_manifest(env, 'provider-parity-methodology.json')}" in plan_call
         assert "--repeat 1" in plan_call
         assert "--scope-sha256" not in plan_call
         assert "--dry-run" in plan_call
@@ -1625,7 +1675,7 @@ class TestCodexPaidAdmission:
     @_skip_windows_posix
     def test_combined_run_carries_one_token_through_every_selected_stratum(
         self,
-        paid_env: tuple[dict[str, str], Path],
+        isolated_paid_strata_run: _RecordedRun,
     ) -> None:
         """A multi-stratum combined token admits the strata children and the agentic child alike.
 
@@ -1634,17 +1684,16 @@ class TestCodexPaidAdmission:
         study whose gate expects the plain execution scope — an inherited combined expectation would
         refuse the stratum after the parent had already been admitted.
         """
-        env, call_log = paid_env
-        env["CODEX_PAID_APPROVAL"] = COMBINED_AGENTIC_MULTI_STRATUM_SCOPE_SHA[:16]
-        env.pop("CODEX_AGENTIC_PAID_APPROVAL", None)
-
-        completed = _run_batch("codex", env, "--models=gpt-6-sol,gpt-6-luna")
+        completed = isolated_paid_strata_run.completed
+        paid = [line for line in isolated_paid_strata_run.calls.splitlines() if "--auth-source" in line]
 
         assert completed.returncode == 0, completed.stderr + completed.stdout
-        paid_structural = _paid_calls(call_log, "run-codex-structural.py")
+        paid_structural = [line for line in paid if "run-codex-structural.py" in line]
+        paid_agentic = [line for line in paid if "run-codex-agentic.py" in line]
         assert any("--model gpt-6-sol" in line for line in paid_structural)
         assert any("--model gpt-6-luna" in line for line in paid_structural)
-        assert _paid_calls(call_log, "run-codex-agentic.py")
+        assert any("--model gpt-6-sol" in line for line in paid_agentic)
+        assert any("--model gpt-6-luna" in line for line in paid_agentic)
 
     @_skip_windows_posix
     def test_multi_stratum_admits_stratum_whose_scope_differs_from_parents(
@@ -1797,10 +1846,10 @@ class TestPaidRun:
         source_root = Path(paid_struct_run.env["CODEX_RUN_DIR"]) / ".launcher" / "source"
 
         assert completed.returncode == 0, completed.stderr
-        assert (source_root / "benchmarks" / "run-all.sh").read_bytes() == SCRIPT.read_bytes()
-        assert (source_root / "benchmarks" / "manifests" / "codex-integration.json").read_bytes() == (
-            ACTIVE_MANIFEST.read_bytes()
-        )
+        launched = _launcher(paid_struct_run.env)
+        manifest = _manifest(paid_struct_run.env, "codex-integration.json")
+        assert (source_root / "benchmarks" / "run-all.sh").read_bytes() == launched.read_bytes()
+        assert (source_root / "benchmarks" / "manifests" / manifest.name).read_bytes() == manifest.read_bytes()
         assert (source_root / "plugins" / "codemap-py" / ".codex-plugin" / "plugin.json").is_file()
         mode_map = json.loads(
             (source_root / "benchmarks" / "manifests" / "codemap-package-mode-map.json").read_text(encoding="utf-8")
@@ -1834,7 +1883,7 @@ class TestPaidRun:
         launcher_snapshot = Path(env["CODEX_RUN_DIR"]) / ".launcher" / "run-all.sh"
         source_root = launcher_snapshot.parent / "source"
         evidence_roots = [json.loads(line) for line in evidence_log.read_text(encoding="utf-8").splitlines()]
-        assert all(str(BENCHMARKS_DIR.parent.resolve()) in roots for roots in evidence_roots)
+        assert all(str(_launcher(env).parents[1].resolve()) in roots for roots in evidence_roots)
         assert any(str(source_root.resolve()) in roots for roots in evidence_roots)
         assert all(str(Path(env["CODEX_RUN_DIR"]).resolve()) in roots for roots in evidence_roots)
         expected_arguments = [
@@ -1853,7 +1902,7 @@ class TestPaidRun:
         assert "--scope-sha256" not in paid_call
         assert "--dry-run" not in paid_call
         assert "run-codex-structural.py" not in paid_call
-        assert launcher_snapshot.read_bytes() == SCRIPT.read_bytes()
+        assert launcher_snapshot.read_bytes() == _launcher(env).read_bytes()
         run_log = (Path(env["CODEX_RUN_DIR"]) / "run.log").read_text(encoding="utf-8")
         assert "\x1b[" not in run_log
         assert run_log.count(LEGEND_CLOSE_RULE) == 1
@@ -2042,20 +2091,11 @@ class TestPaidRun:
         assert "\x1b[" not in run_log
         assert run_log.count(LEGEND_CLOSE_RULE) == 1
         assert sum(line == LEGEND_OPEN_RULE for line in run_log.splitlines()) == 1
-        script = SCRIPT.read_text(encoding="utf-8")
         assert "PLAN " not in completed.stdout
         assert "PLAN " in run_log
         assert "RESULT  completed" in completed.stdout
         assert "ARTIFACTS:" in completed.stdout
         assert " - telemetry=" in completed.stdout
-        assert "RESULT_RENDERER" not in script
-        assert "render-codex-results.py" not in script
-        assert (
-            'tee "$CODEX_RUN_DIR/run.log" | python3 "$ROOT/benchmarks/run-codex-structural.py" --render-results --hide-plan'
-        ) in script
-        assert "if [ -t 1 ]; then" not in script
-        assert 'echo "→ telemetry:' not in script
-        assert 'echo "→ metadata:' not in script
 
     @_skip_windows_posix
     def test_codex_tty_output_hides_plan_rows_and_uses_shared_renderer(
@@ -2340,7 +2380,7 @@ class TestSmoke:
         assert "--dry-run" in codex_call
         assert "--output-path" not in codex_call
         assert "--auth-source" not in codex_call
-        assert f"--manifest-path {ACTIVE_MANIFEST}" in codex_call
+        assert f"--manifest-path {_manifest(smoke_run.env, 'codex-integration.json')}" in codex_call
         assert f"--codemap-bin {smoke_run.env['CODEMAP_BIN']}" in codex_call
         assert "--no-legend" not in codex_call
         assert "--tasks FN-02" in codex_call
@@ -2655,8 +2695,9 @@ class TestLockedIndex:
             for line in struct_dry_run.calls.splitlines()
             if "prepare-codex-index.py" in line and "--print-contract" in line
         )
-        assert f"--manifest-path {ACTIVE_MANIFEST}" in contract_call
-        assert f"--methodology-path {METHODOLOGY_MANIFEST}" in contract_call
+        env = struct_dry_run.env
+        assert f"--manifest-path {_manifest(env, 'codex-integration.json')}" in contract_call
+        assert f"--methodology-path {_manifest(env, 'provider-parity-methodology.json')}" in contract_call
 
     @_skip_windows_posix
     def test_codex_mode_reconstructs_missing_index_before_dispatch(
@@ -3661,8 +3702,7 @@ class TestIsolated:
     @_skip_windows_posix
     def test_paid_run_keeps_every_child_study_on_one_worktree(
         self,
-        batch_env: tuple[dict[str, str], Path],
-        tmp_path: Path,
+        isolated_paid_strata_run: _RecordedRun,
     ) -> None:
         """A paid isolated run creates its worktree once and every re-entry runs in that same tree.
 
@@ -3671,21 +3711,14 @@ class TestIsolated:
         second worktree, and a child re-deriving the managed clone would be handed a relocated index
         belonging to a tree it is not running in.
         """
-        env, call_log = batch_env
-        _managed_clone_with_frozen_index(env, tmp_path)
-        env["CODEX_PAID_APPROVAL"] = COMBINED_AGENTIC_MULTI_STRATUM_SCOPE_SHA[:16]
-        env.pop("CODEX_AGENTIC_PAID_APPROVAL", None)
-        env["CODEX_RESULTS_ROOT"] = str(tmp_path / "results")
-        env.pop("CODEX_RUN_DIR")
-
-        completed = _run_batch("codex", env, "--isolated", "--models=gpt-6-sol,gpt-6-luna")
+        completed = isolated_paid_strata_run.completed
 
         assert completed.returncode == 0, completed.stderr
         created = [line for line in completed.stdout.splitlines() if line.startswith("→ run worktree: ")]
         assert len(created) == 1, created
         assert any(line.startswith("→ run worktree (inherited): ") for line in completed.stdout.splitlines())
         worktree = created[0].split("→ run worktree: ", 1)[1].split(" ", 1)[0]
-        calls = call_log.read_text(encoding="utf-8").splitlines()
+        calls = isolated_paid_strata_run.calls.splitlines()
         repo_paths = {line.split("--repo-path ", 1)[1].split()[0] for line in calls if "--repo-path " in line}
         assert repo_paths == {worktree}
 

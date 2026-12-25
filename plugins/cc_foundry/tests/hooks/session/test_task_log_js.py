@@ -41,7 +41,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+from _frozen_clock import NOW
 from _hook_env import _clean_env, _contract_path_capability, _symlinks_supported
+from _limits import HANG_LIMIT
 from project_state_dir import project_state_dir
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────
@@ -1230,18 +1232,18 @@ class TestCompactionLogs:
             pytest.param({}, id="no-instructions"),
         ],
     )
-    def test_precompact_writes_row(self, sid: str, tmp_home: Path, run_hook, extra: dict) -> None:
+    def test_precompact_writes_row(
+        self, sid: str, tmp_home: Path, run_hook, frozen_clock: tuple[str, str], extra: dict
+    ) -> None:
         """PreCompact logs one row that records only whether custom instructions exist, never their text.
 
         No transcript is supplied, so this also proves the row is written when there is nothing to snapshot; the
         instructions themselves are private and must not reach the log.
         """
         payload = {"hook_event_name": "PreCompact", "session_id": sid, "trigger": "manual", **extra}
-        before = datetime.now(timezone.utc)
 
-        result = run_hook("task-log.js", payload, home=tmp_home, cwd=tmp_home)
+        result = run_hook("task-log.js", payload, home=tmp_home, cwd=tmp_home, node_args=frozen_clock)
 
-        after = datetime.now(timezone.utc)
         assert result.returncode == 0, result.stderr
         assert result.stdout == result.stderr == ""
         raw = (tmp_home / ".claude" / "logs" / "compactions.jsonl").read_bytes()
@@ -1256,9 +1258,7 @@ class TestCompactionLogs:
             "has_custom_instructions": bool(extra.get("custom_instructions")),
         }
         assert b"private instructions" not in raw
-        parsed = datetime.strptime(ts, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=timezone.utc)
-        assert before.replace(microsecond=before.microsecond // 1000 * 1000) <= parsed <= after
-        assert parsed.isoformat(timespec="milliseconds").replace("+00:00", "Z") == ts
+        assert ts == NOW.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
     @pytest.mark.parametrize(
         "extra",
@@ -1707,7 +1707,7 @@ _requires_git = pytest.mark.skipif(shutil.which("git") is None, reason="git exec
 
 def _expiry_git(repo: Path, env: dict[str, str], *args: str) -> None:
     """Run Git against an isolated expiry fixture."""
-    result = subprocess.run(["git", *args], cwd=repo, env=env, capture_output=True, check=False, timeout=30)
+    result = subprocess.run(["git", *args], cwd=repo, env=env, capture_output=True, check=False, timeout=HANG_LIMIT)
     assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
 
 
@@ -1740,7 +1740,7 @@ def _end_expiry_session(repo: Path, env: dict[str, str], *node_options: str) -> 
         input=b'{"hook_event_name":"SessionEnd","session_id":"expiry"}',
         capture_output=True,
         check=False,
-        timeout=30,
+        timeout=HANG_LIMIT,
     )
     stderr = result.stderr.decode("utf-8", errors="replace")
     assert result.returncode == 0, stderr
@@ -2200,7 +2200,7 @@ def _precompact_session_context(tmp_path: Path, project: Path) -> str:
         cwd=project,
         env={**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path), "TMPDIR": str(tmp_path)},
         # Include Node startup on loaded CI runners while retaining a finite deadline for FIFO regressions.
-        timeout=15,
+        timeout=HANG_LIMIT,
     )
     assert result.returncode == 0, result.stderr
     return (project_state_dir(project) / "session-context.md").read_text(encoding="utf-8")

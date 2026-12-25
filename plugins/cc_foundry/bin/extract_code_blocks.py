@@ -113,27 +113,6 @@ CODE_MARKERS: frozenset[str] = frozenset(
     }
 )
 
-#: Fence language tags that mark a block as prose, sample output or logs rather than code.
-NON_CODE_MARKERS: frozenset[str] = frozenset(
-    {
-        "text",
-        "plain",
-        "plaintext",
-        "markdown",
-        "md",
-        "rst",
-        "adoc",
-        "output",
-        "log",
-        "logs",
-        "console",
-        "terminal",
-        "example",
-        "sample",
-        "raw",
-    }
-)
-
 #: Maps language tag aliases to one canonical language name, such as ``zsh`` to ``bash``.
 LANG_NORMALIZE: dict[str, str] = {
     "sh": "bash",

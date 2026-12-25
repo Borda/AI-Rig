@@ -85,7 +85,7 @@ def _records(tmp_path: Path) -> list[dict]:
     """Return every CLI telemetry record written beneath ``tmp_path/logs``."""
     return [
         json.loads(line)
-        for path in (tmp_path / "logs").rglob("cli*.jsonl")
+        for path in sorted((tmp_path / "logs").rglob("cli*.jsonl"))
         for line in path.read_text(encoding="utf-8").splitlines()
     ]
 

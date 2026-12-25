@@ -185,7 +185,16 @@ class TestPlanNamespace:
             pytest.param("not-a-plan-dir", id="wrong-prefix"),
         ],
     )
-    @pytest.mark.parametrize("walked", [pytest.param(False, id="host-paths"), pytest.param(True, id="walked-paths")])
+    @pytest.mark.parametrize(
+        "walked",
+        [
+            pytest.param(
+                dev_codemap_gate.sentinel_dir.__globals__["_COLLAPSES_PARENT_SEGMENTS"],  # this host's own rule
+                id="host-paths",
+            ),
+            pytest.param(True, id="walked-paths"),
+        ],
+    )
     def test_rejects_namespace_outside_fence(
         self, tmp_env: Path, monkeypatch: pytest.MonkeyPatch, relative: str, walked: bool
     ) -> None:
@@ -195,8 +204,7 @@ class TestPlanNamespace:
         ``walked-paths`` case takes the native Windows branch of the directory lookup on every host, where a parent that
         does not exist must still end in the refusal.
         """
-        if walked:
-            monkeypatch.setitem(dev_codemap_gate.sentinel_dir.__globals__, "_COLLAPSES_PARENT_SEGMENTS", True)
+        monkeypatch.setitem(dev_codemap_gate.sentinel_dir.__globals__, "_COLLAPSES_PARENT_SEGMENTS", walked)
         self._point_sentinel_at(tmp_env, tmp_env / relative)
 
         with pytest.raises(SystemExit) as raised:

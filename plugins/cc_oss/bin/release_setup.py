@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -51,6 +52,9 @@ if _BIN_DIR not in sys.path:
 from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 from release_append_marker import branch_state_key  # noqa: E402
 from resolve_shared_path import resolve as resolve_plugin_dir  # noqa: E402
+
+#: Seconds allowed for each local ``git`` or ``cygpath`` call.
+_LOCAL_TIMEOUT = 30
 
 #: ``git describe`` flags that skip pre-release tags (rc, dev, alpha, beta) when looking for the last release tag.
 _EXCLUDE_FLAGS: tuple[str, ...] = (
@@ -104,7 +108,7 @@ def _git(git_path: str, *args: str) -> str:
     Examples:
         No doctest — subprocess-dependent; covered by pytest.
     """
-    result = run_bounded(program_command(git_path, args), timeout=5)
+    result = run_bounded(program_command(git_path, args), timeout=_LOCAL_TIMEOUT)
     return result.stdout.decode("utf-8").strip() if result.returncode == 0 else ""
 
 
@@ -121,7 +125,7 @@ def _git_ok(git_path: str, *args: str) -> bool:
     Examples:
         No doctest — subprocess-dependent; covered by pytest.
     """
-    result = run_bounded(program_command(git_path, args), timeout=5)
+    result = run_bounded(program_command(git_path, args), timeout=_LOCAL_TIMEOUT)
     return result.returncode == 0
 
 
@@ -181,7 +185,7 @@ def _native_temp_dir() -> Path:
         return Path(tempfile.gettempdir() if sys.platform == "win32" else "/tmp")  # noqa: S108 - shell default
     if sys.platform != "win32" or PureWindowsPath(configured).is_absolute():
         return Path(configured)
-    converted = run_bounded(program_command("cygpath", ["-w", configured]), timeout=5)
+    converted = run_bounded(program_command("cygpath", ["-w", configured]), timeout=_LOCAL_TIMEOUT)
     converted.check_returncode()
     return Path(converted.stdout.decode("utf-8").strip())
 
@@ -190,7 +194,7 @@ def _shell_path(path: str) -> str:
     """Emit paths in Git Bash syntax when native Python is called from that shell."""
     if sys.platform != "win32" or not PureWindowsPath(path).is_absolute():
         return path
-    converted = run_bounded(program_command("cygpath", ["-u", path]), timeout=5)
+    converted = run_bounded(program_command("cygpath", ["-u", path]), timeout=_LOCAL_TIMEOUT)
     converted.check_returncode()
     return converted.stdout.decode("utf-8").strip()
 
@@ -340,25 +344,8 @@ def _write_published_baseline(git: str, out_dir: Path, tag: str) -> str:
     return _shell_path(handle.name)
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Resolve release setup values and publish them for later steps.
-
-    Args:
-        argv: Optional argument list (defaults to ``sys.argv[1:]``); no flags.
-
-    Returns:
-        Zero after setup; one on detached HEAD or an unresolved skill directory; argparse exits 2 on bad args.
-
-    Examples:
-        No doctest — subprocess-dependent; covered by pytest.
-    """
-    argparse.ArgumentParser(
-        prog="release_setup.py",
-        description="Resolve shared setup vars (skill dir, repo root, branch, date, baseline tag) for /oss:release.",
-    ).parse_args(argv)
-
-    git = _resolve("git")
-
+def _publish_setup(git: str) -> int:
+    """Resolve every setup value with ``git``, write the files later steps read and return the exit code."""
     try:
         skill_dir = _resolve_skill_dir()
     except ValueError as exc:
@@ -422,6 +409,30 @@ def main(argv: list[str] | None = None) -> int:
     print(f"BASELINE_FILE={baseline_file}")
 
     return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Resolve release setup values and publish them for later steps.
+
+    Args:
+        argv: Optional argument list (defaults to ``sys.argv[1:]``); no flags.
+
+    Returns:
+        Zero after setup; one on detached HEAD or an unresolved skill directory; argparse exits 2 on bad args.
+
+    Examples:
+        No doctest — subprocess-dependent; covered by pytest.
+    """
+    argparse.ArgumentParser(
+        prog="release_setup.py",
+        description="Resolve shared setup vars (skill dir, repo root, branch, date, baseline tag) for /oss:release.",
+    ).parse_args(argv)
+
+    try:
+        return _publish_setup(_resolve("git"))
+    except subprocess.SubprocessError as exc:
+        print(f"Error: release setup stopped: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

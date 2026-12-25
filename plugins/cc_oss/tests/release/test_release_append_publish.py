@@ -23,6 +23,7 @@ from urllib.parse import quote
 import pytest
 import release_append_marker as marker_api
 from _oss_shell_plugin import render_shell
+from _process import requires_symlinks
 from _skill_source import read_skill_source
 from _text_io import bash_blocks, bash_path, native_path, write_lf
 
@@ -735,6 +736,31 @@ class TestRecovery:
             publisher.recover(tmp_path, "main")
 
         assert _read(tmp_path / "DRAFT.md") == "user edit\n"
+        assert _read(tmp_path / _MAIN_MARKER) == _OLD_MARKER
+
+    @requires_symlinks
+    def test_refuses_staged_link_of_artifact_already_live(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A staged link stops the run before the next replacement, although its own artifact needs no copy.
+
+        The changelog went live before the interruption, so the loop skips it as finished. The link appears after
+        validation and leads to the sealed bytes: every digest still matches, so only the path check can refuse it
+        before the draft is replaced.
+        """
+        stage, _ = _staged(tmp_path, changelog="candidate changelog\n")
+        _interrupt_publish(tmp_path, monkeypatch, stage, lambda call, relative: call == 1, after_replace=True)
+        journal = json.loads(_read(publisher.journal_path(tmp_path, "main")))
+        assert [entry["path"] for entry in journal["entries"][:2]] == ["CHANGELOG.md", "DRAFT.md"]
+        promotion = publisher._validated_promotion(tmp_path.resolve(), "main", journal)
+        sealed_copy = tmp_path / "sealed-copy.md"
+        (stage / "CHANGELOG.md").replace(sealed_copy)
+        (stage / "CHANGELOG.md").symlink_to(sealed_copy)
+
+        with pytest.raises(ValueError, match=r"symlink artifact path: CHANGELOG\.md"):
+            publisher._replace_live(promotion, require_head=False)
+
+        assert _read(tmp_path / "DRAFT.md") == _ORIGINAL_DRAFT
         assert _read(tmp_path / _MAIN_MARKER) == _OLD_MARKER
 
     def test_rejects_change_to_path_omitted_from_journal(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2278,7 +2304,8 @@ class TestIsOwnStage:
 
         assert publisher._is_own_stage(root, link) is False
 
-    def test_rejects_directory_owned_by_another_user(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(publisher.os, "getuid", create=True, new_callable=mock.Mock, return_value=-1)
+    def test_rejects_directory_owned_by_another_user(self, getuid: mock.Mock, tmp_path: Path) -> None:
         """A staging-named directory whose owner is not the current user is refused.
 
         The owner is simulated by changing the uid the process reports, since a test cannot chown to another account.
@@ -2286,6 +2313,5 @@ class TestIsOwnStage:
         root = tmp_path.resolve()
         stage = root / ".temp" / f"{publisher._STAGE_PREFIX}foreign"
         stage.mkdir(parents=True)
-        monkeypatch.setattr(publisher.os, "getuid", lambda: -1, raising=False)
 
         assert publisher._is_own_stage(root, stage) is False

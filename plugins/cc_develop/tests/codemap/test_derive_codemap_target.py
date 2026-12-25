@@ -29,6 +29,13 @@ def _state_path(directory: Path, name: str) -> Path:
     return directory / f"target-target-{name}-codemap-test"
 
 
+@pytest.fixture
+def stale_state(session_tmp: Path) -> None:
+    """Leave values from an earlier target in every state file."""
+    for name in _STATE_NAMES:
+        _state_path(session_tmp, name).write_text("stale\n", encoding="utf-8")
+
+
 def _read_state(directory: Path) -> dict[str, tuple[bytes, int]]:
     """Return each state file's bytes and permission bits (Windows has no POSIX modes, so it reports ``0o600``)."""
     return {
@@ -144,15 +151,12 @@ class TestKeepState:
             pytest.param("$(touch pwned)", "", "", id="inert-no-target"),
         ],
     )
-    def test_writes_private_values(self, session_tmp, capsys, goal, module, fn):
+    def test_writes_private_values(self, session_tmp, stale_state, capsys, goal, module, fn):
         """State mode overwrites stale values with both new ones, empty included, in owner-only files.
 
         An empty value must still be written so a stale target never survives, and a hostile goal is stored as inert
         data: nothing is executed and nothing reaches stdout.
         """
-        for name in _STATE_NAMES:
-            _state_path(session_tmp, name).write_text("stale\n", encoding="utf-8")
-
         assert main(["--keep-state", "target", goal]) == 0
 
         assert capsys.readouterr().out == ""

@@ -293,13 +293,12 @@ class TestFileShaMemoization:
     ) -> None:
         """Both staleness consumers share a single resolved result.
 
-        The self-heal decision and the coverage block ask the same question in one invocation; three reads through the
-        two entry points must reach git exactly once.
+        The self-heal decision and the coverage block ask the same question in one invocation; repeated reads must reach
+        git exactly once.
         """
         monkeypatch.setattr(query.index_io, "_get_git_root_cached", lambda: tmp_path)
 
-        query._get_current_file_shas()
-        query._get_current_file_shas()
+        query._current_file_shas()
         query._current_file_shas()
 
         assert mock_check_output.call_count == 1
@@ -315,7 +314,7 @@ class TestFileShaMemoization:
         """
         monkeypatch.setattr(query.index_io, "_get_git_root_cached", lambda: tmp_path)
 
-        query._get_current_file_shas()
+        query._current_file_shas()
 
         assert list(mock_check_output.call_args.args[0]) == ["git", "rev-parse", "--show-object-format"]
         assert mock_check_output.call_args.kwargs["cwd"] == str(tmp_path)
@@ -539,7 +538,7 @@ class TestWriterReaderFileSetParity:
         (tmp_path / ".hidden").mkdir()
         (tmp_path / ".hidden" / "skip.py").write_bytes(b"value = 2\n")
         monkeypatch.setattr(query.index_io, "_get_git_root_cached", lambda: tmp_path)
-        actual = query._get_current_file_shas()
+        actual = query._current_file_shas().shas
         assert set(actual) == {"mod.py", "mod.pyi", "guide.rst", "docs/api.md"}
         assert actual == get_file_hashes(tmp_path, _load_exclusions(tmp_path))
 

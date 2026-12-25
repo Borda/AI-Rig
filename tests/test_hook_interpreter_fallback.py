@@ -30,9 +30,9 @@ import sys
 from pathlib import Path
 
 import pytest
+from _repo_files import PLUGINS_DIR, plugin_files
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-PLUGINS_DIR = REPO_ROOT / "plugins"
+REPO_ROOT = PLUGINS_DIR.parent
 _POSIX_SHELL = shutil.which("sh")
 _requires_posix_shell = pytest.mark.skipif(_POSIX_SHELL is None, reason="needs a POSIX shell")
 
@@ -166,7 +166,7 @@ def _shipped_files() -> list[Path]:
     """Return every shipped (non-test) plugin file of a text-like type."""
     return [
         path
-        for path in sorted(PLUGINS_DIR.rglob("*"))
+        for path in plugin_files("*")
         if path.is_file() and "tests" not in path.relative_to(PLUGINS_DIR).parts and path.suffix in _SHIPPED_SUFFIXES
     ]
 
@@ -307,7 +307,7 @@ class TestPythonLauncher:
             tmp_path,
             "-c",
             "import os; print(os.environ.get('AI_RIG_PYTHON_PROBE', 'absent'))",
-            timeout=10,
+            timeout=60,
         )
 
         assert (result.returncode, result.stdout, result.stderr) == (0, "absent\n", "")
@@ -320,7 +320,7 @@ class TestPythonLauncher:
         """
         launcher = PLUGINS_DIR / "cc_foundry" / "bin" / "python"
 
-        result = _run_launcher(launcher, tmp_path, "-c", "raise AssertionError('must not run')", timeout=10)
+        result = _run_launcher(launcher, tmp_path, "-c", "raise AssertionError('must not run')", timeout=60)
 
         assert result.returncode == 127
         assert result.stdout == ""

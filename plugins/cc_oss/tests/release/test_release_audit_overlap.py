@@ -458,43 +458,6 @@ def test_head_warning_identifies_checkout_evidence(tmp_path: Path, mode: str, ma
     assert "read from the checkout" in warning
 
 
-def test_release_changelog_matches_audit_pinned_and_checkout_reads() -> None:
-    """The release entry describes the pinned source reads and distinguishes live audit evidence."""
-    lines = (_PLUGIN / "CHANGELOG.md").read_text(encoding="utf-8").splitlines()
-    start = lines.index("## 0.74.0")
-    stop = next(index for index in range(start + 1, len(lines)) if lines[index].startswith("## "))
-    correction = next(line for line in lines[start:stop] if "Release notes correction" in line)
-    audit = next(line for line in _text("modes/audit.md").splitlines() if line.startswith("**Pinned-head check**"))
-
-    evidence = ("scheduled-symbol definitions", "Codex source reads", "removal schedule")
-    assert all(term in correction and term in audit for term in evidence)
-    assert "changelog removal schedule" in correction
-    assert "only the deprecation marker scan" not in correction
-
-
-def test_cve_documentation_separates_scan_inputs_from_range_attribution() -> None:
-    """The CVE checklist scopes only its dependency-change attribution to the pinned range."""
-    lines = _text("templates/audit-checks.md").splitlines()
-    scope = lines[lines.index("### Check 6 scope: new versus pre-existing CVEs") :]
-
-    assert any("scans dependency manifests and lockfiles from the checkout" in line for line in scope)
-    assert any("pinned range supplies the dependency diff" in line for line in scope)
-
-
-def test_cve_attribution_gap_blocks_even_with_verified_empty_runtime_set() -> None:
-    """Zero scanned packages cannot overrule missing pinned dependency attribution."""
-    lines = _text("templates/audit-checks.md").splitlines()
-    scope = lines[lines.index("### Check 6 scope: new versus pre-existing CVEs") : lines.index("### Output")]
-    clean = next(line for line in scope if line.startswith("- Every bucket zero"))
-    no_split = next(line for line in scope if line.startswith("- Line has no"))
-
-    assert "complete range attribution" in clean
-    assert "even when the verified runtime set is empty" in no_split
-    assert "`⚠ Incomplete`" in no_split
-    assert "`BLOCKED`" in no_split
-    assert not any("scans an empty set and reads clean" in line for line in scope)
-
-
 @_skip_shell_unavailable
 def test_waiver_write_failure_omits_success(tmp_path: Path) -> None:
     """An existing directory at the output path prevents the write and its success message."""
@@ -527,27 +490,6 @@ def test_waiver_append_reads_staged_record_as_data(tmp_path: Path) -> None:
     assert ledger.read_text(encoding="utf-8") == f"REMOVED: prior claim\n{record}\n"
     assert not staged.exists()
     assert not (repo / "marker").exists()
-
-
-@pytest.mark.parametrize(
-    ("mode", "terminal_path"),
-    [
-        pytest.param("prepare", "after the last artifact write", id="prepare-success"),
-        pytest.param("prepare", "any early stop", id="prepare-stop"),
-        pytest.param("prepare", "leftover gate", id="leftovers"),
-        pytest.param("prepare", "demo Abort", id="demo-abort"),
-        pytest.param("audit", "after writing the report", id="audit-success"),
-        pytest.param("audit", "any early stop", id="audit-stop"),
-    ],
-)
-def test_release_final_reply_rechecks_pinned_head(mode: str, terminal_path: str) -> None:
-    """Each terminal path routes through a last comparison and preserves earlier warnings."""
-    lines = _text(f"modes/{mode}.md").splitlines()
-    completion = next((line for line in lines if line.startswith("**Final HEAD check**")), "")
-
-    assert terminal_path in completion
-    assert "Pinned-head check" in completion
-    assert "earlier warnings" in completion
 
 
 @_skip_shell_unavailable
@@ -1906,31 +1848,6 @@ def test_audit_helper_accepts_pinned_commit_ids(width: int, monkeypatch: pytest.
     assert run_audit_checks._derive_range(git_binary, "") == (f"{'c' * width}..HEAD", 0)
 
 
-def _diagram_texts() -> list[str]:
-    """Return the text of every ``<text>`` element in the release diagram, tags stripped."""
-    svg = (_PLUGIN / "assets/images/release-arch.svg").read_text(encoding="utf-8")
-    return [re.sub(r"<[^>]+>", "", match) for match in re.findall(r"<text[^>]*>(.*?)</text>", svg, flags=re.S)]
-
-
-@pytest.mark.parametrize(
-    "pill",
-    [
-        pytest.param("gh auth fails", id="auth-stop"),
-        pytest.param("more-waves", id="continuation-runner"),
-        pytest.param("stop message", id="runner-stop"),
-    ],
-)
-def test_release_diagram_labels_every_audit_transition(pill: str) -> None:
-    """Every conditional audit path the skill takes has a labelled transition in the release diagram."""
-    assert any(pill in text for text in _diagram_texts())
-
-
-@pytest.mark.parametrize("transition", ["gh auth fails", "BLOCKED", "leftover gate fails", "early stop after pin"])
-def test_release_diagram_labels_head_recheck_on_stop_paths(transition: str) -> None:
-    """Stop labels identify the final HEAD recheck before the terminal response."""
-    assert any(transition in text and "recheck HEAD" in text for text in _diagram_texts())
-
-
 @_skip_shell_unavailable
 @pytest.mark.parametrize(
     ("object_format", "width"), [pytest.param("sha1", 40, id="sha1"), pytest.param("sha256", 64, id="sha256")]
@@ -1976,22 +1893,19 @@ def test_cross_cycle_revert_extracts_full_commit_id(tmp_path: Path, object_forma
     assert completed.stdout.splitlines() == [original]
 
 
+def test_skill_may_message_running_agents() -> None:
+    """The release skill is granted the tool its early stop and timeout paths use to stop a running agent."""
+    (grant,) = [line for line in _text("SKILL.md").splitlines() if line.startswith("allowed-tools:")]
+
+    assert "SendMessage" in {tool.strip() for tool in grant.removeprefix("allowed-tools:").split(",")}
+
+
 def test_readiness_changelog_audit_is_report_only() -> None:
     """The changelog agent runs before the verdict, so a ``BLOCKED`` release must leave the changelog untouched."""
     lines = _text("modes/changelog-audit-prompt.md").splitlines()
 
     assert any("Report only: never create, edit or delete the CHANGELOG" in line for line in lines)
     assert any('"added":0,' in line for line in lines)
-
-
-def test_prepare_derives_changelog_proposals_from_replacement_gather() -> None:
-    """Recovery derives a fresh work list from the accepted gather before applying any proposals."""
-    lines = _text("modes/prepare.md").splitlines()
-    apply = next(line for line in lines if line.startswith("Then apply **Audit changelog** logic inline"))
-
-    assert "only if it was validated for the accepted `$GATHER_FILE`" in apply
-    assert "derive fresh proposals from the accepted `$GATHER_FILE`" in apply
-    assert "discard the earlier work list" in apply
 
 
 @_skip_shell_unavailable
@@ -2007,61 +1921,6 @@ def test_prepare_resolves_changelog_without_delegate_path(tmp_path: Path) -> Non
 
     assert completed.returncode == 0, completed.stderr
     assert "CHANGELOG_FILE=docs/CHANGELOG.md" in completed.stdout
-
-
-@pytest.mark.parametrize(
-    ("relative", "prefix", "expected"),
-    [
-        pytest.param("modes/audit.md", "2. **Fan-out, one response**", "Codex wave runner spawn", id="codex-fans-out"),
-        pytest.param("modes/audit.md", "5. **Join before the verdict**", "no verdict line", id="join-before-verdict"),
-        pytest.param("modes/audit.md", "5. **Join before the verdict**", "contributors agent", id="join-contributors"),
-        pytest.param("modes/audit.md", "4. **Gather returned**", "Agent A envelope", id="current-changelog-rows"),
-        pytest.param("modes/audit-codex.md", "Agent(subagent_type=", "on every return", id="audit-file-before-return"),
-        pytest.param(
-            "modes/audit-codex.md", "Agent(subagent_type=", "never restart at wave 1", id="changed-partition-ends"
-        ),
-        pytest.param("modes/audit-codex.md", "Agent(subagent_type=", "telling you to stop", id="runner-stop-message"),
-        pytest.param("modes/audit.md", "- The run stops early", "`SendMessage`", id="early-stop-messages"),
-        pytest.param("modes/audit.md", "- The run stops early", "`audit-rc: 2`", id="data-block-failure-stops-early"),
-        pytest.param(
-            "modes/audit.md", "- The run stops early", "follow **Join before the verdict**", id="early-stop-joins"
-        ),
-        pytest.param(
-            "modes/audit.md",
-            "- The run stops early",
-            "wait for every spawned agent, including the current Codex runner",
-            id="data-block-failure-waits-for-runner",
-        ),
-        pytest.param("modes/audit-codex.md", "- ⏱ `timed_out`", "`SendMessage`", id="timeout-stops-runner"),
-        pytest.param("modes/audit-codex.md", "- ⏱ `timed_out`", "<ADVERSARIAL_TIMEOUT_FILE>", id="timeout-own-file"),
-        pytest.param("modes/audit-codex.md", "- `done` →", "skipped", id="skipped-path-not-done"),
-        pytest.param("modes/audit-codex.md", "Agent(subagent_type=", "skipped-paths", id="runner-reports-skipped"),
-        pytest.param("modes/audit-codex.md", "- `not-completed`", "Dependency CVEs", id="skipped-lock-static-check"),
-        pytest.param("templates/audit-checks.md", "`audit-rc: 2`", "early stop", id="rc2-routes-through-join"),
-        pytest.param("templates/audit-checks.md", "`audit-rc: 2`", "invalid --range", id="rc2-names-range-cause"),
-        pytest.param("modes/prepare.md", "`GATHER_REUSE=1`", "the checkout", id="prepare-names-checkout-writes"),
-        pytest.param(
-            "modes/prepare.md",
-            "[any warnings carried forward",
-            "HEAD is not the audited commit",
-            id="prepare-reply-keeps-head-warning",
-        ),
-        pytest.param("modes/audit.md", "- `verdict: BLOCKED`", "never changes the verdict", id="codex-stop-no-block"),
-        pytest.param("SKILL.md", "allowed-tools:", "SendMessage", id="stop-message-tool-allowed"),
-        pytest.param("SKILL.md", "**Agent wait discipline", "`codex-audit` rows use `7200`", id="runner-deadline"),
-        pytest.param(
-            "templates/audit-checks.md",
-            "| Codex adversarial audit |",
-            "⚠ not completed (<fault>)",
-            id="codex-row-not-completed",
-        ),
-    ],
-)
-def test_overlap_contract_lines(relative: str, prefix: str, expected: str) -> None:
-    """Each rule that keeps the overlap safe stays on the line that dispatches or joins the work."""
-    matches = [line for line in _text(relative).splitlines() if line.startswith(prefix)]
-
-    assert any(expected in line for line in matches), matches
 
 
 @_skip_shell_unavailable

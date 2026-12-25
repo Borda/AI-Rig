@@ -12,7 +12,10 @@ import pytest
 
 
 def test_repeated_recursive_segments_reject_nonmatch_promptly() -> None:
-    """Redundant recursive segments cannot stall the scope guard on a nested nonmatching path."""
+    """Redundant recursive segments cannot stall the scope guard on a nested nonmatching path.
+
+    Uncollapsed segments backtrack for longer than the limit on any machine; collapsed ones finish at once.
+    """
     result = subprocess.run(
         [
             sys.executable,
@@ -23,7 +26,7 @@ def test_repeated_recursive_segments_reject_nonmatch_promptly() -> None:
         ],
         capture_output=True,
         text=True,
-        timeout=3,
+        timeout=60,
         check=False,
     )
 

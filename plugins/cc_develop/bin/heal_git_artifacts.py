@@ -1047,7 +1047,8 @@ def _nested_worktrees(path: Path, registered: Iterable[Path]) -> int | None:
             if _is_linked_entry(directory):
                 return None  # The entry changed type or is an opaque directory reparse point.
             with os.scandir(directory) as entries:
-                for entry in entries:
+                # Sorted, so a tree with a nested checkout and an unreadable folder gives one answer.
+                for entry in sorted(entries, key=lambda item: item.name):
                     if entry.name.casefold() == ".git":
                         if directory != path:
                             return 1

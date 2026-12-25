@@ -70,7 +70,7 @@ class GroundTruth:
                 AST scan and divergences from the index are logged. When ``None`` (unit tests that
                 supply only an index), the index-derived list is used as a fallback.
         """
-        with index_path.open() as f:
+        with index_path.open(encoding="utf-8") as f:
             index = json.load(f)
         self.all_modules: set[str] = {m["name"] for m in index.get("modules", []) if m.get("status") == "ok"}
         # Top-level package name(s) for the repo under test, derived from the tasks' primary

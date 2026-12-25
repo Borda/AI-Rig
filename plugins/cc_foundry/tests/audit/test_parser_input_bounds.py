@@ -54,7 +54,7 @@ def test_routing_registry_uses_last_usable_record(tmp_path: Path) -> None:
     "script",
     [
         pytest.param(
-            "import check_mode_dispatch as m; title='A' + ' '*200000 + 'Z'; "
+            "import check_mode_dispatch as m; title='A' + ' '*1000000 + 'Z'; "
             "assert m.extract_mode_headers('## Mode: ' + title) == {title}",
             id="mode-title-with-trailing-word",
         ),
@@ -62,46 +62,50 @@ def test_routing_registry_uses_last_usable_record(tmp_path: Path) -> None:
             "import _codex_composition as m; from types import SimpleNamespace as N; "
             "window=N(attachments={}); state=N(context=N(windows=[window]), "
             "shared=N(_payload_bytes=lambda x:x.encode())); "
-            "m._observe_message({'role':'developer','content':'<hook>'*30000},state); "
-            "assert window.attachments == {'other':180000}",
+            "m._observe_message({'role':'developer','content':'<hook>'*150000},state); "
+            "assert window.attachments == {'other':900000}",
             id="unfinished-injection-wrappers",
         ),
         pytest.param(
             "import scan_efficiency_signals as m; from pathlib import Path; "
-            "assert m._count_matching({Path('x'): 'find plugins/cache -path '*5000}, "
+            "assert m._count_matching({Path('x'): 'find plugins/cache -path '*25000}, "
             "m.EXTRACTION['mode-dispatch pattern']) == 0",
             id="repeated-extraction-prefixes",
         ),
         pytest.param(
-            "import consolidate_inventory as m; assert m._scalar('1'*100000 + 'x') is not None",
+            "import consolidate_inventory as m; assert m._scalar('1'*500000 + 'x') is not None",
             id="numeric-looking-plain-scalar",
         ),
         pytest.param(
-            "import consolidate_inventory as m; assert m._sibling_markers('<!-- policy-sibling:'*20000) == []",
+            "import consolidate_inventory as m; assert m._sibling_markers('<!-- policy-sibling:'*100000) == []",
             id="unfinished-sibling-markers",
         ),
         pytest.param(
-            "import consolidate_inventory as m; assert m._CITATION.findall('a'*200000) == []",
+            "import consolidate_inventory as m; assert m._CITATION.findall('a'*1000000) == []",
             id="unbroken-noncitation-word",
         ),
         pytest.param(
-            "import consolidate_inventory as m; text=']('*40000; assert m._drop_link_targets(text) == text",
+            "import consolidate_inventory as m; text=']('*200000; assert m._drop_link_targets(text) == text",
             id="unclosed-link-targets",
         ),
         pytest.param(
-            "import consolidate_inventory as m; assert m._plain_title('_'*200000 + 'A') == 'A'",
+            "import consolidate_inventory as m; assert m._plain_title('_'*1000000 + 'A') == 'A'",
             id="unclosed-emphasis-marks",
         ),
     ],
 )
 def test_scanners_finish_bounded_hostile_input(script: str) -> None:
-    """Inputs with repeated candidate starts complete within a generous linear-time allowance."""
+    """Inputs with repeated candidate starts complete within a generous linear-time allowance.
+
+    The inputs are large enough that a rescan from every candidate start costs minutes, so the 30 s limit separates the
+    two on a loaded machine as well.
+    """
     result = subprocess.run(
         [sys.executable, "-c", script],
         env={**os.environ, "PYTHONPATH": str(_BIN)},
         capture_output=True,
         text=True,
-        timeout=3,
+        timeout=30,
         check=False,
     )
     assert result.returncode == 0, result.stderr
@@ -126,7 +130,7 @@ def test_cli_flag_scan_skips_recursive_ast(tmp_path: Path, monkeypatch: pytest.M
 def test_rtk_scan_finishes_repeated_unclosed_arrays(tmp_path: Path) -> None:
     """Missing array terminators cannot repeatedly rescan the hook's remaining source."""
     hook = tmp_path / "hook.js"
-    hook.write_text("SAFE_PREFIXES = [GUARDED_PREFIXES = [" * 10000, encoding="utf-8")
+    hook.write_text("SAFE_PREFIXES = [GUARDED_PREFIXES = [" * 50000, encoding="utf-8")
     result = subprocess.run(
         [
             sys.executable,
@@ -137,7 +141,7 @@ def test_rtk_scan_finishes_repeated_unclosed_arrays(tmp_path: Path) -> None:
         env={**os.environ, "PYTHONPATH": str(_BIN)},
         capture_output=True,
         text=True,
-        timeout=3,
+        timeout=30,
         check=False,
     )
     assert result.returncode == 0, result.stderr

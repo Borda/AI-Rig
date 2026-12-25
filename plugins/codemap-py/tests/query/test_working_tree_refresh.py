@@ -120,15 +120,15 @@ def _busy_first_index(working_tree) -> Iterator[tuple[Path, Path, threading.Even
 
     def publish(target: Path) -> None:
         entered.set()
-        assert release.wait(10), "test did not release the writer"
+        assert release.wait(60), "test did not release the writer"
         rwgate.atomic_publish(target, payload)
 
     with ThreadPoolExecutor(max_workers=1) as executor:
         writer = executor.submit(rwgate.write_index, index_path, publish)
-        assert entered.wait(10), "writer never acquired its lease"
+        assert entered.wait(60), "writer never acquired its lease"
         yield root, index_path, release, writer
         release.set()
-        writer.result(timeout=10)
+        writer.result(timeout=60)
 
 
 @pytest.mark.integration
@@ -319,11 +319,11 @@ def test_frozen_missing_index_waits_for_active_writer(busy_first_index, scan_que
         env={**os.environ, "SCAN_NO_AUTOBUILD": "1", "CODEMAP_GATE_TIMEOUT": "0.1"},
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=60,
     )
     published_during_wait = index_path.exists()
     release.set()
-    writer.result(timeout=10)
+    writer.result(timeout=60)
     after = _query(scan_query, root, "--no-heal", "rdeps", "leaf", frozen=True)
 
     assert busy.returncode == 1

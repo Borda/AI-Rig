@@ -107,7 +107,7 @@ def _project_root() -> Path:
         Absolute project root path (git top-level, else the current directory).
     """
     try:
-        result = run_bounded(program_command("git", ["rev-parse", "--show-toplevel"]), timeout=5)
+        result = run_bounded(program_command("git", ["rev-parse", "--show-toplevel"]), timeout=30)
     except (OSError, subprocess.SubprocessError):
         return Path.cwd()
     top = result.stdout.decode("utf-8").strip() if result.returncode == 0 else ""

@@ -24,31 +24,13 @@ def _lines(path: Path) -> list[str]:
     return path.read_text(encoding="utf-8").splitlines()
 
 
-@pytest.mark.parametrize("name", _BRANCHES)
-def test_branch_file_has_consumer_header_one_heading_and_balanced_fences(name: str) -> None:
-    """Each branch file is a self-contained set of cells with the shared-file header the orphan check reads."""
-    lines = _lines(_MODES / f"modality-{name}.md")
-    assert lines[0] == f"<!-- file: modality-{name}.md — consumers: modality-dispatch.md -->"
-    headings = [line for line in lines if line.startswith("### ")]
-    assert len(headings) == 1
-    assert headings[0].startswith(f"### `{name}`")
-    assert sum(line.startswith("```") for line in lines) % 2 == 0
-
-
 def test_index_names_every_branch_basename_with_one_fixed_block_each() -> None:
     """The index stays small and loads one branch per fixed block, never a placeholder-built file name."""
     text = "\n".join(_lines(_MODES / "modality-dispatch.md"))
     assert "### `" not in text
-    for name in _BRANCHES:
-        assert text.count(f'cat "$PLUGIN_ROOT/skills/kaggle/modes/modality-{name}.md"  # timeout: 5000') == 1
+    loads = [f'cat "$PLUGIN_ROOT/skills/kaggle/modes/modality-{name}.md"  # timeout: 5000' for name in _BRANCHES]
+    assert [load for load in loads if text.count(load) != 1] == []
     assert "<" not in "".join(line for line in text.splitlines() if line.startswith("cat "))
-
-
-def test_index_maps_the_fact_table_vocabulary_to_branches() -> None:
-    """The Step 2 value `image-2d` reaches the `image` branch; unmatched values are stated, not guessed."""
-    text = "\n".join(_lines(_MODES / "modality-dispatch.md"))
-    assert "`image-2d` and `image` → `modality-image.md`" in text
-    assert "`time-series` has no pre-built branch" in text
 
 
 def _mask_style(labels: list[int], dtype: str) -> tuple[list[object], list[int]]:

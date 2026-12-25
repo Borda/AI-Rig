@@ -56,7 +56,7 @@ def _write_scoring(path: Path, weights: list[tuple[int, object]]) -> Path:
         >>> path.read_text()
         '| 1 axis-1 | 0.50 |'
     """
-    path.write_text("\n".join(f"| {n} axis-{n} | {w} |" for n, w in weights))
+    path.write_text("\n".join(f"| {n} axis-{n} | {w} |" for n, w in weights), encoding="utf-8")
     return path
 
 

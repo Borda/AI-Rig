@@ -40,13 +40,7 @@ import _hookutil  # noqa: E402  (needs the sys.path insert above)
 
 # Re-exported from the shared helper so this reader and ``record-exhausted.py``, the
 # sentinel's writer, cannot derive different paths from the same event.
-tmp_dir = _hookutil.tmp_dir
-session_key = _hookutil.session_key
-
-
-def sentinel_path(session_id: object) -> Path:
-    """Return the shared exhausted-query sentinel path written by record-exhausted."""
-    return tmp_dir() / f"codemap-exhausted-{session_key(session_id)}"
+sentinel_path = _hookutil.exhausted_sentinel
 
 
 def fresh_modules(sentinel: Path) -> list[str]:

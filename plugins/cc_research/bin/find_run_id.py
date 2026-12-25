@@ -39,6 +39,13 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+#: Sibling import: bin/ is not a package, and ``python -I`` drops the script directory from the path.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _regular_file import open_regular  # noqa: E402
+
 #: Run state statuses that count as a finished run when choosing which run id to report.
 _COMPLETED_STATUSES: frozenset[str] = frozenset({"completed", "goal-achieved"})
 
@@ -54,6 +61,9 @@ def _safe_mtime(path: Path) -> float:
 def _load_state(state_file: Path) -> dict | None:
     """Return parsed JSON from ``state_file`` or ``None`` on any read/parse error.
 
+    A state file that exists but cannot be read, such as a named pipe a sandboxed command left there, is named on
+    stderr, so a skipped run is never mistaken for an absent one.
+
     Args:
         state_file: Path to a ``state.json`` candidate.
 
@@ -62,9 +72,14 @@ def _load_state(state_file: Path) -> dict | None:
         unreadable, not valid JSON, or not a JSON object at the top level.
     """
     try:
-        with state_file.open("r", encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError, ArithmeticError, RecursionError):
+        with open_regular(state_file) as fh:
+            data = json.loads(fh.read().decode("utf-8"))
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        print(f"find_run_id: skipped unreadable run state: {exc}", file=sys.stderr)
+        return None
+    except (ValueError, ArithmeticError, RecursionError):
         return None
     if not isinstance(data, dict):
         return None

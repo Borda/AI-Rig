@@ -26,16 +26,24 @@ from decimal import Decimal
 from itertools import zip_longest
 from pathlib import Path
 
-from .cli import Assignment, _account_lines, _stop_command
+from .cli import Assignment, _stop_command
 from .constants import Exit
 from .context import Ctx, _require_supported
 from .errors import UsageError
 from .guidance import _shown_auth
 from .host import _emit, _one_line
 from .records import _UNITS, Entry
-from .registry import _entries, _entry_run, _live_or_unreadable, _report, _uncounted_scan
+from .registry import (
+    _entries,
+    _entry_run,
+    _live_or_unreadable,
+    _report,
+    _skipped_lines,
+    _switch_lines,
+    _uncounted_scan,
+)
 from .release import _listing
-from .text import redact, visible_name
+from .text import redact
 
 _WIDTH = 100
 _BOX = ("┌┬┐", "├┼┤", "└┴┘", "─", "│")
@@ -210,13 +218,12 @@ def cmd_status(ctx: Ctx, _args: argparse.Namespace) -> Exit:
             raise
         recorded = ["REGISTRY=not-read reason=not-a-repository"]
     else:
-        skipped_lines = [f"REGISTRY_SKIPPED={visible_name(name)}" for name in skipped]
+        skipped_lines = _skipped_lines(skipped)
         live = _live_or_unreadable(ctx, entries, skipped_lines)
         # Count records once even when they name multiple candidates or belong to the supplied state file.
         held = len(entries) + len(skipped)
-        recorded = [f"HELD={held}", *_report(entries, live, auth), *skipped_lines]
-        if any(listing.shows_switch(entry.account) for entry in entries):
-            recorded.extend(_account_lines(ctx.host))
+        switched = _switch_lines(ctx, entries, listing)
+        recorded = [f"HELD={held}", *_report(entries, live, auth), *skipped_lines, *switched]
         if held:
             next_action = "colab-session orphans"
 

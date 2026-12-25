@@ -46,3 +46,20 @@ def test_is_within_refuses_a_symlink_leading_out_of_the_root(tmp_path: Path) -> 
     elsewhere.mkdir()
     (root / ".cache").symlink_to(elsewhere, target_is_directory=True)
     assert not index_paths.is_within(root / ".cache" / "codemap", root)
+
+
+@pytest.mark.parametrize("listing_reversed", [False, True])
+def test_equal_age_plugin_caches_resolve_by_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, listing_reversed: bool
+) -> None:
+    """Two installs with one modification time resolve to the same one, whatever order the directory lists them in."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    installs = tmp_path / ".claude" / "plugins" / "cache" / "borda-ai-rig" / "codemap-py"
+    for version in ("0.1.0", "0.2.0"):
+        (installs / version).mkdir(parents=True)
+        os.utime(installs / version, (1_700_000_000, 1_700_000_000))
+    listing = sorted(installs.iterdir(), reverse=listing_reversed)
+    monkeypatch.setattr(Path, "glob", lambda _self, _pattern: iter(listing))
+
+    assert index_paths.resolve_plugin_root(None) == installs / "0.2.0"

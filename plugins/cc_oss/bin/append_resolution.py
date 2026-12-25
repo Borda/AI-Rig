@@ -115,7 +115,7 @@ def commit_for(item_id: int, cwd: Path, base_sha: str = "") -> str:
                 "git", ["log", "-1", "--format=%h", "--fixed-strings", f"--grep=[resolve No.{item_id}]", *rev_range]
             ),
             cwd=cwd,
-            timeout=15,
+            timeout=30,
         )
     except (OSError, subprocess.TimeoutExpired):
         return ""
@@ -126,7 +126,7 @@ def _read_jsonl(path: Path) -> list[dict]:
     """Read one JSON object per non-blank line; a missing file reads as empty."""
     if not path.exists():
         return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").split("\n") if line.strip()]
 
 
 def implemented_ids(impl_dir: Path) -> set[int]:
@@ -145,7 +145,7 @@ def implemented_ids(impl_dir: Path) -> set[int]:
 
 def _git_succeeds(cwd: Path, *args: str) -> bool:
     """Check a read-only Git predicate without using unchecked output."""
-    proc = run_bounded(program_command("git", args), cwd=cwd, timeout=15)
+    proc = run_bounded(program_command("git", args), cwd=cwd, timeout=30)
     return proc.returncode == 0
 
 
@@ -313,7 +313,7 @@ def main(argv: list[str] | None = None) -> int:
     ledger = review_dir / "resolution.jsonl"
     done = set()
     if ledger.exists():
-        for line in ledger.read_text(encoding="utf-8").splitlines():
+        for line in ledger.read_text(encoding="utf-8").split("\n"):
             if line.strip():
                 prior = json.loads(line)
                 done.add((prior.get("run"), prior.get("finding_id")))

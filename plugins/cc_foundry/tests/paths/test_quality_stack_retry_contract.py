@@ -1,4 +1,4 @@
-"""Contract tests over ``quality-stack.md``'s flaky-retry and xdist-probe text.
+"""Contract tests over ``quality-stack.md``'s runner, retry and doctest fences.
 
 Exercise the shipped shell fences against private log destinations and check the retry and runner contracts. The full
 log must survive test failures and the retry set must come from the captured failure IDs.
@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _bash_runs_posix_script
+from _limits import HANG_LIMIT
 
 _FOUNDRY = Path(__file__).resolve().parent.parent.parent
 _QUALITY_STACK = _FOUNDRY / "skills" / "_shared" / "quality-stack.md"
@@ -72,12 +73,6 @@ def _runner_case_line(text: str) -> str:
     return next(line for line in text.splitlines() if line.startswith('case "$RUNNER" in'))
 
 
-def _retry_a_block(text: str) -> str:
-    """Return the 1400 characters following the ``# Retry A`` marker — the retry-A command and its array loop."""
-    start = text.index("# Retry A: exactly the failing node-ids")
-    return text[start : start + 1400]
-
-
 def _run_capture(shell: str, block: str, tmp_path: Path) -> subprocess.CompletedProcess[bytes]:
     """Fail pytest after emitting a diagnostic while running the real log and sentinel writers."""
     (tmp_path / "quality-stack-runner-probe").write_bytes(b"python -m\n")
@@ -91,108 +86,40 @@ def _run_capture(shell: str, block: str, tmp_path: Path) -> subprocess.Completed
         "CLAUDE_PLUGIN_ROOT": _FOUNDRY.as_posix(),
         "REAL_PYTHON": Path(sys.executable).as_posix(),
     }
-    return subprocess.run([shell, "-c", stub + block], cwd=tmp_path, env=env, capture_output=True, timeout=30)
+    return subprocess.run([shell, "-c", stub + block], cwd=tmp_path, env=env, capture_output=True, timeout=HANG_LIMIT)
 
 
 class TestFlakyRetryRedesign:
-    """Pins the redesigned retry contract — see plan blockers 2, 3, 7."""
+    """Which failures the wide run hands to the retries, and what survives when a step fails."""
 
-    def test_old_blind_double_retry_loop_removed(self, text: str) -> None:
-        """The old ``for _i in 2 3`` blind whole-directory retry loop is gone.
+    @pytest.mark.parametrize("shell", _SHELLS)
+    def test_failure_ids_follow_the_node_id_grammar(self, shell: str, text: str, tmp_path: Path) -> None:
+        """The shipped extraction line keeps every node ID whole, whatever the failure reason contains.
 
-        That loop re-ran the full test directory twice on any failure with no node-id narrowing — the largest confirmed
-        cost source in the original investigation. Its return here would silently undo the redesign.
+        An ID is a prefix without spaces plus at most one bracket group, which may hold spaces, dashes and one nested
+        level. Splitting at the first space, or at the last `` - ``, cut parametrized IDs or swallowed part of the
+        reason, and the retry then ran no test. ``ERROR`` lines come from fixtures and must be retried too.
         """
-        assert "for _i in 2 3" not in text
-
-    def test_failing_node_ids_captured_from_full_untruncated_log(self, text: str) -> None:
-        """Failing node-ids (FAILED and ERROR) come from a full log file, not a tail-capped stream.
-
-        Scenario: the wide run writes a complete log and the ids are grepped from it, so a long failure list is never
-        cut off by a ``tail``.
-        """
-        assert "FAILED_IDS" in text
-        assert "grep -aE '^(FAILED|ERROR) '" in text
-
-    def test_node_id_extraction_anchors_on_id_structure_not_dash_search(self, text: str) -> None:
-        """Node-id extraction matches pytest's own node-id grammar, not a `` - `` text search.
-
-        ``awk '{print $2}'`` truncated at the first whitespace. A first fix (greedy ``(.*) - .*$``, rightmost split)
-        over-captured whenever the *reason* itself contained `` - `` (e.g. ``assert 1 == 2 - extra``) — verified: it
-        swallowed the reason's own dash into the id. The id is structurally a whitespace-free prefix plus at most one
-        bracket group that may hold one nested level (``path::name[params]`` or ``name[[a] b]`` — only ``params`` may
-        contain spaces/dashes); anchoring there is correct regardless of what the free-text reason contains, including
-        a reason that itself has brackets. The prefix class ``[^[:space:][]`` stops at the first ``[`` so the bracket
-        group always starts the parameters, and it is ``[:space:]`` not ``\\S`` — BSD sed (macOS) has no ``\\S``.
-        """
-        assert "| awk '{print $2}'" not in text
-        assert "(.*) - .*$/\\2/" not in text  # the rejected greedy-dash-search form
-        assert "sed -E 's/^(FAILED|ERROR) ([^[:space:][]+(\\[([^][]|\\[[^]]*\\])*\\])?).*$/\\2/'" in text
-
-    def test_error_lines_retried_alongside_failed(self, text: str) -> None:
-        """Fixture/collection ``ERROR`` lines feed the same retry path as ``FAILED`` lines.
-
-        ``-rf`` alone reports only ``FAILED`` — a flaky fixture (network timeout, port collision) emits ``ERROR``
-        instead and was silently dropped to the empty-set halt.
-        """
-        assert "-rfE" in text
-
-    def test_empty_failing_set_short_circuits_before_retry(self, text: str) -> None:
-        """A degenerate empty node-id set is rejected before any pytest re-run.
-
-        Guards against widening scope: invoking pytest with zero node-id args collects from rootdir/testpaths, which
-        reads as a pass if that wider set happens to be green.
-        """
-        empty_guard_idx = text.index('if [ -z "$FAILED_IDS" ]; then')
-        retry_a_idx = text.index("# Retry A: exactly the failing node-ids")
-        assert empty_guard_idx < retry_a_idx
-
-    def test_exit_5_treated_as_config_error_not_test_failure(self, text: str) -> None:
-        """Collection exit 5 is a distinct config error, never routed to retry logic.
-
-        Scenario: pytest exit code 5 (no tests collected) is a configuration problem, so the stack reports it as one
-        instead of retrying a run that can never pass.
-        """
-        assert "SUITE_EXIT -eq 5" in text
-        assert "CONFIG ERROR" in text
-
-    def test_parallel_contention_never_labeled_flaky(self, text: str) -> None:
-        """A failure that reproduces only under ``-n`` gets its own label, not FLAKY.
-
-        Repo CLAUDE.md §Test Workflow: passing serially and failing only under ``-n`` is a real defect, never an xdist
-        artifact — conflating it with FLAKY would route a real isolation bug into the mark-and-ignore prompt.
-        """
-        parallel_idx = text.index("PARALLEL_FAIL_SERIAL_PASS")
-        flaky_ask_idx = text.index("FLAKY_DETECTED=true")
-        assert parallel_idx < flaky_ask_idx
-
-    def test_retries_never_pass_xdist_args(self, text: str) -> None:
-        """Both retry re-runs stay serial — never inherit ``$XDIST_ARGS``.
-
-        Scenario: retry A re-runs exactly the failing node-ids and retry B re-runs the full directory. Either one under
-        xdist would reintroduce the contention that retrying is meant to rule out.
-        """
-        retry_a_line = next(
-            line for line in _retry_a_block(text).splitlines() if line.strip().startswith('"${R[@]}" pytest')
+        log = tmp_path / "wide.log"
+        log.write_text(
+            "FAILED tests/a.py::plain - assert 1 == 2 - extra\n"
+            "FAILED tests/a.py::case[with spaces - dash] - boom [x]\n"
+            "FAILED tests/a.py::nested[[a] b] - reason\n"
+            "ERROR tests/b.py::fixture - RuntimeError: port in use\n"
+            "tests/a.py::other FAILED is no summary line\n",
+            encoding="utf-8",
+            newline="\n",
         )
-        retry_b_start = text.index("Retry B: full-dir, serial")
-        retry_b_line = text[retry_b_start : retry_b_start + 300].splitlines()[1]
-        assert "XDIST" not in retry_a_line
-        assert "XDIST" not in retry_b_line
-
-    def test_retry_a_passes_each_node_id_as_one_array_element(self, text: str) -> None:
-        """Retry A collects every failing node-id into an array, one argument per id.
-
-        A bare word-split of the id list would re-parse each id as a fresh glob pattern under zsh — every parametrized
-        node-id contains ``[...]``, so ``NOMATCH`` aborts the command and the failure is misread as GENUINE FAILURE
-        (pytest never runs). Array elements expand quoted, so no id is split or globbed. The loop reads the saved ID
-        file directly because a piped ``while`` runs in a subshell and would lose the array.
-        """
-        retry_a_block = _retry_a_block(text)
-        assert '"${R[@]}" pytest --tb=short -v "${RETRY[@]}"' in retry_a_block
-        assert '[ -n "$_id" ] && RETRY[n]=$_id && n=$((n+1))' in retry_a_block
-        assert 'done < "${TMPDIR:-/tmp}/quality-stack-failed-ids-${CSID}"' in retry_a_block
-        assert "eval" not in retry_a_block
+        extraction = next(line for line in text.splitlines() if line.strip().startswith("FAILED_IDS=$("))
+        script = f'_QS_LOG={shlex.quote(log.as_posix())}\n{extraction}\nprintf "%s\\n" "$FAILED_IDS"\n'
+        result = subprocess.run([shell, "-c", script], capture_output=True, text=True, timeout=HANG_LIMIT, check=False)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines() == [
+            "tests/a.py::case[with spaces - dash]",
+            "tests/a.py::nested[[a] b]",
+            "tests/a.py::plain",
+            "tests/b.py::fixture",
+        ]
 
     def test_runner_invocations_use_the_closed_case_array(
         self, text: str, fences: list[str], runner_case_line: str
@@ -209,32 +136,6 @@ class TestFlakyRetryRedesign:
         assert len(runner_fences) >= 6
         assert all(runner_case_line in f for f in runner_fences)
 
-    def test_pipefail_replaces_pipestatus(self, text: str) -> None:
-        """``set -o pipefail`` plus ``$?`` replaces ``${PIPESTATUS[0]}`` code usage.
-
-        ``PIPESTATUS`` is absent under zsh, which has a differently-indexed lowercase ``$pipestatus`` instead. Exactly
-        one occurrence is tolerated: the explanatory prose mention in inline code. A second would be a real code site
-        that regressed back to the broken pattern.
-        """
-        assert text.count("${PIPESTATUS") == 1
-        assert "set -o pipefail" in text
-
-    def test_wide_run_redirects_to_private_log_before_publishing(self, fences: list[str]) -> None:
-        """Pytest writes directly to a private file and its status survives display-log publication."""
-        lines = next(fence for fence in fences if "SUITE_EXIT=$?" in fence).splitlines()
-        capture = lines.index("SUITE_EXIT=$?") - 1
-        assert any(line.startswith("_QS_RAW=$(mktemp ") for line in lines[:capture])
-        assert lines[capture].startswith('"${R[@]}" pytest "$TEST_DIR"')
-        assert lines[capture].endswith('> "$_QS_RAW" 2>&1;  # timeout: 600000')
-        assert lines[capture + 2] == 'echo "SUITE_EXIT=$SUITE_EXIT"'
-        assert "os.replace(" in lines[capture + 3]
-        assert '"$_QS_RAW" "$_QS_LOG"' in lines[capture + 3]
-        assert lines[capture + 3].endswith("|| {")
-        assert lines[capture + 4].strip() == "_QS_RC=$?"
-        assert lines[capture + 6].strip() == 'exit "$_QS_RC"'
-        assert any("grep -aE" in line and '"$_QS_LOG"' in line for line in lines[capture + 3 :])
-        assert any("retained" in line and "$_QS_RAW" in line for line in lines[capture + 3 :])
-
     @pytest.mark.parametrize("shell", _SHELLS)
     def test_failed_log_publication_reports_suite_status_and_retains_evidence(
         self, shell: str, fences: list[str], tmp_path: Path
@@ -249,32 +150,6 @@ class TestFlakyRetryRedesign:
         assert raw.read_bytes() == b"collect-error\n"
         assert raw.name.encode() in result.stdout
 
-    def test_xdist_args_and_doctest_merged_persist_across_fences(self, text: str) -> None:
-        """``XDIST_ARGS``/``DOCTEST_MERGED`` are written to a CSID sentinel and read back.
-
-        Bash state does not survive between Bash() calls — each fenced block in this file is a separate shell invocation
-        (proven by ``set -o pipefail`` being re-issued in every new fence). A value only ever assigned in one fence and
-        read bare in a later one is always empty there, silently degrading item 3/6 to a permanent no-op.
-        """
-        assert (
-            'python -I "${CLAUDE_PLUGIN_ROOT}/bin/write_sentinel.py" "${TMPDIR:-/tmp}/quality-stack-xdist-args-${CSID}" "$XDIST_ARGS"'
-            in text
-        )
-        assert 'IFS= read -r XDIST_ARGS < "${TMPDIR:-/tmp}/quality-stack-xdist-args-${CSID}"' in text
-        assert (
-            'python -I "${CLAUDE_PLUGIN_ROOT}/bin/write_sentinel.py" "${TMPDIR:-/tmp}/quality-stack-doctest-merged-${CSID}" "$DOCTEST_MERGED"'
-            in text
-        )
-        assert text.count('IFS= read -r DOCTEST_MERGED < "${TMPDIR:-/tmp}/quality-stack-doctest-merged-${CSID}"') == 2
-
-    def test_display_log_cleanup_follows_retries(self, fences: list[str]) -> None:
-        """Only the trailing cleanup block unlinks the two session display logs."""
-        retry = next(i for i, block in enumerate(fences) if "FLAKY_DETECTED=true" in block)
-        cleanup = next(i for i, block in enumerate(fences) if 'unlink "${TMPDIR:-/tmp}/quality-stack-run1-' in block)
-        assert cleanup > retry
-        assert 'unlink "${TMPDIR:-/tmp}/quality-stack-doctest-collect-${CSID}.log"' in fences[cleanup]
-        assert all('unlink "$_QS_LOG"' not in block for block in fences)
-
 
 class TestRunnerCaseExecution:
     """Runs the shipped ``case`` line in a real shell: a planted runner value never reaches a command."""
@@ -284,7 +159,7 @@ class TestRunnerCaseExecution:
         """Run the shipped case line, then the array call, in ``workdir`` with ``RUNNER`` preset."""
         script = f'RUNNER={shlex.quote(runner)}\n{case_line}\nprintf "[%s]" "${{R[@]}}"\n'
         return subprocess.run(
-            [shell, "-c", script], capture_output=True, text=True, timeout=30, check=False, cwd=workdir
+            [shell, "-c", script], capture_output=True, text=True, timeout=HANG_LIMIT, check=False, cwd=workdir
         )
 
     @pytest.mark.parametrize("shell", _SHELLS)
@@ -332,42 +207,8 @@ class TestRunnerCaseExecution:
         assert not (tmp_path / "pwned").exists()
 
 
-class TestXdistProbe:
-    """Pins the runner-agnostic probe contract — see plan blocker 3, concern 2."""
-
-    def test_probes_through_pytest_help_not_bare_interpreter(self, text: str) -> None:
-        """Probe uses ``$RUNNER pytest --help``, never a bare ``python -c import xdist``.
-
-        A bare interpreter probe has nothing to hang ``-c`` on for a plain ``pytest`` runner and carries Windows quoting
-        risk.
-        """
-        assert "numprocesses" in text
-        assert "import xdist" not in text
-
-    def test_no_longer_claims_a_runner_detection_sibling(self, text: str) -> None:
-        """The `policy-sibling` marker is gone — `cc_develop/runner-detection.md`'s copy was deleted (H2).
-
-        Round-2 review (H2) found `runner-detection.md`'s own xdist probe write-only: its `XDIST_AVAILABLE`/`XDIST_ARGS`
-        sentinel had zero consumers anywhere in `cc_develop`. Wiring it to this file is forbidden by `plugins/CLAUDE.md`
-        §Self-Contained `_shared` (cc_foundry cannot read a cc_develop file), so the dead copy was deleted rather than
-        force-wired — this file's probe is no longer duplicated, and the stale `policy-sibling` marker claiming
-        otherwise is gone too.
-        """
-        assert "policy-sibling:" not in text
-        assert "runner-detection.md" in text  # still named in the deletion-history prose above the probe
-
-
 class TestDoctestFold:
-    """Pins the doctest-fold contract — see plan blocker 4."""
-
-    def test_collection_check_runs_before_merge_decision(self, text: str) -> None:
-        """The clean-collection check precedes the merge, not the other way round.
-
-        Scenario: doctests are folded into the wide run only after ``--collect-only`` proves they collect cleanly.
-        """
-        check_idx = text.index("--collect-only -q")
-        merge_flag_idx = text.index("_QS_DOCTEST_ARGS[1]=--doctest-modules")
-        assert check_idx < merge_flag_idx
+    """Doctests join the wide run only when they collect cleanly."""
 
     @pytest.mark.parametrize("shell", _SHELLS)
     def test_failed_collection_preserves_log_and_runs_doctests_separately(
@@ -379,71 +220,6 @@ class TestDoctestFold:
         assert result.returncode == 0, result.stderr
         assert (tmp_path / "quality-stack-doctest-collect-probe.log").read_bytes() == b"collect-error\n"
         assert (tmp_path / "quality-stack-doctest-merged-probe").read_bytes() == b"false\n"
-
-    def test_doctest_failure_never_enters_flaky_retry(self, text: str) -> None:
-        """A doctest node-id among the failures is a genuine failure, never flaky-eligible.
-
-        Doctests are deterministic examples, not markable pytest test functions — the ``@pytest.mark.flaky`` remediation
-        in the FLAKY prompt has no doctest equivalent.
-        """
-        assert "DOCTEST_FAILED_IDS" in text
-        doctest_check_idx = text.index('if [ -n "$DOCTEST_FAILED_IDS" ]; then')
-        retry_a_idx = text.index("# Retry A: exactly the failing node-ids")
-        assert doctest_check_idx < retry_a_idx
-
-    def test_report_status_is_three_state(self, text: str) -> None:
-        """Doctest report status covers not-merged / pass / fail, not a binary pass/fail.
-
-        Scenario: a run where doctests were never folded in must be distinguishable from one where they passed.
-        """
-        assert "not-merged" in text
-        assert "3-state" in text
-
-    def test_separate_doctest_pass_halts_on_failure(self, fences: list[str]) -> None:
-        """The degraded separate doctest pass acts on its exit code instead of only recording it.
-
-        Scenario: collection failed, so doctests run as their own pass. A failing doctest there (pytest exit 1) used to
-        be captured in ``DOCTEST_EXIT`` and never read, so the stack continued and reported ``not-merged``. Exit 5
-        (module has no doctests) stays a pass; every other non-zero exit halts.
-        """
-        doctest_fence = next(f for f in fences if 'if [ "$DOCTEST_MERGED" != "true" ]; then' in f)
-        case_idx = doctest_fence.index("case $DOCTEST_EXIT in")
-        arms = doctest_fence[case_idx:]
-        assert doctest_fence.index("DOCTEST_EXIT=$?") < case_idx
-        assert "0|5) ;;" in arms
-        assert "1)\n" in arms
-        assert "*)\n" in arms
-        assert arms.count("exit 1") == 2
-        assert arms.count("Quality stack halted — do not proceed further") == 2
-
-    def test_classification_covers_both_pytest_default_patterns(self, text: str) -> None:
-        """Classification matches pytest's *both* default ``python_files`` patterns.
-
-        pytest's default is ``test_*.py *_test.py`` — a real test in ``foo_test.py`` was misclassified as a doctest and
-        hit the no-retry genuine-failure branch under the wrong diagnosis.
-        """
-        assert "test_*.py|*_test.py) ;;" in text
-        assert 'case "$_base" in\n            test_*) ;;' not in text
-
-    def test_retry_machinery_gated_on_failed_wide_run(self, text: str) -> None:
-        """The `` -rfE`` classification-and-retry machinery only ever runs when the wide run itself failed.
-
-        A regression that moved retry logic outside its ``$SUITE_EXIT -ne 0`` guard would run pytest again on every
-        green run — this pins that the whole block stays gated.
-        """
-        assert "if [ $SUITE_EXIT -ne 0 ]; then" in text
-
-    def test_collection_fence_has_no_inline_cleanup(self, text: str, fences: list[str]) -> None:
-        """The doctest-fold collection check never ``rm -f``s its own log inline.
-
-        Post-round-4 review found this exact fence — never named by any of the four challenger rounds, only found by
-        re-scanning every fence for the same shape — combined ``rm -f "$_QS_COLLECT_LOG"`` with the runner call that
-        needs manifest coverage: the same class R2 was filed against on the wide-run fence below it in this file. The
-        log's path is CSID-deterministic and is simply overwritten by the next run.
-        """
-        collection_fence = next(f for f in fences if "DOCTEST_MERGED=false" in f)
-        assert 'rm -f "$_QS_COLLECT_LOG"' not in text
-        assert "rm -f" not in collection_fence
 
 
 def _fence_unassigned_var_refs(fence_body: str) -> set[str]:

@@ -25,12 +25,9 @@ once contract (``test_report_header_show_once_contract.py``).
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
 import pytest
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
-PLUGINS_DIR = REPO_ROOT / "plugins"
+from _repo_files import PLUGINS_DIR, plugin_files
 
 #: Paths (relative to ``plugins/``, POSIX form) left out of the scan, each with the reason. None today.
 _EXCLUDED_PREFIXES: tuple[str, ...] = ()
@@ -213,7 +210,7 @@ def _cross_step_hits(text: str) -> list[str]:
 def _scanned_files() -> list[str]:
     """Plugin instruction files that ask through ``AskUserQuestion``, as POSIX paths under ``plugins/``."""
     files = []
-    for path in sorted(PLUGINS_DIR.rglob("*.md")):
+    for path in plugin_files("*.md"):
         relative = path.relative_to(PLUGINS_DIR).as_posix()
         if "/tests/" in f"/{relative}" or path.name == "CHANGELOG.md" or relative.startswith(_EXCLUDED_PREFIXES):
             continue

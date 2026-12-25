@@ -21,10 +21,12 @@ Usage:
     check_skill_contracts.py --check {23b,32f} [--root <dir>] [--local] [--standalone]
 
 Exit codes:
-    0   always — findings are reported on stdout with their severity markers,
-        matching the inline blocks this replaced. The audit reads the text, not
-        the status, and a non-zero status would read as "the check failed to
-        run" rather than "the check found something".
+    0   the check ran — findings are reported on stdout with their severity
+        markers, matching the inline blocks this replaced. The audit reads the
+        text, not the status, and a non-zero status would read as "the check
+        failed to run" rather than "the check found something".
+    1   the check is incomplete: a file it needs cannot be read. Each one is
+        named on stdout in place of the pass line.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ import math
 import re
 import sys
 from collections import Counter
+from collections.abc import Iterable, Iterator
 from fnmatch import fnmatch
 from pathlib import Path
 
@@ -65,10 +68,28 @@ CONFIG_GLOBS = ("*/skills/*/SKILL.md", "*/agents/*.md", "*/rules/*.md")
 
 
 def _read_lines(path: Path) -> list[str]:
+    """Return a file's lines, none when it was deleted since it was listed; any other read error is raised."""
     try:
         return path.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
+    except FileNotFoundError:
         return []
+
+
+def _read_each(paths: Iterable[Path], unreadable: dict[Path, str]) -> Iterator[tuple[Path, list[str]]]:
+    """Yield each file with its lines; one that cannot be read is recorded in ``unreadable`` instead."""
+    for path in paths:
+        try:
+            lines = _read_lines(path)
+        except OSError as error:
+            unreadable[path] = str(error)
+            continue
+        yield path, lines
+
+
+def _print_unreadable(check: str, unreadable: dict[Path, str]) -> None:
+    """Name every file that left a check incomplete."""
+    for path, reason in unreadable.items():
+        print(f"! Check {check}: {path.as_posix()} — cannot read: {reason}")
 
 
 def _config_files(root: Path) -> list[Path]:
@@ -183,14 +204,15 @@ def missing_timeout_flag(path: Path, text: str) -> str | None:
     )
 
 
-def check_timeouts(root: Path, *, bash_tool: bool = True) -> None:
-    """Check 23b — timeout enforcement across config files and bin/ scripts."""
+def check_timeouts(root: Path, *, bash_tool: bool = True) -> bool:
+    """Check 23b — timeout enforcement across config files and bin/ scripts; False when a file could not be read."""
     print("=== Check 23b: standalone # timeout: comment without enforcement ===")
     if bash_tool:
         print("  Bash-tool annotations supply tool timeout values; standalone enforcement scan not requested")
+    unreadable: dict[Path, str] = {}
     findings = 0
-    for path in _config_files(root):
-        for line in unenforced_timeouts(path, _read_lines(path), bash_tool=bash_tool):
+    for path, lines in _read_each([] if bash_tool else _config_files(root), unreadable):
+        for line in unenforced_timeouts(path, lines, bash_tool=bash_tool):
             print(line)
             findings += 1
     if findings:
@@ -202,8 +224,8 @@ def check_timeouts(root: Path, *, bash_tool: bool = True) -> None:
     print("=== Check 23b: Python subprocess missing timeout= ===")
     scripts = sorted(p for p in root.glob("*/bin/*.py") if p.is_file())
     sub_findings = 0
-    for path in scripts:
-        for line in untimed_subprocess(path, _read_lines(path)):
+    for path, lines in _read_each(scripts, unreadable):
+        for line in untimed_subprocess(path, lines):
             print(line)
             sub_findings += 1
     if sub_findings:
@@ -214,13 +236,16 @@ def check_timeouts(root: Path, *, bash_tool: bool = True) -> None:
 
     print("=== Check 23b: Python --timeout default compliance ===")
     flag_findings = 0
-    for path in scripts:
-        finding = missing_timeout_flag(path, "\n".join(_read_lines(path)))
+    for path, lines in _read_each(scripts, unreadable):
+        finding = missing_timeout_flag(path, "\n".join(lines))
         if finding:
             print(finding)
             flag_findings += 1
 
-    print("✓: Check 23b scan complete")
+    _print_unreadable("23b", unreadable)
+    if not unreadable:
+        print("✓: Check 23b scan complete")
+    return not unreadable
 
 
 def _substantive(lines: list[str]) -> list[str]:
@@ -237,7 +262,11 @@ def _substantive(lines: list[str]) -> list[str]:
 
 
 def shadowed_mode(skill_md: Path, mode_file: Path) -> str | None:
-    """Return a finding when a referenced mode file's body is also inline in SKILL.md."""
+    """Return a finding when a referenced mode file's body is also inline in SKILL.md.
+
+    Raises:
+        OSError: One of the two files exists but cannot be read.
+    """
     skill_text = skill_md.read_text(encoding="utf-8", errors="replace")
     if mode_file.name not in skill_text:
         return None
@@ -254,24 +283,31 @@ def shadowed_mode(skill_md: Path, mode_file: Path) -> str | None:
     )
 
 
-def check_mode_shadows(root: Path, *, local: bool) -> None:
-    """Check 32f — a mode file both referenced and duplicated inline."""
+def check_mode_shadows(root: Path, *, local: bool) -> bool:
+    """Check 32f — a mode file both referenced and duplicated inline; False when a file could not be read."""
     print("=== Check 32f: mode-file body shadowed in SKILL.md ===")
     if not local:
         print("✓: Check 32f skipped in non-local mode (no plugin source tree)")
-        return
+        return True
+    unreadable: dict[Path, str] = {}
     findings = 0
     for skill_md in sorted(root.glob("*/skills/*/SKILL.md")):
         modes_dir = skill_md.parent / "modes"
         if not modes_dir.is_dir():
             continue
         for mode_file in sorted(modes_dir.glob("*.md")):
-            finding = shadowed_mode(skill_md, mode_file)
+            try:
+                finding = shadowed_mode(skill_md, mode_file)
+            except OSError as error:
+                unreadable[Path(error.filename or mode_file)] = str(error)
+                continue
             if finding:
                 print(finding)
                 findings += 1
-    if not findings:
+    _print_unreadable("32f", unreadable)
+    if not findings and not unreadable:
         print("✓: Check 32f — no mode-body shadows found")
+    return not unreadable
 
 
 def main() -> int:
@@ -285,10 +321,10 @@ def main() -> int:
 
     root = Path(args.root)
     if args.check == "23b":
-        check_timeouts(root, bash_tool=not args.standalone)
+        complete = check_timeouts(root, bash_tool=not args.standalone)
     else:
-        check_mode_shadows(root, local=args.local)
-    return 0
+        complete = check_mode_shadows(root, local=args.local)
+    return 0 if complete else 1
 
 
 if __name__ == "__main__":

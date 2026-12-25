@@ -16,22 +16,22 @@ from _hook_env import _symlinks_supported
     ("operation", "text", "expected"),
     [
         pytest.param(
-            "_plain_title", "a" + "_" * 100_000 + "b", "a" + "_" * 100_000 + "b", id="internal-underscore-run"
+            "_plain_title", "a" + "_" * 500_000 + "b", "a" + "_" * 500_000 + "b", id="internal-underscore-run"
         ),
-        pytest.param("_plain_title", "<!--" * 25_000, "<!--" * 25_000, id="unfinished-comments"),
-        pytest.param("_plain_title", "<?" * 50_000, "<?" * 50_000, id="unfinished-processing-instructions"),
-        pytest.param("_plain_title", "<![CDATA[" * 12_000, "<CDATA" * 12_000, id="unfinished-cdata"),
-        pytest.param("_plain_title", "<!A" * 34_000, "<!A" * 34_000, id="unfinished-declarations"),
-        pytest.param("_drop_link_targets", "](" * 25_000, "](" * 25_000, id="unfinished-link-targets"),
-        pytest.param("_TYPED_PLAIN.match", "1" * 100_000 + "x", False, id="non-numeric-long-scalar"),
-        pytest.param("_CITATION.findall", "a" * 100_000, [], id="non-citation-long-token"),
-        pytest.param("_CITATION.findall", "f.md §" + "a" * 100_000, True, id="long-cited-title"),
-        pytest.param("_CITATION.findall", "f.md " + " " * 100_000, [], id="unfinished-citation-spacing"),
-        pytest.param("_block_dependencies", "<!-- policy-sibling:" + " " * 100_000, None, id="unfinished-sibling"),
+        pytest.param("_plain_title", "<!--" * 125_000, "<!--" * 125_000, id="unfinished-comments"),
+        pytest.param("_plain_title", "<?" * 250_000, "<?" * 250_000, id="unfinished-processing-instructions"),
+        pytest.param("_plain_title", "<![CDATA[" * 60_000, "<CDATA" * 60_000, id="unfinished-cdata"),
+        pytest.param("_plain_title", "<!A" * 170_000, "<!A" * 170_000, id="unfinished-declarations"),
+        pytest.param("_drop_link_targets", "](" * 125_000, "](" * 125_000, id="unfinished-link-targets"),
+        pytest.param("_TYPED_PLAIN.match", "1" * 500_000 + "x", False, id="non-numeric-long-scalar"),
+        pytest.param("_CITATION.findall", "a" * 500_000, [], id="non-citation-long-token"),
+        pytest.param("_CITATION.findall", "f.md §" + "a" * 500_000, True, id="long-cited-title"),
+        pytest.param("_CITATION.findall", "f.md " + " " * 500_000, [], id="unfinished-citation-spacing"),
+        pytest.param("_block_dependencies", "<!-- policy-sibling:" + " " * 500_000, None, id="unfinished-sibling"),
     ],
 )
 def test_markdown_parsing_finishes_without_quadratic_retry(operation: str, text: str, expected: object) -> None:
-    """A 100 KB malformed token cannot hold the deterministic reader for several seconds."""
+    """A malformed token of about 500 KB cannot hold the deterministic reader for longer than a linear scan needs."""
     script = (
         "import json,sys; from operator import attrgetter; from pathlib import Path; import consolidate_inventory as ci; "
         "op,text,want=json.load(sys.stdin); "
@@ -46,7 +46,7 @@ def test_markdown_parsing_finishes_without_quadratic_retry(operation: str, text:
         cwd=Path(ci.__file__).parent,
         text=True,
         capture_output=True,
-        timeout=3,
+        timeout=30,
         check=False,
     )
     assert completed.returncode == 0, completed.stderr

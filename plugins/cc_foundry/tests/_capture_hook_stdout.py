@@ -39,6 +39,7 @@ if str(_BIN_DIR) not in sys.path:
     sys.path.insert(0, str(_BIN_DIR))
 
 import build_blueprint_manifest as bbm  # noqa: E402  (path set above)
+from _limits import HANG_LIMIT  # noqa: E402  (path set above)
 
 BLUEPRINT_HOOK = "blueprint-allow.js"
 SENTINEL_HOOK = "sentinel-read-allow.js"
@@ -110,7 +111,7 @@ def _run_hook(root: Path, hook: str, stdin_text: str) -> dict:
         input=stdin_text.encode("utf-8"),
         capture_output=True,
         env={"PATH": _path_env(), "CLAUDE_PLUGIN_ROOT": str(root)},
-        timeout=30,
+        timeout=HANG_LIMIT,
         check=False,
     )
     return {"stdout_b64": _b64(proc.stdout), "stderr_b64": _b64(proc.stderr), "exit": proc.returncode}

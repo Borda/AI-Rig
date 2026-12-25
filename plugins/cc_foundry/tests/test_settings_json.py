@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 import settings_json
 from _hook_env import _bash_runs_posix_script, _symlinks_supported
+from _limits import HANG_LIMIT
 
 PLUGIN = Path(__file__).resolve().parents[1]
 _SETUP_SKILL = PLUGIN / "skills/setup/SKILL.md"
@@ -452,7 +453,7 @@ def test_setup_writer_failure_keeps_message_and_bytes(tmp_path: Path, step: int,
         },
         capture_output=True,
         encoding="utf-8",
-        timeout=30,
+        timeout=HANG_LIMIT,
     )
     assert result.returncode == 1, (result.stdout, result.stderr)
     assert result.stdout == f"! failed {message} — settings.json unchanged\n"
@@ -524,7 +525,7 @@ class _SetupRunner:
             env=self.env,
             capture_output=True,
             encoding="utf-8",
-            timeout=30,
+            timeout=HANG_LIMIT,
         )
         assert not (self.tmp_path / "jq-called").exists(), "setup invoked jq"
         assert result.returncode == expected, (block, result.stdout, result.stderr)

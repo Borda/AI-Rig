@@ -71,9 +71,6 @@ LAYERS = ("cli", "skills", "tools")
 #: Label for flat legacy shards, which carry no runtime directory.
 UNATTRIBUTED = "unattributed"
 
-#: Version-free records bucket key in the per-version count map.
-NO_VERSION = "(none)"
-
 #: Error-prefix length used to group ``result.error`` strings.
 ERROR_PREFIX_CHARS = 60
 

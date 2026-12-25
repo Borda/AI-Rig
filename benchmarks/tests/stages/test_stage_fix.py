@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 import pytest
 
@@ -433,12 +434,12 @@ def _run_two_baseline_patch_dry_run(
 class TestFormatExecutableResultRow:
     """Progress rows rendered for executable cells."""
 
-    def test_uses_private_runtime_formatters(self, stage_fix: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch("_bench_codex.stage_fix._structural", new=SimpleNamespace)
+    def test_uses_private_runtime_formatters(self, stage_fix: Any) -> None:
         """Progress rendering must not depend on formatters removed from the public runner.
 
         The structural transport is replaced by an empty namespace, so any formatter still read from it would fail.
         """
-        monkeypatch.setattr(stage_fix, "_structural", lambda: SimpleNamespace())
         row = {
             "task_id": "FS-01",
             "arm": "A_plain",
@@ -854,8 +855,22 @@ class TestExecuteExecutableAgentCell:
 class TestParsePatchCell:
     """Scoring of one historical Patch cell."""
 
+    @mock.patch(
+        "_bench_codex.runtime.parse_codex_jsonl",
+        autospec=True,
+        return_value=_fm_parsed(
+            output_text="",
+            input_tokens=1,
+            cached_input_tokens=0,
+            output_tokens=1,
+            reasoning_output_tokens=0,
+            tool_result_tokens=0,
+            tool_elapsed_s=0.0,
+            codemap_errors=[],
+        ),
+    )
     def test_scores_the_exact_captured_worktree_diff(
-        self, stage_fix: Any, monkeypatch: pytest.MonkeyPatch, pt01_contract: Any
+        self, mock_parse_codex_jsonl, stage_fix: Any, pt01_contract: Any
     ) -> None:
         """Historical Patch scoring must not rewrite direct-worktree diff bytes.
 
@@ -865,17 +880,6 @@ class TestParsePatchCell:
         """
         captured_diff = "diff --git a/example.py b/example.py\n@@ -1 +1 @@\n-old\n+new\n"
         observed: dict[str, str] = {}
-        transport = _fm_parsed(
-            output_text="",
-            input_tokens=1,
-            cached_input_tokens=0,
-            output_tokens=1,
-            reasoning_output_tokens=0,
-            tool_result_tokens=0,
-            tool_elapsed_s=0.0,
-            codemap_errors=[],
-        )
-        monkeypatch.setattr(stage_fix.runtime, "parse_codex_jsonl", lambda *_args, **_kwargs: transport)
 
         def _execute(_repo: Path, _contract: object, diff: str) -> EditExecution:
             """Capture the candidate diff and return passing execution evidence for the fixture paths."""
@@ -912,8 +916,10 @@ class TestRescoreFixStage:
     """Offline replay of a completed executable run."""
 
     @pytest.mark.usefixtures("stub_replay_inputs")
+    @mock.patch("_bench_codex.stage_fix._print_executable_result_row", autospec=True, return_value=None)
     def test_reuses_the_captured_agent_worktree_diff(
         self,
+        mock_print_executable_result_row,
         stage_fix: Any,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
@@ -923,7 +929,6 @@ class TestRescoreFixStage:
         source_row = _source_row(captured_diff="diff --git a/example.py b/example.py\n", tool_result_tokens=4)
         source_dir = write_replay_source(source_row)
         observed: dict[str, object] = {}
-        monkeypatch.setattr(stage_fix, "_print_executable_result_row", lambda *_args, **_kwargs: None)
         monkeypatch.setattr(
             stage_fix,
             "parse_fix_single_cell",
@@ -976,8 +981,16 @@ class TestRunFixStagePaid:
             ),
         ],
     )
+    @mock.patch(
+        "_bench_codex.stage_fix._resolve_scope", autospec=True, return_value={"scope_sha256": FIXTURE_SCOPE_SHA}
+    )
+    @mock.patch("_bench_codex.stage_fix._stage_source_binding", autospec=True, return_value={"source": "locked"})
+    @mock.patch("_bench_codex.stage_fix.preflight_executable_agent_workspace", autospec=True, return_value=None)
     def test_routes_every_arm_row_through_the_shared_renderer(
         self,
+        mock_preflight_executable_agent_workspace,
+        mock_stage_source_binding,
+        mock_resolve_scope,
         stage_fix: Any,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
@@ -1010,9 +1023,6 @@ class TestRunFixStagePaid:
         monkeypatch.setattr(stage_fix, "_structural", lambda: SimpleNamespace(CodexRunner=lambda *_a, **_k: adapter))
         monkeypatch.setattr(stage_fix, loader, lambda *_args: [{"task": {}, "contract": contract}])
         monkeypatch.setattr(stage_fix, scope, lambda *_args: {"scope_sha256": FIXTURE_SCOPE_SHA})
-        monkeypatch.setattr(stage_fix, "_resolve_scope", lambda *_args: {"scope_sha256": FIXTURE_SCOPE_SHA})
-        monkeypatch.setattr(stage_fix, "_stage_source_binding", lambda *_args: {"source": "locked"})
-        monkeypatch.setattr(stage_fix, "preflight_executable_agent_workspace", lambda *_args, **_kwargs: None)
         monkeypatch.setattr(stage_fix, binding, lambda *_args: None)
         monkeypatch.setattr(stage_fix, prompt, lambda *_args: "fixture prompt")
         monkeypatch.setattr(stage_fix.runtime, "print_arm_row", lambda row, arm: rendered.append((row, arm)))
@@ -1061,8 +1071,10 @@ class TestFixSingleScoring:
             pytest.param("C_strict", False, False, False, id="c_strict"),
         ],
     )
+    @mock.patch("_bench_codex.runtime.parse_codex_jsonl", autospec=True, return_value=_fm_parsed())
     def test_preserves_optional_and_forced_query_controls(
         self,
+        mock_parse_codex_jsonl,
         stage_fix: Any,
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
@@ -1077,9 +1089,7 @@ class TestFixSingleScoring:
         With no Codemap query observed, B stays compliant and poolable; C fails compliance and conformance.
         """
         contract = build_fix_single_contract(task)
-        transport = _fm_parsed()
         execution = _fm_execution(contract)
-        monkeypatch.setattr(stage_fix.runtime, "parse_codex_jsonl", lambda *_args, **_kwargs: transport)
         monkeypatch.setattr(
             stage_fix,
             "execute_fix_single_patch",

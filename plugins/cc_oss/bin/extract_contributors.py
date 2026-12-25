@@ -60,9 +60,9 @@ _LINE_RE = re.compile(r"^(?P<name>.*?)\s*<(?P<email>[^>]+)>\s*$")
 
 #: ``git log --format`` string emitting each commit's author followed by its Co-authored-by trailer values.
 _GIT_FORMAT = "%aN <%aE>%n%(trailers:key=Co-authored-by,valueonly)"
-#: Seconds allowed for ``git log``; kept under the 5 s Bash timeout of the release call site so a slow range ends as
-#: exit 2 with a message instead of being killed by the harness.
-_GIT_LOG_TIMEOUT = 4
+#: Seconds allowed for each of the two git calls. The Bash limit of the release call site must exceed both together, so
+#: a slow range ends as exit 2 with a message instead of being killed by the harness.
+_GIT_LOG_TIMEOUT = 30
 
 
 def is_bot(line: str) -> bool:

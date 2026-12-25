@@ -183,7 +183,7 @@ _OSS_SHARED=$(python -I "$PLUGIN_ROOT/bin/resolve_shared_path.py" oss skills/_sh
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-oss-shared-${CSID}" -- "${_OSS_SHARED:-}" || exit $?
 # loads: oss-shared-resolver.md
 [ -d "$_OSS_SHARED" ] && cat "$_OSS_SHARED/agent-resolution.md"  # timeout: 5000
-python -I "$PLUGIN_ROOT/bin/release_setup.py" || exit 1  # timeout: 10000
+python -I "$PLUGIN_ROOT/bin/release_setup.py" || exit 1  # timeout: 600000
 IFS= read -r SKILL_DIR < "${TMPDIR:-/tmp}/release-setup-${CSID}/SKILL_DIR" 2>/dev/null || SKILL_DIR=""
 IFS= read -r REPO_ROOT < "${TMPDIR:-/tmp}/release-setup-${CSID}/REPO_ROOT" 2>/dev/null || REPO_ROOT=""
 IFS= read -r BRANCH < "${TMPDIR:-/tmp}/release-setup-${CSID}/BRANCH" 2>/dev/null || BRANCH=""
@@ -199,7 +199,7 @@ IFS= read -r SOURCE_TAG_REF < "${TMPDIR:-/tmp}/release-setup-${CSID}/SOURCE_TAG_
 if [ "$RELEASE_MODE" = notes ]; then
     IFS= read -r DO_APPEND < "${TMPDIR:-/tmp}/release-do-append-${CSID}" 2>/dev/null || DO_APPEND="false"
     if [ -f ".temp/release-state-v2/$BRANCH_KEY/journal.json" ]; then
-        python -I "$PLUGIN_ROOT/bin/release_append_publish.py" recover --branch "$BRANCH" || exit 1
+        python -I "$PLUGIN_ROOT/bin/release_append_publish.py" recover --branch "$BRANCH" || exit 1  # timeout: 600000
         echo "Reconciled interrupted append publication; inspect marker and artifacts, then stop this invocation before gathering again."
         exit 0
     fi

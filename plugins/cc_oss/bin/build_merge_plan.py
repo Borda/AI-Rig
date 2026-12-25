@@ -64,7 +64,7 @@ def _read_jsonl(path: str) -> list[dict]:
         True
         >>> os.unlink(p)
     """
-    lines = Path(path).read_text(encoding="utf-8").splitlines()
+    lines = Path(path).read_text(encoding="utf-8").split("\n")
     return [json.loads(line) for line in lines if line.strip()]
 
 

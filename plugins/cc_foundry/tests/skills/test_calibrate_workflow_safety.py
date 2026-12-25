@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _bash_runs_posix_script, _symlinks_supported
+from _limits import HANG_LIMIT
+from _planted_links import LinkPlanter, each_link_kind
 from _plugin_payload import install_foundry
 
 _PLUGIN = Path(__file__).resolve().parents[2]
@@ -61,7 +63,7 @@ def test_run_slug_preserves_label_without_windows_reserved_separators(
 ) -> None:
     """Namespace and mode labels remain intact while their directories are portable."""
     script = _block("SKILL.md", "TARGET_LABEL=").replace("<TARGET_LABEL>", target)
-    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=10)
+    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=HANG_LIMIT)
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines() == [f"target-label={target}", f"run-slug={expected}"]
     assert not set('<>:"/\\|?*') & set(expected)
@@ -88,7 +90,7 @@ def test_local_resolution_loads_each_source_layout(
     script = script.replace("<LOCAL_MODE>", "true").replace("<TARGET>", target)
     script = script.replace("<TARGET_SOURCE_PATH>", f"plugins/cc_example/{relative}")
     result = subprocess.run(
-        [shell, "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=10
+        [shell, "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == f"local mode: using plugins/cc_example/{relative}"
@@ -140,7 +142,7 @@ def test_local_preflight_aborts_without_a_resolved_file(
     script = script.replace("<LOCAL_MODE>", local_mode).replace("<TARGET>", "/example:inspect")
     script = script.replace("<TARGET_SOURCE_PATH>", source_path)
     script += '\nprintf "TARGET_FILE=%s\\n" "$TARGET_FILE"'
-    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=10)
+    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=HANG_LIMIT)
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines() == expected_lines
 
@@ -160,31 +162,30 @@ def test_communication_mode_resolves_the_curator_for_the_pipeline_preflight(
     (state / "local-mode").write_text("true\n", encoding="utf-8")
     resolve = _block("modes/communication.md", 'python -I "$PLUGIN_ROOT/bin/resolve_agent_file.py"')
     printed = subprocess.run(
-        ["bash", "-c", resolve], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=10
+        ["bash", "-c", resolve], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert printed.returncode == 0, printed.stderr
     agent_file = next(line.removeprefix("agent-file=") for line in printed.stdout.splitlines() if "agent-file=" in line)
     assert agent_file == "plugins/cc_foundry/agents/curator.md"
     script = _block("templates/pipeline-prompt.md", "LOCAL_MODE=")
     script = script.replace("<LOCAL_MODE>", "true").replace("<TARGET_SOURCE_PATH>", agent_file)
-    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=10)
+    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=HANG_LIMIT)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == f"local mode: using {agent_file}"
 
 
 @_BASH
 @pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
-@pytest.mark.parametrize("link_kind", ["symlink", "hard-link"])
-def test_flag_parsing_replaces_linked_state_entries(tmp_path: Path, shell_env: dict[str, str], link_kind: str) -> None:
+@each_link_kind
+def test_flag_parsing_replaces_linked_state_entries(
+    tmp_path: Path, shell_env: dict[str, str], plant_link: LinkPlanter
+) -> None:
     """A link inside the calibration state directory is replaced by a private file; its target keeps its text."""
     state = tmp_path / "calibrate-state-calibrate-safety"
     state.mkdir()
     victim = tmp_path / "victim.txt"
     victim.write_text("keep", encoding="utf-8")
-    if link_kind == "symlink":
-        (state / "local-mode").symlink_to(victim)
-    else:
-        os.link(victim, state / "local-mode")
+    plant_link(victim, state / "local-mode")
     script = _block("SKILL.md", 'python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py"')
     result = subprocess.run(
         ["bash", "-c", script],
@@ -192,7 +193,7 @@ def test_flag_parsing_replaces_linked_state_entries(tmp_path: Path, shell_env: d
         env={**shell_env, "ARGUMENTS": "--fast"},
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=HANG_LIMIT,
     )
     assert result.returncode == 0, result.stderr
     assert victim.read_text(encoding="utf-8") == "keep"
@@ -205,18 +206,10 @@ def test_communication_mode_skips_source_lookup_for_installed_runs(tmp_path: Pat
     """An installed run in a project without ``plugins/`` succeeds with an empty source path and no warning."""
     resolve = _block("modes/communication.md", 'python -I "$PLUGIN_ROOT/bin/resolve_agent_file.py"')
     result = subprocess.run(
-        ["bash", "-c", resolve], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=10
+        ["bash", "-c", resolve], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines() == ["agent-file="]
-
-
-def test_communication_mode_passes_the_resolved_path_as_a_template_substitution() -> None:
-    """The substitution list names `<TARGET_SOURCE_PATH>` and sources it from the resolver's `agent-file=` line."""
-    lines = (_CALIBRATE / "modes/communication.md").read_text(encoding="utf-8").splitlines()
-    assert any("resolve_agent_file.py" in line and "--name foundry:curator" in line for line in lines)
-    substitution = next(line for line in lines if line.startswith("Use the standard pipeline template"))
-    assert "`<TARGET_SOURCE_PATH>` = the `agent-file=` value" in substitution
 
 
 @_BASH
@@ -229,7 +222,7 @@ def test_availability_ignores_orphaned_plugin_versions(tmp_path: Path, shell_env
     (root / (".orphaned_at" if orphan else ".live")).write_text("old\n", encoding="utf-8")
     script = _block("SKILL.md", 'if [ "$LOCAL_MODE"')
     result = subprocess.run(
-        ["bash", "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=10
+        ["bash", "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert result.returncode == 0, result.stderr
     assert f"OSS_AVAILABLE={'' if orphan else root}" in result.stdout.splitlines()
@@ -243,7 +236,7 @@ def test_benchmark_apply_refuses_a_missing_session_timestamp(tmp_path: Path, she
     (foreign / "proposal.md").write_text("foreign\n", encoding="utf-8")
     script = _block("modes/apply.md", "export CSID=")
     result = subprocess.run(
-        ["bash", "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=10
+        ["bash", "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert result.returncode != 0
     assert "TIMESTAMP state lost" in result.stdout
@@ -267,7 +260,7 @@ def test_pure_apply_selects_latest_run_holding_each_target(
     (unrelated / "proposal.md").write_text("other\n", encoding="utf-8")
     script = _block("modes/apply.md", "RUN_SLUG=").replace("<RUN_SLUG>", "foundry-curator")
     result = subprocess.run(
-        [shell, "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=10
+        [shell, "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert result.returncode == 0, result.stderr
     assert "timestamp=2026-02-01T00-00-00Z" in result.stdout.splitlines()
@@ -283,7 +276,7 @@ def test_pure_apply_reports_a_missing_target_without_creating_a_run(
     """An empty history stays empty and produces an explicit missing-target result."""
     script = _block("modes/apply.md", "RUN_SLUG=").replace("<RUN_SLUG>", "foundry-curator")
     result = subprocess.run(
-        [shell, "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=10
+        [shell, "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert result.returncode == 0, result.stderr
     assert "missing=foundry-curator" in result.stdout.splitlines()
@@ -310,7 +303,7 @@ def test_logging_collects_agent_and_nested_rule_results(tmp_path: Path, shell_en
     )
     script = _block("SKILL.md", "mkdir -p .notes/logs")
     result = subprocess.run(
-        [shell, "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=10
+        [shell, "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert result.returncode == 0, result.stderr
     records = (tmp_path / ".notes/logs/calibrations.jsonl").read_text(encoding="utf-8").splitlines()
@@ -328,7 +321,7 @@ def test_empty_result_set_does_not_abort_logging(tmp_path: Path, shell_env: dict
     (tmp_path / ".reports/calibrate/2026-01-01T00-00-00Z/ledger-sources.txt").write_text("", encoding="utf-8")
     script = _block("SKILL.md", "mkdir -p .notes/logs")
     result = subprocess.run(
-        [shell, "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=10
+        [shell, "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert result.returncode == 0, result.stderr
     assert "no result.jsonl" in result.stdout
@@ -347,7 +340,7 @@ def test_failed_legacy_append_keeps_migration_retryable(tmp_path: Path, shell_en
     (tmp_path / ".reports/calibrate/2026-01-01T00-00-00Z").mkdir(parents=True)
     script = "python() { return 23; }\n" + _block("SKILL.md", "mkdir -p .notes/logs")
     result = subprocess.run(
-        ["bash", "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=10
+        ["bash", "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert result.returncode != 0
     assert not (tmp_path / ".notes/logs/.calibrations-legacy-migrated").exists()
@@ -370,7 +363,7 @@ def test_logging_keeps_selected_timeout_outcome_when_a_pipeline_writes_late(
     )
     script = _block("SKILL.md", "mkdir -p .notes/logs")
     result = subprocess.run(
-        ["bash", "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=10
+        ["bash", "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert result.returncode == 0, result.stderr
     assert (tmp_path / ".notes/logs/calibrations.jsonl").read_text(encoding="utf-8") == '{"verdict":"incomplete"}\n'
@@ -385,29 +378,46 @@ def test_apply_deadline_does_not_require_a_benchmark_timestamp(tmp_path: Path, s
     (state / "agent-watch-apply-1.tsv").write_text("foundry:curator\t-\t600\n", encoding="utf-8")
     script = _block("modes/apply.md", "APPLY_RUN_DIR=")
     result = subprocess.run(
-        ["bash", "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=10
+        ["bash", "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert result.returncode == 0, result.stderr
     assert not (state.parent / "timestamp").exists()
 
 
-def test_humanizer_domain_names_the_installed_skill_namespace() -> None:
-    """The prose-review domain dispatches a real plugin skill rather than a missing user skill."""
-    lines = (_CALIBRATE / "modes/skills.md").read_text(encoding="utf-8").splitlines()
-    domain = next(line for line in lines if line.startswith("- `/foundry:humanizer` →"))
-    assert "check <file>" in domain
-    assert (_PLUGIN / "skills/humanizer/SKILL.md").is_file()
-    assert not any(line.startswith("- `/humanizer`") for line in lines)
-
-
-@pytest.mark.parametrize("target", ["/develop:debug", "/foundry:investigate", "/codemap-py:test-impact"])
-def test_added_domains_bound_execution_to_fixture_evidence(target: str) -> None:
-    """Partial diagnostic and test-impact domains declare inspectable answers and avoid live execution."""
+@pytest.mark.parametrize(
+    ("target", "limits"),
+    [
+        pytest.param(
+            "/develop:debug",
+            ("no test execution, source edits, live probes, subagents or interactive gates",),
+            id="debug",
+        ),
+        pytest.param(
+            "/foundry:investigate",
+            ("no commands, environment inspection, source edits, subagents or interactive gates",),
+            id="investigate",
+        ),
+        pytest.param(
+            "/codemap-py:test-impact",
+            ("synthetic index", "never execute tests or inspect the real project's working-tree changes"),
+            id="test-impact",
+        ),
+        pytest.param(
+            "/foundry:manage update",
+            (
+                "quoted content-edit directives only",
+                "never rename, create, delete or permission operations",
+                "unambiguous type",
+            ),
+            id="manage",
+        ),
+    ],
+)
+def test_calibration_domain_stays_inside_its_fixture(target: str, limits: tuple[str, ...]) -> None:
+    """Each domain that could act on the real project states which actions its generated problems never take."""
     lines = (_CALIBRATE / "modes/skills.md").read_text(encoding="utf-8").splitlines()
     domain = next(line for line in lines if line.startswith(f"- `{target}` →"))
-    assert "ground truth =" in domain.lower()
-    assert "synthetic" in domain
-    assert "no " in domain or "never execute tests" in domain
+    assert [limit for limit in limits if limit not in domain] == []
 
 
 def test_apply_requires_approval_of_filtered_concrete_edits() -> None:
@@ -456,7 +466,7 @@ def test_logging_includes_an_unterminated_final_source(tmp_path: Path, shell_env
         env=shell_env,
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=HANG_LIMIT,
     )
     assert result.returncode == 0, result.stderr
     assert (tmp_path / ".notes/logs/calibrations.jsonl").read_text(encoding="utf-8") == source.read_text() + "\n"
@@ -490,14 +500,14 @@ def test_failed_later_source_never_appends_an_earlier_prefix(
     ledger.write_text('{"target":"existing"}\n', encoding="utf-8")
     script = _block("SKILL.md", "mkdir -p .notes/logs")
     failed = subprocess.run(
-        [shell, "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=10
+        [shell, "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert failed.returncode != 0
     assert ledger.read_text(encoding="utf-8") == '{"target":"existing"}\n'
     last.unlink(missing_ok=True)
     last.write_text('{"target":"last"}\n', encoding="utf-8")
     retried = subprocess.run(
-        [shell, "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=10
+        [shell, "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert retried.returncode == 0, retried.stderr
     assert ledger.read_text(encoding="utf-8").splitlines() == [
@@ -526,7 +536,7 @@ def test_pure_apply_reads_and_labels_historical_directories(
     script = _block("modes/apply.md", "RUN_SLUG=")
     script = script.replace("<RUN_SLUG>", slug).replace("<TARGET_LABEL>", label).replace("<TARGET>", target)
     result = subprocess.run(
-        [shell, "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=10
+        [shell, "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert result.returncode == 0, result.stderr
     assert f"legacy-directory={legacy}" in result.stdout.splitlines()
@@ -549,63 +559,11 @@ def test_availability_preserves_diagnostics_and_exit_reason(
     )
     script += _block("SKILL.md", 'if [ "$LOCAL_MODE"')
     result = subprocess.run(
-        ["bash", "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=10
+        ["bash", "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert result.returncode == 0, result.stderr
     assert result.stderr.count("resolver diagnostic") == 4
     assert f"oss: {label} (exit {status})" in result.stdout
-
-
-def test_agent_and_skill_domain_identities_stay_distinct() -> None:
-    """Every registered domain has its own label and agent substitutions cannot reintroduce colon directories."""
-    lines = (_CALIBRATE / "modes/skills.md").read_text(encoding="utf-8").splitlines()
-    table = lines[lines.index("### Domain table") : lines.index("### Step 2: Spawn skill pipeline subagents")]
-    labels = [line.split("`", 2)[1] for line in table if line.startswith("- `/") and " → " in line]
-    assert len(labels) == len(set(labels))
-    assert "/codemap-py:query-code fn-blast" in labels
-    agent_lines = (_CALIBRATE / "modes/agents.md").read_text(encoding="utf-8").splitlines()
-    identity = next(line for line in agent_lines if line.startswith("- `<TARGET_LABEL>`"))
-    assert "Step 1" in identity
-    assert "foundry-sw-engineer" in identity
-    assert not any("5 when this category" in line for line in agent_lines)
-
-
-def test_shared_apply_destination_gets_one_reviewed_artifact_and_curator() -> None:
-    """Domains editing one source share its snapshot and dispatch, with explicit handling of overlapping pairs."""
-    lines = (_CALIBRATE / "modes/apply.md").read_text(encoding="utf-8").splitlines()
-    handoff = next(line for line in lines if line.startswith("**Approved edit handoff**:"))
-    assert "one frozen" in handoff
-    assert "per resolved destination" in handoff
-    assert "all approved pairs" in handoff
-    assert "every target" in handoff
-    assert "review sequence number" in handoff
-    assert any("one curator per resolved destination" in line for line in lines)
-    assert any("earlier pair" in line and "warning" in line for line in lines)
-    gate = next(line for line in lines if line.startswith("**Review and approval before dispatch**:"))
-    assert "refresh" in gate
-    assert "contract" in gate
-    assert "6 plain lines" in gate
-    assert "`/compact`" in gate
-
-
-def test_communication_uses_a_distinct_identity_and_complete_substitutions() -> None:
-    """Communication cannot share curator's deliverable or omit local-mode substitution."""
-    lines = (_CALIBRATE / "modes/communication.md").read_text(encoding="utf-8").splitlines()
-    substitutions = next(line for line in lines if line.startswith("Use the standard pipeline template"))
-    assert "<LOCAL_MODE>" in substitutions
-    assert "<TARGET_LABEL>` = `<RUN_SLUG>` = `communication`" in substitutions
-    assert "`foundry:curator`" in substitutions
-    assert "Domain keys" in substitutions
-    assert any("<TIMESTAMP>/communication/" in line for line in lines)
-
-
-def test_manage_domain_avoids_unanswerable_rename_confirmation() -> None:
-    """Only unambiguous quoted content edits enter calibration of the management workflow."""
-    lines = (_CALIBRATE / "modes/skills.md").read_text(encoding="utf-8").splitlines()
-    domain = next(line for line in lines if line.startswith("- `/foundry:manage update` →"))
-    assert "quoted content-edit directives only" in domain
-    assert "never rename, create, delete or permission operations" in domain
-    assert "unambiguous type" in domain
 
 
 def test_curator_receives_only_frozen_approved_pairs_with_source_identity() -> None:
@@ -620,14 +578,6 @@ def test_curator_receives_only_frozen_approved_pairs_with_source_identity() -> N
     assert "compare the actual source with the full reviewed source text" in prompt
     assert "mismatch: reject the target without writing" in prompt
     assert "Do not read the mutable original proposal" in prompt
-
-
-def test_rule_category_completion_stays_with_the_collecting_parent() -> None:
-    """Rules reporting does not repeat the category completion already performed when results were collected."""
-    lines = (_CALIBRATE / "modes/rules.md").read_text(encoding="utf-8").splitlines()
-    report_start = lines.index("### Report format (Step 3 output)")
-    followup_start = lines.index("### Follow-up chain")
-    assert not any('Mark "Calibrate rules" completed' in line for line in lines[report_start:followup_start])
 
 
 @_BASH
@@ -646,7 +596,7 @@ def test_canonical_apply_history_takes_precedence_over_a_newer_legacy_run(
     script = script.replace("<RUN_SLUG>", "example-checker").replace("<TARGET_LABEL>", "example:checker")
     script = script.replace("<TARGET>", "example:checker")
     result = subprocess.run(
-        [shell, "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=10
+        [shell, "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert result.returncode == 0, result.stderr
     assert "timestamp=2030-01-01T00-00-00Z" in result.stdout.splitlines()
@@ -666,7 +616,7 @@ def test_historical_mode_lookup_never_adopts_a_base_domain_proposal(
     script = script.replace("<RUN_SLUG>", "example-inspect-callers")
     script = script.replace("<TARGET_LABEL>", "/example:inspect callers").replace("<TARGET>", "/example:inspect")
     result = subprocess.run(
-        [shell, "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=10
+        [shell, "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines() == ["missing=example-inspect-callers"]

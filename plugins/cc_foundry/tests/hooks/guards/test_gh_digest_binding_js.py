@@ -16,10 +16,11 @@ from pathlib import Path
 import pytest
 from _guard_corpus import HOOKS_DIR, new_checkout
 from _hook_env import _clean_env, _symlinks_supported
+from _limits import HANG_LIMIT
 
 STORE = HOOKS_DIR / "lib" / "approval-store.js"
 
-pytestmark = pytest.mark.skipif(
+_requires_node_and_git = pytest.mark.skipif(
     shutil.which("node") is None or shutil.which("git") is None, reason="node and git are required"
 )
 
@@ -32,12 +33,13 @@ def _binding(command: str, cwd: Path) -> dict:
         capture_output=True,
         encoding="utf-8",
         check=True,
-        timeout=30,
+        timeout=HANG_LIMIT,
         env=_clean_env(),
     )
     return json.loads(out.stdout)
 
 
+@_requires_node_and_git
 @pytest.mark.skipif(not _symlinks_supported(), reason="symlinks need privileges on this host")
 def test_digest_follows_the_file_a_symlinked_path_opens(tmp_path: Path) -> None:
     """``link/../body.md`` names the file beside the link target; changing that file changes the binding."""
@@ -54,6 +56,7 @@ def test_digest_follows_the_file_a_symlinked_path_opens(tmp_path: Path) -> None:
     assert before["files_sha256"] is None or before["files_sha256"] != after["files_sha256"]
 
 
+@_requires_node_and_git
 def test_source_directory_binding_follows_its_commits(tmp_path: Path) -> None:
     """A ``--source`` directory's binding changes when a commit lands there after the approval."""
     checkout = new_checkout(tmp_path)
@@ -61,7 +64,11 @@ def test_source_directory_binding_follows_its_commits(tmp_path: Path) -> None:
     before = _binding(command, checkout)
     env = _clean_env(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@e", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@e")
     subprocess.run(
-        ["git", "commit", "-q", "--allow-empty", "-m", "after approval"], cwd=checkout, env=env, check=True, timeout=30
+        ["git", "commit", "-q", "--allow-empty", "-m", "after approval"],
+        cwd=checkout,
+        env=env,
+        check=True,
+        timeout=HANG_LIMIT,
     )
     after = _binding(command, checkout)
     assert before["files_sha256"] is None or before["files_sha256"] != after["files_sha256"]

@@ -1,27 +1,25 @@
-"""Tests for ``bin/check_agent_waits.py`` and the repository-wide no-polling, no-bookkeeping-turn contract.
+"""Tests for ``bin/check_agent_waits.py``, the checker behind the no-polling, no-bookkeeping-turn rule.
 
-The checker is the enforcement point for the rule that waiting on a spawned agent is never a tool call and that task
-bookkeeping never takes a turn of its own. The last tests run it over every plugin in the repository, so a skill in any
-plugin that starts prescribing ``ScheduleWakeup``, a fixed-interval poll, or a standalone ``TaskUpdate`` turn fails CI.
+Waiting on a spawned agent is never a tool call and task bookkeeping never takes a turn of its own. The ``check-agent-
+waits`` pre-commit hook runs the checker over every plugin; these tests prove what it reports.
 """
 
 from __future__ import annotations
 
+import errno
+from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 import check_agent_waits
 import pytest
 
 
-@pytest.mark.timeout(3)
+@pytest.mark.timeout(30)
 @pytest.mark.parametrize("prefix", ["every 1 min ", "-newer "])
 def test_repeated_poll_prefixes_have_bounded_classification_time(prefix: str) -> None:
     """Repeated incomplete polling clauses cannot force a fresh suffix scan at every prefix."""
-    assert check_agent_waits.classify(prefix * 20000) is None
-
-
-REPO_ROOT = Path(__file__).resolve().parents[5]
-FOUNDRY = REPO_ROOT / "plugins" / "cc_foundry"
+    assert check_agent_waits.classify(prefix * 100000) is None
 
 
 class TestClassify:
@@ -89,55 +87,6 @@ class TestMain:
         agent.parent.mkdir(parents=True)
         agent.write_text("Never use ScheduleWakeup.\n", encoding="utf-8")
         assert check_agent_waits.main(["--scan-dir", str(tmp_path)]) == 0
-
-
-def test_every_plugin_is_free_of_agent_polling_and_bookkeeping_turns(capsys: pytest.CaptureFixture[str]) -> None:
-    """No skill or agent in any plugin prescribes a waiting tool, a fixed-interval poll, or a bookkeeping-only turn.
-
-    This is the standing enforcement of the user's decision: a new instruction anywhere under ``plugins/`` that
-    reintroduces polling fails here, with the offending path and line in the output.
-    """
-    code = check_agent_waits.main(["--scan-dir", str(REPO_ROOT / "plugins")])
-    assert code == 0, capsys.readouterr().out
-
-
-@pytest.mark.parametrize(
-    "relative",
-    [
-        "skills/audit/SKILL.md",
-        "skills/brainstorm/SKILL.md",
-        "skills/calibrate/SKILL.md",
-        "skills/create/SKILL.md",
-        "skills/distill/modes/executables.md",
-        "skills/distill/modes/external.md",
-        "skills/distill/modes/memory.md",
-        "skills/distill/modes/prune.md",
-        "skills/investigate/SKILL.md",
-        "skills/manage/SKILL.md",
-    ],
-)
-def test_foundry_spawn_sites_use_the_shared_deadline_protocol(relative: str) -> None:
-    """Every foundry file that spawns agents arms deadlines through the shared protocol, not its own wait logic.
-
-    Each listed skill or mode file spawns agents; it must name the shared protocol document and the ``agent-watch-``
-    deadline file it writes, so a stalled agent is surfaced by the same mechanism everywhere.
-    """
-    text = (FOUNDRY / relative).read_text(encoding="utf-8")
-    assert ("agent-spawn-protocol.md" in text, "agent-watch-" in text) == (True, True)
-
-
-def test_scoped_rerun_reads_freshness_from_nested_index() -> None:
-    """The review loop trusts a test-impact scope only via the nested ``index`` freshness fields, then reruns in full.
-
-    ``codemap-py query test-impact`` puts ``stale`` and ``query_complete`` under ``payload["index"]``; reading them at
-    the top level finds nothing and trusts a stale index. A clean scoped cycle must still end with one full run. The
-    prose is compared with whitespace collapsed, so reflowing a paragraph never breaks the assertion.
-    """
-    path = FOUNDRY / "skills" / "_shared" / "progressive-review-loop.md"
-    text = " ".join(path.read_text(encoding="utf-8").split())
-    assert "`index.stale` is false and `index.query_complete` is true" in text
-    assert "never at the top level" in text
-    assert "run the full quality stack (its directory-wide pytest line, the repository's own settings) once" in text
 
 
 class TestSilentTimeouts:
@@ -253,3 +202,45 @@ class TestMissingRideRules:
 
         assert check_agent_waits.main(["--scan-dir", str(tmp_path)]) == 1
         assert f"standalone-in-progress: {skill.as_posix()}:2:" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("detect", "text"),
+    [
+        pytest.param(
+            check_agent_waits.silent_timeouts, 'Agent(subagent_type="x:y", prompt="go")\n', id="silent-timeout"
+        ),
+        pytest.param(check_agent_waits.missing_ride_rules, "Call TaskCreate(step) first.\n", id="missing-ride-rule"),
+    ],
+)
+class TestSkillEvidence:
+    """Both per-skill checks weigh the readable files of real skills only."""
+
+    def test_shared_directory_is_no_skill(
+        self, tmp_path: Path, detect: Callable[[list[Path]], list[check_agent_waits.Finding]], text: str
+    ) -> None:
+        """A ``_shared`` document that shows a spawn or a task call is loaded by skills, so it is not judged alone."""
+        shared = tmp_path / "demo" / "skills" / "_shared" / "protocol.md"
+        shared.parent.mkdir(parents=True)
+        shared.write_text(text, encoding="utf-8")
+        assert detect([shared]) == []
+
+    def test_unreadable_file_keeps_sibling_finding(
+        self, tmp_path: Path, detect: Callable[[list[Path]], list[check_agent_waits.Finding]], text: str
+    ) -> None:
+        """A file that vanished after collection neither stops the scan nor clears its skill."""
+        skill = _task_skill(tmp_path, text)
+        assert [finding.path for finding in detect([skill.parent / "gone.md", skill])] == [skill.parent.as_posix()]
+
+
+@mock.patch.object(Path, "read_text", autospec=True, side_effect=PermissionError(errno.EACCES, "denied"))
+def test_unreadable_file_is_reported_once(
+    mock_read: mock.MagicMock, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A skill the host refuses to open fails the run with one finding, although four scans want its text."""
+    skill = _task_skill(tmp_path, "Just prose.\n")
+
+    assert check_agent_waits.main(["--scan-dir", str(tmp_path)]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 1
+    assert lines[0].startswith(f"unreadable: {skill.as_posix()}:0: cannot read")

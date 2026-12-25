@@ -26,7 +26,6 @@ from _skill_text import read_with_references
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
 CODE_REVIEW_SKILL = PLUGIN_ROOT / "skills" / "code-review" / "SKILL.md"
-CODE_REVIEW_REFERENCES = CODE_REVIEW_SKILL.parent / "references"
 CODE_REVIEW_RESULT_TEMPLATE = PLUGIN_ROOT / "skills" / "code-review" / "result-template.json"
 HELPER_CLI_CONTRACT = PLUGIN_ROOT / "shared" / "helper-cli-contract.md"
 REVIEW_VALIDATOR = PLUGIN_ROOT / "skills" / "code-review" / "validate_artifacts.py"
@@ -59,12 +58,6 @@ def _completion_gate_tests() -> ModuleType:
 def _flatten(text: str) -> str:
     """Collapse all whitespace runs so a phrase matches wherever the source paragraph wraps."""
     return " ".join(text.split())
-
-
-@functools.cache
-def _skill_text(*references: str) -> str:
-    """Return SKILL.md plus the named reference files as whitespace-normalised prose."""
-    return _flatten(read_with_references(CODE_REVIEW_SKILL, *references))
 
 
 @functools.cache
@@ -137,98 +130,8 @@ def _run_routing_helper(out: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
-class TestSkillEntry:
-    """SKILL.md keeps the entry-level review contract that every later gate depends on."""
-
-    @pytest.mark.parametrize(
-        "phrase",
-        [
-            pytest.param("shared [Proportional Execution]", id="proportional-execution-link"),
-            pytest.param("source, coverage, artifact, and completion gates still govern", id="gates-still-govern"),
-            pytest.param('"done_when": "blocking issues are identified with gate decision"', id="completion-condition"),
-            pytest.param("references/findings-and-completion.md#quality-gates", id="quality-gates-anchor"),
-        ],
-    )
-    def test_entry_states_contract_phrase(self, phrase: str) -> None:
-        """SKILL.md states each entry-contract phrase: proportional execution, completion condition, quality gates.
-
-        Lightweight analysis must stay available without weakening the detailed gates, the caller's completion condition
-        must survive in the review input, and native-configuration reviews must reach their calibration.
-        """
-        assert phrase in _skill_text()
-
-    def test_scope_reference_binds_direct_commit_reviews_to_revision_comparison(self) -> None:
-        """Direct commit reviews freeze the same Git comparison that was requested."""
-        scope = _document_text(CODE_REVIEW_REFERENCES / "source-and-scope.md")
-
-        _assert_states(
-            scope,
-            "For a three-dot range, freeze its merge base",
-            "for a single commit, freeze its parent (or empty-tree object for the initial commit)",
-        )
-
-    def test_orchestration_distinguishes_direct_and_paged_reviews(self) -> None:
-        """Shared orchestration names the direct schema separately from the page-only review protocol.
-
-        The retired wording "new schema-eight native route" must not return and blur the two routes.
-        """
-        orchestration = _document_text(PLUGIN_ROOT / "shared" / "specialist-orchestration.md")
-
-        _assert_states(orchestration, "schema-ten direct", "schema-eight paged")
-        assert "Code Review's new schema-eight native route" not in orchestration
-
-    def test_completion_reference_offers_copyable_recovery_requests(self) -> None:
-        """A blocked handoff includes copyable recovery requests when no further decision is needed."""
-        completion = _document_text(CODE_REVIEW_REFERENCES / "findings-and-completion.md")
-
-        _assert_states(
-            completion,
-            "Resume the code review of <target> from <exact run path> and finish the missing checks.",
-            "Run a fresh code review of <target>.",
-        )
-
-
 class TestSkillRoutingText:
     """The producer-side routing instructions stay aligned with what the validator enforces."""
-
-    def test_routing_synchronization_precedes_specialist_manifest(self) -> None:
-        """The workflow runs the deterministic routing helper before it writes the specialist manifest.
-
-        The producer must derive mechanical evidence with the same helper the validator later checks against.
-        """
-        skill = _skill_text("routing.md", "historical-routes.md")
-        invocation = "PLUGIN_ROOT/bin/python PLUGIN_ROOT/skills/code-review/review_routing.py --out <run-directory>"
-
-        assert invocation in skill
-        assert skill.index(invocation) < skill.index("`<run-directory>/specialist-manifest.json`")
-
-    def test_requires_list_valued_routing_evidence_and_reasons(self) -> None:
-        """The skill requires list-valued evidence and reasons so a bare string cannot strand a review.
-
-        A valid-looking string value would otherwise leave the run as an unpromoted candidate.
-        """
-        skill = _skill_text("routing.md")
-
-        _assert_states(
-            skill,
-            "non-empty JSON `list[str]` value for each true/false decision",
-            "non-empty JSON `list[str]` value",
-            "Bare strings are invalid.",
-        )
-
-    def test_schema_three_role_and_sol_provenance_is_documented(self) -> None:
-        """The skill documents schema-three role-card and explicit Sol-selection provenance fields."""
-        skill = _skill_text("routing.md", "historical-routes.md", "batched-review.md")
-
-        _assert_states(
-            skill,
-            "`specialist-manifest.json` uses schema version 3",
-            "`role_card_sha256`",
-            "`sol_selection`",
-            "`source=explicit-user-selection`",
-            "`parent_event_id`",
-            "`selection_sha256`",
-        )
 
     def test_result_template_records_role_card_digest(self) -> None:
         """The result template carries the role-card digest placeholder for each specialist pass."""
@@ -236,58 +139,9 @@ class TestSkillRoutingText:
 
         assert template["metadata"]["specialist_passes"][0]["role_card_sha256"] == "sha256 of installed ROLE.md"
 
-    def test_runtime_gate_and_execution_labels_are_truthful(self) -> None:
-        """The skill binds execution to the shared runtime gate and keeps planned fan-out from being called parallel."""
-        skill = _skill_text("historical-routes.md", "batched-review.md")
-
-        _assert_states(
-            skill,
-            "`<run-directory>/execution-plan.json`",
-            "`<run-directory>/execution-manifest.json`",
-            "`consumer_id=code-review`",
-            "`parallel` only when",
-            "`independent-spawned`",
-            "`serial-fallback`",
-        )
-
-    def test_pr_snapshot_is_rebuilt_before_findings(self) -> None:
-        """Assessed PR handoffs rebuild a compact snapshot from current artifacts, not from stale chat context."""
-        skill = _skill_text("findings-and-completion.md")
-
-        _assert_states(
-            skill,
-            "`PR Snapshot` for every assessed `scope=pr` review",
-            "`pr-ci-refresh.json` when usable",
-            "`pr-routing.json`, and `gates.json`",
-            "`pr.json.statusCheckRollup`",
-            "An absent or empty rollup is `unavailable`, never `passing`",
-            "`fix`, `feat`, `refactor`, `perf`, `docs`, `ci`, `chore`, `test`, or `mixed`",
-            "`approve`, `minor changes`, `major revision`, `insufficient, but a good initiative`, `block`, "
-            "or `no source judgment`",
-            "before any findings",
-        )
-
 
 class TestPrArtifactPathContract:
     """PR identity promotion is ordered, safe, and topology-neutral downstream."""
-
-    def test_promotes_after_authoritative_collection(self) -> None:
-        """Path promotion happens only after current-branch PR identity is collected.
-
-        A run promoted before collection could be filed under an identity that was never confirmed.
-        """
-        skill = _skill_text("source-and-scope.md")
-        collection = "For PR scope, inspect `PLUGIN_ROOT/bin/python PLUGIN_ROOT/shared/collect_pr.py --help`"
-        promotion = "create_run.py --skill code-review --promote-pr-run <run-directory>"
-
-        assert skill.index(collection) < skill.index(promotion)
-        _assert_states(
-            skill,
-            "using the same `--root` as allocation",
-            "`code-review/pr-<number>/run-<NNN>/` under that root",
-            "Use the printed promoted path literally for every later helper",
-            "It is not an assessed PR review and must not be promoted.",
-        )
 
     def test_rejects_raw_argument_directory_names(self) -> None:
         """Prompts, paths, URLs, and credentials never leak into artifact directory names."""

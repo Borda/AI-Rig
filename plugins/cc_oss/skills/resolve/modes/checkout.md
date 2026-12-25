@@ -28,14 +28,14 @@ When skipping: `TaskUpdate(task_id=TASK_CHECKOUT, status="deleted")`, `TaskUpdat
 **Branch-safety pre-check** — must run BEFORE `gh pr checkout` so a wrong-branch commit is impossible (per `git-commit.md` Gate 2). Verify PR's `headRefName` isn't repo's default branch — `gh pr checkout` of a same-repo PR whose HEAD = default branch would land on default; any later commit (Step 8) would violate Gate 2. One block, in order: the pre-check (`resolve_pr_refs.py`), the `gh` check + checkout + same-branch verify, then the `FORK_REMOTE`/`PR_REF` derivation for Step 10. Every hard `exit 1` ends the whole block, so a failed stage never reaches the next:
 
 ```bash
-# timeout: 45000
+# timeout: 330000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r PR_NUMBER < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" 2>/dev/null || PR_NUMBER=""
 case "$PR_NUMBER" in ''|n/a|*[!0-9]*) echo "! BLOCKED — Step 4 PR number sentinel missing or invalid; refusing checkout"; exit 1 ;; esac
 IFS= read -r _RR_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || _RR_DIR=""
 [ -n "$_RR_DIR" ] && [ -f "$_RR_DIR/run-record.json" ] || { echo "! BLOCKED — Step 4 needs the intake run record; refusing checkout"; exit 1; }
-python -I "$PLUGIN_ROOT/bin/resolve_pr_refs.py" --pr "$PR_NUMBER" || exit $?  # timeout: 15000
+python -I "$PLUGIN_ROOT/bin/resolve_pr_refs.py" --pr "$PR_NUMBER" || exit $?  # timeout: 255000
 # gh = hard prereq: gh pr checkout has no fallback path
 command -v gh >/dev/null 2>&1 || { echo "! BLOCKED — gh CLI required; install: https://cli.github.com"; exit 1; }
 # resolve_pr_refs.py persisted these sentinels; a child process cannot export them

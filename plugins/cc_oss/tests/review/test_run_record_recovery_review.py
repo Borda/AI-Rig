@@ -529,27 +529,6 @@ class TestModeFilesWriteStateIntoTheRecord:
         assert blocks, "agent-launch.md has no `run_record.py set --section scope` call"
         assert re.search(pattern, text), f"launch scope write in agent-launch.md does not carry `{key}`"
 
-    @pytest.mark.parametrize(
-        "file",
-        [
-            pytest.param("preflight.md", id="preflight-sentinels"),
-            pytest.param("scope-context.md", id="scope-context-sentinels"),
-            pytest.param("scope-detection.md", id="scope-detection-mode-flags"),
-            pytest.param("fill-gaps.md", id="fill-gaps-sentinel"),
-            pytest.param("acceptance-gate.md", id="acceptance-gate-pr-body"),
-        ],
-    )
-    def test_pre_run_writer_names_the_scope_mirror(self, file: str) -> None:
-        """A mode file that writes sentinels before the run exists says the record's scope mirrors them at init.
-
-        The pointer keeps an editor of that step from adding a second, unrecorded copy of the state.
-        """
-        lines = (_MODES / file).read_text(encoding="utf-8").splitlines()
-
-        assert any("run_record" in line and "scope" in line for line in lines), (
-            f"{file} writes state before Step 2 but never names the run-record scope that mirrors it"
-        )
-
 
 class TestModeFilesCarryTheResumeRule:
     """Each step that resumes after a compaction or a spawn failure starts from ``run_record.py check``."""

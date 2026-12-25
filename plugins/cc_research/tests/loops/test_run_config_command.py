@@ -25,7 +25,7 @@ def _run(tmp_path: Path, config: object, *arguments: str) -> subprocess.Complete
         text=True,
         capture_output=True,
         check=False,
-        timeout=10,
+        timeout=60,
     )
 
 
@@ -81,7 +81,7 @@ def test_legacy_state_executes_explicit_override(tmp_path: Path, kind: str) -> N
         text=True,
         capture_output=True,
         check=False,
-        timeout=10,
+        timeout=60,
     )
 
     assert result.returncode == 7
@@ -100,7 +100,7 @@ def test_legacy_state_without_override_is_rejected(tmp_path: Path, kind: str) ->
         text=True,
         capture_output=True,
         check=False,
-        timeout=10,
+        timeout=60,
     )
 
     assert result.returncode == 2
@@ -131,10 +131,14 @@ def test_invalid_metric_timeout_is_rejected(tmp_path: Path, timeout: object) -> 
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="host lacks process-group termination")
 def test_metric_timeout_returns_124_and_stops_child(tmp_path: Path) -> None:
-    """A process-group timeout prevents a background child from producing later output."""
+    """A process-group timeout prevents a background child from producing later output.
+
+    The child sleeps far past the one-second limit and past this test's own limit, so a slow machine cannot let it
+    finish first, and a child that survives the kill holds the output pipe open and fails the test.
+    """
     result = _run(
         tmp_path,
-        {"metric_cmd": "(sleep 4; printf 'survived') & wait", "metric_timeout_sec": 1},
+        {"metric_cmd": "(sleep 120; printf 'survived') & wait", "metric_timeout_sec": 1},
         "--kind",
         "metric",
     )
@@ -189,7 +193,7 @@ def test_fifo_state_is_rejected_before_opening(tmp_path: Path) -> None:
         text=True,
         capture_output=True,
         check=False,
-        timeout=30,
+        timeout=60,
     )
 
     assert result.returncode == 2

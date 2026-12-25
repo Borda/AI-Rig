@@ -29,9 +29,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import _index_identity as ii
-import _runtime_log as rl
 import _rwgate as rw
 import pytest
+from codemap_py import telemetry
 
 _BIN = Path(__file__).resolve().parents[2] / "bin"
 SCAN_INDEX = _BIN / "scan-index"
@@ -280,20 +280,6 @@ class TestResolveIndex:
         assert ident.index_path == occupant
         assert json.loads(occupant.read_text())["scan_root"] == str(other.resolve())
 
-    def test_split_index_roots_diagnostic(self, tmp_path: Path) -> None:
-        """Two different index paths produce ``split_index_roots``; identical paths produce none.
-
-        The diagnostic tells a consumer its probe and the provider are reading different indexes.
-        """
-        a = ii.resolve_index(root=tmp_path / "a")
-        b = ii.resolve_index(root=tmp_path / "b")
-
-        diag = ii.diagnose_split_index_roots(a.index_path, b.index_path)
-
-        assert diag is not None
-        assert diag.code == ii.SPLIT_INDEX_ROOTS
-        assert ii.diagnose_split_index_roots(a.index_path, a.index_path) is None
-
 
 @dataclass(frozen=True, slots=True)
 class _BuiltIndex:
@@ -367,18 +353,26 @@ class TestBuiltIndexReuse:
 
     @pytest.mark.parametrize("runtime", ["claude", "codex"])
     def test_delegated_read_writes_per_runtime_log(
-        self, built_index: _BuiltIndex, project: Path, tmp_path: Path, runtime: str
+        self,
+        built_index: _BuiltIndex,
+        project: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        runtime: str,
     ) -> None:
         """A runtime's delegated read writes its own runtime-scoped delegation log file.
 
-        The gated read and the ``reused_index`` log record are the pair a delegating runtime performs; the record must
-        land under that runtime's own subtree of the log root.
+        The gated read and the CLI telemetry record are the pair a delegating runtime performs; the record must land
+        under that runtime's own subtree of the log root.
         """
         log_root = tmp_path / "logs"
+        monkeypatch.setenv("CODEMAP_LOG_DIR", str(log_root))
+        monkeypatch.setenv("CODEMAP_RUNTIME", runtime)
+        monkeypatch.setenv({"claude": "CLAUDE_CODE_SESSION_ID", "codex": "CODEX_THREAD_ID"}[runtime], "deleg")
 
         with rw.read_index(built_index.ident.index_path, timeout=5):
             pass
-        rl.write_log(runtime, {"event": "reused_index"}, session="deleg", root=project, override=str(log_root))
+        telemetry.log_cli("central", [], {}, 0.0, root=project)
 
         assert (log_root / runtime / "cli_deleg.jsonl").is_file()
 

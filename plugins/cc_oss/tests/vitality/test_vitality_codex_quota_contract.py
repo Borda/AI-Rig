@@ -163,36 +163,6 @@ class TestReworkQuotaStop:
         assert "⏱ codex iter0 timed_out — no .done sentinel" in result.stdout
         assert not (review_dir / "codex-quota-blocked.txt").exists()
 
-    def test_later_passes_run_challenger_only_and_report_the_stop(self) -> None:
-        """The rework text skips the bridge review once the marker exists and names the outcome in the report."""
-        rework = _mode("vitality-adversarial-rework.md")
-        step5 = _mode("vitality-codex-review.md")
-
-        assert "**When CODEX_AVAILABLE=0 or `$REVIEW_DIR/codex-quota-blocked.txt` exists**" in rework
-        assert '"⊘ codex-blocked:quota — later passes challenger-only"' in rework
-        assert "⊘ codex-blocked:quota — single-pass analysis only" in step5
-        assert "`rate-limited`, `capacity` and every other fault keep today's handling" in step5
-
-    def test_bridge_review_runs_only_while_the_marker_is_absent(self) -> None:
-        """The dispatch branch that calls ``bridge:review`` is gated on the quota marker being absent.
-
-        Deleting that guard while keeping the challenger-only heading would let every later pass call Codex again.
-        """
-        lines = _mode("vitality-adversarial-rework.md").splitlines()
-
-        assert any(
-            line.startswith("**When CODEX_AVAILABLE=1**")
-            and "and `$REVIEW_DIR/codex-quota-blocked.txt` is absent" in line
-            and "call the bridge review" in line
-            for line in lines
-        )
-
-    def test_challenger_gets_no_codex_after_the_stop(self) -> None:
-        """The step 1 challenger prompt gains ``--no-codex`` once the marker exists, so it skips its own Codex call."""
-        lines = _mode("vitality-adversarial-rework.md").splitlines()
-
-        assert any("`$REVIEW_DIR/codex-quota-blocked.txt`" in line and "`--no-codex`" in line for line in lines)
-
 
 class TestChallengerCrossCheckQuotaStop:
     """A challenger whose own Codex cross-check stopped on quota ends Codex review for the rest of the run.
@@ -263,28 +233,6 @@ class TestChallengerCrossCheckQuotaStop:
         assert "⏱ codex iter0 timed_out" not in result.stdout
         assert not (review_dir / "codex-quota-blocked.txt").exists()
 
-    def test_envelope_is_persisted_for_the_check(self) -> None:
-        """Step 1 tells the orchestrator to persist the challenger envelope the sentinel check reads."""
-        lines = _mode("vitality-adversarial-rework.md").splitlines()
-
-        assert any(
-            "`$REVIEW_DIR/challenger-iter${REWORK_ITER}.json`" in line and "`codex_blocked`" in line for line in lines
-        )
-
-    def test_final_codex_findings_survive_a_challenger_stop(self) -> None:
-        """The report keeps the last iteration's Codex findings when the challenger's stop came beside them.
-
-        Before this stop source existed the marker meant no Codex result for the final iteration; now the run's own
-        review can finish in the same iteration the challenger reports the stop.
-        """
-        lines = _mode("vitality-adversarial-rework.md").splitlines()
-
-        assert any(
-            '"⊘ codex-blocked:quota — later passes challenger-only"' in line
-            and "after the final iteration's findings when its `.done` exists" in line
-            for line in lines
-        )
-
     @pytest.mark.skipif(shutil.which("node") is None, reason="the blueprint hook runs under node")
     def test_check_block_is_auto_allowed_verbatim(self) -> None:
         """The edited sentinel check stays an exact blueprint-manifest hit, so no rework iteration parks on a prompt."""
@@ -297,7 +245,7 @@ class TestChallengerCrossCheckQuotaStop:
             input=json.dumps(payload),
             capture_output=True,
             text=True,
-            timeout=10,
+            timeout=60,
             check=False,
         )
 

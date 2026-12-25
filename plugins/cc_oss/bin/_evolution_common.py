@@ -9,8 +9,8 @@ Contents:
 * **Versions** - :func:`parse_version` accepts PEP 440 and SemVer tags (optional ``v`` prefix) and returns a
   :class:`Version` with a total sort key; pre-releases are detected from the parsed version, never by substring.
 * **Identities** - :func:`entry_ids` builds ``<release>/<entry-hash>`` identifiers with ``~2``, ``~3`` occurrence
-  suffixes; :func:`commit_id`, :func:`pr_id`, :func:`patch_set_id` cover heuristic rows and columns; pseudo-column
-  identifiers come from :func:`pre_window_id`, :func:`non_feature_id` and :data:`RESIDUE_COLUMNS`.
+  suffixes; :func:`commit_id` covers heuristic single-commit rows and columns; pseudo-column identifiers come from
+  :func:`pre_window_id`, :func:`non_feature_id` and :data:`RESIDUE_COLUMNS`.
 * **Records** - frozen field lists for every store file (:data:`RECORD_FIELDS`) and :func:`check_record`.
 * **Hashing** - :func:`canonical_json`, :func:`fingerprint`, :func:`digest_lines`.
 * **Store I/O** - :func:`read_jsonl` (drops a torn last line), :func:`last_by_key`, :func:`repair_tail`,
@@ -359,16 +359,6 @@ def entry_ids(release: str, texts: list[str]) -> list[str]:
 def commit_id(patch_id: str) -> str:
     """Return the heuristic identity of a single-commit row or column."""
     return f"commit/{patch_id}"
-
-
-def pr_id(number: int) -> str:
-    """Return the heuristic identity of a PR-linked column."""
-    return f"pr/{number}"
-
-
-def patch_set_id(patch_ids: list[str]) -> str:
-    """Return the identity of a commit-only column from its patch-id set (order-independent)."""
-    return f"commit/{sha256_text(','.join(sorted(set(patch_ids))))[:16]}"
 
 
 def pre_window_id(release: str | None) -> str:

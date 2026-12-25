@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from unittest import mock
 
 import find_judge_verdict as judge
 import pytest
@@ -130,9 +131,9 @@ def test_state_base_outside_project_is_rejected(approval: Path, tmp_path_factory
     assert not (approval / "fortify-judge-verdict-approval-test").exists()
 
 
-def test_oversized_report_blocks_without_reading_whole_file(approval: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(judge, "MAX_JSONL_BYTES", 256)
+def test_oversized_report_blocks_without_reading_whole_file(approval: Path) -> None:
     """A bounded reader rejects a report exceeding its limit without producing an approval."""
-    monkeypatch.setattr(judge, "MAX_JSONL_BYTES", 256, raising=False)
     report = approval / "reports" / "judge-approved.md"
     report.write_text(report.read_text(encoding="utf-8") + "x" * 256, encoding="utf-8")
 
@@ -140,10 +141,9 @@ def test_oversized_report_blocks_without_reading_whole_file(approval: Path, monk
     assert not (approval / "fortify-judge-verdict-approval-test").exists()
 
 
-def test_oversized_state_is_unusable(approval: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(judge, "MAX_JSONL_BYTES", 16)
+def test_oversized_state_is_unusable(approval: Path) -> None:
     """State metadata obeys the same byte ceiling as the report reader."""
-    monkeypatch.setattr(judge, "MAX_JSONL_BYTES", 16, raising=False)
-
     assert judge.state_program_file(approval / "state" / "run" / "state.json") == ""
 
 

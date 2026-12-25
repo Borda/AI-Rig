@@ -13,6 +13,8 @@ import os
 import subprocess
 from pathlib import Path
 
+from _limits import HANG_LIMIT
+
 #: Windows CPython and Git abort at startup without these; see the repository's multi-OS rule.
 _WINDOWS_ENV = ("SystemRoot", "SYSTEMROOT", "COMSPEC", "PATHEXT", "TEMP", "TMP")
 
@@ -37,5 +39,5 @@ def make_repo(base: Path, name: str = "repo") -> Path:
     repo.mkdir(parents=True)
     home = base / "git-home"
     home.mkdir(exist_ok=True)
-    subprocess.run(["git", "init", "-q", str(repo)], check=True, env=git_env(home), timeout=30)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True, env=git_env(home), timeout=HANG_LIMIT)
     return repo

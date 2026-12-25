@@ -798,7 +798,7 @@ def run_verify_tasks(scan_query_bin: Path, index_path: Path, repo_path: Path) ->
         return
 
     try:
-        with index_path.open() as f:
+        with index_path.open(encoding="utf-8") as f:
             idx = json.load(f)
     except (json.JSONDecodeError, OSError) as exc:
         log(f"[verify] ERROR: cannot read index: {exc}")

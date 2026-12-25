@@ -77,14 +77,6 @@ def _section(start_marker: str, end_marker: str) -> str:
     return between(_flat_text(_FIX / "SKILL.md"), start_marker, end_marker)
 
 
-def test_checkpoint_steps_do_not_authorize_cross_session_gate_skips() -> None:
-    """A prose checkpoint from any skill cannot substitute for fix's session-scoped reproduction evidence."""
-    lines = (_FIX / "SKILL.md").read_text(encoding="utf-8").splitlines()
-    checkpoint = next(line for line in lines if line.startswith("**Checkpoint init**"))
-    assert "resume" not in checkpoint
-    assert "step: N — completed" in checkpoint
-
-
 @pytest.mark.parametrize(("section_start", "section_end", "marker"), _TOOL_ASKS)
 def test_baseline_tool_ask_still_happens(section_start: str, section_end: str, marker: str) -> None:
     """Every decision asked through the AskUserQuestion tool at baseline is still asked in its section.
@@ -116,16 +108,6 @@ def test_shared_doc_ask_is_still_loaded(doc: str, marker: str) -> None:
         for line in (_FIX / "SKILL.md").read_text(encoding="utf-8").splitlines()
     )
     assert (loads, marker in _flat_text(_SHARED / doc)) == (True, True)
-
-
-@pytest.mark.parametrize("phrase", ["Gate A prepares automatically by default", "SCAN_NO_AUTOBUILD=1"])
-def test_codemap_gate_keeps_its_prompt_policy(phrase: str) -> None:
-    """Codemap's opt-in prompt policy still states the automatic default and its opt-out variable.
-
-    The confirm-first marker above is only half of the policy; without the default and opt-out lines the prompt would
-    read as unconditional.
-    """
-    assert phrase in _flat_text(_SHARED / "codemap-gates.md")
 
 
 def test_language_preflight_gate_still_applied() -> None:

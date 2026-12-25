@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.94.4
+
+- **Audit checks no longer pass on files they cannot read**: the `/foundry:audit` checkers now name such a file and fail instead of counting it as clean, invalid UTF-8 no longer crashes three of them, and `check_spawn_prompt_vars.py --scan-dir` stays inside the given directory and also accepts a single plugin or `.claude`.
+- **Force-push block holds on a slow machine**: the command guards no longer rescan the remaining words at every nested wrapper such as `find -exec find -exec …`, so such a command is far less likely to run out of the inspection budget and be answered with a permission question instead of the block.
+- **Timing report on Windows**: the session profile reads its log as UTF-8 there, so a non-English character no longer stops it or shows up garbled.
+- **Same result on a busy machine**: the efficiency, gap and cost-comparison reports now give `git` 30 seconds instead of 5 to 10, and the choice between two equally ranked cached plugin versions no longer depends on directory order.
+- **Orphaned-script check reads each page once**: `check_orphaned_bin.py` reads every Markdown file once for all scripts instead of once per script; its findings are unchanged.
+- **Rules against flaky tests**: the Python testing rules now say how to keep a test independent of order, date and machine load, and how to write a refusal test that can fail. The code rules ask for a time limit on every child process, an explicit text encoding, and a fixed order wherever the first hit decides.
+- **Two audits in one second stay apart**: `/foundry:audit` and `/foundry:distill` runs that start in the same second now get separate run folders instead of ending with an error, and the executables scan of `/foundry:distill` stops when no run folder can be made instead of making one of its own.
+- **Audit and distill wait for a slow disk**: `/foundry:audit` and `/foundry:distill` give their local `git` calls 30 seconds, so a busy machine no longer loses the churn signal or the memory directory, and `/foundry:distill` stops with a clear message when copying a file on macOS takes longer than that.
+- **Bridge found beside a damaged install**: one cached bridge version that cannot be read no longer hides a usable one, so the Codex steps are not skipped.
+
 ## 0.94.3
 
 - **Codex calibration and audit briefs**: `/foundry:calibrate` Codex scoring no longer runs as an adversarial review, so its scores are not directly comparable with earlier runs. The low-confidence audit's Codex brief no longer states the prior confidence score or its deductions. Calibration rows now record `codex_scorer`, so earlier review-scored runs are not read as a trend against new ones.

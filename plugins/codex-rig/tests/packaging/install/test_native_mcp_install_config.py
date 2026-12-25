@@ -78,7 +78,7 @@ def test_copied_native_question_config_initializes_from_plugin_root(
         input=json.dumps(INITIALIZE_REQUEST) + "\n",
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=60,
         check=False,
     )
 

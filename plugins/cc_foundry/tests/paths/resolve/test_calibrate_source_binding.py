@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _bash_runs_posix_script, _symlinks_supported
+from _limits import HANG_LIMIT
 
 _SCRIPT = Path(__file__).resolve().parents[3] / "bin" / "calibrate_source_binding.py"
 
@@ -53,7 +54,7 @@ def _bind(checkout: Path, document: str) -> subprocess.CompletedProcess[bytes]:
     """Run the CLI isolated from the working checkout, with the plugin root variable unset."""
     env = {key: value for key, value in os.environ.items() if key != "CLAUDE_PLUGIN_ROOT"}
     return subprocess.run(
-        [sys.executable, "-I", str(_SCRIPT), document], cwd=checkout, env=env, capture_output=True, timeout=30
+        [sys.executable, "-I", str(_SCRIPT), document], cwd=checkout, env=env, capture_output=True, timeout=HANG_LIMIT
     )
 
 
@@ -88,7 +89,7 @@ def test_bound_init_block_assigns_source_sidecars_without_installed_lookup(tmp_p
     runner = tmp_path / "run.sh"
     runner.write_text(script, encoding="utf-8", newline="\n")
 
-    proc = subprocess.run(["bash", str(runner)], capture_output=True, text=True, timeout=30, check=False)
+    proc = subprocess.run(["bash", str(runner)], capture_output=True, text=True, timeout=HANG_LIMIT, check=False)
 
     assert proc.returncode == 0, proc.stderr
     shared, root, again = proc.stdout.splitlines()
@@ -176,7 +177,7 @@ def test_bound_loader_reads_checkout_over_installed_document(
         "CSID": "bound",
         "CLAUDE_PLUGIN_ROOT": installed.as_posix(),
     }
-    proc = subprocess.run(["bash", "-e", str(runner)], cwd=tmp_path, env=env, capture_output=True, timeout=30)
+    proc = subprocess.run(["bash", "-e", str(runner)], cwd=tmp_path, env=env, capture_output=True, timeout=HANG_LIMIT)
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.decode("utf-8") == f'source "{root.resolve().as_posix()}"\n'
 
@@ -196,7 +197,7 @@ def test_bound_loader_refuses_installed_only_mode(tmp_path: Path) -> None:
     runner = tmp_path / "run.sh"
     runner.write_bytes(result.stdout.split(b"\n\n", 1)[-1])
     env = {**os.environ, "PLUGIN_ROOT": root.as_posix(), "CLAUDE_PLUGIN_ROOT": installed.as_posix()}
-    proc = subprocess.run(["bash", str(runner)], cwd=tmp_path, env=env, capture_output=True, timeout=30)
+    proc = subprocess.run(["bash", str(runner)], cwd=tmp_path, env=env, capture_output=True, timeout=HANG_LIMIT)
     assert proc.returncode == 1
     assert b"audit/modes not found" in proc.stdout
 
@@ -222,9 +223,13 @@ def test_mode_emits_bound_shared_loader(tmp_path: Path) -> None:
     env = {**os.environ, "HOME": tmp_path.as_posix(), "USERPROFILE": str(tmp_path)}
     runner = tmp_path / "run.sh"
     runner.write_bytes(result.stdout.split(b"\n\n", 1)[1])
-    mode = subprocess.run(["bash", str(runner)], cwd=tmp_path, env=env, capture_output=True, timeout=30, check=True)
+    mode = subprocess.run(
+        ["bash", str(runner)], cwd=tmp_path, env=env, capture_output=True, timeout=HANG_LIMIT, check=True
+    )
     runner.write_bytes(mode.stdout)
-    proc = subprocess.run(["bash", str(runner)], cwd=tmp_path, env=env, capture_output=True, timeout=30, check=True)
+    proc = subprocess.run(
+        ["bash", str(runner)], cwd=tmp_path, env=env, capture_output=True, timeout=HANG_LIMIT, check=True
+    )
     assert proc.stdout == b"voice\n"
 
 

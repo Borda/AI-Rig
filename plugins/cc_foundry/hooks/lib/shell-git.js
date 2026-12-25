@@ -2885,7 +2885,11 @@ function commandStart(words) {
  * candidates because their operand positions cannot be selected reliably.
  */
 function executablePrograms(words) {
-  const plain = words.map(unmarkGlobs);
+  return plainExecutablePrograms(words.map(unmarkGlobs));
+}
+
+/** executablePrograms over words already unmarked: a nested wrapper must not unmark the remaining words again. */
+function plainExecutablePrograms(plain) {
   let s = commandStart(plain);
   // commandStart skips precommand modifiers, but these three have options whose values must not become programs.
   const prefix = plain.slice(0, s).findIndex((word) => ["time", "command", "exec"].includes(word));
@@ -2897,10 +2901,11 @@ function executablePrograms(words) {
       const templates = [];
       for (let k = s + 1; k < plain.length; k += 1) {
         if (!["-exec", "-execdir", "-ok", "-okdir"].includes(plain[k])) continue;
-        const end = plain.findIndex((word, index) => index > k && (word === ";" || word === "+"));
         const start = k + 1;
-        templates.push(...executablePrograms(plain.slice(start, end < 0 ? undefined : end)).map((r) => r + start));
-        k = end < 0 ? plain.length : end;
+        let end = start;
+        while (end < plain.length && plain[end] !== ";" && plain[end] !== "+") end += 1;
+        templates.push(...plainExecutablePrograms(plain.slice(start, end)).map((r) => r + start));
+        k = end;
       }
       return templates.length ? templates : [s];
     }
@@ -2931,7 +2936,7 @@ function executablePrograms(words) {
         }
         if (plain[k] === "--") k += 1;
       }
-      return [s, ...executablePrograms(plain.slice(k)).map((index) => index + k)];
+      return [s, ...plainExecutablePrograms(plain.slice(k)).map((index) => index + k)];
     }
     const options = Object.hasOwn(EXEC_WRAPPERS, name) ? EXEC_WRAPPERS[name] : null;
     if (!options) return [s];

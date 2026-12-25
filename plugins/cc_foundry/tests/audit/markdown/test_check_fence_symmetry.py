@@ -109,6 +109,20 @@ class TestCheckFile:
         assert len(result) == 1
         assert "cannot read" in result[0]
 
+    @pytest.mark.parametrize(
+        ("content", "violations"),
+        [
+            pytest.param(b"```\na\xff\n```\n", 0, id="closed-fence"),
+            pytest.param(b"```\na\xff\n", 1, id="unclosed-fence"),
+        ],
+    )
+    def test_invalid_utf8_is_still_checked(self, tmp_path: Path, content: bytes, violations: int) -> None:
+        """A stray byte that is no UTF-8 neither stops the check nor changes its verdict."""
+        path = tmp_path / "doc.md"
+        path.write_bytes(content)
+
+        assert len(cfs.check_file(path)) == violations
+
     @pytest.mark.parametrize("count", [3, 4, 5])
     def test_various_backtick_counts_balanced(self, tmp_path: Path, count: int) -> None:
         """Fences with 3, 4, or 5 backticks pass when properly closed."""

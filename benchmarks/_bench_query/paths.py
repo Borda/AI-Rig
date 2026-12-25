@@ -91,7 +91,7 @@ def _index_scan_version(index_path: Path) -> int:
         The ``scan_version`` int, or ``0`` on any read/parse error.
     """
     try:
-        with index_path.open() as f:
+        with index_path.open(encoding="utf-8") as f:
             return int(json.load(f).get("scan_version", 0))
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
         return 0

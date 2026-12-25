@@ -175,14 +175,6 @@ _TRACEBACK_TAIL = re.compile(
 )
 #: Reason every refused gate row carries; the attempt's single ``refusal`` record holds the diagnostic itself.
 REFUSED_ROW_REASON = "source refused before execution; see refusal"
-#: Causes of a source refusal recorded once per attempt in the top-level ``refusal`` record.
-SOURCE_REFUSAL_CAUSES = (
-    "source-ignored-inputs",
-    "source-dirty",
-    "source-head-mismatch",
-    "source-inspection-failed",
-    "source-inventory-changed",
-)
 #: Ordered evidence patterns for environment causes; the first match wins, so specific causes precede generic ones.
 _FAILURE_PATTERNS = (
     (
@@ -1656,21 +1648,28 @@ def check_paths(gate_id: str, out_dir: Path) -> tuple[dict[str, Path], dict[str,
     return paths, recorded
 
 
+def _unlaunched_row(
+    gate_id: str, status: str, exit_code: int, recorded: dict[str, str], **details: object
+) -> dict[str, Any]:
+    """Build the receipt row of a gate whose command never ran, with its extra fields last."""
+    return {
+        "id": gate_id,
+        "status": status,
+        "exit_code": exit_code,
+        "duration_seconds": 0.0,
+        "command_path": recorded["command"],
+        "stdout": recorded["stdout"],
+        "stderr": recorded["stderr"],
+        **details,
+    }
+
+
 def skipped_check(gate_id: str, reason: str, paths: dict[str, Path], recorded: dict[str, str]) -> dict[str, Any]:
     """Write and return one explicit not-applicable gate result."""
     paths["stdout"].write_text("", encoding="utf-8")
     paths["stderr"].write_text(f"not-applicable:{reason}\n", encoding="utf-8")
     paths["command"].write_text(f"not-applicable: {reason}\n", encoding="utf-8")
-    return {
-        "id": gate_id,
-        "status": "not-applicable",
-        "exit_code": 0,
-        "duration_seconds": 0.0,
-        "command_path": recorded["command"],
-        "stdout": recorded["stdout"],
-        "stderr": recorded["stderr"],
-        "reason": reason,
-    }
+    return _unlaunched_row(gate_id, "not-applicable", 0, recorded, reason=reason)
 
 
 def _source_status(porcelain: str) -> str:
@@ -2377,6 +2376,26 @@ class _StructuredCheckout:
         return self.rejection
 
 
+def _require_contained_artifacts(paths: dict[str, Path], out_dir: Path, error: str) -> None:
+    """Refuse a gate artifact that is a link, sits in a linked directory or resolves outside the attempt."""
+    for path in paths.values():
+        if path.is_symlink() or path.parent.is_symlink() or not path.resolve().is_relative_to(out_dir.resolve()):
+            raise ValueError(error)
+
+
+def _observed_local_digest(run_root: Path, worktree: Path | None, local_source: dict[str, Any]) -> str:
+    """Revalidate the local snapshot and its receipt, and return the digest of the source as it is now.
+
+    Raises:
+        ValueError: The retained receipt changed since the attempt captured it.
+    """
+    snapshot = validate_local_gate_source(run_root, worktree)
+    receipt = (run_root / local_source["receipt_path"]).read_bytes()
+    if hashlib.sha256(receipt).hexdigest() != local_source["receipt_sha256"]:
+        raise ValueError("local-gate-receipt-changed")
+    return hashlib.sha256(_local_snapshot_bytes(snapshot)).hexdigest()
+
+
 def run_check(
     gate_id: str,
     command: str,
@@ -2410,25 +2429,16 @@ def run_check(
     source_bound = expected_head is not None or local_source is not None
     artifact_escape = "local-gate-artifact-escape" if local_source is not None else "source-gate-artifact-escape"
     if source_bound:
-        for path in paths.values():
-            if path.is_symlink() or path.parent.is_symlink() or not path.resolve().is_relative_to(out_dir.resolve()):
-                raise ValueError(artifact_escape)
+        _require_contained_artifacts(paths, out_dir, artifact_escape)
     if skip_reason:
         return skipped_check(gate_id, skip_reason, paths, recorded)
     if not command and not (gate_id == "tests" and python_test is not None):
         paths["stdout"].write_text("", encoding="utf-8")
         paths["stderr"].write_text("missing command\n", encoding="utf-8")
         paths["command"].write_text("", encoding="utf-8")
-        return {
-            "id": gate_id,
-            "status": "missing-command",
-            "exit_code": 127,
-            "duration_seconds": 0.0,
-            "command_path": recorded["command"],
-            "stdout": recorded["stdout"],
-            "stderr": recorded["stderr"],
-            "reason": "no command configured for required gate",
-        }
+        return _unlaunched_row(
+            gate_id, "missing-command", 127, recorded, reason="no command configured for required gate"
+        )
 
     python_test_argv: list[str] | None = None
     proof_path = out_dir / CHECKS_DIRNAME / f"{artifact_id or 'tests'}.python-imports.json"
@@ -2487,26 +2497,11 @@ def run_check(
         if error is not None:
             paths["stdout"].write_text("", encoding="utf-8")
             append_stderr(paths["stderr"], error)
-            return {
-                "id": gate_id,
-                "status": "fail",
-                "exit_code": 1,
-                "duration_seconds": 0.0,
-                "command_path": recorded["command"],
-                "stdout": recorded["stdout"],
-                "stderr": recorded["stderr"],
-                "source": source,
-            }
+            return _unlaunched_row(gate_id, "fail", 1, recorded, source=source)
 
     if local_source is not None:
         try:
-            current = validate_local_gate_source(run_root, worktree)
-            if (
-                hashlib.sha256((run_root / local_source["receipt_path"]).read_bytes()).hexdigest()
-                != local_source["receipt_sha256"]
-            ):
-                raise ValueError("local-gate-receipt-changed")
-            digest = hashlib.sha256(_local_snapshot_bytes(current)).hexdigest()
+            digest = _observed_local_digest(run_root, worktree, local_source)
             if digest != local_source["snapshot_sha256"]:
                 raise ValueError("local-gate-source-changed")
             for path in paths.values():
@@ -2516,15 +2511,7 @@ def run_check(
         except (OSError, ValueError, RuntimeError, KeyError) as error:
             append_stderr(paths["stderr"], str(error))
             paths["stdout"].write_text("", encoding="utf-8")
-            return {
-                "id": gate_id,
-                "status": "fail",
-                "exit_code": 1,
-                "duration_seconds": 0.0,
-                "command_path": recorded["command"],
-                "stdout": recorded["stdout"],
-                "stderr": recorded["stderr"],
-            }
+            return _unlaunched_row(gate_id, "fail", 1, recorded)
     if scratch is not None:
         try:
             if scratch.is_symlink() or scratch.resolve() != input_checks.resolve() / scratch.name:
@@ -2536,16 +2523,7 @@ def run_check(
         except (OSError, ValueError, RuntimeError) as scratch_error:
             paths["stdout"].write_bytes(b"")
             append_stderr(paths["stderr"], str(scratch_error))
-            return {
-                "id": gate_id,
-                "status": "fail",
-                "exit_code": 1,
-                "duration_seconds": 0.0,
-                "command_path": recorded["command"],
-                "stdout": recorded["stdout"],
-                "stderr": recorded["stderr"],
-                "source": source,
-            }
+            return _unlaunched_row(gate_id, "fail", 1, recorded, source=source)
     inventory = None
     if tracked_before is not None:
         # Keep exact raw index names out of argv and retain the same digest-addressed input for receipt replay.
@@ -2660,13 +2638,7 @@ def run_check(
         _apply_pytest_evidence(result, _read_pytest_evidence(paths["stdout"]), paths["stderr"])
     if local_source is not None:
         try:
-            after = validate_local_gate_source(run_root, worktree)
-            if (
-                hashlib.sha256((run_root / local_source["receipt_path"]).read_bytes()).hexdigest()
-                != local_source["receipt_sha256"]
-            ):
-                raise ValueError("local-gate-receipt-changed")
-            digest = hashlib.sha256(_local_snapshot_bytes(after)).hexdigest()
+            digest = _observed_local_digest(run_root, worktree, local_source)
             source["after"] = {"snapshot_sha256": digest}
             if digest != local_source["snapshot_sha256"]:
                 raise ValueError("local-gate-source-changed")
@@ -2721,9 +2693,7 @@ def run_check(
             if result["status"] == "pass":
                 result["status"] = "fail"
     if source is not None:
-        for path in paths.values():
-            if path.is_symlink() or path.parent.is_symlink() or not path.resolve().is_relative_to(out_dir.resolve()):
-                raise ValueError(artifact_escape)
+        _require_contained_artifacts(paths, out_dir, artifact_escape)
         source["artifacts"] = {
             recorded["command"]: hashlib.sha256(command_bytes).hexdigest(),
             recorded["stdout"]: hashlib.sha256(paths["stdout"].read_bytes()).hexdigest(),

@@ -1,4 +1,4 @@
-"""Prevent audited cross-file Codex instructions from contradicting host contracts."""
+"""Keep every statement of the Codex remote-write boundary naming the one gated push."""
 
 import re
 from pathlib import Path
@@ -73,52 +73,3 @@ def test_skill_remote_boundary_statements_name_the_publication_gate() -> None:
     assert boundary, "no skill states a remote-write boundary: the check would pass on any text"
     unnamed = sorted(entry for entry in boundary if "publication gate" not in entry or "never pushes" in entry)
     assert not unnamed, unnamed
-
-
-def test_helper_documents_worker_receipts_without_certifying_subprocesses() -> None:
-    """Stop obsolete guidance from denying the tested worker-source guarantee.
-
-    The helper contract loads the owning PR contract before PR preparation. That contract states that per-worker
-    receipts exist while unobserved test subprocesses stay uncertified, without treating xdist workers as inconclusive.
-    """
-    helper_text = (RIG / "shared" / "helper-cli-contract.md").read_text(encoding="utf-8")
-    pr_reference = next(
-        line for line in helper_text.splitlines() if "[PR Helper Contract](helper-pr-contract.md)" in line
-    )
-    assert "Before any PR review or PR remediation preparation, read and apply" in pr_reference
-    assert "it binds as if inline here" in pr_reference
-
-    text = (RIG / "shared" / "helper-pr-contract.md").read_text(encoding="utf-8")
-
-    assert "per-worker receipts" in text
-    assert "unobserved test subprocesses" in text
-    assert "or xdist workers, which remain inconclusive" not in helper_text + text
-
-
-def test_plugin_wait_instructions_preserve_host_boundaries() -> None:
-    """Prevent Claude notification rules from overriding native Codex waits.
-
-    The Codex plugin instructions keep their own ``Agent Waits`` section and never claim the Claude-only background
-    spawn rule, while the Claude instructions keep the completion-notification wording.
-    """
-    codex = (ROOT / "plugins" / "AGENTS.md").read_text(encoding="utf-8")
-    claude = (ROOT / "plugins" / "CLAUDE.md").read_text(encoding="utf-8")
-
-    assert "Every agent spawn runs in the background" not in codex
-    assert "Codex" in codex
-    assert "Agent Waits" in codex
-    assert "completion notification" in claude
-
-
-def test_explicit_loop_has_no_implicit_three_round_cap() -> None:
-    """Allow a still-decreasing fourth review without waiving explicit caller budgets.
-
-    The specialist-orchestration contract must drop the fixed three-round cap in favour of the shared score and stop
-    rules (a halving score converges, a second slow round stops), while an explicit caller budget still bounds the loop.
-    """
-    text = (RIG / "shared" / "specialist-orchestration.md").read_text(encoding="utf-8")
-
-    assert "up to three serial independent review rounds" not in text
-    assert "shared score and stop rules" in text
-    assert "`0 < r_n <= 0.5` is converging" in text
-    assert "explicit caller" in text

@@ -83,7 +83,7 @@ def _read_text_guarded(path: Path) -> str:
     """
     if path.stat().st_size > _MAX_FILE_SIZE:
         raise ValueError(f"File too large ({path.stat().st_size} bytes): {path}")
-    return path.read_text()
+    return path.read_text(encoding="utf-8")
 
 
 def load_weights(scoring_file: Path) -> dict[int, float]:

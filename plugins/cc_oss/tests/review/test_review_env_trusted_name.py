@@ -50,11 +50,16 @@ def _classify(tmp_path: Path, head_dependency: str) -> rep.Plan:
 
 
 @requires_git
-@pytest.mark.parametrize("lenient", [False, True], ids=["installed-parser", "lenient-parser"])
-def test_installed_name_equals_trusted_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lenient: bool) -> None:
+@pytest.mark.parametrize(
+    "parser",
+    [
+        pytest.param(rep.Pep508Requirement, id="installed-parser"),
+        pytest.param(_LenientRequirement, id="lenient-parser"),
+    ],
+)
+def test_installed_name_equals_trusted_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, parser: type) -> None:
     """The probe is gated as an unsafe spec and nothing is installed for it."""
-    if lenient:
-        monkeypatch.setattr(rep, "Pep508Requirement", _LenientRequirement)
+    monkeypatch.setattr(rep, "Pep508Requirement", parser)
     plan = _classify(tmp_path, "requests x")
 
     assert not plan.install

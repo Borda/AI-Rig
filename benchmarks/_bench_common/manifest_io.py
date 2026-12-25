@@ -1,8 +1,8 @@
 """Publish generated benchmark records without exposing partial bytes to concurrent readers.
 
-Builders and pytest snapshot restoration share this boundary. Each file is replaced independently; this is not a
-transaction across a manifest set. The temporary file lives beside its destination so replacement stays on one
-filesystem, and its handle is closed before replacement for native Windows compatibility.
+All manifest builders share this boundary. Each file is replaced independently; this is not a transaction across a
+manifest set. The temporary file lives beside its destination so replacement stays on one filesystem, and its handle is
+closed before replacement for native Windows compatibility.
 """
 
 from __future__ import annotations

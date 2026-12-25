@@ -69,10 +69,10 @@ def _renew_scope(ctx: Ctx, state: StateFile, request: Request, pack: Pack, why: 
     Its figures count the run's spend from the stored records (``limits._question_block``), like every other question.
     """
     scope = dataclasses.replace(request.scope, **changes)
-    files = len(pack.members) + (1 if pack.env else 0)
-    size = len(pack.archive) + (len(pack.env.data) if pack.env else 0)
     now = ctx.host.clock()
-    figures = _figures(_question_block(ctx, state, now), files, size, auto=request.figures.auto, now=now)
+    figures = _figures(
+        _question_block(ctx, state, now), pack.upload_files, pack.upload_bytes, auto=request.figures.auto, now=now
+    )
     renewed = _write_request(ctx, state, scope, figures, request.shown)
     from .approval import covered_lines  # approval imports the modules this one imports
 

@@ -46,11 +46,12 @@ Usage:
 
 Output (stdout):
     One finding line per drifted flag + hint line, naming whether the flag was
-    documented by a SKILL.md or by the script's own docstring, or a single pass line.
+    documented by a SKILL.md or by the script's own docstring; one line per file that
+    cannot be read; or a single pass line.
 
 Exit codes:
     0 — every documented flag matches a real argparse flag
-    1 — one or more documented flags drifted from the script's argparse
+    1 — one or more documented flags drifted from the script's argparse, or a file could not be read
     2 — bad/missing required argument (argparse default) or invalid ``--plugins-dir``
 """
 
@@ -207,7 +208,9 @@ def _builds_parser(node: ast.Call) -> bool:
     return name in _PARSER_FACTORIES or any(kw.arg == "add_help" for kw in node.keywords)
 
 
-def iter_argparse_script_sources(plugins_dir: Path) -> list[tuple[Path, str, set[str]]]:
+def iter_argparse_script_sources(
+    plugins_dir: Path, unreadable: list[str] | None = None
+) -> list[tuple[Path, str, set[str]]]:
     """Return every argparse-based bin/ script with its source text and registered flags.
 
     Discovers ``plugins/*/bin/*.py`` scripts, skipping underscore-prefixed private
@@ -218,6 +221,7 @@ def iter_argparse_script_sources(plugins_dir: Path) -> list[tuple[Path, str, set
 
     Args:
         plugins_dir: Root directory containing plugin subdirectories.
+        unreadable: Receives one ``<path> — cannot read: <reason>`` entry per script that exists but cannot be read.
 
     Returns:
         List of ``(path, source, flags)`` in discovery order.
@@ -237,7 +241,11 @@ def iter_argparse_script_sources(plugins_dir: Path) -> list[tuple[Path, str, set
             try:
                 source = script.read_text(encoding="utf-8", errors="replace")
                 flags = extract_argparse_flags(source)
-            except (OSError, SyntaxError, RecursionError):
+            except (FileNotFoundError, SyntaxError, RecursionError):
+                continue
+            except OSError as error:
+                if unreadable is not None:
+                    unreadable.append(f"{script.as_posix()} — cannot read: {error}")
                 continue
             if flags is not None:
                 found.append((script, source, flags))
@@ -511,25 +519,31 @@ def command_scope(lines: list[str], start_idx: int, match_end: int) -> str:
     return joined[match_end : _first_boundary(joined, match_end)]
 
 
-def find_drift(plugins_dir: Path) -> list[DriftFinding]:
+def find_drift(plugins_dir: Path, unreadable: list[str] | None = None) -> list[DriftFinding]:
     """Return every documented flag, in a SKILL.md or a script's own docstring, that drifted.
 
     Args:
         plugins_dir: Root directory containing plugin subdirectories.
+        unreadable: Receives one ``<path> — cannot read: <reason>`` entry per script or skill that exists but cannot be
+            read, so the caller can tell an incomplete check from a clean one.
 
     Returns:
         List of DriftFinding objects (empty when all documented flags are accurate).
 
     No doctest — filesystem-dependent; covered by pytest with tmp_path.
     """
-    sources = iter_argparse_script_sources(plugins_dir)
+    sources = iter_argparse_script_sources(plugins_dir, unreadable)
     scripts = iter_argparse_scripts(plugins_dir)
     patterns = {name: _invocation_pattern(name) for name in scripts}
     findings: list[DriftFinding] = []
     for skill_md in sorted(plugins_dir.glob("*/skills/*/SKILL.md")):
         try:
             lines = skill_md.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError:
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            if unreadable is not None:
+                unreadable.append(f"{skill_md.as_posix()} — cannot read: {error}")
             continue
         findings.extend(_scan_skill_lines(lines, skill_md.as_posix(), scripts, patterns))
     # A script's docstring is checked against that file's own argparse, not the basename-merged
@@ -582,7 +596,7 @@ def main(argv: list[str] | None = None) -> int:
         argv: Optional argv override (defaults to ``sys.argv[1:]``).
 
     Returns:
-        ``0`` when clean, ``1`` when drifted flags exist; argparse exits ``2`` on bad
+        ``0`` when clean, ``1`` when drifted flags or unreadable files exist; argparse exits ``2`` on bad
         args and this returns ``2`` when ``--plugins-dir`` escapes or is not a directory.
 
     No doctest — argv/filesystem-dependent; covered by pytest with tmp_path.
@@ -611,8 +625,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"check_cli_flag_drift: {args.plugins_dir!r} is not a directory", file=sys.stderr)
         return 2
 
-    findings = find_drift(plugins_dir)
-    if findings:
+    unreadable: list[str] = []
+    findings = find_drift(plugins_dir, unreadable)
+    if findings or unreadable:
+        for entry in unreadable:
+            print(f"⚠ 42: {entry}")
         for f in findings:
             print(
                 f"⚠ 42: {f.document}"

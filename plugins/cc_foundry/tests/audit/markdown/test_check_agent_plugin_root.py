@@ -7,7 +7,9 @@ plugin, so the checker keeps it out of every agent file. The last test runs it o
 
 from __future__ import annotations
 
+import errno
 from pathlib import Path
+from unittest import mock
 
 import check_agent_plugin_root as checker
 import pytest
@@ -108,6 +110,22 @@ class TestMain:
         script = tmp_path / "x.py"
         script.write_text('"${CLAUDE_PLUGIN_ROOT:-p}"\n', encoding="utf-8")
         assert checker.collect(None, [str(script)]) == []
+
+    @mock.patch.object(Path, "read_text", autospec=True, side_effect=PermissionError(errno.EACCES, "denied"))
+    def test_unreadable_file_is_a_finding(
+        self, mock_read: mock.MagicMock, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """An agent file the host refuses to open is reported and fails the run instead of counting as clean."""
+        agent = tmp_path / "p" / "agents" / "a.md"
+        agent.parent.mkdir(parents=True)
+        agent.touch()
+
+        assert checker.main(["--scan-dir", str(tmp_path)]) == 1
+        assert f"plugin-root-default: {agent.as_posix()}:0: cannot read" in capsys.readouterr().out
+
+    def test_file_deleted_after_listing_is_no_finding(self, tmp_path: Path) -> None:
+        """A path that is gone when it is read holds no executable text, so there is nothing to report."""
+        assert checker.scan_file(tmp_path / "gone.md") == []
 
 
 def test_foundry_agents_never_default_the_plugin_root() -> None:

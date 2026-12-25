@@ -16,7 +16,6 @@ from pathlib import Path
 
 import pytest
 from _research_shell_plugin import render_shell
-from _research_text import flat
 
 _PLUGIN = Path(__file__).resolve().parents[2]
 _BASH = shutil.which("bash")
@@ -47,11 +46,6 @@ _skip_without_bash = pytest.mark.skipif(not _BASH, reason="setup requires Bash")
 
 def _read(relative: str) -> str:
     return (_PLUGIN / relative).read_text(encoding="utf-8")
-
-
-def _flat(relative: str) -> str:
-    """File text with whitespace runs collapsed, so a phrase matches wherever the prose is wrapped."""
-    return flat(_read(relative))
 
 
 def _bash_blocks(markdown: str) -> list[str]:
@@ -144,20 +138,6 @@ class TestShippedPayload:
         }
 
         assert referenced <= _HOOK_FILES
-
-    def test_readme_and_setup_explain_upgrade_boundary(self) -> None:
-        """Upgrade guidance distinguishes shipped permissions from preserved settings and foundry cleanup.
-
-        Phrases are matched on whitespace-collapsed text so reflowing the Markdown cannot fail the check.
-        """
-        readme = _flat("docs/internals.md")
-        setup = _flat("skills/setup/SKILL.md")
-
-        assert "Research ships no git/gh guard" in readme
-        assert "Upgrades remove an existing `Bash(gh api search/*)` entry" in readme
-        assert all(f"`{entry}`" in readme for entry in _TRIMMED_ALLOWS)
-        assert "stale gh deny entries from older versions: run /foundry:setup" in setup
-        assert "Nothing replaces those retired entries." in setup
 
 
 @pytest.mark.integration

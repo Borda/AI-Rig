@@ -101,11 +101,15 @@ def _record_is_in_window(record: dict, since: date | None) -> bool:
 
 
 def _read_audit_records(directory: Path, *, recursive: bool, since: date | None) -> tuple[list[dict], bool]:
-    """Read bounded JSONL evidence from one legacy or runtime-scoped directory."""
+    """Read bounded JSONL evidence from one legacy or runtime-scoped directory.
+
+    Files are read in path order, so the same ones are kept on every run. The bound limits the files read, not the
+    listing: every name is listed before the first file is opened.
+    """
     records: list[dict] = []
     truncated = False
     try:
-        paths = directory.rglob("*.jsonl") if recursive else directory.glob("*.jsonl")
+        paths = sorted(directory.rglob("*.jsonl") if recursive else directory.glob("*.jsonl"))
         for file_count, path in enumerate(paths, start=1):
             if file_count > _MAX_AUDIT_LOG_FILES:
                 truncated = True

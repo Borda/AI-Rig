@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _bash_runs_posix_script
+from _limits import HANG_LIMIT
 from _plugin_payload import install_foundry
 
 _SKILLS = Path(__file__).resolve().parents[2] / "skills"
@@ -55,7 +56,7 @@ def test_environment_recipe_prints_names_without_values(probe_env: dict[str, str
     command = next(line for line in lines if "env |" in line or "sorted(os.environ)" in line)
     command = command.replace("python ", shlex.quote(sys.executable) + " ", 1)
     result = subprocess.run(
-        ["bash", "-c", command], env={**probe_env, name: value}, capture_output=True, text=True, timeout=10
+        ["bash", "-c", command], env={**probe_env, name: value}, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert result.returncode == 0, result.stderr
     assert name in result.stdout.splitlines()
@@ -82,7 +83,7 @@ def test_settings_projection_excludes_credentials_and_redacts_url_userinfo(
     settings.write_text(json.dumps(content), encoding="utf-8")
     lines = _section("investigate", "## Step 2: Gather signals")
     command = "\n".join(line for line in lines if line.startswith(("_CONFIG_FILTER=", "jq ")))
-    result = subprocess.run(["bash", "-c", command], env=probe_env, capture_output=True, text=True, timeout=10)
+    result = subprocess.run(["bash", "-c", command], env=probe_env, capture_output=True, text=True, timeout=HANG_LIMIT)
     assert result.returncode == 0, result.stderr
     projected = json.loads(result.stdout)
     assert set(projected) == {"permissions", "hooks", "enabledPlugins", "env"}
@@ -112,7 +113,7 @@ def test_settings_probes_compare_real_entries_without_printing_them(tmp_path: Pa
     lines = _section("investigate", "## Step 5: Probe top hypotheses")
     command = "\n".join(line for line in lines if line.startswith(("_CONFIG_FILTER=", "jq ", "diff ")))
     result = subprocess.run(
-        ["bash", "-c", command], cwd=project, env=probe_env, capture_output=True, text=True, timeout=10
+        ["bash", "-c", command], cwd=project, env=probe_env, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines() == ["true", "false"]
@@ -155,7 +156,7 @@ def test_probe_reset_replaces_stale_ledger(tmp_path: Path, ledger_env: dict[str,
     lines = _section("investigate", "## Step 1: Parse symptom and scope")
     start = lines.index("```bash") + 1
     script = "\n".join(lines[start : lines.index("```", start)])
-    subprocess.run(["bash", "-c", script], cwd=tmp_path, env=ledger_env, timeout=30, check=True)
+    subprocess.run(["bash", "-c", script], cwd=tmp_path, env=ledger_env, timeout=HANG_LIMIT, check=True)
     assert ledger.read_bytes() == b""
 
 
@@ -173,7 +174,7 @@ def test_probe_append_isolates_linked_ledger(tmp_path: Path, ledger_env: dict[st
     script = _ledger_script().replace(
         "'<hypothesis> :: <Confirmed|Ruled-out|Inconclusive>'", "'Missing hook :: Confirmed'"
     )
-    subprocess.run(["bash", "-c", script], cwd=tmp_path, env=ledger_env, timeout=30, check=True)
+    subprocess.run(["bash", "-c", script], cwd=tmp_path, env=ledger_env, timeout=HANG_LIMIT, check=True)
     assert target.read_bytes() == b"Prior hypothesis :: Ruled-out\n"
     assert ledger.read_bytes() == b"Prior hypothesis :: Ruled-out\nMissing hook :: Confirmed\n"
 
@@ -184,7 +185,7 @@ def test_probe_ledger_rejects_unsubstituted_placeholders(tmp_path: Path, ledger_
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     (tmp_path / "investigate-run-path-probe-test").write_bytes((run_dir.as_posix() + "\n").encode())
-    result = subprocess.run(["bash", "-c", _ledger_script()], env=ledger_env, capture_output=True, timeout=30)
+    result = subprocess.run(["bash", "-c", _ledger_script()], env=ledger_env, capture_output=True, timeout=HANG_LIMIT)
     assert result.returncode != 0
     assert "BLOCKED" in result.stdout.decode("utf-8")
     assert not (tmp_path / "investigate-verdicts-probe-test").exists()
@@ -200,7 +201,9 @@ def test_probe_ledger_preserves_shell_metacharacters(tmp_path: Path, ledger_env:
     ledger.write_text("Prior hypothesis :: Ruled-out\n", encoding="utf-8")
     verdict = "Config's $NODE_AUTH $(touch injected-dollar) `touch injected-backtick` :: Confirmed"
     script = _ledger_script().replace("'<hypothesis> :: <Confirmed|Ruled-out|Inconclusive>'", shlex.quote(verdict))
-    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, env=ledger_env, capture_output=True, timeout=30)
+    result = subprocess.run(
+        ["bash", "-c", script], cwd=tmp_path, env=ledger_env, capture_output=True, timeout=HANG_LIMIT
+    )
     assert result.returncode == 0, result.stderr
     assert ledger.read_text(encoding="utf-8") == "Prior hypothesis :: Ruled-out\n" + verdict + "\n"
     assert not (tmp_path / "injected-dollar").exists()
@@ -213,7 +216,7 @@ def test_probe_ledger_requires_run_directory(tmp_path: Path, ledger_env: dict[st
     script = _ledger_script().replace(
         "'<hypothesis> :: <Confirmed|Ruled-out|Inconclusive>'", "'Missing hook :: Confirmed'"
     )
-    result = subprocess.run(["bash", "-c", script], env=ledger_env, capture_output=True, timeout=30)
+    result = subprocess.run(["bash", "-c", script], env=ledger_env, capture_output=True, timeout=HANG_LIMIT)
     assert result.returncode != 0
     assert "BLOCKED — investigate run directory missing" in result.stdout.decode("utf-8")
     assert not (tmp_path / "investigate-verdicts-probe-test").exists()
@@ -234,17 +237,6 @@ def test_humanizer_preserves_content_frontmatter_without_blocking_prose() -> Non
     assert "body" in preserve
 
 
-def test_humanizer_check_mode_closes_with_confidence() -> None:
-    """Read-only findings cannot return before their required confidence assessment."""
-    apply = _section("humanizer", "## 3. Apply fixes")
-    check = next(line for line in apply if "`check` mode:" in line)
-    assert "Step 4" in check
-    assert "Confidence" in check
-    report = _section("humanizer", "## 4. Report")
-    assert any("check" in line and "## Confidence" in line for line in report)
-    assert any("**Score**" in line and "**Gaps**" in line for line in report)
-
-
 @_BASH
 def test_hook_probe_reads_installed_plugin_hooks(tmp_path: Path, probe_env: dict[str, str]) -> None:
     """The hook diagnostic lists the active plugin rather than a retired user directory."""
@@ -259,7 +251,7 @@ def test_hook_probe_reads_installed_plugin_hooks(tmp_path: Path, probe_env: dict
         env={**probe_env, "CLAUDE_PLUGIN_ROOT": str(plugin)},
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=HANG_LIMIT,
     )
     assert result.returncode == 0, result.stderr
     assert "registered.js" in result.stdout

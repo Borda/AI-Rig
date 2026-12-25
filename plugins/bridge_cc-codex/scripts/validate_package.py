@@ -110,12 +110,18 @@ REQUIRED_FILES = {
     "rules/prompting.md",
     "rules/recursion-guard.md",
     "rules/self-healing.md",
+    "bin/_path_executable.py",
     "bin/bridge_call.py",
+    "bin/bridge_consent.py",
     "bin/bridge_diagnose.py",
     "bin/bridge_mcp.py",
-    "bin/user_questions_mcp.py",
     "bin/bridge_setup.py",
-    "bin/bridge_consent.py",
+    "bin/bridge_split.py",
+    "bin/bridge_task_path.py",
+    "bin/bridge_usage.py",
+    "bin/python",
+    "bin/python.cmd",
+    "bin/user_questions_mcp.py",
     "rules/provider-consent.md",
     "rules/claude-transfer-policy.txt",
     "rules/claude-transfer-policy-v1.txt",
@@ -146,13 +152,19 @@ def _load_object(path: Path) -> dict[str, Any]:
     return payload
 
 
-def _relative_file(root: Path, value: object, *, field: str) -> Path:
-    """Resolve one manifest-relative file path without traversal."""
+def _manifest_path(value: object, *, field: str) -> Path:
+    """Return a manifest value as a relative path, refusing host separators and traversal."""
     if not isinstance(value, str) or not value or "\\" in value:
         raise ValueError(f"{field} must be a relative POSIX path")
     relative = Path(value)
     if relative.is_absolute() or ".." in relative.parts:
         raise ValueError(f"{field} must stay inside the plugin")
+    return relative
+
+
+def _relative_file(root: Path, value: object, *, field: str) -> Path:
+    """Resolve one manifest-relative file path without traversal."""
+    relative = _manifest_path(value, field=field)
     resolved = root / relative
     if not resolved.is_file() or resolved.is_symlink():
         raise ValueError(f"{field} does not resolve to a regular file: {value}")
@@ -161,11 +173,7 @@ def _relative_file(root: Path, value: object, *, field: str) -> Path:
 
 def _relative_directory(root: Path, value: object, *, field: str) -> Path:
     """Resolve one manifest-relative directory without traversal."""
-    if not isinstance(value, str) or not value or "\\" in value:
-        raise ValueError(f"{field} must be a relative POSIX path")
-    relative = Path(value)
-    if relative.is_absolute() or ".." in relative.parts:
-        raise ValueError(f"{field} must stay inside the plugin")
+    relative = _manifest_path(value, field=field)
     resolved = root / relative
     if not resolved.is_dir() or resolved.is_symlink():
         raise ValueError(f"{field} does not resolve to a regular directory: {value}")
@@ -235,7 +243,7 @@ def _validate_mcp(root: Path, relative_path: str) -> None:
 
 def _validate_files(root: Path) -> None:
     """Validate required contract files and reject private payload material."""
-    for relative in REQUIRED_FILES:
+    for relative in sorted(REQUIRED_FILES):
         _relative_file(root, relative, field="required payload")
     for path in sorted(root.rglob("*")):
         relative = path.relative_to(root)

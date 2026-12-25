@@ -50,6 +50,22 @@ def _validate(metadata: dict[str, Any], out_dir: Path, **kwargs: Any) -> None:
     return VALIDATOR._validate_code_remediate_workplan(metadata, out_dir, **kwargs)
 
 
+def _validate_against_changed_plan(
+    metadata: dict[str, Any], out_dir: Path, path: tuple[str | int, ...], value: Any
+) -> dict[str, Any]:
+    """Change one field of the approved bucket plan and run the lifecycle validator against it.
+
+    The lifecycle validator is called directly with the approved digest: through the workplan validator the plan's own
+    digest check would fire first and hide the lifecycle rule under test.
+    """
+    plan_path = out_dir / "work-bucket-plan.json"
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    _set_field(plan, path, value)
+    return VALIDATOR._validate_code_remediate_production_lifecycle(
+        metadata["resolution_workplan"], plan, out_dir, file_sha256(plan_path)
+    )
+
+
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     """Write one JSON evidence file in the canonical sorted, indented form."""
     path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -424,6 +440,21 @@ def _rewrite_lifecycle(metadata: dict[str, Any], lifecycle_path: Path, lifecycle
     metadata["resolution_workplan"]["production_lifecycle"]["sha256"] = file_sha256(lifecycle_path)
 
 
+def _set_field(document: Any, path: tuple[str | int, ...], value: Any) -> None:
+    """Replace the one value that ``path`` names inside a nested JSON document.
+
+    Example:
+        >>> document = {"nodes": [{"node_id": "B1"}]}
+        >>> _set_field(document, ("nodes", 0, "node_id"), "B9")
+        >>> document
+        {'nodes': [{'node_id': 'B9'}]}
+    """
+    *parents, key = path
+    for part in parents:
+        document = document[part]
+    document[key] = value
+
+
 def _insert_after_approval_heading(out_dir: Path, text: str) -> None:
     """Insert text directly below the `## Parallel Approval` heading of the written human-readable plan."""
     document = out_dir / "resolution-workplan.md"
@@ -549,51 +580,86 @@ def test_grouped_lifecycle_rejects_replaced_gate_log(
         _validate(parallel_metadata, tmp_path)
 
 
-def test_grouped_lifecycle_rejects_a_false_ancestor_of_gated_tip(
-    parallel_metadata: dict[str, Any], tmp_path: Path
-) -> None:
-    """The unchanged tested tip cannot validate a false earlier commit in the delivered list."""
-    path = _write_completed_production_lifecycle(parallel_metadata, tmp_path, grouped=True)
-    lifecycle = _read_lifecycle(path)
-    lifecycle["integrated_commits"][0] = "9" * 40
-    _rewrite_lifecycle(parallel_metadata, path, lifecycle)
-
-    with pytest.raises(SystemExit, match=r"^code-remediate-production-lifecycle-integration-mismatch$"):
-        _validate(parallel_metadata, tmp_path)
-
-
 @pytest.mark.parametrize(
-    ("field", "value", "error"),
+    ("path", "value", "error"),
     [
-        pytest.param("commit_mode", "all-at-once", "plan-schema-invalid", id="wrong-commit-mode"),
-        pytest.param("source_branch", "refs/heads/elsewhere", "source-mismatch", id="wrong-source-branch"),
-        pytest.param("integrated_commits", ["2" * 40], "integration-mismatch", id="missing-integrated-commit"),
-        pytest.param("integration_head", "3" * 40, "integration-mismatch", id="wrong-integration-head"),
+        pytest.param(("commit_mode",), "all-at-once", "plan-schema-invalid", id="wrong-commit-mode"),
+        pytest.param(("source_branch",), "refs/heads/elsewhere", "source-mismatch", id="wrong-source-branch"),
+        pytest.param(("integrated_commits",), ["2" * 40], "integration-mismatch", id="missing-integrated-commit"),
+        # The tested tip is unchanged, so only the recorded commit chain can expose the false ancestor.
+        pytest.param(("integrated_commits", 0), "9" * 40, "integration-mismatch", id="false-ancestor-of-gated-tip"),
+        pytest.param(("integration_head",), "3" * 40, "integration-mismatch", id="wrong-integration-head"),
+        pytest.param(("nodes", 1, "commit_oid"), "5" * 40, "node-mismatch", id="collected-worker-commit"),
+        pytest.param(("joined_nodes", 1, "commit_oid"), "5" * 40, "node-mismatch", id="joined-worker-commit"),
+        pytest.param(
+            ("nodes", 0, "verification_commands"),
+            ["true"],
+            "child-verification-mismatch",
+            id="unplanned-worker-command",
+        ),
+        pytest.param(
+            ("nodes", 0, "handover", "verification", "sha256"),
+            "0" * 64,
+            "child-verification-mismatch",
+            id="worker-receipt-digest",
+        ),
+        pytest.param(("source_application", "gates_path"), "other.json", "gates-mismatch", id="other-gate-record"),
+        pytest.param(
+            ("worktree_root",), ".codex-rig-worktrees/other", "gates-source-mismatch", id="other-worktree-root"
+        ),
+        pytest.param(
+            ("integration_worktree",),
+            ".codex-rig-worktrees/other/integration",
+            "gates-source-mismatch",
+            id="other-integration-worktree",
+        ),
     ],
 )
-def test_grouped_lifecycle_rejects_mismatched_history(
-    parallel_metadata: dict[str, Any], tmp_path: Path, field: str, value: Any, error: str
+def test_grouped_lifecycle_rejects_one_changed_field(
+    parallel_metadata: dict[str, Any], tmp_path: Path, path: tuple[str | int, ...], value: Any, error: str
 ) -> None:
-    """Rebinding the lifecycle digest cannot conceal drift in grouped commit history."""
-    path = _write_completed_production_lifecycle(parallel_metadata, tmp_path, grouped=True)
-    lifecycle = _read_lifecycle(path)
-    lifecycle[field] = value
-    _rewrite_lifecycle(parallel_metadata, path, lifecycle)
+    """Rebinding the lifecycle digest cannot conceal drift in grouped commits, worker receipts or gate source."""
+    lifecycle_path = _write_completed_production_lifecycle(parallel_metadata, tmp_path, grouped=True)
+    lifecycle = _read_lifecycle(lifecycle_path)
+    _set_field(lifecycle, path, value)
+    _rewrite_lifecycle(parallel_metadata, lifecycle_path, lifecycle)
+
     with pytest.raises(SystemExit, match=f"^{LIFECYCLE_ERROR}{error}$"):
         _validate(parallel_metadata, tmp_path)
 
 
-@pytest.mark.parametrize("record", ["joined_nodes", "nodes"])
-def test_grouped_lifecycle_rejects_mismatched_worker_commit(
-    parallel_metadata: dict[str, Any], tmp_path: Path, record: str
+@pytest.mark.parametrize("workspace", ["relative/workspace", "/workspace/../elsewhere"])
+def test_grouped_gates_reject_ambiguous_workspace_root(
+    parallel_metadata: dict[str, Any], tmp_path: Path, workspace: str
 ) -> None:
-    """Collected and joined worker OIDs must match the one verified in that worker's handover."""
-    path = _write_completed_production_lifecycle(parallel_metadata, tmp_path, grouped=True)
-    lifecycle = _read_lifecycle(path)
-    lifecycle[record][1]["commit_oid"] = "5" * 40
-    _rewrite_lifecycle(parallel_metadata, path, lifecycle)
-    with pytest.raises(SystemExit, match=f"^{LIFECYCLE_ERROR}node-mismatch$"):
+    """A workspace that is relative or climbs through `..` is refused even when every gate record names it too."""
+    _write_completed_production_lifecycle(parallel_metadata, tmp_path, grouped=True, workspace=workspace)
+
+    with pytest.raises(SystemExit, match=f"^{LIFECYCLE_ERROR}gates-source-mismatch$"):
         _validate(parallel_metadata, tmp_path)
+
+
+def test_grouped_gates_reject_planned_worktree_root_outside_workspace(
+    parallel_metadata: dict[str, Any], tmp_path: Path
+) -> None:
+    """A plan whose worktree root climbs out of the workspace cannot name the checkout that the gates tested."""
+    _write_completed_production_lifecycle(parallel_metadata, tmp_path, grouped=True)
+
+    with pytest.raises(SystemExit, match=f"^{LIFECYCLE_ERROR}gates-source-mismatch$"):
+        _validate_against_changed_plan(parallel_metadata, tmp_path, ("worktree_root",), "../outside")
+
+
+def test_grouped_lifecycle_requires_recorded_commit_choice(parallel_metadata: dict[str, Any], tmp_path: Path) -> None:
+    """A lifecycle that agrees with its plan still needs the user's grouped-commit choice in the readable workplan."""
+    _write_completed_production_lifecycle(parallel_metadata, tmp_path, grouped=True)
+    document = tmp_path / "resolution-workplan.md"
+    recorded = document.read_text(encoding="utf-8")
+    changed = recorded.replace("Commit choice: group findings by topic", "Commit choice: one commit")
+    assert changed != recorded
+    document.write_text(changed, encoding="utf-8")
+
+    with pytest.raises(SystemExit, match=f"^{LIFECYCLE_ERROR}plan-schema-invalid$"):
+        _validate_against_changed_plan(parallel_metadata, tmp_path, ("commit_mode",), "grouped")
 
 
 def test_grouped_pre_edit_rejects_shared_paths(parallel_metadata: dict[str, Any], tmp_path: Path) -> None:
@@ -999,67 +1065,6 @@ class TestCompletedLifecycle:
             _validate(parallel_metadata, out_dir)
 
 
-# Mutators for detached lifecycle evidence: each receives the parsed lifecycle and the run directory.
-def _write_tampered(out_dir: Path, name: str) -> None:
-    """Overwrite one evidence file so its bytes no longer match the recorded digest."""
-    (out_dir / name).write_text("tampered\n", encoding="utf-8")
-
-
-def _other_plan(lifecycle: dict[str, Any], out_dir: Path) -> None:
-    """Bind the lifecycle to a different approved bucket plan."""
-    lifecycle["plan_sha256"] = "0" * 64
-
-
-def _missing_child_path(lifecycle: dict[str, Any], out_dir: Path) -> None:
-    """Drop the first child patch path."""
-    lifecycle["nodes"][0].pop("patch_path")
-
-
-def _escaped_child_path(lifecycle: dict[str, Any], out_dir: Path) -> None:
-    """Point the first child patch outside the evidence root."""
-    lifecycle["nodes"][0]["patch_path"] = "../outside.patch"
-
-
-def _mismatched_child_patch(lifecycle: dict[str, Any], out_dir: Path) -> None:
-    """Rewrite the first child patch after its digest was recorded."""
-    _write_tampered(out_dir, "b1.patch")
-
-
-def _missing_source_path(lifecycle: dict[str, Any], out_dir: Path) -> None:
-    """Drop the source-application patch path."""
-    lifecycle["source_application"].pop("patch_path")
-
-
-def _escaped_source_path(lifecycle: dict[str, Any], out_dir: Path) -> None:
-    """Point the source-application patch outside the evidence root."""
-    lifecycle["source_application"]["patch_path"] = "../outside.patch"
-
-
-def _mismatched_source_patch(lifecycle: dict[str, Any], out_dir: Path) -> None:
-    """Rewrite the source-application patch after its digest was recorded."""
-    _write_tampered(out_dir, "source-application.patch")
-
-
-def _mismatched_rollback_patch(lifecycle: dict[str, Any], out_dir: Path) -> None:
-    """Rewrite the rollback patch after its digest was recorded."""
-    _write_tampered(out_dir, "rollback.patch")
-
-
-def _context_tamper(lifecycle: dict[str, Any], out_dir: Path) -> None:
-    """Rewrite a specialist context pack after the plan was approved."""
-    _write_tampered(out_dir / "specialists", "b1-context.md")
-
-
-def _state_path_drift(lifecycle: dict[str, Any], out_dir: Path) -> None:
-    """Move the recorded state path away from the canonical evidence location."""
-    lifecycle["state_path"] = f"{DEFAULT_EVIDENCE_ROOT}/other.json"
-
-
-def _gate_drift(lifecycle: dict[str, Any], out_dir: Path) -> None:
-    """Replace the shared quality gate with an unverified plan command."""
-    lifecycle["verification_gate"] = "unverified-plan-command"
-
-
 def _replace_with_symlinks(out_dir: Path, *names: str) -> None:
     """Replace each named evidence file with a symlink to a contained copy of itself."""
     for name in names:
@@ -1074,45 +1079,185 @@ class TestLifecycleEvidenceBinding:
     """Lifecycle evidence detached from its plan, patches, context, state location or gate is rejected."""
 
     @pytest.mark.parametrize(
-        ("mutate", "error"),
+        ("path", "value", "error"),
         [
-            pytest.param(_other_plan, f"{LIFECYCLE_ERROR}plan-mismatch", id="other-plan"),
-            pytest.param(_missing_child_path, f"{LIFECYCLE_ERROR}child-patch-path-invalid", id="missing-child-path"),
-            pytest.param(_escaped_child_path, f"{LIFECYCLE_ERROR}child-patch-path-invalid", id="escaped-child-path"),
+            pytest.param(("schema_version",), 1, "schema-invalid", id="unsupported-schema"),
+            pytest.param(("consumer",), "challenge-resolve", "schema-invalid", id="other-consumer"),
+            pytest.param(("status",), "applied", "plan-mismatch", id="unfinished-lifecycle"),
+            pytest.param(("plan_sha256",), "0" * 64, "plan-mismatch", id="other-plan"),
             pytest.param(
-                _mismatched_child_patch, f"{LIFECYCLE_ERROR}child-patch-mismatch", id="mismatched-child-patch"
-            ),
-            pytest.param(_missing_source_path, f"{LIFECYCLE_ERROR}source-patch-path-invalid", id="missing-source-path"),
-            pytest.param(_escaped_source_path, f"{LIFECYCLE_ERROR}source-patch-path-invalid", id="escaped-source-path"),
-            pytest.param(
-                _mismatched_source_patch, f"{LIFECYCLE_ERROR}source-patch-mismatch", id="mismatched-source-patch"
+                ("state_path",), f"{DEFAULT_EVIDENCE_ROOT}/other.json", "state-path-mismatch", id="state-path-drift"
             ),
             pytest.param(
-                _mismatched_rollback_patch, f"{LIFECYCLE_ERROR}rollback-mismatch", id="mismatched-rollback-patch"
+                ("verification_gate",), "unverified-plan-command", "verification-gate-mismatch", id="gate-drift"
             ),
-            pytest.param(_context_tamper, f"{LIFECYCLE_ERROR}context-mismatch", id="context-tamper"),
-            pytest.param(_state_path_drift, f"{LIFECYCLE_ERROR}state-path-mismatch", id="state-path-drift"),
-            pytest.param(_gate_drift, f"{LIFECYCLE_ERROR}verification-gate-mismatch", id="gate-drift"),
+            pytest.param(("nodes", 0, "node_id"), "B9", "node-mismatch", id="unplanned-child-node"),
+            pytest.param(("nodes", 0, "patch_path"), None, "child-patch-path-invalid", id="missing-child-path"),
+            pytest.param(
+                ("nodes", 0, "patch_path"), "../outside.patch", "child-patch-path-invalid", id="escaped-child-path"
+            ),
+            pytest.param(("joined_nodes", 0, "node_id"), "B9", "node-mismatch", id="unplanned-joined-node"),
+            pytest.param(("joined_nodes", 0, "patch_sha256"), "0" * 64, "node-mismatch", id="joined-patch-digest"),
+            pytest.param(("integration", "order"), ["B2", "B1"], "integration-mismatch", id="integration-order"),
+            pytest.param(
+                ("integration_failed_node",), "B2", "reconciliation-required", id="failed-node-without-record"
+            ),
+            pytest.param(
+                ("integration_conflict_paths",),
+                ["src/feature.py"],
+                "reconciliation-required",
+                id="conflict-without-record",
+            ),
+            pytest.param(("source", "applied_head"), "9" * 40, "source-mismatch", id="other-applied-head"),
+            pytest.param(
+                ("source", "preimage_sha256"),
+                {"src/feature.py": "d" * 64},
+                "source-hash-mismatch",
+                id="missing-preimage-path",
+            ),
+            pytest.param(
+                ("source", "postimage_sha256", "src/feature.py"),
+                "not-a-digest",
+                "source-hash-mismatch",
+                id="malformed-postimage",
+            ),
+            pytest.param(
+                ("source_application", "status"), "pending", "source-application-mismatch", id="unapplied-source"
+            ),
+            pytest.param(
+                ("source_application", "applied_paths"),
+                ["src/feature.py"],
+                "source-application-mismatch",
+                id="missing-applied-path",
+            ),
+            pytest.param(
+                ("source_application", "patch_path"), None, "source-patch-path-invalid", id="missing-source-path"
+            ),
+            pytest.param(
+                ("source_application", "patch_path"),
+                "../outside.patch",
+                "source-patch-path-invalid",
+                id="escaped-source-path",
+            ),
+            pytest.param(
+                ("source_application", "rollback_patch_path"),
+                "../outside.patch",
+                "rollback-path-invalid",
+                id="escaped-rollback-path",
+            ),
+            pytest.param(("cleanup", "status"), "retained", "cleanup-mismatch", id="retained-worktrees"),
+            pytest.param(("cleanup", "force"), True, "cleanup-mismatch", id="forced-cleanup"),
+            pytest.param(
+                ("containment", "capability_sandbox_verified"),
+                True,
+                "containment-mismatch",
+                id="unproven-sandbox-claim",
+            ),
         ],
     )
-    def test_detached_evidence_is_rejected(
+    def test_changed_lifecycle_field_is_rejected(
         self,
         parallel_metadata: dict[str, Any],
         lifecycle_path: Path,
         tmp_path: Path,
-        mutate: Callable[[dict[str, Any], Path], None],
+        path: tuple[str | int, ...],
+        value: Any,
         error: str,
     ) -> None:
-        """Absent, escaping, rehashed or re-bound lifecycle evidence is rejected with its named error.
+        """One changed field of a truthful completed lifecycle is rejected with the error that names its rule.
 
-        A truthful completed lifecycle is written, then one fact is broken: a copied plan digest, a missing or
-        escaping child or source patch path, rewritten patch or context bytes, a drifted state path, or a drifted gate.
+        The reference digest is rebound to the changed file, so only the rule for that field can notice the change.
         """
         lifecycle = _read_lifecycle(lifecycle_path)
-        mutate(lifecycle, tmp_path)
+        _set_field(lifecycle, path, value)
         _rewrite_lifecycle(parallel_metadata, lifecycle_path, lifecycle)
 
-        with pytest.raises(SystemExit, match=error):
+        with pytest.raises(SystemExit, match=f"^{LIFECYCLE_ERROR}{error}$"):
+            _validate(parallel_metadata, tmp_path)
+
+    @pytest.mark.parametrize(
+        ("path", "value", "error"),
+        [
+            pytest.param(("production_lifecycle",), None, "required", id="no-reference"),
+            pytest.param(("production_lifecycle", "status"), "active", "reference-invalid", id="active-reference"),
+            pytest.param(("production_lifecycle", "note"), "extra", "reference-invalid", id="unknown-reference-field"),
+            pytest.param(
+                ("production_lifecycle", "path"), "../production-lifecycle.json", "path-invalid", id="escaped-reference"
+            ),
+            pytest.param(("production_lifecycle", "sha256"), "0" * 64, "digest-mismatch", id="other-digest"),
+        ],
+    )
+    @pytest.mark.usefixtures("lifecycle_path")
+    def test_changed_lifecycle_reference_is_rejected(
+        self,
+        parallel_metadata: dict[str, Any],
+        tmp_path: Path,
+        path: tuple[str | int, ...],
+        value: Any,
+        error: str,
+    ) -> None:
+        """A workplan whose lifecycle reference is absent, unfinished, escaping or stale cannot prove completion."""
+        _set_field(parallel_metadata["resolution_workplan"], path, value)
+
+        with pytest.raises(SystemExit, match=f"^{LIFECYCLE_ERROR}{error}$"):
+            _validate(parallel_metadata, tmp_path)
+
+    @pytest.mark.parametrize(
+        ("path", "value", "error"),
+        [
+            pytest.param(("schema_version",), 3, "plan-schema-invalid", id="other-schema"),
+            pytest.param(("consumer",), "challenge-resolve", "plan-schema-invalid", id="other-consumer"),
+            pytest.param(("write_parallel_promoted",), True, "promotion-invalid", id="promoted-parallel-write"),
+            pytest.param(("work_buckets",), [{}], "bucket-count-invalid", id="one-bucket"),
+            pytest.param(("work_buckets",), [{}] * 5, "bucket-count-invalid", id="five-buckets"),
+            pytest.param(("state_path",), "nested/state.json", "state-path-mismatch", id="nested-state-path"),
+            pytest.param(
+                ("verification_gate",), "unverified-plan-command", "verification-gate-mismatch", id="other-gate"
+            ),
+            pytest.param(
+                ("work_buckets", 0, "context_pack_path"),
+                "../b1-context.md",
+                "context-path-invalid",
+                id="escaped-context-path",
+            ),
+            pytest.param(("work_buckets", 0, "context_sha256"), None, "context-mismatch", id="missing-context-digest"),
+            pytest.param(
+                ("work_buckets", 0, "output"), "nested/b1.patch", "child-patch-path-invalid", id="nested-child-output"
+            ),
+            pytest.param(("baseline_head",), "9" * 40, "source-mismatch", id="other-baseline-head"),
+            pytest.param(("baseline_tree",), "9" * 40, "source-mismatch", id="other-baseline-tree"),
+        ],
+    )
+    @pytest.mark.usefixtures("lifecycle_path")
+    def test_changed_plan_field_is_rejected(
+        self,
+        parallel_metadata: dict[str, Any],
+        tmp_path: Path,
+        path: tuple[str | int, ...],
+        value: Any,
+        error: str,
+    ) -> None:
+        """A truthful lifecycle cannot be reconciled with a bucket plan that differs in one field."""
+        with pytest.raises(SystemExit, match=f"^{LIFECYCLE_ERROR}{error}$"):
+            _validate_against_changed_plan(parallel_metadata, tmp_path, path, value)
+
+    @pytest.mark.parametrize(
+        ("name", "error"),
+        [
+            pytest.param("b1.patch", "child-patch-mismatch", id="mismatched-child-patch"),
+            pytest.param("source-application.patch", "source-patch-mismatch", id="mismatched-source-patch"),
+            pytest.param("rollback.patch", "rollback-mismatch", id="mismatched-rollback-patch"),
+            pytest.param("specialists/b1-context.md", "context-mismatch", id="context-tamper"),
+        ],
+    )
+    @pytest.mark.usefixtures("lifecycle_path")
+    def test_rewritten_evidence_file_is_rejected(
+        self, parallel_metadata: dict[str, Any], tmp_path: Path, name: str, error: str
+    ) -> None:
+        """Patch or context bytes rewritten after their digest was recorded are rejected with the file's own error."""
+        (tmp_path / name).write_text("tampered\n", encoding="utf-8")
+
+        with pytest.raises(SystemExit, match=f"^{LIFECYCLE_ERROR}{error}$"):
             _validate(parallel_metadata, tmp_path)
 
     @pytest.mark.skipif(not FILE_SYMLINKS_AVAILABLE, reason="file symlink capability unavailable")
@@ -1141,30 +1286,15 @@ class TestLifecycleEvidenceBinding:
         """Symlinked source evidence is rejected, with the source error taking precedence over the rollback error."""
         _replace_with_symlinks(tmp_path, *symlinked)
 
-        with pytest.raises(SystemExit, match=error):
+        with pytest.raises(SystemExit, match=f"^{error}$"):
             _validate(parallel_metadata, tmp_path)
 
 
-def _record_drift(record: dict[str, Any], claim: dict[str, Any]) -> None:
-    """Make the retained record disagree with the joined patch digest of the first node."""
-    record["patch_sha256"]["B1"] = "0" * 64
-
-
-def _postimage_drift(record: dict[str, Any], claim: dict[str, Any]) -> None:
-    """Make the claimed final bytes of the last changed path differ from the record."""
-    claim["postimage_sha256"][claim["changed_paths"][-1]] = "0" * 64
-
-
-def _failed_node_drift(record: dict[str, Any], claim: dict[str, Any]) -> None:
-    """Make the claim name a different failed node than the record."""
-    claim["failed_node"] = "B1"
-
-
 def _reconciliation_parts(
-    metadata: dict[str, Any], out_dir: Path
+    metadata: dict[str, Any], out_dir: Path, *, grouped: bool = False
 ) -> tuple[Path, dict[str, Any], dict[str, Any], dict[str, Any]]:
     """Write a completed lifecycle and return it with a collision-reconciliation record and claim for B2 failing."""
-    lifecycle_path = _write_completed_production_lifecycle(metadata, out_dir)
+    lifecycle_path = _write_completed_production_lifecycle(metadata, out_dir, grouped=grouped)
     lifecycle = _read_lifecycle(lifecycle_path)
     nodes = lifecycle["nodes"]
     paths = lifecycle["integration"]["paths"]
@@ -1193,46 +1323,81 @@ def _reconciliation_parts(
     return lifecycle_path, lifecycle, record, claim
 
 
+def _retain_reconciliation(
+    metadata: dict[str, Any],
+    lifecycle_path: Path,
+    lifecycle: dict[str, Any],
+    record: dict[str, Any],
+    claim: dict[str, Any],
+) -> None:
+    """Write the record beside the lifecycle and bind the claim to it, keeping a record digest the claim already has."""
+    record_path = lifecycle_path.with_name("reconciliation.json")
+    record_path.write_text(json.dumps(record), encoding="utf-8")
+    lifecycle["reconciliation"] = {"record_sha256": file_sha256(record_path)} | claim
+    _rewrite_lifecycle(metadata, lifecycle_path, lifecycle)
+
+
 class TestReconciliationRecord:
     """A collision claim is accepted only when its retained record binds the joined patches and final bytes."""
 
     def test_matching_record_is_accepted(self, parallel_metadata: dict[str, Any], tmp_path: Path) -> None:
         """A retained record that matches the lifecycle's patches, order and final bytes is accepted."""
-        lifecycle_path, lifecycle, record, claim = _reconciliation_parts(parallel_metadata, tmp_path)
-        record_path = tmp_path / "reconciliation.json"
-        record_path.write_text(json.dumps(record), encoding="utf-8")
-        lifecycle["reconciliation"] = claim | {"record_sha256": file_sha256(record_path)}
-        _rewrite_lifecycle(parallel_metadata, lifecycle_path, lifecycle)
+        parts = _reconciliation_parts(parallel_metadata, tmp_path)
+        _retain_reconciliation(parallel_metadata, *parts)
 
         assert _validate(parallel_metadata, tmp_path) is None
 
     @pytest.mark.parametrize(
-        "tamper",
+        ("document", "path", "value"),
         [
-            pytest.param(_record_drift, id="record-drift"),
-            pytest.param(_postimage_drift, id="postimage-drift"),
-            pytest.param(_failed_node_drift, id="failed-node-drift"),
+            pytest.param("claim", ("status",), "pending", id="unverified-claim"),
+            pytest.param("claim", ("note",), "extra", id="unknown-claim-field"),
+            pytest.param("claim", ("failed_node",), "B1", id="failed-node-drift"),
+            pytest.param("claim", ("changed_paths",), ["src/feature.py"], id="missing-changed-path"),
+            pytest.param("claim", ("postimage_sha256", "src/feature.py"), "0" * 64, id="postimage-drift"),
+            pytest.param("claim", ("record_path",), "../reconciliation.json", id="escaped-record-path"),
+            pytest.param("claim", ("record_sha256",), "0" * 64, id="record-digest-drift"),
+            pytest.param("lifecycle", ("integration_failed_node",), None, id="no-failed-node"),
+            pytest.param("lifecycle", ("integration_conflict_paths",), [], id="no-conflict-path"),
+            pytest.param("lifecycle", ("integration_conflict_paths",), ["src/other.py"], id="unowned-conflict-path"),
+            pytest.param("lifecycle", ("integration_final_sha256",), None, id="no-final-hashes"),
+            pytest.param("record", ("note",), "extra", id="unknown-record-field"),
+            pytest.param("record", ("baseline_head",), "9" * 40, id="record-baseline-drift"),
+            pytest.param("record", ("failed_node",), "B1", id="record-failed-node-drift"),
+            pytest.param("record", ("integration_order",), ["B2", "B1"], id="record-order-drift"),
+            pytest.param("record", ("paths",), ["src/feature.py"], id="record-missing-path"),
+            pytest.param("record", ("patch_sha256", "B1"), "0" * 64, id="record-drift"),
+            pytest.param("record", ("postimage_sha256",), {}, id="record-postimage-drift"),
+            pytest.param("record", ("summary",), "  ", id="blank-summary"),
+            pytest.param("record", ("summary",), "x" * 2_001, id="oversized-summary"),
         ],
     )
     def test_drifted_record_or_claim_is_rejected(
         self,
         parallel_metadata: dict[str, Any],
         tmp_path: Path,
-        tamper: Callable[[dict[str, Any], dict[str, Any]], None],
+        document: str,
+        path: tuple[str | int, ...],
+        value: Any,
     ) -> None:
-        """A collision claim whose record or claimed bytes drift from the lifecycle is rejected.
+        """A collision claim, its record or the lifecycle's conflict fields cannot drift from one another.
 
-        The record file's own digest stays consistent with the claim, so only the cross-check against the lifecycle's
-        joined patch digests, final bytes and failed node can notice the drift.
+        One field changes per case. The record file's own digest stays consistent with the claim unless the case changes
+        that digest, so only the cross-check of the changed field can notice the drift.
         """
         lifecycle_path, lifecycle, record, claim = _reconciliation_parts(parallel_metadata, tmp_path)
-        tamper(record, claim)
-        record_path = tmp_path / "reconciliation.json"
-        record_path.write_text(json.dumps(record), encoding="utf-8")
-        lifecycle["reconciliation"] = claim | {"record_sha256": file_sha256(record_path)}
-        _rewrite_lifecycle(parallel_metadata, lifecycle_path, lifecycle)
+        _set_field({"lifecycle": lifecycle, "record": record, "claim": claim}[document], path, value)
+        _retain_reconciliation(parallel_metadata, lifecycle_path, lifecycle, record, claim)
 
-        with pytest.raises(SystemExit, match=f"{LIFECYCLE_ERROR}reconciliation"):
+        with pytest.raises(SystemExit, match=f"^{LIFECYCLE_ERROR}reconciliation-mismatch$"):
+            _validate(parallel_metadata, tmp_path)
+
+    def test_grouped_commits_refuse_reconciliation(self, parallel_metadata: dict[str, Any], tmp_path: Path) -> None:
+        """Grouped commits land unchanged, so even a consistent parent reconciliation is refused for them."""
+        parts = _reconciliation_parts(parallel_metadata, tmp_path, grouped=True)
+        _retain_reconciliation(parallel_metadata, *parts)
+
+        with pytest.raises(SystemExit, match=f"^{LIFECYCLE_ERROR}reconciliation-mismatch$"):
             _validate(parallel_metadata, tmp_path)
 
     def test_missing_record_is_rejected(self, parallel_metadata: dict[str, Any], tmp_path: Path) -> None:
@@ -1241,5 +1406,5 @@ class TestReconciliationRecord:
         lifecycle["reconciliation"] = claim | {"record_sha256": "0" * 64}
         _rewrite_lifecycle(parallel_metadata, lifecycle_path, lifecycle)
 
-        with pytest.raises(SystemExit, match=f"{LIFECYCLE_ERROR}reconciliation"):
+        with pytest.raises(SystemExit, match=f"^{LIFECYCLE_ERROR}reconciliation-mismatch$"):
             _validate(parallel_metadata, tmp_path)

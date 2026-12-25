@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from _limits import HANG_LIMIT
 from extract_code_blocks import parse_blocks
 
 _PLUGIN = Path(__file__).resolve().parents[1]
@@ -183,7 +184,7 @@ def test_checkout_json_shadow_is_ignored_only_when_isolated(tmp_path: Path, isol
         cwd=tmp_path,
         env={**os.environ, "PYTHONPATH": str(tmp_path)},
         capture_output=True,
-        timeout=30,
+        timeout=HANG_LIMIT,
         check=False,
     )
     assert (result.returncode == 0) is isolated

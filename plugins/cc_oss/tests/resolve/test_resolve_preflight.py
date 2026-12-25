@@ -8,6 +8,7 @@ home directory under ``tmp_path``, so no run writes a sentinel or marker outside
 from __future__ import annotations
 
 import json
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,17 +22,6 @@ import resolve_preflight as rp
 _GH_OK = {"gh auth": (0, ""), "git remote": (0, ""), "git rev-parse": (1, "")}
 _CODEX_SENTINEL = "resolve-preflight-CODEX_AVAILABLE-shared"
 _GH_SENTINEL = "resolve-preflight-GH_OK-shared"
-
-
-def test_preflight_instructions_report_fetch_failure() -> None:
-    """The preflight stop identifies the fetch failure without implying a pull or merge occurred."""
-    mode = Path(rp.__file__).parents[1] / "skills/resolve/modes/preflight.md"
-    lines = mode.read_text(encoding="utf-8").splitlines()
-    failure_contract = next(line for line in lines if line.startswith("- Writes `CODEX_AVAILABLE`"))
-    stop_command = next(line for line in lines if line.startswith('[ "$_PREFLIGHT_RC" -ne 0 ]'))
-    assert "`git fetch` failure" in failure_contract
-    assert "git fetch failure" in stop_command
-    assert "pull" not in failure_contract + stop_command
 
 
 def _dispatch(responses: dict[str, tuple[int, str]]) -> Any:
@@ -271,3 +261,26 @@ class TestRemoteAhead:
         )
         assert rp.main([]) == expected_rc
         assert expected_message in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "slow", [pytest.param("remote", id="local-remote-list"), pytest.param("fetch", id="network-fetch")]
+)
+def test_slow_git_stops_preflight_without_sentinels(
+    preflight_env: Path, slow: str, tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    """A git call over its 30 seconds ends the preflight with its own message, and no later step reads a result."""
+    answer = _dispatch(_GH_OK)
+
+    def run(command: list[str], **options: Any) -> SimpleNamespace:
+        """Time out on one git subcommand and answer everything else."""
+        if command[1] == slow:
+            raise subprocess.TimeoutExpired(command, options["timeout"])
+        return answer(command, **options)
+
+    with mock.patch.object(rp, "run_bounded", autospec=True, side_effect=run):
+        assert rp.main([]) == 1
+    printed = capsys.readouterr().err
+    assert "Pre-flight failed: cannot fetch origin" in printed
+    assert "timed out after 30 seconds" in printed
+    assert not (tmp_path / _GH_SENTINEL).exists()

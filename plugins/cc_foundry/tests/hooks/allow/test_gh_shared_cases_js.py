@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 from _grant_repo import git_env
+from _limits import HANG_LIMIT
 
 HOOKS_DIR = Path(__file__).resolve().parents[3] / "hooks"
 READ_LANE = HOOKS_DIR / "github-read-allow.js"
@@ -29,7 +30,7 @@ _CLASSIFY = (
     "process.stdin.on('end', () => process.stdout.write(JSON.stringify(m.classify(raw))));"
 )
 
-pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="requires node")
+_requires_node = pytest.mark.skipif(shutil.which("node") is None, reason="requires node")
 
 
 def _cases() -> list[dict[str, object]]:
@@ -53,7 +54,7 @@ def _claude_read(command: str, home: Path) -> bool:
         capture_output=True,
         cwd=str(home),
         env=git_env(home),
-        timeout=30,
+        timeout=HANG_LIMIT,
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
@@ -78,7 +79,7 @@ def _guard_blocks(command: str, home: Path) -> bool:
         encoding="utf-8",
         cwd=str(home),
         env=git_env(home),
-        timeout=30,
+        timeout=HANG_LIMIT,
         check=False,
     )
     # A crash exits 1; reading it as "not blocked" would let every non-write row pass over a dead guard.
@@ -87,7 +88,8 @@ def _guard_blocks(command: str, home: Path) -> bool:
     return proc.returncode == 2
 
 
-@pytest.mark.parametrize("case", _cases(), ids=lambda case: str(case["id"]))
+@_requires_node
+@pytest.mark.parametrize("case", [pytest.param(case, id=str(case["id"])) for case in _cases()])
 def test_claude_verdicts_match_record(home: Path, case: dict[str, object]) -> None:
     """The read lane and the write guard act on a command exactly as the record says."""
     command = str(case["command"])

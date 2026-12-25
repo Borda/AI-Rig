@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import errno
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -155,7 +157,7 @@ class TestCheckFile:
         assert findings[0].mode_name == "Lessons Distillation"
 
     def test_missing_file_returns_empty(self, tmp_path: Path) -> None:
-        """An unreadable path yields no findings rather than raising."""
+        """A file deleted since it was listed yields no findings rather than raising."""
         assert check_file(tmp_path / "does-not-exist.md") == []
 
 
@@ -203,6 +205,16 @@ class TestMain:
         out = capsys.readouterr().out
         assert "MODE-DISPATCH:" in out
         assert "Lessons Distillation" in out
+
+    @mock.patch.object(Path, "read_text", autospec=True, side_effect=PermissionError(errno.EACCES, "denied"))
+    def test_unreadable_file_exits_1(
+        self, mock_read: mock.MagicMock, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A skill the host refuses to open is reported and fails the run instead of counting as clean."""
+        skill = _write(tmp_path, "SKILL.md", _CLEAN_SKILL)
+
+        assert main([str(skill)]) == 1
+        assert f"MODE-DISPATCH: {skill}: cannot read" in capsys.readouterr().out
 
     def test_scan_dir_finds_nested_skills(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         """Discover and validate nested skills from an explicit scan directory."""

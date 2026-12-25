@@ -21,6 +21,9 @@ from _bench_claude.agentic.ground_truth import GroundTruth
 from _bench_claude.agentic.models import ToolCounts
 from _bench_claude.agentic.scoring import score_fix, score_read_crop
 
+#: Seconds one Git query on the target repository may take. The limit only ends a hang.
+_GIT_TIMEOUT_S = 60
+
 # ---------------------------------------------------------------------------
 # Utilities
 # ---------------------------------------------------------------------------
@@ -31,14 +34,27 @@ def _sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _query_git(repo_path: Path, *query: str) -> subprocess.CompletedProcess[str]:
+    """Run one read-only Git query on the target repository.
+
+    Raises:
+        ValueError: If Git gives no answer within the time limit.
+    """
+    try:
+        return subprocess.run(  # noqa: S603 - argv list, no shell
+            ["git", "-C", str(repo_path), *query],  # noqa: S607 - git/tool resolved via PATH on purpose
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=_GIT_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError(f"git {' '.join(query)} gave no answer within {_GIT_TIMEOUT_S} s in {repo_path}") from exc
+
+
 def _repository_fingerprint(repo_path: Path) -> str:
     """Return the checked-out commit SHA, with a deterministic non-git test fallback."""
-    completed = subprocess.run(  # noqa: S603 - argv list, no shell
-        ["git", "-C", str(repo_path), "rev-parse", "HEAD"],  # noqa: S607 - git/tool resolved via PATH on purpose
-        capture_output=True,
-        check=False,
-        text=True,
-    )
+    completed = _query_git(repo_path, "rev-parse", "HEAD")
     if completed.returncode == 0 and completed.stdout.strip():
         return completed.stdout.strip()
     return hashlib.sha256(str(repo_path.resolve()).encode("utf-8")).hexdigest()
@@ -64,20 +80,10 @@ def _validate_parity_runtime(
     target = manifest["target_source"]
     if _repository_fingerprint(repo_path) != target["commit"]:
         raise ValueError(f"canonical run requires target commit {target['commit']}")
-    tree = subprocess.run(  # noqa: S603 - argv list, no shell
-        ["git", "-C", str(repo_path), "rev-parse", "HEAD^{tree}"],  # noqa: S607 - git/tool resolved via PATH on purpose
-        capture_output=True,
-        check=False,
-        text=True,
-    )
+    tree = _query_git(repo_path, "rev-parse", "HEAD^{tree}")
     if tree.returncode != 0 or tree.stdout.strip() != target["tree"]:
         raise ValueError(f"canonical run requires target tree {target['tree']}")
-    status = subprocess.run(  # noqa: S603 - argv list, no shell
-        ["git", "-C", str(repo_path), "status", "--porcelain"],  # noqa: S607 - git/tool resolved via PATH on purpose
-        capture_output=True,
-        check=False,
-        text=True,
-    )
+    status = _query_git(repo_path, "status", "--porcelain")
     if status.returncode != 0 or status.stdout.strip():
         raise ValueError("canonical run requires a clean target worktree")
 

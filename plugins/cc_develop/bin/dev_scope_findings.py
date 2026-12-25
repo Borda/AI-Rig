@@ -73,6 +73,13 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
 
+# Isolated Python omits the script directory; restore it for sibling imports.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import program_command, run_bounded  # noqa: E402
+
 FINDINGS_NAME = "scope-findings.md"
 MAP_NAME = "special-case-tests.md"
 VERDICT_NAME = "special-case-verdict.json"
@@ -82,6 +89,8 @@ NONE_LINE = "none · 0 findings"
 EXIT_BLOCKED = 1
 EXIT_PIN_FAILED = 3
 EXIT_NO_VERDICT = 6
+#: Seconds ``dev_run_tests.py`` may take. It stops its own test run after 600 s, so only a hung wrapper gets this far.
+_RUN_TIMEOUT_S = 660
 
 #: One finding: label, class, space-free anchor, non-empty claim, separated by `` · ``.
 _FINDING_RE = re.compile(
@@ -100,10 +109,7 @@ _PYTEST_FAULTS = {2: "pytest interrupted", 3: "pytest internal error", 4: "pytes
 
 
 class ScopeError(Exception):
-    """Raised with the reason a findings, map or verdict file cannot be trusted (state ``!
-
-    BLOCKED``).
-    """
+    """Raised with the reason a findings, map or verdict file cannot be trusted (the blocked state)."""
 
 
 class NoVerdict(Exception):
@@ -366,13 +372,24 @@ def xpassed(output: str, nodes: list[str]) -> set[str]:
 
 
 def _run(nodes: list[str], extra: list[str]) -> tuple[int, str]:
-    """Run ``nodes`` through the sibling runner with ``extra`` flags; print and return its exit code and output."""
+    """Run ``nodes`` through the sibling runner with ``extra`` flags; print and return its exit code and output.
+
+    A runner that exceeds :data:`_RUN_TIMEOUT_S` is stopped and reported as exit 124, which no caller reads as a
+    verdict.
+    """
     runner = Path(__file__).resolve().with_name("dev_run_tests.py")
-    argv = [sys.executable, str(runner), "pytest", "--", *nodes, "-p", "no:xdist", *extra]
-    # argv list, no shell; the runner validates every node and the report path
-    proc = subprocess.run(argv, capture_output=True, encoding="utf-8", errors="replace", check=False)  # noqa: S603
-    print(proc.stdout + proc.stderr, end="")
-    return proc.returncode, proc.stdout
+    # the runner validates every node and the report path
+    arguments = [str(runner), "pytest", "--", *nodes, "-p", "no:xdist", *extra]
+    try:
+        proc = run_bounded(program_command(sys.executable, arguments), timeout=_RUN_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        print(f"dev_scope_findings: test runner exceeded {_RUN_TIMEOUT_S} s")
+        return 124, ""
+    stdout, stderr = (
+        stream.decode("utf-8", errors="replace").replace("\r\n", "\n") for stream in (proc.stdout, proc.stderr)
+    )
+    print(stdout + stderr, end="")
+    return proc.returncode, stdout
 
 
 def run_pins(run_dir: Path, nodes: list[str]) -> dict[str, str]:
@@ -405,20 +422,22 @@ def run_pins(run_dir: Path, nodes: list[str]) -> dict[str, str]:
     return reasons
 
 
-def _load(run_dir: Path) -> tuple[list[str], dict[str, list[str]]]:
-    """Validate findings and map; ``ScopeError`` means ``!
-
-    BLOCKED``.
-    """
+def _load_specials(run_dir: Path) -> list[str]:
+    """Validate the findings file, print its special cases and return their labels."""
     specials = special_cases(parse_findings(run_dir / FINDINGS_NAME))
     print(f"SPECIAL_CASES={len(specials)}{' ' + ' '.join(specials) if specials else ''}")
+    return specials
+
+
+def _load(run_dir: Path) -> tuple[list[str], dict[str, list[str]]]:
+    """Validate findings and map; a ``ScopeError`` means the caller must stop as blocked."""
+    specials = _load_specials(run_dir)
     return specials, read_map(run_dir / MAP_NAME, specials)
 
 
 def cmd_check(run_dir: Path) -> int:
     """Validate the findings file and print its special cases."""
-    specials = special_cases(parse_findings(run_dir / FINDINGS_NAME))
-    print(f"SPECIAL_CASES={len(specials)}{' ' + ' '.join(specials) if specials else ''}")
+    _load_specials(run_dir)
     return 0
 
 

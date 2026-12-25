@@ -160,7 +160,7 @@ def _record_coverage(module_path: Path, cov_path: Path) -> None:
 
     cov = coverage.Coverage(data_file=str(cov_path))
     cov.start()
-    src = module_path.read_text()
+    src = module_path.read_text(encoding="utf-8")
     code = compile(src, str(module_path), "exec")
     namespace = {"__file__": str(module_path), "__name__": "pkg.leaf"}
     exec(code, namespace)  # noqa: S102  (test-only, fixed local source, not user input)

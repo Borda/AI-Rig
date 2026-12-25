@@ -61,7 +61,7 @@ sys.pycache_prefix = (not sys.flags.ignore_environment and os.environ.get("CODEX
     Path(__file__).resolve()
 )
 
-from _path_executable import program_command  # noqa: E402
+from _path_executable import program_command, run_bounded  # noqa: E402
 from run_gates import terminate_process  # noqa: E402
 
 #: Pattern for a full git commit hash, either 40 hex characters (SHA-1) or 64 (SHA-256).
@@ -73,6 +73,8 @@ _EXCLUSION_BASES = {"legal-restriction", "privacy-request", "verified-duplicate"
 _MARKDOWN_LINE_LIMIT = 4096
 _CREDIT_DESCRIPTION = re.compile(r"(?:[ \t]+[—–-][ \t]+|:[ \t]+)")
 _CREDIT_MARKERS = re.compile(r"\*+|_+")
+#: Seconds one local Git read may run.
+_GIT_TIMEOUT_SECONDS = 30
 #: Disable repository-controlled execution hooks for all release Git reads.
 _GIT_PREFIX = [
     "git",
@@ -96,26 +98,37 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _git_completed(repository: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    """Run one Git command with UTF-8 decoded output and leave the exit status to the caller."""
+def _run_git(repository: Path, *args: str, payload: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
+    """Run one Git command within the time limit and leave its exit status to the caller."""
+    try:
+        return run_bounded(
+            program_command(_GIT_PREFIX[0], [*_GIT_PREFIX[1:], *args]),
+            cwd=repository,
+            input=payload,
+            timeout=_GIT_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        _fail("git-timed-out:" + args[0])
+
+
+def _git_text(repository: Path, *args: str) -> tuple[int, str]:
+    """Return the exit status and the UTF-8 output of one Git command, with LF line ends."""
     if args and args[0] == "show":
         args = ("show", "--no-textconv", "--no-ext-diff", *args[1:])
-    return subprocess.run(  # noqa: S603 - argv list, no shell
-        program_command(_GIT_PREFIX[0], [*_GIT_PREFIX[1:], *args]),
-        cwd=repository,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-    )
+    completed = _run_git(repository, *args)
+    try:
+        output = completed.stdout.decode("utf-8")
+    except UnicodeDecodeError:
+        _fail("git-output-encoding:" + args[0])
+    return completed.returncode, output.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _git(repository: Path, *args: str) -> str:
     """Read Git paths and metadata as UTF-8 and reject a nonzero result."""
-    completed = _git_completed(repository, *args)
-    if completed.returncode:
+    returncode, output = _git_text(repository, *args)
+    if returncode:
         _fail("git:" + args[0])
-    return completed.stdout.strip()
+    return output.strip()
 
 
 def _prefetch_rev_parse(repository: Path, head: object) -> dict[str, str]:
@@ -129,9 +142,9 @@ def _prefetch_rev_parse(repository: Path, head: object) -> dict[str, str]:
     if not isinstance(head, str) or not _SHA.fullmatch(head):
         return {}
     probes = ("--is-inside-work-tree", "HEAD", f"{head}^{{tree}}")
-    completed = _git_completed(repository, "rev-parse", *probes)
-    lines = completed.stdout.strip().splitlines()
-    if completed.returncode or len(lines) != len(probes):
+    returncode, output = _git_text(repository, "rev-parse", *probes)
+    lines = output.strip().splitlines()
+    if returncode or len(lines) != len(probes):
         return {}
     return dict(zip(probes, lines, strict=True))
 
@@ -143,13 +156,7 @@ def _rev_parse(repository: Path, probe: str, answers: dict[str, str]) -> str:
 
 def _is_ancestor(repository: Path, ancestor: str, descendant: str) -> bool:
     """Return whether one verified Git object is reachable from another."""
-    completed = subprocess.run(  # noqa: S603 - argv list, no shell
-        program_command(_GIT_PREFIX[0], [*_GIT_PREFIX[1:], "merge-base", "--is-ancestor", ancestor, descendant]),
-        cwd=repository,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    completed = _run_git(repository, "merge-base", "--is-ancestor", ancestor, descendant)
     if completed.returncode == 0:
         return True
     if completed.returncode == 1:
@@ -159,21 +166,10 @@ def _is_ancestor(repository: Path, ancestor: str, descendant: str) -> bool:
 
 def _patch_id(repository: Path, sha: str) -> str:
     """Return a stable patch ID without decoding or rewriting the patch's file bytes."""
-    patch = subprocess.run(  # noqa: S603 - argv list, no shell
-        program_command(_GIT_PREFIX[0], [*_GIT_PREFIX[1:], "show", "--format=", "--no-ext-diff", "--no-textconv", sha]),
-        cwd=repository,
-        capture_output=True,
-        check=False,
-    )
+    patch = _run_git(repository, "show", "--format=", "--no-ext-diff", "--no-textconv", sha)
     if patch.returncode:
         _fail("git:show")
-    stable = subprocess.run(  # noqa: S603 - fixed Git argv, patch passed on stdin
-        program_command(_GIT_PREFIX[0], [*_GIT_PREFIX[1:], "patch-id", "--stable"]),
-        cwd=repository,
-        input=patch.stdout,
-        capture_output=True,
-        check=False,
-    )
+    stable = _run_git(repository, "patch-id", "--stable", payload=patch.stdout)
     if stable.returncode or not stable.stdout.strip():
         _fail("patch-id")
     return stable.stdout.split()[0].decode("ascii")
@@ -181,12 +177,7 @@ def _patch_id(repository: Path, sha: str) -> str:
 
 def _blob_sha256(repository: Path, sha: str, path: str) -> str | None:
     """Return one tree blob digest, or ``None`` when the path is absent from that tree."""
-    completed = subprocess.run(  # noqa: S603 - fixed Git argv, revision is one operand
-        program_command(_GIT_PREFIX[0], [*_GIT_PREFIX[1:], "show", "--no-textconv", "--no-ext-diff", f"{sha}:{path}"]),
-        cwd=repository,
-        capture_output=True,
-        check=False,
-    )
+    completed = _run_git(repository, "show", "--no-textconv", "--no-ext-diff", f"{sha}:{path}")
     if completed.returncode == 0:
         return hashlib.sha256(completed.stdout).hexdigest()
     if completed.returncode == 128:

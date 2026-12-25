@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _symlinks_supported
+from _limits import HANG_LIMIT
 
 HOOKS = Path(__file__).resolve().parents[3] / "hooks"
 _node_required = pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
@@ -26,7 +27,7 @@ def _guard(hook: Path, tool: str, inputs: dict, cwd: Path) -> subprocess.Complet
         env={**os.environ, "GIT_CEILING_DIRECTORIES": str(cwd.parent), "TMPDIR": str(cwd)},
         capture_output=True,
         encoding="utf-8",
-        timeout=5,
+        timeout=HANG_LIMIT,
         check=False,
     )
 
@@ -72,8 +73,8 @@ def test_writer_operands_and_redirects_remain_blocked(tmp_path: Path, command: s
 
 @_node_required
 def test_long_numeric_argument_finishes_without_redirect_backtracking(tmp_path: Path) -> None:
-    """A numeric argument without a redirect finishes within the subprocess deadline."""
-    result = _guard(HOOKS / "approval-guard.js", "Bash", {"command": "echo " + "1" * 200_000}, tmp_path)
+    """A numeric argument without a redirect is read once; rescanning it from every digit would take many minutes."""
+    result = _guard(HOOKS / "approval-guard.js", "Bash", {"command": "echo " + "1" * 2_000_000}, tmp_path)
     assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
 
 

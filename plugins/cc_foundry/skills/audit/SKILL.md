@@ -207,10 +207,10 @@ Run the zero-LLM checker driver — the same deterministic checkers pre-commit e
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-# timeout: 140000
+# timeout: 195000
 IFS= read -r LOCAL_MODE < "${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode" 2>/dev/null || LOCAL_MODE="false"
 STATIC_SCOPE=$( [ "$LOCAL_MODE" = true ] && echo plugins || echo .claude )
-_CHURN=$(python -I "$PLUGIN_ROOT/bin/audit_churn.py" --limit 300 --path plugins 2>/dev/null);  # timeout: 20000
+_CHURN=$(python -I "$PLUGIN_ROOT/bin/audit_churn.py" --limit 300 --path plugins 2>/dev/null);  # timeout: 75000
 printf '%s\n' "$_CHURN" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/audit-state-${CSID}/churn-signal.json" - || exit $?
 python -I "$PLUGIN_ROOT/bin/audit_static.py" --scan-dir "$STATIC_SCOPE" \
     --jsonl "${TMPDIR:-/tmp}/audit-state-${CSID}/static-findings.jsonl"  # timeout: 120000

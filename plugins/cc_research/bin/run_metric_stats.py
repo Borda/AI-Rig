@@ -62,7 +62,7 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
-from fortify_metric_stats import RunStats, failed_run, summarise  # noqa: E402
+from fortify_metric_stats import RunStats, _finite, failed_run, summarise  # noqa: E402
 
 #: Metric runs per measurement when ``config.metric_repeats`` is absent — one sample, the single-run keep rule.
 DEFAULT_REPEATS = 1
@@ -101,22 +101,6 @@ class Decision:
     delta: float
     threshold: float
     percent: bool
-
-
-def _finite(value: object) -> float | None:
-    """Return ``value`` as a finite float, or ``None`` for anything else (bools included).
-
-    Examples:
-        >>> _finite(1), _finite(True), _finite(float("nan")), _finite("1")
-        (1.0, None, None, None)
-    """
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    try:
-        number = float(value)
-    except OverflowError:
-        return None
-    return number if math.isfinite(number) else None
 
 
 def _read_limited_text(path: Path) -> str:

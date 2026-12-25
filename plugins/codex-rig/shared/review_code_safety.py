@@ -139,13 +139,15 @@ def _inspect(checkout: Path, head: str) -> dict[str, Any]:
 
 def _scan(checkout: Path, head: str) -> dict[str, Any]:
     """Run the trusted scanner in a clean Git environment isolated from inherited repository-selection overrides."""
-    done = subprocess.run(  # noqa: S603 - fixed installed helper, positional paths, no shell
-        [sys.executable, "-I", "-B", str(Path(__file__).resolve()), "_inspect", str(checkout), head],
-        env=_git_environment() | {"GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"},
-        cwd=Path(__file__).resolve().parent,
-        capture_output=True,
-        check=False,
-    )
+    try:
+        done = run_bounded(
+            [sys.executable, "-I", "-B", str(Path(__file__).resolve()), "_inspect", str(checkout), head],
+            env=_git_environment() | {"GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"},
+            cwd=Path(__file__).resolve().parent,
+            timeout=300,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise ValueError("source-scan-timed-out") from error
     if done.returncode:
         raise ValueError("source-scan-or-clean-check-failed")
     return json.loads(done.stdout)

@@ -6,7 +6,9 @@ that are not real state loss, env-var filtering, and CLI integration.
 
 from __future__ import annotations
 
+import errno
 from pathlib import Path
+from unittest import mock
 
 import check_bash_persistence as cbp
 import pytest
@@ -421,3 +423,23 @@ class TestMain:
         """
         _skill(tmp_path, _md("FOO=1\necho $FOO"))
         assert cbp.main(["--scan-dir", str(tmp_path), "--timeout", "15"]) == 0
+
+    @mock.patch.object(Path, "read_text", autospec=True, side_effect=PermissionError(errno.EACCES, "denied"))
+    def test_unreadable_file_is_a_finding(
+        self, mock_read: mock.MagicMock, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A skill the host refuses to open is reported and fails the run instead of counting as clean."""
+        skill = _skill(tmp_path, "")
+
+        assert cbp.main(["--scan-dir", str(tmp_path)]) == 1
+        assert f"C41-CRITICAL: {skill}: cannot read" in capsys.readouterr().out
+
+    def test_invalid_utf8_does_not_hide_a_lost_variable(self, tmp_path: Path) -> None:
+        """A stray byte that is no UTF-8 is replaced, so the blocks around it are still compared."""
+        skill = _skill(tmp_path, "")
+        skill.write_bytes(b"a\xff\n" + _md("FOO=1", "echo $FOO").encode())
+
+        findings = cbp.check_file(skill)
+
+        assert len(findings) == 1
+        assert "$FOO assigned in bash block 1" in findings[0]

@@ -38,6 +38,24 @@ def test_release_outranks_its_prerelease(home: Path) -> None:
     assert _mod._cached_sidecar("scientist") == release
 
 
+@pytest.mark.parametrize("newest_listed_first", [True, False])
+def test_equal_versions_resolve_alike_in_any_listing_order(
+    home: Path, monkeypatch: pytest.MonkeyPatch, newest_listed_first: bool
+) -> None:
+    """One version installed from two marketplaces always yields the same sidecar.
+
+    A file system may list the two folders in either order, so both orders are forced here.
+    """
+    cache = home / ".claude/plugins/cache"
+    sidecars = [cache / market / "research/1.0.0/references/scientist" for market in ("alpha", "beta")]
+    for sidecar in sidecars:
+        sidecar.mkdir(parents=True)
+    listed = sorted(sidecars, reverse=newest_listed_first)
+    monkeypatch.setattr(Path, "glob", lambda _self, _pattern: iter(listed))
+
+    assert _mod._cached_sidecar("scientist") == sidecars[1]
+
+
 @pytest.fixture
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Point ``HOME``/``USERPROFILE`` at an empty directory so the real plugin cache is never consulted."""

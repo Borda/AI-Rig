@@ -16,6 +16,13 @@ from _bench_common.agentic_contracts import AgenticOracle, AnswerScore  # noqa: 
 # reach these through the runner module, so pruning an apparently unused re-export breaks patch.object targets.
 from _bench_claude.agentic.config import REPO_ROOT
 
+#: Folder names left out of the runtime copy a paid cell reads: private run records, session state, caches and tests.
+_RUNTIME_COPY_EXCLUDED = (
+    *(".agents", ".claude", ".codex", ".developments", ".evolution", ".experiments", ".notes", ".outputs"),
+    *(".plans", ".reports", ".sandbox", ".temp"),
+    *(".cache", ".pytest_cache", "__pycache__", "tests"),
+)
+
 # ---------------------------------------------------------------------------
 # Claude CLI runner
 # ---------------------------------------------------------------------------
@@ -176,6 +183,6 @@ def _staged_codemap_runtime(arm: str, cwd: Path) -> Iterator[Path | None]:
             source,
             runtime,
             symlinks=True,
-            ignore=shutil.ignore_patterns(".cache", ".plans", ".reports", ".pytest_cache", "__pycache__", "tests"),
+            ignore=shutil.ignore_patterns(*_RUNTIME_COPY_EXCLUDED),
         )
         yield runtime

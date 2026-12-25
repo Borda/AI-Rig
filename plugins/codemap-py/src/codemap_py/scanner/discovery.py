@@ -474,36 +474,6 @@ def _effective_src_root(filepath: Path, configured_roots: tuple[Path, ...], defa
     return default_root
 
 
-def count_loc(source: str) -> int:
-    """Count non-blank lines in source, including comment-only lines.
-
-    Args:
-        source: raw source text of a Python file.
-
-    Examples:
-        >>> count_loc('x = 1\\n\\n# comment\\n')
-        2
-        >>> count_loc('\\n  \\t')
-        0
-    """
-    return sum(1 for line in source.splitlines() if line.strip())
-
-
-def has_main_guard(source: str) -> bool:
-    """Return True if source contains an ``if __name__ == '__main__'`` guard.
-
-    Args:
-        source: raw source text of a Python file.
-
-    Examples:
-        >>> has_main_guard("if __name__ == '__main__': pass")
-        True
-        >>> has_main_guard('main()')
-        False
-    """
-    return bool(re.search(r'if\s+__name__\s*==\s*[\'"]__main__[\'"]', source))
-
-
 def _count_loc_and_main_guard(source: str) -> tuple[int, bool]:
     """Single pass over source lines: returns (loc, has_main_guard)."""
     loc = 0

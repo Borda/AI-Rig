@@ -14,6 +14,7 @@ from pathlib import Path
 import append_ledger as al
 import pytest
 from _hook_env import _contract_path_capability, _symlinks_supported
+from _limits import HANG_LIMIT
 
 _symlinks = pytest.mark.skipif(not _symlinks_supported(), reason="symlink creation unavailable")
 
@@ -84,7 +85,7 @@ class TestStagedRecords:
         os.mkfifo(fifo)
         staged = fifo.with_name("pipe.jsonl.rec")
         staged.write_bytes(b'{"iteration":1}')
-        result = subprocess.run([sys.executable, al.__file__, fifo], capture_output=True, timeout=30)
+        result = subprocess.run([sys.executable, al.__file__, fifo], capture_output=True, timeout=HANG_LIMIT)
         assert result.returncode == 1
         assert b"regular file" in result.stderr
         assert staged.read_bytes() == b'{"iteration":1}'

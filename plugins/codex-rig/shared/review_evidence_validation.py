@@ -44,6 +44,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 import collect_diff
+from _path_executable import run_bounded
 from adversarial_loop import SCHEMA_VERSION as LOOP_LEDGER_SCHEMA_VERSION
 from adversarial_loop import (
     LoadedLedger,
@@ -88,6 +89,161 @@ def _load_json(path: Path) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise SystemExit(f"expected-json-object:{path}")
     return payload
+
+
+#: Highest confidence that a PR result built on the public HTTPS metadata fallback may claim.
+PR_PUBLIC_FALLBACK_MAX_CONFIDENCE = 0.89
+
+
+def _owned_code(owner: str, code: str) -> str:
+    """Prefix a failure code with the workflow that owns it; the result writer reports bare codes."""
+    return f"{owner}-{code}" if owner else code
+
+
+def validate_confidence_gaps(result: dict[str, Any], metadata: dict[str, Any], owner: str) -> None:
+    """Require declared confidence gaps below full confidence, each closed or carried forward."""
+    confidence_gaps = metadata.get("confidence_gaps")
+    if not isinstance(confidence_gaps, list) or not all(isinstance(item, str) for item in confidence_gaps):
+        raise SystemExit(_owned_code(owner, "invalid-confidence-gaps"))
+    if float(result["confidence"]) < 1.0 and not any(item.strip() for item in confidence_gaps):
+        raise SystemExit(_owned_code(owner, "confidence-gaps-required"))
+    validate_confidence_gap_closures(metadata, confidence_gaps, owner)
+
+
+def validate_confidence_gap_closures(metadata: dict[str, Any], confidence_gaps: list[str], owner: str = "") -> None:
+    """Validate that every confidence gap is closed with evidence or explicitly carried forward."""
+    active_gaps = [gap.strip() for gap in confidence_gaps]
+    if any(not gap for gap in active_gaps):
+        raise SystemExit(_owned_code(owner, "invalid-confidence-gap"))
+    if len(active_gaps) != len(set(active_gaps)):
+        raise SystemExit(_owned_code(owner, "duplicate-confidence-gap"))
+    closures = metadata.get("confidence_gap_closures")
+    if not active_gaps:
+        if closures not in (None, []):
+            raise SystemExit(_owned_code(owner, "confidence-gap-closure-undeclared"))
+        return
+    if not isinstance(closures, list):
+        raise SystemExit(_owned_code(owner, "missing-confidence-gap-closures"))
+
+    closed_gaps: set[str] = set()
+    for index, closure in enumerate(closures):
+        gap = _closure_gap(closure, index, owner)
+        if gap not in active_gaps:
+            raise SystemExit(_owned_code(owner, f"confidence-gap-closure-undeclared:{index}"))
+        if gap in closed_gaps:
+            raise SystemExit(_owned_code(owner, f"confidence-gap-closure-duplicate:{gap}"))
+        closed_gaps.add(gap)
+
+    missing = sorted(set(active_gaps) - closed_gaps)
+    if missing:
+        raise SystemExit(_owned_code(owner, f"confidence-gap-closure-missing:{','.join(missing)}"))
+
+
+def _closure_gap(closure: object, index: int, owner: str) -> str:
+    """Return the gap one well-formed closure names, with the evidence or rationale its status needs."""
+    if not isinstance(closure, dict):
+        raise SystemExit(_owned_code(owner, f"confidence-gap-closure-not-object:{index}"))
+    gap = closure.get("gap")
+    if not isinstance(gap, str) or not gap.strip():
+        raise SystemExit(_owned_code(owner, f"confidence-gap-closure-missing-gap:{index}"))
+    status = closure.get("status")
+    if status not in {"closed", "unresolved", "deferred"}:
+        raise SystemExit(_owned_code(owner, f"confidence-gap-closure-invalid-status:{index}"))
+    evidence = closure.get("evidence") or closure.get("evidence_path")
+    rationale = closure.get("rationale")
+    if status == "closed" and not (isinstance(evidence, str) and evidence.strip()):
+        raise SystemExit(_owned_code(owner, f"confidence-gap-closure-missing-evidence:{index}"))
+    if status in {"unresolved", "deferred"} and not (isinstance(rationale, str) and rationale.strip()):
+        raise SystemExit(_owned_code(owner, f"confidence-gap-closure-missing-rationale:{index}"))
+    return gap.strip()
+
+
+def require_non_empty_string_list(payload: dict[str, Any], key: str, context: str) -> list[str]:
+    """Return a required non-empty list of non-blank strings from a metadata object."""
+    value = payload.get(key)
+    if not isinstance(value, list) or not value or not all(isinstance(item, str) and item.strip() for item in value):
+        raise SystemExit(f"{context}-invalid-{key}")
+    return value
+
+
+def validate_confidence_recovery(
+    result: dict[str, Any], metadata: dict[str, Any], *, owner: str, list_owner: str, gating: bool
+) -> None:
+    """Validate the recovery record behind a confidence score and the band it claims.
+
+    ``list_owner`` prefixes the evidence and action list codes, which Code Review reports under its skill name. With
+    ``gating`` false the band label and its limits are still required, but a low score forces no failed status.
+    """
+    confidence = float(result["confidence"])
+    recovery = metadata.get("confidence_recovery")
+    if not isinstance(recovery, dict):
+        raise SystemExit(f"{owner}-missing-confidence-recovery-metadata")
+
+    initial = recovery.get("initial_confidence")
+    final = recovery.get("final_confidence")
+    if not isinstance(initial, int | float) or not 0.0 <= float(initial) <= 1.0:
+        raise SystemExit(f"{owner}-invalid-initial-confidence")
+    if not isinstance(final, int | float) or not 0.0 <= float(final) <= 1.0:
+        raise SystemExit(f"{owner}-invalid-final-confidence")
+    if abs(float(final) - confidence) > 0.001:
+        raise SystemExit(f"{owner}-confidence-recovery-final-mismatch")
+
+    status = recovery.get("status")
+    if status not in {"fair", "cautious-low", "very-questionable", "not-acceptable-failed"}:
+        raise SystemExit(f"{owner}-invalid-confidence-recovery-status")
+
+    require_non_empty_string_list(recovery, "evidence", list_owner)
+    require_non_empty_string_list(recovery, "recovery_actions", list_owner)
+    remaining_limits = recovery.get("remaining_limits")
+    if not isinstance(remaining_limits, list) or not all(isinstance(item, str) for item in remaining_limits):
+        raise SystemExit(f"{owner}-invalid-remaining-limits")
+
+    if confidence <= 0.8:
+        failed_check, band = "not-acceptable", "not-acceptable-failed"
+        status_error, limits_error = "confidence-status-should-fail", "low-confidence-recovery-missing"
+    elif confidence < 0.85:
+        failed_check = band = "very-questionable"
+        status_error = "confidence-status-should-be-very-questionable"
+        limits_error = "very-questionable-confidence-evidence-missing"
+    elif confidence < 0.9:
+        failed_check, band = "", "cautious-low"
+        status_error = "confidence-status-should-be-cautious-low"
+        limits_error = "cautious-low-confidence-evidence-missing"
+    else:
+        if status != "fair":
+            raise SystemExit(f"{owner}-confidence-status-should-be-fair")
+        return
+    if gating and failed_check:
+        if result["status"] == "pass":
+            raise SystemExit(f"{owner}-pass-confidence-{failed_check}")
+        if f"confidence-{failed_check}" not in result["checks_failed"]:
+            raise SystemExit(f"{owner}-missing-confidence-{failed_check}-check")
+    if status != band:
+        raise SystemExit(f"{owner}-{status_error}")
+    if not remaining_limits:
+        raise SystemExit(f"{owner}-{limits_error}")
+
+
+def validate_pr_fallback_confidence(
+    online_summary: dict[str, Any], result: dict[str, Any], metadata: dict[str, Any], owner: str = ""
+) -> str | None:
+    """Require explicit evidence limits and cautious confidence after public PR fallback, and return the named gap."""
+    if online_summary.get("pr_metadata_transport") != "public-https-fallback":
+        return None
+    unavailable = online_summary.get("unavailable_evidence")
+    if online_summary.get("limited_data") is not True or not isinstance(unavailable, list) or not unavailable:
+        raise SystemExit(_owned_code(owner, "pr-public-fallback-limitation-missing"))
+    if not all(isinstance(item, str) and item for item in unavailable):
+        raise SystemExit(_owned_code(owner, "pr-public-fallback-limitation-missing"))
+    if unavailable != sorted(unavailable):
+        raise SystemExit(_owned_code(owner, "pr-public-fallback-evidence-not-sorted"))
+    confidence_gap = f"Public HTTPS PR metadata fallback omitted evidence: {', '.join(unavailable)}."
+    confidence_gaps = metadata.get("confidence_gaps")
+    if not isinstance(confidence_gaps, list) or confidence_gap not in confidence_gaps:
+        raise SystemExit(_owned_code(owner, "pr-public-fallback-confidence-gap-missing"))
+    if float(result["confidence"]) > PR_PUBLIC_FALLBACK_MAX_CONFIDENCE:
+        raise SystemExit(_owned_code(owner, "pr-public-fallback-confidence-cap-exceeded"))
+    return confidence_gap
 
 
 def review_commit_label(run: Path, scope: object, commit: str) -> str:
@@ -685,6 +841,29 @@ def _validate_retained_loop_evidence(out_dir: Path, evidence: dict[str, Any], le
         raise SystemExit(f"adversarial-loop-evidence-invalid:{error}") from error
 
 
+def run_checker(command: list[str], *, timeout: float, code: str) -> subprocess.CompletedProcess[str]:
+    """Run one packaged checker within its time limit and return its decoded output.
+
+    Args:
+        command: Interpreter, packaged script and arguments.
+        timeout: Seconds the checker may run.
+        code: Refusal code the caller uses for this checker's failures.
+
+    Returns:
+        The finished checker; the caller reads its exit status. The checkers print ASCII JSON, so only a diagnostic can
+        hold a replaced character.
+
+    Raises:
+        SystemExit: ``<code>:timed-out`` when the checker was stopped at its limit.
+    """
+    try:
+        done = run_bounded(command, timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        raise SystemExit(f"{code}:timed-out") from error
+    stdout, stderr = (stream.decode("utf-8", "replace") for stream in (done.stdout, done.stderr))
+    return subprocess.CompletedProcess(command, done.returncode, stdout, stderr)
+
+
 def _loop_table_version(result: dict[str, Any], out_dir: Path) -> int:
     """Check that the result declares the table layout and scope in the handoff."""
     if result.get("schema_version") != 2:
@@ -886,7 +1065,8 @@ def _validate_challenge_scope(
         if manifest_version != {"chunked": 1, "scoped": 2}[mode]:
             raise SystemExit("adversarial-loop-chunk-coverage-invalid:scope-schema-mismatch")
     checker = Path(__file__).resolve().parent.parent / "skills" / "challenge-resolve" / "chunk_diff.py"
-    checked = subprocess.run(  # noqa: S603 - argv list, no shell
+    # The checker validates every chunk's own result, each with a limit of its own.
+    checked = run_checker(
         [
             sys.executable,
             str(checker),
@@ -898,9 +1078,8 @@ def _validate_challenge_scope(
         ]
         + (["--repository", str(repository)] if repository is not None else [])
         + (["--summary"] if summary else []),
-        capture_output=True,
-        text=True,
-        check=False,
+        timeout=600,
+        code="adversarial-loop-chunk-coverage-invalid",
     )
     if checked.returncode:
         raise SystemExit("adversarial-loop-chunk-coverage-invalid:" + checked.stderr.strip())

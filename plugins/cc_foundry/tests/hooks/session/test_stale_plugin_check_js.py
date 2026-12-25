@@ -19,6 +19,7 @@ from pathlib import Path
 
 import propagate_shared
 import pytest
+from _limits import HANG_LIMIT
 
 REPO_ROOT = Path(__file__).resolve().parents[5]
 SCRIPT = "stale-plugin-check.js"
@@ -65,7 +66,13 @@ def _run(hook: Path, config: Path, root: Path, payload: str = START_PAYLOAD) -> 
     env = {**os.environ, "CLAUDE_CONFIG_DIR": str(config), "CLAUDE_PLUGIN_ROOT": str(root), "TMPDIR": str(config)}
     env.pop("CLAUDE_CODE_SESSION_ID", None)  # the outer session's id would key the warned sentinel instead
     result = subprocess.run(
-        ["node", str(hook)], input=payload, env=env, capture_output=True, text=True, encoding="utf-8", timeout=15
+        ["node", str(hook)],
+        input=payload,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=HANG_LIMIT,
     )
     assert result.returncode == 0, result.stderr
     return result.stdout

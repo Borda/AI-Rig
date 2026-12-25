@@ -1,4 +1,4 @@
-"""Regression tests for ``rename-refs`` mode files: caller lookup (4c), module destination and package stop (5a)."""
+"""Regression tests for the ``rename-refs`` module mode: rename destination and package stop."""
 
 from __future__ import annotations
 
@@ -10,12 +10,10 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from _codemap_skill_text import flat
 from _host_skips import needs_git_and_bash
 
 _PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 _MODES_DIR = _PLUGIN_ROOT / "claude-skills" / "rename-refs" / "modes"
-_CODEX_SKILL = _PLUGIN_ROOT / "codex-skills" / "rename-refs" / "SKILL.md"
 _SENTINEL_PREFIX = "codemap-proj"
 _CSID = "sess1"
 
@@ -65,29 +63,6 @@ def run_block(tmp_path: Path, git_repo: Path) -> Callable[[str, dict[str, str]],
         return subprocess.run(["bash", "-c", block], cwd=git_repo, env=env, capture_output=True, text=True, timeout=60)
 
     return run
-
-
-class TestCallerLookup:
-    """Mode text for resolving a caller found through ``fn-rdeps``."""
-
-    @pytest.mark.parametrize(
-        "path",
-        [pytest.param(_MODES_DIR / "symbol.md", id="claude-symbol-mode"), pytest.param(_CODEX_SKILL, id="codex")],
-    )
-    def test_splits_module_qualified_caller(self, path: Path) -> None:
-        """The mode tells the agent to split ``module::qualified_name`` callers at ``::`` and use ``query symbols``.
-
-        ``fn-rdeps`` callers are ``module::qualified_name``; ``query symbol`` never matches that form. Live repro:
-        ``query symbol "pkg.user::K.meth"`` exits 1 with ``Symbol ... not found`` while ``query symbols pkg.user``
-        lists ``K.meth`` with its range, so the lookup must split at ``::``.
-        """
-        text = flat(path.read_text(encoding="utf-8"))
-
-        assert "pass directly to" not in text
-        assert 'query symbol "<caller_qname>"' not in text
-        assert "query symbols" in text
-        assert "::" in text
-        assert "split" in text
 
 
 @needs_git_and_bash

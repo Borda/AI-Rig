@@ -950,7 +950,7 @@ def _prior_candidates(run: Path) -> tuple[list[tuple[int, Path]], list[str]]:
     candidates: list[tuple[int, Path]] = []
     notes: list[str] = []
     try:
-        siblings = list(run.parent.iterdir())
+        siblings = sorted(run.parent.iterdir())
     except OSError as error:
         return [], [f"carry-skipped:{error}"]
     for sibling in siblings:

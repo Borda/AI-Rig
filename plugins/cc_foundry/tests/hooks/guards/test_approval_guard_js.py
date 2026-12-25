@@ -44,6 +44,7 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _clean_env, _session_transcript, _symlinks_supported
+from _limits import HANG_LIMIT
 
 PLUGINS_DIR = Path(__file__).resolve().parents[4]
 HOOKS_DIR = PLUGINS_DIR / "cc_foundry" / "hooks"
@@ -103,7 +104,7 @@ def _git(*args: str, cwd: Path) -> str:
         check=True,
         capture_output=True,
         encoding="utf-8",
-        timeout=30,
+        timeout=HANG_LIMIT,
         env=_clean_env(),
     )
     return proc.stdout.strip()
@@ -148,7 +149,7 @@ def _run_hook(payload: dict, hook: Path = HOOK, **env: str) -> subprocess.Comple
         input=json.dumps(payload),
         capture_output=True,
         encoding="utf-8",
-        timeout=15,
+        timeout=HANG_LIMIT,
         env=_clean_env(**env),
     )
 
@@ -169,7 +170,7 @@ def _check(
         stdin=subprocess.DEVNULL,
         capture_output=True,
         encoding="utf-8",
-        timeout=15,
+        timeout=HANG_LIMIT,
         env=_clean_env(**env),
     )
 
@@ -310,7 +311,7 @@ def _valid_record(**overrides: object) -> str:
 def _node_lib(expression: str) -> object:
     """Evaluate ``expression`` against the loaded module ``g`` in node and return its JSON value."""
     script = f"const g = require({json.dumps(str(LIB))}); process.stdout.write(JSON.stringify({expression}));"
-    proc = subprocess.run(["node", "-e", script], capture_output=True, encoding="utf-8", check=True, timeout=15)
+    proc = subprocess.run(["node", "-e", script], capture_output=True, encoding="utf-8", check=True, timeout=HANG_LIMIT)
     return json.loads(proc.stdout)
 
 
@@ -344,7 +345,7 @@ def _fan_out(
         proc.stdin.write(payload)
         proc.stdin.close()
         proc.stdin = None
-    return [(proc.communicate(timeout=30)[0], proc.returncode) for proc in procs]
+    return [(proc.communicate(timeout=HANG_LIMIT)[0], proc.returncode) for proc in procs]
 
 
 # ── Scope table ───────────────────────────────────────────────────────────────
@@ -514,7 +515,7 @@ class TestGrantRecording:
             capture_output=True,
             encoding="utf-8",
             check=True,
-            timeout=30,
+            timeout=HANG_LIMIT,
             env=_clean_env(),
         )
         assert status.stdout == ""
@@ -916,7 +917,7 @@ class TestGrantCheck:
             input=json.dumps(payload),
             capture_output=True,
             encoding="utf-8",
-            timeout=15,
+            timeout=HANG_LIMIT,
             env=_clean_env(),
         )
         assert proc.stdout.startswith("no grant: ")
@@ -1821,7 +1822,12 @@ class TestSelfGrantGuard:
         hook.
         """
         proc = subprocess.run(
-            ["node", str(HOOK)], input="{not json", capture_output=True, encoding="utf-8", timeout=15, env=_clean_env()
+            ["node", str(HOOK)],
+            input="{not json",
+            capture_output=True,
+            encoding="utf-8",
+            timeout=HANG_LIMIT,
+            env=_clean_env(),
         )
         assert (proc.returncode, proc.stdout) == (0, "")
 
@@ -2007,7 +2013,7 @@ def _rev(checkout: Path, ref: str = "HEAD") -> str:
         cwd=checkout,
         capture_output=True,
         encoding="utf-8",
-        timeout=30,
+        timeout=HANG_LIMIT,
         env=_clean_env(),
     )
     return proc.stdout.strip()
@@ -2707,7 +2713,7 @@ class TestGhApiTokenRecording:
             ],
             capture_output=True,
             encoding="utf-8",
-            timeout=20,
+            timeout=HANG_LIMIT,
             check=True,
         )
         assert "changed to no regular file while it was read" in json.loads(proc.stdout)["reason"]
@@ -2720,7 +2726,7 @@ def _digest_of(command: str, cwd: Path) -> dict:
         "process.stdout.write(JSON.stringify(g.commandFileDigest(process.argv[1], process.argv[2])));"
     )
     proc = subprocess.run(
-        ["node", "-e", script, command, str(cwd)], capture_output=True, encoding="utf-8", timeout=20, check=True
+        ["node", "-e", script, command, str(cwd)], capture_output=True, encoding="utf-8", timeout=HANG_LIMIT, check=True
     )
     return json.loads(proc.stdout)
 
@@ -2975,7 +2981,7 @@ def _guard_push(
         cwd=here,
         capture_output=True,
         encoding="utf-8",
-        timeout=15,
+        timeout=HANG_LIMIT,
         env=_clean_env(CLAUDE_PROJECT_DIR=str(checkout)),
     )
 
@@ -3794,7 +3800,7 @@ def _guard_gh(
         cwd=checkout,
         capture_output=True,
         encoding="utf-8",
-        timeout=15,
+        timeout=HANG_LIMIT,
         env=_clean_env(CLAUDE_PROJECT_DIR=str(checkout), **env),
     )
 
@@ -4039,26 +4045,15 @@ class TestSpendToken:
     @pytest.mark.parametrize(
         "flag",
         [
-            "--source .",
-            "--source=.",
-            "-s .",
-            "-s.",
-            "-s=.",
-            "-cs .",
-            "-d -- --source=.",
-            "--description -- --source .",
-            "--homepage -- -s .",
-        ],
-        ids=[
-            "long-spaced",
-            "long-attached",
-            "short-spaced",
-            "short-joined",
-            "short-equals",
-            "short-after-boolean-clone",
-            "long-after-swallowed-dashes",
-            "spaced-long-after-swallowed-dashes",
-            "short-after-swallowed-dashes",
+            pytest.param("--source .", id="long-spaced"),
+            pytest.param("--source=.", id="long-attached"),
+            pytest.param("-s .", id="short-spaced"),
+            pytest.param("-s.", id="short-joined"),
+            pytest.param("-s=.", id="short-equals"),
+            pytest.param("-cs .", id="short-after-boolean-clone"),
+            pytest.param("-d -- --source=.", id="long-after-swallowed-dashes"),
+            pytest.param("--description -- --source .", id="spaced-long-after-swallowed-dashes"),
+            pytest.param("--homepage -- -s .", id="short-after-swallowed-dashes"),
         ],
     )
     def test_unbound_source_checkout_cannot_receive_a_token(self, checkout: Path, flag: str) -> None:
@@ -4068,12 +4063,22 @@ class TestSpendToken:
         assert "Git contents cannot be bound" in digest["reason"]
 
     @pytest.mark.parametrize(
-        "flag", ["-s .", "-s.", "-cs .", "--source=."], ids=["spaced", "joined", "cluster", "long"]
+        "flag",
+        [
+            pytest.param("-s .", id="spaced"),
+            pytest.param("-s.", id="joined"),
+            pytest.param("-cs .", id="cluster"),
+            pytest.param("--source=.", id="long"),
+        ],
     )
     @pytest.mark.parametrize(
         "prefix",
-        ["gh repo new", "gh repo NEW", "gh -R o/r repo new", "gh repo create"],
-        ids=["alias", "alias-upper", "alias-after-global-flag", "create"],
+        [
+            pytest.param("gh repo new", id="alias"),
+            pytest.param("gh repo NEW", id="alias-upper"),
+            pytest.param("gh -R o/r repo new", id="alias-after-global-flag"),
+            pytest.param("gh repo create", id="create"),
+        ],
     )
     def test_source_checkout_refusal_covers_every_repo_subcommand_spelling(
         self, checkout: Path, prefix: str, flag: str
@@ -4086,18 +4091,13 @@ class TestSpendToken:
     @pytest.mark.parametrize(
         "text",
         [
-            "gh pr merge 5 -s --body-file note.md",
-            "gh pr merge 1 -s --subject repo",
-            "gh pr merge 1 -s --body-file note.md --subject repo",
-            "gh repo sync o/fork -s up/r",
-            "gh -R o/r repo SYNC -s up/r",
-        ],
-        ids=[
-            "squash-merge",
-            "squash-merge-with-repo-as-an-option-value",
-            "squash-merge-with-repo-value-after-a-file",
-            "repo-sync-names-a-remote-source",
-            "repo-sync-after-a-global-flag",
+            pytest.param("gh pr merge 5 -s --body-file note.md", id="squash-merge"),
+            pytest.param("gh pr merge 1 -s --subject repo", id="squash-merge-with-repo-as-an-option-value"),
+            pytest.param(
+                "gh pr merge 1 -s --body-file note.md --subject repo", id="squash-merge-with-repo-value-after-a-file"
+            ),
+            pytest.param("gh repo sync o/fork -s up/r", id="repo-sync-names-a-remote-source"),
+            pytest.param("gh -R o/r repo SYNC -s up/r", id="repo-sync-after-a-global-flag"),
         ],
     )
     def test_short_s_that_is_not_a_source_checkout_stays_admissible(self, checkout: Path, text: str) -> None:
@@ -4198,7 +4198,7 @@ class TestSpendToken:
             ["node", "-e", script, *argv],
             capture_output=True,
             encoding="utf-8",
-            timeout=15,
+            timeout=HANG_LIMIT,
             env=_clean_env(),
         )
         assert json.loads(proc.stdout) == {"armed": False, "spent": {"ok": True}}, proc.stdout + proc.stderr

@@ -49,7 +49,6 @@ Example:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 import os
@@ -259,11 +258,6 @@ def _validate_live_usage(record: dict[str, Any]) -> None:
     expected_cost = _normalized_cost_units(record)
     if abs(float(record["estimated_cost_units"]) - expected_cost) > 0.001:
         raise ValueError("live estimated_cost_units does not match token evidence")
-
-
-def _prompt_sha256(prompt: str) -> str:
-    """Return the canonical prompt digest used by paired live runs."""
-    return hashlib.sha256(prompt.encode()).hexdigest()
 
 
 def _normalized_cost_units(usage: dict[str, Any]) -> float:

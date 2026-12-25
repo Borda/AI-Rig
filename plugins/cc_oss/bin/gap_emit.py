@@ -162,7 +162,7 @@ def repo_from_url(url: str) -> str | None:
 def _git(*args: str) -> str:
     """Return the stripped stdout of a read-only git command in the current directory, or empty on any failure."""
     try:
-        done = run_bounded(program_command("git", args), timeout=15)
+        done = run_bounded(program_command("git", args), timeout=30)
     except (OSError, subprocess.SubprocessError):
         return ""
     return done.stdout.decode("utf-8").strip() if done.returncode == 0 else ""

@@ -1,9 +1,7 @@
-"""Pin how the phase-boundary blocks of the develop skills reach their two shared scripts.
+"""Pin the sentinel name each phase-boundary block hands to ``write_skill_contract.py``.
 
-Every phased skill refreshes its compaction contract through ``write_skill_contract.py``; the user's ``--keep`` text
-reaches it through ``--keep-sentinel`` (the script reads the session sentinel itself), and the fix and review boundary
-blocks print the compaction Boundary step through ``compaction_boundary.py``. These tests keep the retired inline forms
-from coming back: a hand-assembled ``user-keep`` line, and the ``sed`` range plus resolver plus gate lines.
+Every phased skill refreshes its compaction contract through that script, which reads the user's ``--keep`` text from
+the session sentinel named by ``--keep-sentinel``. A wrong name loses the text without an error.
 """
 
 from __future__ import annotations
@@ -15,7 +13,6 @@ import pytest
 
 _SKILLS = Path(__file__).resolve().parents[2] / "skills"
 _CONTRACT_CALL = re.compile(r"bin/write_skill_contract\.py\"(?P<args>[^\n]*)")
-_KEEP_SKILLS = ["debug", "feature", "fix", "refactor", "review"]
 
 
 def _skill_text(skill: str) -> str:
@@ -45,30 +42,3 @@ class TestKeepSentinel:
         leading = f'--keep-sentinel dev-{skill}-keep-items "develop:{skill}"'
         calls = _CONTRACT_CALL.finditer(_skill_text(skill))
         assert sum(call["args"].lstrip().startswith(leading) for call in calls) == keep_calls
-
-    @pytest.mark.parametrize("skill", _KEEP_SKILLS)
-    def test_no_inline_keep_assembly_remains(self, skill: str) -> None:
-        """No block reads the keep sentinel or appends ``user-keep:`` itself any more."""
-        text = _skill_text(skill)
-        assert "_KEEP" not in text
-        assert "user-keep" not in text
-
-
-class TestCompactionBoundaryCall:
-    """The fix and review boundary blocks call ``compaction_boundary.py`` instead of inlining its steps."""
-
-    @pytest.mark.parametrize(
-        ("skill", "calls"),
-        [pytest.param("fix", 2, id="fix-two-boundaries"), pytest.param("review", 1, id="review-one-boundary")],
-    )
-    def test_boundary_blocks_pass_the_shared_dir(self, skill: str, calls: int) -> None:
-        """Each boundary block passes its resolved ``_DEV_SHARED`` directory to the propagated script."""
-        assert _skill_text(skill).count('bin/compaction_boundary.py" "$_DEV_SHARED"') == calls
-
-    @pytest.mark.parametrize("skill", ["debug", "feature", "fix", "plan", "refactor", "review"])
-    def test_no_inline_boundary_print_or_gate_remains(self, skill: str) -> None:
-        """The ``sed`` Boundary-step range, the resolver lookup and the gate line are gone from every skill."""
-        text = _skill_text(skill)
-        assert "## Boundary step" not in text
-        assert "compact_gate.py" not in text
-        assert "_RS=" not in text

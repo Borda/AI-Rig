@@ -19,6 +19,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from _limits import HANG_LIMIT
+
 _TESTS_DIR = Path(__file__).resolve().parent
 PLUGIN_DIR = _TESTS_DIR.parent
 HOOKS_DIR = PLUGIN_DIR / "hooks"
@@ -80,7 +82,7 @@ class AuditEnv:
             capture_output=True,
             cwd=str(cwd or self.home),
             env=self.env(**env_extra),
-            timeout=30,
+            timeout=HANG_LIMIT,
             check=False,
         )
 

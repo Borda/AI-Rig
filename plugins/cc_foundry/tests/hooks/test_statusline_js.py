@@ -12,20 +12,23 @@ before substring matching so the rendered marker and label co-occurrence is test
 
 from __future__ import annotations
 
+import functools
+import itertools
 import json
 import os
 import re
 import shutil
-import time
 import uuid
 from collections.abc import Callable, Iterator
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from _frozen_clock import NOW, ago
 from _hook_env import _hook_state_base
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+#: Orders the reports of one test by the call that wrote them, as their finish times do.
+_REPORT_SERIAL = itertools.count()
 
 
 def _strip_ansi(s: str) -> str:
@@ -62,6 +65,12 @@ def _tmp_home(tmp_path: Path) -> Path:
     sub_dir.mkdir(parents=True)
     (sub_dir / "subscription.json").write_text("{}", encoding="utf-8")
     return h
+
+
+@pytest.fixture(name="run_hook")
+def _frozen_run_hook(run_hook: Callable, frozen_clock: tuple[str, str]) -> Callable:
+    """Run every hook of this module at ``NOW``: a record's age never includes the time node took to start."""
+    return functools.partial(run_hook, node_args=frozen_clock)
 
 
 @pytest.fixture
@@ -167,11 +176,12 @@ def _write_report(
     """
     bridge = workspace / ".temp" / "bridge"
     bridge.mkdir(parents=True, exist_ok=True)
-    finished_ns = time.time_ns()
-    record = {"verb": verb, "run_id": run_id or uuid.uuid4().hex, "started_at": time.time() - started_ago_s}
+    serial = next(_REPORT_SERIAL)
+    finished_ns = int(NOW.timestamp()) * 10**9 + serial
+    record = {"verb": verb, "run_id": run_id or uuid.uuid4().hex, "started_at": ago(started_ago_s).timestamp()}
     if job_id:
         record["job_id"] = job_id
-    (bridge / f"result-{finished_ns}-{uuid.uuid4().hex[:8]}.json").write_text(json.dumps(record), encoding="utf-8")
+    (bridge / f"result-{finished_ns}-{serial:08x}.json").write_text(json.dumps(record), encoding="utf-8")
 
 
 def _write_consumed(sid: str, run_id: str) -> None:
@@ -189,13 +199,13 @@ def _write_job(workspace: Path, status: str) -> None:
 
 
 def _ago(seconds: float | None) -> str | None:
-    """Return the ISO timestamp ``seconds`` before now, or None when no timestamp is wanted.
+    """Return the ISO timestamp ``seconds`` before ``NOW``, or None when no timestamp is wanted.
 
     Examples:
-        >>> (_ago(None), _ago(0) is not None)
-        (None, True)
+        >>> (_ago(None), _ago(90))
+        (None, '2026-01-15T11:58:30+00:00')
     """
-    return None if seconds is None else (datetime.now(timezone.utc) - timedelta(seconds=seconds)).isoformat()
+    return None if seconds is None else ago(seconds).isoformat()
 
 
 # ── Tests ─────────────────────────────────────────────────────────────────────
@@ -222,7 +232,7 @@ class TestAgentDisplay:
         self, sid: str, render, agent_id: str, agent_type: str, expected_label: str
     ) -> None:
         """One fresh agent entry renders its short type label in the 🤖 segment."""
-        _write_agent(sid, agent_id, since=datetime.now(timezone.utc).isoformat(), agent_type=agent_type)
+        _write_agent(sid, agent_id, since=NOW.isoformat(), agent_type=agent_type)
 
         rendered = render()
 
@@ -232,7 +242,7 @@ class TestAgentDisplay:
 
     def test_multiple_active_agents_show_total_and_group_counts(self, sid: str, render) -> None:
         """Multiple fresh agents render total count and per-label grouped counts."""
-        now = datetime.now(timezone.utc).isoformat()
+        now = NOW.isoformat()
         _write_agent(sid, "a1", since=now, agent_type="foundry:sw-engineer")
         _write_agent(sid, "a2", since=now, agent_type="foundry:sw-engineer")
         _write_agent(sid, "a3", since=now, agent_type="codex:rescue")

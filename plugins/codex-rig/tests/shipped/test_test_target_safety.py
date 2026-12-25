@@ -21,7 +21,7 @@ HELPER = load_module("safe_test_targets", Path(__file__).resolve().parents[2] / 
     return_value=SimpleNamespace(launcher="cm"),
 )
 @mock.patch.object(HELPER.codemap_adapter, "_run_json", autospec=True, return_value=(0, {}, ""))
-@mock.patch.object(HELPER.subprocess, "run", autospec=True, return_value=SimpleNamespace(returncode=0, stdout=b""))
+@mock.patch.object(HELPER, "run_bounded", autospec=True, return_value=SimpleNamespace(returncode=0, stdout=b""))
 def test_revision_options_never_reach_subprocesses(mock_git, mock_execute, mock_resolve, tmp_path, entrypoint):
     """Reject an output option before either Git or the codemap adapter can execute it."""
     args = (tmp_path, "--output=sentinel")
@@ -32,11 +32,11 @@ def test_revision_options_never_reach_subprocesses(mock_git, mock_execute, mock_
 
 
 @mock.patch.object(
-    HELPER.subprocess,
-    "run",
+    HELPER,
+    "run_bounded",
     autospec=True,
     side_effect=[
-        SimpleNamespace(returncode=0, stdout="a" * 40),
+        SimpleNamespace(returncode=0, stdout=b"a" * 40),
         SimpleNamespace(returncode=0, stdout=b""),
         SimpleNamespace(returncode=0, stdout=b""),
     ],

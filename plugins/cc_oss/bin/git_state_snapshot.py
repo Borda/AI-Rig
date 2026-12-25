@@ -241,7 +241,7 @@ def _operation_flags(git_dir: Path) -> dict[str, bool]:
     }
 
 
-def build_snapshot(base_ref: str = "", cwd: Path | None = None, timeout: int = 10) -> dict[str, object] | None:
+def build_snapshot(base_ref: str = "", cwd: Path | None = None, timeout: int = 30) -> dict[str, object] | None:
     """Collect the full read-only state of the repository at ``cwd``.
 
     Args:
@@ -293,7 +293,7 @@ def main(argv: list[str] | None = None) -> int:
     """
     parser = argparse.ArgumentParser(description="Print a read-only git state snapshot as JSON.")
     parser.add_argument("--base-ref", default="", help="target branch for merge-base and ahead/behind against it")
-    parser.add_argument("--timeout", type=int, default=10, help="seconds per git call")
+    parser.add_argument("--timeout", type=int, default=30, help="seconds per git call")
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]

@@ -24,6 +24,8 @@ from unittest import mock
 import merge_settings_permissions as msp
 import pytest
 from _hook_env import _symlinks_supported
+from _limits import HANG_LIMIT
+from _lock_probe import LOCKING, lock_reporting_process
 
 _HAS_JQ = shutil.which("jq") is not None
 _requires_jq = pytest.mark.skipif(not _HAS_JQ, reason="jq not installed on this host")
@@ -649,38 +651,13 @@ def _held_settings_lock(settings: Path) -> Iterator[None]:
                 fcntl.flock(handle, fcntl.LOCK_UN)
 
 
-@contextmanager
-def _installed_merge_process(plugin: Path) -> Iterator[subprocess.Popen[str]]:
-    """Start an installed copy and terminate it if an assertion interrupts the lock handoff."""
-    command = (
-        "import runpy,sys; namespace=runpy.run_path(sys.argv[1]); "
-        "print('ready',flush=True); raise SystemExit(namespace['main'](sys.argv[2:]))"
-    )
-    process = subprocess.Popen(
-        [
-            sys.executable,
-            "-c",
-            command,
-            str(plugin / "bin" / "merge_settings_permissions.py"),
-            "--allow",
-            str(plugin / "allow.json"),
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-    )
-    try:
-        yield process
-    finally:
-        if process.poll() is None:
-            process.kill()
-        process.communicate(timeout=10)
-
-
 @pytest.mark.integration
 def test_concurrent_merge_reads_settings_after_acquiring_lock(tmp_path: Path, user_settings: Path) -> None:
-    """A waiting session reads the prior writer's result after the lock is released, retaining both grants."""
+    """A waiting session reads the prior writer's result after the lock is released, retaining both grants.
+
+    The first writer publishes only after the second has reached the lock. The short wait can only pass while the lock
+    is held; it gives a writer that ignores the lock the chance to finish and fail the test.
+    """
     plugin = tmp_path / "installed"
     (plugin / "bin").mkdir(parents=True)
     shutil.copy2(msp.__file__, plugin / "bin" / "merge_settings_permissions.py")
@@ -688,13 +665,14 @@ def test_concurrent_merge_reads_settings_after_acquiring_lock(tmp_path: Path, us
     user_settings.write_text("{}", encoding="utf-8")
     with ExitStack() as processes:
         with _held_settings_lock(user_settings):
-            process = processes.enter_context(_installed_merge_process(plugin))
+            script = plugin / "bin" / "merge_settings_permissions.py"
+            process = processes.enter_context(lock_reporting_process(script, "--allow", str(plugin / "allow.json")))
             assert process.stdout is not None
-            assert process.stdout.readline() == "ready\n"
+            assert process.stdout.readline() == LOCKING
             with pytest.raises(subprocess.TimeoutExpired):
                 process.communicate(timeout=0.5)
             user_settings.write_text('{"permissions":{"allow":["Bash(first:*)"]}}', encoding="utf-8")
-        stdout, stderr = process.communicate(timeout=10)
+        stdout, stderr = process.communicate(timeout=HANG_LIMIT)
         assert process.returncode == 0, (stdout, stderr)
     assert json.loads(user_settings.read_text(encoding="utf-8"))["permissions"]["allow"] == [
         "Bash(first:*)",

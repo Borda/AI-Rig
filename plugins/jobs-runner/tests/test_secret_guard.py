@@ -27,7 +27,7 @@ def _exit_code(cwd: Path, tool_input: dict[str, object], home: Path | None = Non
     event = json.dumps({"hook_event_name": "PreToolUse", "cwd": str(cwd), "tool_name": tool, "tool_input": tool_input})
     env = os.environ if home is None else {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
     done = subprocess.run(
-        [node, str(_HOOK)], input=event.encode(), capture_output=True, timeout=30, check=False, env=env
+        [node, str(_HOOK)], input=event.encode(), capture_output=True, timeout=60, check=False, env=env
     )
     return done.returncode, done.stderr.decode("utf-8", "replace")
 

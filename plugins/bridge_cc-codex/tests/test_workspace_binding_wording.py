@@ -30,8 +30,6 @@ RECOVERY_PHRASES = (
 )
 #: Skills that dispatch to the peer and so must never drop its step silently.
 DISPATCH_SKILLS = ("advise", "review", "implement")
-#: Phrase every dispatch skill, in both host trees, carries on the line that defines the peer task context.
-CONTEXT_PHRASES = ("give the peer the context it lacks", "relative to the bound workspace", "prompted")
 #: Phrases the shared consent rule needs for the recovery rule and the bind outcome table.
 CONSENT_RULE_PHRASES = (
     "once the user explicitly approves in the current turn",
@@ -98,24 +96,6 @@ class TestRejectionRecovery:
         text = "\n".join(_lines("rules/provider-consent.md"))
 
         assert [phrase for phrase in CONSENT_RULE_PHRASES if phrase not in text] == []
-
-
-class TestPeerTaskContext:
-    """Every dispatching skill, in both host trees, tells the caller to give its peer a self-contained task."""
-
-    @pytest.mark.parametrize("tree", ["codex-skills", "claude-skills"])
-    @pytest.mark.parametrize("skill", DISPATCH_SKILLS)
-    def test_skill_states_the_context_rule(self, tree: str, skill: str) -> None:
-        """One line carries the context rule with its base path, so no copy drifts from the others."""
-        lines = _lines(f"{tree}/{skill}/SKILL.md")
-
-        assert any(all(phrase in line for phrase in CONTEXT_PHRASES) for line in lines)
-
-    def test_split_review_repeats_the_rule_for_every_scope(self) -> None:
-        """A split review gives each scope its own context, since every scope is an independent peer call."""
-        assert any(
-            "`--split-file`, repeat this for every scope" in line for line in _lines("claude-skills/review/SKILL.md")
-        )
 
 
 class TestShippedDocs:

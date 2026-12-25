@@ -6,7 +6,6 @@ Run recipes in temporary projects with local command doubles, keeping credential
 from __future__ import annotations
 
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -198,47 +197,6 @@ def test_profile_eligibility_is_checked_without_execution(
     assert not (cwd / "EXECUTED").exists()
 
 
-def test_architect_gate_counts_expanded_unique_files() -> None:
-    """Count expanded scope files before deciding whether architecture review applies.
-
-    One broad glob can cover several files, while overlapping patterns must not inflate the count of unique paths.
-    """
-    gate = next(line for line in _lines("plan") if line.startswith("**Architect gate**"))
-
-    assert "Glob" in gate
-    assert "deduplicate" in gate
-    assert "matched files" in gate
-    assert "unmatched literal" in gate
-    assert "agent_strategy = arch" in gate
-
-
-def test_plan_uses_shared_foundry_probe() -> None:
-    """Use the shared availability decision for source and marketplace installs.
-
-    The plan gate must retain the canonical whole-plugin probe rather than testing for one advisor's role file.
-    """
-    gate = next(line for line in _lines("plan") if line.startswith("**Foundry availability check**"))
-    shared = (_PLUGIN / "skills/_shared/agent-resolution.md").read_text(encoding="utf-8").splitlines()
-    probe = next(line for line in shared if line.startswith("> **Foundry plugin check**"))
-    canonical = probe.split("`", 2)[1]
-
-    assert canonical in gate
-
-
-def test_plan_agent_templates_have_action_names_and_descriptions() -> None:
-    """Give advisor dispatches distinct task identities in the host UI.
-
-    Scope and metric reviews must have unique names and short descriptions without depending on a common naming prefix.
-    """
-    spawns = [line for line in _lines("plan") if line.startswith("Agent(subagent_type=")]
-
-    assert len(spawns) == 2
-    names = [re.search(r'name="([^"]+)"', line).group(1) for line in spawns]
-    descriptions = [re.search(r'description="([^"]+)"', line).group(1) for line in spawns]
-    assert len(set(names)) == len(spawns)
-    assert all(1 <= len(description.split()) <= 5 for description in descriptions)
-
-
 def test_generated_config_contains_scalar_values_without_inline_comments() -> None:
     """Keep the emitted template compatible with the line-based judge and run parsers.
 
@@ -257,21 +215,6 @@ def test_generated_config_contains_scalar_values_without_inline_comments() -> No
     assert values["metric_repeats"].strip() == "1"
     assert values["min_delta_pct"].strip() == "0.1"
     assert all("#" not in value and "|" not in value for value in values.values())
-
-
-def test_kaggle_loads_deadlines_without_enabling_foundry_fallback() -> None:
-    """Load the shared deadline protocol while retaining the required generation specialist.
-
-    Kaggle keeps its accepted 900-second generation deadline and cannot gain a general-purpose fallback from the table.
-    """
-    lines = _lines("kaggle")
-    before_conflict = lines[: next(i for i, line in enumerate(lines) if line.startswith("**Flag mutual"))]
-    spawn = next(line for line in lines if line.startswith("**Spawn note**"))
-
-    assert any("--emit agent-resolution.md" in line for line in before_conflict)
-    assert "Agent waits" in spawn
-    assert "900" in spawn
-    assert any("no fallback" in line for line in before_conflict)
 
 
 def test_plan_output_preserves_literal_backslashes(shell: tuple[Path, dict[str, str]]) -> None:

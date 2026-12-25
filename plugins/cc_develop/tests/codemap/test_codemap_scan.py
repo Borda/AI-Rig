@@ -109,6 +109,7 @@ def test_derive_modules_from_diff_package_modules_respect_limit() -> None:
         pytest.param("--evil", False, id="leading-double-dash"),
         pytest.param("--top", False, id="option-like-flag"),
         pytest.param("bad name", False, id="embedded-space"),
+        pytest.param("pkg.mod\n", False, id="trailing-newline"),
     ],
 )
 def test_is_valid_module(name: str, expected: bool) -> None:

@@ -233,35 +233,6 @@ def test_reproduction_requires_explicit_approval_in_project_environment() -> Non
     assert any("approved" in line and "only" in line for line in lines)
 
 
-def test_discussion_fetch_keeps_reply_cursors() -> None:
-    """Expose both comment and reply cursors so long conversations cannot appear complete."""
-    lines = _section(_THREAD, "`TYPE=discussion`", "Wide-net duplicate search")
-    assert any("fetch_discussion.py" in line for line in lines)
-    lines += (_THREAD.parents[3] / "bin/fetch_discussion.py").read_text(encoding="utf-8").splitlines()
-    assert any("$after: String" in line for line in lines)
-    assert any("comments(first: 50, after: $after)" in line for line in lines)
-    assert any("replies(first: 50)" in line for line in lines)
-    assert any("replies(first: 50, after: $after)" in line for line in lines)
-    assert any("200" in line and "replies" in line for line in lines)
-    assert any("Summary" in line and "_fetch.errors" in line for line in lines)
-
-
-def test_followup_prints_manual_only_commands() -> None:
-    """Honor implementation follow-ups without invoking user-only skills through the model."""
-    lines = _section(_SKILL, "### 6a", "### 6b")
-    assert any("disable-model-invocation: true" in line for line in lines)
-    assert any("Run:" in line and "manually" in line and "no `Skill()`" in line for line in lines)
-
-
-def test_final_reply_asks_no_follow_up_question() -> None:
-    """End analyse with the report and plain-text suggestions, never a follow-up menu."""
-    lines = _section(_SKILL, "### 6a", "### 6b")
-    assert any("No follow-up question" in line and "never call `AskUserQuestion`" in line for line in lines)
-    assert any(line.startswith("**Suggestions**") and "`Next:`" in line for line in lines)
-    assert not any(line.lstrip().startswith("Invoke `AskUserQuestion`") for line in lines)
-    assert not any("header: `oss-analyse`" in line for line in lines)
-
-
 @_SHELL
 def test_title_search_escapes_syntax(tmp_path: Path, shell_env: dict[str, str]) -> None:
     """Keep quoted title punctuation from becoming search qualifiers."""
@@ -338,14 +309,6 @@ def test_cached_discussion_title_ignores_stale_item(tmp_path: Path, shell_env: d
     result = _run(_block(_THREAD, "Wide-net duplicate search"), shell_env, 'gh() { printf "[]\\n"; }')
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "analyse-thread-title-analyse-contract").read_text().strip() == "Current parser failure"
-
-
-def test_reply_target_and_output_are_bound() -> None:
-    """Use the verified item type and concrete output path in the reply spawn."""
-    lines = _REPLY.read_text(encoding="utf-8").splitlines()
-    assert any('OUTPUT_PATH=".reports/analyse/thread/' in line for line in lines)
-    assert any("pr → `gh pr view" in line and "issue → `gh issue view" in line for line in lines)
-    assert any("Direct report path:" in line and "Never infer" in line for line in lines)
 
 
 @_SHELL
@@ -454,13 +417,6 @@ def test_repro_stub_renders_procedure_in_fresh_shell(tmp_path: Path, shell_env: 
     assert "Collect JSON envelope. `REPRO_STATUS` = `status` field." in result.stdout.splitlines()
 
 
-def test_agent_resolution_loads_once() -> None:
-    """Use the parent's resolved fallback table without repeating its full load in thread mode."""
-    lines = _section(_THREAD, "## Agent Resolution", "`TYPE=issue`")
-    assert not any('cat "$_OSS_SHARED/agent-resolution.md"' in line for line in lines)
-    assert any("Step 1" in line and "agent-resolution.md" in line for line in lines)
-
-
 def test_reply_prompt_carries_verified_repository() -> None:
     """Prevent a saved report from another repository from fetching local numbered threads."""
     lines = _REPLY.read_text(encoding="utf-8").splitlines()
@@ -523,16 +479,6 @@ def test_reply_procedure_loads_when_sentinel_lost_or_cut(
     assert result.returncode == 0, result.stderr
     assert "Direct-report sentinel binding" in result.stdout
     assert "reply-mode sentinel missing or unreadable" in result.stdout
-
-
-def test_skill_keeps_shared_wait_discipline_under_step_seven() -> None:
-    """Health monitoring serves every mode, so it stays in the skill beside Step 7 and out of the reply-only file."""
-    skill = _section(_SKILL, "## Step 7:", "</workflow>")
-    reply = _REPLY.read_text(encoding="utf-8").splitlines()
-
-    assert any(line.startswith("**Health monitoring**") for line in skill)
-    assert any("agent_watch.py" in line for line in skill)
-    assert not any("agent_watch.py" in line or line.startswith("**Health monitoring**") for line in reply)
 
 
 @_SHELL

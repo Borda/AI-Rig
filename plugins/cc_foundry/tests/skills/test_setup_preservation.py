@@ -12,6 +12,8 @@ from pathlib import Path
 import build_blueprint_manifest as bbm
 import pytest
 from _hook_env import _bash_runs_posix_script, _symlinks_supported
+from _limits import HANG_LIMIT
+from _planted_links import LinkPlanter, each_link_kind
 
 _PLUGIN = Path(__file__).resolve().parents[2]
 _SKILL = _PLUGIN / "skills/setup/SKILL.md"
@@ -85,7 +87,7 @@ def _run(env: dict[str, str], block: str, prefix: str = "") -> subprocess.Comple
         cwd=Path(env["HOME"]) / "project",
         encoding="utf-8",
         capture_output=True,
-        timeout=30,
+        timeout=HANG_LIMIT,
         check=False,
     )
 
@@ -518,7 +520,7 @@ def test_unreadable_source_leaves_no_claude_file_behind(setup_home: dict[str, st
 @pytest.mark.integration
 @_SHELL
 @_LINK
-@pytest.mark.parametrize("link_kind", ["symlink", "hard-link"])
+@each_link_kind
 @pytest.mark.parametrize(
     ("heading", "index", "sentinel"),
     [
@@ -528,7 +530,7 @@ def test_unreadable_source_leaves_no_claude_file_behind(setup_home: dict[str, st
     ],
 )
 def test_setup_sentinel_writes_replace_links(
-    setup_home: dict[str, str], heading: str, index: int, sentinel: str, link_kind: str
+    setup_home: dict[str, str], heading: str, index: int, sentinel: str, plant_link: LinkPlanter
 ) -> None:
     """A link planted at a predictable sentinel name is replaced by a private file; the linked file keeps its text."""
     home = Path(setup_home["HOME"])
@@ -536,10 +538,7 @@ def test_setup_sentinel_writes_replace_links(
     victim.write_text("keep", encoding="utf-8")
     planted = home / sentinel
     planted.unlink(missing_ok=True)
-    if link_kind == "symlink":
-        planted.symlink_to(victim)
-    else:
-        os.link(victim, planted)
+    plant_link(victim, planted)
     result = _run(setup_home, _blocks(heading)[index])
     assert result.returncode == 0, result.stdout + result.stderr
     assert victim.read_text(encoding="utf-8") == "keep"
@@ -1016,7 +1015,7 @@ def test_purge_report_precedes_the_claude_md_check_and_keeps_its_exit_status() -
 
 @pytest.mark.integration
 @_SHELL
-@pytest.mark.parametrize("purge_rc", [0, 3], ids=["report-ok", "report-failed"])
+@pytest.mark.parametrize("purge_rc", [pytest.param(0, id="report-ok"), pytest.param(3, id="report-failed")])
 def test_purge_report_block_reports_a_missing_source_without_replacing_the_purge_exit(
     setup_home: dict[str, str], tmp_path: Path, purge_rc: int
 ) -> None:

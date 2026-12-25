@@ -1,8 +1,9 @@
-"""Host helpers for the Colab tests: a clean child environment and a symlink capability probe."""
+"""Host helpers for the Colab tests: a clean child environment and probes for what the file system supports."""
 
 from __future__ import annotations
 
 import os
+import stat
 import tempfile
 from pathlib import Path
 
@@ -38,3 +39,20 @@ def _symlinks_supported() -> bool:
         except (OSError, NotImplementedError):
             return False
     return True
+
+
+def _keeps_exec_bits() -> bool:
+    """Probe whether chmod sets an executable bit that stat reports back on this host.
+
+    Returns:
+        True when the bit survives, as on POSIX file systems.
+
+    Examples:
+        >>> isinstance(_keeps_exec_bits(), bool)
+        True
+    """
+    with tempfile.TemporaryDirectory() as directory:
+        probe = Path(directory) / "probe"
+        probe.write_text("x", encoding="utf-8")
+        probe.chmod(0o755)
+        return bool(probe.stat().st_mode & stat.S_IXUSR)

@@ -106,10 +106,10 @@ def test_owned_loose_sentinel_directory_is_repaired(tmp_path, monkeypatch):
 
 
 @mock.patch.object(Path, "lstat", autospec=True, return_value=SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_uid=43))
+@mock.patch.object(coverage.os, "getuid", new=mock.Mock(return_value=42), create=True)
 def test_foreign_sentinel_owner_is_diagnosed(mock_lstat, tmp_path, monkeypatch, capsys):
     """Report a foreign-owned coverage directory without writing a sentinel."""
     monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
-    monkeypatch.setattr(coverage.os, "getuid", lambda: 42, raising=False)
     assert coverage._coverage_already_emitted("session") is False
     assert "owner" in capsys.readouterr().err
 

@@ -161,15 +161,15 @@ def test_executing_git_environment_stays_unlisted(name: str) -> None:
     assert bbm.is_excluded(f"{name}=payload git status")
 
 
-@pytest.mark.timeout(5)
+@pytest.mark.timeout(30)
 @pytest.mark.parametrize("shape", ["arms", "braces", "path-brackets", "path-text"])
 def test_repeated_shell_syntax_finishes(shape: str) -> None:
     """Small repeated shell inputs must finish instead of multiplying suffix scans."""
     commands = {
-        "arms": "case x in " + "a) " * 160 + "echo safe;; esac",
-        "braces": "if true { " * 80 + "echo safe " + "} " * 80,
-        "path-brackets": "echo " + "PATH[" * 600,
-        "path-text": "echo " + "PATH= " * 600,
+        "arms": "case x in " + "a) " * 320 + "echo safe;; esac",
+        "braces": "if true { " * 160 + "echo safe " + "} " * 160,
+        "path-brackets": "echo " + "PATH[" * 1200,
+        "path-text": "echo " + "PATH= " * 1200,
     }
     expectation = (
         pytest.raises(RecursionError, match="nesting") if shape in {"braces", "path-brackets"} else nullcontext()

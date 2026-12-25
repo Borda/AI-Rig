@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +15,7 @@ from _colab import app as colab_app
 from _colab import batch as colab_batch
 from _colab import lock as colab_lock
 from _colab import records as colab_records
-from _colab import remote as colab_remote
-from _colab_fakes import DEFAULT_COMMANDS, GUARD_CMD, METRIC_CMD, PROFILE_CMD, Harness, Outcome
+from _colab_fakes import DEFAULT_COMMANDS, GUARD_CMD, METRIC_CMD, PROFILE_CMD, Harness, Outcome, fail_local_file
 
 _METRIC = ("job", "--kind", "metric", "--command", METRIC_CMD)
 _GUARD = ("job", "--kind", "guard", "--command", GUARD_CMD)
@@ -90,22 +90,34 @@ def test_terminal_stop_sent_when_output_pipe_is_closed(harness: Harness) -> None
     assert not harness.fake.assignments
 
 
-@pytest.mark.parametrize("route", [pytest.param("limit", id="limit"), pytest.param("hung", id="hung")])
-def test_unreadable_lease_does_not_block_owed_stop(ready: Harness, route: str) -> None:
+def _pass_runtime_limit(ready: Harness) -> None:
+    """Let the held runtime use up the approved minutes."""
+    ready.clock.now += 121 * 60
+
+
+def _pass_job_deadline(ready: Harness) -> None:
+    """Leave a job without a result past its deadline."""
+    ready.fake.job_mode = "pending"
+    waiting = ready.call(*_METRIC)
+    ready.clock.now = int(waiting.value("DEADLINE") or "0") + 1
+
+
+@pytest.mark.parametrize(
+    ("owe_stop", "fail"),
+    [pytest.param(_pass_runtime_limit, "limit", id="limit"), pytest.param(_pass_job_deadline, "hung", id="hung")],
+)
+def test_unreadable_lease_does_not_block_owed_stop(
+    ready: Harness, owe_stop: Callable[[Harness], None], fail: str
+) -> None:
     """An unreadable runtime lease never keeps an owed stop from going out; release then stays unverified.
 
     Before, the lease read failed before the stop: exit 1 ``ERROR=unreadable``, no stop and no endpoint stop command.
     """
-    if route == "hung":
-        ready.fake.job_mode = "pending"
-        waiting = ready.call(*_METRIC)
-        ready.clock.now = int(waiting.value("DEADLINE") or "0") + 1
-    else:
-        ready.clock.now += 121 * 60
+    owe_stop(ready)
     ready.lock_path.write_text("garbage", encoding="utf-8")
     done = ready.call(*_METRIC)
     assert ready.fake.commands("stop") == _STOP_EP1, done.text
-    assert (done.code, done.value("COLAB_FAIL")) == (4, route), done.text
+    assert (done.code, done.value("COLAB_FAIL")) == (4, fail), done.text
     assert done.lines[-1] == "RELEASE=unverified", done.text
     assert any("runtime lease" in warning for warning in done.values("WARN")), done.text
     assert any(line.startswith("STOP_CMD=") and "gpu-t4-s-ep1" in line for line in done.lines), done.text
@@ -218,15 +230,7 @@ def test_failed_result_save_does_not_hold_limit_stop(harness: Harness, monkeypat
     metric = harness.call(*_METRIC)
     harness.fake.finish_pending()
     harness.clock.now += 61
-    cli_file = colab_remote._cli_file
-
-    def disk_full(root: Path, label: str) -> Any:
-        """Fail preparing the local copy of the result file."""
-        if label == "result.json":
-            raise OSError(28, "No space left on device")
-        return cli_file(root, label)
-
-    monkeypatch.setattr(colab_remote, "_cli_file", disk_full)
+    fail_local_file(monkeypatch, "result.json")
     done = harness.call(*_GUARD)
     assert harness.fake.commands("stop") == _STOP_EP1, done.text
     assert (done.code, done.value("COLAB_FAIL")) == (4, "limit"), done.text

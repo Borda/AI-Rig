@@ -25,16 +25,6 @@ def _supervisor_constant(module: str, name: str) -> Any:
     return ast.literal_eval(assignment.value)
 
 
-def test_review_preserves_caller_owned_task_files() -> None:
-    """A caller-owned brief must survive dispatch without shell reconstruction or cleanup."""
-    lines = (SKILLS / "review/SKILL.md").read_text(encoding="utf-8").splitlines()
-    transport = "\n".join(instruction_block(lines, 'bridge_call.py" review --task "<instructions>"'))
-    assert "A `--task-file` supplied in `$ARGUMENTS`" in transport
-    assert "passed through unchanged and never deleted" in transport
-    assert "create and delete a scratch file only for text you move out of `--task` yourself" in transport
-    assert "never put unauthored text in a Bash heredoc, echo or printf argument" in transport
-
-
 @pytest.mark.parametrize("verb", ["advise", "review"])
 def test_synchronous_read_only_call_has_room_for_retry_below_foreground_cap(verb: str) -> None:
     """A synchronous subagent caller must receive its envelope before foreground Bash expires."""
@@ -44,7 +34,7 @@ def test_synchronous_read_only_call_has_room_for_retry_below_foreground_cap(verb
     budget = int(re.search(r"`--timeout-seconds (\d+)`", branch).group(1))
     bash_timeout = int(re.search(r"Bash `timeout` of (\d+) seconds", branch).group(1))
     factor = _supervisor_constant("bridge_call.py", "CHILD_TIMEOUT_MULTIPLIER")
-    drain = _supervisor_constant("bridge_mcp.py", "TERMINATION_DRAIN_SECONDS")
+    drain = _supervisor_constant("bridge_call.py", "TERMINATION_DRAIN_SECONDS")
     attempts = _supervisor_constant("bridge_mcp.py", "_MAX_ATTEMPTS_BY_VERB")[verb]
     ceiling = int(re.search(r"soft budget at most (\d+) seconds", branch).group(1))
     assert attempts * (budget * factor + drain) + 20 <= bash_timeout < 600
@@ -62,7 +52,7 @@ def test_synchronous_implementation_has_room_for_cleanup_below_foreground_cap() 
     budget = int(re.search(r"`--timeout-seconds (\d+)`", branch).group(1))
     bash_timeout = int(re.search(r"Bash `timeout` of (\d+) seconds", branch).group(1))
     factor = _supervisor_constant("bridge_call.py", "CHILD_TIMEOUT_MULTIPLIER")
-    drain = _supervisor_constant("bridge_mcp.py", "TERMINATION_DRAIN_SECONDS")
+    drain = _supervisor_constant("bridge_call.py", "TERMINATION_DRAIN_SECONDS")
     ceiling = int(re.search(r"soft budget at most (\d+) seconds", branch).group(1))
     assert budget * factor + drain + 20 <= bash_timeout < 600
     assert budget <= ceiling
@@ -100,14 +90,7 @@ def test_result_does_not_promote_truncated_output_to_findings() -> None:
 def test_result_recovers_github_preflight_without_replaying_task() -> None:
     """A refused GitHub lookup needs caller-fetched data rather than another network attempt."""
     lines = (SKILLS / "result/SKILL.md").read_text(encoding="utf-8").splitlines()
-    refused = next(index for index, line in enumerate(lines) if "- `status=refused`:" in line)
-    # The refused bullet owns its indented sub-bullets: take lines until the next top-level bullet or blank line.
-    block = [lines[refused]]
-    for line in lines[refused + 1 :]:
-        if not line.startswith("  "):
-            break
-        block.append(line)
-    failure = "\n".join(block)
+    failure = "\n".join(instruction_block(lines, "- `status=refused`:"))
     assert "A failed `github-read` preflight is also refused" in failure
     assert "report it; the caller fetches the data" in failure
     assert "requests a fresh call through the originating verb (`/bridge:implement`) with `--network none`" in failure
@@ -126,18 +109,27 @@ def test_status_routes_after_preserving_raw_json() -> None:
     assert any("For `failed` or `stalled` route the caller to `/bridge:result`" in line for line in lines)
 
 
-def test_windows_wait_ends_at_hard_cutoff_without_stalled_state() -> None:
-    """PID reuse on Windows cannot justify waiting indefinitely for stalled detection."""
-    lines = (SKILLS / "status/SKILL.md").read_text(encoding="utf-8").splitlines()
-    deadline = next(line for line in lines if "On Windows" in line)
-    assert "`stalled` may never appear" in deadline
-    assert "At that deadline, stop waiting and route to `/bridge:result`" in deadline
-    assert "do not infer that the child has stopped" in deadline
+@pytest.mark.parametrize(
+    ("skill", "ending"),
+    [
+        pytest.param(
+            "status",
+            ("`stalled` may never appear", "At that deadline, stop waiting and route to `/bridge:result`"),
+            id="status",
+        ),
+        pytest.param(
+            "result",
+            ("for `running`", "At that deadline, stop waiting and report incomplete work if no result exists"),
+            id="result",
+        ),
+    ],
+)
+def test_windows_lifecycle_deadline_keeps_launch_budget_and_cleanup_grace(skill: str, ending: tuple[str, ...]) -> None:
+    """Both lifecycle readers must bound a running job using the retained launch timing and drain.
 
-
-@pytest.mark.parametrize("skill", ["status", "result"])
-def test_windows_lifecycle_deadline_keeps_launch_budget_and_cleanup_grace(skill: str) -> None:
-    """Both lifecycle readers must bound a running job using the retained launch timing and drain."""
+    PID reuse on Windows can hide a stalled supervisor, so each reader stops at the deadline in its own way and neither
+    may treat that as proof that the write-capable child has stopped.
+    """
     lines = (SKILLS / skill / "SKILL.md").read_text(encoding="utf-8").splitlines()
     deadline = next(line for line in lines if "On Windows" in line)
     default = int(re.search(r"default (\d+) seconds for `implement`", deadline).group(1))
@@ -146,21 +138,14 @@ def test_windows_lifecycle_deadline_keeps_launch_budget_and_cleanup_grace(skill:
     grace = int(re.search(r"\+ (\d+) seconds startup grace", deadline).group(1))
     assert default == _supervisor_constant("bridge_call.py", "DEFAULT_TIMEOUTS")["implement"]
     assert factor == _supervisor_constant("bridge_call.py", "CHILD_TIMEOUT_MULTIPLIER")
-    assert drain >= _supervisor_constant("bridge_mcp.py", "TERMINATION_DRAIN_SECONDS")
+    assert drain >= _supervisor_constant("bridge_call.py", "TERMINATION_DRAIN_SECONDS")
     assert grace >= _supervisor_constant("bridge_call.py", "QUEUED_STALL_SECONDS")
     assert "caller must retain the launch budget and dispatch time" in deadline
     assert "when the option was omitted" in deadline
     assert "measured from dispatch" in deadline
     assert "do not infer that the child has stopped" in deadline
     assert "release ownership of paths" in deadline
-
-
-def test_result_reports_running_job_incomplete_at_windows_deadline() -> None:
-    """Reading a running result at its deadline must terminate waiting without releasing write ownership."""
-    lines = (SKILLS / "result/SKILL.md").read_text(encoding="utf-8").splitlines()
-    deadline = next(line for line in lines if "On Windows" in line)
-    assert "for `running`" in deadline
-    assert "At that deadline, stop waiting and report incomplete work if no result exists" in deadline
+    assert [phrase for phrase in ending if phrase not in deadline] == []
 
 
 def test_setup_approval_question_discloses_issue_time_deadline() -> None:
@@ -199,16 +184,18 @@ def test_live_expiry_rechecks_preconditions_before_replacement_plan() -> None:
     assert recovery.index(precondition) < recovery.index("re-plan the same action once")
 
 
-@pytest.mark.parametrize("stage", ["configure", "authenticate", "verify-live"])
-def test_setup_waits_for_operator_before_checking_or_advancing(stage: str) -> None:
+@pytest.mark.parametrize(
+    "step",
+    [
+        pytest.param("4. After approval", id="configure"),
+        pytest.param("3. Give operator", id="authenticate"),
+        pytest.param("5. Give the operator", id="verify-live"),
+    ],
+)
+def test_setup_waits_for_operator_before_checking_or_advancing(step: str) -> None:
     """Each operator command must finish before setup inspects its effects or advances a stage."""
     lines = (SKILLS / "setup/SKILL.md").read_text(encoding="utf-8").splitlines()
-    handoffs = {
-        "configure": next(line for line in lines if line.startswith("4. After approval")),
-        "authenticate": next(line for line in lines if line.startswith("3. Give operator")),
-        "verify-live": next(line for line in lines if line.startswith("5. Give the operator")),
-    }
-    handoff = handoffs[stage]
+    handoff = next(line for line in lines if line.startswith(step))
     assert "End the turn" in handoff
     assert "only after the user reports the command finished" in handoff
     assert "re-plan with `--action check`" in handoff

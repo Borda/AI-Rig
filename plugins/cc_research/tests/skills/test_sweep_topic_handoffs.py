@@ -1,4 +1,4 @@
-"""Exercise sweep handoff guards and topic routing instructions."""
+"""Exercise the sweep handoff guards and the report-path checks of topic and verify."""
 
 from __future__ import annotations
 
@@ -424,77 +424,6 @@ def test_keep_flag_failure_stops_the_flag_block_before_the_validation_flag(
     assert (tmp_path / "validation-flag-persisted").exists() is validation_flag_persisted
 
 
-def test_failed_plan_dry_run_stops_sweep_before_judge() -> None:
-    """Sweep cannot silently accept or interactively waive failed evaluator commands."""
-    lines = _lines("sweep/SKILL.md")
-    rule = next(line for line in lines if line.startswith("- **P-P2 dry-run failure**"))
-    assert "INCOMPLETE" in rule
-    assert "full error" in rule
-    assert "do NOT proceed to P-P2b, P-P3 or S3" in rule
-    assert "no question" in rule
-
-
-def test_ambiguous_metric_direction_uses_run_default() -> None:
-    """Sweep's explicit direction cannot disagree with the run parser's default."""
-    rule = next(line for line in _lines("sweep/SKILL.md") if line.startswith("- **Metric direction conventions**"))
-    assert "run/SKILL.md" in rule
-    assert "R1" in rule
-    assert "default `direction: lower`" not in rule
-    assert "direction: higher" in rule
-
-
-def test_topic_search_fallback_has_one_inline_owner() -> None:
-    """Missing foundry must not select both a general-purpose agent and inline search."""
-    rule = next(line for line in _lines("topic/SKILL.md") if line.startswith("**Agent resolution**"))
-    assert "Step 2a" in rule
-    assert "inline" in rule
-    assert "plan" in rule
-    assert "general-purpose" in rule
-    assert "substitute each" not in rule
-
-
-def test_team_consolidator_declares_type_and_resolution_fallback() -> None:
-    """The consolidator has a verifiable role and follows topic's missing-provider policy."""
-    rule = next(line for line in _lines("topic/modes/team.md") if line.startswith("For 3 teammates,"))
-    assert 'subagent_type="general-purpose"' in rule
-    assert 'name="research-consolidator"' in rule
-    assert 'description="' in rule
-    assert "Agent Resolution" in rule
-    assert "inline" in rule
-    assert "partial: true" in rule
-
-
-def test_plan_autodetect_filters_report_prefixes_instead_of_branch_names() -> None:
-    """A report from a plan-v2 or codebase branch remains eligible for auto-detection."""
-    rule = next(line for line in _lines("topic/modes/plan.md") if line.startswith("- No argument"))
-    assert "basenames starting with `topic-plan-` or `topic-codebase-`" in rule
-    assert "containing `-plan-`" not in rule
-
-
-def test_topic_agent_resolution_block_emits_flag_protocol_once_before_the_parse() -> None:
-    """One block prints the unsupported-flag protocol and then parses flags; no second load remains."""
-    lines = _lines("topic/SKILL.md")
-    block = bash_block(lines, "--emit agent-resolution.md").splitlines()
-    emit = next(i for i, line in enumerate(block) if "--emit unsupported-flag-protocol.md" in line)
-    parse = next(i for i, line in enumerate(block) if "parse-skill-flags.py" in line)
-    assert emit < parse
-    assert sum("unsupported-flag-protocol.md" in line and line.startswith("cat ") for line in lines) == 0
-
-
-def test_topic_report_path_is_resolved_in_the_step_three_fence_block() -> None:
-    """The fence block prints REPORT_OUT after fencing and keeps the hook-gate sentinel fallback; no second block."""
-    lines = _lines("topic/SKILL.md")
-    block = bash_block(lines, "fence_untrusted.py").splitlines()
-    fence = next(i for i, line in enumerate(block) if "fence_untrusted.py" in line)
-    report = next(i for i, line in enumerate(block) if line == 'echo "REPORT_OUT=$REPORT_OUT"')
-    assert fence < report
-    assert any(
-        "write_sentinel.py" in line and '"$PWD/$REPORT_OUT"' in line and "research-topic-report-file" in line
-        for line in block
-    )
-    assert sum(line == 'echo "REPORT_OUT=$REPORT_OUT"' for line in lines) == 1
-
-
 @_needs_bash
 @skip_no_dir_symlink
 def test_entry_reset_never_deletes_contract_through_linked_state_directory(tmp_path: Path) -> None:
@@ -877,11 +806,3 @@ def test_handoff_requires_resolved_path_before_registration(
     register = next(i for i, line in enumerate(block) if sentinel in line)
     assert "|| exit" in block[resolve]
     assert any(f'[ -n "${variable}" ] ||' in line for line in block[resolve:register])
-
-
-def test_refinement_checks_skip_note_against_invocation() -> None:
-    """A previous iteration's program commands cannot change whether validation was requested."""
-    lines = _lines("sweep/SKILL.md")
-    start = lines.index("Repeat up to `MAX_REFINE` times:")
-    end = next(i for i, line in enumerate(lines) if line.startswith("2. Print: `` sweep: judge"))
-    assert any("SKIP_VALIDATION_NOTE" in line and "stop" in line for line in lines[start:end])

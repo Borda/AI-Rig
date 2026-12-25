@@ -506,7 +506,7 @@ def local_git(monkeypatch: pytest.MonkeyPatch, repo_dir: Path) -> Callable[..., 
 
     def run(*args: str, expected: int = 0) -> bytes:
         """Capture raw output so diff line endings reach the scanner."""
-        result = _REAL_RUN([git, *args], cwd=repo_dir, capture_output=True, timeout=30, check=False)
+        result = _REAL_RUN([git, *args], cwd=repo_dir, capture_output=True, timeout=60, check=False)
         assert result.returncode == expected, result.stderr
         return result.stdout
 
@@ -716,9 +716,9 @@ def _cve_dispatch(
         if name == timeout_on:
             raise subprocess.TimeoutExpired(cmd, 1)
         if name == "uv" and uv_rc == 0:
-            Path(cmd[cmd.index("-o") + 1]).write_text(lock_text)
+            Path(cmd[cmd.index("-o") + 1]).write_text(lock_text, encoding="utf-8")
         if name == "pip-audit" and requirements is not None and "-r" in cmd:
-            requirements.append(Path(cmd[cmd.index("-r") + 1]).read_text())
+            requirements.append(Path(cmd[cmd.index("-r") + 1]).read_text(encoding="utf-8"))
         held = {"pyproject.toml": _SHIPPED_PYPROJECT} if baseline is None else baseline
         git_out = diff
         if cmd[1:2] == ["ls-tree"]:
@@ -770,8 +770,25 @@ class TestDependencyCveScan:
             pytest.param("diff.audit.textconv", id="textconv"),
         ],
     )
+    @mock.patch.object(
+        rac,
+        "_run_pip_audit",
+        autospec=True,
+        return_value=(
+            subprocess.CompletedProcess(["pip-audit"], 1, stdout=_VULN_JSON, stderr=""),
+            "test requirements",
+            None,
+        ),
+    )
+    @mock.patch.object(rac, "run_bounded", wraps=rac.run_bounded)
     def test_attributes_changes_without_running_diff_drivers(
-        self, repo_dir: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], driver_config: str
+        self,
+        mock_run_bounded: mock.MagicMock,
+        mock_run_pip_audit: mock.MagicMock,
+        repo_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        driver_config: str,
     ) -> None:
         """The audit attributes changed requirements without running configured diff programs."""
         git = rac._resolve("git")
@@ -782,7 +799,7 @@ class TestDependencyCveScan:
 
         def git_fixture(*args: str) -> None:
             """Prepare Git state inside the temporary repository."""
-            _REAL_RUN([git, *args], cwd=repo_dir, check=True, capture_output=True, timeout=30)
+            _REAL_RUN([git, *args], cwd=repo_dir, check=True, capture_output=True, timeout=60)
 
         git_fixture("init", "--quiet", "--template=")
         git_fixture("config", "core.attributesFile", os.devnull)
@@ -799,14 +816,11 @@ class TestDependencyCveScan:
         git_fixture("config", driver_config, f'"{Path(sys.executable).as_posix()}" "{driver.as_posix()}"')
 
         monkeypatch.setattr(rac, "find_on_path", _which_without(""))
-        audit_result = subprocess.CompletedProcess(["pip-audit"], 1, stdout=_VULN_JSON, stderr="")
-        monkeypatch.setattr(rac, "_run_pip_audit", lambda *_: (audit_result, "test requirements", None))
-        with mock.patch.object(rac, "run_bounded", wraps=rac.run_bounded) as run:
-            rac._check_code_signals(git, "HEAD^..HEAD")
+        rac._check_code_signals(git, "HEAD^..HEAD")
 
         assert not marker.exists(), f"Git ran {driver_config} during dependency attribution"
         assert "new: 1 [requests]" in capsys.readouterr().out
-        diff_call = next(call for call in run.call_args_list if call.args[0][:2] == [git, "diff"])
+        diff_call = next(call for call in mock_run_bounded.call_args_list if call.args[0][:2] == [git, "diff"])
         assert diff_call.kwargs["env"]["GIT_NO_LAZY_FETCH"] == "1"
 
     def test_scans_locked_export_and_keeps_findings_on_exit_one(
@@ -1101,6 +1115,7 @@ class TestDependencyCveScan:
         pytest.param((), True, "module", id="isolated-package"),
     ],
 )
+@mock.patch.object(rac, "sys", SimpleNamespace(flags=SimpleNamespace(isolated=1), executable=sys.executable))
 def test_release_finds_installed_auditor(
     repo_dir: Path,
     audit: SimpleNamespace,
@@ -1129,7 +1144,6 @@ def test_release_finds_installed_auditor(
     monkeypatch.setenv("PIPX_BIN_DIR", str(home / "pipx"))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
     monkeypatch.setattr(sysconfig, "get_path", lambda name, scheme=None: str(home / ("user" if scheme else "scripts")))
-    monkeypatch.setattr(rac, "sys", SimpleNamespace(flags=SimpleNamespace(isolated=1), executable=sys.executable))
     audit.run.side_effect = [
         subprocess.CompletedProcess([], 0, stdout=b'{"requirements":["requests==2.19.0"]}', stderr=b""),
         subprocess.CompletedProcess([], 2, stdout=b"", stderr=b"scanner failed"),
@@ -1294,7 +1308,7 @@ def test_changed_manifest_outside_the_comparison_keeps_cves_in_release_scope(
         local_git(*identity, "commit", "--quiet", "--allow-empty", "-m", "step")
     write(checkout)
 
-    assert rac._other_manifests_changed("git", "HEAD^..HEAD", rac.monotonic() + 30) is changed
+    assert rac._other_manifests_changed("git", "HEAD^..HEAD", rac.monotonic() + 600) is changed
 
 
 @pytest.mark.integration
@@ -1305,7 +1319,7 @@ def test_unreadable_commit_counts_as_changed_manifest(
     """A commit Git cannot read never proves that dependency files are unchanged."""
     monkeypatch.chdir(repo_dir)
 
-    assert rac._other_manifests_changed("git", "missing..HEAD", rac.monotonic() + 30) is True
+    assert rac._other_manifests_changed("git", "missing..HEAD", rac.monotonic() + 600) is True
 
 
 @pytest.mark.integration
@@ -1326,7 +1340,7 @@ def test_unchanged_linked_manifest_is_not_reported_changed(
     for _ in range(2):
         local_git(*identity, "commit", "--quiet", "--allow-empty", "-m", "step")
 
-    assert rac._other_manifests_changed("git", "HEAD^..HEAD", rac.monotonic() + 30) is False
+    assert rac._other_manifests_changed("git", "HEAD^..HEAD", rac.monotonic() + 600) is False
 
 
 @pytest.mark.parametrize(
@@ -1436,6 +1450,6 @@ def test_baseline_manifests_come_from_published_commit(
     base = local_git("rev-parse", "HEAD").decode().strip()
     (repo_dir / "pyproject.toml").write_text("changed\n", encoding="utf-8", newline="\n")
 
-    manifests = rac._baseline_manifests("git", f"{base}..HEAD", rac.monotonic() + 30)
+    manifests = rac._baseline_manifests("git", f"{base}..HEAD", rac.monotonic() + 600)
 
     assert manifests == ({"lock": None, "pyproject": "published"} if published else None)

@@ -67,7 +67,7 @@ class TestPlanHash:
         Recording an empty path after a real one drops the sentinel, so a later edit of the old plan stays unreported.
         """
         plan_hash.main(["record", ""])
-        recorded_plan.write_text("changed\n")
+        recorded_plan.write_text("changed\n", encoding="utf-8")
         plan_hash.main(["check"])
         assert capsys.readouterr().out == ""
 

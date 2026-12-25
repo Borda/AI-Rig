@@ -57,7 +57,7 @@ def _claude_record(codex_example: dict) -> dict:
         capture_output=True,
         encoding="utf-8",
         check=True,
-        timeout=15,
+        timeout=60,
     )
     return json.loads(proc.stdout)
 

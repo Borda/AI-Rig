@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import json
 import os
-import time
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -68,10 +67,21 @@ def test_four_auxiliary_cycles_require_escalation(ledger_module: ModuleType, tmp
     assert log.with_name(log.name + ".rec").is_file()
 
 
-def test_primary_progress_resets_auxiliary_budget(ledger_module: ModuleType) -> None:
-    """Verified primary progress admits a fresh bounded setup sequence."""
-    payload = ledger([cycle(1), cycle(2), cycle(3), cycle(4, True), cycle(5), cycle(6), cycle(7)])
-    ledger_module.validate_ledger(payload)
+def test_primary_progress_resets_auxiliary_budget(ledger_module: ModuleType, tmp_path: Path) -> None:
+    """Verified primary progress admits a fresh setup sequence, up to the same bound.
+
+    Three auxiliary cycles used the budget before the primary cycle. The third one after it is still appended, and the
+    fourth is refused, so the reset neither fails to happen nor removes the bound.
+    """
+    header = tmp_path / "reasoning-progress.json"
+    history = ledger([cycle(1), cycle(2), cycle(3), cycle(4, True), cycle(5), cycle(6)])
+    log = stage_append(ledger_module, header, history, cycle(7))
+    ledger_module.append_cycle(header)
+    assert len(log.read_text(encoding="utf-8").splitlines()) == 7
+
+    log.with_name(log.name + ".rec").write_text(json.dumps(cycle(8)), encoding="utf-8")
+    with pytest.raises(ValueError, match="auxiliary-cycle-budget-exceeded"):
+        ledger_module.append_cycle(header)
 
 
 @pytest.mark.parametrize("outcome", ["closed", "advisory"])
@@ -162,7 +172,7 @@ def test_append_lock_records_owner(ledger_module: ModuleType, tmp_path: Path, mo
     lock = log.with_name(log.name + ".lock")
     original_unlink = Path.unlink
     observed: list[dict[str, Any]] = []
-    started = time.time()
+    monkeypatch.setattr(ledger_module, "time", SimpleNamespace(time=lambda: 1_700_000_000.0))
 
     def observe_unlink(path: Path, missing_ok: bool = False) -> None:
         """Read the on-disk ownership record before releasing the lock."""
@@ -172,9 +182,7 @@ def test_append_lock_records_owner(ledger_module: ModuleType, tmp_path: Path, mo
 
     monkeypatch.setattr(Path, "unlink", observe_unlink)
     ledger_module.append_cycle(header)
-    assert len(observed) == 1
-    assert observed[0]["pid"] == os.getpid()
-    assert started <= observed[0]["created_at"] <= time.time()
+    assert observed == [{"pid": os.getpid(), "created_at": 1_700_000_000.0}]
 
 
 def test_lock_cleanup_does_not_mask_append_error(

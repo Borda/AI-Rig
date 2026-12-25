@@ -20,6 +20,8 @@ from _platform import DIRECTORY_SYMLINKS_AVAILABLE
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
 CANONICAL_ROLES = PLUGIN_ROOT / "roles"
+#: Seconds granted to a scripted host; it only ends a hung run, so a loaded machine must never reach it.
+HANG_LIMIT = 60
 _ADAPTER: ModuleType | None = None
 
 
@@ -329,7 +331,7 @@ def _run_with_first_context_of_length(
     context = (plan_path.parent / plan["nodes"][0]["context_path"]).read_text(encoding="utf-8")
     assert len(context) == length
     factory = _fake_public_processes(monkeypatch, _launches_for_plan(plan_path, echo_input=True))
-    evidence_path = _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+    evidence_path = _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
     return plan, context, factory, json.loads(evidence_path.read_bytes())
 
 
@@ -586,7 +588,7 @@ def local_child() -> Iterator[subprocess.Popen[bytes]]:
     yield process
     if process.poll() is None:
         process.kill()
-        process.wait(timeout=2)
+        process.wait(timeout=HANG_LIMIT)
 
 
 def _sha256(data: bytes) -> str:
@@ -944,8 +946,6 @@ class TestAdapterSurface:
         """
         adapter = _adapter()
 
-        assert adapter.MAX_EVENTS == 512
-        assert adapter.MAX_BUFFERED_EVENTS < adapter.MAX_EVENTS
         assert adapter.MAX_BUFFERED_EVENTS * adapter.MAX_EVENT_BYTES <= adapter.MAX_BUFFERED_EVENT_BYTES
         assert adapter._JsonRpcStdio(_FakeProcess([]), 1.0)._messages.maxsize == adapter.MAX_BUFFERED_EVENTS
 
@@ -956,7 +956,7 @@ class TestAdapterSurface:
         closed instead of buffering without bound.
         """
         adapter = _adapter()
-        client = adapter._JsonRpcStdio(_FakeProcess([]), time.monotonic() + 5)
+        client = adapter._JsonRpcStdio(_FakeProcess([]), time.monotonic() + HANG_LIMIT)
         frames = iter(_response(2, {}) for _ in range(adapter.MAX_PENDING_EVENTS + 1))
         monkeypatch.setattr(client, "_read", lambda: next(frames))
 
@@ -1044,7 +1044,7 @@ class TestReviewOutput:
         plan_path, _ = review_evidence_files(tmp_path)
         plan = json.loads(plan_path.read_text(encoding="utf-8"))
         factory = _fake_public_processes(monkeypatch, _launches_for_plan(plan_path))
-        _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+        _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
         turns = [request for request in _requests(factory) if request["method"] == "turn/start"]
 
         schema = turns[turn_index]["params"]["outputSchema"]
@@ -1072,7 +1072,7 @@ class TestReviewOutput:
         factory = _fake_public_processes(monkeypatch, _launches_for_plan(plan_path, first_final=malformed))
         output = tmp_path / "review-output"
         with pytest.raises(_adapter().ReviewRouteError, match="app-server-review-output-invalid-json"):
-            _adapter().run_review(plan_path, output, Path("codex"), 10)
+            _adapter().run_review(plan_path, output, Path("codex"), HANG_LIMIT)
         assert (output / "challenger.md").read_text(encoding="utf-8") == malformed
         evidence = json.loads((output / "evidence.json").read_text(encoding="utf-8"))
         assert evidence["status"] == "failed"
@@ -1090,7 +1090,7 @@ class TestReviewOutput:
         _fake_public_processes(monkeypatch, _launches_for_plan(plan_path, first_final=raw))
         output = tmp_path / "review-output"
 
-        _adapter().run_review(plan_path, output, Path("codex"), 10)
+        _adapter().run_review(plan_path, output, Path("codex"), HANG_LIMIT)
 
         assert (output / "challenger.md").read_text(encoding="utf-8") == raw
 
@@ -1138,7 +1138,7 @@ class TestReviewOutput:
         with pytest.raises(
             _adapter().ReviewRouteError, match=r"app-server-review-output-(schema-mismatch|finding-invalid)"
         ):
-            _adapter().run_review(plan_path, output, Path("codex"), 10)
+            _adapter().run_review(plan_path, output, Path("codex"), HANG_LIMIT)
 
         assert (output / "challenger.md").read_text(encoding="utf-8") == raw
 
@@ -1159,7 +1159,7 @@ class TestReviewOutput:
         assert len(final.encode("utf-8")) == _adapter().MAX_OUTPUT_BYTES
         _fake_public_processes(monkeypatch, _launches_for_plan(plan_path, first_final=final))
 
-        _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+        _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
 
 class TestCheckHost:
@@ -1174,7 +1174,7 @@ class TestCheckHost:
         factory = _fake_public_processes(monkeypatch, [frames])
 
         with pytest.raises(_adapter().ReviewRouteError, match="app-server-mcp-disable-unproven"):
-            _adapter().check_host(plan_path, Path("codex"), 10)
+            _adapter().check_host(plan_path, Path("codex"), HANG_LIMIT)
 
         assert "mcp_servers.local.enabled=false" in factory.commands[0]
         assert "thread/start" not in _request_methods(factory)
@@ -1189,7 +1189,7 @@ class TestCheckHost:
         factory = _fake_public_processes(monkeypatch, _check_launches(plan_path))
         monkeypatch.setenv("PATH", str(tmp_path))
 
-        summary = _adapter().check_host(plan_path, Path("codex"), 10)
+        summary = _adapter().check_host(plan_path, Path("codex"), HANG_LIMIT)
 
         assert summary["model_invoked"] is False
         requests = _request_methods(factory)
@@ -1218,11 +1218,11 @@ class TestCheckHost:
         check_launches[1] = check_launches[1][:6]
         _fake_public_processes(monkeypatch, check_launches)
 
-        assert adapter.check_host(plan_path, Path("codex"), 10)["model_invoked"] is False
+        assert adapter.check_host(plan_path, Path("codex"), HANG_LIMIT)["model_invoked"] is False
 
         factory = _fake_public_processes(monkeypatch, _launches_for_plan(plan_path, echo_input=True))
 
-        adapter.run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+        adapter.run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
         assert len(expected.encode("utf-8")) == adapter.MAX_CONTEXT_BYTES
         assert len(expected.encode("utf-8")) > adapter.MAX_FILE_BYTES
@@ -1250,7 +1250,7 @@ class TestCheckHost:
         factory = _fake_public_processes(monkeypatch, _launches_for_plan(plan_path))
 
         with pytest.raises(adapter.ReviewRouteError, match="plan-context-too-large"):
-            adapter.check_host(plan_path, Path("codex"), 10)
+            adapter.check_host(plan_path, Path("codex"), HANG_LIMIT)
 
         assert factory.processes == []
 
@@ -1267,7 +1267,7 @@ class TestCheckHost:
         factory = _fake_public_processes(monkeypatch, [])
 
         with pytest.raises(_adapter().ReviewRouteError, match="plan-context-invalid-utf8"):
-            _adapter().check_host(plan_path, Path("codex"), 10)
+            _adapter().check_host(plan_path, Path("codex"), HANG_LIMIT)
 
         assert factory.processes == []
 
@@ -1293,7 +1293,7 @@ class TestCheckHost:
         factory = _fake_public_processes(monkeypatch, _launches_for_plan(plan_path))
 
         with pytest.raises(_adapter().ReviewRouteError, match="plan-context-secret-or-role-prefix-invalid"):
-            _adapter().check_host(plan_path, Path("codex"), 10)
+            _adapter().check_host(plan_path, Path("codex"), HANG_LIMIT)
 
         assert factory.processes == []
 
@@ -1376,7 +1376,7 @@ class TestCheckHost:
         factory = _fake_public_processes(monkeypatch, [])
 
         with pytest.raises(_adapter().ReviewRouteError, match=match):
-            _adapter().check_host(plan_path, Path("codex"), 10)
+            _adapter().check_host(plan_path, Path("codex"), HANG_LIMIT)
 
         assert factory.processes == []
 
@@ -1398,7 +1398,7 @@ class TestCheckHost:
         launches = _check_launches(plan_path)
         factory = _fake_public_processes(monkeypatch, launches)
 
-        summary = adapter.check_host(plan_path, Path("codex"), 10)
+        summary = adapter.check_host(plan_path, Path("codex"), HANG_LIMIT)
 
         assert summary["model_invoked"] is False
         assert hasattr(adapter.os, "killpg")
@@ -1418,7 +1418,7 @@ class TestCheckHost:
         _fake_public_processes(monkeypatch, _check_launches_with_frame(plan_path, notification))
 
         with pytest.raises(_adapter().ReviewRouteError, match="app-server-events-after-cleanup:thread/unknown"):
-            _adapter().check_host(plan_path, Path("codex"), 10)
+            _adapter().check_host(plan_path, Path("codex"), HANG_LIMIT)
 
     @pytest.mark.parametrize(
         "notification",
@@ -1444,7 +1444,7 @@ class TestCheckHost:
         plan_path, _ = review_evidence_files(tmp_path)
         _fake_public_processes(monkeypatch, _check_launches_with_frame(plan_path, notification))
 
-        assert _adapter().check_host(plan_path, Path("codex"), 10)["model_invoked"] is False
+        assert _adapter().check_host(plan_path, Path("codex"), HANG_LIMIT)["model_invoked"] is False
 
     def test_cleanup_rejects_account_update_with_request_id(self) -> None:
         """Keep server requests out of the account notification allowance.
@@ -1476,7 +1476,7 @@ class TestCheckHost:
         factory = _fake_public_processes(monkeypatch, _check_launches_with_frame(plan_path, notification))
 
         with pytest.raises(_adapter().ReviewRouteError, match="app-server-remote-control-status-invalid"):
-            _adapter().check_host(plan_path, Path("codex"), 10)
+            _adapter().check_host(plan_path, Path("codex"), HANG_LIMIT)
 
         assert "turn/start" not in _request_methods(factory)
 
@@ -1489,7 +1489,7 @@ class TestCheckHost:
         factory = _fake_public_processes(monkeypatch, [[{"jsonrpc": "2.0", "id": 1, "error": {}}]])
 
         with pytest.raises(_adapter().ReviewRouteError, match="app-server-request-failed:initialize"):
-            _adapter().check_host(plan_path, Path("codex"), 10)
+            _adapter().check_host(plan_path, Path("codex"), HANG_LIMIT)
 
         assert len(factory.processes) == 1
 
@@ -1549,7 +1549,7 @@ class TestContextDelivery:
         factory = _fake_public_processes(monkeypatch, launches)
 
         with pytest.raises(_adapter().ReviewRouteError, match="app-server-request-failed:thread/inject_items"):
-            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
         requests = _request_methods(factory)
         assert "turn/start" not in requests
@@ -1580,7 +1580,7 @@ class TestContextDelivery:
         plan_path, _ = review_evidence_files(tmp_path)
         _replace_context_bytes(plan_path, 0, b"x" * 1_048_576)
         _fake_public_processes(monkeypatch, _launches_for_plan(plan_path, echo_input=True))
-        evidence_path = _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+        evidence_path = _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
         evidence = json.loads(evidence_path.read_bytes())
         tamper(evidence["nodes"][0])
         _write_json(evidence_path, evidence)
@@ -1619,7 +1619,7 @@ class TestCapacityAdmission:
         factory = _fake_public_processes(monkeypatch, [])
 
         with pytest.raises(_adapter().ReviewRouteError, match="plan-capacity-input-measurement-invalid"):
-            _adapter().check_host(plan_path, Path("codex"), 10)
+            _adapter().check_host(plan_path, Path("codex"), HANG_LIMIT)
 
         assert factory.processes == []
 
@@ -1664,7 +1664,7 @@ class TestCapacityAdmission:
         factory = _fake_public_processes(monkeypatch, _launches_for_plan(plan_path))
 
         with pytest.raises(_adapter().ReviewRouteError, match="plan-model-context-window-invalid"):
-            _adapter().check_host(plan_path, Path("codex"), 10)
+            _adapter().check_host(plan_path, Path("codex"), HANG_LIMIT)
 
         assert factory.processes == []
 
@@ -1684,7 +1684,7 @@ class TestCapacityAdmission:
         check_launches[1] = check_launches[1][:5]
         check_factory = _fake_public_processes(monkeypatch, check_launches)
 
-        summary = _adapter().check_host(plan_path, Path("codex"), 10)
+        summary = _adapter().check_host(plan_path, Path("codex"), HANG_LIMIT)
 
         check_requests = _requests(check_factory)
         check_thread = next(request for request in check_requests if request["method"] == "thread/start")
@@ -1692,7 +1692,7 @@ class TestCapacityAdmission:
         assert summary["nodes"][0]["observed_controls"]["model"] == plan["nodes"][0]["model"]
 
         run_factory = _fake_public_processes(monkeypatch, _launches_for_plan(plan_path))
-        _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+        _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
         run_requests = _requests(run_factory)
         run_thread = next(request for request in run_requests if request["method"] == "thread/start")
@@ -1762,7 +1762,7 @@ class TestDispatchAdmission:
         factory = _fake_public_processes(monkeypatch, [])
 
         with pytest.raises(_adapter().ReviewRouteError, match=expected_error):
-            _adapter().check_host(plan_path, Path("codex"), 10)
+            _adapter().check_host(plan_path, Path("codex"), HANG_LIMIT)
         with pytest.raises(_adapter().ReviewRouteError, match=expected_error):
             _adapter().validate_evidence(plan_path, evidence_path, CANONICAL_ROLES)
 
@@ -1785,7 +1785,7 @@ class TestDispatchAdmission:
         factory = _fake_public_processes(monkeypatch, [])
 
         with pytest.raises(_adapter().ReviewRouteError, match="plan-source-snapshot-invalid"):
-            _adapter().check_host(plan_path, Path("codex"), 10)
+            _adapter().check_host(plan_path, Path("codex"), HANG_LIMIT)
         assert factory.processes == []
 
     @pytest.mark.skipif(not DIRECTORY_SYMLINKS_AVAILABLE, reason="filesystem cannot create directory symlinks")
@@ -1847,7 +1847,7 @@ class TestDispatchAdmission:
         factory = _fake_host_with_git(monkeypatch, _check_launches(plan_path))
 
         with pytest.raises(_adapter().ReviewRouteError, match="live-source-mutated-before-host"):
-            _adapter().check_host(plan_path, Path("codex"), 10)
+            _adapter().check_host(plan_path, Path("codex"), HANG_LIMIT)
 
         assert factory.processes == []
 
@@ -1877,7 +1877,7 @@ class TestDispatchAdmission:
         factory = _fake_host_with_git(monkeypatch, _check_launches(plan_path))
 
         with pytest.raises(_adapter().ReviewRouteError, match="live-source-root-mismatch-before-host"):
-            _adapter().check_host(plan_path, Path("codex"), 10)
+            _adapter().check_host(plan_path, Path("codex"), HANG_LIMIT)
 
         assert factory.processes == []
 
@@ -1904,7 +1904,7 @@ class TestDispatchAdmission:
         monkeypatch.setattr(subprocess, "Popen", change_source_on_host_launch)
 
         with pytest.raises(_adapter().ReviewRouteError, match="live-source-mutated-before-turn"):
-            _adapter().run_review(plan_path, tmp_path / "live-source-review", Path("codex"), 10)
+            _adapter().run_review(plan_path, tmp_path / "live-source-review", Path("codex"), HANG_LIMIT)
 
         requests = _request_methods(factory)
         assert "turn/start" not in requests
@@ -1942,7 +1942,7 @@ class TestDispatchAdmission:
         monkeypatch.setattr(subprocess, "Popen", launch_with_source_change)
 
         with pytest.raises(_adapter().ReviewRouteError, match="live-source-mutated-before-turn"):
-            _adapter().run_review(plan_path, tmp_path / "post-turn-source-review", Path("codex"), 10)
+            _adapter().run_review(plan_path, tmp_path / "post-turn-source-review", Path("codex"), HANG_LIMIT)
 
         assert changed
         requests = _request_methods(factory)
@@ -1973,7 +1973,7 @@ class TestDispatchAdmission:
         monkeypatch.setattr(adapter, "_read_bytes", drift_role_card)
 
         with pytest.raises(adapter.ReviewRouteError, match="role-card-mutated-before-turn"):
-            adapter.run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+            adapter.run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
         requests = _request_methods(factory)
         assert "turn/start" not in requests
@@ -2022,7 +2022,7 @@ class TestDispatchAdmission:
         monkeypatch.setattr(adapter.subprocess, "Popen", launch)
 
         with pytest.raises(adapter.ReviewRouteError, match=f"{reason}-mutated-before-turn"):
-            adapter.run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+            adapter.run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
         requests = _request_methods(factory)
         assert "turn/start" not in requests
@@ -2056,7 +2056,7 @@ class TestDispatchAdmission:
         factory = _fake_public_processes(monkeypatch, [])
 
         with pytest.raises(_adapter().ReviewRouteError, match="plan-legacy-dispatch-forbidden"):
-            _adapter().check_host(plan_path, Path("codex"), 10)
+            _adapter().check_host(plan_path, Path("codex"), HANG_LIMIT)
 
         assert factory.processes == []
 
@@ -2076,7 +2076,7 @@ class TestRunReviewLifecycle:
         factory = _fake_public_processes(monkeypatch, _launches_for_plan(plan_path))
         output = tmp_path / "review-output"
 
-        evidence_path = _adapter().run_review(plan_path, output, Path("codex"), 10)
+        evidence_path = _adapter().run_review(plan_path, output, Path("codex"), HANG_LIMIT)
 
         assert evidence_path == output / "evidence.json"
         assert (output / "challenger.md").read_text(encoding="utf-8") == _review_answer(plan_path)
@@ -2098,7 +2098,7 @@ class TestRunReviewLifecycle:
         output = tmp_path / "review-output"
 
         with pytest.raises(_adapter().ReviewRouteError, match="app-server-approval-requested"):
-            _adapter().run_review(plan_path, output, Path("codex"), 10)
+            _adapter().run_review(plan_path, output, Path("codex"), HANG_LIMIT)
 
         assert (output / "challenger.md").read_text(encoding="utf-8") == _review_answer(plan_path)
         assert json.loads((output / "evidence.json").read_text(encoding="utf-8"))["status"] == "failed"
@@ -2111,7 +2111,7 @@ class TestRunReviewLifecycle:
         plan_path, _ = review_evidence_files(tmp_path)
         _fake_public_processes(monkeypatch, _launches_with_agent_message_phase(plan_path, "final_answer"))
 
-        evidence_path = _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+        evidence_path = _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
         assert json.loads(evidence_path.read_text(encoding="utf-8"))["status"] == "completed"
 
@@ -2127,7 +2127,7 @@ class TestRunReviewLifecycle:
         _fake_public_processes(monkeypatch, _launches_with_agent_message_phase(plan_path, phase))
 
         with pytest.raises(_adapter().ReviewRouteError, match="app-server-turn-final-missing"):
-            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
     def test_separates_noncompleted_turn_status(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """Report a terminal status mismatch separately from final-answer absence.
@@ -2142,7 +2142,7 @@ class TestRunReviewLifecycle:
         _fake_public_processes(monkeypatch, launches)
 
         with pytest.raises(_adapter().ReviewRouteError, match="app-server-turn-status-invalid"):
-            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
     @pytest.mark.parametrize(
         "wrong_identity",
@@ -2169,7 +2169,7 @@ class TestRunReviewLifecycle:
         output = tmp_path / "review-output"
 
         with pytest.raises(_adapter().ReviewRouteError, match="app-server-thread-or-turn-mismatch"):
-            _adapter().run_review(plan_path, output, Path("codex"), 10)
+            _adapter().run_review(plan_path, output, Path("codex"), HANG_LIMIT)
 
         evidence = json.loads((output / "evidence.json").read_text(encoding="utf-8"))
         assert evidence["status"] == "failed"
@@ -2186,7 +2186,7 @@ class TestRunReviewLifecycle:
         _repeat_turn_id_in_completions(launches[1])
         _fake_public_processes(monkeypatch, launches)
 
-        evidence_path = _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+        evidence_path = _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
         assert json.loads(evidence_path.read_text(encoding="utf-8"))["status"] == "completed"
 
@@ -2215,7 +2215,7 @@ class TestRunReviewLifecycle:
         output = tmp_path / "review-output"
 
         with pytest.raises(_adapter().ReviewRouteError, match="app-server-event-item-not-object"):
-            _adapter().run_review(plan_path, output, Path("codex"), 10)
+            _adapter().run_review(plan_path, output, Path("codex"), HANG_LIMIT)
 
         evidence = json.loads((output / "evidence.json").read_text(encoding="utf-8"))
         assert evidence["failure_code"] == "app-server-event-item-not-object"
@@ -2252,7 +2252,7 @@ class TestRunReviewLifecycle:
         output = tmp_path / "review-output"
 
         with pytest.raises(_adapter().ReviewRouteError, match="app-server-event-after-turn-completed"):
-            _adapter().run_review(plan_path, output, Path("codex"), 10)
+            _adapter().run_review(plan_path, output, Path("codex"), HANG_LIMIT)
 
         evidence = json.loads((output / "evidence.json").read_text(encoding="utf-8"))
         assert evidence["status"] == "failed"
@@ -2279,7 +2279,7 @@ class TestRunReviewLifecycle:
         output = tmp_path / "review-output"
 
         with pytest.raises(_adapter().ReviewRouteError, match="evidence-thread-or-turn-id-duplicate"):
-            _adapter().run_review(plan_path, output, Path("codex"), 10)
+            _adapter().run_review(plan_path, output, Path("codex"), HANG_LIMIT)
 
         evidence = json.loads((output / "evidence.json").read_text(encoding="utf-8"))
         assert evidence["status"] == "failed"
@@ -2314,7 +2314,7 @@ class TestRunReviewLifecycle:
         monkeypatch.setattr(_adapter(), "_terminate", terminate_and_empty_output)
 
         with pytest.raises(_adapter().ReviewRouteError, match="evidence-output-empty-or-secret"):
-            _adapter().run_review(plan_path, output, Path("codex"), 10)
+            _adapter().run_review(plan_path, output, Path("codex"), HANG_LIMIT)
 
         evidence = json.loads((output / "evidence.json").read_text(encoding="utf-8"))
         assert evidence["status"] == "failed"
@@ -2340,7 +2340,7 @@ class TestRunReviewOutputRoot:
         factory = _fake_public_processes(monkeypatch, _launches_for_plan(plan_path))
 
         with pytest.raises(_adapter().ReviewRouteError, match="output-root-outside-plan"):
-            _adapter().run_review(plan_path, output, Path("codex"), 10)
+            _adapter().run_review(plan_path, output, Path("codex"), HANG_LIMIT)
 
         assert not output.exists()
         assert factory.processes == []
@@ -2362,7 +2362,7 @@ class TestRunReviewOutputRoot:
         factory = _fake_public_processes(monkeypatch, _launches_for_plan(plan_path))
 
         with pytest.raises(_adapter().ReviewRouteError, match="output-root-outside-plan"):
-            _adapter().run_review(plan_path, output, Path("codex"), 10)
+            _adapter().run_review(plan_path, output, Path("codex"), HANG_LIMIT)
 
         assert not (outside / "review-output").exists()
         assert factory.processes == []
@@ -2376,7 +2376,7 @@ class TestRunReviewOutputRoot:
         output = tmp_path / "nested" / "review-output"
         _fake_public_processes(monkeypatch, _launches_for_plan(plan_path))
 
-        evidence_path = _adapter().run_review(plan_path, output, Path("codex"), 10)
+        evidence_path = _adapter().run_review(plan_path, output, Path("codex"), HANG_LIMIT)
 
         assert evidence_path == output / "evidence.json"
 
@@ -2400,7 +2400,7 @@ class TestRunReviewOutputRoot:
         monkeypatch.setattr(Path, "mkdir", deny_output_directory)
 
         with pytest.raises(_adapter().ReviewRouteError, match="output-root-unavailable"):
-            _adapter().run_review(plan_path, output, Path("codex"), 10)
+            _adapter().run_review(plan_path, output, Path("codex"), HANG_LIMIT)
 
         assert not (output / "evidence.json").exists()
 
@@ -2422,7 +2422,7 @@ class TestRunReviewOutputRoot:
         )
 
         with pytest.raises(_adapter().ReviewRouteError, match="codex-version-unavailable"):
-            _adapter().run_review(plan_path, output, Path("codex"), 10)
+            _adapter().run_review(plan_path, output, Path("codex"), HANG_LIMIT)
 
         assert factory.processes == []
         assert json.loads((output / "evidence.json").read_text(encoding="utf-8")) == {
@@ -2455,7 +2455,7 @@ class TestRunReviewUserMessage:
         _fake_public_processes(monkeypatch, launches)
 
         with pytest.raises(_adapter().ReviewRouteError, match="app-server-user-message-lifecycle-incomplete"):
-            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
     def test_accepts_large_unicode_user_message_echo_before_turn_response(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2469,7 +2469,7 @@ class TestRunReviewUserMessage:
         _replace_context(plan_path, 0, "😀" * 24_000)
         _fake_public_processes(monkeypatch, _launches_for_plan(plan_path, echo_input=True))
 
-        _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+        _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
     def test_accepts_user_message_echo_with_empty_text_elements(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2485,7 +2485,7 @@ class TestRunReviewUserMessage:
         echo["params"]["item"]["content"][0]["text_elements"] = []
         _fake_public_processes(monkeypatch, launches)
 
-        _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+        _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
     def test_rejects_mismatched_user_message_echo(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """Reject a user-message echo whose full text is not the frozen context sent to that turn.
@@ -2500,7 +2500,7 @@ class TestRunReviewUserMessage:
         _fake_public_processes(monkeypatch, launches)
 
         with pytest.raises(_adapter().ReviewRouteError, match="app-server-user-message-lifecycle-invalid"):
-            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
         evidence = json.loads((tmp_path / "review-output" / "evidence.json").read_text(encoding="utf-8"))
         assert evidence == {
@@ -2546,7 +2546,7 @@ class TestRunReviewUserMessage:
         _fake_public_processes(monkeypatch, launches)
 
         with pytest.raises(_adapter().ReviewRouteError, match="app-server-user-message-lifecycle-invalid"):
-            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
     def test_rejects_oversized_user_message_frame(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """Reject a serialized input echo beyond the transport bound without retaining its text.
@@ -2561,7 +2561,7 @@ class TestRunReviewUserMessage:
         _fake_public_processes(monkeypatch, launches)
 
         with pytest.raises(_adapter().ReviewRouteError, match="app-server-frame-too-large"):
-            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
 
 class TestRunReviewEvents:
@@ -2580,7 +2580,7 @@ class TestRunReviewEvents:
         _fake_public_processes(monkeypatch, launches)
 
         with pytest.raises(_adapter().ReviewRouteError, match="app-server-request-failed:turn/start"):
-            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
         evidence = json.loads((tmp_path / "review-output" / "evidence.json").read_text(encoding="utf-8"))
         assert evidence["failure_code"] == "app-server-request-failed"
@@ -2616,7 +2616,7 @@ class TestRunReviewEvents:
         _fake_public_processes(monkeypatch, launches)
 
         with pytest.raises(_adapter().ReviewRouteError, match="app-server-request-failed:turn/start"):
-            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
         evidence_text = (tmp_path / "review-output/evidence.json").read_text(encoding="utf-8")
         diagnostic = json.loads(evidence_text)["failure_diagnostic"]
@@ -2658,7 +2658,11 @@ class TestRunReviewEvents:
         launches[1][2] = notification
         _fake_public_processes(monkeypatch, launches)
 
-        _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+        evidence_path = _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
+
+        evidence_text = evidence_path.read_text(encoding="utf-8")
+        assert json.loads(evidence_text)["status"] == "completed"
+        assert "usedPercent" not in evidence_text
 
     @pytest.mark.parametrize(
         ("method", "params"),
@@ -2679,7 +2683,7 @@ class TestRunReviewEvents:
         launches[1][2] = {"jsonrpc": "2.0", "method": method, "params": params}
         _fake_public_processes(monkeypatch, launches)
 
-        evidence_path = _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+        evidence_path = _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
         assert params[next(iter(params))] not in evidence_path.read_text(encoding="utf-8")
 
@@ -2707,7 +2711,7 @@ class TestRunReviewEvents:
         launches[1].insert(first_event, notification)
         _fake_public_processes(monkeypatch, launches)
 
-        evidence_path = _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+        evidence_path = _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
         assert json.loads(evidence_path.read_text(encoding="utf-8"))["status"] == "completed"
         assert "authMode" not in evidence_path.read_text(encoding="utf-8")
@@ -2732,7 +2736,7 @@ class TestRunReviewEvents:
         _fake_public_processes(monkeypatch, launches)
 
         with pytest.raises(_adapter().ReviewRouteError, match="app-server-event-rejected"):
-            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
         evidence = json.loads((tmp_path / "review-output" / "evidence.json").read_text(encoding="utf-8"))
         assert evidence["failure_diagnostic"] == {
@@ -2793,7 +2797,7 @@ class TestRunReviewEvents:
         _fake_public_processes(monkeypatch, launches)
 
         with pytest.raises(_adapter().ReviewRouteError, match="app-server-event-rejected"):
-            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
         evidence_text = (tmp_path / "review-output" / "evidence.json").read_text(encoding="utf-8")
         diagnostic = json.loads(evidence_text)["failure_diagnostic"]
@@ -2810,7 +2814,7 @@ class TestRunReviewEvents:
         plan_path, _ = review_evidence_files(tmp_path)
         _fake_public_processes(monkeypatch, _launches_with_moderation_metadata(plan_path))
 
-        evidence_path = _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+        evidence_path = _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
         assert _PRIVATE_METADATA not in evidence_path.read_text(encoding="utf-8")
 
@@ -2837,7 +2841,7 @@ class TestRunReviewEvents:
         _fake_public_processes(monkeypatch, _launches_with_moderation_metadata(plan_path, **overrides))
 
         with pytest.raises(_adapter().ReviewRouteError, match=error):
-            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
         assert _PRIVATE_METADATA not in (tmp_path / "review-output/evidence.json").read_text(encoding="utf-8")
 
@@ -2881,7 +2885,7 @@ class TestRunReviewEvents:
         ]
         _fake_public_processes(monkeypatch, launches)
 
-        _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+        _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
         evidence = (tmp_path / "review-output" / "evidence.json").read_text(encoding="utf-8")
         assert "Inspect the supplied source." not in evidence
@@ -2919,7 +2923,7 @@ class TestRunReviewEvents:
         _fake_public_processes(monkeypatch, launches)
 
         with pytest.raises(_adapter().ReviewRouteError, match=error):
-            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
     def test_rejects_id_bearing_server_request_before_turn_completion(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2939,7 +2943,7 @@ class TestRunReviewEvents:
         _fake_public_processes(monkeypatch, launches)
 
         with pytest.raises(_adapter().ReviewRouteError, match="app-server-server-request-rejected"):
-            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), 10)
+            _adapter().run_review(plan_path, tmp_path / "review-output", Path("codex"), HANG_LIMIT)
 
 
 class TestTerminate:

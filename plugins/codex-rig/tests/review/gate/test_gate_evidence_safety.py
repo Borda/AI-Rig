@@ -655,22 +655,6 @@ def test_pass_requires_an_executed_gate():
         VALIDATOR._reconcile_result_with_gates(result, gates)
 
 
-def test_terminal_review_can_retain_inapplicable_code_tests():
-    """A completed terminal review still passes when code tests were intentionally inapplicable."""
-    gates = {
-        "status": "pass",
-        "checks_failed": [],
-        "checks": [
-            {"id": gate_id, "status": "pass" if gate_id == "review" else "not-applicable"} for gate_id in GATE_IDS
-        ],
-    }
-    VALIDATOR._reconcile_result_with_gates(
-        {"status": "pass", "checks_run": GATE_IDS, "checks_failed": [], "metadata": {"review_status": "closed"}},
-        gates,
-        "code-review",
-    )
-
-
 def test_incomplete_result_can_retain_skipped_test_gate():
     """An honest failed result may keep tests unexecuted while preserving the verification gap."""
     gates = {

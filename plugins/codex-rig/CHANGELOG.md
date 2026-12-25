@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.60.7
+
+- **A stuck command no longer hangs a skill**: Git reads stop after 30 seconds, Git commands that write a checkout after 10 minutes and a project test run after two hours, each with an error that names the cause.
+- **Tests are chosen from the right repository**: the choice of tests to run ignores inherited `GIT_*` variables that point at another repository.
+- **Refusals name their reason**: finalizing with a result file of another run now lists the error and a hint, and preparing a review whose source changed ends with a failure code instead of a traceback.
+- **Same choice on every run**: when several records, worktrees or role files rank equally, the same one is now picked on every run and machine.
+- **Rules against flaky tests**: the shared testing baseline now says how to keep a test independent of order, date and machine load, and how to write a refusal test that can fail.
+
 ## 0.60.6
 
 - **Code Remediate** can reverify a recorded integration merge after an interrupted linked-worktree delivery, so an explicit push request can reach the existing publication approval without rewriting the original report.

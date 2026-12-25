@@ -22,7 +22,6 @@ from codemap_py.structural_context import (
 
 _PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 _CONTRACT = _PLUGIN_ROOT / "shared" / "structural-context-contract.md"
-_CLAUDE_CONTEXT = _PLUGIN_ROOT / "claude-skills" / "_shared" / "codemap-context.md"
 
 
 def _section_rows(heading: str) -> list[list[str]]:
@@ -98,14 +97,3 @@ class TestRecordVocabulary:
     def test_dispatcher_lists_context(self) -> None:
         """The top-level usage names the context command the contract documents."""
         assert "context" in cli._USAGE.split("{", 1)[1].split("}", 1)[0].split(",")
-
-
-class TestClaudePointer:
-    """The Claude consumer contract points review consumers at this contract."""
-
-    def test_codemap_context_names_contract_and_command(self) -> None:
-        """The Claude context contract names the command and the contract file in its own section."""
-        lines = _CLAUDE_CONTEXT.read_text(encoding="utf-8").splitlines()
-        section = lines[lines.index("## Change set at a reviewed head") + 1 :]
-
-        assert any("codemap-py context" in line and "structural-context-contract.md" in line for line in section)

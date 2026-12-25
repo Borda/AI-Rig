@@ -124,10 +124,8 @@ def build(
         "upload": None,
     }
     request["question"] = question(request)
-    folder = ledger.private(base) / "requests"
-    folder.mkdir(parents=True, exist_ok=True)
-    ledger.write_json(folder / f"{request['id']}.json", request)
-    (folder / f"{request['id']}.question.txt").write_bytes(request["question"].encode("utf-8"))
+    (ledger.private(base) / "requests").mkdir(parents=True, exist_ok=True)
+    campaign.store(base, request)
     return request
 
 

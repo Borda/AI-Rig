@@ -26,6 +26,7 @@ from pathlib import Path
 import pytest
 from _audit_harness import HOOKS_DIR, AuditEnv, install
 from _hook_env import _symlinks_supported
+from _limits import HANG_LIMIT
 
 LIBRARY = HOOKS_DIR / "lib" / "audit-log.js"
 VECTORS = json.loads(
@@ -48,7 +49,7 @@ def _evaluate(audit_env: AuditEnv, expression: str, **env_extra: str) -> object:
         capture_output=True,
         encoding="utf-8",
         env=audit_env.env(**env_extra),
-        timeout=30,
+        timeout=HANG_LIMIT,
         check=False,
     )
     assert proc.returncode == 0, f"node failed: {proc.stderr}"

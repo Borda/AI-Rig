@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import json
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+from _repo_checker_run import run_checker
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "check_gallery_versions.py"
 
@@ -22,8 +22,7 @@ def _run(tmp_path: Path, pages: dict[str, str], versions: dict[str, str]) -> sub
         manifest = tmp_path / "plugins" / plugin / ".claude-plugin"
         manifest.mkdir(parents=True)
         (manifest / "plugin.json").write_text(json.dumps({"version": version}), encoding="utf-8")
-    command = [sys.executable, str(SCRIPT), "--gallery", str(gallery), "--plugins", str(tmp_path / "plugins")]
-    return subprocess.run(command, capture_output=True, text=True, check=False)
+    return run_checker(SCRIPT, "--gallery", str(gallery), "--plugins", str(tmp_path / "plugins"))
 
 
 def _page(marker: str) -> str:

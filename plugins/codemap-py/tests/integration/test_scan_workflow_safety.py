@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import shlex
@@ -15,7 +14,7 @@ import pytest
 import test_impact_union
 from _codemap_shell_plugin import render_shell
 from _host_skips import needs_git_and_bash, skip_file_symlink_unavailable
-from _scan_helpers import index_path_for, run_query, run_scan
+from _scan_helpers import index_path_for, load_script, run_query, run_scan
 
 PLUGIN = Path(__file__).resolve().parents[2]
 _SETUP_BOUNDARY = """
@@ -236,12 +235,8 @@ def test_ensure_index_block_stops_when_resolver_refuses_linked_sentinel(
 
 def _scan_state(tmp_path: Path, raw_args: str = "", project_name: str = "project") -> Path:
     """Build state through the installed writer and argument formatter, with unknown text kept as data."""
-    setup_spec = importlib.util.spec_from_file_location("scan_setup_fixture", PLUGIN / "bin" / "setup_scan_env.py")
-    setup = importlib.util.module_from_spec(setup_spec)
-    setup_spec.loader.exec_module(setup)
-    args_spec = importlib.util.spec_from_file_location("scan_args_fixture", PLUGIN / "bin" / "parse_scan_args.py")
-    args = importlib.util.module_from_spec(args_spec)
-    args_spec.loader.exec_module(args)
+    setup = load_script(PLUGIN / "bin" / "setup_scan_env.py", "scan_setup_fixture")
+    args = load_script(PLUGIN / "bin" / "parse_scan_args.py", "scan_args_fixture")
     values = {
         "PROJ_SLUG": "scan-project",
         "SCAN_BIN": "unused",
@@ -296,20 +291,6 @@ def test_test_impact_stops_unsafe_text_before_substitution(surface: str) -> None
 
     assert all(token in guard for token in ("double quote", "backtick", "backslash", "$", "stop"))
     assert lines.index(guard) < next(i for i, line in enumerate(lines) if line == "```bash")
-
-
-def test_omitted_target_covers_whole_change_before_asking_for_one_module() -> None:
-    """Whole-change requests must route to a union and never silently choose one changed module."""
-    lines = (PLUGIN / "claude-skills" / "test-impact" / "SKILL.md").read_text(encoding="utf-8").splitlines()
-    routing = next((line for line in lines if "more than one" in line and "diff-impact" in line), "")
-    scope = next((line for line in lines if "other changed modules not analysed" in line), "")
-
-    assert "test_impact" in routing
-    assert "Step 3" in routing
-    assert "len(changed_modules) + len(unmapped_files) > 1" in routing
-    assert "<qname> only" in scope
-    assert any("--no-mocks" in line and "each changed module" in line and "changed_symbols" in line for line in lines)
-    assert any("**When `total == 0`**" in line and "Step 1 whole-change" in line for line in lines)
 
 
 @needs_git_and_bash

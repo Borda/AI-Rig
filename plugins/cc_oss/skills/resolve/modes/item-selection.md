@@ -84,7 +84,7 @@ IFS= read -r _REPORT_FILE < "${TMPDIR:-/tmp}/resolve-report-file-${CSID}" 2>/dev
 IFS= read -r _PR_HEAD_OID < "${TMPDIR:-/tmp}/resolve-pr-head-oid-${CSID}" 2>/dev/null || _PR_HEAD_OID=""
 IFS= read -r _PR_REF < "${TMPDIR:-/tmp}/resolve-pr-ref-${CSID}" 2>/dev/null || _PR_REF=""
 if [ -n "$_IMPL_DIR" ] && [ -f "$_REPORT_FILE" ] && [ -n "$_PR_REF" ] && [ -n "$_PR_HEAD_OID" ]; then
-    python -I "$PLUGIN_ROOT/bin/resolve_item_drift.py" --items="$_IMPL_DIR/action-items.jsonl" --report-file="$_REPORT_FILE" --current-head="$_PR_HEAD_OID" || :  # timeout: 15000
+    python -I "$PLUGIN_ROOT/bin/resolve_item_drift.py" --items="$_IMPL_DIR/action-items.jsonl" --report-file="$_REPORT_FILE" --current-head="$_PR_HEAD_OID" || :  # timeout: 600000
 fi
 ```
 

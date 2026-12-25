@@ -152,21 +152,21 @@ class TestNamelessRoot:
         finally:
             locked.chmod(0o700)
 
+    @mock.patch.object(tempfile, "tempdir", None)
     def test_scan_tokens_follow_rejected_temp_fallback(self, tmp_path, monkeypatch) -> None:
         """Setup and argument parsing start with identical environments in separate processes."""
         monkeypatch.setenv("TEMP", str(tmp_path))
         monkeypatch.setenv("TMPDIR", "relative")
-        monkeypatch.setattr(tempfile, "tempdir", None)
         target = setup_scan_env._resolve_tmpdir() / "scan-args"
         monkeypatch.setenv("TMPDIR", "relative")
         assert main(["--incremental", "--nul-output", str(target)]) == 0
         assert target.read_bytes() == b"--incremental\0"
 
+    @mock.patch.object(tempfile, "tempdir", None)
     def test_scan_tokens_follow_setup_temp_directory(self, tmp_path, monkeypatch) -> None:
         """Without TMPDIR scan setup and the NUL writer use the same platform temp base."""
         monkeypatch.delenv("TMPDIR", raising=False)
         monkeypatch.setenv("TEMP", str(tmp_path))
-        monkeypatch.setattr(tempfile, "tempdir", None)
         target = setup_scan_env._resolve_tmpdir() / "scan-args"
         assert target.parent.parent.resolve() == tmp_path.resolve()
         assert main(["--incremental", "--nul-output", str(target)]) == 0

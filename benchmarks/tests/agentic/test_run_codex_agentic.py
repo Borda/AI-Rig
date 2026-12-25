@@ -338,35 +338,18 @@ class TestOutputLegend:
     def test_declares_treatments_and_metrics_in_one_block(self, agentic: Any) -> None:
         """Agentic output declares its treatments and metrics in one shared-renderer block.
 
-        Readers rely on the legend to interpret each progress and summary column, so a dropped or renamed metric
-        definition leaves archived runs unreadable.
+        Readers rely on the legend to interpret each progress and summary column, so every field has exactly one
+        definition line and the treatments line names every arm the runner can print.
         """
         legend = agentic._OUTPUT_LEGEND
+        labels = [line.strip().split(":")[0] for line in legend.splitlines() if ":" in line]
+        treatments = next(line for line in legend.splitlines() if line.startswith("  treatments:"))
 
         assert legend.startswith(f"{LEGEND_OPEN_RULE}\n")
         assert legend.endswith(LEGEND_CLOSE_RULE)
-        assert legend.count("LEGEND") == 2
-        assert "treatments: A_plain=no Codemap, B_auto=optional CLI, C_strict=installed Codemap Skill" in legend
-        assert "pass:" in legend
-        assert "component:" in legend
-        assert "SCORE:" not in legend
-        assert (
-            "component: secondary partial-credit mean; n/a when unscored; scored denominator shown separately" in legend
-        )
-        assert "EREC: expected-importer recall in all agent text (higher is better)" in legend
-        assert "RREC: expected-importer recall in the final report (higher is better)" in legend
-        assert (
-            "DEFF: unbounded expected-importer exposure hits per command (higher is better within the same task)"
-            in legend
-        )
-        assert (
-            "input tokens: gross total; summaries separate fresh/gross/output tokens and time with eligible pair counts"
-            in legend
-        )
-        assert (
-            "answer: ✓ strict envelope, △ diagnostic bare-JSON recovery (not poolable), ✗ absent or invalid" in legend
-        )
-        assert "correct:" not in legend
+        assert sorted(labels) == sorted(set(labels))
+        assert set(labels) >= {"quality", "exact_pass", "component", "EREC", "RREC", "DEFF", "answer", "input tokens"}
+        assert all(f"{arm}=" in treatments for arm in agentic.AGENTIC_ARMS)
 
     def test_emitted_form_stays_framed_plain_text_when_redirected(
         self, agentic: Any, capsys: pytest.CaptureFixture[str]
@@ -1333,6 +1316,7 @@ class TestInputSnapshot:
 
     @POSIX_SECURITY
     @accept_locked_runtime
+    @mock.patch("run_codex_agentic.AGENTIC_ARMS", ("C_strict",))
     def test_first_strict_admission_failure_keeps_identity_evidence_after_cleanup(
         self, agentic: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
@@ -1383,7 +1367,6 @@ class TestInputSnapshot:
                 setattr(home, "codemap_plugin_path" if name == "codemap-py" else "codex_rig_path", plugin)
             raise RuntimeError("fixture plugin identity mismatch")
 
-        monkeypatch.setattr(agentic, "AGENTIC_ARMS", ("C_strict",))
         monkeypatch.setattr(codex_provisioning, "_install_codemap_plugin", _fail_after_staging)
 
         with pytest.raises(RuntimeError, match="fixture plugin identity mismatch"):

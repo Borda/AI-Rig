@@ -189,7 +189,9 @@ def test_build_constraint_is_a_route_in_pip_requirements(env_plan: ModuleType) -
     assert env_plan.line_options("--build-constraint bounds.txt") == [("--build-constraint", "route", "")]
 
 
-@pytest.mark.parametrize("lenient", [False, True], ids=["installed-parser", "lenient-parser"])
+@pytest.mark.parametrize(
+    "lenient", [pytest.param(False, id="installed-parser"), pytest.param(True, id="lenient-parser")]
+)
 def test_gate_never_renders_trailing_name_characters(
     gate: ModuleType, monkeypatch: pytest.MonkeyPatch, lenient: bool
 ) -> None:
@@ -247,7 +249,9 @@ def _gate_plan(gate: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     return gate.build_plan(arguments, dict(os.environ))
 
 
-@pytest.mark.parametrize("lenient", [False, True], ids=["installed-parser", "lenient-parser"])
+@pytest.mark.parametrize(
+    "lenient", [pytest.param(False, id="installed-parser"), pytest.param(True, id="lenient-parser")]
+)
 def test_gate_plan_never_installs_trailing_name_characters(
     gate: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lenient: bool
 ) -> None:

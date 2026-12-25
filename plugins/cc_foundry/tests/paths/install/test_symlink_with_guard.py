@@ -1,8 +1,8 @@
 """Tests for ``bin/symlink_with_guard.py``.
 
-Doctests cover the pure helpers (``_is_foundry_managed``, ``_is_current``, ``_owns``, ``_cache_lineage``,
-``_conflict_label``). This file exercises the end-to-end behaviours of ``cleanup`` and ``scan`` against a real temporary
-filesystem so the symlink-handling logic is verified without mocks.
+Doctests cover the pure helpers (``_is_current``, ``_owns``, ``_cache_lineage``, ``_conflict_label``). This file
+exercises the end-to-end behaviours of ``cleanup`` and ``scan`` against a real temporary filesystem so the symlink-
+handling logic is verified without mocks.
 
 Rules install as ``~/.claude/rules/foundry-<source>.md``. Every mutation there is gated on the ownership proof in
 ``_owns`` — the target must resolve under the current plugin root or the same installed-cache lineage. The "foreign
@@ -12,16 +12,19 @@ target" cases below exist because an earlier implementation used a path substrin
 
 from __future__ import annotations
 
+import ntpath
 import os
 import shutil
 import subprocess
 import tempfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
 import symlink_with_guard
 from _hook_env import _bash_runs_posix_script
+from _limits import HANG_LIMIT
 from symlink_with_guard import cleanup, create_link, main, scan
 
 _MARKER = "borda-ai-rig/foundry/"
@@ -121,7 +124,7 @@ def _bash_can_symlink() -> bool:
                 ["bash", "-c", f'ln -s "{src}" "{link}"'],
                 capture_output=True,
                 text=True,
-                timeout=15,
+                timeout=HANG_LIMIT,
                 check=False,
             )
         except (OSError, subprocess.SubprocessError):
@@ -163,29 +166,34 @@ class TestExtendedPathPrefix:
         assert symlink_with_guard._readlink(link) == r"C:\cache\foundry\rules\a.md"
 
 
-class TestMarkerSeparators:
-    """The marker is spelled with ``/``; a native Windows target spells the same path with ``\\``."""
+class TestOwnershipOnWindowsPaths:
+    """``_owns`` is the only licence to delete a link; native Windows spells every target with backslashes."""
 
+    @mock.patch.object(symlink_with_guard, "os", SimpleNamespace(path=ntpath))
+    @mock.patch.object(symlink_with_guard, "Path", PureWindowsPath)
     @pytest.mark.parametrize(
-        "target",
+        ("target", "owned"),
         [
-            "/h/.claude/plugins/cache/borda-ai-rig/foundry/0.40.0/skills/curator",
-            r"C:\h\.claude\plugins\cache\borda-ai-rig\foundry\0.40.0\skills\curator",
+            pytest.param(r"C:\h\.claude\plugins\cache\mkt\foundry\0.40.0\skills\curator", True, id="current-root"),
+            pytest.param(r"C:\h\.claude\plugins\cache\mkt\foundry\0.39.0\skills\curator", True, id="older-version"),
+            pytest.param(r"\\?\C:\h\.claude\plugins\cache\mkt\foundry\0.39.0\agents\a.md", True, id="extended-length"),
+            pytest.param("C:/h/.claude/plugins/cache/mkt/foundry/0.40.0/rules/a.md", True, id="forward-slashes"),
+            pytest.param(r"..\plugins\cache\mkt\foundry\0.39.0\rules\a.md", True, id="relative"),
+            pytest.param(r"C:\h\dotfiles\borda-ai-rig\foundry\rules\a.md", False, id="marker-in-a-foreign-path"),
+            pytest.param(r"C:\h\.claude\plugins\cache\mkt\foundry-fork\1.0\rules\a.md", False, id="longer-name"),
+            pytest.param(r"C:\h\.claude\plugins\cache\other\foundry\1.0\rules\a.md", False, id="other-marketplace"),
+            pytest.param(r"C:\h\.claude\plugins\cache\mkt\foundry\..\..\..\x.md", False, id="parent-traversal"),
         ],
     )
-    def test_marker_matches_either_separator(self, target: str) -> None:
-        """Both spellings are foundry-managed — the skills/agents purge must fire on each.
+    def test_owns_judges_backslash_targets(self, target: str, owned: bool) -> None:
+        """Only a target under the current root or the same install lineage is owned, whatever its spelling.
 
-        A POSIX target and the same cache path spelled with backslashes on native Windows both carry the marker.
+        The Windows branch is forced on every host. A backslash target that never matched left stale skill and agent
+        links in place; one that matched by name alone would delete a user's own link.
         """
-        assert symlink_with_guard._is_foundry_managed(target, _MARKER)
-
-    def test_foreign_simulated_windows_target_is_not_managed(self) -> None:
-        """Separator normalisation must not widen the match to unrelated paths.
-
-        A Windows-style dotfiles path has no marker, so normalising ``\\`` to ``/`` must still report it unmanaged.
-        """
-        assert not symlink_with_guard._is_foundry_managed(r"C:\h\dotfiles\rules\a.md", _MARKER)
+        root = PureWindowsPath(r"C:\h\.claude\plugins\cache\mkt\foundry\0.40.0")
+        dest = PureWindowsPath(r"C:\h\.claude\rules\foundry-a.md")
+        assert symlink_with_guard._owns(dest, target, root, root.parent) is owned
 
 
 class TestCleanup:

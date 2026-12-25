@@ -22,6 +22,7 @@ import _path_executable
 import pytest
 import untrusted_code_guard as guard
 from _guard_repo import commit_files, git
+from _limits import HANG_LIMIT
 
 _HAS_TOML = guard._toml_loads("a = 1") is not None
 #: A neighbour-swap typosquat of ``requests``, assembled at runtime so no spell-fixer rewrites the fixture.
@@ -64,6 +65,7 @@ def _scan(repo: Path, head: str, base: str, **kwargs: bool) -> dict[str, object]
     return guard.build_report(str(repo), head, base, whole_tree=False, **kwargs)
 
 
+@mock.patch.object(_path_executable, "_WINDOWS", True)
 @mock.patch.object(subprocess, "Popen", autospec=True)
 def test_windows_git_ignores_checkout_and_rechecks_path_before_each_launch(
     launch: mock.MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -75,7 +77,6 @@ def test_windows_git_ignores_checkout_and_rechecks_path_before_each_launch(
     installed.parent.mkdir()
     installed.touch()
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(_path_executable, "_WINDOWS", True)
     # Before Python 3.12, Windows reports the current directory hit ahead of PATH.
     monkeypatch.setattr(shutil, "which", lambda name: str(planted))
     monkeypatch.setenv("PATHEXT", ".exe")
@@ -1091,7 +1092,7 @@ class TestSandboxTier:
             f"attempt('repo-env', lambda: open({str(repo / '.env')!r}).read())\n"
             f"attempt('repo-git', lambda: open({str(repo / '.git' / 'config')!r}, 'a').write('x'))\n"
             "attempt('own-copy', lambda: open('new.txt', 'w').write('ok'))\n"
-            f"attempt('loop', lambda: socket.create_connection(('127.0.0.1', {listener.getsockname()[1]}), timeout=2) and 'ok')\n"
+            f"attempt('loop', lambda: socket.create_connection(('127.0.0.1', {listener.getsockname()[1]}), timeout={HANG_LIMIT}) and 'ok')\n"
             "print(json.dumps(res))\n"
         )
         approval = tmp_path / "approved.txt"

@@ -2,9 +2,7 @@
 
 ``bin/scan-query`` is a thin launcher that imports :func:`main` from this
 module; :mod:`codemap_py.cli` calls :func:`main` directly in-process (no
-subprocess) under its shared read lease. ``_exclusions`` still resolves
-through a bin/-relative ``sys.path`` insert rather than a direct package
-import — the one remaining transitional seam.
+subprocess) under its shared read lease.
 
 Commands (module-level):
   deps <module>           What does this module import?
@@ -88,17 +86,23 @@ import os  # noqa: F401
 import re  # noqa: F401
 import signal  # noqa: F401
 import subprocess  # noqa: F401
-import sys
+import sys  # noqa: F401
 import time  # noqa: F401
 from collections import deque  # noqa: F401
 from collections.abc import Callable, Sequence  # noqa: F401
 from enum import Enum  # noqa: F401
-from pathlib import Path
+from pathlib import Path  # noqa: F401
 from typing import NamedTuple  # noqa: F401
 
 from codemap_py import index_paths, rwgate  # noqa: F401
 from codemap_py import query_state as state  # noqa: F401
 from codemap_py.scanner import INDEXED_PATHSPEC  # noqa: F401
+from codemap_py.scanner.exclusions import (  # noqa: F401
+    Exclusions,
+    _load_exclusions,
+    _match_exclusion,
+    is_excluded,
+)
 from codemap_py.schema import (  # noqa: F401
     CALL_GRAPH_MIN_VER,
     COVERAGE_MIN_VER,
@@ -118,13 +122,7 @@ from codemap_py.schema import (  # noqa: F401
 )
 from codemap_py.telemetry import CliInvocation, runtime_id  # noqa: F401
 
-#: Plugin bin/ directory, added to sys.path so the _exclusions shim can be imported.
-_BIN = Path(__file__).resolve().parents[3] / "bin"
-if str(_BIN) not in sys.path:
-    sys.path.insert(0, str(_BIN))
-from _exclusions import Exclusions, _load_exclusions, _match_exclusion, is_excluded  # noqa: E402,F401
-
-from .callgraph import (  # noqa: E402
+from .callgraph import (
     _test_impact_via_function_call,
     _test_impact_via_mocks,
     _test_impact_via_module_import,
@@ -135,7 +133,7 @@ from .callgraph import (  # noqa: E402
     cmd_mock_rdeps,
     cmd_test_impact,
 )
-from .cli import (  # noqa: E402
+from .cli import (
     _COMMAND_HANDLERS,
     _add_callgraph_subparsers,
     _add_composite_subparsers,
@@ -152,10 +150,9 @@ from .cli import (  # noqa: E402
     _ScanQueryArgumentParser,
     main,
 )
-from .coverage import (  # noqa: E402
+from .coverage import (
     _CALL_GRAPH_NOT_COVERED,
     _COMPACT_ALIAS_LIMITATION_LIMIT,
-    _GLOBAL_IN_DIRECTION_CMDS,
     _IMPORT_GRAPH_NOT_COVERED,
     _LOCAL_DIRECTION_CMDS,
     _SESSION_MARKER_TTL_MS,
@@ -164,18 +161,15 @@ from .coverage import (  # noqa: E402
     _coverage,
     _coverage_already_emitted,
     _coverage_cache,
-    _coverage_full_keys,
     _coverage_note,
     _degraded_relevant,
-    _local_complete,
     _query_complete,
     _read_session_marker,
     _should_compact_coverage,
     _target_path_tokens,
     _valid_session_id,
-    _wide_complete,
 )
-from .diff_batch import (  # noqa: E402
+from .diff_batch import (
     _NON_NESTABLE_IN_BATCH,
     _RISK_HIGH_MIN_RDEPS,
     _batch_item_argv,
@@ -192,7 +186,7 @@ from .diff_batch import (  # noqa: E402
     cmd_batch,
     cmd_diff_impact,
 )
-from .docs_coverage import (  # noqa: E402
+from .docs_coverage import (
     UncoveredSort,
     _coverage_measurement,
     _find_module,
@@ -206,7 +200,7 @@ from .docs_coverage import (  # noqa: E402
     cmd_uncovered,
     cmd_undocumented,
 )
-from .errors import (  # noqa: E402
+from .errors import (
     _EXIT_BAD_INPUT,
     _EXIT_GENERIC,
     _EXIT_NOT_INDEXED,
@@ -216,7 +210,7 @@ from .errors import (  # noqa: E402
     _exit_error,
     _exit_symbol_not_found,
 )
-from .index_io import (  # noqa: E402
+from .index_io import (
     _GIT_TIMEOUT_S,
     _HEAL_MAX_CHANGED_FILES,
     _HEAL_TIMEOUT_S,
@@ -226,15 +220,11 @@ from .index_io import (  # noqa: E402
     _SHAS_GIT_ERROR,
     _SHAS_NO_REPO,
     _SHAS_OK,
-    _,
     _alias_limitations_for_target,
     _autobuild_disabled,
     _build_rev_import_graph_raw,
     _changed_py_files,
     _current_file_shas,
-    _current_git_sha,
-    _current_sha_cache,
-    _current_sha_resolved,
     _detect_root_mismatch,
     _emit_gate_error,
     _exclusions_cache,
@@ -244,9 +234,6 @@ from .index_io import (  # noqa: E402
     _find_index_in_scan_dir,
     _find_index_via_cwd_walk,
     _find_index_via_git_root,
-    _gate_timeout_kwargs,
-    _get_current_file_shas,
-    _get_current_sha_cached,
     _get_exclusions_cached,
     _get_git_root_cached,
     _get_rev_graph,
@@ -285,7 +272,7 @@ from .index_io import (  # noqa: E402
     maybe_self_heal,
     warn_if_stale,
 )
-from .modules import (  # noqa: E402
+from .modules import (
     _as_entity,
     _as_module_list,
     _entity_type,
@@ -299,8 +286,8 @@ from .modules import (  # noqa: E402
     cmd_path,
     cmd_rdeps,
 )
-from .output import _emit_tsv, _empty_table_key, _print, _tabular_key, _to_tsv  # noqa: E402
-from .subprocess_fixtures import (  # noqa: E402
+from .output import _emit_tsv, _empty_table_key, _print, _tabular_key, _to_tsv
+from .subprocess_fixtures import (
     _FIXTURE_GRAPH_MAX_DEPTH,
     _build_fixture_subtree,
     _collect_fixture_definitions,
@@ -310,7 +297,7 @@ from .subprocess_fixtures import (  # noqa: E402
     cmd_subprocess_deps,
     cmd_subprocess_rdeps,
 )
-from .symbols import (  # noqa: E402
+from .symbols import (
     _ALT_REDOS_RE,
     _DANGEROUS_PATTERN,
     _STALE_CATEGORY,
@@ -325,7 +312,7 @@ from .symbols import (  # noqa: E402
     cmd_symbol,
     cmd_symbols,
 )
-from .xrefs_dead import (  # noqa: E402
+from .xrefs_dead import (
     _SYMBOL_ROLES,
     _dead_symbol_eligible_modules,
     _fn_rdep_count,
@@ -347,7 +334,6 @@ __all__ = [
     "_EXIT_NOT_INDEXED",
     "_FIXTURE_GRAPH_MAX_DEPTH",
     "_GIT_TIMEOUT_S",
-    "_GLOBAL_IN_DIRECTION_CMDS",
     "_HEAL_MAX_CHANGED_FILES",
     "_HEAL_TIMEOUT_S",
     "_IMPORT_GRAPH_NOT_COVERED",
@@ -364,7 +350,6 @@ __all__ = [
     "_STALE_CATEGORY",
     "_SYMBOL_ROLES",
     "UncoveredSort",
-    "_",
     "_FileShas",
     "_ScanQueryArgumentParser",
     "_add_callgraph_subparsers",
@@ -391,13 +376,9 @@ __all__ = [
     "_coverage",
     "_coverage_already_emitted",
     "_coverage_cache",
-    "_coverage_full_keys",
     "_coverage_measurement",
     "_coverage_note",
     "_current_file_shas",
-    "_current_git_sha",
-    "_current_sha_cache",
-    "_current_sha_resolved",
     "_dead_symbol_eligible_modules",
     "_degraded_relevant",
     "_detect_root_mismatch",
@@ -423,9 +404,6 @@ __all__ = [
     "_find_symbol_matches",
     "_find_test_module",
     "_fn_rdep_count",
-    "_gate_timeout_kwargs",
-    "_get_current_file_shas",
-    "_get_current_sha_cached",
     "_get_exclusions_cached",
     "_get_git_root_cached",
     "_get_rev_graph",
@@ -445,7 +423,6 @@ __all__ = [
     "_iter_all_xrefs",
     "_load_batch_items",
     "_load_index_leased",
-    "_local_complete",
     "_map_changed_files",
     "_module_coverage_gap_candidates",
     "_module_dead_symbol_candidates",
@@ -490,7 +467,6 @@ __all__ = [
     "_untracked_py_files",
     "_valid_session_id",
     "_warn_staleness_undetermined",
-    "_wide_complete",
     "build_module_map",
     "build_reverse_call_graph",
     "build_symbol_map",

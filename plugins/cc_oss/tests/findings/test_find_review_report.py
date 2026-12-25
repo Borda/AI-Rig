@@ -184,6 +184,21 @@ class TestNewestReportForPr:
 
         assert frr.newest_report_for_pr("42", tmp_path) == legacy
 
+    @pytest.mark.parametrize("reverse", [pytest.param(False, id="listed-by-name"), pytest.param(True, id="reversed")])
+    def test_equal_legacy_times_are_ordered_by_path(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reverse: bool
+    ) -> None:
+        """Two legacy reports written in the same clock tick give one answer, whichever the file system lists first.
+
+        A copied or restored report tree often has equal times. Both listing orders are forced here, because one host
+        shows only its own.
+        """
+        reports = [_write_legacy_report(tmp_path, f"2026-08-04T10-00-0{second}Z", "42", 100) for second in (1, 0)]
+        glob = Path.glob
+        monkeypatch.setattr(Path, "glob", lambda self, pattern: sorted(glob(self, pattern), reverse=reverse))
+
+        assert frr.newest_report_for_pr("42", tmp_path) == reports[0]
+
     def test_prefers_pr_scoped_over_legacy(self, tmp_path: Path) -> None:
         """A pr-<N>/run-<NNN> report takes priority over any legacy flat-layout report for the same PR.
 
@@ -244,14 +259,18 @@ class TestGateLine:
 class TestMajorRevisionLevel:
     """Level 3 of the source scale is ``MAJOR_REVISION``; the archived ``NEEDS_WORK`` name is still read."""
 
-    @pytest.mark.parametrize("outcome", ["MAJOR_REVISION", "NEEDS_WORK"], ids=["current", "archived"])
+    @pytest.mark.parametrize(
+        "outcome", [pytest.param("MAJOR_REVISION", id="current"), pytest.param("NEEDS_WORK", id="archived")]
+    )
     def test_both_names_rate_three(self, outcome: str) -> None:
         """A sidecar carrying either name with rating 3 is a valid source judgment."""
         record = {"source_outcome": outcome, "source_rating": 3, "readiness": "complete"}
         assert frr._source_assessment(record) is True
         assert frr.source_rating(outcome) == 3
 
-    @pytest.mark.parametrize("outcome", ["MAJOR_REVISION", "NEEDS_WORK"], ids=["current", "archived"])
+    @pytest.mark.parametrize(
+        "outcome", [pytest.param("MAJOR_REVISION", id="current"), pytest.param("NEEDS_WORK", id="archived")]
+    )
     def test_a_wrong_rating_is_still_refused(self, outcome: str) -> None:
         """The legacy alias never loosens the rating check."""
         record = {"source_outcome": outcome, "source_rating": 2, "readiness": "complete"}
@@ -821,3 +840,26 @@ class TestProducerCoverageEvidence:
         with pytest.raises(SystemExit) as exit_info:
             frr.main(["--report", str(tmp_path / "review-report.md"), "--fill-gaps"])
         assert exit_info.value.code == 2
+
+
+@pytest.mark.parametrize(
+    ("environment", "token"),
+    [
+        pytest.param({"CSID": "outer", "CLAUDE_CODE_SESSION_ID": "inner"}, "outer", id="exported-token"),
+        pytest.param({"CLAUDE_CODE_SESSION_ID": "inner"}, "inner", id="session-id"),
+        pytest.param({}, "shared", id="no-session"),
+    ],
+)
+def test_release_run_is_found_under_documented_session_token(
+    environment: dict[str, str], token: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run directory is read from the sentinel name every other script uses, also without any session variable."""
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
+    run, reports = tmp_path / "run", tmp_path / "reports"
+    run.mkdir()
+    reports.mkdir()
+    (run / "report-dir.txt").write_text(f"{reports}\n", encoding="utf-8")
+    (tmp_path / f"oss-review-run-dir-{token}").write_text(f"{run}\n", encoding="utf-8")
+    assert frr._allocated_release_run(reports / "review-report.md") == run

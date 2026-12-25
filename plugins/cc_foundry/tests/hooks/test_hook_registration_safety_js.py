@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _bash_runs_posix_script
+from _limits import HANG_LIMIT
 
 PLUGIN = Path(__file__).resolve().parents[2]
 _bash_required = pytest.mark.skipif(not _bash_runs_posix_script(), reason="requires a working POSIX bash")
@@ -53,7 +54,7 @@ def _dispatch_markdown(event: str, document: Path) -> list[subprocess.CompletedP
             env={**os.environ, "CLAUDE_PLUGIN_ROOT": str(PLUGIN)},
             capture_output=True,
             encoding="utf-8",
-            timeout=10,
+            timeout=HANG_LIMIT,
             check=True,
         )
         for command in _registered_commands(event, "Edit", "/md-compress.js")
@@ -100,7 +101,7 @@ def test_registered_multiedit_protects_untracked_instructions(tmp_path: Path) ->
         env={**os.environ, "CLAUDE_PLUGIN_ROOT": str(PLUGIN), "GIT_CEILING_DIRECTORIES": str(tmp_path.parent)},
         capture_output=True,
         encoding="utf-8",
-        timeout=10,
+        timeout=HANG_LIMIT,
         check=True,
     )
     assert json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] == "ask"
@@ -121,7 +122,7 @@ def test_subscription_status_is_created_private_under_permissive_umask(tmp_path:
         env={**os.environ, "HOME": str(tmp_path), "PATH": str(executable.parent) + os.pathsep + os.environ["PATH"]},
         capture_output=True,
         encoding="utf-8",
-        timeout=10,
+        timeout=HANG_LIMIT,
         check=False,
     )
     assert result.returncode == 0, result.stderr

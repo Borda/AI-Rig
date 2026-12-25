@@ -28,12 +28,16 @@ def test_rejects_oversized_arguments(parser) -> None:
 
 @pytest.mark.parametrize("script", ["derive_codemap_target.py", "parse_target_qname.py"])
 def test_near_match_finishes_within_bounded_time(script: str, tmp_path: Path) -> None:
-    """An identifier without a delimiter cannot restart a search at every character."""
+    """An identifier without a delimiter cannot restart a search at every character.
+
+    The limit is on the processor time of the child, which a busy machine does not change; status 9 reports it.
+    """
+    limit = "import atexit, os, time; atexit.register(lambda: time.process_time() < 4 or os._exit(9))\n"
     result = subprocess.run(
         [
             sys.executable,
             "-c",
-            _GENERATED_GOAL_CLI,
+            limit + _GENERATED_GOAL_CLI,
             str(Path(derive_codemap_target.__file__).parent / script),
             "a",
             "60000",
@@ -41,7 +45,7 @@ def test_near_match_finishes_within_bounded_time(script: str, tmp_path: Path) ->
         cwd=tmp_path,
         capture_output=True,
         text=True,
-        timeout=4,
+        timeout=60,
         check=False,
         env={**os.environ, "TMPDIR": str(tmp_path), "CSID": "bounded"},
     )

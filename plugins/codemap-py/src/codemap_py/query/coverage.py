@@ -12,24 +12,13 @@ import time
 from pathlib import Path
 
 from codemap_py import query_state as state
-
-# Transitional seam: exclusion rules live in codemap_py.scanner, but this
-# module still reaches them through the old bare-name ``_exclusions`` import
-# (bin/_exclusions.py, itself a shim onto codemap_py.scanner) via a
-# bin/-relative sys.path insert, the same route bin/scan-index used to take.
-# Every other import below is a direct package-internal import.
-# parents[3] not [2]: this file sits one level deeper than the pre-split query.py
-#: Plugin bin/ directory, added to sys.path so the _exclusions shim can be imported.
-_BIN = Path(__file__).resolve().parents[3] / "bin"
-if str(_BIN) not in sys.path:
-    sys.path.insert(0, str(_BIN))
-from codemap_py.telemetry import runtime_id  # noqa: E402
+from codemap_py.telemetry import runtime_id
 
 # Reached through the module, not a bound name: tests patch these on the defining
 # module (monkeypatch.setattr(query.index_io, ...)), which a `from .index_io import`
 # binding here would not see.
-from . import index_io  # noqa: E402
-from .index_io import (  # noqa: E402
+from . import index_io
+from .index_io import (
     _SHAS_GIT_ERROR,
     _alias_limitations_for_target,
     _current_file_shas,
@@ -163,10 +152,6 @@ def _coverage(index: dict) -> dict:
 # definition; it falls through to whole-graph.
 #: Commands whose answer comes from one module's own entry, so only that module's parse status matters.
 _LOCAL_DIRECTION_CMDS = frozenset({"deps", "symbols"})
-
-
-#: Commands that aggregate inbound edges across the graph, where any degraded file could hide an edge.
-_GLOBAL_IN_DIRECTION_CMDS = frozenset({"rdeps", "fn-rdeps", "mock-rdeps", "test-impact"})
 
 
 # One table drives both the human ``note`` and the machine ``remedies`` field, so the two texts cannot drift. A note
@@ -408,22 +393,6 @@ def _wide_reasons(base: dict) -> list[str]:
     return [reason for key, reason in sources if base[key]]
 
 
-def _local_complete(base: dict, *, module_status: str | None, module_name: str | None) -> tuple[bool, str]:
-    """Completeness for a local (module-scoped) query.
-
-    See :func:`_query_complete`.
-    """
-    return _first_veto(_local_reasons(base, module_status=module_status, module_name=module_name))
-
-
-def _wide_complete(base: dict) -> tuple[bool, str]:
-    """Completeness for a global-in / whole-graph query.
-
-    See :func:`_query_complete`.
-    """
-    return _first_veto(_wide_reasons(base))
-
-
 def _remedy_for(reason: str, *, alias_limitations_total: int = 0, alias_limitations_truncated: bool = False) -> str:
     """Return the one-line, identity-free remedy for one completeness reducer.
 
@@ -604,18 +573,6 @@ _SESSION_MARKER_TTL_MS = 30 * 60 * 1000  # 30 min — matches the hook writer's 
 
 #: Maximum number of alias limitation records shown in a compact coverage block.
 _COMPACT_ALIAS_LIMITATION_LIMIT = 8
-
-
-_coverage_full_keys = (
-    "total_modules",
-    "total_symbols",
-    "degraded",
-    "degraded_files",
-    "star_import_modules",
-    "has_call_graph",
-    "untracked_py",
-    "collision_count",
-)
 
 
 def _read_session_marker() -> str | None:

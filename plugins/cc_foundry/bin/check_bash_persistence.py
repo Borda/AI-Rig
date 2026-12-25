@@ -40,7 +40,7 @@ Usage:
     python "${CLAUDE_PLUGIN_ROOT}/bin/check_bash_persistence.py" --scan-dir plugins/
 
 Output (stdout):
-    One finding line per violation with prefix "C41-CRITICAL:", or a single pass line.
+    One finding line per violation or unreadable file with prefix "C41-CRITICAL:", or a single pass line.
 
 Exit codes:
     0   all files pass
@@ -479,9 +479,11 @@ def check_file(path: Path) -> list[str]:
         True
     """
     try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:  # deleted since it was listed
         return []
+    except OSError as error:
+        return [f"C41-CRITICAL: {path}: cannot read — {error}"]
     blocks = [strip_unexpanded(b) for b in extract_bash_blocks(text)]
     if len(blocks) < _MIN_BLOCKS:
         return []

@@ -9,7 +9,7 @@ import stat
 from collections.abc import Sequence
 from pathlib import Path
 
-from .cli import Assignment, Listing, _check_command, _stop_field, _stop_line, _uncounted
+from .cli import Assignment, Listing, _account_lines, _check_command, _stop_field, _stop_line, _uncounted
 from .constants import INTENT_SETTLE_S, SCHEMA, UNKNOWN_OWNER, UNOWNED, EntryState
 from .context import Ctx, _run_id
 from .errors import ColabError, InfraFailure, Refused, StillRunning, UsageError, attempt_step
@@ -172,6 +172,11 @@ def _entries(ctx: Ctx, *, closed: bool = False) -> tuple[list[Entry], list[str]]
         except ColabError:
             skipped.append(path.name)
     return entries, skipped
+
+
+def _skipped_lines(skipped: Sequence[str]) -> list[str]:
+    """Return one ``REGISTRY_SKIPPED=`` line per registry record or folder that could not be read."""
+    return [f"REGISTRY_SKIPPED={visible_name(name)}" for name in skipped]
 
 
 def _own_listed(entry: Entry, listing: Listing) -> Assignment | None:
@@ -355,6 +360,11 @@ def _scan_kept(ctx: Ctx, entries: list[Entry], listing: Listing) -> list[str]:
         f"WARN=cannot write registry records: {entry.name}.json: {_write_failure(error)}; they keep what they held"
         for entry, error in _scan(ctx, entries, listing)
     ]
+
+
+def _switch_lines(ctx: Ctx, entries: Sequence[Entry], listing: Listing) -> list[str]:
+    """Return the account lines when the listing points to another sign-in for any entry, else none."""
+    return _account_lines(ctx.host) if any(listing.shows_switch(entry.account) for entry in entries) else []
 
 
 def _uncounted_scan(ctx: Ctx, listing: Listing, what: str, recorded: Sequence[str]) -> InfraFailure:

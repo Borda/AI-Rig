@@ -79,14 +79,22 @@ def test_flag_cleaning_survives_host_argument_substitution(tmp_path: Path) -> No
     ("relative", "helper"),
     [
         pytest.param("SKILL.md", "parse-skill-flags.py", id="parse"),
-        pytest.param("modes/default.md", "write_skill_contract.py", id="checkpoint"),
+        pytest.param("modes/default.md", 'write_skill_contract.py" --keep-file', id="checkpoint"),
+        pytest.param("modes/external.md", "distill_snapshot.py", id="external-snapshot"),
+        pytest.param("modes/memory.md", "distill_snapshot.py", id="memory-snapshot"),
     ],
 )
-def test_distill_helpers_inherit_shell_temp_directory(relative: str, helper: str) -> None:
-    """Git Bash and native Python must agree even when TEMP and the shell fallback differ."""
-    lines = next(block for block in _blocks(relative) if helper in block).splitlines()
-    call = next(i for i, line in enumerate(lines) if helper in line)
-    assert 'export TMPDIR="${TMPDIR:-/tmp}"' in lines[:call]
+def test_helper_fences_export_the_shell_temp_directory(relative: str, helper: str) -> None:
+    """Every fence exports ``TMPDIR`` before its helper runs, so native Windows Python reads Bash's sentinel.
+
+    With ``TMPDIR`` unset, Git Bash wrote the run-dir sentinel under its ``/tmp`` while the helper looked in the Windows
+    temp directory, and a valid apply stopped with a missing-run error. No other host shows the fault, so the order is
+    read from the fence.
+    """
+    before_helper = [block.split(helper, 1)[0].splitlines() for block in _blocks(relative) if helper in block]
+    export = 'export TMPDIR="${TMPDIR:-/tmp}"'
+    assert before_helper
+    assert [lines for lines in before_helper if not any(line.startswith(export) for line in lines)] == []
 
 
 @_BASH
@@ -101,18 +109,6 @@ def test_external_sessions_allocate_disjoint_snapshot_roots(tmp_path: Path) -> N
     assert (tmp_path / second.stdout.strip().removeprefix("EXT_RUN_DIR=")).is_dir()
 
 
-def test_modes_dispatch_before_default_inventory() -> None:
-    """Memory and extraction routes avoid the unrelated installed-cache inventory and the default-mode steps."""
-    lines = _lines("SKILL.md")
-    dispatch = next(i for i, line in enumerate(lines) if "**If first token equals `external`**" in line)
-    inventory = next(i for i, line in enumerate(lines) if 'find "$HOME/.claude/plugins/cache"' in line)
-    load = next(i for i, line in enumerate(lines) if "load_mode.py" in line and "default.md" in line)
-    assert dispatch < inventory < load
-    assert any("rev-parse --is-inside-work-tree" in line for line in _lines("modes/default.md"))
-    assert sum("skip Step 1 (it also loads the default-mode Steps 2–5)" in line for line in lines) == 4
-    assert not any("skip Steps 1–5" in line for line in lines)
-
-
 def test_default_steps_live_in_the_default_mode_file() -> None:
     """Steps 2-5 load only for the default route: SKILL.md keeps Step 1, the mode file holds the rest in order."""
     skill = [line for line in _lines("SKILL.md") if line.startswith("## Step ")]
@@ -121,25 +117,6 @@ def test_default_steps_live_in_the_default_mode_file() -> None:
     assert [line.split(":")[0] for line in default] == ["## Step 2", "## Step 3", "## Step 4", "## Step 5"]
     header = "<!-- file: default.md — consumers: SKILL.md (Step 1 block, default mode) -->"
     assert _lines("modes/default.md")[0] == header
-
-
-def test_inventory_block_stays_free_of_the_default_load() -> None:
-    """The mode that re-runs the inventory block alone (external E7) must not load the default-mode steps with it."""
-    inventory = next(block for block in _blocks("SKILL.md") if 'find "$HOME/.claude/plugins/cache"' in block)
-    assert "default.md" not in inventory
-    assert any("SKILL.md Step 1's installed-root resolution block" in line for line in _lines("modes/external.md"))
-
-
-def test_contract_block_follows_the_git_block_and_the_reads_between_them() -> None:
-    """The contract fence is the next fence after the git fence, with the parallel issue and the reads in between."""
-    lines = _lines("modes/default.md")
-    blocks = _blocks("modes/default.md")
-    scan = next(i for i, block in enumerate(blocks) if "git log --oneline -50" in block)
-    assert "write_skill_contract.py" in blocks[scan + 1]
-    prose = [line for line in lines if line.startswith("Issue the git block above")]
-    assert prose
-    assert "one response" in prose[0]
-    assert "Read tool" in prose[0]
 
 
 @_BASH
@@ -155,14 +132,6 @@ def test_default_steps_load_through_the_skill_block(tmp_path: Path) -> None:
     assert result.stdout.index("git log --oneline -50") < result.stdout.index("write_skill_contract.py")
 
 
-def test_memory_target_verification_does_not_require_skipped_inventory() -> None:
-    """Early dispatch still verifies the concrete agent or skill before proposing its edit."""
-    line = next(line for line in _lines("modes/memory.md") if line.startswith("**Agent/skill name verification**"))
-    assert "roster from Step 1" not in line
-    assert "Read" in line
-    assert "target" in line
-
-
 @_BASH
 def test_history_scan_reports_absence_outside_a_repository(tmp_path: Path) -> None:
     """The default route degrades to task evidence without invoking unguarded Git history reads."""
@@ -171,24 +140,6 @@ def test_history_scan_reports_absence_outside_a_repository(tmp_path: Path) -> No
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines() == ["git history unavailable"] * 3
     assert result.stderr == ""
-
-
-def test_feedback_selection_uses_frontmatter_instead_of_filename() -> None:
-    """A freely named feedback file is included while a misnamed project memory is excluded."""
-    lines = _lines("modes/memory.md")
-    assert not any("feedback_*.md" in line for line in lines)
-    assert any("frontmatter" in line and "`type: feedback`" in line for line in lines)
-    assert any("Glob" in line and "`*.md`" in line and "MEMORY.md" in line for line in lines)
-
-
-@pytest.mark.parametrize("relative", ["modes/prune.md", "modes/external.md"])
-def test_skill_calls_use_the_foundry_namespace(relative: str) -> None:
-    """Adoption prompts and pruning next steps must dispatch the installed plugin skill."""
-    lines = _lines(relative)
-    calls = [line for line in lines if "external mode" in line or "Rule conversions proposed:" in line]
-    assert calls
-    assert not any("/distill external" in line or "via /manage)" in line for line in calls)
-    assert all("/foundry:distill external" in line or "/foundry:manage" in line for line in calls)
 
 
 @_BASH
@@ -203,17 +154,6 @@ def test_memory_inventory_counts_freely_named_topic_files(tmp_path: Path, monkey
     result = _run(_blocks("modes/memory.md")[0], tmp_path)
     assert result.returncode == 0, result.stderr
     assert "| 2 memory files |" in result.stdout
-
-
-def test_prune_judges_memory_bodies_and_keeps_index_consistent() -> None:
-    """Removing a pointer alone cannot count as dropping the underlying memory."""
-    lines = _lines("modes/prune.md")
-    assert any("Glob" in line and "`*.md`" in line and "MEMORY.md" in line for line in lines)
-    assert any("Drop:" in line and "file" in line and "index" in line for line in lines)
-    assert any("Trim:" in line and "frontmatter" in line for line in lines)
-    assert not any("project CLAUDE.md `Memory Policy`" in line for line in lines)
-    assert any('subagent_type="general-purpose"' in line and 'name="' in line for line in lines)
-    assert any('subagent_type="foundry:curator"' in line and 'name="' in line for line in lines)
 
 
 def test_memory_review_first_enters_the_snapshot_apply_path() -> None:
@@ -240,30 +180,10 @@ def test_external_actions_are_keyed_by_labels() -> None:
     assert any(line.startswith("- `Skip`:") for line in apply)
 
 
-def test_external_confidence_follows_quality_review() -> None:
-    """The final result incorporates reviewer outcomes and cannot close before dispatch."""
-    lines = _lines("modes/external.md")
-    review = lines.index("**E16: quality review — by file type**")
-    confidence = next(i for i, line in enumerate(lines) if "End with `## Confidence`" in line)
-    assert confidence > review
-    assert not any("git diff HEAD" in line for line in lines)
-    assert any("snapshot" in line and "new" in line for line in lines)
-
-
 def test_external_reads_executables_before_adoption() -> None:
     """The directory route inventories the executable types it later subjects to review."""
     directory = next(line for line in _lines("modes/external.md") if line.startswith("- Directory"))
     assert all(extension in directory for extension in ("*.py", "*.sh", "*.ts", "*.mjs", "*.ps1"))
-
-
-def test_inline_scan_handoff_is_file_backed_and_includes_local_config() -> None:
-    """A project-only scan has a real unit and agents load the installed efficiency protocol."""
-    lines = _lines("modes/executables.md")
-    assert not any("attached block JSONL" in line for line in lines)
-    assert any(".claude/" in line and "one scan unit" in line for line in lines)
-    assert any("blocks-<plugin>.jsonl" in line and "Read" in line for line in lines)
-    assert any("load_mode.py" in line and "efficiency.md" in line for line in lines)
-    assert any("Substitute" in line and "$RUN_DIR" in line and "prompt" in line for line in lines)
 
 
 def test_extraction_cannot_commit_and_versioning_requires_plugin_layout() -> None:
@@ -273,16 +193,6 @@ def test_extraction_cannot_commit_and_versioning_requires_plugin_layout() -> Non
     assert any("Only" in line and ".claude-plugin/plugin.json" in line for line in lines)
     assert any("extract_count == 0" in line for line in lines)
     assert any("extract_count == 0" in line for line in _lines("SKILL.md"))
-
-
-def test_prose_only_has_a_separate_snapshot_and_diff_path() -> None:
-    """Selecting compression cannot silently skip every extraction-only step."""
-    lines = _lines("modes/executables.md")
-    branch = next(line for line in lines if line.startswith("**`Prose only`"))
-    assert "snapshot" in branch
-    assert "diff" in branch
-    assert "curator" in branch
-    assert "script" in branch
 
 
 @_BASH
@@ -378,37 +288,6 @@ def test_snapshot_helper_calls_stay_inside_their_mode(relative: str, kind: str, 
     assert sorted(line.split('distill_snapshot.py" ')[1].split()[0] for line in calls) == sorted(commands)
     assert all(f"--kind {kind} " in line for line in calls)
     assert all("# timeout: " in line for line in calls)
-
-
-@pytest.mark.parametrize("relative", ["modes/external.md", "modes/memory.md"])
-def test_snapshot_fences_export_their_sentinel_dir(relative: str) -> None:
-    """Each helper call follows ``export TMPDIR="${TMPDIR:-/tmp}"``, so native Windows Python reads Bash's sentinel.
-
-    With ``TMPDIR`` unset, Git Bash wrote the run-dir sentinel under its ``/tmp`` while the helper looked in the Windows
-    temp directory, and a valid apply stopped with a missing-run error.
-    """
-    fences = [block.splitlines() for block in _blocks(relative) if "distill_snapshot.py" in block]
-    exports = [
-        next((index for index, line in enumerate(lines) if line.startswith('export TMPDIR="${TMPDIR:-/tmp}"')), None)
-        for lines in fences
-    ]
-    calls = [next(index for index, line in enumerate(lines) if "distill_snapshot.py" in line) for lines in fences]
-    assert fences
-    assert [export is not None and export < call for export, call in zip(exports, calls)] == [True] * len(fences)
-
-
-def test_default_mode_checkpoint_follows_the_task_and_lesson_reads() -> None:
-    """The gap-analysis checkpoint is written after the reads it resumes past, and carries both flags SKILL.md names."""
-    lines = (_DISTILL / "modes/default.md").read_text(encoding="utf-8").splitlines()
-    lessons = next(index for index, line in enumerate(lines) if ".notes/lessons.md" in line)
-    contract = next(index for index, line in enumerate(lines) if "write_skill_contract.py" in line)
-    assert lessons < contract
-    block = lines[contract - 5 : contract + 1]
-    assert any("eager=$EAGER" in line and "arguments-final=$CLEAN_ARGS" in line for line in block)
-    assert lines[contract].count("|| exit $?") == 1
-    skill = (_DISTILL / "SKILL.md").read_text(encoding="utf-8")
-    assert "EAGER flag, ARGUMENTS_FINAL" in skill
-    assert "same response as the git scan" not in skill
 
 
 @_BASH

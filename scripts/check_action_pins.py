@@ -18,8 +18,31 @@ import sys
 from pathlib import Path
 
 USES_LINE = re.compile(r"^\s*-?\s*uses:\s*(?P<target>\S+?)(?:\s+#\s*(?P<comment>.+))?\s*$")
+#: A line that opens a one-line ``{...}`` mapping: a step, a list of steps, or the value of a key.
+FLOW_LINE = re.compile(r"^\s*-?\s*(?:[\w-]+:\s*)?\[?\s*\{")
+#: A ``uses`` key inside such a mapping; YAML ends its unquoted value at a comma, bracket or brace.
+FLOW_USES = re.compile(r"[{,]\s*uses:\s*(?P<target>[^\s,{}\[\]]+)")
 PINNED_ACTION = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 VERSION_COMMENT = re.compile(r"^v\d+(?:\.\d+){0,2}$")
+
+
+def _references(line: str) -> list[tuple[str, str | None]]:
+    """Return ``(target, trailing comment)`` of each action one workflow line names, in block or ``{...}`` style.
+
+    Examples:
+        >>> _references("  - {name: Get, uses: actions/checkout@v4} # v4.2.1")
+        [('actions/checkout@v4', 'v4.2.1')]
+        >>> _references("  - run: make {uses: x}")
+        []
+    """
+    match = USES_LINE.match(line)
+    if match is not None:
+        return [(match.group("target"), match.group("comment"))]
+    if FLOW_LINE.match(line) is None:
+        return []
+    # The whole line is searched, so a ` #` inside a quoted step name cannot hide the key after it.
+    _, mark, comment = line.rpartition(" #")
+    return [(found.group("target"), comment.strip() if mark else None) for found in FLOW_USES.finditer(line)]
 
 
 def check_text(text: str, name: str) -> tuple[int, list[str]]:
@@ -37,18 +60,17 @@ def check_text(text: str, name: str) -> tuple[int, list[str]]:
     count = 0
     findings: list[str] = []
     for line_number, line in enumerate(text.splitlines(), start=1):
-        match = USES_LINE.match(line)
-        if match is None or match.group("target").startswith("./"):
-            continue
-        count += 1
-        target, comment = match.group("target"), match.group("comment")
-        location = f"{name}:{line_number}"
-        if not PINNED_ACTION.fullmatch(target):
-            findings.append(f"{location}: mutable or malformed action {target}; pin it to a full 40-hex commit SHA")
-        if comment is None or not VERSION_COMMENT.fullmatch(comment):
-            findings.append(
-                f"{location}: missing human-readable version comment on {target}; append `# vX.Y.Z` after the SHA"
-            )
+        for target, comment in _references(line):
+            if target.startswith("./"):
+                continue
+            count += 1
+            location = f"{name}:{line_number}"
+            if not PINNED_ACTION.fullmatch(target):
+                findings.append(f"{location}: mutable or malformed action {target}; pin it to a full 40-hex commit SHA")
+            if comment is None or not VERSION_COMMENT.fullmatch(comment):
+                findings.append(
+                    f"{location}: missing human-readable version comment on {target}; append `# vX.Y.Z` after the SHA"
+                )
     return count, findings
 
 

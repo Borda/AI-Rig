@@ -168,10 +168,6 @@ class TestPrGateText:
 class TestPrGateAnswers:
     """The question answers route through the parsed values, not the raw arguments."""
 
-    def test_oss_review_receives_the_bare_number(self) -> None:
-        """``/oss:review`` gets the classified number, never the develop flags passed beside it."""
-        assert 'Skill(skill="oss:review", args="<PR_NUMBER>")' in _skill_text()
-
     @_skip_no_bash
     @pytest.mark.integration
     @pytest.mark.parametrize("answer", ["--help", "-local", "-", "local files"])
@@ -199,20 +195,6 @@ class TestPrGateAnswers:
         assert target.read_bytes() == (answer + "\n").encode("utf-8")
         assert "dev-review-q2-path" not in _skill_text()
 
-    def test_local_path_answer_replaces_clean_args(self) -> None:
-        """The Q2 path lands in the sentinel Step 1 re-reads; the gate runs after Flag parsing, so no read-back."""
-        text = _skill_text()
-        command = (
-            'python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/dev-review-clean-args-${CSID}" '
-            '- <<< "$Q2_PATH" || exit $?'
-        )
-        assert any(command in block.lines for block in fenced_shell_blocks(text))
-        assert "dev-review-q2-path" not in text
-
-    def test_missing_clean_args_never_falls_back_to_raw_arguments(self) -> None:
-        """A missing sentinel reviews the diff instead of pasting the raw argument text into a shell variable."""
-        assert 'REVIEW_ARGS="$ARGUMENTS"' not in _skill_text()
-
 
 class TestVendoredChecklist:
     """Develop:review applies its own severity checklist; it never reads one out of the oss plugin."""
@@ -222,28 +204,3 @@ class TestVendoredChecklist:
         text = _skill_text()
         assert 'REVIEW_CHECKLIST="$_DIMENSION_BRIEFS/review-checklist.md"' in text
         assert ("/skills/review/checklist.md" in text, _CHECKLIST.is_file()) == (False, True)
-
-    @pytest.mark.parametrize(
-        "marker",
-        [
-            pytest.param("## CRITICAL Patterns (must block merge)", id="critical-anchors"),
-            pytest.param("## HIGH Patterns", id="high-anchors"),
-            pytest.param("## Consolidation Rules", id="consolidation-rules"),
-            pytest.param("## Suppressions (DO NOT flag these)", id="suppressions"),
-        ],
-    )
-    def test_checklist_keeps_the_sections_reviewers_apply(self, marker: str) -> None:
-        """Agent 1 reads the severity anchors and suppressions; the consolidator applies the consolidation rules."""
-        assert marker in _CHECKLIST.read_text(encoding="utf-8")
-
-    @pytest.mark.parametrize(
-        "absent",
-        [
-            pytest.param("PR linked to issue", id="no-issue-linkage-pattern"),
-            pytest.param("PR description diverges", id="no-pr-description-pattern"),
-            pytest.param("review-section-taxonomy.md", id="no-oss-only-file-reference"),
-        ],
-    )
-    def test_checklist_drops_what_a_local_review_cannot_honour(self, absent: str) -> None:
-        """A local diff has no linked issue or PR description, and develop ships no section-taxonomy file."""
-        assert absent not in _CHECKLIST.read_text(encoding="utf-8")

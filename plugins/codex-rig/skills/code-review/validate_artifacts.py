@@ -111,6 +111,12 @@ from review_evidence_validation import (  # noqa: E402
     closed_review_notes,
     reviewed_pr_ci_rollup,
     validate_closed_review_handoff,
+    validate_confidence_gap_closures,
+    validate_confidence_gaps,
+    validate_confidence_recovery,
+)
+from review_evidence_validation import (  # noqa: E402
+    validate_pr_fallback_confidence as _validate_pr_fallback_confidence,
 )
 from review_execution_validation import FINDING_SEVERITIES as FINDING_SEVERITIES  # noqa: E402
 from review_execution_validation import LEGACY_ALL_PAGE_READER_SHA256 as LEGACY_ALL_PAGE_READER_SHA256  # noqa: E402
@@ -323,8 +329,6 @@ CODEMAP_RECOVERY_IDENTITY = {
 CODEMAP_RECOVERY_SCHEMA_VERSIONS = frozenset({8})
 #: Confidence gap text required when PR review-thread resolution status could not be retrieved.
 PR_THREAD_CONFIDENCE_GAP = "PR review-thread resolution status was unavailable; online review triage may be incomplete."
-#: Highest confidence score a review that fell back to public PR data may report.
-PR_PUBLIC_FALLBACK_MAX_CONFIDENCE = 0.89
 #: Recovery advice shown for each unavailable-review action class: network, retry, auth, install, identity, report.
 UNAVAILABLE_RECOVERY_ACTIONS = {
     "network": (
@@ -2411,86 +2415,12 @@ def _validate_closed_result(
 
 def _validate_confidence_gaps(result: dict[str, Any], metadata: dict[str, Any]) -> None:
     """Validate confidence gap metadata whenever review confidence is reported."""
-    confidence_gaps = metadata.get("confidence_gaps")
-    if not isinstance(confidence_gaps, list) or not all(isinstance(item, str) for item in confidence_gaps):
-        raise SystemExit("review-invalid-confidence-gaps")
-    if float(result["confidence"]) < 1.0 and not any(item.strip() for item in confidence_gaps):
-        raise SystemExit("review-confidence-gaps-required")
-    _validate_confidence_gap_closures(metadata, confidence_gaps)
-
-
-def _validate_pr_fallback_confidence(
-    online_summary: dict[str, Any], result: dict[str, Any], metadata: dict[str, Any]
-) -> str | None:
-    """Require explicit evidence limits and cautious confidence after public PR fallback."""
-    if online_summary.get("pr_metadata_transport") != "public-https-fallback":
-        return None
-    unavailable = online_summary.get("unavailable_evidence")
-    if online_summary.get("limited_data") is not True or not isinstance(unavailable, list) or not unavailable:
-        raise SystemExit("pr-public-fallback-limitation-missing")
-    if not all(isinstance(item, str) and item for item in unavailable):
-        raise SystemExit("pr-public-fallback-limitation-missing")
-    if unavailable != sorted(unavailable):
-        raise SystemExit("pr-public-fallback-evidence-not-sorted")
-    confidence_gap = f"Public HTTPS PR metadata fallback omitted evidence: {', '.join(unavailable)}."
-    confidence_gaps = metadata.get("confidence_gaps")
-    if not isinstance(confidence_gaps, list) or confidence_gap not in confidence_gaps:
-        raise SystemExit("pr-public-fallback-confidence-gap-missing")
-    if float(result["confidence"]) > PR_PUBLIC_FALLBACK_MAX_CONFIDENCE:
-        raise SystemExit("pr-public-fallback-confidence-cap-exceeded")
-    return confidence_gap
+    validate_confidence_gaps(result, metadata, "review")
 
 
 def _validate_confidence_gap_closures(metadata: dict[str, Any], confidence_gaps: list[str]) -> None:
     """Validate that every review confidence gap has closure evidence or carry-forward state."""
-    active_gaps = [gap.strip() for gap in confidence_gaps]
-    if any(not gap for gap in active_gaps):
-        raise SystemExit("review-invalid-confidence-gap")
-    if len(active_gaps) != len(set(active_gaps)):
-        raise SystemExit("review-duplicate-confidence-gap")
-    closures = metadata.get("confidence_gap_closures")
-    if not active_gaps:
-        if closures not in (None, []):
-            raise SystemExit("review-confidence-gap-closure-undeclared")
-        return
-
-    if not isinstance(closures, list):
-        raise SystemExit("review-missing-confidence-gap-closures")
-
-    closed_gaps: set[str] = set()
-    for index, closure in enumerate(closures):
-        if not isinstance(closure, dict):
-            raise SystemExit(f"review-confidence-gap-closure-not-object:{index}")
-        gap = closure.get("gap")
-        if not isinstance(gap, str) or not gap.strip():
-            raise SystemExit(f"review-confidence-gap-closure-missing-gap:{index}")
-        status = closure.get("status")
-        if status not in {"closed", "unresolved", "deferred"}:
-            raise SystemExit(f"review-confidence-gap-closure-invalid-status:{index}")
-        evidence = closure.get("evidence") or closure.get("evidence_path")
-        rationale = closure.get("rationale")
-        if status == "closed" and not (isinstance(evidence, str) and evidence.strip()):
-            raise SystemExit(f"review-confidence-gap-closure-missing-evidence:{index}")
-        if status in {"unresolved", "deferred"} and not (isinstance(rationale, str) and rationale.strip()):
-            raise SystemExit(f"review-confidence-gap-closure-missing-rationale:{index}")
-        normalized_gap = gap.strip()
-        if normalized_gap not in active_gaps:
-            raise SystemExit(f"review-confidence-gap-closure-undeclared:{index}")
-        if normalized_gap in closed_gaps:
-            raise SystemExit(f"review-confidence-gap-closure-duplicate:{normalized_gap}")
-        closed_gaps.add(normalized_gap)
-
-    missing = sorted(set(active_gaps) - closed_gaps)
-    if missing:
-        raise SystemExit(f"review-confidence-gap-closure-missing:{','.join(missing)}")
-
-
-def _require_non_empty_string_list(payload: dict[str, Any], key: str, context: str) -> list[str]:
-    """Return a required non-empty list of non-blank strings from a metadata object."""
-    value = payload.get(key)
-    if not isinstance(value, list) or not value or not all(isinstance(item, str) and item.strip() for item in value):
-        raise SystemExit(f"{context}-invalid-{key}")
-    return value
+    validate_confidence_gap_closures(metadata, confidence_gaps, "review")
 
 
 def _validate_confidence_recovery(result: dict[str, Any], metadata: dict[str, Any]) -> None:
@@ -2498,61 +2428,12 @@ def _validate_confidence_recovery(result: dict[str, Any], metadata: dict[str, An
     confidence = result.get("confidence")
     if not isinstance(confidence, int | float) or not 0.0 <= float(confidence) <= 1.0:
         raise SystemExit("invalid-confidence")
-    checks_failed = result.get("checks_failed")
-    if not isinstance(checks_failed, list):
+    if not isinstance(result.get("checks_failed"), list):
         raise SystemExit("invalid-checks-failed")
-
-    recovery = metadata.get("confidence_recovery")
-    if not isinstance(recovery, dict):
-        raise SystemExit("review-missing-confidence-recovery-metadata")
-
-    initial = recovery.get("initial_confidence")
-    final = recovery.get("final_confidence")
-    if not isinstance(initial, int | float) or not 0.0 <= float(initial) <= 1.0:
-        raise SystemExit("review-invalid-initial-confidence")
-    if not isinstance(final, int | float) or not 0.0 <= float(final) <= 1.0:
-        raise SystemExit("review-invalid-final-confidence")
-    if abs(float(final) - float(confidence)) > 0.001:
-        raise SystemExit("review-confidence-recovery-final-mismatch")
-
-    status = recovery.get("status")
-    if status not in {"fair", "cautious-low", "very-questionable", "not-acceptable-failed"}:
-        raise SystemExit("review-invalid-confidence-recovery-status")
-
-    _require_non_empty_string_list(recovery, "evidence", "code-review")
-    recovery_actions = _require_non_empty_string_list(recovery, "recovery_actions", "code-review")
-    remaining_limits = recovery.get("remaining_limits")
-    if not isinstance(remaining_limits, list) or not all(isinstance(item, str) for item in remaining_limits):
-        raise SystemExit("review-invalid-remaining-limits")
-
-    confidence_value = float(confidence)
     # A result carrying status axes names every failure cause; its confidence score never fails it by itself.
-    gating = "status_axes" not in metadata
-    if confidence_value <= 0.8:
-        if gating and result["status"] == "pass":
-            raise SystemExit("review-pass-confidence-not-acceptable")
-        if gating and "confidence-not-acceptable" not in checks_failed:
-            raise SystemExit("review-missing-confidence-not-acceptable-check")
-        if status != "not-acceptable-failed":
-            raise SystemExit("review-confidence-status-should-fail")
-        if not recovery_actions or not remaining_limits:
-            raise SystemExit("review-low-confidence-recovery-missing")
-    elif confidence_value < 0.85:
-        if gating and result["status"] == "pass":
-            raise SystemExit("review-pass-confidence-very-questionable")
-        if gating and "confidence-very-questionable" not in checks_failed:
-            raise SystemExit("review-missing-confidence-very-questionable-check")
-        if status != "very-questionable":
-            raise SystemExit("review-confidence-status-should-be-very-questionable")
-        if not recovery_actions or not remaining_limits:
-            raise SystemExit("review-very-questionable-confidence-evidence-missing")
-    elif confidence_value < 0.9:
-        if status != "cautious-low":
-            raise SystemExit("review-confidence-status-should-be-cautious-low")
-        if not recovery_actions or not remaining_limits:
-            raise SystemExit("review-cautious-low-confidence-evidence-missing")
-    elif status != "fair":
-        raise SystemExit("review-confidence-status-should-be-fair")
+    validate_confidence_recovery(
+        result, metadata, owner="review", list_owner="code-review", gating="status_axes" not in metadata
+    )
 
 
 def _local_test_snapshot_transport(command: bytes, out_dir: Path, source: dict[str, Any]) -> dict[str, str]:

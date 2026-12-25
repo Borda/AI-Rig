@@ -51,10 +51,11 @@ def test_leftover_journal_stops_before_first_query(skill: Path, call: str, first
 
 @pytest.mark.parametrize(("skill", "call", "first_query", "summary"), _RUNTIMES)
 def test_restore_described_as_all_or_nothing(skill: Path, call: str, first_query: str, summary: str) -> None:
-    """Both skills tell the user that a restore conflict restores nothing and keeps every file as it is."""
+    """Both skills say a restore conflict restores nothing and keeps every file, and promise no best-effort rollback."""
     prose = flat(skill.read_text(encoding="utf-8"))
 
     assert missing(prose, ("all-or-nothing", "keeps every file as it is")) == []
+    assert [phrase for phrase in ("without automatic rollback", "best-effort") if phrase in prose.lower()] == []
 
 
 @pytest.mark.parametrize(("skill", "call", "first_query", "summary"), _RUNTIMES)
@@ -85,11 +86,3 @@ def test_post_edit_failure_restores_automatically(skill: Path, call: str, first_
     assert "restore" in routing
     assert "without a question" in flat(text)
     assert closing.index(f"{call} restore") < closing.index(f"{call} discard")
-
-
-@pytest.mark.parametrize(("skill", "call", "first_query", "summary"), _RUNTIMES)
-def test_no_best_effort_rollback_claim(skill: Path, call: str, first_query: str, summary: str) -> None:
-    """The skill no longer promises best-effort edits without rollback."""
-    prose = flat(skill.read_text(encoding="utf-8"))
-
-    assert [phrase for phrase in ("without automatic rollback", "best-effort") if phrase in prose.lower()] == []

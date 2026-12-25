@@ -9,19 +9,18 @@ import json
 import os
 import shutil
 import signal
-import stat
 import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from unittest import mock
 
 import colab_run
 import pytest
 from _colab import app as colab_app
-from _colab_env import _symlinks_supported
+from _colab_env import _keeps_exec_bits, _symlinks_supported
 from _colab_fakes import DEFAULT_COMMANDS, PROFILE_CMD, SETUP_CMD, Harness, deliver, make_harness, record_handlers
 
 _HELPER = Path(__file__).resolve().parents[1] / "bin" / "colab_run.py"
@@ -29,11 +28,13 @@ _PROCESS_GROUPS = pytest.mark.skipif(not hasattr(os, "killpg"), reason="host has
 _LIVE = pytest.mark.skipif(
     os.environ.get("AIRIG_COLAB_LIVE") != "1", reason="set AIRIG_COLAB_LIVE=1 to call the real, signed-in Colab CLI"
 )
-_GROUP_PARENT = """import subprocess, sys, time
-child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-with open(sys.argv[1], "w") as handle:
+#: Starts a child, publishes its pid in one step, then outlives every wait of these tests, as the child does.
+_GROUP_PARENT = """import os, subprocess, sys, time
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"])
+with open(sys.argv[1] + ".new", "w") as handle:
     handle.write(str(child.pid))
-time.sleep(60)
+os.replace(sys.argv[1] + ".new", sys.argv[1])
+time.sleep(300)
 """
 _FAKE_UVX = """import json, os, sys
 with open(os.environ["FAKE_UVX_LOG"], "w") as handle:
@@ -51,19 +52,10 @@ def _runs_shebang_scripts() -> bool:
         script.write_text(f"#!{sys.executable}\nprint('ok')\n", encoding="utf-8")
         script.chmod(0o755)
         try:
-            proc = subprocess.run([str(script)], capture_output=True, timeout=30, check=False)
+            proc = subprocess.run([str(script)], capture_output=True, timeout=60, check=False)
         except OSError:
             return False
         return proc.stdout.strip() == b"ok"
-
-
-def _keeps_exec_bits() -> bool:
-    """Probe whether chmod sets an executable bit that stat reports back on this host."""
-    with tempfile.TemporaryDirectory() as folder:
-        probe = Path(folder) / "probe"
-        probe.write_text("x", encoding="utf-8")
-        probe.chmod(0o755)
-        return bool(probe.stat().st_mode & stat.S_IXUSR)
 
 
 _SHEBANG = pytest.mark.skipif(not _runs_shebang_scripts(), reason="host cannot run shebang scripts")
@@ -73,8 +65,43 @@ _LINUX_LIKE_VM = pytest.mark.skipif(
 )
 
 
-def _process_gone(pid: int, wait_s: float = 10.0) -> bool:
-    """Poll until a process no longer exists, up to a few seconds."""
+def _popen_waiting_for(started: Path, then: Callable[[], object] = lambda: None) -> type[subprocess.Popen]:
+    """Return a ``Popen`` that begins to wait for its child only once ``started`` exists, then calls ``then``.
+
+    A time limit or a signal counted from the launch would race the child's start-up on a loaded machine.
+    """
+
+    class WaitingPopen(subprocess.Popen):
+        """Start for real, but hold back the first wait until the child is known to run."""
+
+        def communicate(self, *args: object, **kwargs: object) -> tuple[bytes, bytes]:
+            """Wait for the child's file, then wait for the child as asked."""
+            give_up = time.monotonic() + 60
+            while not started.exists():
+                assert time.monotonic() < give_up, "the child never started"
+                time.sleep(0.05)
+            then()
+            return super().communicate(*args, **kwargs)
+
+    return WaitingPopen
+
+
+@pytest.fixture
+def _alarm_terminates() -> Iterator[None]:
+    """Make SIGALRM raise ``Terminated`` as the helper's termination handler does; restore timer and handler."""
+
+    def terminate(signum: int, _frame: object) -> None:
+        """Stand in for the helper's termination handler."""
+        raise colab_run.Terminated(signum)
+
+    previous = signal.signal(signal.SIGALRM, terminate)
+    yield
+    signal.setitimer(signal.ITIMER_REAL, 0)
+    signal.signal(signal.SIGALRM, previous)
+
+
+def _process_gone(pid: int, wait_s: float = 60.0) -> bool:
+    """Poll until a process no longer exists; the limit is far below the time the process would live by itself."""
     deadline = time.monotonic() + wait_s
     while time.monotonic() < deadline:
         try:
@@ -109,10 +136,11 @@ class TestSpawn:
         popen.assert_not_called()
 
     @_PROCESS_GROUPS
-    def test_timeout_kills_whole_process_group(self, tmp_path: Path) -> None:
+    def test_timeout_kills_whole_process_group(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """A grandchild of a timed-out call dies with it, so no ``colab`` child of ``uvx`` outlives its call."""
         pid_file = tmp_path / "pid"
-        result = colab_run.spawn([sys.executable, "-c", _GROUP_PARENT, str(pid_file)], 3, dict(os.environ))
+        monkeypatch.setattr(subprocess, "Popen", _popen_waiting_for(pid_file))
+        result = colab_run.spawn([sys.executable, "-c", _GROUP_PARENT, str(pid_file)], 0.2, dict(os.environ))
         assert result.timed_out
         assert _process_gone(int(pid_file.read_text(encoding="utf-8")))
 
@@ -125,25 +153,19 @@ class TestSpawn:
 
     @_PROCESS_GROUPS
     @pytest.mark.skipif(not hasattr(signal, "setitimer"), reason="host has no interval timer signal")
-    def test_termination_while_waiting_kills_whole_process_group(self, tmp_path: Path) -> None:
+    @pytest.mark.usefixtures("_alarm_terminates")
+    def test_termination_while_waiting_kills_whole_process_group(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """A helper ended by a signal while a CLI call runs kills that call's whole group before it unwinds.
 
         Otherwise a ``colab`` child of ``uvx`` (an upload, a ``new``) would go on after the helper is gone.
         """
         pid_file = tmp_path / "pid"
-
-        def terminate(signum: int, _frame: object) -> None:
-            """Stand in for the termination handler once the grandchild exists."""
-            raise colab_run.Terminated(signum)
-
-        previous = signal.signal(signal.SIGALRM, terminate)
-        signal.setitimer(signal.ITIMER_REAL, 3.0)
-        try:
-            with pytest.raises(colab_run.Terminated):
-                colab_run.spawn([sys.executable, "-c", _GROUP_PARENT, str(pid_file)], 60, dict(os.environ))
-        finally:
-            signal.setitimer(signal.ITIMER_REAL, 0)
-            signal.signal(signal.SIGALRM, previous)
+        raise_soon = functools.partial(signal.setitimer, signal.ITIMER_REAL, 0.2)
+        monkeypatch.setattr(subprocess, "Popen", _popen_waiting_for(pid_file, raise_soon))
+        with pytest.raises(colab_run.Terminated):
+            colab_run.spawn([sys.executable, "-c", _GROUP_PARENT, str(pid_file)], 200, dict(os.environ))
         assert _process_gone(int(pid_file.read_text(encoding="utf-8")))
 
     @pytest.mark.skipif(os.name == "nt", reason="raising SIGTERM ends the process on native Windows")
@@ -184,9 +206,14 @@ class TestFakeUvx:
         uvx.chmod(0o755)
         (tmp_path / "home" / ".config" / "colab-cli").mkdir(parents=True)
         log = tmp_path / "uvx.json"
-        env = {**os.environ, "PATH": f"{folder}{os.pathsep}{os.environ.get('PATH', '')}", "FAKE_UVX_LOG": str(log)}
-        env.pop("COLAB_AUTH", None)
-        env.pop("COLAB_AUTO", None)
+        # Own session and temporary folder: a failing run notes there that its help text was shown.
+        developer = ("COLAB_AUTH", "COLAB_AUTO", "CSID", "CODEX_THREAD_ID")
+        env = {name: value for name, value in os.environ.items() if name not in developer} | {
+            "PATH": f"{folder}{os.pathsep}{os.environ.get('PATH', '')}",
+            "FAKE_UVX_LOG": str(log),
+            "CLAUDE_CODE_SESSION_ID": "session-1",
+            "TMPDIR": str(tmp_path),
+        }
         out: list[str] = []
         host = dataclasses.replace(
             colab_run.default_host(),
@@ -374,6 +401,25 @@ def test_termination_during_footer_keeps_exit_action(harness: Harness, monkeypat
     assert handlers[signal.SIGTERM] == signal.SIG_DFL
 
 
+def _leave_out_setup(harness: Harness, _monkeypatch: pytest.MonkeyPatch) -> None:
+    """Approve a setup command the batch call then leaves out."""
+    harness.approve("--setup-cmd", SETUP_CMD)
+
+
+def _deploy_stale_marker(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Approve a batch whose deploy cell leaves the runtime naming another snapshot."""
+    harness.approve()
+    deploy = harness.fake._deploy
+
+    def stale_marker(args: dict) -> colab_run.CliResult:
+        """Deploy, then leave the runtime naming another snapshot."""
+        result = deploy(args)
+        harness.fake.remote[args["marker"]] = b"another-snapshot"
+        return result
+
+    monkeypatch.setattr(harness.fake, "_deploy", stale_marker)
+
+
 class TestExitFooter:
     """Every non-zero exit prints one ``NEXT=`` action the caller can follow, whatever ends the call."""
 
@@ -466,31 +512,26 @@ class TestExitFooter:
         assert any("Every non-zero exit prints one ``NEXT=`` action." in line for line in lines)
 
     @pytest.mark.parametrize(
-        ("approve", "marker", "release"),
+        ("arrange", "marker", "release"),
         [
-            pytest.param(("--setup-cmd", SETUP_CMD), "SETUP=needed", "RELEASE=none-held", id="setup-needed"),
-            pytest.param((), "SNAPSHOT_MISMATCH=", "RELEASE=verified", id="snapshot-mismatch"),
+            pytest.param(_leave_out_setup, "SETUP=needed", "RELEASE=none-held", id="setup-needed"),
+            pytest.param(_deploy_stale_marker, "SNAPSHOT_MISMATCH=", "RELEASE=verified", id="snapshot-mismatch"),
         ],
     )
     def test_batch_never_names_runtime_step(
-        self, harness: Harness, monkeypatch: pytest.MonkeyPatch, approve: tuple[str, ...], marker: str, release: str
+        self,
+        harness: Harness,
+        monkeypatch: pytest.MonkeyPatch,
+        arrange: Callable[[Harness, pytest.MonkeyPatch], None],
+        marker: str,
+        release: str,
     ) -> None:
         """A batch reports and stops instead of naming ``setup`` or ``sync``, whether or not it held a runtime.
 
         Either step runs as a standalone call on a runtime the batch released or never allocated, so it could only fail;
         a batch reruns them itself. A missing ``--setup-cmd`` is refused before allocation, so nothing is held.
         """
-        harness.approve(*approve)
-        if not approve:
-            deploy = harness.fake._deploy
-
-            def stale_marker(args: dict) -> colab_run.CliResult:
-                """Deploy, then leave the runtime naming another snapshot."""
-                result = deploy(args)
-                harness.fake.remote[args["marker"]] = b"another-snapshot"
-                return result
-
-            monkeypatch.setattr(harness.fake, "_deploy", stale_marker)
+        arrange(harness, monkeypatch)
         outcome = harness.call("batch", "--command", PROFILE_CMD)
         assert any(line.startswith(marker) for line in outcome.lines), outcome.text
         assert (outcome.value("NEXT"), outcome.lines[-1]) == ("report-and-stop", release)
@@ -607,14 +648,17 @@ class TestAvailable:
         """Codex threads sharing one temporary directory never suppress each other's first guidance."""
         harness.uvx = False
         del harness.environ["CLAUDE_CODE_SESSION_ID"]
-        shown = {}
-        for thread in ("thread-a", "thread-b", "thread-a"):
+
+        def guidance_in(thread: str) -> str:
+            """Return the guidance line one thread sees."""
             harness.environ["CODEX_THREAD_ID"] = thread
-            shown.setdefault(thread, []).append(harness.call("available").lines[1])
-        assert shown == {
-            "thread-a": ["GUIDANCE=no-uvx", "GUIDANCE=no-uvx shown earlier in this session"],
-            "thread-b": ["GUIDANCE=no-uvx"],
-        }
+            return harness.call("available").lines[1]
+
+        assert [guidance_in(thread) for thread in ("thread-a", "thread-b", "thread-a")] == [
+            "GUIDANCE=no-uvx",
+            "GUIDANCE=no-uvx",
+            "GUIDANCE=no-uvx shown earlier in this session",
+        ]
 
     @pytest.mark.parametrize(
         "args",
@@ -921,34 +965,32 @@ class TestDeployCell:
 
         The manifest says per path whether it exists and was cut; the helper downloads only these bounded copies.
         """
-        tree, out = tmp_path / "repo", tmp_path / "outgoing" / "token"
+        tree = tmp_path / "repo"
         (tree / "sub").mkdir(parents=True)
         (tree / "sub" / "big.bin").write_bytes(b"H" * 600 + b"x" * 5000 + b"T" * 600)
         (tree / "small.txt").write_bytes(b"small")
-        (tmp_path / "secret.env").write_bytes(b"TOKEN=outside-the-tree\n")
-        paths = ["sub/big.bin", "small.txt", "gone.txt"]
-        if _symlinks_supported():
-            (tree / "leak.txt").symlink_to(tmp_path / "secret.env")
-            paths.append("leak.txt")
-        args = {"tree": str(tree), "paths": paths, "out": str(out), "cap": 2048}
-        cell = tmp_path / "fetch.py"
-        cell.write_text(colab_run.fetch_cell({**args, "keep_s": 3600}), encoding="utf-8")
 
-        result = subprocess.run([sys.executable, str(cell)], capture_output=True, timeout=60, check=False)
+        out, files = _fetch(tmp_path, tree, ["sub/big.bin", "small.txt", "gone.txt"], cap=2048)
 
-        manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
         big = (out / "0").read_bytes()
-        assert result.returncode == 0, result.stderr
-        assert [(item["present"], item.get("cut")) for item in manifest["files"]] == [
-            (True, True),
-            (True, False),
-            (False, None),
-            *([(False, None)] if len(paths) == 4 else []),
-        ]
+        assert [(item["present"], item.get("cut")) for item in files] == [(True, True), (True, False), (False, None)]
         assert len(big) <= 2048
         assert (big[:10], big[-10:]) == (b"H" * 10, b"T" * 10)
         assert b"bytes cut on the VM" in big
         assert (out / "1").read_bytes() == b"small"
+
+    @pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
+    def test_fetch_cell_reports_link_leaving_tree_as_absent(self, tmp_path: Path) -> None:
+        """A link in the tree that points at a file outside it is never copied, so no secret leaves by that name."""
+        tree = tmp_path / "repo"
+        tree.mkdir()
+        (tmp_path / "secret.env").write_bytes(b"TOKEN=outside-the-tree\n")
+        (tree / "leak.txt").symlink_to(tmp_path / "secret.env")
+
+        out, files = _fetch(tmp_path, tree, ["leak.txt"], cap=2048)
+
+        assert [item["present"] for item in files] == [False]
+        assert sorted(path.name for path in out.iterdir()) == ["manifest.json"]
 
     def test_runner_digest_mismatch_exits_13_without_publishing(self, tmp_path: Path) -> None:
         """A runner upload whose digest differs is refused (exit 13); the previous runner, tree and marker stay."""
@@ -968,6 +1010,17 @@ class TestDeployCell:
             b"TOKEN=first-value\n",
             False,
         )
+
+
+def _fetch(tmp_path: Path, tree: Path, paths: list[str], *, cap: int) -> tuple[Path, list[dict]]:
+    """Run the real fetch cell locally; return its output folder and the files its manifest lists."""
+    out = tmp_path / "outgoing" / "token"
+    cell = tmp_path / "fetch.py"
+    args = {"tree": str(tree), "paths": paths, "out": str(out), "cap": cap, "keep_s": 3600}
+    cell.write_text(colab_run.fetch_cell(args), encoding="utf-8")
+    result = subprocess.run([sys.executable, str(cell)], capture_output=True, timeout=60, check=False)
+    assert result.returncode == 0, result.stderr
+    return out, json.loads((out / "manifest.json").read_text(encoding="utf-8"))["files"]
 
 
 def _trees(vm: Path) -> list[str]:

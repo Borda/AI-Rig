@@ -426,13 +426,13 @@ def _run_repair_flow(base: Path, spec: _FlowSpec) -> _RepairFlow:
     assert prepared.returncode == 0, prepared.stderr
     result = json.loads(prepared.stdout)
     changed_after_prepare = [p for p, data in original.items() if p.read_bytes() != data]
-    a1_after_prepare = list((run / "specialists").glob("challenger.a1*"))
+    a1_after_prepare = sorted((run / "specialists").glob("challenger.a1*"))
     replacement = _complete_replacement(run, home, complete, result["arguments"])
     assembled = _assemble_wave(run, home)
     assert assembled.returncode == 0, assembled.stderr
     manifest = json.loads((run / "specialist-manifest.json").read_bytes())
     changed_after_wave = [p for p, data in original.items() if p.read_bytes() != data]
-    a1_after_wave = list((run / "specialists").glob("challenger.a1*"))
+    a1_after_wave = sorted((run / "specialists").glob("challenger.a1*"))
     review_root = run.parent.parent
     aggregated = _run_helper("assemble-batches", "--out", review_root, "--codex-home", home)
     assert aggregated.returncode == 0, aggregated.stderr

@@ -13,63 +13,48 @@ _mod = load_module(Path(__file__).resolve().parents[1] / "bin" / "detect-complex
 
 
 @pytest.mark.parametrize(
-    "scope",
+    ("text", "expected"),
     [
-        "scope_files:\n  - Makefile\n  - config.yaml\n",
-        "scope_files:\n  - src/\n  - tests/**/*.py\n",
-        "scope_files: [Makefile, config.yaml]\n",
-        "scope_files:\n- docs/readme.md\n- data/input.csv\n",
-        'scope_files:\n-\t"src/a.py"\n-\t"src/b.py"\n',
+        pytest.param("scope_files:\n  - Makefile\n  - config.yaml\n", "true\n", id="unknown-extensions"),
+        pytest.param("scope_files:\n  - src/\n  - tests/**/*.py\n", "true\n", id="directory-and-glob"),
+        pytest.param("scope_files: [Makefile, config.yaml]\n", "true\n", id="inline-list"),
+        pytest.param("scope_files:\n- docs/readme.md\n- data/input.csv\n", "true\n", id="unindented-list"),
+        pytest.param('scope_files:\n-\t"src/a.py"\n-\t"src/b.py"\n', "true\n", id="tab-separated-list"),
+        pytest.param(
+            "scope_files:\n  - Makefile\nnotes:\n  - first note\n  - second note\n", "false\n", id="notes-bullets"
+        ),
+        pytest.param(
+            "scope_files:\n  - Makefile\n## Notes\nscope: keep it narrow\n", "false\n", id="scope-label-in-notes"
+        ),
+        pytest.param("multiple " * 2000, "false\n", id="repeated-multiple-without-suffix"),
+        pytest.param("pipeline " * 2000, "false\n", id="repeated-pipeline-without-suffix"),
     ],
 )
-def test_multiple_scope_entries_trigger_full_review(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], scope: str
+def test_declared_scope_decides_full_review(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str, expected: str
 ) -> None:
-    """Unknown extensions, directories and globs still represent separate scope entries."""
+    """Every declared scope entry counts whatever its form; notes and incomplete keyword phrases never do."""
     program = tmp_path / "program.md"
-    program.write_text(scope, encoding="utf-8")
+    program.write_text(text, encoding="utf-8")
     assert _mod.main(["detect-complexity.py", str(program)]) == 0
-    assert capsys.readouterr().out == "true\n"
-
-
-def test_notes_bullets_do_not_inflate_scope(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """Bullets outside the declared scope do not count as files."""
-    program = tmp_path / "program.md"
-    program.write_text("scope_files:\n  - Makefile\nnotes:\n  - first note\n  - second note\n", encoding="utf-8")
-    assert _mod.main(["detect-complexity.py", str(program)]) == 0
-    assert capsys.readouterr().out == "false\n"
-
-
-def test_notes_scope_label_does_not_inflate_scope(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """A prose scope label in Notes does not add a second declared file."""
-    program = tmp_path / "program.md"
-    program.write_text("scope_files:\n  - Makefile\n## Notes\nscope: keep it narrow\n", encoding="utf-8")
-    _mod.main(["detect-complexity.py", str(program)])
-    assert capsys.readouterr().out == "false\n"
-
-
-@pytest.mark.parametrize("phrase", ["multiple", "pipeline"])
-def test_repeated_keyword_without_suffix_stays_simple(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], phrase: str
-) -> None:
-    """Repeated prefix words without their required suffix do not trigger a cross-domain signal."""
-    program = tmp_path / "program.md"
-    program.write_text((phrase + " ") * 2000, encoding="utf-8")
-    assert _mod.main(["detect-complexity.py", str(program)]) == 0
-    assert capsys.readouterr().out == "false\n"
+    assert capsys.readouterr().out == expected
 
 
 @pytest.mark.parametrize("phrase", ["multiple", "pipeline"])
 def test_long_repeated_keyword_finishes_within_cli_budget(tmp_path: Path, phrase: str) -> None:
-    """A long nonmatching phrase cannot consume the judge's command timeout through rescanning."""
+    """A long nonmatching phrase cannot consume the judge's command timeout through rescanning.
+
+    The text is long enough that rescanning from every repeat takes minutes, while one pass takes well under a second,
+    so the limit tells the two apart on a slow machine too.
+    """
     program = tmp_path / "program.md"
-    program.write_text((phrase + " ") * 40000, encoding="utf-8")
+    program.write_text((phrase + " ") * 100000, encoding="utf-8")
     result = subprocess.run(
         [sys.executable, str(Path(_mod.__file__)), str(program)],
         capture_output=True,
         text=True,
         check=False,
-        timeout=2,
+        timeout=60,
     )
     assert result.returncode == 0
     assert result.stdout == "false\n"

@@ -85,8 +85,9 @@ def test_peer_receives_prompt_only_on_stdin(
         "import json,sys\nprint(json.dumps({'argv':sys.argv[1:],'input':sys.stdin.read()}))\n", encoding="utf-8"
     )
     monkeypatch.setattr(bridge_call, "_resolved_command", lambda argv: [sys.executable, str(probe), *argv[1:]])
+    monkeypatch.setattr(bridge_call, "OUTPUT_READER_JOIN_SECONDS", 60.0)
 
-    outcome = bridge_call._run_child(command, tmp_path, 3)
+    outcome = bridge_call._run_child(command, tmp_path, 60)
     observed = json.loads(outcome.stdout)
 
     assert outcome.returncode == 0
@@ -255,15 +256,13 @@ def test_claude_has_only_explicit_file_tools(tmp_path: Path, verb: str) -> None:
 @mock.patch.object(
     bridge_call.subprocess, "Popen", autospec=True, side_effect=lambda *args, **kwargs: pytest.fail("capacity bypassed")
 )
-def test_detached_job_cap_counts_unresolved_stalled_jobs(
-    mock_popen, mock_supervisor_alive, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@mock.patch.object(bridge_call, "MAX_BACKGROUND_JOBS", 1)
+def test_detached_job_cap_counts_unresolved_stalled_jobs(mock_popen, mock_supervisor_alive, tmp_path: Path) -> None:
     """A dead supervisor cannot free capacity while its detached peer might still be running."""
     paths = bridge_call.BridgePaths(tmp_path)
     paths.prepare()
     record = {"job_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "status": "running", "pid": 123, "started_ts": 1}
     bridge_call._write_json(paths.jobs / (record["job_id"] + ".json"), record, paths=paths)
-    monkeypatch.setattr(bridge_call, "MAX_BACKGROUND_JOBS", 1, raising=False)
     with pytest.raises(ValueError, match="concurrent"):
         bridge_call.start_background(replace(_request(tmp_path), verb="implement", background=True))
 
@@ -288,21 +287,21 @@ def test_background_launch_admission_is_exclusive(tmp_path: Path, monkeypatch: p
 
 
 @mock.patch.object(bridge_call, "MAX_BACKGROUND_JOBS", 1)
-def test_failed_spawn_releases_background_capacity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(
+    bridge_call.subprocess,
+    "Popen",
+    autospec=True,
+    side_effect=[OSError("spawn unavailable"), SimpleNamespace(pid=1)],
+)
+def test_failed_spawn_releases_background_capacity(mock_popen, tmp_path: Path) -> None:
     """A failed supervisor spawn leaves a terminal reservation and releases its admission lock."""
     request = replace(_request(tmp_path), verb="implement", background=True)
-
-    def fail_spawn(*args: Any, **kwargs: Any) -> None:
-        """Represent an executable spawn failure before a child exists."""
-        raise OSError("spawn unavailable")
-
-    monkeypatch.setattr(bridge_call.subprocess, "Popen", fail_spawn)
     with pytest.raises(OSError, match="spawn unavailable"):
         bridge_call.start_background(request)
     record_path = next(bridge_call.BridgePaths(tmp_path).jobs.glob("*.json"))
     assert json.loads(record_path.read_text(encoding="utf-8"))["status"] == "failed"
-    monkeypatch.setattr(bridge_call.subprocess, "Popen", lambda *args, **kwargs: SimpleNamespace(pid=1))
     assert bridge_call.start_background(request)["status"] == "queued"
+    assert mock_popen.call_count == 2
 
 
 def test_untrusted_flag_survives_detached_supervisor_transport(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -366,6 +365,7 @@ def test_task_read_refuses_a_replaced_parent(tmp_path: Path, monkeypatch: pytest
 
 
 @pytest.mark.parametrize("changed", [False, True])
+@mock.patch.object(bridge_call.os, "O_BINARY", 32768, create=True)
 def test_windows_task_handle_checks_final_path(monkeypatch: pytest.MonkeyPatch, changed: bool) -> None:
     """The Windows nofollow handle must name the approved canonical path before its descriptor is exposed."""
     path = PureWindowsPath("C:/project/brief.txt")
@@ -393,7 +393,6 @@ def test_windows_task_handle_checks_final_path(monkeypatch: pytest.MonkeyPatch, 
         "msvcrt",
         SimpleNamespace(open_osfhandle=lambda handle, flags: descriptors.append((handle, flags)) or 42),
     )
-    monkeypatch.setattr(bridge_call.os, "O_BINARY", 32768, raising=False)
     with pytest.raises(ValueError, match="allowed path") if changed else contextlib.nullcontext():
         assert bridge_call._open_windows_task_descriptor(path) == 42
     assert descriptors == ([] if changed else [(123, os.O_RDONLY | 32768)])
@@ -469,15 +468,27 @@ def test_task_file_refusal_reports_bytes_read_when_file_grew(tmp_path: Path) -> 
 
 
 @pytest.mark.parametrize(
-    "task",
+    ("task", "expectation"),
     [
-        pytest.param("a" * (bridge_call.MAX_TASK_UTF8_BYTES + 1), id="ascii"),
-        pytest.param("🙂" * (bridge_call.MAX_TASK_UTF8_BYTES // 4) + "a", id="multibyte"),
+        pytest.param("a" * bridge_call.MAX_TASK_UTF8_BYTES, contextlib.nullcontext(), id="ascii-at-cap"),
+        pytest.param("🙂" * (bridge_call.MAX_TASK_UTF8_BYTES // 4), contextlib.nullcontext(), id="multibyte-at-cap"),
+        pytest.param(
+            "a" * (bridge_call.MAX_TASK_UTF8_BYTES + 1),
+            pytest.raises(ValueError, match="65537 bytes, limit 65536"),
+            id="ascii-over-cap",
+        ),
+        pytest.param(
+            "🙂" * (bridge_call.MAX_TASK_UTF8_BYTES // 4) + "a",
+            pytest.raises(ValueError, match="65537 bytes, limit 65536"),
+            id="multibyte-over-cap",
+        ),
     ],
 )
-def test_command_line_task_over_cap_is_refused(tmp_path: Path, task: str) -> None:
-    """One byte past the task cap is refused by the validator every command-line route calls."""
-    with pytest.raises(ValueError, match="65537 bytes, limit 65536"):
+def test_command_line_task_cap_is_inclusive(
+    tmp_path: Path, task: str, expectation: contextlib.AbstractContextManager[Any]
+) -> None:
+    """The validator every command-line route calls accepts a task at the byte cap and refuses one byte more."""
+    with expectation:
         bridge_call.validate_request_transport_budget(replace(_request(tmp_path), task=task))
 
 

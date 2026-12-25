@@ -16,6 +16,29 @@ import subprocess
 import sys
 from pathlib import Path
 
+#: Sibling import: bin/ is not a package, and ``python -I`` leaves the script directory off the import path.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _path_executable import run_bounded  # noqa: E402
+
+#: Seconds allowed for the sweep. The healer makes two Git calls of up to 30 seconds and must report them itself.
+_SWEEP_TIMEOUT = 90
+
+
+def _sweep_problem() -> str:
+    """Run the stale-lock sweep, print what it found and return why it cannot be trusted, or an empty string."""
+    healer = Path(__file__).with_name("heal_git_artifacts.py")
+    command = [sys.executable, "-I", str(healer), "locks", "--pattern", "oss-resolve-*.lock", "--apply"]
+    try:
+        done = run_bounded(command, timeout=_SWEEP_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"did not finish ({exc})"
+    print(done.stdout.decode("utf-8", errors="replace"), end="")
+    print(done.stderr.decode("utf-8", errors="replace"), end="", file=sys.stderr)
+    return f"failed (exit {done.returncode})" if done.returncode else ""
+
 
 def main(argv: list[str] | None = None) -> int:
     """Sweep stale locks and claim the branch without waiting for another sweep.
@@ -29,7 +52,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("branch")
     args = parser.parse_args(argv)
     lock, claim, branch = args.lock, args.claim, args.branch
-    healer = Path(__file__).with_name("heal_git_artifacts.py")
     # Healer sweeps every branch. Serialize sweep through publication across worktrees, even if old parent exits.
     with (lock.parent / "oss-resolve.acquire").open("a+b") as guard:
         try:
@@ -45,9 +67,10 @@ def main(argv: list[str] | None = None) -> int:
         except OSError as exc:
             print(f"! BLOCKED — cannot reserve branch mutex sweep ({exc}); retry acquisition")
             return 1
-        subprocess.run(  # noqa: S603 - fixed arguments and the healer shipped beside this script
-            [sys.executable, "-I", healer, "locks", "--pattern", "oss-resolve-*.lock", "--apply"], check=True
-        )
+        problem = _sweep_problem()
+        if problem:
+            print(f"! BLOCKED — stale-lock sweep {problem}; retry acquisition")
+            return 1
         if lock.is_file() and not lock.is_symlink():
             with lock.open("rb") as held:
                 holder = held.readline(4096).split()

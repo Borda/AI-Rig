@@ -22,11 +22,13 @@ import sys
 import tempfile
 from pathlib import Path
 
+from _limits import HANG_LIMIT
+
 
 def _hook_state_base() -> Path:
     """Resolve the private per-user directory shared by the activity hooks."""
     script = "const os=require('os'),p=require('path'),c=require('crypto');const u=typeof process.getuid==='function'?process.getuid():c.createHash('sha256').update(os.userInfo().username).digest('hex');process.stdout.write(p.join(process.env.TMPDIR||os.tmpdir(),'claude-state-user-'+u));"
-    result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True, timeout=10)
+    result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True, timeout=HANG_LIMIT)
     directory = Path(result.stdout)
     directory.mkdir(mode=0o700, exist_ok=True)
     return directory
@@ -63,7 +65,7 @@ def _hook_tmp_base() -> Path:
         return Path("/tmp")
     try:
         proc = subprocess.run(
-            ["node", "-p", "require('os').tmpdir()"], capture_output=True, text=True, timeout=15, check=False
+            ["node", "-p", "require('os').tmpdir()"], capture_output=True, text=True, timeout=HANG_LIMIT, check=False
         )
     except (OSError, subprocess.SubprocessError):
         return Path(tempfile.gettempdir())
@@ -89,7 +91,9 @@ def _bash_runs_posix_script() -> bool:
         True
     """
     try:
-        proc = subprocess.run(["bash", "-c", "printf ok"], capture_output=True, text=True, timeout=15, check=False)
+        proc = subprocess.run(
+            ["bash", "-c", "printf ok"], capture_output=True, text=True, timeout=HANG_LIMIT, check=False
+        )
     except (OSError, subprocess.SubprocessError):
         return False
     return proc.returncode == 0 and proc.stdout.strip() == "ok"

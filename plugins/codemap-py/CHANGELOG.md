@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.48.5
+
+- **`context --out` writes only its own file**: it no longer follows a link planted beside the output file, two runs that write the same file no longer break each other, and the bytes are the same on Windows as elsewhere.
+- **`diff-impact` ignores personal diff settings**: it names the right changed symbols when your Git settings use an external diff, forced colours, a `textconv` driver or merged hunks. Before, it could name untouched functions, and with a `textconv` driver it could miss edited ones.
+
 ## 0.48.4
 
 - **Installed package ships its detail pages**: the install-shaped package now includes the `docs/` folder, so the README's links to the limits, query reference, architecture and troubleshooting pages resolve offline.

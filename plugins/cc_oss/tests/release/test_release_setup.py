@@ -134,7 +134,7 @@ class TestGitBashPaths:
         resolved = rs._native_temp_dir()
 
         assert str(resolved) == "C:\\Users\\test\\AppData\\Local\\Temp"
-        mock_run.assert_called_once_with([_CYGPATH, "-w", "/c/Users/test/AppData/Local/Temp"], timeout=5)
+        mock_run.assert_called_once_with([_CYGPATH, "-w", "/c/Users/test/AppData/Local/Temp"], timeout=30)
 
     @mock.patch("release_setup.run_bounded", autospec=True)
     @mock.patch("_path_executable.find_on_path", new={"cygpath": _CYGPATH}.get)
@@ -149,7 +149,7 @@ class TestGitBashPaths:
         converted = rs._shell_path("C:\\Users\\test\\plugin")
 
         assert converted == "/c/Users/test/plugin"
-        mock_run.assert_called_once_with([_CYGPATH, "-u", "C:\\Users\\test\\plugin"], timeout=5)
+        mock_run.assert_called_once_with([_CYGPATH, "-u", "C:\\Users\\test\\plugin"], timeout=30)
 
 
 class TestStableBranch:
@@ -390,7 +390,7 @@ def test_unsafe_baseline_is_refused_before_reuse(
 
 
 def test_release_baseline_accepts_sha256() -> None:
-    """Release setup accepts a full SHA-256 object ID."""
+    """A full SHA-256 object ID passes: the validator returns instead of raising, unlike one character more."""
     rs._validate_baseline("f" * 64)
 
 

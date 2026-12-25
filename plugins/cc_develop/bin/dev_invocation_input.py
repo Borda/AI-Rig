@@ -67,18 +67,6 @@ _CSID_RE = re.compile(r"[A-Za-z0-9._-]+")
 _PRIVATE_MODE = 0o600
 
 
-def resolve_shell_directory(directory: Path) -> Path:
-    """Resolve a shell directory the way the shell does: each link followed before the ``..`` after it.
-
-    Delegates to ``_sentinel_io.physical_path``, which also walks the path itself on native Windows, where path handling
-    would collapse ``link\\..`` or ``file\\..`` as text while Git Bash follows the link or refuses the file.
-
-    Raises:
-        OSError: A component does not exist, a component before ``..`` is not a directory, or links loop.
-    """
-    return physical_path(directory)
-
-
 def invocation_input_path(skill: str, csid: str, temp_dir: str | None = None) -> Path:
     """Return ``<tmp>/dev-<skill>-arguments-<csid>.txt``, the file the skill's parsers read back.
 
@@ -104,7 +92,7 @@ def invocation_input_path(skill: str, csid: str, temp_dir: str | None = None) ->
     if not directory.is_absolute():
         directory = Path.cwd() / directory  # pathlib joins without collapsing ``..``
     if ".." in directory.parts:
-        directory = resolve_shell_directory(directory)
+        directory = physical_path(directory)
     return directory / f"dev-{skill}-arguments-{csid}.txt"
 
 

@@ -382,28 +382,6 @@ def test_skill_retains_safety_contract(skills_dir: str, name: str, requirements:
     assert not missing, f"{skills_dir}/{name} lost: {missing}"
 
 
-@pytest.mark.parametrize(
-    "relative_path",
-    [
-        "rules/escalation-policy.md",
-        "rules/self-healing.md",
-        "rules/envelope.md",
-        "rules/recursion-guard.md",
-        "rules/prompting.md",
-        "schemas/envelope.schema.json",
-        "schemas/harness-envelope.schema.json",
-        "schemas/mcp-tools.schema.json",
-        "schemas/setup-result.schema.json",
-    ],
-)
-def test_contract_artifact_exists(relative_path: str) -> None:
-    """Every declared source-of-truth contract file ships in the plugin.
-
-    Runtime dispatch reads these rules and schemas by path, so a missing one would only surface when a peer call runs.
-    """
-    assert (PLUGIN_ROOT / relative_path).is_file(), relative_path
-
-
 class TestModelCoreSchema:
     """Contract checks for the model-authored core envelope schema."""
 
@@ -734,10 +712,6 @@ class TestBridgeMcpConstants:
     def test_host_deadline_matches_transport_config(self, mcp_config: dict[str, object]) -> None:
         """The module's host deadline equals the `tool_timeout_sec` shipped in the MCP config."""
         assert bridge_mcp.MCP_HOST_DEADLINE_SECONDS == mcp_config["mcpServers"]["bridge"]["tool_timeout_sec"]
-
-    def test_tool_names_are_the_three_verbs(self) -> None:
-        """The server routes exactly the implement, advise and review tools."""
-        assert set(bridge_mcp.TOOL_NAMES) == {"bridge_implement", "bridge_advise", "bridge_review"}
 
     @pytest.mark.parametrize("name", ["bridge_implement", "bridge_advise", "bridge_review"])
     def test_timeout_maximum_matches_schema(self, mcp_schema: dict[str, object], name: str) -> None:

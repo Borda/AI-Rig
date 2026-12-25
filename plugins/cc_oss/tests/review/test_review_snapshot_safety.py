@@ -465,10 +465,8 @@ git() { printf '%s\\n' "$HEAD_SHA"; }
         HEAD_SHA=_SHA,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert (
-        json.loads((next(tmp_path.glob("oss-review-snap-7-safety-*")) / "checks.json").read_text())[0]["bucket"]
-        == bucket
-    )
+    [taken] = tmp_path.glob("oss-review-snap-7-safety-*")
+    assert json.loads((taken / "checks.json").read_text())[0]["bucket"] == bucket
 
 
 _CI_STUB = """
@@ -1396,12 +1394,12 @@ def test_legacy_snapshot_exit_leaves_checkpoint_pair(tmp_path: Path, monkeypatch
     _git(checkout, "init")
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "safety")
     writer = [sys.executable, "-I", str(_WRITER)]
-    subprocess.run([*writer, "oss:review", "reply", "run", "preserve", "next"], cwd=checkout, check=True, timeout=30)
+    subprocess.run([*writer, "oss:review", "reply", "run", "preserve", "next"], cwd=checkout, check=True, timeout=60)
     contract = checkout / _CONTRACT_PATH
     owner = contract.with_suffix(".owner")
     contents = (contract.read_bytes(), owner.read_bytes())
 
-    subprocess.run([*writer, "--clear-owned", "oss:review", "run"], cwd=checkout, check=True, timeout=30)
+    subprocess.run([*writer, "--clear-owned", "oss:review", "run"], cwd=checkout, check=True, timeout=60)
 
     assert (contract.read_bytes(), owner.read_bytes()) == contents
 
@@ -1425,7 +1423,7 @@ def test_snapshot_checkpoint_refuses_redirect_within_snapshot(tmp_path: Path, pl
         [sys.executable, "-I", str(_WRITER), "oss:review", "reply", "run", "preserve", "next"],
         cwd=checkout,
         capture_output=True,
-        timeout=30,
+        timeout=60,
         check=False,
     )
 

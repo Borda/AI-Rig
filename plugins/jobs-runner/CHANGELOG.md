@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+- **A revoked session approval stays revoked**: after `revoke` or a cleanup of everything, no earlier session approval counts again, even when the computer's clock was wrong at that moment, and one you give afterwards works at once. An empty or unreadable end mark counts as an end, so nothing starts on it.
+- **The question shows more of the upload's checksum**: 32 digits of the SHA-256 instead of 12. A request that was quoted before this update and named an upload has to be quoted again (`APPROVAL=changed`).
+- **Same approval record on every run**: when two transcripts of one session are equally old, the approval is always read from the same one.
+
 ## 0.2.0
 
 - **One approval for the agent session**: `quote --session-usd TOTAL` adds the answer `Approve agent session` to the approval question. Later jobs on that provider then start without a question, with any command, GPU and image, until the total is used, the session ends or 24 hours pass. A secret, an upload path, untracked files or an untracked script that the question did not show, another account or another provider still ask, and a job you answered with anything but an approval does not start. `status` shows what is left and `jobs-runner revoke` ends it. Without the option every job is asked for as before.

@@ -66,7 +66,11 @@ class TestDedupeByEmail:
     """Collapsing a raw ``git log`` identity list into one entry per email."""
 
     def test_oversized_author_finishes_with_whole_line_fallback(self) -> None:
-        """Keep a malformed long identity without quadratic regular-expression matching."""
+        """Keep a malformed long identity without quadratic regular-expression matching.
+
+        A quadratic match of this input needs many minutes on any machine and a linear one far less than a second, so
+        the limit separates them however loaded the machine is.
+        """
         program = (
             "import sys; sys.path.insert(0, sys.argv[1]); "
             "from extract_contributors import dedupe_by_email; "
@@ -75,10 +79,10 @@ class TestDedupeByEmail:
         )
         result = subprocess.run(
             [sys.executable, "-c", program, str(Path(ec.__file__).parent)],
-            input="Author" + " " * 256_000 + "missing-email",
+            input="Author" + " " * 2_000_000 + "missing-email",
             capture_output=True,
             text=True,
-            timeout=5,
+            timeout=60,
             check=False,
         )
         assert result.returncode == 0

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -313,6 +314,32 @@ class TestFailures:
         rc = clf.main()
         assert rc == 1
         assert f"[lint] git commit timed out after {clf._COMMIT_TIMEOUT} s" in capsys.readouterr().err
+
+    @mock.patch.object(clf, "commit_with_hooks", autospec=True, return_value=0)
+    def test_slow_plumbing_shortens_commit_limit(
+        self,
+        commit: mock.Mock,
+        base_ref_sentinel: Path,
+        install_git: Callable[..., _FakeGit],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The whole run stays below the 600 seconds one Bash call may take, so its own message still gets out."""
+        install_git(dirty=("a.py",), branch=("a.py",))
+        answer, elapsed = clf.run_bounded, 0.0
+
+        def nearly_too_slow(command: list[str], **options: float) -> subprocess.CompletedProcess[bytes]:
+            """Use up almost the whole limit of every plumbing call."""
+            nonlocal elapsed
+            elapsed += options["timeout"] - 1
+            return answer(command, **options)
+
+        monkeypatch.setattr(clf, "run_bounded", nearly_too_slow)
+        monkeypatch.setattr(time, "monotonic", lambda: elapsed)
+        assert clf.main() == 0
+        allowed = commit.call_args.args[3]
+        assert elapsed > 60
+        assert allowed < clf._COMMIT_TIMEOUT
+        assert elapsed + allowed < 600
 
 
 class TestCommitMessage:

@@ -219,13 +219,13 @@ def test_git_runner_defaults_to_safe_protocols(run: mock.Mock, tmp_path: Path, m
     assert run.call_args.kwargs["env"]["GIT_ALLOW_PROTOCOL"] == "https:ssh:git"
 
 
-def test_release_index_refuses_excessive_release_count(evo_repo, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(releases, "MAX_RELEASES", 1)
+def test_release_index_refuses_excessive_release_count(evo_repo) -> None:
     """Release-count bounds apply before walking history or building ancestor masks."""
     evo_repo.write("a.txt", "a")
     evo_repo.commit("base", day=0)
     evo_repo.tag("1.0.0", day=1)
     evo_repo.tag("1.1.0", day=2)
-    monkeypatch.setattr(releases, "MAX_RELEASES", 1, raising=False)
     with pytest.raises(common.EvolutionError, match=r"release.*limit"):
         releases.build_release_index(evo_repo.path)
 

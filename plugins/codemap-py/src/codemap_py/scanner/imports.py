@@ -461,18 +461,6 @@ def _symbol_alias_provenance(
     ]
 
 
-def extract_module_symbol_aliases(tree: ast.Module, module_name: str, is_package_init: bool) -> dict[str, str]:
-    """Return statically proven top-level ``local_name -> target_qname`` aliases."""
-    return _symbol_alias_provenance(tree, module_name, is_package_init)[0]
-
-
-def extract_module_symbol_alias_limitations(
-    tree: ast.Module, module_name: str, is_package_init: bool
-) -> list[dict[str, str]]:
-    """Return target-specific evidence for rejected static alias paths."""
-    return _symbol_alias_provenance(tree, module_name, is_package_init)[1]
-
-
 def extract_dynamic_imports(tree: ast.Module) -> list[dict]:
     """Extract string-literal dynamic import paths from AST.
 

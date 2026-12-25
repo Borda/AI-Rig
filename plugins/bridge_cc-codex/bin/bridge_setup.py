@@ -626,13 +626,16 @@ def _approval_journal(target: str, scope: str) -> Path:
 
 
 def _open_regular_record(path: Path, flags: int) -> int:
-    """Open one user-state record without accepting a symlink or non-regular file."""
+    """Open one user-state record without accepting a symlink, a hard link or a non-regular file."""
     if path.is_symlink() or (path.exists() and not path.is_file()):
         raise ValueError("user setup record must be a regular file")
     descriptor = os.open(str(path), flags | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode) or path.is_symlink():
+        metadata = os.fstat(descriptor)
+        if not stat.S_ISREG(metadata.st_mode) or path.is_symlink():
             raise ValueError("user setup record changed while opening")
+        if metadata.st_nlink != 1:
+            raise ValueError("user setup record must not be a hard link")
     except (OSError, ValueError):
         os.close(descriptor)
         raise

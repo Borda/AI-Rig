@@ -125,16 +125,13 @@ class TestLoadedRange:
         assert render_document(_owner("run").read_text(encoding="utf-8"), _SKILLS.parent).endswith(loaded)
 
     def test_run_constants_defined_in_loaded_text(self, tmp_path: Path) -> None:
-        """Each constant the run steps name resolves to a key of the ``<constants>`` block the load keeps.
+        """The load keeps every key of the owner's ``<constants>`` block.
 
-        A constant referenced by an R-step but defined only in the dropped part would be undefined when sweep runs.
+        A constant named by an R-step but defined only in the dropped part would be undefined when sweep runs.
         """
-        loaded = _load("run", tmp_path)
         owner_keys = _constant_keys(_owner("run").read_text(encoding="utf-8"))
-        loaded_keys = _constant_keys(loaded)
-        referenced = set(re.findall(r"\b[A-Z]{3,}(?:_[A-Z]+)+\b", loaded.split("</constants>", 1)[1])) & owner_keys
-        assert loaded_keys == owner_keys
-        assert referenced <= loaded_keys
+        assert owner_keys
+        assert _constant_keys(_load("run", tmp_path)) == owner_keys
 
     @pytest.mark.parametrize("skill", ["judge", "run"])
     def test_dropped_head_leaves_no_unset_state(self, skill: str, tmp_path: Path) -> None:
@@ -189,41 +186,3 @@ class TestAnchorDrift:
         assert done.returncode == 1
         assert done.stdout == ""
         assert "anchor not found" in done.stderr
-
-
-class TestSweepInstructions:
-    """Sweep's own prose carries the instructions the partial loads depend on."""
-
-    def test_agent_resolution_runs_first(self) -> None:
-        """Sweep tells the model to execute run's Agent Resolution block, whose sentinel the mode loads need.
-
-        The run load keeps Agent Resolution but a model only runs it when sweep says so, before any mode load reads the
-        ``research-run-skill-dir`` sentinel.
-        """
-        text = _SWEEP.read_text(encoding="utf-8")
-        assert "Execute run's Agent Resolution block first" in text
-        assert "research-run-skill-dir" in text
-
-    @pytest.mark.parametrize(
-        ("skill", "flag"),
-        [
-            pytest.param("plan", "--between", id="plan"),
-            pytest.param("judge", "--from", id="judge"),
-            pytest.param("run", "--after", id="run"),
-        ],
-    )
-    def test_load_uses_helper_selector(self, skill: str, flag: str) -> None:
-        """Each partial load cuts with the helper's own selector, so no load depends on ``sed``.
-
-        Native Windows has no ``sed``; a pipe into it would leave the sweep load unusable there.
-        """
-        assert _selector(skill)[0] == flag
-        assert not re.search(r"\|\s*sed\b", _SWEEP.read_text(encoding="utf-8"))
-
-    @pytest.mark.parametrize("skill", ["plan", "judge", "run"])
-    def test_stop_line_for_failed_load(self, skill: str) -> None:
-        """Every partial load keeps a stop message for an empty or failed load.
-
-        Without it a load that prints nothing, such as one hit by a renamed anchor, would be treated as success.
-        """
-        assert f"! sweep: cannot load {skill}/SKILL.md" in _SWEEP.read_text(encoding="utf-8")

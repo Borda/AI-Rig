@@ -7,7 +7,6 @@ command line both skills run. Each test gets its own ``TMPDIR`` so journals neve
 
 from __future__ import annotations
 
-import importlib.util
 import os
 import shutil
 import stat
@@ -15,10 +14,11 @@ import subprocess
 import sys
 import time
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 
 import pytest
 from _host_skips import skip_file_symlink_unavailable
+from _scan_helpers import load_script
 
 _PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 _HELPER = _PLUGIN_ROOT / "bin" / "rename_snapshot.py"
@@ -28,17 +28,6 @@ _REFUSED = 3
 _CONFLICTS = 4
 _LEFTOVER = 5
 _FILES = ("a", "b", "c", "d", "e")
-
-
-def _load(path: Path, name: str) -> ModuleType:
-    """Import a plugin script by file path, so a missing script fails only the test that needs it."""
-    spec = importlib.util.spec_from_file_location(name, path)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module  # dataclasses resolve annotations through sys.modules
-    spec.loader.exec_module(module)
-    return module
 
 
 def _tree(root: Path) -> dict[str, bytes]:
@@ -502,7 +491,7 @@ class TestContainment:
     )
     def test_windows_paths_contained_lexically(self, candidate: str, expected: str | None) -> None:
         """Windows-shaped paths are normalized and contained without touching the filesystem."""
-        helper = _load(_HELPER, "rename_snapshot_lexical")
+        helper = load_script(_HELPER, "rename_snapshot_lexical", register=True)
 
         relative = helper._lexical_relative(PureWindowsPath(r"C:\proj"), PureWindowsPath(candidate))
 
@@ -517,7 +506,7 @@ class TestContainment:
     )
     def test_reparse_point_component_detected(self, attributes: int, expected: bool) -> None:
         """A directory carrying the Windows reparse-point attribute (a junction) counts as a link component."""
-        helper = _load(_HELPER, "rename_snapshot_reparse")
+        helper = load_script(_HELPER, "rename_snapshot_reparse", register=True)
         status = SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_file_attributes=attributes)
 
         assert helper._is_link_like(status) is expected
@@ -563,7 +552,7 @@ class TestSessionScope:
             monkeypatch.delenv(name, raising=False)
         monkeypatch.setenv("CSID", "journal-test")
         monkeypatch.chdir(project)
-        expected = _load(_HOOKUTIL, "codemap_hookutil_for_journal").session_key(None)
+        expected = load_script(_HOOKUTIL, "codemap_hookutil_for_journal", register=True).session_key(None)
 
         journal.ok("before")
 

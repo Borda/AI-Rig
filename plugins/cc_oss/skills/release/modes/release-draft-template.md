@@ -111,7 +111,7 @@ Shepherd review policy (applies when `$SHEPHERD_AVAILABLE == true`):
     if [ "$DO_APPEND" = "true" ] && [ -s DRAFT.md ]; then
         # is-valid also rejects a marker superseded by a later release tag (see release_append_marker.py) —
         # keeps this gate in agreement with what Gather changes' `resolve` actually used for $RANGE
-        MARKER_VALID=$(python -I "$PLUGIN_ROOT/bin/release_append_marker.py" is-valid --branch "$BRANCH_REF" --last-tag "$LAST_TAG")  # timeout: 5000
+        MARKER_VALID=$(python -I "$PLUGIN_ROOT/bin/release_append_marker.py" is-valid --branch "$BRANCH_REF" --last-tag "$LAST_TAG")  # timeout: 75000
     else
         MARKER_VALID=false
     fi
@@ -191,7 +191,7 @@ Shepherd review policy (applies when `$SHEPHERD_AVAILABLE == true`):
         IFS= read -r FROZEN_BRANCH < "${TMPDIR:-/tmp}/release-append-branch-${CSID}" 2>/dev/null || FROZEN_BRANCH=""
         FROZEN_TAGS_FILE="${TMPDIR:-/tmp}/release-append-tags-${CSID}"
         [ -n "$BRANCH" ] && [ -n "$FROZEN_HEAD" ] && [ -n "$FROZEN_BRANCH" ] && [ -f "$FROZEN_TAGS_FILE" ] || { echo "Error: frozen append source missing before draft write" >&2; exit 1; }
-        python -I "$PLUGIN_ROOT/bin/release_append_publish.py" check --branch "$BRANCH" --head-sha "$FROZEN_HEAD" --branch-ref "$FROZEN_BRANCH" --tag-state-file "$FROZEN_TAGS_FILE" || exit 1
+        python -I "$PLUGIN_ROOT/bin/release_append_publish.py" check --branch "$BRANCH" --head-sha "$FROZEN_HEAD" --branch-ref "$FROZEN_BRANCH" --tag-state-file "$FROZEN_TAGS_FILE" || exit 1  # timeout: 105000
     fi
     ```
 
@@ -350,7 +350,7 @@ Tripped (block exits 1 naming the artifact) → restore that artifact to the exa
   if [ "$RELEASE_MODE" = notes ]; then
       [ -n "$FROZEN_HEAD" ] && [ "$HEAD_SHA" = "$FROZEN_HEAD" ] || { echo "Error: HEAD changed after append gather; refusing marker advancement" >&2; exit 1; }
       [ -n "$FROZEN_BRANCH" ] && [ -f "$FROZEN_TAGS_FILE" ] || { echo "Error: frozen append source missing before marker refresh" >&2; exit 1; }
-      python -I "$PLUGIN_ROOT/bin/release_append_publish.py" check --branch "$BRANCH" --head-sha "$FROZEN_HEAD" --branch-ref "$FROZEN_BRANCH" --tag-state-file "$FROZEN_TAGS_FILE" || exit 1
+      python -I "$PLUGIN_ROOT/bin/release_append_publish.py" check --branch "$BRANCH" --head-sha "$FROZEN_HEAD" --branch-ref "$FROZEN_BRANCH" --tag-state-file "$FROZEN_TAGS_FILE" || exit 1  # timeout: 105000
   fi
   case "$COMPLETED_RANGE" in *...*|*..*..*) echo "Error: completed notes range must have one two-dot endpoint" >&2; exit 1;; *..*) ;; *) echo "Error: completed notes range missing" >&2; exit 1;; esac
   RANGE_END="${COMPLETED_RANGE##*..}"
@@ -366,7 +366,7 @@ Tripped (block exits 1 naming the artifact) → restore that artifact to the exa
       python -I "$PLUGIN_ROOT/bin/release_append_marker.py" receipt --branch "$BRANCH_REF" --last-tag "$LAST_TAG" --range-file "${TMPDIR:-/tmp}/release-range-${CSID}" --draft "$APPEND_STAGE/DRAFT.md" --output "$RECEIPT_FILE" || exit 1
       python -I "$PLUGIN_ROOT/bin/release_append_marker.py" write --branch "$BRANCH_REF" --last-tag "$LAST_TAG" --sha "$MARKER_SHA" --receipt "$RECEIPT_FILE" --draft "$APPEND_STAGE/DRAFT.md" --marker-dir "$APPEND_STAGE/.temp" || exit 1
       python -I "$PLUGIN_ROOT/bin/release_append_publish.py" seal --branch "$BRANCH" --stage "$APPEND_STAGE" || exit 1
-  fi  # timeout: 5000
+  fi  # timeout: 600000
   ```
 
 For all notes, independently repeat the **Final cross-artifact truth gate** on every inventoried candidate artifact after `seal`, including provenance and marker consistency. The semantic review must read the sealed candidate. If a correction changes any candidate bytes, run `seal` again and repeat the full review; publish only the seal that passed without another edit. A candidate byte change after that review makes `publish` fail closed. Keep the journal for recovery if a live replacement was interrupted.
@@ -383,7 +383,7 @@ IFS= read -r APPEND_STAGE < "${TMPDIR:-/tmp}/release-append-stage-${CSID}" 2>/de
 [ "$RELEASE_MODE" != notes ] || [ -n "$APPEND_STAGE" ] || { echo "Error: append stage missing — nothing published" >&2; exit 1; }
 if [ -n "$APPEND_STAGE" ]; then
     [ -f "$APPEND_STAGE/candidate.json" ] || { echo "Error: sealed append candidate missing" >&2; exit 1; }
-    python -I "$PLUGIN_ROOT/bin/release_append_publish.py" publish --branch "$BRANCH" --stage "$APPEND_STAGE" || exit 1
+    python -I "$PLUGIN_ROOT/bin/release_append_publish.py" publish --branch "$BRANCH" --stage "$APPEND_STAGE" || exit 1  # timeout: 600000
 fi
 ```
 

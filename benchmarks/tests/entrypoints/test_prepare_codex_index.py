@@ -12,6 +12,7 @@ import sys
 from dataclasses import dataclass, replace
 from pathlib import Path, PureWindowsPath
 from types import ModuleType
+from unittest import mock
 
 import pytest
 
@@ -493,12 +494,11 @@ def keyed_patch_bundle(tmp_path: Path, patch_bundle: PatchBundle) -> PatchBundle
 class TestPatchIndexRootKey:
     """Relocating the scanner's ``scan_root_key`` so installed patch indexes are byte-stable and still query-valid."""
 
+    @mock.patch.dict(sys.modules, {"codemap_py": None, "codemap_py._process": None})
     def test_root_key_without_installed_scanner_package(
-        self, keyed_patch_bundle: PatchBundle, script: ModuleType, monkeypatch: pytest.MonkeyPatch
+        self, keyed_patch_bundle: PatchBundle, script: ModuleType
     ) -> None:
         """Relocation loads the checkout's digest helper even when the benchmark cannot import Codemap."""
-        monkeypatch.setitem(sys.modules, "codemap_py", None)
-        monkeypatch.setitem(sys.modules, "codemap_py._process", None)
         key = script._scanner_root_key(keyed_patch_bundle.scanner, Path("project"))
         assert key == hashlib.sha256(b"project").hexdigest()
 

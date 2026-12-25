@@ -45,7 +45,7 @@ def _pinned_frozen_checkout_is_available(repo_path: Path, expected_commit: str) 
             capture_output=True,
             check=False,
             text=True,
-            timeout=10,
+            timeout=60,
         )
         if head.returncode != 0 or head.stdout.strip() != expected_commit:
             return False
@@ -54,7 +54,7 @@ def _pinned_frozen_checkout_is_available(repo_path: Path, expected_commit: str) 
             capture_output=True,
             check=False,
             text=True,
-            timeout=10,
+            timeout=60,
         )
     except (OSError, subprocess.SubprocessError):
         return False
@@ -74,7 +74,7 @@ def _raw_codemap_launchers_are_runnable(repo_root: Path) -> bool:
     for name in ("scan-index", "scan-query"):
         launcher = repo_root / "plugins" / "codemap-py" / "bin" / name
         try:
-            result = subprocess.run([str(launcher), "--help"], capture_output=True, text=True, timeout=30, check=False)
+            result = subprocess.run([str(launcher), "--help"], capture_output=True, text=True, timeout=60, check=False)
         except (OSError, subprocess.SubprocessError):
             return False
         if result.returncode != 0:

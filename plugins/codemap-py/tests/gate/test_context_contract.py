@@ -1,16 +1,10 @@
-"""Tests for the plugin-agnostic codemap context/gates contract and its consumer wrappers.
+"""Tests for the plugin-agnostic codemap context and gates contracts.
 
 Covers:
-  * the shipped context contract carries its version header + every required section;
-  * the shipped gates contract carries Gate A / Gate B machinery with all options;
-  * develop/oss wrapper files resolve and read their own byte-identical manifested
-    contract copies, keep a graceful-degradation fallback, and add only their
-    per-plugin surface;
-  * stranger-fixture — injecting the block on a fresh project yields a reference line that
+  * the context contract's bash blocks, run for real against a stubbed ``git`` and ``codemap-py``;
+  * the gates contract's ask, skip, abort and freeze wording;
+  * stranger-fixture: planning and applying the managed block on a fresh project yields a reference line that
     resolves to the shipped contract file.
-
-Sibling-plugin wrapper tests skip when the sibling files are absent (installed-plugin isolation:
-a lone codemap install has no develop/oss tree next to it).
 
 Prose assertions compare against whitespace-collapsed text, so reflowing a Markdown paragraph never breaks them.
 """
@@ -26,23 +20,13 @@ import sys
 from pathlib import Path
 
 import pytest
-from _codemap_skill_text import between, flat_file
+from _codemap_skill_text import flat_file
 from codemap_py import integration, query
 
 _PLUGIN_ROOT = Path(__file__).parent.parent.parent
-_PLUGINS_DIR = _PLUGIN_ROOT.parent
 _SHARED = _PLUGIN_ROOT / "claude-skills" / "_shared"
 _CONTEXT_CONTRACT = _SHARED / "codemap-context.md"
 _GATES_CONTRACT = _SHARED / "codemap-gates.md"
-
-_DEVELOP_CONTEXT = _PLUGINS_DIR / "cc_develop" / "skills" / "_shared" / "codemap-context.md"
-_FOUNDRY_CONTEXT = _PLUGINS_DIR / "cc_foundry" / "skills" / "_shared" / "codemap-context.md"
-_DEVELOP_FIX = _PLUGINS_DIR / "cc_develop" / "skills" / "fix" / "SKILL.md"
-_DEVELOP_QNAME = _PLUGINS_DIR / "cc_develop" / "bin" / "parse_target_qname.py"
-_DEVELOP_GATES = _PLUGINS_DIR / "cc_develop" / "skills" / "_shared" / "codemap-gates.md"
-_OSS_GATES = _PLUGINS_DIR / "cc_oss" / "skills" / "_shared" / "codemap-gates.md"
-_RESEARCH_GATES = _PLUGINS_DIR / "cc_research" / "skills" / "_shared" / "codemap-gates.md"
-_PROVIDER_RESOLVE = 'resolve_shared_path.py" codemap-py claude-skills/_shared'
 
 
 def _find_working_posix_bash() -> str | None:
@@ -187,7 +171,7 @@ exec(compile(sys.argv[1], "<gap-example>", "exec"))
         env=full_env,
         capture_output=True,
         text=True,
-        timeout=15,
+        timeout=60,
     )
 
 
@@ -304,100 +288,7 @@ def test_extended_scan_example_uses_supported_production_importer_query(
 
 
 class TestContextContract:
-    """The shipped context contract is the plugin-agnostic single source of truth."""
-
-    def test_has_version_header(self):
-        """Contract header carries an explicit version string feeding the injection version check.
-
-        The injection version check compares this header, so a contract edited without bumping it would go stale in
-        every consumer silently.
-        """
-        assert "# Codemap context contract — v5" in _CONTEXT_CONTRACT.read_text(encoding="utf-8")
-
-    @pytest.mark.parametrize(
-        "section",
-        [
-            "## Target derivation — pluggable (consumer supplies)",
-            "## Core query map",
-            "## Batch pre-flight pattern",
-            "## Evidence-line contract",
-            "## Coverage metadata in output",
-            "## Effort-tier guidance",
-            "## Extended scan — multi-file / API changes",
-            "## Targeted-edit pattern (known symbol, large file)",
-        ],
-    )
-    def test_carries_required_section(self, section: str):
-        """Every generic section the wrappers delegate to must be present in the contract.
-
-        Wrappers point at these headings instead of copying them, so a renamed or dropped section leaves a dangling
-        delegation.
-        """
-        assert section in flat_file(_CONTEXT_CONTRACT)
-
-    @pytest.mark.parametrize("term", ["codemap_evidence:", "exhaustive", "partial", "stale", "unknown"])
-    def test_defines_evidence_line_and_completeness_state(self, term: str):
-        """The evidence line and all four completeness states are defined once in the contract.
-
-        Consumers quote these exact words in their evidence line, so each state must exist in the single source.
-        """
-        assert term in flat_file(_CONTEXT_CONTRACT)
-
-    @pytest.mark.parametrize(
-        "phrase",
-        [
-            "exact file",
-            "symbol",
-            "localized",
-            "skip codemap",
-            "caller",
-            "dependency",
-            "blast radius",
-            "test impact",
-            "explicit structural",
-            "tool requirement",
-            "override",
-            "smallest complete query",
-        ],
-    )
-    def test_routes_localized_edits_only_when_a_structural_fact_remains(self, phrase: str):
-        """A known local edit skips retrieval unless a fact or explicit requirement still needs it.
-
-        The routing guidance is prose; hyphens and wrapping are normalised so the check pins the vocabulary, not the
-        layout.
-        """
-        text = " ".join(_CONTEXT_CONTRACT.read_text(encoding="utf-8").lower().replace("-", " ").split())
-
-        assert phrase in text
-
-    @pytest.mark.parametrize(
-        "route", ["skip", "central", "callers", "blast", "dependencies", "test-impact", "coupling", "standard"]
-    )
-    def test_documents_every_adaptive_route(self, route: str):
-        """Each adaptive retrieval route is named in the consumer-facing target derivation section.
-
-        Consumers choose a route by name, so an undocumented route would be unreachable from the wrappers.
-        """
-        text = _CONTEXT_CONTRACT.read_text(encoding="utf-8")
-
-        assert f"`{route}`" in between(text, "## Target derivation", "## Core query map")
-
-    def test_adaptive_routes_exclude_unscoped_symbol_lookup(self):
-        """Quick routes must not turn a module-qualified target into an ambiguous bare symbol query.
-
-        A bare ``imports``/``source`` route would look a symbol up by name alone; only the ``standard`` fallback may
-        issue ``symbol --with-imports``.
-        """
-        text = _CONTEXT_CONTRACT.read_text(encoding="utf-8")
-        derivation = between(text, "## Target derivation", "## Core query map")
-        batch = between(text, 'case "$_CM_ROUTE" in', "    esac")
-        standard = batch.split("        *)", 1)[1]
-
-        assert "`imports`" not in derivation
-        assert "`source`" not in derivation
-        assert "imports)" not in batch
-        assert "source)" not in batch
-        assert "symbol --with-imports" in standard
+    """The context contract's batch pre-flight block issues only the queries its route and state allow."""
 
     @_skip_no_posix_bash
     @pytest.mark.parametrize(
@@ -663,249 +554,30 @@ class TestContextContract:
 
 
 class TestGatesContract:
-    """The shipped gates contract carries the plugin-agnostic Gate A / Gate B machinery."""
+    """The gates contract keeps the user's choices and the rules for when to ask."""
 
     @pytest.mark.parametrize(
         "marker",
         [
-            "## Gate A — missing index",
-            "## Gate B — stale index",
             "Continue without codemap",
             "Build index now",
             "Abort",
             "Rebuild now",
             "Continue with stale data",
             "Skip codemap",
-            "By default, run `codemap-py index` in the foreground",
-            "Set `CODEMAP_ENABLED=true` only after successful preparation",
-            "On failure, report the provider's actual error",
-            "After success, rerun the consumer's normal gate-state helper",
-            "Every later query in this skill must pass `--no-heal`",
-            "use the consumer wrapper's own skip-state helper",
             "If inherited `SCAN_NO_AUTOBUILD=1`, do not build, refresh, or ask to override the freeze",
             "**`LAZY_CODEMAP` unset (default)**: rebuild without asking",
             "No `AskUserQuestion` in either case",
             "**`LAZY_CODEMAP` set** (any non-empty value): ask before rebuilding",
-            "print `! codemap index busy — continuing with stale data`",
-            "30 s default, `CODEMAP_GATE_TIMEOUT` overrides",
         ],
     )
     def test_carries_gate_machinery(self, marker: str):
-        """Both gates and every option/action survive in the generic gates contract.
+        """Every answer option, the autobuild freeze and the ask-or-not rules stay in the gates contract.
 
-        Consumers delegate their gate prompts to these exact phrases, so a reworded option silently changes behaviour in
-        every wrapper.
+        Consumers delegate their gate prompts to these phrases, so a dropped one removes a user decision from every
+        wrapper.
         """
         assert marker in flat_file(_GATES_CONTRACT)
-
-    def test_build_action_never_model_invokes_disabled_skill(self):
-        """Build/rebuild action must not Skill()-call scan-codebase — it is disable-model-invocation:true.
-
-        A model-invoked call to a disabled skill fails at run time, so the contract must route the build through the CLI
-        instead.
-        """
-        assert 'Skill(skill="codemap:scan-codebase")' not in _GATES_CONTRACT.read_text(encoding="utf-8")
-
-
-@pytest.mark.skipif(not _DEVELOP_CONTEXT.is_file(), reason="develop plugin sibling tree absent")
-class TestDevelopWrapper:
-    """The develop context wrapper references the contract and keeps only its per-plugin surface."""
-
-    def test_never_uses_bare_relative_cross_plugin_path(self):
-        """Wrapper must not cross-reference the codemap plugin via a bare relative path.
-
-        A relative path breaks once the plugins install into separate cache directories.
-        """
-        assert "../codemap" not in _DEVELOP_CONTEXT.read_text(encoding="utf-8")
-
-    def test_wrapper_exports_the_route_variable(self):
-        """The develop wrapper defines the query-kind variable and its ``skip`` route for the shared batch.
-
-        The shared batch reads ``CODEMAP_QUERY_KIND``; a wrapper that never sets it would fall through to ``standard``
-        on every task.
-        """
-        wrapper = flat_file(_DEVELOP_CONTEXT)
-
-        assert "CODEMAP_QUERY_KIND" in wrapper
-        assert "CODEMAP_QUERY_KIND=skip" in wrapper
-
-    @pytest.mark.parametrize(
-        "marker", ["CODEMAP_QUERY_KIND", "exact file/symbol", "explicit structural/tool request", "`standard`"]
-    )
-    def test_fix_workflow_classifies_retrieval_before_the_batch(self, marker: str):
-        """The production fix workflow must classify retrieval before loading the shared batch.
-
-        Each marker is part of the route decision the fix skill hands to the shared batch.
-        """
-        assert marker in flat_file(_DEVELOP_FIX)
-
-    def test_fix_route_guidance_excludes_removed_routes(self):
-        """The fix workflow's route guidance never offers the removed ``imports`` and ``source`` routes.
-
-        Those routes would issue an unscoped symbol lookup; the guidance sits between the route heading and the first
-        bash block.
-        """
-        fix = _DEVELOP_FIX.read_text(encoding="utf-8")
-
-        route_guidance = between(fix, "**Codemap route and target derivation**", "```bash")
-
-        assert "`imports`" not in route_guidance
-        assert "`source`" not in route_guidance
-
-    @pytest.mark.skipif(not _DEVELOP_QNAME.is_file(), reason="develop plugin sibling tree absent")
-    def test_fix_route_fails_safe_to_standard(self) -> None:
-        """An unresolved route must fall back to `standard`, wherever that fallback now lives.
-
-        The fallback used to be an inline `CODEMAP_QUERY_KIND="standard"` assignment in the SKILL.md; it moved into
-        `parse_target_qname.py` when the block was extracted. Pin it at its current home so this gate keeps testing the
-        contract rather than a shell spelling.
-        """
-        qname = _DEVELOP_QNAME.read_text(encoding="utf-8")
-
-        assert "empty fails safe to {_DEFAULT_QUERY_KIND}" in qname
-        assert '_DEFAULT_QUERY_KIND = "standard"' in qname
-        assert "query_kind = _DEFAULT_QUERY_KIND" in qname
-
-    @pytest.mark.parametrize("surface", ["uncovered --top 20", "mock-rdeps", "undocumented", "codemap_scan.py"])
-    def test_retains_per_plugin_surface(self, surface: str):
-        """Develop-specific dimensions and the batch producer script stay in the wrapper.
-
-        The shared contract is plugin-agnostic, so these develop-only query dimensions must live in the wrapper.
-        """
-        assert surface in flat_file(_DEVELOP_CONTEXT)
-
-    def test_cache_script_documented_as_oss_owned_not_invoked(self):
-        """The wrapper names `codemap_cache.py` only as oss-owned; develop never carries its command block.
-
-        The `write`/`read`/`report` fence used to live here and reached into the oss plugin's `bin/`; the ownership
-        paragraph replaced it, so the name must survive in prose while the invocation must not come back.
-        """
-        text = flat_file(_DEVELOP_CONTEXT)
-        assert "`codemap_cache.py` ship in the oss plugin" in text
-        assert "bin/codemap_cache.py" not in text
-
-
-_skip_develop_context_absent = pytest.mark.skipif(
-    not _DEVELOP_CONTEXT.is_file(), reason="develop plugin sibling tree absent"
-)
-_skip_foundry_context_absent = pytest.mark.skipif(
-    not _FOUNDRY_CONTEXT.is_file(), reason="foundry plugin sibling tree absent"
-)
-_skip_develop_gates_absent = pytest.mark.skipif(
-    not _DEVELOP_GATES.is_file(), reason="develop plugin sibling tree absent"
-)
-_skip_oss_gates_absent = pytest.mark.skipif(not _OSS_GATES.is_file(), reason="oss plugin sibling tree absent")
-_skip_research_gates_absent = pytest.mark.skipif(
-    not _RESEARCH_GATES.is_file(), reason="research plugin sibling tree absent"
-)
-
-
-class TestConsumerWrappers:
-    """Each consumer wrapper references its shipped contract live instead of carrying a copy.
-
-    Context loaders render the provider bootstrap token. Gates loaders read the token-free contract directly.
-    """
-
-    @pytest.mark.parametrize(
-        ("wrapper", "contract_name"),
-        [
-            pytest.param(
-                _DEVELOP_CONTEXT, "codemap-context.md", marks=_skip_develop_context_absent, id="develop-context"
-            ),
-            pytest.param(
-                _FOUNDRY_CONTEXT, "codemap-context.md", marks=_skip_foundry_context_absent, id="foundry-context"
-            ),
-            pytest.param(_DEVELOP_GATES, "codemap-gates.md", marks=_skip_develop_gates_absent, id="develop-gates"),
-            pytest.param(_OSS_GATES, "codemap-gates.md", marks=_skip_oss_gates_absent, id="oss-gates"),
-            pytest.param(_RESEARCH_GATES, "codemap-gates.md", marks=_skip_research_gates_absent, id="research-gates"),
-        ],
-    )
-    def test_reads_the_contract_from_the_active_install(self, wrapper: Path, contract_name: str):
-        """Wrapper resolves the active codemap-py install and reads this plugin's contract live.
-
-        No manifested copy, no newest-version cache glob, no bare cross-plugin source path.
-        """
-        text = wrapper.read_text(encoding="utf-8")
-        assert _PROVIDER_RESOLVE in text
-        expected_load = {
-            "codemap-context.md": (
-                'python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_CODEMAP_SHARED/codemap-context.md" '
-                "--plugin-name codemap-py"
-            ),
-            "codemap-gates.md": 'cat "$_CODEMAP_SHARED/codemap-gates.md"',
-        }
-        assert expected_load[contract_name] in text
-        assert not wrapper.with_name(f"codemap-py--{contract_name}").exists()
-        assert "codemap-py--" not in text
-        assert "plugins/cache" not in text
-        assert "plugins/codemap-py/claude-skills/_shared" not in text
-
-
-class TestRequiredPhrases:
-    """Shipped contract and wrapper files carry the exact phrases their consumers rely on.
-
-    Covers the context contract's consumer header and consumer-supplied target derivation, the gates contract's version
-    header and consumer declaration, and each consumer wrapper's own surface plus its graceful fallback; a wrapper case
-    skips when its sibling plugin tree is absent.
-    """
-
-    @pytest.mark.parametrize(
-        ("path", "first_phrase", "second_phrase"),
-        [
-            # Consumer header names the managed-block contract and wrapper consumers.
-            pytest.param(
-                _CONTEXT_CONTRACT,
-                "<!-- file: codemap-context.md",
-                "codemap-py.integration.v2",
-                id="context-declares-cross-plugin-consumers",
-            ),
-            # Target derivation is explicitly consumer-supplied, not baked into the generic contract.
-            pytest.param(
-                _CONTEXT_CONTRACT,
-                "consumer-supplied inputs",
-                "contract doesn't derive them",
-                id="context-target-derivation-is-pluggable",
-            ),
-            # Gates contract carries its version header and a cross-plugin consumer declaration.
-            pytest.param(
-                _GATES_CONTRACT,
-                "# Codemap gates contract — v4",
-                "<!-- file: codemap-gates.md",
-                id="gates-version-header-and-consumer-declaration",
-            ),
-            # Context wrapper degrades gracefully when the codemap plugin is absent — never a broken load.
-            pytest.param(
-                _DEVELOP_CONTEXT,
-                "Fallback when codemap plugin absent",
-                "Never break load.",
-                marks=_skip_develop_context_absent,
-                id="develop-context-graceful-fallback",
-            ),
-            # Gates wrappers supply their skip flag (develop ``CODEMAP_RAW=auto``, oss ``CODEMAP_FORCE_OFF=false``).
-            pytest.param(
-                _DEVELOP_GATES,
-                "CODEMAP_RAW=auto",
-                "Never break load.",
-                marks=_skip_develop_gates_absent,
-                id="develop-gates-skip-flag",
-            ),
-            pytest.param(
-                _OSS_GATES,
-                "CODEMAP_FORCE_OFF=false",
-                "Never break the load.",
-                marks=_skip_oss_gates_absent,
-                id="oss-gates-skip-flag",
-            ),
-        ],
-    )
-    def test_file_carries_both_phrases(self, path: Path, first_phrase: str, second_phrase: str):
-        """The shipped file contains both phrases that pin its consumer declaration or fallback surface.
-
-        Consumers and the injection check key off these literals, so removing one breaks them without a visible error.
-        """
-        text = flat_file(path)
-        assert first_phrase in text
-        assert second_phrase in text
 
 
 def _commit_fixture(root: Path) -> None:

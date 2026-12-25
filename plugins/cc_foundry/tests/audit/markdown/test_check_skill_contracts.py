@@ -7,14 +7,24 @@ and Check 32f's shadow detection with its size and overlap thresholds. Everythin
 
 from __future__ import annotations
 
+import errno
 from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 import check_skill_contracts as csc
 import pytest
 
 _LINES = [f"line {i}" for i in range(30)]
 _LOADS_TEAM = "loads: team.md\n"
+_READ_TEXT = Path.read_text
+
+
+def _refuse_all_but_skills(path: Path, *args: object, **kwargs: object) -> str:
+    """Refuse any file but ``SKILL.md`` the way a host refuses a file without read permission."""
+    if path.name != "SKILL.md":
+        raise PermissionError(errno.EACCES, "denied", str(path))
+    return _READ_TEXT(path, *args, **kwargs)
 
 
 def _write_files(root: Path, *relative: str) -> None:
@@ -72,6 +82,10 @@ class TestUnenforcedTimeouts:
         """
         assert len(csc.unenforced_timeouts(tmp_path / "a.md", lines, bash_tool=False)) == expected
 
+    def test_bash_tool_hint_needs_no_shell_wrapper(self) -> None:
+        """A comment on a Bash-tool command is enforced by the caller's tool timeout, so it is not a finding."""
+        assert csc.unenforced_timeouts(Path("skill.md"), ["git status # timeout: 5000"]) == []
+
 
 class TestUntimedSubprocess:
     """Covers the subprocess timeout= scan."""
@@ -115,6 +129,12 @@ class TestMissingTimeoutFlag:
                 '"""Usage: foo.py [--timeout SECS]"""\nimport subprocess\nsubprocess.run(["x"])\n',
                 id="docstring-mention-does-not-exempt",
             ),
+            pytest.param('subprocess.run(["tool"], timeout=None)', id="deadline-none"),
+            pytest.param(
+                'subprocess.run(["tool"], timeout=30)\nsubprocess.run(["other"])', id="unbounded-sibling-call"
+            ),
+            pytest.param('subprocess.run(["tool"], timeout=0)', id="deadline-zero"),
+            pytest.param('subprocess.run(["tool"], timeout=' + "9" * 400 + ")", id="unrepresentable-deadline"),
         ],
     )
     def test_subprocess_script_without_declared_flag_is_flagged(self, tmp_path: Path, text: str) -> None:
@@ -135,6 +155,8 @@ class TestMissingTimeoutFlag:
                 'parser.add_argument(\n    "--timeout",\n    type=float,\n)\nsubprocess.run(["x"], timeout=1)',
                 id="wrapped-add-argument-call",
             ),
+            pytest.param('import subprocess\nsubprocess.run(["x"], timeout=5)', id="fixed-deadline"),
+            pytest.param('import subprocess\nLIMIT = 5\nsubprocess.run(["x"], timeout=LIMIT)', id="deadline-constant"),
         ],
     )
     def test_script_with_flag_or_without_subprocess_passes(self, tmp_path: Path, text: str) -> None:
@@ -234,6 +256,49 @@ class TestCli:
         """
         assert run_cli("--check", check, "--root", str(tmp_path)) == 0
         assert expected_line in capsys.readouterr().out
+
+    @mock.patch.object(Path, "read_text", autospec=True, side_effect=_refuse_all_but_skills)
+    @pytest.mark.parametrize(
+        ("options", "unreadable"),
+        [
+            pytest.param([], ["cc_x/bin/tool.py"], id="scripts"),
+            pytest.param(["--standalone"], ["cc_x/agents/a.md", "cc_x/bin/tool.py"], id="scripts-and-config-files"),
+        ],
+    )
+    def test_unreadable_file_leaves_timeout_check_incomplete(
+        self,
+        mock_read: mock.MagicMock,
+        tmp_path: Path,
+        run_cli: Callable[..., int],
+        capsys: pytest.CaptureFixture[str],
+        options: list[str],
+        unreadable: list[str],
+    ) -> None:
+        """Each file the requested scans could not open is named once, exit 1; an unrequested scan needs no file."""
+        _write_files(tmp_path, "cc_x/agents/a.md", "cc_x/bin/tool.py")
+
+        assert run_cli("--check", "23b", "--root", str(tmp_path), *options) == 1
+        out = capsys.readouterr().out
+        named = [line.split(" — ")[0] for line in out.splitlines() if "cannot read" in line]
+        assert named == [f"! Check 23b: {(tmp_path / name).as_posix()}" for name in unreadable]
+        assert "✓" not in out
+
+    @mock.patch.object(Path, "read_text", autospec=True, side_effect=_refuse_all_but_skills)
+    def test_unreadable_mode_file_leaves_shadow_check_incomplete(
+        self,
+        mock_read: mock.MagicMock,
+        shadow_pair: Callable[..., tuple[Path, Path]],
+        tmp_path: Path,
+        run_cli: Callable[..., int],
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """A mode file that cannot be opened is named and exits 1 instead of reading as "no shadow found"."""
+        _, mode_file = shadow_pair(_LINES, _LINES)
+
+        assert run_cli("--check", "32f", "--root", str(tmp_path), "--local") == 1
+        out = capsys.readouterr().out
+        assert f"! Check 32f: {mode_file.as_posix()} — cannot read" in out
+        assert "✓" not in out
 
 
 class TestConfigFileDiscovery:

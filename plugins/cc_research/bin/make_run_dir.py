@@ -3,6 +3,9 @@
 
 Prints the created directory path to stdout with ``/`` separators on every OS (LF-terminated, no CRLF).
 
+Every call creates a new directory. When the name for the current second is taken, the next free second is used: the
+name keeps its exact timestamp shape, which the worktree cleanup matches, and names still sort by creation.
+
 Usage:
     make_run_dir.py <skill-slug> <base-dir>
 
@@ -18,7 +21,7 @@ import argparse
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 #: Allowed shape of a skill slug used in the run directory name: letters, digits, underscore and hyphen only.
@@ -31,7 +34,9 @@ _BASE_RE = re.compile(r"^[a-zA-Z0-9_.][a-zA-Z0-9_./-]*$")
 
 
 def make_run_dir(skill_slug: str, base_dir: str) -> Path:
-    """Create ``<base_dir>/<skill_slug>-<UTC-timestamp>/`` and return its path.
+    """Create a run directory no other run has and return its path, ``<base_dir>/<skill_slug>-<UTC-timestamp>``.
+
+    Creating the directory claims the name, so parallel calls in one second end up in separate directories.
 
     Args:
         skill_slug: Alphanumeric skill identifier; no path separators.
@@ -40,10 +45,17 @@ def make_run_dir(skill_slug: str, base_dir: str) -> Path:
     Returns:
         Path of the newly created run directory.
     """
-    ts = datetime.now(tz=timezone.utc).strftime("%Y-%m-%dT%H-%M-%SZ")
-    run_dir = Path(base_dir) / f"{skill_slug}-{ts}"
-    run_dir.mkdir(parents=True, exist_ok=True)
-    return run_dir
+    base = Path(base_dir)
+    base.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(tz=timezone.utc)
+    while True:
+        run_dir = base / f"{skill_slug}-{stamp.strftime('%Y-%m-%dT%H-%M-%SZ')}"
+        try:
+            run_dir.mkdir()
+        except FileExistsError:
+            stamp += timedelta(seconds=1)
+        else:
+            return run_dir
 
 
 def main(argv: list[str] | None = None) -> int:

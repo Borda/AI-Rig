@@ -1749,7 +1749,7 @@ def prepare(
 def _child_sessions(codex_home: Path, parent_thread_id: str) -> dict[str, list[Path]]:
     """Index matching children once and retain unknown files for no-child checks."""
     children: dict[str, list[Path]] = {}
-    for path in (codex_home / "sessions").rglob("*.jsonl"):
+    for path in sorted((codex_home / "sessions").rglob("*.jsonl")):
         try:
             with path.open("rb") as stream:
                 first = stream.readline(8 * 1024 * 1024)
@@ -2563,7 +2563,8 @@ def main() -> int:
                 "assemble-batches": review_batches.assemble_batches,
             }[args.command]
             print(json.dumps(operation(args.out, args.codex_home)))
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        # RuntimeError: collect_diff reports a review source that changed, or that it cannot read, this way.
         print(f"review-preparation-failed:{error}", file=sys.stderr)
         return 2
     return 0

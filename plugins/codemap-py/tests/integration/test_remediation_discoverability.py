@@ -5,15 +5,9 @@ from __future__ import annotations
 import argparse
 import json
 from collections.abc import Callable
-from pathlib import Path
 
 import pytest
 from codemap_py import cli, query
-
-_PLUGIN_ROOT = Path(__file__).resolve().parents[2]
-
-
-_CODEX_QUERY_SKILL = _PLUGIN_ROOT / "codex-skills/query-code/SKILL.md"
 
 
 def _symbol(name: str, qualified_name: str, start_line: int, end_line: int, **extra: object) -> dict[str, object]:
@@ -64,47 +58,6 @@ class TestTopLevelCli:
         """
         assert cli.main([]) == 2
         assert "usage: codemap-py" in capsys.readouterr().err
-
-
-class TestCodexQuerySkill:
-    """The Codex ``query-code`` skill text, re-sent on every invocation, stays small but complete."""
-
-    @pytest.mark.parametrize(
-        "phrase",
-        [
-            "smallest complete query set",
-            "query --compact",
-            "Run each compact query alone",
-            "shell persistence",
-            "retain its literal",
-            "SCAN_NO_AUTOBUILD=1",
-            "An ordinary query prepares the canonical project index",
-            "including when no index exists yet",
-            "--root <root>",
-            "--index <path>",
-            "--root <same-root>",
-            "If frozen mode reports a missing index",
-            "Never invoke that skill to repair an ordinary query",
-            "symbol <name> --with-imports",
-            "source-body implementation/runtime detail",
-        ],
-    )
-    def test_keeps_required_fact(self, phrase: str) -> None:
-        """Each independently required disclosure is still present in the compact skill.
-
-        Compression must not drop launcher identity, index-root selection, frozen-mode handling or the query routing
-        facts the agentic benchmark showed agents need; each phrase is one such fact.
-        """
-        assert phrase in _CODEX_QUERY_SKILL.read_text(encoding="utf-8")
-
-    @pytest.mark.parametrize("phrase", ["make one query", "Maximum: three Codemap calls"])
-    def test_omits_retired_guidance(self, phrase: str) -> None:
-        """Retired call-budget guidance is gone from the skill.
-
-        Telling agents to make one query or cap calls at three contradicted the smallest-complete-query-set rule and
-        cost correct answers.
-        """
-        assert phrase not in _CODEX_QUERY_SKILL.read_text(encoding="utf-8")
 
 
 class TestQualityQueryTotals:

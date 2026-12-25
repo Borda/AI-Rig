@@ -9,7 +9,6 @@ missing, corrupt, FIFO and linked counter paths.
 
 from __future__ import annotations
 
-import importlib.util
 import io
 import json
 import os
@@ -24,6 +23,7 @@ from unittest import mock
 
 import pytest
 from _host_skips import skip_file_symlink_unavailable
+from _scan_helpers import load_script
 from codemap_py import cli, runtime_log
 
 _PLUGIN = Path(__file__).resolve().parents[2]
@@ -50,16 +50,6 @@ _RECORD_WRITER = (
     "for _ in range(int(sys.argv[2])):\n"
     "    _hookutil.record_failure('log-tool-use', OSError('concurrent writer'))\n"
 )
-
-
-def _load(path: Path, name: str) -> ModuleType:
-    """Import one hook-side file by path under a private module name."""
-    spec = importlib.util.spec_from_file_location(name, path)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def _hook_env(tmp_path: Path, runtime: str, **extra: str) -> dict[str, str]:
@@ -99,8 +89,8 @@ def _health_dir(project: Path, runtime: str, hook: str) -> Path:
 
 
 def _record_files(directory: Path) -> list[str]:
-    """Return the failure record names on disk in one health directory."""
-    return [path.name for path in directory.iterdir() if path.name.startswith("fail-")]
+    """Return the failure record names on disk in one health directory, sorted."""
+    return sorted(path.name for path in directory.iterdir() if path.name.startswith("fail-"))
 
 
 def _record_concurrently(hookutil: ModuleType, writers: int) -> None:
@@ -150,7 +140,7 @@ def _in_project(project: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.fixture(name="hookutil")
 def _hookutil(in_project: Path) -> ModuleType:
     """Load the shipped ``_hookutil`` by path, as the hooks import it, after the project environment is set."""
-    return _load(_HOOKS / "_hookutil.py", "hook_health_hookutil")
+    return load_script(_HOOKS / "_hookutil.py", "hook_health_hookutil")
 
 
 class TestRoster:
@@ -162,7 +152,7 @@ class TestRoster:
         ``record_failure`` ignores a name outside its roster, so a hook missing from it would fail silently forever.
         """
         shipped = tuple(sorted(path.stem for path in _HOOKS.glob("*.py") if not path.stem.startswith("_")))
-        hookutil = _load(_HOOKS / "_hookutil.py", "hook_health_roster")
+        hookutil = load_script(_HOOKS / "_hookutil.py", "hook_health_roster")
 
         assert (hookutil.HOOK_NAMES, runtime_log.HOOK_NAMES, shipped) == (_HOOK_STEMS, _HOOK_STEMS, _HOOK_STEMS)
 
@@ -217,7 +207,7 @@ class TestForcedHookFailure:
         at the first git call.
         """
         monkeypatch.setenv("CODEMAP_RUNTIME", runtime)
-        hook = _load(_HOOKS / "inject-preamble.py", f"hook_health_preamble_{runtime}")
+        hook = load_script(_HOOKS / "inject-preamble.py", f"hook_health_preamble_{runtime}")
 
         def _git_fails(*_args: object, **_kwargs: object) -> str:
             raise OSError("forced git failure")
@@ -292,7 +282,7 @@ class TestRecorderSafety:
         self, mock_stdin, in_project: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """An unexpected error inside the recorder is dropped; the hook returns 0 exactly as before."""
-        hook = _load(_HOOKS / "seed-session.py", "hook_health_seed_session")
+        hook = load_script(_HOOKS / "seed-session.py", "hook_health_seed_session")
 
         def _broken(_hook: str) -> Path:
             raise RuntimeError("recorder broke")

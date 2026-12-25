@@ -29,12 +29,9 @@ Used by:
 from __future__ import annotations
 
 import json
-import os
 import re
 import sys
-import tempfile
 import uuid
-from datetime import datetime, timezone
 from pathlib import Path
 
 #: Claude launches this hook as `python "<plugin-root>/hooks/log-skill-start.py"`, which
@@ -49,11 +46,6 @@ import _hookutil  # noqa: E402  (needs the sys.path insert above)
 
 #: Same sanitizer as ``codemap_py.telemetry`` — the shard names must agree to join.
 _UNSAFE_KEY = re.compile(r"[^A-Za-z0-9_-]")
-
-
-def iso_now() -> str:
-    """Return the compact UTC timestamp format used by codemap telemetry."""
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 # Re-exported from the shared helper: this hook, ``seed-session.py``, ``log-tool-use.py``
@@ -94,10 +86,9 @@ def main() -> int:
         skill = str(tool_input.get("skill", ""))
         if not skill.startswith("codemap-py:"):
             return 0
-        tmp_dir = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
         session = _hookutil.runtime_session(payload, telemetry=True)
         if not session and _hookutil.runtime() != "codex":
-            session = resolve_session(tmp_dir / f"codemap-{project_name()}-session")
+            session = resolve_session(_hookutil.tmp_dir() / f"codemap-{project_name()}-session")
         safe_session = _UNSAFE_KEY.sub("-", session)
         # Resolved through the shared helper so this shard lands in the same directory
         # log-tool-use.py and the cli layer write to — CODEMAP_LOG_DIR honoured, and the
@@ -105,7 +96,7 @@ def main() -> int:
         log_dir = _hookutil.log_dir()
         log_file = log_dir / (f"skills_{safe_session}.jsonl" if safe_session else "skills.jsonl")
         record = {
-            "ts": iso_now(),
+            "ts": _hookutil.iso_now(),
             "layer": "skill",
             "runtime": _hookutil.runtime(),
             "v": _hookutil.plugin_version(),

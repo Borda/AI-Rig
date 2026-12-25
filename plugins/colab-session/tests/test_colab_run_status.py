@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import sys
+from unittest import mock
 
 import colab_run
 import pytest
@@ -141,10 +142,10 @@ def test_session_text_cannot_disclose_cli_secrets(harness: Harness) -> None:
     assert "https://" not in result.text
 
 
-def test_ascii_stdout_keeps_session_fields_separate(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="ascii"))
+def test_ascii_stdout_keeps_session_fields_separate(harness: Harness) -> None:
     """Choose ASCII on a limited stream and keep redaction of labels separate from adjacent fields."""
     endpoint = harness.fake.assign("trial-é Bearer")
-    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="ascii"))
     result = harness.call("status")
     assert result.code == 0
     assert result.text.isascii()

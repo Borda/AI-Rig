@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from unittest import mock
 
 import _path_executable
 import pytest
@@ -236,15 +237,15 @@ def test_cli_usage_errors_exit_two(args: tuple[str, ...]) -> None:
     assert b"usage:" in done.stderr
 
 
-def test_git_uses_installed_executable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(_path_executable, "_WINDOWS", True)
+@mock.patch.object(shutil, "which", autospec=True, side_effect="{}.exe".format)
+def test_git_uses_installed_executable(which: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Only an absolute Git path can bypass Windows' implicit checkout search."""
     installed = tmp_path / "installed" / "git.exe"
     installed.parent.mkdir()
     installed.touch()
     (tmp_path / "git.exe").touch()
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(_path_executable, "_WINDOWS", True)
-    monkeypatch.setattr(shutil, "which", lambda name: f"{name}.exe")
     monkeypatch.setenv("PATH", str(installed.parent))
     monkeypatch.setenv("PATHEXT", ".exe")
     calls = []
@@ -259,12 +260,12 @@ def test_git_uses_installed_executable(tmp_path: Path, monkeypatch: pytest.Monke
     assert calls == [str(installed)]
 
 
+@mock.patch.object(_path_executable, "_WINDOWS", True)
 @pytest.mark.parametrize("suffix", [".cmd", ".bat"])
 def test_batch_git_quotes_checkout_metacharacters(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str) -> None:
     """A batch launcher receives the checkout as one quoted argument even when it contains no spaces."""
     installed = tmp_path / f"git{suffix}"
     installed.touch()
-    monkeypatch.setattr(_path_executable, "_WINDOWS", True)
     monkeypatch.setattr(shutil, "which", {"git": str(installed)}.get)
     # A native Git elsewhere on PATH would outrank the shim, even after which found it.
     monkeypatch.setenv("PATH", str(tmp_path))

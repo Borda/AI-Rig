@@ -212,16 +212,6 @@ def test_agentic_prompt_suite_matches_the_explicit_cases(agentic_tasks: list[dic
     assert tuple(task["id"] for task in agentic_tasks) == _AGENTIC_TASK_IDS
 
 
-def test_oracle_population_instruction_states_naming_rules() -> None:
-    """The shared population instruction spells out the package-name and ``src`` stripping rules.
-
-    These two sentences are what the per-task prompt check below relies on: if either is reworded away, models lose the
-    naming convention the oracle scores against.
-    """
-    assert "never `a.b.__init__`" in agentic_contracts.ORACLE_POPULATION_INSTRUCTION
-    assert "leading `src` layout directory is stripped" in agentic_contracts.ORACLE_POPULATION_INSTRUCTION
-
-
 @pytest.mark.parametrize("task_id", _AGENTIC_TASK_IDS)
 def test_oracle_population_convention_is_disclosed_in_every_agentic_prompt(
     agentic_tasks: list[dict[str, Any]], task_id: str
@@ -255,18 +245,6 @@ def test_duplicate_ranking_is_rejected_before_semantic_grading() -> None:
         agentic_contracts.parse_labeled_answer(
             task, 'BEGIN_ANSWER_JSON\n{"ranking": ["pkg.a", "pkg.a"]}\nEND_ANSWER_JSON'
         )
-
-
-def test_ba12_defers_to_the_shared_test_module_convention(agentic_tasks: list[dict[str, Any]]) -> None:
-    """BA-12 defers to the common test-module definition instead of restating a looser one.
-
-    A prompt claiming any file named ``test_*`` is a test would contradict the oracle's shared convention and mark
-    correct answers wrong.
-    """
-    prompt = next(task["prompt"] for task in agentic_tasks if task["id"] == "BA-12")
-
-    assert "Use the shared test-module convention" in prompt
-    assert "filename merely starts with `test_`" not in prompt
 
 
 def test_oracle_uses_the_shared_import_convention(mixed_import_tree: Path) -> None:

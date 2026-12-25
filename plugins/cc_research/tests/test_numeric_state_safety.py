@@ -80,15 +80,60 @@ def test_effect_size_cli_reports_input_errors_without_traceback(payload: bytes) 
     assert b"Traceback" not in result.stderr
 
 
-def test_metric_ledger_over_cap_blocks_status(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+@mock.patch.object(stats, "MAX_JSONL_BYTES", 24)
+def test_metric_ledger_over_cap_blocks_status(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """Block an oversized run ledger instead of interpreting it as absent metric history."""
-    monkeypatch.setattr(stats, "MAX_JSONL_BYTES", 24, raising=False)
     (tmp_path / "metric-runs.jsonl").write_bytes(b'{"variant":"full","metric":1}\n')
 
     assert stats.main(["status", str(tmp_path), "--variant", "full", "--runs", "1"]) == 1
     assert "exceeds 24 bytes" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("metrics", "code", "message"),
+    [
+        pytest.param(["1" + "0" * 400, "1"], 0, "FORTIFY_METRIC_FAILED=1 — run 1 ", id="integer-beyond-float"),
+        pytest.param(["1e300", "-1e300"], 1, "! BLOCKED — unusable metric data in ", id="variance-overflow"),
+        pytest.param(["1e30", "1e30"], 0, "FORTIFY_METRIC_DONE=1 runs=2 mean=1e+30", id="large-but-usable"),
+    ],
+)
+def test_extreme_metric_ledger_ends_in_marker(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], metrics: list[str], code: int, message: str
+) -> None:
+    """A metric command can print any number, and the status call still answers with one of its markers."""
+    rows = [f'{{"variant":"full","metric":{metric}}}\n' for metric in metrics]
+    (tmp_path / "metric-runs.jsonl").write_text("".join(rows), encoding="utf-8")
+
+    assert stats.main(["status", str(tmp_path), "--variant", "full", "--runs", "2"]) == code
+    assert capsys.readouterr().out.startswith(message)
+
+
+def test_deeply_nested_metric_is_never_counted(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A deeply nested metric ends in a marker that stops the variant, on every Python version.
+
+    Python 3.14 parses nesting that older versions refuse with ``RecursionError``, so the run is reported as one without
+    a numeric metric there and as unusable data elsewhere.
+    """
+    nested = "[" * 100000 + "]" * 100000
+    rows = [f'{{"variant":"full","metric":{metric}}}\n' for metric in (nested, "1")]
+    (tmp_path / "metric-runs.jsonl").write_text("".join(rows), encoding="utf-8")
+
+    code = stats.main(["status", str(tmp_path), "--variant", "full", "--runs", "2"])
+
+    marker = {0: "FORTIFY_METRIC_FAILED=1 — run 1 ", 1: "! BLOCKED — unusable metric data in "}[code]
+    assert capsys.readouterr().out.startswith(marker)
+
+
+@mock.patch.object(stats.json, "loads", autospec=True, side_effect=RecursionError("maximum recursion depth exceeded"))
+def test_nesting_beyond_the_parser_blocks_status(
+    loads: mock.MagicMock, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A ledger line nested deeper than the parser allows blocks the variant instead of ending in a traceback."""
+    (tmp_path / "metric-runs.jsonl").write_text('{"variant":"full","metric":1}\n', encoding="utf-8")
+
+    assert stats.main(["status", str(tmp_path), "--variant", "full", "--runs", "1"]) == 1
+    assert capsys.readouterr().out.startswith("! BLOCKED — unusable metric data in ")
+    loads.assert_called_once()
 
 
 def test_metric_ledger_at_cap_remains_readable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

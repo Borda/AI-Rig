@@ -105,7 +105,7 @@ IFS= read -r _PR_URL < "${TMPDIR:-/tmp}/resolve-pr-html-url-${CSID}" 2>/dev/null
 _START_HEAD=$(printf '%s\n' "$_SAVED" | jq -br '.frozen_head // ""') || { echo "! BLOCKED — cannot read recorded starting head"; exit 1; }
 [ -n "$_START_HEAD" ] || IFS= read -r _START_HEAD < "${TMPDIR:-/tmp}/resolve-pr-head-oid-${CSID}" 2>/dev/null || _START_HEAD=""
 [ -n "$_START_HEAD" ] || IFS= read -r _START_HEAD < "${TMPDIR:-/tmp}/resolve-saved-sha-${CSID}" 2>/dev/null || _START_HEAD=""
-python -I "$PLUGIN_ROOT/bin/gap_emit.py" prepare --kind resolve --dir "$RUN_DIR" --plugin-root "$PLUGIN_ROOT" --pr "$_PR_NUMBER" --pr-url "$_PR_URL" --head "$_START_HEAD"  # timeout: 15000
+python -I "$PLUGIN_ROOT/bin/gap_emit.py" prepare --kind resolve --dir "$RUN_DIR" --plugin-root "$PLUGIN_ROOT" --pr "$_PR_NUMBER" --pr-url "$_PR_URL" --head "$_START_HEAD"  # timeout: 105000
 IFS= read -r _OSS_SHARED < "${TMPDIR:-/tmp}/resolve-oss-shared-${CSID}" 2>/dev/null || _OSS_SHARED=""
 cat "$_OSS_SHARED/gap-emission.md" 2>/dev/null || echo "⚠ gap-emission.md absent — record no gap ledger this run"
 ```
@@ -174,8 +174,8 @@ if [ -s "$_IMPORTS" ]; then
     _BOUNDS=$(read_remote_bounds < "$_IMPORTS") || _BOUNDS=""
 fi
 read -r BASE_HEAD POST_PULL_HEAD <<< "$_BOUNDS"
-python -I "$PLUGIN_ROOT/bin/resolve_remote_state.py" --push-status "$PUSH_STATUS" --remote "$FORK_REMOTE" --branch "$HEAD_REF" --start-head "$START_HEAD" --imports-file "$_IMPORTS"  # timeout: 45000
-python -I "$PLUGIN_ROOT/bin/resolve_leftovers.py" --impl-dir "$_IMPL_DIR" --stash-before "${TMPDIR:-/tmp}/resolve-stash-before-${CSID}"  # timeout: 20000
+python -I "$PLUGIN_ROOT/bin/resolve_remote_state.py" --push-status "$PUSH_STATUS" --remote "$FORK_REMOTE" --branch "$HEAD_REF" --start-head "$START_HEAD" --imports-file "$_IMPORTS"  # timeout: 600000
+python -I "$PLUGIN_ROOT/bin/resolve_leftovers.py" --impl-dir "$_IMPL_DIR" --stash-before "${TMPDIR:-/tmp}/resolve-stash-before-${CSID}"  # timeout: 75000
 [ ! -s "$_IMPL_DIR/group-replay-fallbacks.txt" ] || sed 's/^/GROUP_REPLAY_FALLBACK=/' "$_IMPL_DIR/group-replay-fallbacks.txt"
 ```
 
@@ -217,7 +217,7 @@ if [ -n "$REPORT_FILE" ] && [ -f "$REPORT_FILE" ] && [ -n "$IMPL_DIR" ] && [ -f 
     BASE_SHA=$(jq -br '.["base-sha"].value // empty' <<< "$_DECISIONS") || exit $?
     [ -n "$BASE_SHA" ] || IFS= read -r BASE_SHA < "${TMPDIR:-/tmp}/resolve-base-sha-${CSID}" 2>/dev/null || BASE_SHA=""
     COMMIT_MODE=$(jq -br '.["step-3d-answers"].value.commit_mode // "unset"' <<< "$_DECISIONS") || exit $?
-    python -I "$PLUGIN_ROOT/bin/append_resolution.py" --impl-dir "$IMPL_DIR" --review-dir "$(dirname "$REPORT_FILE")" --base-sha "$BASE_SHA" --commit-mode "$COMMIT_MODE"  # timeout: 30000
+    python -I "$PLUGIN_ROOT/bin/append_resolution.py" --impl-dir "$IMPL_DIR" --review-dir "$(dirname "$REPORT_FILE")" --base-sha "$BASE_SHA" --commit-mode "$COMMIT_MODE"  # timeout: 600000
 else
     echo "→ no review report consumed — resolution ledger skipped"
 fi
@@ -260,7 +260,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/resolve-run-dir-${CSID}" 2>/dev/null || _RUN_DIR=""
 [ -n "$_RUN_DIR" ] || { echo "REPORT_STATE=missing (no run dir recorded — run the Report file block above)"; exit 0; }
 python -I "$PLUGIN_ROOT/bin/resolve_report_stub.py" status --run-dir "$_RUN_DIR"  # timeout: 5000
-python -I "$PLUGIN_ROOT/bin/gap_emit.py" append --dir "$_RUN_DIR"  # timeout: 15000
+python -I "$PLUGIN_ROOT/bin/gap_emit.py" append --dir "$_RUN_DIR"  # timeout: 105000
 ```
 
 `REPORT_STATE` → what to do; the block asks nothing and never stops the run:

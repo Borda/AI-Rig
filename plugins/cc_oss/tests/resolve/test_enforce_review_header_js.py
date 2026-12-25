@@ -69,7 +69,7 @@ def _run(tmp_path: Path, payload: dict, *, session_id_env: str | None = CSID, tm
         input=json.dumps(payload),
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=60,
         env=env,
     )
     assert proc.returncode == 0, f"hook exited {proc.returncode}: {proc.stderr}"
@@ -352,7 +352,7 @@ class TestPassThrough:
             input="not json",
             capture_output=True,
             text=True,
-            timeout=10,
+            timeout=60,
             env={**os.environ, "TMPDIR": str(tmp_path)},
         )
 

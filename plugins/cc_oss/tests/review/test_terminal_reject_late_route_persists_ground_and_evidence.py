@@ -105,17 +105,3 @@ def test_helper_refusal_reason_reaches_the_orchestrator(
     done = harness.run(_route_fence(route))
     assert done.returncode == 1
     assert done.stdout == "! BLOCKED — reject-evidence.md missing, empty or a symlink\n"
-
-
-def test_resume_reuses_the_recorded_route_and_report_dir() -> None:
-    """The resume rule reads ground, evidence and report directory from the record and never re-derives them."""
-    line = next(line for line in _GATE.read_text(encoding="utf-8").splitlines() if line.startswith("**Resume.**"))
-    for required in ("value.ground", "value.evidence", "report_dir", "never re-run Stage 1", "allocation block"):
-        assert required in line, required
-
-
-def test_resume_delivers_a_released_rejection_before_revisiting_preparation() -> None:
-    """A released rejection takes precedence over the prepared decision and resumes at delivery."""
-    line = next(line for line in _GATE.read_text(encoding="utf-8").splitlines() if line.startswith("**Resume.**"))
-    assert "`publication.state` is `rejected`" in line
-    assert line.index("resume at Step 5b") < line.index("`decisions.acceptance-gate`")

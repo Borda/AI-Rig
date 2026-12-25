@@ -842,11 +842,6 @@ def resolve_fix_multi_scope(
     return _resolve_scope(tasks, model, source_binding)
 
 
-def resolve_patch_scope(tasks: list[dict[str, Any]], model: str, source_binding: Mapping[str, Any]) -> dict[str, Any]:
-    """Resolve Patch paid execution against every immutable historical coordinate."""
-    return _resolve_scope(tasks, model, source_binding)
-
-
 def _load_fix_stage(
     study: str, selected: set[str] | None
 ) -> tuple[

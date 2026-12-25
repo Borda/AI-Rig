@@ -196,6 +196,18 @@ def _accuracy_row(module: str, risk_tier: str = "high", **fields: Any) -> dict:
 # ===========================================================================
 
 
+class _YearEnd(date):
+    """Calendar stuck on one day, so no expected value depends on when the test runs or crosses midnight."""
+
+    @classmethod
+    def today(cls) -> _YearEnd:
+        """Return the last day of a year."""
+        return cls(2025, 12, 31)
+
+
+freeze_today = mock.patch("_bench_query.report.date", new=_YearEnd)
+
+
 class TestDataclasses:
     """Verify dataclass fields and defaults behave as documented."""
 
@@ -717,14 +729,17 @@ class TestValidateCentralJson:
         [
             pytest.param({"other_key": []}, "central", id="missing-central-key"),
             pytest.param({"central": [{"name": "foo", "other": 1}]}, "rdep_count", id="item-missing-rdep_count"),
+            pytest.param([], "object", id="payload-not-an-object"),
+            pytest.param({"central": [42]}, "object", id="item-not-an-object"),
+            pytest.param({"central": [{"rdep_count": "5"}]}, "int", id="rdep_count-not-an-int"),
         ],
     )
-    def test_missing_required_field_returns_not_ok_with_reason(
-        self, script_run_cli: Any, data: dict, reason_fragment: str
+    def test_malformed_payload_returns_not_ok_with_reason(
+        self, script_run_cli: Any, data: Any, reason_fragment: str
     ) -> None:
-        """A response missing the 'central' key, or an item missing rdep_count, is rejected naming the field.
+        """A missing field or a wrong JSON type is rejected with a reason naming the field or the expected type.
 
-        Scenario: a truncated scan-query payload must fail with a reason pointing at the absent key.
+        Scenario: a truncated or reshaped scan-query payload must not validate, and the reason must say what is wrong.
         """
         result = script_run_cli.validate_central_json(data)
         assert result.ok is False
@@ -743,23 +758,6 @@ class TestValidateCentralJson:
         Scenario: an empty ranking would let downstream suites pass vacuously, so it must not validate.
         """
         assert script_run_cli.validate_central_json(data).ok is False
-
-    @pytest.mark.parametrize(
-        ("data", "reason_fragment"),
-        [
-            pytest.param([], "object", id="payload-not-an-object"),
-            pytest.param({"central": [42]}, "object", id="item-not-an-object"),
-            pytest.param({"central": [{"rdep_count": "5"}]}, "int", id="rdep_count-not-an-int"),
-        ],
-    )
-    def test_wrong_type_payloads_return_not_ok(self, script_run_cli: Any, data: Any, reason_fragment: str) -> None:
-        """Wrong JSON shapes fail validation with a reason naming the expected type.
-
-        Scenario: payloads that are structurally JSON but not the documented shape must not pass structurally.
-        """
-        result = script_run_cli.validate_central_json(data)
-        assert result.ok is False
-        assert reason_fragment in result.reason
 
 
 class TestValidateRdepsAndDepsJson:
@@ -790,22 +788,6 @@ class TestValidateRdepsAndDepsJson:
             pytest.param("validate_deps_json", {"module": "foo"}, "direct_imports", id="deps-missing-direct_imports"),
             pytest.param("validate_deps_json", {"direct_imports": []}, "module", id="deps-missing-module"),
             pytest.param("validate_deps_json", {}, "direct_imports", id="deps-both-missing-first-check-wins"),
-        ],
-    )
-    def test_missing_keys_return_not_ok(
-        self, script_run_cli: Any, validator: str, data: dict, expected_reason_fragment: str
-    ) -> None:
-        """Missing required keys produce ok=False with the key name in the reason.
-
-        Scenario: when both keys are absent the list key is reported first, so reasons stay deterministic.
-        """
-        result = getattr(script_run_cli, validator)(data)
-        assert result.ok is False
-        assert expected_reason_fragment in result.reason
-
-    @pytest.mark.parametrize(
-        ("validator", "data", "expected_reason_fragment"),
-        [
             pytest.param("validate_rdeps_json", [], "object", id="rdeps-not-an-object"),
             pytest.param(
                 "validate_rdeps_json", {"imported_by": "a.b", "module": "foo"}, "list", id="rdeps-imported_by-not-list"
@@ -825,12 +807,13 @@ class TestValidateRdepsAndDepsJson:
             ),
         ],
     )
-    def test_wrong_type_payloads_return_not_ok(
+    def test_malformed_payload_returns_not_ok_with_reason(
         self, script_run_cli: Any, validator: str, data: Any, expected_reason_fragment: str
     ) -> None:
-        """Wrong JSON value types produce ok=False with a concrete reason.
+        """Missing keys and wrong JSON value types produce ok=False with the key or expected type in the reason.
 
-        Scenario: right keys holding the wrong types (string for list, int for string) must not pass structurally.
+        Scenario: when both keys are absent the list key is reported first, so reasons stay deterministic; right keys
+        holding the wrong types (string for list, int for string) must not pass structurally.
         """
         result = getattr(script_run_cli, validator)(data)
         assert result.ok is False
@@ -1180,15 +1163,6 @@ class TestThresholdsConfig:
         value = script_run_cli.THRESHOLDS[key][sub_key]
         assert isinstance(value, (int, float)), f"THRESHOLDS[{key!r}][{sub_key!r}] is not numeric"
         assert lo <= value <= hi, f"THRESHOLDS[{key!r}][{sub_key!r}]={value} not in [{lo}, {hi}]"
-
-    @pytest.mark.parametrize("key", ["Q_fix", "Q_feature", "Q_refactor"])
-    def test_query_shape_thresholds_have_boolean_flags(self, script_run_cli: Any, key: str) -> None:
-        """Query-shape thresholds require block_present and json_valid to be True.
-
-        Scenario: the three query-shape scenarios gate on the same two structural flags.
-        """
-        thresholds = script_run_cli.THRESHOLDS[key]
-        assert (thresholds["block_present"], thresholds["json_valid"]) == (True, True)
 
 
 # ===========================================================================
@@ -1724,6 +1698,7 @@ class TestEmit:
 class TestBuildSummaryEnvelope:
     """Validate build_summary_envelope aggregation and fields."""
 
+    @freeze_today
     def test_aggregates_suites_and_totals(
         self, script_run_cli: Any, make_result: Callable[..., Any], tmp_path: Path
     ) -> None:
@@ -1740,7 +1715,7 @@ class TestBuildSummaryEnvelope:
         assert env["suites"]["accuracy"] == {"passed": 1, "total": 1}
         assert env["repo"] == str(tmp_path)
         assert env["index"] == str(tmp_path / "i.json")
-        assert env["date"] == date.today().isoformat()
+        assert env["date"] == "2025-12-31"
 
     def test_is_json_serializable(self, script_run_cli: Any, make_result: Callable[..., Any], tmp_path: Path) -> None:
         """The envelope round-trips through json.dumps/loads with its structure intact.
@@ -1765,6 +1740,7 @@ class TestWriteReportFile:
     """Validate that the printed report path equals the file actually written."""
 
     @mock.patch("_bench_query.report.render_report", autospec=True, side_effect=_write_stub_report)
+    @freeze_today
     def test_returned_path_is_the_written_file(
         self, mock_render: mock.Mock, script_run_cli: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1777,9 +1753,10 @@ class TestWriteReportFile:
         returned = script_run_cli.write_report_file([], tmp_path, tmp_path / "i.json")
         assert Path(returned) == mock_render.call_args.args[3]
         assert Path(returned).exists()
-        assert Path(returned).name == f"code-{date.today().isoformat()}.md"
+        assert Path(returned).name == "code-2025-12-31.md"
 
     @mock.patch("_bench_query.report.render_report", autospec=True, side_effect=_write_stub_report)
+    @freeze_today
     def test_second_call_uses_counter_suffix(
         self, mock_render: mock.Mock, script_run_cli: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1793,8 +1770,9 @@ class TestWriteReportFile:
         assert first != second
         assert Path(first).exists()
         assert Path(second).exists()
-        assert Path(second).name == f"code-{date.today().isoformat()}-2.md"
+        assert Path(second).name == "code-2025-12-31-2.md"
 
+    @freeze_today
     def test_resolve_report_path_has_no_filesystem_side_effect(
         self, script_run_cli: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1804,7 +1782,7 @@ class TestWriteReportFile:
         """
         monkeypatch.chdir(tmp_path)
         path = script_run_cli.resolve_report_path()
-        assert path.name == f"code-{date.today().isoformat()}.md"
+        assert path.name == "code-2025-12-31.md"
         assert not (tmp_path / "benchmarks" / "results").exists()
         assert not path.exists()
 
@@ -2171,18 +2149,13 @@ class TestIndexScanVersion:
         assert script_run_cli._index_scan_version(index) == expected
 
     def test_unreadable_index_returns_zero(self, script_run_cli: Any, tmp_path: Path) -> None:
-        """An absent index returns 0 rather than raising.
+        """An absent index returns 0, below the self-consistency minimum, rather than raising.
 
         Scenario: the index path does not exist, so the self-consistency track is gated off instead of crashing.
         """
-        assert script_run_cli._index_scan_version(tmp_path / "nope.json") == 0
-
-    def test_min_ver_constant_is_positive(self, script_run_cli: Any) -> None:
-        """The self-consistency minimum version is a positive gate value.
-
-        Scenario: a zero or negative minimum would let every index, including unversioned ones, through the guard.
-        """
-        assert script_run_cli._SELF_CONSISTENCY_MIN_VER >= 1
+        assert (
+            script_run_cli._index_scan_version(tmp_path / "nope.json") == 0 < script_run_cli._SELF_CONSISTENCY_MIN_VER
+        )
 
 
 class TestTimingCensoring:

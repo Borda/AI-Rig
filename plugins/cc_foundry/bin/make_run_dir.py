@@ -20,7 +20,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 #: Absolute path prefixes that must never be writable targets — system roots and
@@ -99,6 +99,8 @@ def _validate_base_dir(base_dir: str) -> None:
 def make_run_dir(base_dir: str) -> Path:
     """Create a UTC-timestamped subdirectory under *base_dir* and return its path.
 
+    A name that is taken, by a run of the same second or by a planted link, is never reused: the next free second is.
+
     Args:
         base_dir: Parent directory path (created with parents if absent).
 
@@ -109,13 +111,17 @@ def make_run_dir(base_dir: str) -> Path:
         ValueError: When ``base_dir`` fails :func:`_validate_base_dir` checks.
     """
     _validate_base_dir(base_dir)
-    ts = datetime.now(tz=timezone.utc).strftime("%Y-%m-%dT%H-%M-%SZ")
-    run_dir = Path(base_dir) / ts
-    try:
-        run_dir.mkdir(parents=True)
-    except FileExistsError:
-        raise ValueError(f"run directory already exists: {run_dir.as_posix()!r}; wait a second and rerun") from None
-    return run_dir
+    base = Path(base_dir)
+    base.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(tz=timezone.utc)
+    while True:
+        run_dir = base / stamp.strftime("%Y-%m-%dT%H-%M-%SZ")
+        try:
+            run_dir.mkdir()
+        except FileExistsError:
+            stamp += timedelta(seconds=1)
+        else:
+            return run_dir
 
 
 def main(argv: list[str] | None = None) -> int:

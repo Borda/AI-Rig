@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO
 
-from .cli import Listing, _account_changed, _cli, _session_missing
+from .cli import Listing, _account_changed, _call_failure, _cli, _session_missing
 from .constants import (
     _ABSENT,
     EXEC_MARGIN_S,
@@ -21,17 +21,14 @@ from .constants import (
     VM_RUNNER,
     VM_SECRETS,
     Fail,
-    Reason,
 )
 from .context import Ctx, _require_run
 from .errors import InfraFailure
-from .guidance import _auth_mode, guidance
 from .host import CliResult
 from .pack import _artifact, _cli_file, _contained_dir, _Missing, _parts_below
 from .records import Entry, Runtime, StateFile, _require_runtime
 from .registry import _load_entry, _scan_kept
 from .release import _forget_runtime, _listing
-from .text import classify, fenced
 
 
 def _remote(path: PurePosixPath) -> str:
@@ -63,8 +60,11 @@ def _runtime_lost(
     return InfraFailure(Fail.RUNTIME_LOST, f"{what}: the runtime is gone", f"ENDPOINT={runtime.endpoint}", *warnings)
 
 
-def _operation_failure(ctx: Ctx, state: StateFile, result: CliResult, what: str) -> InfraFailure:
-    """Classify a failed remote operation using a fresh listing of the runtime and its recorded holdings."""
+def _holding_failure(ctx: Ctx, state: StateFile, what: str) -> InfraFailure | None:
+    """Take a fresh listing and return the failure it proves about the held runtime, or None when it proves none.
+
+    The registry entry is read before the listing, since a listing only clears holdings recorded before it was taken.
+    """
     runtime = _require_runtime(state)
     entry = _load_entry(ctx, runtime.name)
     listing = _listing(ctx)
@@ -73,9 +73,12 @@ def _operation_failure(ctx: Ctx, state: StateFile, result: CliResult, what: str)
         return _account_changed(ctx.host, what)
     if listing.speaks_for(account) and runtime.endpoint not in listing.endpoints():
         return _runtime_lost(ctx, state, runtime, what, entry, listing)
-    fail = classify(result)
-    lines = guidance(Reason.AUTH, _auth_mode(ctx.host)) if fail is Fail.AUTH else []
-    return InfraFailure(fail, f"{what} failed", *lines, *fenced(result, "colab"))
+    return None
+
+
+def _operation_failure(ctx: Ctx, state: StateFile, result: CliResult, what: str) -> InfraFailure:
+    """Classify a failed remote operation using a fresh listing of the runtime and its recorded holdings."""
+    return _holding_failure(ctx, state, what) or _call_failure(ctx.host, result, f"{what} failed")
 
 
 class _DownloadBudget(InfraFailure):

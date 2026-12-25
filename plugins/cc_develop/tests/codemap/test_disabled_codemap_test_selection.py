@@ -126,8 +126,8 @@ def _assert_heuristic_run(result: subprocess.CompletedProcess[str], marker: Path
     output = result.stdout + result.stderr
     payload = json.loads(result.stdout.splitlines()[0])
     assert marker.exists(), output
-    assert marker.read_text() == "executed"
-    assert not query_log.exists(), query_log.read_text() if query_log.exists() else ""
+    assert marker.read_text(encoding="utf-8") == "executed"
+    assert not query_log.exists(), query_log.read_text(encoding="utf-8") if query_log.exists() else ""
     assert payload["tests"] == ["tests/test_leaf.py"]
     assert payload["sources"] == {"tests/test_leaf.py": "heuristic"}
     assert payload["codemap"] == {"used": 0, "partial": 0, "fell_back": 0}

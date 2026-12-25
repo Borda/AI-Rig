@@ -17,7 +17,6 @@ from pathlib import Path, PurePosixPath
 from typing import Any, NoReturn
 
 from .approval import _gate
-from .cli import _account_changed
 from .constants import (
     CALL_FLOOR_S,
     CONSUMED_KEPT,
@@ -47,15 +46,14 @@ from .lock import Claim, _check_lock, _claim, _cursor_moved, _hung, run_call
 from .lockfile import LockRecord, _drop_lease, _fenced, _job_lease, _lock_path, _put_lease
 from .pack import _artifact, _contained_dir, _Missing, _parts_below, read_contained
 from .records import Block, Outstanding, Snapshot, StateFile, _require_runtime
-from .registry import _load_entry
-from .release import _begin_release, _listing, _warn_unsaved, reserve_stop_budget
+from .release import _begin_release, _warn_unsaved, reserve_stop_budget
 from .remote import (
     FETCH_KEEP_S,
     _download,
     _DownloadBudget,
     _exec_cell,
+    _holding_failure,
     _job_paths,
-    _runtime_lost,
     _vm_run,
     cap_file,
     fetch_cell,
@@ -163,14 +161,10 @@ def _no_result(
     """
     runtime = _require_runtime(state)
     what = f"job {outstanding.job_id}"
-    entry = _load_entry(ctx, runtime.name)
     with reserve_stop_budget(ctx):
-        listing = _listing(ctx)
-    account = entry.account if entry is not None else runtime.account
-    if listing.counted and listing.shows_switch(account):
-        raise _account_changed(ctx.host, what)
-    if listing.speaks_for(account) and runtime.endpoint not in listing.endpoints():
-        raise _runtime_lost(ctx, state, runtime, what, entry, listing)
+        lost = _holding_failure(ctx, state, what)
+    if lost is not None:
+        raise lost
     # A runner error cannot prove a result is absent if harvest found it or could not check it.
     ended = _cell_end(ran) if not detail and save_error is None else None
     if ended is Fail.AUTH:
@@ -253,9 +247,7 @@ def _claim_job(request: Request, kind: Kind, block: Block) -> None:
     A snapshot must be deployed and setup must have passed on that very deployment. The run lock keeps every other call
     from submitting meanwhile, so no check for the same job submitted elsewhere is needed.
     """
-    snapshot = block.snapshot
-    if snapshot is None:
-        raise UsageError("nothing is synced; run sync first", "USAGE=error")
+    snapshot = _require_snapshot(block)
     if kind is not Kind.SETUP:
         _require_setup(block, request, snapshot)
 
@@ -298,9 +290,7 @@ def _prepare_job(
 ) -> tuple[Outstanding, PurePosixPath, int]:
     """Check the deployed snapshot, upload the job spec and record the job as outstanding."""
     run = _require_run(state)
-    snapshot = state.block.snapshot
-    if snapshot is None:
-        raise UsageError("nothing is synced; run sync first", "USAGE=error")
+    snapshot = _require_snapshot(state.block)
     _remote_snapshot(ctx, state, snapshot.id)
     if snapshot.runner_sha is None or hashlib.sha256(_runner_bytes(ctx)).hexdigest() != snapshot.runner_sha:
         raise UsageError("the deployment does not match the shipped VM runner; run sync again", "RUNNER=mismatch")
@@ -367,17 +357,22 @@ def _record_submission(ctx: Ctx, state: StateFile, outstanding: Outstanding) -> 
     ctx.batch = bound
 
 
+def _approved_seconds_left(ctx: Ctx, state: StateFile, request: Request) -> float:
+    """Return the approved runtime seconds left after the staging reserve; unknown spend is the limit reached."""
+    used = spend(ctx, state, ctx.host.clock())
+    minutes = request.scope.limits.max_runtime_minutes
+    if used.runtime_unknown:
+        _limit_stop(ctx, state, request, _unknown_runtime(minutes, used.runtime_unknown, state.block.run))
+    return minutes * 60 - used.runtime_ms / 1000 - STAGING_RESERVE_S
+
+
 def _within_runtime_limit(ctx: Ctx, state: StateFile, request: Request, repeats: int, per_run: int) -> int:
     """Shorten a job's per-run limit so its runs end inside the approved runtime minutes, and say so.
 
     Seconds are kept back for staging the job: the remote timer starts only after the upload. Too little time left for
     a run to mean anything, or spend that cannot be computed, is the runtime limit reached.
     """
-    used = spend(ctx, state, ctx.host.clock())
-    minutes = request.scope.limits.max_runtime_minutes
-    if used.runtime_unknown:
-        _limit_stop(ctx, state, request, _unknown_runtime(minutes, used.runtime_unknown, state.block.run))
-    left = int((minutes * 60 - used.runtime_ms / 1000 - STAGING_RESERVE_S) / repeats)
+    left = int(_approved_seconds_left(ctx, state, request) / repeats)
     if left >= per_run:
         return per_run
     if left < MIN_RUN_S:
@@ -392,23 +387,19 @@ def _job_budget(ctx: Ctx, state: StateFile, request: Request, repeats: int, per_
     An upload that left too little for every repeat to mean anything is the runtime limit reached; less than the planned
     time is reported, because the runner then ends the job early.
     """
-    used = spend(ctx, state, ctx.host.clock())
-    minutes = request.scope.limits.max_runtime_minutes
-    if used.runtime_unknown:
-        _limit_stop(ctx, state, request, _unknown_runtime(minutes, used.runtime_unknown, state.block.run))
-    left = int(minutes * 60 - used.runtime_ms / 1000 - STAGING_RESERVE_S)
+    left = int(_approved_seconds_left(ctx, state, request))
     if left < max(MIN_RUN_S, repeats * min(per_run, MIN_RUN_S)):
-        _limit_stop(ctx, state, request, f"runtime limit of {minutes} min reached")
+        _limit_stop(ctx, state, request, f"runtime limit of {request.scope.limits.max_runtime_minutes} min reached")
     if left < repeats * per_run:
         _emit(ctx.host, f"WARN=job ends after {left} s in all by the approved runtime minutes")
     return left
 
 
-def _require_snapshot(state: StateFile) -> Snapshot:
+def _require_snapshot(block: Block) -> Snapshot:
     """Return the snapshot the newest sync deployed."""
-    if state.block.snapshot is None:
+    if block.snapshot is None:
         raise UsageError("nothing is synced; run sync first", "USAGE=error")
-    return state.block.snapshot
+    return block.snapshot
 
 
 def _require_approved_command(request: Request, kind: Kind, command: str) -> None:
@@ -429,7 +420,7 @@ def run_job(ctx: Ctx, state: StateFile, kind: Kind, command: str) -> JobResult:
     request = _gate(ctx, state)
     _require_runtime(state)
     _require_approved_command(request, kind, command)
-    snapshot = _require_snapshot(state)
+    snapshot = _require_snapshot(state.block)
     if kind is not Kind.SETUP:
         _require_setup(state.block, request, snapshot)
     outstanding = state.block.outstanding
@@ -620,7 +611,8 @@ def _check_fetch_destinations(root: Path, destination: Path, paths: Sequence[Pur
             for index, name in enumerate(path.parts):
                 parts = (*base, *path.parts[:index])
                 with _contained_dir(root, parts) as parent:
-                    entries = os.listdir(parent.fd if parent.fd is not None else root.joinpath(*parts))
+                    # By name, so the refusal names the same alias whatever order the file system lists.
+                    entries = sorted(os.listdir(parent.fd if parent.fd is not None else root.joinpath(*parts)))
                 normalized = unicodedata.normalize("NFC", name)
                 for entry in entries:
                     existing = unicodedata.normalize("NFC", entry)
@@ -652,18 +644,17 @@ def cmd_fetch(ctx: Ctx, args: argparse.Namespace) -> Exit:
         request = _gate(ctx, state)
         _require_runtime(state)
         _check_limits(ctx, state, request)
-        _require_snapshot(state)
+        _require_snapshot(state.block)
         paths = _fetch_paths(args.path)
         _claim(ctx, state, _claim_fetch)
-        lines = _fetch_all(ctx, state, _require_snapshot(state), paths)
+        lines = _fetch_all(ctx, state, _require_snapshot(state.block), paths)
         _emit(ctx.host, *lines)
     return Exit.OK
 
 
 def _claim_fetch(block: Block) -> None:
     """Accept fetching only while a snapshot is deployed on the fresh state; the fetch files outputs under its ID."""
-    if block.snapshot is None:
-        raise UsageError("nothing is synced; run sync first", "USAGE=error")
+    _require_snapshot(block)
 
 
 def _fetch_all(ctx: Ctx, state: StateFile, snapshot: Snapshot, paths: Sequence[PurePosixPath]) -> list[str]:

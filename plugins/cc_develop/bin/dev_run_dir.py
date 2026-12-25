@@ -64,6 +64,22 @@ def _sentinel_dir() -> Path:
     return Path(os.environ.get("TMPDIR") or tmp_fallback)
 
 
+def session_id() -> str:
+    """Return the caller's raw session token: ``$CSID``, else ``$CLAUDE_CODE_SESSION_ID``, else ``shared``.
+
+    Read on every call, so a changed environment takes effect. Never derived from the parent process id: inside a script
+    that id is the invoking shell's, which changes on every Bash tool call. Never put the token into a file name
+    directly: :func:`sentinel_path` makes it safe there and is what every reader uses.
+
+    Examples:
+        >>> from unittest import mock
+        >>> with mock.patch.dict(os.environ, {"CSID": "", "CLAUDE_CODE_SESSION_ID": "host-session"}):
+        ...     session_id()
+        'host-session'
+    """
+    return os.environ.get("CSID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "shared"
+
+
 def sentinel_path(name: str) -> Path:
     """Return the session-scoped sentinel file ``<sentinel-dir>/<name>-<CSID>`` that shell blocks read back.
 
@@ -92,7 +108,7 @@ def sentinel_path(name: str) -> Path:
         ...     sentinel_path("qs-shared-dir").name
         'qs-shared-dir-ab'
     """
-    csid = os.environ.get("CSID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "shared"
+    csid = session_id()
     suffix = csid if _PLAIN_CSID_RE.fullmatch(csid) else _SAFE_NAME_RE.sub("", csid)
     return sentinel_dir() / f"{name}-{suffix}"
 
@@ -286,6 +302,30 @@ def persist_dev_dir(skill: str, run_dir: Path) -> Path | None:
     return write_sentinel(f"dev-{slug}-dev-dir", run_dir.resolve().as_posix()) if slug else None
 
 
+def _touch_sentinel(name: str, stamp: str) -> None:
+    """Create the empty file ``<sentinel-dir>/<name>-<stamp>``, giving up silently when it cannot be created.
+
+    The touch is best-effort and never fails the caller. ``name`` is stripped to ``[a-zA-Z0-9_-]``, so it cannot leave
+    the sentinel directory; a name with nothing left creates no file.
+    """
+    safe_name = _SAFE_NAME_RE.sub("", name)
+    if not safe_name:
+        return
+    target = _sentinel_dir() / f"{safe_name}-{stamp}"
+    try:
+        fd, temporary_path = tempfile.mkstemp(prefix=".sentinel-", dir=target.parent)
+    except OSError:
+        return
+    try:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+            # `link` atomically creates a new final entry, so an attacker link cannot be followed.
+            os.link(temporary_path, target)
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary_path)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Create a run directory and optional sentinel, then print its path.
 
@@ -319,33 +359,15 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as exc:
         print(f"! BLOCKED — cannot create run directory {run_dir.as_posix()}: {exc.strerror or exc}")
         return 1
-    if args.persist and _SAFE_NAME_RE.sub("", args.persist) and persist_dev_dir(args.persist, run_dir) is None:
+    if args.persist and not _SAFE_NAME_RE.sub("", args.persist):
+        print(f"dev_run_dir: could not persist dev-dir sentinel for {args.persist!r}", file=sys.stderr)
+    elif args.persist and persist_dev_dir(args.persist, run_dir) is None:
         # the previous run's sentinel still names its own directory; continuing would write into that run
         print(f"! BLOCKED — cannot record the run directory for {args.persist!r} in {_sentinel_dir()}")
         return 1
-    if args.persist and not _SAFE_NAME_RE.sub("", args.persist):
-        print(f"dev_run_dir: could not persist dev-dir sentinel for {args.persist!r}", file=sys.stderr)
 
     if args.sentinel:
-        sentinel_name = _SAFE_NAME_RE.sub("", args.sentinel)
-        if sentinel_name:
-            sentinel_path = _sentinel_dir() / f"{sentinel_name}-{ts}"
-            try:
-                fd, temporary_path = tempfile.mkstemp(prefix=".sentinel-", dir=sentinel_path.parent)
-            except OSError:
-                pass  # sentinel skipped — the --sentinel touch is best-effort and never fails the caller
-            else:
-                try:
-                    os.close(fd)
-                    # `link` atomically creates a new final entry, so an attacker link cannot be followed.
-                    os.link(temporary_path, sentinel_path)
-                except OSError:
-                    pass  # sentinel skipped — the --sentinel touch is best-effort and never fails the caller
-                finally:
-                    try:
-                        os.unlink(temporary_path)
-                    except OSError:
-                        pass  # best-effort cleanup never fails the caller
+        _touch_sentinel(args.sentinel, ts)
 
     sys.stdout.write(run_dir.as_posix() + "\n")
     return 0

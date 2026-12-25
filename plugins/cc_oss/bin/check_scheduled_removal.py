@@ -193,11 +193,10 @@ def _module_name(filename: str) -> str:
     return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
 
 
-def _qualified_binding(
-    sources: dict[str, dict[str, tuple[int, str | None]]], symbol: str, *, src_layout: bool
-) -> tuple[str, str]:
-    """Follow pinned imports and retain the exposure site or the first unresolved binding."""
-    modules = {_module_name(filename) for filename in sources}
+def _pinned_bindings(
+    sources: dict[str, dict[str, tuple[int, str | None]]], modules: set[str], *, src_layout: bool
+) -> dict[str, tuple[str, str | None]]:
+    """Map each dotted name to its first exposure site and the absolute name it re-exports, if any."""
     src_roots = {module.split(".", 2)[1] for module in modules if module.startswith("src.")} if src_layout else set()
     bindings: dict[str, tuple[str, str | None]] = {}
     for filename, definitions in sources.items():
@@ -213,7 +212,15 @@ def _qualified_binding(
                 target = "src." + target
             qualified_name = f"{module}.{name}" if module else name
             bindings.setdefault(qualified_name, (ascii(f"{filename}:{line}"), target))
+    return bindings
 
+
+def _qualified_binding(
+    sources: dict[str, dict[str, tuple[int, str | None]]], symbol: str, *, src_layout: bool
+) -> tuple[str, str]:
+    """Follow pinned imports and retain the exposure site or the first unresolved binding."""
+    modules = {_module_name(filename) for filename in sources}
+    bindings = _pinned_bindings(sources, modules, src_layout=src_layout)
     # Select a src-layout entry if needed, but keep import targets tied to their physical module paths.
     pending = [("src." + symbol, "")] if src_layout else []
     pending.append((symbol, ""))

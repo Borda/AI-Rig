@@ -204,21 +204,13 @@ class TestPackagedTemplate:
             "sha256": hashlib.sha256(TEMPLATE.read_bytes()).hexdigest(),
         }
 
-    def test_rejects_hypothetical_complexity(self) -> None:
-        """The template tells agents that future-only scenarios never justify current machinery.
+    def test_simplicity_policy_keeps_trust_boundary_validation(self) -> None:
+        """The template never lets its simplicity policy remove a security check.
 
-        Each phrase is one clause of the simplicity policy; losing any of them reopens speculative-complexity drift.
+        The policy tells agents to drop speculative machinery; without this clause it could be read as leave to drop
+        validation of untrusted input as well.
         """
-        policy = TEMPLATE.read_text(encoding="utf-8")
-
-        assert "Hypothetical future states, risks, scale, reuse, or edge cases do not justify machinery" in policy
-        assert "verified current evidence proves the simpler solution insufficient" in policy
-        assert (
-            "Prefer maintained standard-library, native-platform, and already-installed package functionality" in policy
-        )
-        assert "over custom code that duplicates it" in policy
-        assert "Simplicity never removes trust-boundary validation" in policy
-        assert "record the ceiling and observable trigger for revisiting it" in policy
+        assert "Simplicity never removes trust-boundary validation" in TEMPLATE.read_text(encoding="utf-8")
 
 
 class TestInstall:

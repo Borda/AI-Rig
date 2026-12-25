@@ -39,8 +39,12 @@ _skip_without_bash = pytest.mark.skipif(not _BASH, reason="resolve Step 1 runs u
 
 
 def test_repeated_pull_paths_do_not_stall_argument_parsing() -> None:
-    """A long malformed PR argument returns within the CLI's bounded parsing window."""
-    blob = "https://github.com/owner/repo" + "/pull/7" * 8000 + " not a report"
+    """A long malformed PR argument is parsed in linear time.
+
+    The argument is long enough that quadratic matching runs far past the limit, while linear matching needs a moment,
+    so machine load cannot change the verdict.
+    """
+    blob = "https://github.com/owner/repo" + "/pull/7" * 80_000 + " not a report"
     # Keep the full stress payload without exceeding Windows' process-command-line limit.
     runner = "import runpy, sys; sys.argv = [sys.argv[1], sys.stdin.read()]; runpy.run_path(sys.argv[0], run_name='__main__')"
     result = subprocess.run(
@@ -49,7 +53,7 @@ def test_repeated_pull_paths_do_not_stall_argument_parsing() -> None:
         capture_output=True,
         encoding="utf-8",
         check=False,
-        timeout=2,
+        timeout=60,
     )
     assert result.returncode == 0
     assert _assignments(result.stdout) == {"PR_NUMBER": "", "PR_URL": "", "MODE": "comment-dispatch", "ARGUMENTS": blob}
@@ -89,12 +93,13 @@ def test_main_emits_lf_under_windows_newline_translation(monkeypatch: pytest.Mon
 # ---------------------------------------------------------------------------
 
 
-class TestPrNumberMode:
-    """parse_resolve_args: PR-number inputs → mode 'pr' or 'pr+report'."""
+class TestModeRouting:
+    """parse_resolve_args: the input alone selects the mode and the PR identity."""
 
     @pytest.mark.parametrize(
         ("arguments", "expected"),
         [
+            # A PR number, '#' stripped, 'report' on either side: 'report 42' once fell through to comment dispatch.
             pytest.param("42", {"PR_NUMBER": "42", "PR_URL": "", "MODE": "pr", "ARGUMENTS": "42"}, id="bare-digits"),
             pytest.param(
                 "#42",
@@ -107,26 +112,8 @@ class TestPrNumberMode:
             pytest.param("report #42", {"PR_NUMBER": "42", "MODE": "pr+report"}, id="report-leads-hash"),
             pytest.param("  report   42 ", {"PR_NUMBER": "42", "MODE": "pr+report"}, id="report-leads-whitespace"),
             pytest.param("  7", {"PR_NUMBER": "7", "MODE": "pr"}, id="leading-whitespace-ignored"),
-        ],
-    )
-    def test_pr_number_input_routes_to_pr_mode(self, arguments: str, expected: dict[str, str]) -> None:
-        """A PR number routes to MODE='pr', or 'pr+report' when 'report' is present — in either order.
-
-        Plain integers and a leading '#' (stripped from PR_NUMBER, ARGUMENTS preserved verbatim) set PR_NUMBER with
-        MODE='pr'; '42 report' and '#42 report' give MODE='pr+report'. 'report 42' routes exactly like '42 report':
-        before this contract the leading form fell through to comment-dispatch with an empty PR_NUMBER, silently
-        treating the request as free-text comment content. Leading whitespace before digits is tolerated.
-        """
-        result = parse_resolve_args(arguments)
-        assert expected.items() <= result.items()
-
-
-class TestPrUrlMode:
-    """parse_resolve_args: GitHub PR URL inputs → mode 'pr' or 'pr+report'."""
-
-    @pytest.mark.parametrize(
-        ("arguments", "expected"),
-        [
+            # A GitHub URL. Browser tails are dropped; without '/pull/N' the number stays empty, never comment dispatch,
+            # because that mode hands its argument to an implementer that can write.
             pytest.param(
                 "https://github.com/owner/repo/pull/7",
                 {"PR_URL": "https://github.com/owner/repo/pull/7", "PR_NUMBER": "7", "MODE": "pr"},
@@ -187,46 +174,10 @@ class TestPrUrlMode:
                 {"PR_URL": "https://github.com/owner/repo/issues/7", "PR_NUMBER": "", "MODE": "pr"},
                 id="issue-link-without-pull-segment",
             ),
-        ],
-    )
-    def test_github_url_input_routes_to_pr_mode(self, arguments: str, expected: dict[str, str]) -> None:
-        """A GitHub URL routes to MODE='pr' (or 'pr+report' with 'report' in either position) with PR_URL set.
-
-        PR_NUMBER must be extracted from '/pull/N': the reject-gate check and the report-source lookup are both scoped
-        on PR_NUMBER, and an empty value routes them onto 'n/a' — invisible to both, regardless of PR_URL being set.
-        Browser copies carry '/files', '/commits', '/', '#discussion_r…', '?diff=…' tails; routing them to comment
-        dispatch would hand the URL to an implementer instead of resolving the PR, so the tail is dropped and PR_URL is
-        canonical. The leading 'report <PR URL>' form previously fell through to comment-dispatch; the URL and number
-        regexes now accept `report` in either position. A GitHub URL lacking '/pull/N' keeps MODE='pr' with PR_URL set
-        and PR_NUMBER empty; downstream gates then report 'n/a' for the missing number, and the URL must never fall
-        through to comment dispatch, which forwards its argument to a write-capable implementer.
-        """
-        result = parse_resolve_args(arguments)
-        assert expected.items() <= result.items()
-
-
-class TestReportMode:
-    """parse_resolve_args: bare 'report' keyword → mode 'report'."""
-
-    @pytest.mark.parametrize(
-        ("arguments", "expected"),
-        [
+            # The bare keyword, with no PR identity.
             pytest.param("report", {"MODE": "report", "PR_NUMBER": "", "PR_URL": ""}, id="bare-report"),
             pytest.param("  report  ", {"MODE": "report"}, id="report-with-surrounding-whitespace"),
-        ],
-    )
-    def test_bare_report_routes_to_report_mode(self, arguments: str, expected: dict[str, str]) -> None:
-        """'report' alone → MODE='report' with PR_NUMBER and PR_URL empty; surrounding whitespace is still 'report'."""
-        result = parse_resolve_args(arguments)
-        assert expected.items() <= result.items()
-
-
-class TestCommentDispatchMode:
-    """parse_resolve_args: fallthrough inputs → mode 'comment-dispatch'."""
-
-    @pytest.mark.parametrize(
-        ("arguments", "expected"),
-        [
+            # Anything else is comment text; exactly one leading '#' is stripped.
             pytest.param(
                 "please review the logic",
                 {
@@ -250,14 +201,13 @@ class TestCommentDispatchMode:
             ),
         ],
     )
-    def test_fallthrough_input_routes_to_comment_dispatch(self, arguments: str, expected: dict[str, str]) -> None:
-        """Input without a PR number/URL or 'report' → comment-dispatch; exactly one leading '#' is stripped.
+    def test_input_selects_mode_and_pr_identity(self, arguments: str, expected: dict[str, str]) -> None:
+        """Each input form yields its mode, PR number and URL.
 
-        Prose keeps ARGUMENTS verbatim with empty PR_NUMBER/PR_URL; '#42 looks wrong' loses one '#'; '## heading'
-        becomes '# heading' (not stripped recursively); empty input falls through with empty ARGUMENTS.
+        The reject gate and the report lookup are both scoped on ``PR_NUMBER``: a number that is lost here hides the PR
+        from both.
         """
-        result = parse_resolve_args(arguments)
-        assert expected.items() <= result.items()
+        assert expected.items() <= parse_resolve_args(arguments).items()
 
 
 class TestEmit:

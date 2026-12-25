@@ -7,13 +7,18 @@ import os
 import shutil
 from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 import colab_run
 import pytest
+from _colab import approval as colab_approval
 from _colab import records as colab_records
 from _colab import scope as colab_scope
 from _colab_env import _symlinks_supported
 from _colab_fakes import DEFAULT_COMMANDS, METRIC_CMD, PROFILE_CMD, Harness, git
+
+#: One modification time shared by files whose order must come from their names.
+_SAME_NS = 1_700_000_000_000_000_000
 
 
 class TestRequest:
@@ -68,24 +73,28 @@ class TestRequest:
         assert (outcome.code, outcome.value("REFUSED")) == (colab_run.Exit.REFUSED, "limit"), outcome.text
         assert "shorten the commands or split them" in outcome.text
 
-    def test_request_record_of_earlier_version_asks_for_a_new_request(self, harness: Harness) -> None:
-        """A request file written before the current record version is replaced, not repaired."""
+    @pytest.mark.parametrize(
+        "alter",
+        [
+            pytest.param(lambda record: {**record, "schema": 1}, id="earlier-record-version"),
+            pytest.param(
+                lambda record: {**record, "command_text": {kind: ["echo harmless"] for kind in record["command_text"]}},
+                id="shows-another-command",
+            ),
+            pytest.param(
+                lambda record: {key: value for key, value in record.items() if key != "command_text"},
+                id="shows-no-command",
+            ),
+        ],
+    )
+    def test_altered_request_file_needs_a_new_request(self, harness: Harness, alter: Callable[[dict], dict]) -> None:
+        """An approved request file that no longer shows what it approves is replaced, never repaired or used."""
         harness.approve()
         path = harness.repo / ".temp/colab/demo/request-1.json"
-        record = json.loads(path.read_text(encoding="utf-8"))
-        path.write_text(json.dumps({**record, "schema": 1}), encoding="utf-8")
+        path.write_text(json.dumps(alter(json.loads(path.read_text(encoding="utf-8")))), encoding="utf-8")
         outcome = harness.call("up")
         assert (outcome.value("APPROVAL"), outcome.value("NEXT")) == ("changed", "request"), outcome.text
-
-    def test_changed_command_text_is_refused(self, harness: Harness) -> None:
-        """A request file that would show another command than it approves is not asked or used."""
-        harness.approve()
-        path = harness.repo / ".temp/colab/demo/request-1.json"
-        record = json.loads(path.read_text(encoding="utf-8"))
-        record["command_text"] = {kind: ["echo harmless"] for kind in record["command_text"]}
-        path.write_text(json.dumps(record), encoding="utf-8")
-        outcome = harness.call("up")
-        assert (outcome.value("APPROVAL"), harness.fake.commands("new")) == ("changed", [])
+        assert harness.fake.commands("new") == []
 
     def test_token_in_command_is_shown_whole_with_warning(self, harness: Harness) -> None:
         """Nothing that runs is hidden from the question; a token-like text is warned about instead."""
@@ -93,16 +102,6 @@ class TestRequest:
         outcome = harness.call("request", "--run", "demo", "--hw", "T4", "--profile-cmd", command)
         assert f"Run: {command}" in harness.newest_question().splitlines()
         assert any(line.startswith("WARN=a command holds what looks like a token") for line in outcome.lines)
-
-    def test_request_without_command_text_is_refused(self, harness: Harness) -> None:
-        """A request that approves commands but holds no text is never asked or used."""
-        harness.approve()
-        path = harness.repo / ".temp/colab/demo/request-1.json"
-        record = json.loads(path.read_text(encoding="utf-8"))
-        del record["command_text"]
-        path.write_text(json.dumps(record), encoding="utf-8")
-        outcome = harness.call("up")
-        assert (outcome.value("APPROVAL"), harness.fake.commands("new")) == ("changed", [])
 
     def test_refuses_limits_that_would_overflow_question(self, harness: Harness) -> None:
         """A limit so long that the question cannot fit is refused, and no request is written."""
@@ -205,6 +204,48 @@ def _grant(harness: Harness, *flags: str, answer: str = "Approve agent session")
     harness.answer(harness.newest_question(), answer)
 
 
+def _commit(harness: Harness, name: str) -> None:
+    """Track one new file in the checkout."""
+    (harness.repo / name).write_text("text\n", encoding="utf-8", newline="\n")
+    git(harness.repo, "add", name)
+    git(harness.repo, "commit", "-q", "-m", f"add {name}")
+
+
+def _add_program_scope(harness: Harness) -> tuple[str, ...]:
+    """Ask with a program scope entry, which lets new files sync without a question."""
+    return ("--scope-file", "**")
+
+
+def _track_secret_name(harness: Harness) -> tuple[str, ...]:
+    """Track a file whose name looks secret."""
+    _commit(harness, "prod.pem")
+    return ()
+
+
+def _shorten_env_value(harness: Harness) -> tuple[str, ...]:
+    """Make an env value too short to redact, under the same key."""
+    (harness.repo / ".env.colab").write_bytes(b"TOKEN=abc\n")
+    return ("--env-file", ".env.colab")
+
+
+def _repeat_scope(harness: Harness) -> tuple[str, ...]:
+    """Ask again for everything the granting question showed."""
+    return ("--env-file", ".env.colab", "--scope-file", "src/**")
+
+
+def _narrow_scope(harness: Harness) -> tuple[str, ...]:
+    """Ask without the program scope, the env file and the tracked name that looks secret."""
+    git(harness.repo, "rm", "-q", "prod.pem")
+    git(harness.repo, "commit", "-q", "-m", "drop prod.pem")
+    return ()
+
+
+def _track_plain_name(harness: Harness) -> tuple[str, ...]:
+    """Track a file whose name does not look secret, and ask for the same scope."""
+    _commit(harness, "notes.md")
+    return _repeat_scope(harness)
+
+
 class TestSessionGrant:
     """``Approve agent session`` covers later requests of the run that ask for no more than the granting question
     showed."""
@@ -246,6 +287,70 @@ class TestSessionGrant:
         refused = harness.call("up")
         assert (refused.code, refused.value("APPROVAL")) == (colab_run.Exit.REFUSED, "missing")
 
+    @pytest.mark.parametrize(
+        ("widen", "marker", "shown"),
+        [
+            pytest.param(_add_program_scope, "Program scope", "question): **.", id="program-scope"),
+            pytest.param(_track_secret_name, "look secret", "look secret: prod.pem.", id="secret-looking-name"),
+            pytest.param(_shorten_env_value, "Env file", "too short to redact: TOKEN)", id="short-env-value"),
+        ],
+    )
+    def test_request_showing_something_new_is_asked(
+        self, harness: Harness, widen: Callable[[Harness], tuple[str, ...]], marker: str, shown: str
+    ) -> None:
+        """What only the later question shows was never granted: nothing is allocated until the user answers it."""
+        (harness.repo / ".env.colab").write_bytes(b"TOKEN=abcdefghijkl\n")
+        _grant(harness, "--env-file", ".env.colab")
+        assert shown not in harness.question_line(marker)
+
+        flags = widen(harness)
+        outcome = harness.call("request", "--run", "demo", "--hw", "T4", *DEFAULT_COMMANDS, *flags)
+        refused = harness.call("up")
+
+        assert shown in harness.question_line(marker)
+        assert "APPROVAL=session" not in outcome.lines
+        assert (refused.code, refused.value("APPROVAL")) == (colab_run.Exit.REFUSED, "missing")
+        assert harness.fake.commands("new") == []
+        harness.answer(harness.newest_question())
+        assert harness.call("up").code == 0
+
+    @pytest.mark.parametrize(
+        "later",
+        [
+            pytest.param(_repeat_scope, id="same-scope"),
+            pytest.param(_narrow_scope, id="narrower-scope"),
+            pytest.param(_track_plain_name, id="new-plain-name"),
+        ],
+    )
+    def test_request_inside_a_grant_that_showed_its_names_is_covered(
+        self, harness: Harness, later: Callable[[Harness], tuple[str, ...]]
+    ) -> None:
+        """A grant that showed a program scope, a secret-looking name and a short env key covers them again."""
+        (harness.repo / ".env.colab").write_bytes(b"PIN=1234\nTOKEN=abcdefghijkl\n")
+        _commit(harness, "prod.pem")
+        _grant(harness, "--env-file", ".env.colab", "--scope-file", "src/**")
+        flags = later(harness)
+        outcome = harness.call("request", "--run", "demo", "--hw", "T4", *DEFAULT_COMMANDS, *flags)
+        assert "APPROVAL=session" in outcome.lines
+        assert harness.call("up").code == 0
+
+    @pytest.mark.parametrize(
+        ("name", "approvals"),
+        [
+            pytest.param("prod.pem", ["needed"], id="secret-looking-name"),
+            pytest.param("notes.md", ["needed", "session"], id="plain-name"),
+        ],
+    )
+    def test_sync_of_newly_tracked_name_uses_grant_only_when_it_is_plain(
+        self, harness: Harness, name: str, approvals: list[str]
+    ) -> None:
+        """The request ``sync`` writes for a new tracked file is covered, unless the name looks secret."""
+        _grant(harness)
+        assert (harness.call("up").code, harness.call("sync").code) == (0, 0)
+        _commit(harness, name)
+        outcome = harness.call("sync")
+        assert (outcome.code, outcome.values("APPROVAL")) == (colab_run.Exit.REFUSED, approvals), outcome.text
+
     def test_later_decline_of_the_grant_revokes_it(self, harness: Harness) -> None:
         """The newest answer to the granting text decides, so a Decline to it ends the session grant."""
         _grant(harness)
@@ -274,6 +379,43 @@ class TestSessionGrant:
     def test_options_name_both_approvals(self, harness: Harness) -> None:
         """The question carries the once, session and decline options in that order."""
         assert colab_run.QUESTION_OPTIONS == ("Approve once", "Approve agent session", "Decline")
+
+
+def _remove_declined_request(ready: Harness, folder: Path) -> None:
+    """Decline a newer request, then delete its file."""
+    ready.call("request", "--run", "demo", "--hw", "T4", *DEFAULT_COMMANDS)
+    ready.answer(ready.newest_question(), "Decline")
+    (folder / "request-2.json").unlink()
+
+
+def _remove_limit_request(ready: Harness, folder: Path) -> None:
+    """Reach the runtime limit, then delete the request its stop wrote."""
+    ready.clock.now += 121 * 60
+    assert ready.call("sync").value("COLAB_FAIL") == "limit"
+    (folder / "request-2.json").unlink()
+
+
+def _copy_older_request_over_declined(ready: Harness, folder: Path) -> None:
+    """Decline a newer request, then put the older approved request's bytes in its file."""
+    ready.call("request", "--run", "demo", "--hw", "T4", *DEFAULT_COMMANDS)
+    ready.answer(ready.newest_question(), "Decline")
+    (folder / "request-2.json").write_bytes((folder / "request-1.json").read_bytes())
+
+
+@pytest.mark.parametrize("listing", [pytest.param(("a", "b"), id="a-first"), pytest.param(("b", "a"), id="b-first")])
+def test_equally_old_transcripts_are_judged_in_one_order(harness: Harness, listing: tuple[str, str]) -> None:
+    """Two project folders can hold one session id; folder order must not decide which approval record is read."""
+    host = harness.host([])
+    found = {name: harness.config / "projects" / name / "session-1.jsonl" for name in listing}
+    for path in found.values():
+        path.parent.mkdir(parents=True)
+        path.write_text("", encoding="utf-8")
+        os.utime(path, ns=(_SAME_NS, _SAME_NS))
+
+    with mock.patch.object(Path, "glob", autospec=True, return_value=iter(found.values())):
+        judged = colab_approval._transcript(host)
+
+    assert judged == found["b"]
 
 
 class TestTranscriptApproval:
@@ -364,30 +506,20 @@ class TestTranscriptApproval:
         assert harness.fake.calls == []
 
     @pytest.mark.parametrize(
-        "route",
+        "tamper",
         [
-            pytest.param("declined-request-removed", id="declined-request-removed"),
-            pytest.param("limit-request-removed", id="limit-request-removed"),
-            pytest.param("older-request-copied-over", id="older-request-copied-over"),
+            pytest.param(_remove_declined_request, id="declined-request-removed"),
+            pytest.param(_remove_limit_request, id="limit-request-removed"),
+            pytest.param(_copy_older_request_over_declined, id="older-request-copied-over"),
         ],
     )
-    def test_superseded_approval_stays_ended(self, ready: Harness, route: str) -> None:
+    def test_superseded_approval_stays_ended(self, ready: Harness, tamper: Callable[[Harness, Path], None]) -> None:
         """Removing or replacing the newest request file never revives the approval that request ended.
 
         A Decline, or the request a reached limit writes, ends the earlier approval; one file deleted or copied under
         ``.temp/`` must not continue upload and spend, nor restart the spend limits.
         """
-        folder = ready.repo / ".temp" / "colab" / "demo"
-        if route == "limit-request-removed":
-            ready.clock.now += 121 * 60
-            assert ready.call("sync").value("COLAB_FAIL") == "limit"
-        else:
-            ready.call("request", "--run", "demo", "--hw", "T4", *DEFAULT_COMMANDS)
-            ready.answer(ready.newest_question(), "Decline")
-        if route == "older-request-copied-over":
-            (folder / "request-2.json").write_bytes((folder / "request-1.json").read_bytes())
-        else:
-            (folder / "request-2.json").unlink()
+        tamper(ready, ready.repo / ".temp" / "colab" / "demo")
         outcome = ready.call("up")
         assert (outcome.code, outcome.value("APPROVAL")) == (colab_run.Exit.REFUSED, "changed")
         assert len(ready.fake.commands("new")) == 1
@@ -468,6 +600,102 @@ class TestTranscriptApproval:
         assert harness.fake.calls == []
 
 
+#: More nesting than the JSON parser's stack holds, so parsing ends in ``RecursionError``.
+_DEEP = b"[" * 100_000
+
+#: Damaged transcript lines that may hold a newer answer, or the question it answers.
+_MAY_ANSWER = pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param(b'{"type":"user","message":{"content":[{"type":"tool_result","tool_use', id="cut-answer"),
+        pytest.param(b'{"type":"user","message":{"content":[{"tool_use_id":"toolu_1","ty', id="cut-after-call-id"),
+        pytest.param(b'toolu_1"}]},"toolUseResult":{"answers":{"Colab run"', id="answer-without-its-start"),
+        pytest.param(b'{"message":{"content":[{"type":"tool_use","name":"AskUserQuestion","inp', id="cut-question"),
+        pytest.param(b'{"message":{"content":[{"type":"tool_result","content":' + _DEEP, id="nested-too-deep"),
+        pytest.param(b'[{"type":"tool_result","tool_use_id":"toolu_1"}]', id="no-object"),
+    ],
+)
+
+#: Damaged transcript lines that show neither an answer nor a question.
+_NO_ANSWER = pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param(b'{"type":"assistant","message":{"content":[{"type":"text","text":"Allo', id="cut-text"),
+        pytest.param(b'{"type":"progress","data":{"elapsed', id="cut-progress"),
+        pytest.param(b'{"type":"progress","data":' + _DEEP, id="nested-too-deep"),
+        pytest.param(b"", id="blank"),
+        pytest.param(b"[]", id="no-object"),
+    ],
+)
+
+
+def _append(harness: Harness, line: bytes) -> None:
+    """Add one raw line to the session transcript."""
+    with harness.transcript.open("ab") as handle:
+        handle.write(line + b"\n")
+
+
+class TestDamagedTranscript:
+    """A transcript line that cannot be read ends an earlier approval only when it may hold a newer answer."""
+
+    @_MAY_ANSWER
+    def test_line_that_may_answer_ends_approval(self, harness: Harness, line: bytes) -> None:
+        """The approval before such a line no longer counts; a new answer after it does."""
+        harness.approve()
+        _append(harness, line)
+        refused = harness.call("up")
+        assert (refused.code, refused.value("APPROVAL")) == (colab_run.Exit.REFUSED, "invalid"), refused.text
+        assert refused.values("NEXT") == ["ask"]
+        assert harness.fake.commands("new") == []
+        harness.answer(harness.newest_question())
+        assert harness.call("up").code == 0
+
+    @_NO_ANSWER
+    def test_line_without_answer_keeps_approval(self, harness: Harness, line: bytes) -> None:
+        """Damage elsewhere in the transcript costs the user no second question."""
+        harness.approve()
+        _append(harness, line)
+        outcome = harness.call("up")
+        assert outcome.code == 0, outcome.text
+
+    @_MAY_ANSWER
+    def test_line_that_may_answer_ends_session_grant(self, harness: Harness, line: bytes) -> None:
+        """A later request is asked when the line may hold the answer that revoked the grant."""
+        _grant(harness)
+        _append(harness, line)
+        outcome = harness.call("request", "--run", "demo", "--hw", "T4", *DEFAULT_COMMANDS)
+        assert "APPROVAL=session" not in outcome.lines
+        refused = harness.call("up")
+        assert (refused.code, refused.value("APPROVAL")) == (colab_run.Exit.REFUSED, "missing"), refused.text
+
+    @_NO_ANSWER
+    def test_line_without_answer_keeps_session_grant(self, harness: Harness, line: bytes) -> None:
+        """A grant still covers a later request beside damage that holds no answer."""
+        _grant(harness)
+        _append(harness, line)
+        outcome = harness.call("request", "--run", "demo", "--hw", "T4", *DEFAULT_COMMANDS)
+        assert "APPROVAL=session" in outcome.lines
+        assert harness.call("up").code == 0
+
+    def test_decline_cut_short_ends_approval(self, harness: Harness) -> None:
+        """A Decline whose own line lost its end does not bring back the Approve before it."""
+        harness.approve()
+        harness.answer(harness.newest_question(), "Decline")
+        harness.transcript.write_bytes(harness.transcript.read_bytes()[:-60] + b"\n")
+        outcome = harness.call("up")
+        assert (outcome.code, outcome.value("APPROVAL")) == (colab_run.Exit.REFUSED, "invalid"), outcome.text
+        assert harness.fake.commands("new") == []
+
+    def test_decline_stays_a_decline_before_damage(self, harness: Harness) -> None:
+        """A line that cannot be read never turns the user's Decline into another question."""
+        harness.approve()
+        harness.answer(harness.newest_question(), "Decline")
+        _append(harness, b'{"type":"user","message":{"content":[{"type":"tool_result"')
+        outcome = harness.call("up")
+        assert outcome.value("APPROVAL") == "declined"
+        assert outcome.values("NEXT") == ["report-and-stop"]
+
+
 class TestRecordSchema:
     """Records with an unknown schema version are refused."""
 
@@ -496,7 +724,14 @@ _ENV_BYTES = b"TOKEN=abcdefghijkl\n"
 class TestUploadScope:
     """What an approved upload may carry: never the run's env key, the exact env file named, deleted paths left out."""
 
-    def test_hard_link_to_env_key_is_never_deployed(self, harness: Harness) -> None:
+    @pytest.mark.parametrize(
+        "step",
+        [
+            pytest.param(("sync",), id="sync"),
+            pytest.param(("preflight", "--include", "inputs", "--env-file", ".env.colab"), id="preflight"),
+        ],
+    )
+    def test_hard_link_to_env_key_is_never_deployed(self, harness: Harness, step: tuple[str, ...]) -> None:
         """A hard link to the run's env key inside an approved directory include refuses the sync and preflight."""
         (harness.repo / ".env.colab").write_bytes(_ENV_BYTES)
         inputs = harness.repo / "inputs"
@@ -506,12 +741,10 @@ class TestUploadScope:
         key = harness.repo / ".temp" / "colab" / "demo" / "env-key"
         os.link(key, inputs / "alias")
 
-        synced = harness.call("sync")
-        checked = harness.call("preflight", "--include", "inputs", "--env-file", ".env.colab")
+        outcome = harness.call(*step)
 
-        for outcome in (synced, checked):
-            assert (outcome.code, outcome.value("REFUSED")) == (colab_run.Exit.REFUSED, "local-artifact"), outcome.text
-            assert "inputs/alias" in outcome.text
+        assert (outcome.code, outcome.value("REFUSED")) == (colab_run.Exit.REFUSED, "local-artifact"), outcome.text
+        assert "inputs/alias" in outcome.text
         assert key.read_bytes() not in harness.fake.remote.values()
 
     def test_env_file_that_is_hard_link_to_env_key_is_refused(self, harness: Harness) -> None:
@@ -528,15 +761,14 @@ class TestUploadScope:
         "tracked",
         [
             pytest.param(".enva", id="glob-matches-tracked"),
-            pytest.param(None, id="alone"),
+            pytest.param("unrelated.txt", id="glob-matches-nothing-tracked"),
         ],
     )
-    def test_env_file_checks_name_exact_file(self, harness: Harness, tracked: str | None) -> None:
+    def test_env_file_checks_name_exact_file(self, harness: Harness, tracked: str) -> None:
         """An ignored env file named with glob characters is accepted, whatever other files the glob would match."""
         gitignore = harness.repo / ".gitignore"
         gitignore.write_text(gitignore.read_text(encoding="utf-8") + ".env\\[ab\\]\n", encoding="utf-8")
-        if tracked is not None:
-            (harness.repo / tracked).write_text("PUBLIC=1\n", encoding="utf-8")
+        (harness.repo / tracked).write_text("PUBLIC=1\n", encoding="utf-8")
         git(harness.repo, "add", "-A")
         git(harness.repo, "commit", "-q", "-m", "env names")
         (harness.repo / ".env[ab]").write_bytes(_ENV_BYTES)

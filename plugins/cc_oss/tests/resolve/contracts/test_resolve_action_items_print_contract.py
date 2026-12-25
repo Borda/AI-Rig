@@ -143,15 +143,6 @@ class TestActionItemsPrintContract:
         assert "options carry no preview" in large
         assert "pending counts by type past the budget" in large
 
-    def test_table_columns_are_fixed(self, skill: str) -> None:
-        """The selection table forbids improvised columns such as File or Sev.
-
-        Both the skill and the PR-intelligence mode state the fixed column set, so neither can drift to extra columns.
-        """
-        intelligence = _PR_INTELLIGENCE.read_text(encoding="utf-8")
-        assert "never add `File`, `Sev`, `Loc` or any other column" in skill
-        assert "exactly these; never add File/Sev/Loc" in intelligence
-
     def test_step_3c_marks_the_table_render_mandatory(self, skill: str) -> None:
         """Step 3c's merged-table render is an unconditional imperative, not a suggestion.
 

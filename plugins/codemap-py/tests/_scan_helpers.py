@@ -7,10 +7,13 @@ instead of repeating it per file.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import subprocess
 import sys
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -19,6 +22,26 @@ import pytest
 IGNORE_RUNNER_THREAD_FORK_WARNING = pytest.mark.filterwarnings(
     r"ignore:This process \(pid=\d+\) is multi-threaded, use of fork\(\) may lead to deadlocks:DeprecationWarning"
 )
+
+
+def load_script(path: Path, name: str, *, register: bool = False) -> ModuleType:
+    """Import a plugin script by file path under a private module name.
+
+    Hook and ``bin/`` file names may carry hyphens or no extension, so an ``import`` statement cannot reach them.
+
+    Args:
+        path: The script file.
+        name: Module name to load it under.
+        register: Also publish it in ``sys.modules``, which dataclasses and enums need to resolve annotations.
+    """
+    spec = importlib.util.spec_from_file_location(name, path, loader=SourceFileLoader(name, str(path)))
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    if register:
+        sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 def run_git(root: Path, *args: str) -> None:

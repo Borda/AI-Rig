@@ -52,10 +52,12 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import re
 import subprocess
 import sys
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -107,6 +109,9 @@ _DEFAULT_INSTALLED_PLUGINS_JSON = Path.home() / ".claude" / "plugins" / "install
 #: Guard against pathological inputs that would exhaust heap memory when read
 #: in one shot. 10 MB is well above any realistic Markdown / agent file.
 _MAX_FILE_SIZE = 10 * 1024 * 1024
+
+#: Deepest Markdown file scanned, in path parts below its plugin directory.
+_MAX_DEPTH = 10
 
 
 def get_active_install_paths(installed_plugins_json: Path) -> dict[str, Path]:
@@ -399,6 +404,25 @@ def _resolve_computed_abs(var: str, filename: str, plugins_dir: Path) -> str | N
     return resolved.as_posix()
 
 
+def _read_bounded(md_file: Path) -> str | None:
+    """Return a file's text, or ``None`` for a deleted file, a directory or one larger than ``_MAX_FILE_SIZE``.
+
+    Raises:
+        OSError: The file exists but cannot be read.
+    """
+    try:
+        if md_file.is_dir() or md_file.stat().st_size > _MAX_FILE_SIZE:
+            return None
+        return md_file.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return None
+
+
+def _plugin_markdown(plugin_dir: Path) -> Iterator[Path]:
+    """Yield a plugin's Markdown files, skipping any nested more than ``_MAX_DEPTH`` path parts below it."""
+    return (path for path in plugin_dir.rglob("*.md") if len(path.relative_to(plugin_dir).parts) <= _MAX_DEPTH)
+
+
 def extract_path_refs(md_file: Path, plugin: str, plugins_dir: Path) -> list[PathRef]:
     """Extract all computed path references from a single .md file.
 
@@ -412,11 +436,8 @@ def extract_path_refs(md_file: Path, plugin: str, plugins_dir: Path) -> list[Pat
     Returns:
         List of PathRef objects for each unique path reference found.
     """
-    try:
-        if md_file.stat().st_size > _MAX_FILE_SIZE:
-            return []
-        text = md_file.read_text(encoding="utf-8", errors="replace")
-    except OSError:
+    text = _read_bounded(md_file)
+    if text is None:
         return []
 
     refs: list[PathRef] = []
@@ -447,18 +468,11 @@ def extract_path_refs(md_file: Path, plugin: str, plugins_dir: Path) -> list[Pat
         _add(m.group(0).strip('"'), resolved, basename, RefType.COMPUTED_REL)
 
     # Pattern 2: $VAR/file (but skip bin/ scripts — covered by R3)
-    for m in _COMPUTED_ABS_RE.finditer(text):
-        var, fname = m.group(1), m.group(2)
-        if var in _VAR_ROOTS:
-            resolved = _resolve_computed_abs(var, fname, plugins_dir)
-            _add(m.group(0).strip('"'), resolved, fname, RefType.COMPUTED_ABS)
-
     # Pattern 4: Read "$VAR/file" (explicit Read calls — same resolution as pattern 2)
-    for m in _READ_VAR_RE.finditer(text):
-        var, fname = m.group(1), m.group(2)
-        if var in _VAR_ROOTS:
-            resolved = _resolve_computed_abs(var, fname, plugins_dir)
-            _add(m.group(0).strip('"'), resolved, fname, RefType.COMPUTED_ABS)
+    for pattern in (_COMPUTED_ABS_RE, _READ_VAR_RE):
+        for m in pattern.finditer(text):
+            var, fname = m.group(1), m.group(2)
+            _add(m.group(0).strip('"'), _resolve_computed_abs(var, fname, plugins_dir), fname, RefType.COMPUTED_ABS)
 
     # Pattern 5: hardcoded plugins/<plugin>/... paths
     for m in _HARDCODED_RE.finditer(text):
@@ -498,11 +512,8 @@ def extract_bin_refs(md_file: Path, plugin: str) -> list[tuple[str, str, str, bo
         ...     result[0][1], result[0][2], result[0][3]
         ('foundry', 'health_sentinel.py', False)
     """
-    try:
-        if md_file.stat().st_size > _MAX_FILE_SIZE:
-            return []
-        text = md_file.read_text(encoding="utf-8", errors="replace")
-    except OSError:
+    text = _read_bounded(md_file)
+    if text is None:
         return []
 
     results: list[tuple[str, str, str, bool]] = []
@@ -757,7 +768,23 @@ def run_computed_path_duality(
             md_files.extend(plugin_dir.glob(pattern))
 
         for md_file in sorted(md_files):
-            for ref in extract_path_refs(md_file, plugin, plugins_dir):
+            try:
+                refs = extract_path_refs(md_file, plugin, plugins_dir)
+            except OSError as error:
+                findings.append(
+                    R1Finding(
+                        severity=Severity.FAIL,
+                        source_file=str(md_file),
+                        raw_expr="",
+                        resolved_local="",
+                        exists_locally=False,
+                        installed_versions=[],
+                        exists_installed=False,
+                        message=f"R1-FAIL: {md_file} — cannot read: {error}",
+                    )
+                )
+                continue
+            for ref in refs:
                 finding = _check_ref_installed_state(ref, _resolve_target_plugin(ref), cache_dir, active_install_paths)
                 if finding is not None:
                     findings.append(finding)
@@ -768,25 +795,6 @@ def run_computed_path_duality(
 # ---------------------------------------------------------------------------
 # Check R2
 # ---------------------------------------------------------------------------
-
-
-def collect_all_md_basenames_in_skill_dirs(plugin_dir: Path) -> dict[str, list[str]]:
-    """Return a map of basename → [absolute_path] for all .md files in skill subdirs and agents/.
-
-    Args:
-        plugin_dir: Plugin root directory.
-
-    Returns:
-        Dict mapping filename basename to list of full path strings.
-    """
-    result: dict[str, list[str]] = {}
-    for md_file in plugin_dir.glob("skills/**/*.md"):
-        bn = md_file.name
-        result.setdefault(bn, []).append(str(md_file))
-    for md_file in plugin_dir.glob("agents/*.md"):
-        bn = md_file.name
-        result.setdefault(bn, []).append(str(md_file))
-    return result
 
 
 def is_basename_grep_visible(basename: str, plugin_dir: Path) -> bool:
@@ -814,21 +822,11 @@ def is_basename_grep_visible(basename: str, plugin_dir: Path) -> bool:
         ...     is_basename_grep_visible("upgrade.md", p)
         True
     """
-    for md_file in plugin_dir.rglob("*.md"):
-        try:
-            depth = len(md_file.relative_to(plugin_dir).parts)
-        except ValueError:
-            depth = 0
-        if depth > 10:
-            continue
-        try:
-            if md_file.stat().st_size > _MAX_FILE_SIZE:
-                continue
-            text = md_file.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        if basename in text:
-            return True
+    for md_file in _plugin_markdown(plugin_dir):
+        # An unreadable file proves no mention, so the orphan warning stands; R3 reads the same files and names it.
+        with contextlib.suppress(OSError):
+            if basename in (_read_bounded(md_file) or ""):
+                return True
     return False
 
 
@@ -990,14 +988,24 @@ def run_bin_ref_integrity(
             continue
         plugin = plugin_dir.name
 
-        for md_file in sorted(plugin_dir.rglob("*.md")):
+        for md_file in sorted(_plugin_markdown(plugin_dir)):
             try:
-                depth = len(md_file.relative_to(plugin_dir).parts)
-            except ValueError:
-                depth = 0
-            if depth > 10:
+                refs = extract_bin_refs(md_file, plugin)
+            except OSError as error:
+                findings.append(
+                    R3Finding(
+                        severity=Severity.FAIL,
+                        source_file=str(md_file),
+                        script_name="",
+                        plugin=plugin,
+                        local_path="",
+                        exists_locally=False,
+                        exists_installed=False,
+                        message=f"R3-FAIL: {md_file} — cannot read: {error}",
+                    )
+                )
                 continue
-            for source_file, bin_plugin, script_name, explicit_plugin in extract_bin_refs(md_file, plugin):
+            for source_file, bin_plugin, script_name, explicit_plugin in refs:
                 key = (bin_plugin, script_name)
                 if key in seen:
                     continue

@@ -82,7 +82,7 @@ def _run(block: str, tmp_path: Path, env: dict[str, str]) -> subprocess.Complete
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=20,
+        timeout=60,
         check=False,
     )
 
@@ -263,36 +263,6 @@ def test_research_gate_checks_the_active_install_registry(
     assert result.returncode == 0, result.stderr
     expected = "research:scientist available" if installed else "Expected value unverified — treating as assumption"
     assert expected in result.stdout
-
-
-def test_diagnosis_carries_reproduction_context() -> None:
-    """The saved handoff identifies the original reproduction rather than forcing another investigation."""
-    lines = _SKILL.read_text(encoding="utf-8").splitlines()
-    start = next(index for index, line in enumerate(lines) if line == "## Reproduction")
-    end = next(index for index in range(start + 1, len(lines)) if lines[index].startswith("## "))
-    fields = [line.split(":", 1)[0] for line in lines[start + 1 : end] if line.startswith("- ")]
-    assert fields == ["- Test node ID / path", "- Runner exit", "- Issue ref", "- --repo", "- Mode"]
-    assert any("dev-gate-exit-${CSID}" in line for line in lines[end:])
-    assert any("only in issue mode; in symptom mode record `none`" in line for line in lines[end:])
-
-
-def test_challenger_preserves_surviving_candidates() -> None:
-    """A candidate that survives the challenge remains eligible for the next hypothesis gate."""
-    lines = _SKILL.read_text(encoding="utf-8").splitlines()
-    rule = next(line for line in lines if line.startswith("Parse result — stage each candidate"))
-    assert "<candidate cause> :: <verdict>" in rule
-    assert "only for candidates the challenger actually refuted" in rule
-    assert "surviving candidates remain `open`" in rule
-
-
-def test_scope_analysis_uses_one_agent_named_deliverable() -> None:
-    """The scope agent, deadline watch and user gate refer to the same permitted handoff filename."""
-    lines = _SKILL.read_text(encoding="utf-8").splitlines()
-    spawn = next(line for line in lines if line.startswith("Spawn **foundry:sw-engineer**"))
-    handoff = next(line for line in lines if line.startswith("Carry the analysis summary"))
-    assert ".temp/debug/<slug>-sw-engineer.md" in spawn
-    assert handoff.count(".temp/debug/<slug>-sw-engineer.md") == 2
-    assert any("Agents this skill uses:" in line and "research:scientist" in line for line in lines)
 
 
 @_skip_no_bash

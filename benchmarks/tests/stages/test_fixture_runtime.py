@@ -9,6 +9,7 @@ import shutil
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 from _bench_codex import fixture_runtime
@@ -228,9 +229,8 @@ class TestFixtureRuntime:
             fixture_runtime.validate_fixture_runtime(scanned_files.source_root, scanned_files.index_path, coordinate)
 
     @pytest.mark.integration
-    def test_admits_windows_normalized_root_key(
-        self, scanned_files: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @mock.patch.object(fixture_runtime, "os", SimpleNamespace(name="nt"))
+    def test_admits_windows_normalized_root_key(self, scanned_files: SimpleNamespace, tmp_path: Path) -> None:
         """Use Codemap's Windows separator and case normalization for resolved root digests."""
         root = tmp_path / "MiXeD-Straße"
         shutil.copytree(scanned_files.source_root, root)
@@ -240,7 +240,6 @@ class TestFixtureRuntime:
         payload["scan_root_key"] = hashlib.sha256(identity.encode("utf-8")).hexdigest()
         index_path.write_bytes(json.dumps(payload).encode("utf-8"))
         coordinate = _fixture_runtime_coordinate(root, index_path)
-        monkeypatch.setattr(fixture_runtime, "os", SimpleNamespace(name="nt"), raising=False)
 
         admitted = fixture_runtime.validate_fixture_runtime(root, index_path, coordinate)
 

@@ -38,8 +38,7 @@ Resolution rules:
   lock state — a read-only or shared mount, or a sandbox that must grant write to
   the gate without granting it beside the index. One index per override directory:
   two projects pointed at the same one share a registry mutex and serialise against
-  each other for no reason;
-- ``split_index_roots`` is reported when two environments resolve different index paths.
+  each other for no reason.
 """
 
 from __future__ import annotations
@@ -61,8 +60,6 @@ _CLAUDE_CACHE_GLOB = "borda-ai-rig/codemap-py/*"
 
 #: Diagnostic code reported when the index at the resolved path was built for a different project root.
 INDEX_ROOT_COLLISION = "index_root_collision"
-#: Diagnostic code reported when two runtime environments resolve to different index paths.
-SPLIT_INDEX_ROOTS = "split_index_roots"
 
 #: Sentinel marking an override argument as not passed, so an explicit None remains distinguishable.
 _UNSET = object()
@@ -371,34 +368,6 @@ def resolve_index(
     )
 
 
-def diagnose_split_index_roots(path_a: Path, path_b: Path) -> Diagnostic | None:
-    """Return a ``split_index_roots`` diagnostic when two paths disagree.
-
-    ``codemap-py integrate audit`` uses this to report — never to reconcile —
-    when two runtime environments resolve different index paths.
-
-    Args:
-        path_a: Index path resolved in the first environment.
-        path_b: Index path resolved in the second environment.
-
-    Returns:
-        A :class:`Diagnostic` when the paths differ, else ``None``.
-
-    Examples:
-        >>> diagnose_split_index_roots(Path("/a/i.json"), Path("/a/i.json")) is None
-        True
-        >>> diagnose_split_index_roots(Path("/a/i.json"), Path("/b/i.json")).code
-        'split_index_roots'
-    """
-    if path_a == path_b:
-        return None
-    return Diagnostic(
-        SPLIT_INDEX_ROOTS,
-        "runtime environments resolve different index paths; not reconciling",
-        {"path_a": str(path_a), "path_b": str(path_b)},
-    )
-
-
 def _is_plausible_plugin_dir(path: Path) -> bool:
     """Return whether *path* is a bounded, marker-bearing plugin directory.
 
@@ -437,37 +406,7 @@ def resolve_plugin_root(explicit: str | None) -> Path | None:
     cache = Path.home() / ".claude" / "plugins" / "cache"
     candidates = sorted(
         cache.glob(_CLAUDE_CACHE_GLOB),
-        key=lambda candidate: candidate.stat().st_mtime if candidate.exists() else 0.0,
+        key=lambda candidate: (candidate.stat().st_mtime if candidate.exists() else 0.0, candidate.name),
         reverse=True,
     )
     return candidates[0] if candidates else None
-
-
-def derive_cache_root(plugin_root: Path) -> Path:
-    """Return the Claude plugin cache root containing *plugin_root*'s identity.
-
-    Args:
-        plugin_root: A resolved ``.../<plugin>/<version>`` directory.
-
-    Returns:
-        The enclosing cache root, two parent levels above the plugin root.
-    """
-    return plugin_root.parent.parent
-
-
-def detect_dual_identity(cache_base: Path | None = None) -> str | None:
-    """Detect simultaneous legacy ``codemap`` and current ``codemap-py`` installs.
-
-    Args:
-        cache_base: Optional Claude plugin-cache directory. Defaults to the
-            current user's cache location.
-
-    Returns:
-        ``"dual_plugin_identity"`` when both names are present, otherwise
-        ``None``.
-    """
-    cache = cache_base or Path.home() / ".claude" / "plugins" / "cache"
-    legacy_glob = _CLAUDE_CACHE_GLOB.replace("codemap-py", "codemap")
-    if any(cache.glob(_CLAUDE_CACHE_GLOB)) and any(cache.glob(legacy_glob)):
-        return "dual_plugin_identity"
-    return None

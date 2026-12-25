@@ -57,6 +57,7 @@ if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
 from _path_executable import find_on_path  # noqa: E402
+from _report_io import replace_private_file  # noqa: E402
 from _sentinel_io import sentinel_dir  # noqa: E402
 from resolve_skill_subdir import resolve as resolve_subdir  # noqa: E402
 from write_skill_contract import main as write_skill_contract  # noqa: E402
@@ -168,7 +169,7 @@ def probe_tool(name: str, *, state_dir: Path) -> bool:
         return False
     try:
         state_dir.mkdir(parents=True, exist_ok=True)
-        _write_fresh(marker, str(int(time.time())))
+        replace_private_file(marker, str(int(time.time())))
     except OSError:
         pass
     return True
@@ -225,25 +226,11 @@ def _state_dir_problem() -> str:
     return ""
 
 
-def _write_fresh(path: Path, text: str) -> None:
-    """Write ``text`` to ``path`` by replacing the name, never writing through whatever the name points at.
-
-    A sentinel that is already a symlink (or a hard link) to another file is replaced by a fresh regular file, so the
-    file it pointed at keeps its content.
-    """
-    staging = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    staging.unlink(missing_ok=True)
-    fd = os.open(staging, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(text)
-    os.replace(staging, path)
-
-
 def write_state(values: dict[str, str]) -> Path:
     """Write the session sentinels the later audit steps read back."""
     state_dir = _private_dir(_temp_base() / f"audit-state-{_session_token()}")
     for name, value in values.items():
-        _write_fresh(state_dir / name, f"{value}\n")
+        replace_private_file(state_dir / name, f"{value}\n")
     return state_dir
 
 
@@ -267,6 +254,21 @@ def _bind_arguments(argv: list[str]) -> list[str]:
     return bound
 
 
+def _flag_problem(state: dict[str, bool], scope: str) -> str:
+    """Return why the parsed flags cannot be combined, or an empty string."""
+    if state["upgrade"] and (state["adversarial"] or state["efficiency"]):
+        return "--upgrade is mutually exclusive with --adversarial and --efficiency"
+    if state["consolidate"] and (state["upgrade"] or state["adversarial"] or state["efficiency"]):
+        return "--consolidate is standalone: mutually exclusive with --upgrade, --adversarial and --efficiency"
+    unknown = [token for token in scope.split() if token.startswith("-")]
+    if state["consolidate"] and unknown:
+        # The consolidate dispatch skips the skill's own unknown-flag question, and a stray token would reach the scope.
+        return f"--consolidate got unknown flag(s): {' '.join(unknown)} — re-invoke with supported flags only"
+    if state["measured"] and not state["efficiency"]:
+        return "--measured only adds measured evidence to --efficiency; pass both"
+    return ""
+
+
 def main() -> int:
     """Parse /foundry:audit arguments and prepare its run state."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -276,19 +278,8 @@ def main() -> int:
 
     state, keep_items, scope = parse_arguments(args.arguments)
 
-    if state["upgrade"] and (state["adversarial"] or state["efficiency"]):
-        print("! --upgrade is mutually exclusive with --adversarial and --efficiency")
-        return 1
-    if state["consolidate"] and (state["upgrade"] or state["adversarial"] or state["efficiency"]):
-        print("! --consolidate is standalone: mutually exclusive with --upgrade, --adversarial and --efficiency")
-        return 1
-    unknown = [token for token in scope.split() if token.startswith("-")]
-    if state["consolidate"] and unknown:
-        # The consolidate dispatch skips the skill's own unknown-flag question, and a stray token would reach the scope.
-        print(f"! --consolidate got unknown flag(s): {' '.join(unknown)} — re-invoke with supported flags only")
-        return 1
-    if state["measured"] and not state["efficiency"]:
-        print("! --measured only adds measured evidence to --efficiency; pass both")
+    if problem := _flag_problem(state, scope):
+        print(f"! {problem}")
         return 1
     if not (state["consolidate"] or state["local-mode"]) and not Path(args.claude_dir).is_dir():
         print("! BREAKING: .claude/ directory not found — nothing to audit")

@@ -20,7 +20,6 @@ End-to-end cases feed the real hook through a subprocess; pure scope-parsing cas
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import subprocess
@@ -30,14 +29,11 @@ from typing import ClassVar
 
 import join_avoidance as ja
 import pytest
+from _scan_helpers import load_script
 
 _HOOK = Path(__file__).parent.parent.parent / "hooks" / "log-tool-use.py"
 
-_SPEC = importlib.util.spec_from_file_location("codemap_log_tool_use", _HOOK)
-assert _SPEC
-assert _SPEC.loader
-_MODULE = importlib.util.module_from_spec(_SPEC)
-_SPEC.loader.exec_module(_MODULE)
+_MODULE = load_script(_HOOK, "codemap_log_tool_use")
 
 
 def _run(

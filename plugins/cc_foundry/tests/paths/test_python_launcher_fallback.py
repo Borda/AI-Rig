@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from _limits import HANG_LIMIT
 
 _SHELL = shutil.which("sh")
 _LAUNCHER = Path(__file__).resolve().parents[2] / "bin" / "python"
@@ -38,7 +39,7 @@ def test_py_only_host_preserves_arguments_input_and_failure(tmp_path: Path, name
         input="payload\n",
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=HANG_LIMIT,
         check=False,
     )
 

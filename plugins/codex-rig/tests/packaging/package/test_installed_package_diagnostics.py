@@ -17,6 +17,9 @@ TESTS_ROOT = Path(__file__).resolve().parents[2]
 TIMING_ENV = "CODEX_RIG_PACKAGE_TIMINGS"
 #: Bounds one child pytest run; sized for a loaded machine.
 CHILD_PYTEST_TIMEOUT = 90
+#: Longest wait for the probe worker to park. The stall below outlasts it, so a parked worker is still parked
+#: while its log is read.
+READY_TIMEOUT = 60
 #: Probe whose ``test_fast`` finishes at once, plus a fixture/helper that blocks until ``release`` appears.
 STALL_PROBE = (
     "from pathlib import Path\n"
@@ -24,7 +27,7 @@ STALL_PROBE = (
     "import pytest\n"
     "def wait_for_release():\n"
     "    Path('waiting').touch()\n"
-    "    deadline = time.monotonic() + 45\n"
+    "    deadline = time.monotonic() + 110\n"
     "    while not Path('release').exists() and time.monotonic() < deadline:\n"
     "        time.sleep(0.02)\n"
     "@pytest.fixture\ndef waiting_teardown():\n    yield\n    wait_for_release()\n"
@@ -87,7 +90,7 @@ def _wait_until_stalled(
 
     Progress is read from the flushed log file because Windows ``communicate()`` timeouts omit partial pipe output.
     """
-    deadline = time.monotonic() + 30
+    deadline = time.monotonic() + READY_TIMEOUT
     while True:
         progress = progress_path.read_text(encoding="utf-8", errors="replace")
         assert time.monotonic() < deadline, f"diagnostic workers never became ready:\n{progress}"

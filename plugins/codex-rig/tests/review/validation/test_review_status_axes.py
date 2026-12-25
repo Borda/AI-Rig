@@ -355,22 +355,40 @@ def _recovery(confidence: float, band: str) -> dict:
 
 
 @pytest.mark.parametrize(
-    ("confidence", "band"),
-    [pytest.param(0.7, "not-acceptable-failed", id="not-acceptable"), pytest.param(0.82, "very-questionable", id="vq")],
+    ("confidence", "band", "forced_failure", "wrong_band"),
+    [
+        pytest.param(
+            0.7,
+            "not-acceptable-failed",
+            "pass-confidence-not-acceptable",
+            "confidence-status-should-fail",
+            id="not-acceptable",
+        ),
+        pytest.param(
+            0.82,
+            "very-questionable",
+            "pass-confidence-very-questionable",
+            "confidence-status-should-be-very-questionable",
+            id="vq",
+        ),
+    ],
 )
-def test_confidence_alone_never_fails_a_current_review(writer: ModuleType, confidence: float, band: str) -> None:
+def test_confidence_alone_never_fails_a_current_review(
+    writer: ModuleType, confidence: float, band: str, forced_failure: str, wrong_band: str
+) -> None:
     """The writer keeps the band label but drops the forced failure when the status axes name the causes."""
     metadata = _recovery(confidence, band)
     writer.validate_confidence_recovery(
         metadata, confidence, writer.ResultStatus.PASS, [], confidence_gates_status=False
     )
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit) as forced:
         writer.validate_confidence_recovery(metadata, confidence, writer.ResultStatus.PASS, [])
+    assert forced.value.code == forced_failure
     with pytest.raises(SystemExit) as error:
         writer.validate_confidence_recovery(
             _recovery(confidence, "fair"), confidence, writer.ResultStatus.PASS, [], confidence_gates_status=False
         )
-    assert str(error.value.code).startswith("confidence-status-should")
+    assert error.value.code == wrong_band
 
 
 def test_skill_validator_confidence_gate_depends_on_axes(review_validator: ModuleType) -> None:

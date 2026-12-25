@@ -4,9 +4,13 @@ How well does `codemap-py` answer structural questions about Flask 3.1.0 compare
 
 Back to the [Codemap quick start](../../plugins/codemap-py/README.md#-quick-start) or the [index settings](../../plugins/codemap-py/docs/architecture.md#index-locations-non-git-roots-and-currency).
 
-## Rerun with codemap-py 0.48.4
+## Rerun with codemap-py 0.48.5
 
-<!-- gallery-record: codemap-py 0.48.4 -->
+<!-- gallery-record: codemap-py 0.48.5 -->
+
+On 2026-12-25 UTC, we rebuilt the index from the same Flask commit with a source checkout of this repository and CPython 3.12.16, then repeated all eight queries and twelve `rg` searches with ripgrep 16.0.0. All 83 modules indexed without degradation. The answers and completeness flags matched the 0.48.4 rerun, although parts of the indexer and the query code were simplified in between. The searches returned the line and file counts shown below. No Flask code ran.
+
+## Rerun with codemap-py 0.48.4
 
 On 2026-12-24 UTC, we rebuilt the index from the same Flask commit with a source checkout of this repository and CPython 3.12.16, then repeated all eight queries and twelve `rg` searches with ripgrep 16.0.0. All 83 modules indexed without degradation. The answers and completeness flags matched the 0.48.1 rerun, as expected: the releases in between changed permissions, packaging and documentation, not the indexer or the queries. The searches returned the line and file counts shown below. No Flask code ran.
 

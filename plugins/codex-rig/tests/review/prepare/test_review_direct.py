@@ -601,31 +601,46 @@ class TestDirectAssembly:
         assert read_json(run / "specialist-manifest.json")["schema_version"] == 10
 
     @pytest.mark.parametrize(
-        "damage",
+        ("damage", "refusal"),
         [
-            pytest.param(_drop_join_messages, id="join"),
-            pytest.param(_misaddress_join_messages, id="recipient"),
-            pytest.param(_replace_in_final("Reviewed:", "Skipped:"), id="coverage"),
+            pytest.param(_drop_join_messages, "review-direct-parent-join-missing:", id="join"),
+            pytest.param(_misaddress_join_messages, "review-direct-parent-join-missing:", id="recipient"),
             pytest.param(
-                _replace_in_final("Reviewed: widget.py", "Reviewed: widget.py unassigned \t"), id="path-suffix"
+                _replace_in_final("Reviewed:", "Skipped:"),
+                "review-direct-reported-coverage-incomplete:",
+                id="coverage",
             ),
-            pytest.param(_replace_in_final("Verification readiness: complete\n", ""), id="assessment"),
+            pytest.param(
+                _replace_in_final("Reviewed: widget.py", "Reviewed: widget.py unassigned \t"),
+                "review-direct-reported-coverage-incomplete:",
+                id="path-suffix",
+            ),
+            pytest.param(
+                _replace_in_final("Verification readiness: complete\n", ""),
+                "review-assessment-content-invalid:",
+                id="assessment",
+            ),
             pytest.param(
                 lambda parent, child: child[0]["payload"]["source"]["subagent"]["thread_spawn"].update(
                     parent_thread_id="other"
                 ),
+                "review-child-session-missing:",
                 id="parent",
             ),
-            pytest.param(lambda parent, child: child[1]["payload"].update(model="unexpected-model"), id="model"),
+            pytest.param(
+                lambda parent, child: child[1]["payload"].update(model="unexpected-model"),
+                "review-direct-model-effort-mismatch:",
+                id="model",
+            ),
         ],
     )
     def test_rejects_unverified_evidence(
-        self, evidence: tuple[Path, Path], damage: Callable[[list[dict], list[dict]], None]
+        self, evidence: tuple[Path, Path], damage: Callable[[list[dict], list[dict]], None], refusal: str
     ) -> None:
         """Independent lifecycle or source defects cannot become accepted specialist coverage.
 
         Each case breaks one link of the child evidence (join, recipient, coverage claim, assigned-path match,
-        assessment fields, parentage, or model) and assembly must fail without writing a manifest.
+        assessment fields, parentage, or model) and assembly must name that link and write no manifest.
         """
         run, home = evidence
         _edit_rollouts(home, damage)
@@ -633,6 +648,7 @@ class TestDirectAssembly:
         result = _assemble_direct(run, home)
 
         assert result.returncode != 0
+        assert refusal in result.stderr
         assert not (run / "specialist-manifest.json").exists()
 
     def test_rejects_changed_source(self, private_evidence: tuple[Path, Path]) -> None:
@@ -643,6 +659,7 @@ class TestDirectAssembly:
         result = _assemble_direct(run, home)
 
         assert result.returncode != 0
+        assert "review-direct-source-invalid:" in result.stderr
         assert not (run / "specialist-manifest.json").exists()
 
     def test_accepts_consistent_repeated_parent_context(self, evidence: tuple[Path, Path]) -> None:
@@ -772,8 +789,8 @@ class TestDirectDelivery:
     ) -> None:
         """A delivery for another message, a replayed token, or altered plaintext never binds parent and child.
 
-        The first encrypted delivery must match the dispatched message; a later copy of it is a replay, and plaintext
-        dispatch must stay exact.
+        A current plan dispatches a pointer, so each of these is refused because the parent's message is not that
+        pointer. The token itself decides only beside an audited task read, in ``test_direct_task_pointer.py``.
         """
         run, home = evidence
         _deliver_opaque(home, message, first_token, followup_token)
@@ -781,6 +798,7 @@ class TestDirectDelivery:
         result = _assemble_direct(run, home)
 
         assert result.returncode != 0
+        assert "review-direct-spawn-pointer-mismatch:" in result.stderr
         assert not (run / "specialist-manifest.json").exists()
 
 
@@ -1064,22 +1082,31 @@ class TestDirectRetry:
         assert "retry-already-completed" in _retry_direct(run, home, role).stderr
 
     @pytest.mark.parametrize(
-        "damage",
+        ("damage", "refusal"),
         [
-            pytest.param(lambda run, role: _change_source(run), id="source"),
-            pytest.param(lambda run, role: (run / "result.json").write_text("{}\n", encoding="utf-8"), id="promoted"),
+            pytest.param(
+                lambda run, role: _change_source(run),
+                "review-direct-partial-evidence-invalid:review-direct-source-invalid:",
+                id="source",
+            ),
+            pytest.param(
+                lambda run, role: (run / "result.json").write_text("{}\n", encoding="utf-8"),
+                "review-direct-promoted-retry-forbidden",
+                id="promoted",
+            ),
             pytest.param(
                 lambda run, role: (run / f"specialists/{role}.md").write_text(
                     (run / f"specialists/{role}.md").read_text(encoding="utf-8")
                     + "\nMissing: invented.py — unavailable\n",
                     encoding="utf-8",
                 ),
+                "review-direct-partial-evidence-invalid:review-direct-output-mismatch:",
                 id="forged-coverage",
             ),
         ],
     )
     def test_partial_retry_rejects_changed_or_ineligible_origin(
-        self, private_partial_run: SimpleNamespace, damage: Callable[[Path, str], object]
+        self, private_partial_run: SimpleNamespace, damage: Callable[[Path, str], object], refusal: str
     ) -> None:
         """Source changes, promoted results, and fabricated gap text cannot authorize replacement."""
         run, home, role = private_partial_run.run, private_partial_run.home, private_partial_run.role
@@ -1088,6 +1115,7 @@ class TestDirectRetry:
         rejected = _retry_direct(run, home, role)
 
         assert rejected.returncode != 0
+        assert refusal in rejected.stderr
         assert not (run / f"retry/{role}.json").exists()
 
     def test_partial_retry_does_not_refresh_for_another_partial_result(self, partial_run: SimpleNamespace) -> None:

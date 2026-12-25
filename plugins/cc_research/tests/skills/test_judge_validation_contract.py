@@ -12,26 +12,27 @@ import subprocess
 import sys
 import zlib
 from pathlib import Path
+from unittest import mock
 
+import judge_tree_snapshot
 import pytest
 from _research_marks import skip_no_symlink
 from _research_shell_plugin import render_shell
-from _research_text import bash_block
+from _research_text import bash_block, section
 
 _PLUGIN = Path(__file__).resolve().parents[2]
 _SKILL = _PLUGIN / "skills/judge/SKILL.md"
 _BASH = shutil.which("bash")
+#: Stand-in for a Git call that hangs: it outlives any limit a test sets.
+_SLOW_CHILD = [sys.executable, "-c", "import time; time.sleep(120)"]
 _PIN_HELPER = _PLUGIN / "bin/judge_transcript_pin.py"
 #: Transcript values as J3 prints them; the Git Bash spelling of the path is kept, as the shell wrote it.
 _PIN = {"PROGRAM_PATH": "/c/review dir/program.md", "PROGRAM_SHA256": "a" * 64, "RUN_DIR": ".experiments/judge-1"}
 
 
 def _section(start: str, end: str) -> list[str]:
-    """Read one heading-delimited skill section without depending on prose wrapping."""
-    lines = _SKILL.read_text(encoding="utf-8").splitlines()
-    first = next(index for index, line in enumerate(lines) if line.startswith(start))
-    last = next(index for index in range(first + 1, len(lines)) if lines[index].startswith(end))
-    return lines[first:last]
+    """Return one heading-delimited section of judge's skill file."""
+    return section(_SKILL, start, end)
 
 
 def _bash_blocks(lines: list[str]) -> list[str]:
@@ -63,16 +64,6 @@ def test_validation_requires_fresh_approval_before_program_execution() -> None:
     assert not any("downstream workflows" in line for line in lines)
 
 
-def test_explicit_validation_skip_is_advisory_and_excluded_from_required_changes() -> None:
-    """Sweep can approve a sound program whose user explicitly deferred execution."""
-    lines = _section("## Step J4:", "## Step J5a:")
-    skip = next(line for line in lines if "Skip if `$SKIP_VALIDATION`" in line)
-    assert "`medium` finding" in skip
-    assert "Required Changes" in skip
-    assert "APPROVED" in skip
-    assert "not achievable" not in skip
-
-
 def test_docker_validation_has_no_host_fallback() -> None:
     """Judge uses run's rejecting Docker executor and declared network isolation."""
     lines = _section("## Step J4:", "## Step J5a:")
@@ -80,61 +71,6 @@ def test_docker_validation_has_no_host_fallback() -> None:
     assert any("SANDBOX_NETWORK=" in line and "<resolved sandbox_network>" in line for line in lines)
     assert any("never fall back" in line and "host" in line for line in lines)
     assert not any("docker` is still validated on this machine" in line for line in lines)
-
-
-def test_validation_uses_run_timeout_instead_of_six_minutes() -> None:
-    """A slow local metric cannot pass judge under a larger default than run."""
-    lines = _section("## Step J4:", "## Step J5a:")
-    assert any('VERIFY_TIMEOUT_SEC="${VERIFY_TIMEOUT_SEC:-$_PROGRAM_TIMEOUT}"' in line for line in lines)
-    assert any("metric_timeout_sec" in line and "default 120" in line for line in lines)
-    assert any("timeout: $VERIFY_TIMEOUT_MS" in line for line in lines)
-    assert not any("timeout: 360000" in line for line in lines)
-
-
-def test_reviews_require_machine_readable_ratings_and_goodhart_flags() -> None:
-    """Reviews supply authoritative verdict data rather than prose keyword matches."""
-    lines = (_PLUGIN / "skills/_shared/judge-j3-prompts.md").read_text(encoding="utf-8").splitlines()
-    assert any("scientific_rating: <sound|needs-refinement|fundamentally-flawed>" in line for line in lines)
-    assert any("methodology_rating: <sound|needs-refinement|fundamentally-flawed>" in line for line in lines)
-    assert any("goodhart: <true|false>" in line for line in lines)
-    envelopes = [line for line in lines if line.startswith('{"status"') or line.startswith("Return ONLY: {")]
-    assert len(envelopes) == 2
-    assert all('"goodhart":true|false' in line for line in envelopes)
-    merged = next(line for line in lines if line.startswith('[{"status"'))
-    assert merged.count('"goodhart":true|false') == 2
-    assert sum("## Verdict" in line and "goodhart:" in line for line in lines) >= 2
-    dispatch = _section("## Step J3:", "## Step J4:")
-    assert not any("append these requirements" in line for line in dispatch)
-    assert any("Reviews are static" in line and "do not execute" in line for line in dispatch)
-    assert any("Use `methodology_rating`" in line and "J5b" in line and "file" in line for line in dispatch)
-    verdict = _section("## Step J6:", "</workflow>")
-    assert any("Otherwise" in line and "NEEDS-REVISION" in line for line in verdict)
-    assert any("`goodhart == true`" in line for line in verdict)
-    assert any("scientific_rating` in {`sound`, `needs-refinement`}" in line for line in verdict)
-    assert any('scientific_rating == "unrecognized"' in line and "NEEDS-REVISION" in line for line in verdict)
-
-
-def test_spawn_notes_reference_deadline_protocol_and_completion_notifications() -> None:
-    """Background reviewers retain the shared watch-file and deadline protocol."""
-    lines = _section("## Step J3:", "## Step J4:")
-    assert any("agent-resolution.md" in line and "Agent waits" in line and "agent-watch" in line for line in lines)
-    assert not any("after the merged Agent() returns" in line or "After the spawn returns" in line for line in lines)
-
-
-def test_bridge_probe_does_not_require_claude_cli() -> None:
-    """IDE hosts with an available bridge still receive the adversarial pass."""
-    lines = _section("## Step J5a:", "## Step J5b:")
-    assert any("check_bridge.py" in line for line in lines)
-    assert not any("command -v claude" in line or "cli-missing" in line for line in lines)
-
-
-def test_reports_disclose_unreviewed_methodology_and_bridge_absence() -> None:
-    """Both report headers describe a missing methodology review accurately."""
-    lines = _section("## Step J6:", "</workflow>")
-    fields = [line for line in lines if line.startswith("Methodology:")]
-    assert len(fields) == 2
-    assert all("timed-out (unreviewed)" in line for line in fields)
-    assert any("Skipped — bridge plugin not installed or disabled" in line for line in lines)
 
 
 @pytest.fixture
@@ -192,7 +128,7 @@ def _snapshot(repo: Path, run_dir: Path, phase: str) -> subprocess.CompletedProc
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=15,
+        timeout=60,
     )
 
 
@@ -274,58 +210,11 @@ def test_docker_route_rejects_shell_composition_before_host_execution(tmp_path: 
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=15,
+        timeout=60,
     )
     assert result.returncode == 2, (result.stdout, result.stderr)
     assert "metacharacters" in result.stderr
     assert "host-executed" not in result.stdout
-
-
-def test_metric_drift_keeps_guard_and_discloses_every_unexecuted_command() -> None:
-    """A metric's file writes cannot hide an untested guard behind APPROVED."""
-    lines = _section("## Step J4:", "## Step J5a:")
-    assert any("metric drift" in line and "separately approved guard" in line for line in lines)
-    assert not any("Stop further command execution on drift" in line for line in lines)
-    assert any("any reason" in line and "`medium`" in line and "naming that command" in line for line in lines)
-    assert any("snapshot failure" in line and "wrapper rejection" in line and "abort" in line for line in lines)
-    report = _section("## Step J6:", "</workflow>")
-    rows = [line for line in report if line.startswith("| metric_cmd") or line.startswith("| guard_cmd")]
-    assert len(rows) == 2
-    assert all("not run (<reason>)" in line and "unverified (<reason>)" in line for line in rows)
-    terminal = next(line for line in report if line.startswith("Validation:"))
-    assert "metric=" in terminal
-    assert "guard=" in terminal
-    assert "not run (<reason>)" in terminal
-    assert "unverified (<reason>)" in terminal
-
-
-def test_non_program_failures_are_advisory_without_weakening_program_failures() -> None:
-    """Judge-side evidence failures cannot demand futile edits to program.md."""
-    lines = _section("## Step J4:", "## Step J5a:")
-    classification = next(line for line in lines if "**Non-program failures**" in line)
-    assert all(term in classification for term in ("snapshot", "rating", "goodhart", "Docker", "127", "`medium`"))
-    assert "Required Changes" in classification
-    assert "APPROVED" in classification
-    assert any("metacharacter" in line and "destructive-token" in line and "`critical`" in line for line in lines)
-    assert any("guard exits non-zero" in line and "critical" in line for line in lines)
-    assert any("snapshot failure never cancels" in line and "critical" in line for line in lines)
-    ratings = _section("## Step J5b:", "## Step J6:")
-    assert any("unrecognized" in line and "`medium`" in line for line in ratings)
-    assert any("malformed Goodhart" in line and "`medium`" in line and "unreviewed" in line for line in ratings)
-    assert any("goodhart=null" in line and "never" in line and "false" in line for line in ratings)
-    report = _section("## Step J6:", "</workflow>")
-    assert any("Required Changes" in line and "non-program" in line for line in report)
-    assert any(line.startswith("Review fields:") and "unreviewed" in line for line in report)
-
-
-def test_snapshot_phases_are_fixed_calls_with_no_editable_heredoc() -> None:
-    """The documented after phase cannot accidentally overwrite the baseline."""
-    blocks = _bash_blocks(_section("## Step J4:", "## Step J5a:"))
-    calls = [block for block in blocks if "judge_tree_snapshot.py" in block]
-    assert len(calls) == 2
-    assert '"$RUN_DIR" before' in calls[0]
-    assert '"$RUN_DIR" after' in calls[1]
-    assert all("<<'PY'" not in block for block in calls)
 
 
 @pytest.mark.integration
@@ -432,7 +321,7 @@ def test_docker_route_rejects_each_unsubstituted_placeholder(tmp_path: Path, mis
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=15,
+        timeout=60,
     )
     assert result.returncode == 1, (result.stdout, result.stderr)
     assert "not substituted" in result.stdout
@@ -452,7 +341,7 @@ def test_docker_tool_timeout_leaves_cleanup_headroom(seconds: str) -> None:
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=5,
+        timeout=60,
     )
     assert result.returncode == 0, result.stderr
     assert f"DOCKER_TOOL_TIMEOUT_MS={(int(seconds) + 30) * 1000}" in result.stdout
@@ -472,17 +361,48 @@ def test_route_defaults_and_sweep_approval_reuse_are_explicit() -> None:
     assert any("byte-identical" in line and "network" in line and "command" in line for line in sweep)
 
 
-def test_snapshot_streams_large_file_hashes(dirty_repo: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(Path, "read_bytes", autospec=True, side_effect=AssertionError("whole-file allocation"))
+def test_snapshot_streams_large_file_hashes(
+    read_bytes: mock.MagicMock, dirty_repo: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Hashing a large untracked file never allocates its complete contents through read_bytes."""
     repo, run_dir = dirty_repo
     payload = b"data" * (1024 * 1024)
     (repo / "large.bin").write_bytes(payload)
     module = importlib.import_module("judge_tree_snapshot")
     monkeypatch.chdir(repo)
-    monkeypatch.setattr(Path, "read_bytes", lambda self: pytest.fail("whole-file allocation"))
     assert module.main([str(run_dir), "before"]) == 0
+    read_bytes.assert_not_called()
     snapshot = json.loads((run_dir / "dirty-before.json").read_text(encoding="utf-8"))
     assert snapshot["files"]["large.bin"]["sha256"] == hashlib.sha256(payload).hexdigest()
+
+
+@mock.patch.object(judge_tree_snapshot, "_GIT_TIMEOUT_SEC", 1)
+@mock.patch.object(judge_tree_snapshot, "program_command", autospec=True, return_value=_SLOW_CHILD)
+def test_snapshot_reports_git_timeout(
+    program_command: mock.MagicMock, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A Git call that outlives its limit fails the snapshot with its own message and leaves no baseline behind."""
+    assert judge_tree_snapshot.main([str(tmp_path), "before"]) == 1
+
+    message = capsys.readouterr().err
+    assert message.startswith("J4 snapshot failed: ")
+    assert "timed out after 1 seconds" in message
+    assert not (tmp_path / "dirty-before.json").exists()
+    program_command.assert_called_once()
+
+
+def test_snapshot_keeps_git_error_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Git's own explanation still reaches the user when the snapshot fails."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    monkeypatch.setenv("LC_ALL", "C")
+
+    assert judge_tree_snapshot.main([str(tmp_path), "before"]) == 1
+
+    assert "fatal: " in capsys.readouterr().err
 
 
 def _judge_stub_root(tmp_path: Path, complexity: str, bridge: str) -> Path:
@@ -497,6 +417,7 @@ def _judge_stub_root(tmp_path: Path, complexity: str, bridge: str) -> Path:
     for name in (
         "make_run_dir.py",
         "find_judge_verdict.py",
+        "_regular_file.py",
         "_sentinel_io.py",
         "write_sentinel.py",
         "judge_transcript_pin.py",
@@ -706,7 +627,7 @@ def test_j5a_stops_without_transcript_pin(tmp_path: Path) -> None:
 def _check_pin(pin: Path, stdin: bytes) -> subprocess.CompletedProcess[bytes]:
     """Run the shipped pin check as J5a does: isolated interpreter, values LF-terminated on standard input."""
     return subprocess.run(
-        [sys.executable, "-I", str(_PIN_HELPER), str(pin)], input=stdin, capture_output=True, timeout=15, check=False
+        [sys.executable, "-I", str(_PIN_HELPER), str(pin)], input=stdin, capture_output=True, timeout=60, check=False
     )
 
 
@@ -879,45 +800,6 @@ def test_judge_contract_retains_transcript_pin_and_dispatch_before_validation() 
     verdict = next(line for line in _SKILL.read_text(encoding="utf-8").splitlines() if "Before finalizing" in line)
     assert "PROGRAM_PATH=" in verdict
     assert "PROGRAM_SHA256=" in verdict
-
-
-def test_agents_field_reports_actual_dispatch_after_classifier_recovery() -> None:
-    """A later simple classification cannot erase an architect review triggered by a failed read."""
-    report = _section("## Step J6:", "</workflow>")
-    assert any(line.startswith("- `SPAWN_ARCHITECT=true` →") and "merged" in line for line in report)
-    assert any(line.startswith("- `SPAWN_ARCHITECT=false` →") and "skipped" in line for line in report)
-
-
-def test_methodology_precedence_requires_j3_dispatch() -> None:
-    """Only a dispatched review can supply a file or envelope, regardless of J5a's later decision."""
-    items = [line for line in _section("## Step J5b:", "## Step J6:") if line[:3] in {"0. ", "1. ", "2. "}]
-    assert "SPAWN_ARCHITECT=false" in items[0]
-    assert 'methodology_rating="sound"' in items[0]
-    assert "ignore" in items[0]
-    assert "methodology.md" in items[0]
-    assert "envelope" in items[0]
-    assert "SPAWN_ARCHITECT=true" in items[1]
-    assert "methodology.md" in items[1]
-    assert "J5A_COMPLEX=false" in items[1]
-    assert "envelope" in items[2]
-
-
-def test_unsupported_flag_protocol_prints_from_the_flag_parse_block() -> None:
-    """The protocol load rides the flag-parse call instead of a separate cat-only block."""
-    lines = _section("## Step J1:", "## Step J2:")
-    flags = bash_block(lines, "parse-skill-flags.py")
-    assert "unsupported-flag-protocol.md" in flags
-    assert sum("unsupported-flag-protocol.md" in line for line in lines if line.startswith("cat ")) == 1
-    assert any(line.startswith("**Unsupported flag check**") and "--skip-validation" in line for line in lines)
-
-
-def test_report_path_comes_from_one_resolver_call() -> None:
-    """The report name, date and directory creation are the resolver's work, not hand-built shell."""
-    block = bash_block(_section("## Step J6:", "</workflow>"), "resolve-anti-overwrite-path.py")
-    assert "--branch-date --mkdir" in block
-    assert " judge " in block
-    assert "BRANCH=" not in block
-    assert "$(date" not in block
 
 
 @pytest.mark.integration

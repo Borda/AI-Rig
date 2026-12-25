@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
-import sys
+from contextlib import ExitStack
 from pathlib import Path
 
 import merge_settings_permissions
 import pytest
 import settings_json
+from _limits import HANG_LIMIT
+from _lock_probe import LOCKING, lock_reporting_process
 
 
 def test_merge_env_refuses_defaults_outside_plugin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -29,7 +32,11 @@ def test_merge_env_refuses_defaults_outside_plugin(tmp_path: Path, monkeypatch: 
 @pytest.mark.parametrize("writer", ["settings_json.py", "jq_write.py"])
 @pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed on this host")
 def test_settings_writers_share_permission_merge_lock(tmp_path: Path, writer: str) -> None:
-    """A settings writer waits for a permission merge holding the lexical settings lock."""
+    """A settings writer waits for a permission merge holding the lexical settings lock, then applies its change.
+
+    The short wait can only pass while the lock is held; it gives a writer that ignores the lock the chance to finish
+    and fail the test.
+    """
     settings = tmp_path / "settings.json"
     settings.write_text('{"theme":"dark"}', encoding="utf-8")
     script = Path(settings_json.__file__).with_name(writer)
@@ -37,14 +44,14 @@ def test_settings_writers_share_permission_merge_lock(tmp_path: Path, writer: st
         "settings_json.py": ["set-advisor", str(settings), "--model", "sonnet"],
         "jq_write.py": [str(settings), '.theme="light"'],
     }[writer]
-    with merge_settings_permissions._settings_lock(settings):
-        process = subprocess.Popen(
-            [sys.executable, str(script), *options], cwd=tmp_path, stdout=subprocess.PIPE, stderr=subprocess.PIPE
-        )
-        try:
+    with ExitStack() as processes:
+        with merge_settings_permissions._settings_lock(settings):
+            process = processes.enter_context(lock_reporting_process(script, *options, cwd=tmp_path))
+            assert process.stdout is not None
+            assert process.stdout.readline() == LOCKING
             with pytest.raises(subprocess.TimeoutExpired):
                 process.wait(timeout=0.4)
             assert settings.read_text(encoding="utf-8") == '{"theme":"dark"}'
-        finally:
-            process.kill()
-            process.communicate(timeout=5)
+        _, stderr = process.communicate(timeout=HANG_LIMIT)
+        assert process.returncode == 0, stderr
+    assert json.loads(settings.read_text(encoding="utf-8")) != {"theme": "dark"}

@@ -71,7 +71,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r REVIEW_DIR < "${TMPDIR:-/tmp}/vitality-review-dir-${CSID}" 2>/dev/null || REVIEW_DIR=""
 [ -n "$REVIEW_DIR" ] || { echo "! BLOCKED — vitality-review-dir sentinel missing; rerun vitality Step 5 setup"; exit 1; }
 # harness incident fault only; a peer-authored blocked reply carries incident null
-_FAULT=$(python -I "$PLUGIN_ROOT/bin/bridge_quota_check.py" "$REVIEW_DIR/codex-repo-review.json") || _FAULT=none  # timeout: 15000
+_FAULT=$(python -I "$PLUGIN_ROOT/bin/bridge_quota_check.py" "$REVIEW_DIR/codex-repo-review.json") || _FAULT=none  # timeout: 45000
 [ "$_FAULT" != unresolved ] || { echo "CODEX_QUOTA=unresolved — recheck the original reply and incident from the launch directory before any paid retry"; exit 0; }
 _QUOTA_RC=0
 [ "$_FAULT" != quota-exhausted ] || python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$REVIEW_DIR/codex-quota-blocked.txt" codex-blocked:quota || { _QUOTA_RC=$?; echo "! BLOCKED — cannot record the Codex quota stop"; }

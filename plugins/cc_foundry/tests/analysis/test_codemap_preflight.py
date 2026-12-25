@@ -255,12 +255,11 @@ class TestIndexLookup:
         assert cp.index_file(repo, {}).name == f"{name}.json"
         assert cp.index_file(repo, {}).is_file()
 
-    def test_outside_repository_falls_back_to_cwd(self, tmp_path: Path) -> None:
+    @mock.patch.object(cp, "_run", autospec=True, return_value=None)
+    def test_outside_repository_falls_back_to_cwd(self, run: mock.MagicMock, tmp_path: Path) -> None:
         """With no git top-level the working directory is the root, as ``$PWD`` was in the bash block."""
-        with mock.patch.object(cp, "_run", return_value=None):
-            found = cp.index_file(tmp_path, {})
-
-        assert found == tmp_path / ".cache" / "codemap" / f"{tmp_path.name}.json"
+        assert cp.index_file(tmp_path, {}) == tmp_path / ".cache" / "codemap" / f"{tmp_path.name}.json"
+        run.assert_called_once()
 
     def test_index_dir_override_used(self, tmp_path: Path) -> None:
         """A non-empty ``CODEMAP_INDEX_DIR`` replaces the default directory."""
@@ -284,71 +283,64 @@ class TestIndexLookup:
 class TestRunPreflight:
     """Gate behaviour and output assembly, with the ``codemap-py`` calls recorded."""
 
-    def test_runs_queries_through_resolved_executable(self, indexed: Path) -> None:
+    @mock.patch.object(cp, "_run_query", new_callable=_Recorder)
+    def test_runs_queries_through_resolved_executable(self, recorder: _Recorder, indexed: Path) -> None:
         """Every query goes to the resolved executable, so a Windows ``.cmd`` shim still launches."""
-        recorder = _Recorder()
-        with mock.patch.object(cp, "_run_query", recorder):
-            list(cp.run_preflight(cp.PROFILES["challenger"], cp.Target(module="pkg"), {}))
+        list(cp.run_preflight(cp.PROFILES["challenger"], cp.Target(module="pkg"), {}))
 
         assert {codemap for codemap, _ in recorder.calls} == {"/fake/codemap-py"}
         assert recorder.queries == [_CENTRAL, ("rdeps", "pkg")]
 
-    def test_codemap_cli_absent_runs_nothing(self, indexed: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(cp, "_run_query", new_callable=_Recorder)
+    @mock.patch.object(cp, "find_executable", autospec=True, return_value=None)
+    def test_codemap_cli_absent_runs_nothing(
+        self, find_executable: mock.MagicMock, recorder: _Recorder, indexed: Path
+    ) -> None:
         """No ``codemap-py`` on PATH: no query, no output."""
-        monkeypatch.setattr(cp, "find_executable", lambda _name: None)
-        recorder = _Recorder()
-        with mock.patch.object(cp, "_run_query", recorder):
-            output = _stdout(cp.run_preflight(cp.PROFILES["challenger"], cp.Target(module="pkg"), {}))
+        output = _stdout(cp.run_preflight(cp.PROFILES["challenger"], cp.Target(module="pkg"), {}))
 
         assert (output, recorder.calls) == ("", [])
 
-    def test_index_missing_runs_nothing(self, indexed: Path) -> None:
+    @mock.patch.object(cp, "_run_query", new_callable=_Recorder)
+    def test_index_missing_runs_nothing(self, recorder: _Recorder, indexed: Path) -> None:
         """An index file that does not exist means the project was never scanned: no query, no output."""
         (indexed / ".cache" / "codemap" / f"{indexed.name}.json").unlink()
-        recorder = _Recorder()
-        with mock.patch.object(cp, "_run_query", recorder):
-            output = _stdout(cp.run_preflight(cp.PROFILES["challenger"], cp.Target(module="pkg"), {}))
+        output = _stdout(cp.run_preflight(cp.PROFILES["challenger"], cp.Target(module="pkg"), {}))
 
         assert (output, recorder.calls) == ("", [])
 
-    def test_stdout_is_children_stdout_verbatim_in_order(self, indexed: Path) -> None:
+    @mock.patch.object(cp, "_run_query", new_callable=_Recorder)
+    def test_stdout_is_children_stdout_verbatim_in_order(self, recorder: _Recorder, indexed: Path) -> None:
         """No labels or separators are added: the agents read the raw JSON the queries print."""
-        with mock.patch.object(cp, "_run_query", _Recorder()):
-            output = _stdout(cp.run_preflight(cp.PROFILES["solution-architect"], cp.Target(module="pkg"), {}))
+        output = _stdout(cp.run_preflight(cp.PROFILES["solution-architect"], cp.Target(module="pkg"), {}))
 
         assert output == "<central --top 5>\n<rdeps pkg>\n<deps pkg>\n"
 
-    def test_failing_query_does_not_stop_later_ones(self, indexed: Path) -> None:
+    @mock.patch.object(cp, "_run_query", new_callable=_Recorder, failing=("rdeps",))
+    def test_failing_query_does_not_stop_later_ones(self, recorder: _Recorder, indexed: Path) -> None:
         """A query that cannot start or times out contributes nothing; the rest still run."""
-        recorder = _Recorder(failing=("rdeps",))
-        with mock.patch.object(cp, "_run_query", recorder):
-            output = _stdout(cp.run_preflight(cp.PROFILES["solution-architect"], cp.Target(module="pkg"), {}))
+        output = _stdout(cp.run_preflight(cp.PROFILES["solution-architect"], cp.Target(module="pkg"), {}))
 
         assert output == "<central --top 5>\n<deps pkg>\n"
         assert recorder.queries == [_CENTRAL, ("rdeps", "pkg"), ("deps", "pkg")]
 
-    def test_untargeted_run_queries_each_changed_module(self, indexed: Path) -> None:
+    @mock.patch.object(cp, "changed_modules", autospec=True, return_value=["x", "y"])
+    @mock.patch.object(cp, "_run_query", new_callable=_Recorder)
+    def test_untargeted_run_queries_each_changed_module(
+        self, recorder: _Recorder, changed_modules: mock.MagicMock, indexed: Path
+    ) -> None:
         """With no module the changed modules from the diff are queried, in the order they are listed."""
-        recorder = _Recorder()
-        with (
-            mock.patch.object(cp, "_run_query", recorder),
-            mock.patch.object(cp, "changed_modules", return_value=["x", "y"]),
-        ):
-            list(cp.run_preflight(cp.PROFILES["sw-engineer"], cp.Target(), {}))
+        list(cp.run_preflight(cp.PROFILES["sw-engineer"], cp.Target(), {}))
 
         assert recorder.queries == [_CENTRAL, ("rdeps", "x"), ("rdeps", "y")]
 
-    def test_environment_index_dir_override_honoured(self, indexed: Path, tmp_path: Path) -> None:
+    @mock.patch.object(cp, "_run_query", new_callable=_Recorder)
+    def test_environment_index_dir_override_honoured(self, recorder: _Recorder, indexed: Path, tmp_path: Path) -> None:
         """``CODEMAP_INDEX_DIR`` redirects the existence check, so an index there enables the pre-flight."""
         (indexed / ".cache" / "codemap" / f"{indexed.name}.json").unlink()
         _write_index(tmp_path / "elsewhere", indexed.name)
-        recorder = _Recorder()
-        with mock.patch.object(cp, "_run_query", recorder):
-            list(
-                cp.run_preflight(
-                    cp.PROFILES["challenger"], cp.Target(), {"CODEMAP_INDEX_DIR": str(tmp_path / "elsewhere")}
-                )
-            )
+        environ = {"CODEMAP_INDEX_DIR": str(tmp_path / "elsewhere")}
+        list(cp.run_preflight(cp.PROFILES["challenger"], cp.Target(), environ))
 
         assert recorder.queries[0] == _CENTRAL
 
@@ -444,11 +436,10 @@ class TestRunChild:
         """A child past its timeout is dropped with status 124, so a stuck query cannot hold the pre-flight."""
         assert cp._run([sys.executable, "-c", "import time; time.sleep(60)"], 0.5).status == 124
 
-    def test_query_command_line(self) -> None:
+    @mock.patch.object(cp, "_run", autospec=True, return_value=cp.QueryResult(("x",), 0, "out"))
+    def test_query_command_line(self, run: mock.MagicMock) -> None:
         """A query is launched as ``<executable> query <args…>`` with the module last."""
-        with mock.patch.object(cp, "_run", return_value=cp.QueryResult(("x",), 0, "out")) as run:
-            assert cp._run_query("/fake/codemap-py", ("rdeps", "pkg")) == cp.QueryResult(("rdeps", "pkg"), 0, "out")
-
+        assert cp._run_query("/fake/codemap-py", ("rdeps", "pkg")) == cp.QueryResult(("rdeps", "pkg"), 0, "out")
         assert run.call_args.args[0] == ["/fake/codemap-py", "query", "rdeps", "pkg"]
 
 
@@ -639,37 +630,22 @@ class TestSkip:
         assert f"unusable skip entry(s): {entry}" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("profile", sorted(cp.PROFILES))
-def test_agent_skip_instruction_names_target_qualified_entries(profile: str) -> None:
-    """Each agent tells its caller to name the verified target per skipped query, never a bare query name."""
-    agent = Path(cp.__file__).resolve().parents[1] / "agents" / f"{profile}.md"
-    lines = [line for line in agent.read_text(encoding="utf-8").splitlines() if line.startswith("`SKIP_QUERIES`:")]
-
-    assert len(lines) == 1
-    assert "`<query>=<target>`" in lines[0]
-    assert "exact target" in lines[0]
-    assert "Keep spaces in targets. Omit targets containing a comma" in lines[0]
-    assert "rerun those queries with the original quoted targets" in lines[0]
-    assert "Keep other valid skips" in lines[0]
-
-
-@pytest.mark.parametrize("profile", ["perf-optimizer", "solution-architect", "sw-engineer"])
-def test_central_baseline_reuses_verified_answer(profile: str) -> None:
-    """Agents can obtain the baseline from a supplied answer without repeating the central query."""
-    agent = Path(cp.__file__).resolve().parents[1] / "agents" / f"{profile}.md"
-    note = next(line for line in agent.read_text(encoding="utf-8").splitlines() if line.startswith("> `central`"))
-    assert "unless a supplied answer passes the reuse gate" in note
-
-
 class TestDiscoveryFailure:
     """An untargeted run whose changed modules cannot be determined."""
 
-    def test_failure_reported_after_other_queries(self, indexed: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    @mock.patch.object(
+        cp, "changed_modules", autospec=True, side_effect=cp.DiscoveryError("codemap-py query central failed")
+    )
+    @mock.patch.object(cp, "_run_query", new_callable=_Recorder)
+    def test_failure_reported_after_other_queries(
+        self,
+        recorder: _Recorder,
+        changed_modules: mock.MagicMock,
+        indexed: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
         """``central`` still runs, then the failed lookup is named on stderr and sets a non-zero exit status."""
-        recorder = _Recorder()
-        failing = mock.Mock(side_effect=cp.DiscoveryError("codemap-py query central failed"))
-        with mock.patch.object(cp, "_run_query", recorder), mock.patch.object(cp, "changed_modules", failing):
-            status = cp.main(["--profile", "sw-engineer", "--module", "", "--fn", ""])
+        status = cp.main(["--profile", "sw-engineer", "--module", "", "--fn", ""])
 
         assert recorder.queries == [_CENTRAL]
         assert status == 1
@@ -678,11 +654,13 @@ class TestDiscoveryFailure:
             "codemap-py query central failed\n"
         )
 
-    def test_failure_alone_is_not_silent_success(self, indexed: Path) -> None:
+    @mock.patch.object(cp, "changed_modules", autospec=True, side_effect=cp.DiscoveryError("git diff failed"))
+    @mock.patch.object(cp, "_run_query", new_callable=_Recorder)
+    def test_failure_alone_is_not_silent_success(
+        self, recorder: _Recorder, changed_modules: mock.MagicMock, indexed: Path
+    ) -> None:
         """A profile with only per-module queries no longer ends with status 0 and no output on a failed lookup."""
-        failing = mock.Mock(side_effect=cp.DiscoveryError("git diff failed"))
-        with mock.patch.object(cp, "_run_query", _Recorder()), mock.patch.object(cp, "changed_modules", failing):
-            results = list(cp.run_preflight(cp.PROFILES["doc-scribe"], cp.Target(), {}))
+        results = list(cp.run_preflight(cp.PROFILES["doc-scribe"], cp.Target(), {}))
 
         assert [(result.query, result.status) for result in results] == [(("changed-modules",), 1)]
 
@@ -721,12 +699,10 @@ class TestBatchLauncher:
             *[f"café{chr(ord(char) + 0xFEE0)}b" for char in "&|%!\"'^<>()"],
         ],
     )
+    @mock.patch.object(sys, "platform", "win32")
     @mock.patch.object(subprocess, "Popen", autospec=True)
-    def test_argument_read_as_syntax_never_reaches_launcher(
-        self, launch: mock.MagicMock, argument: str, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_argument_read_as_syntax_never_reaches_launcher(self, launch: mock.MagicMock, argument: str) -> None:
         """A path holding command syntax is refused with status 126 and a reason; nothing is launched."""
-        monkeypatch.setattr(sys, "platform", "win32")
         result = cp._run_query("C:/tools/codemap-py.CMD", ("fixture-graph", argument))
 
         launch.assert_not_called()
@@ -739,12 +715,12 @@ class TestBatchLauncher:
             pytest.param("C:/tools/codemap-py.BAT", "東京 dir/test_δοκιμή٢.py", id="multilingual"),
         ],
     )
+    @mock.patch.object(sys, "platform", "win32")
     @mock.patch.object(subprocess, "Popen", autospec=True)
     def test_windows_batch_receives_unicode_path_unchanged(
-        self, launch: mock.MagicMock, launcher: str, path: str, monkeypatch: pytest.MonkeyPatch
+        self, launch: mock.MagicMock, launcher: str, path: str
     ) -> None:
         """Forward ordinary letters and decimal digits unchanged through the Windows batch branch."""
-        monkeypatch.setattr(sys, "platform", "win32")
         launch.return_value.returncode = 0
         launch.return_value.communicate.return_value = (b"", b"")
 
@@ -782,11 +758,11 @@ class TestBatchLauncher:
             pytest.param(1250, None, False, id="unavailable-page"),
         ],
     )
+    @mock.patch.object(ccm, "os", SimpleNamespace(name="nt"))
     def test_windows_checks_decoded_best_fit(
         self, page: int, projection: bytes | None, accepted: bool, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Check the actual mapped character on each page, even outside the current locale."""
-        monkeypatch.setattr(ccm, "os", SimpleNamespace(name="nt"))
 
         def encode(number: int, text: str, errors: str) -> tuple[bytes, int]:
             assert errors == "replace"
@@ -804,19 +780,17 @@ class TestBatchLauncher:
         monkeypatch.setattr(ccm, "codecs", SimpleNamespace(code_page_encode=encode, code_page_decode=decode))
         assert ccm.launcher_accepts("provider.cmd", ["東"], unicode_paths=True) is accepted
 
-    def test_plain_arguments_reach_launcher(self) -> None:
+    @mock.patch.object(cp, "_run", autospec=True, return_value=cp.QueryResult(("x",), 0, "{}"))
+    def test_plain_arguments_reach_launcher(self, run: mock.MagicMock) -> None:
         """Module names, flags and ordinary paths pass to the batch launcher unchanged."""
         query = ("fixture-graph", "tests/unit dir/test_a-b.py")
-        with mock.patch.object(cp, "_run", return_value=cp.QueryResult(("x",), 0, "{}")) as run:
-            assert cp._run_query("C:/tools/codemap-py.cmd", query).status == 0
-
+        assert cp._run_query("C:/tools/codemap-py.cmd", query).status == 0
         assert run.call_args.args[0] == ["C:/tools/codemap-py.cmd", "query", *query]
 
-    def test_executable_launcher_receives_any_argument(self) -> None:
+    @mock.patch.object(cp, "_run", autospec=True, return_value=cp.QueryResult(("x",), 0, "{}"))
+    def test_executable_launcher_receives_any_argument(self, run: mock.MagicMock) -> None:
         """A real executable gets an argument list with no shell in between, so no character is refused."""
-        with mock.patch.object(cp, "_run", return_value=cp.QueryResult(("x",), 0, "{}")) as run:
-            assert cp._run_query("/usr/bin/codemap-py", ("fixture-graph", "tests/R&D/t.py")).status == 0
-
+        assert cp._run_query("/usr/bin/codemap-py", ("fixture-graph", "tests/R&D/t.py")).status == 0
         run.assert_called_once()
 
 
@@ -861,10 +835,10 @@ class TestIsolatedProcess:
         assert (result.returncode, result.stdout) == (0, "")
 
 
+@mock.patch.object(_path_executable, "_WINDOWS", True)
 @mock.patch.object(subprocess, "Popen", autospec=True)
 def test_launcher_timeout_bounds_pipe_drain(launch, monkeypatch, tmp_path):
     """Stop the query tree, then abandon inherited pipes after a bounded second read."""
-    monkeypatch.setattr(_path_executable, "_WINDOWS", True)
     monkeypatch.setenv("SystemRoot", str(tmp_path))
     taskkill = str(tmp_path / "System32" / "taskkill.exe")
     Path(taskkill).parent.mkdir()
@@ -940,31 +914,30 @@ def _agent_invocation(profile):
 
 
 @pytest.mark.parametrize("profile", ["qa-specialist", "perf-optimizer"])
-def test_leading_dash_file_preserves_independent_queries(indexed, monkeypatch, profile):
+@mock.patch.object(cp, "_run_query", new_callable=_Recorder)
+def test_leading_dash_file_preserves_independent_queries(recorder, indexed, profile):
     """A test path starting with a dash still allows the complete profile to run."""
-    recorder = _Recorder()
-    monkeypatch.setattr(cp, "_run_query", recorder)
     assert cp.main(_agent_invocation(profile)) == 0
     assert recorder.queries == [*_TABLE[profile]["module"][:-1], ("fixture-graph", "-cases/test_api.py")]
 
 
+@mock.patch.object(sys, "platform", "win32")
 @mock.patch.object(ccm, "run_bounded", autospec=True, side_effect=subprocess.TimeoutExpired("provider.cmd", 60))
 def test_unconfirmed_batch_cleanup_stops_following_queries(run, indexed, monkeypatch, capsys):
     """A batch timeout without proof of tree cleanup must stop preflight before another query starts."""
     monkeypatch.setattr(
         cp, "find_executable", lambda name: str(indexed / "provider.cmd") if name == "codemap-py" else None
     )
-    monkeypatch.setattr(sys, "platform", "win32")
     assert cp.main(["--profile", "challenger", "--module", "pkg"]) == 124
     run.assert_called_once()
     assert "cannot confirm query tree termination" in capsys.readouterr().err
 
 
+@mock.patch.object(sys, "platform", "win32")
 def test_confirmed_batch_cleanup_runs_remaining_queries(indexed, monkeypatch, capsys):
     """Only the timed-out query fails when the Windows launcher confirmed tree termination."""
     provider = str(indexed / "provider.cmd")
     monkeypatch.setattr(cp, "find_executable", lambda name: provider if name == "codemap-py" else None)
-    monkeypatch.setattr(sys, "platform", "win32")
     timeout = subprocess.TimeoutExpired(provider, 60)
     timeout.cleanup_confirmed = True
     second = subprocess.CompletedProcess(provider, 0, stdout=b"dependent\n")
@@ -976,11 +949,11 @@ def test_confirmed_batch_cleanup_runs_remaining_queries(indexed, monkeypatch, ca
     assert "status 124" in output.err
 
 
-def test_git_root_preserves_embedded_carriage_return(tmp_path, monkeypatch):
+@mock.patch.object(cp, "find_executable", autospec=True, return_value="git")
+def test_git_root_preserves_embedded_carriage_return(find_executable, tmp_path, monkeypatch):
     """The command capture must deliver the exact Git path before its final LF."""
     root = tmp_path / "one\rtwo"
     command = [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'one\\rtwo\\n')"]
-    monkeypatch.setattr(cp, "find_executable", lambda name: "git")
     capture = cp.run_capture
     monkeypatch.setattr(cp, "run_capture", lambda args, timeout, cwd: capture(command, timeout, cwd))
     assert cp.project_root(tmp_path) == Path(root.name)

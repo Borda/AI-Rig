@@ -10,7 +10,7 @@ import ntpath
 import os
 import shutil
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
@@ -23,6 +23,17 @@ import pytest
 from _bench_claude.agentic import cli as agentic_cli
 from _bench_claude.agentic import runner as agentic_runner
 from _bench_common import change_impact_stage as stage
+
+
+@pytest.fixture(autouse=True)
+def _private_runtime(source_checkout: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fingerprint and run a private checkout instead of the working tree.
+
+    An approval binds the hash of every plugin and runner file. A file saved between resolving a scope and spending it
+    would void the approval in the middle of a test.
+    """
+    monkeypatch.setattr(stage, "_BENCHMARKS", source_checkout / "benchmarks")
+    monkeypatch.setattr(stage, "_PLUGIN", source_checkout / "plugins" / "codemap-py")
 
 
 @pytest.fixture
@@ -495,7 +506,7 @@ def test_scope_is_stable_but_model_timeout_and_source_changes_invalidate_it(
     fixture = tmp_path / "fixture"
     shutil.copytree(stage._FIXTURE, fixture)
     monkeypatch.setattr(stage, "_FIXTURE", fixture)
-    source = next(fixture.rglob("*.py"))
+    source = min(fixture.rglob("*.py"))
     source.write_bytes(source.read_bytes() + b"\n# changed fixture\n")
     changed = stage.resolve_scope("codex")
     assert changed["fixture_sha256"] != original["fixture_sha256"]
@@ -526,62 +537,96 @@ def test_stale_approval_never_opens_provider_or_output(tmp_path: Path) -> None:
     assert not destination.exists()
 
 
-@pytest.mark.parametrize("defect", ["missing_gate", "foreign_coordinate", "fixture_mutation"])
-def test_rejected_native_evidence_is_retained_without_false_quality(tmp_path: Path, defect: str) -> None:
-    """Malformed rows and non-Python fixture deposits cannot become valid benchmark observations.
+def _native_runtime(roots: list[Path], *, on_run: Callable[[Path], object] = lambda _root: None, **fields: object):
+    """Build a runtime factory whose cells return one successful native row, with ``fields`` replaced.
 
-    A missing treatment gate or foreign task coordinate aborts the run while keeping the raw native evidence; a stray
-    text file written into the source tree marks every cell contaminated with zero admitted quality.
+    Each source root is recorded in ``roots``; ``on_run`` receives it before the row is returned.
     """
-    roots = []
 
     @contextlib.contextmanager
     def _runtime(**kwargs):
-        """Keep corrupt provider data at the external boundary while checking real persistence."""
+        """Fake the external provider boundary only, so persistence stays real."""
         roots.append(kwargs["source_root"])
 
         def _run(task, arm, prompt):
-            """Return one invalid gate/coordinate, or modify a forbidden source-side text file."""
-            if defect == "fixture_mutation":
-                (kwargs["source_root"] / "oracle-note.txt").write_text("unexpected evidence")
+            """Return the native row for one assigned cell."""
+            on_run(kwargs["source_root"])
             return {
                 "success": True,
                 "incomplete": False,
                 "contaminated": False,
                 "usage_complete": True,
-                "treatment_adherence": None if defect == "missing_gate" else True,
-                "task_id": "foreign" if defect == "foreign_coordinate" else task["id"],
+                "treatment_adherence": True,
+                "task_id": task["id"],
                 "report_text": "{}",
                 "input_tokens": 222,
                 "cached_input_tokens": 100,
                 "output_tokens": 20,
                 "elapsed_s": 1,
                 "raw_events": [],
+                **fields,
             }
 
         yield SimpleNamespace(run_cell=_run)
 
+    return _runtime
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        pytest.param({"treatment_adherence": None}, "explicit treatment_adherence", id="missing_gate"),
+        pytest.param({"task_id": "foreign"}, "another coordinate", id="foreign_coordinate"),
+    ],
+)
+def test_rejected_native_evidence_is_retained_without_false_quality(
+    tmp_path: Path, fields: dict[str, object], message: str
+) -> None:
+    """A row without a treatment gate, or for another task, aborts the run and keeps the raw native evidence.
+
+    No telemetry row may be written for it, and every assigned cell stays counted as unobserved.
+    """
+    roots: list[Path] = []
     scope = stage.resolve_scope("codex")
-    destination = tmp_path / defect
-    if defect == "fixture_mutation":
+    destination = tmp_path / "run"
+
+    with pytest.raises(ValueError, match=message):
         stage.run_stage(
-            provider="codex", paid_approval=scope["scope_sha256"][:16], output_dir=destination, runtime_factory=_runtime
+            provider="codex",
+            paid_approval=scope["scope_sha256"][:16],
+            output_dir=destination,
+            runtime_factory=_native_runtime(roots, **fields),
         )
-        rows = [json.loads(line) for line in (destination / "telemetry.jsonl").read_text().splitlines()]
-        assert all(row["contaminated"] and row["admitted_quality"] == 0 for row in rows)
-    else:
-        with pytest.raises(ValueError, match=r"explicit treatment_adherence|another coordinate"):
-            stage.run_stage(
-                provider="codex",
-                paid_approval=scope["scope_sha256"][:16],
-                output_dir=destination,
-                runtime_factory=_runtime,
-            )
-        assert (destination / "telemetry.jsonl").read_bytes() == b""
-        summary = json.loads((destination / "summary.json").read_text())
-        assert summary["all_assigned"]["A_plain"]["unobserved_cells"] == 5
-    native = json.loads((destination / "cells/CI-01/A_plain/native.json").read_text())
-    assert native["input_tokens"] == 222
+
+    assert (destination / "telemetry.jsonl").read_bytes() == b""
+    summary = json.loads((destination / "summary.json").read_text())
+    assert summary["all_assigned"]["A_plain"]["unobserved_cells"] == 5
+    assert json.loads((destination / "cells/CI-01/A_plain/native.json").read_text())["input_tokens"] == 222
+    assert all(not root.exists() for root in roots)
+
+
+def test_fixture_mutation_contaminates_every_cell(tmp_path: Path) -> None:
+    """A stray text file written into the source tree marks every cell contaminated with zero admitted quality.
+
+    The run itself completes, so the deposit must show up in the persisted rows instead of an exception.
+    """
+    roots: list[Path] = []
+    scope = stage.resolve_scope("codex")
+    destination = tmp_path / "run"
+
+    stage.run_stage(
+        provider="codex",
+        paid_approval=scope["scope_sha256"][:16],
+        output_dir=destination,
+        runtime_factory=_native_runtime(
+            roots, on_run=lambda root: (root / "oracle-note.txt").write_text("unexpected evidence")
+        ),
+    )
+
+    rows = [json.loads(line) for line in (destination / "telemetry.jsonl").read_text().splitlines()]
+    assert rows
+    assert all(row["contaminated"] and row["admitted_quality"] == 0 for row in rows)
+    assert json.loads((destination / "cells/CI-01/A_plain/native.json").read_text())["input_tokens"] == 222
     assert all(not root.exists() for root in roots)
 
 
@@ -699,7 +744,7 @@ def test_real_claude_adapter_connects_native_transport_to_shared_quality(
         expected = stage.contracts.build_change_impact_oracle(task, cwd).expected
         answer = {key: dict(value) if key == "reasons" else list(value) for key, value in expected.items()}
         text = "BEGIN_CHANGE_IMPACT_JSON\n" + json.dumps(answer) + "\nEND_CHANGE_IMPACT_JSON"
-        settings = json.loads(Path(command[command.index("--settings") + 1]).read_text())
+        settings = json.loads(Path(command[command.index("--settings") + 1]).read_text(encoding="utf-8"))
         assert str(destination) in settings["sandbox"]["filesystem"]["denyRead"]
         assert "BENCHMARK_EVIDENCE_ROOTS" not in env
         native_calls.append(cwd)

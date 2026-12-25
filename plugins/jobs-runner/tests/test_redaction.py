@@ -12,9 +12,9 @@ import shutil
 import subprocess
 import sys
 import tarfile
-import time
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from unittest import mock
 
 import pytest
 from _jobs import files
@@ -86,9 +86,10 @@ def test_job_output_cannot_break_result_frame(tmp_path: Path, script: str) -> No
 @pytest.mark.parametrize(
     "script",
     [
-        pytest.param("sleep 40 & echo started", id="background-child"),
+        pytest.param("sleep 100 & echo started", id="background-child"),
         pytest.param(
-            "python3 -c 'import os,time; os.setsid(); time.sleep(40)' & sleep 1; echo started",
+            'python3 -c \'import os,time; os.setsid(); open("away", "w").close(); time.sleep(100)\' & '
+            "until [ -e away ]; do sleep 0.1; done; echo started",
             id="child-in-own-session",
         ),
     ],
@@ -106,7 +107,7 @@ def test_job_ends_with_its_main_command(tmp_path: Path, script: str) -> None:
 @pytest.mark.parametrize(
     ("script", "timeout_s", "timed_out"),
     [
-        pytest.param("sleep 40", 1, True, id="over-time"),
+        pytest.param("sleep 100", 1, True, id="over-time"),
         pytest.param("exit 124", 60, False, id="script-exits-124"),
     ],
 )
@@ -152,37 +153,48 @@ def test_machine_without_python_runs_nothing_and_says_so(tmp_path: Path) -> None
     assert not (tmp_path / "ran").exists()
 
 
-def _run_pod(cwd: Path, script: str, seconds_left: int, removal: str = "true", confirm: str = "") -> tuple[str, str]:
-    """Run a pod's whole start command the way a pod does and return the job's name and what it printed.
+def _run_pod(cwd: Path, script: str, seconds_left: int, removal: str = "true", confirm: str = "") -> str:
+    """Run a pod's whole start command the way a pod does and return what it printed.
 
     Only its two waits are cut out: the one that keeps the container alive and the one before the self-removal, which
-    would hold the output open until the deadline.
+    would hold the output open until the deadline. The pod's clock stands still at ``seconds_left`` before the job's
+    deadline, and the seconds the job was given are left in the file ``given``.
     """
-    name = f"airig-{int(time.time()) + seconds_left}-abc123"
-    command = start_command(Spec(name, "T4", 60, script), removal, confirm=confirm)
+    tools = cwd / "tools"
+    tools.mkdir()
+    for name, text in (
+        ("date", f"echo {int(JOB.split('-')[1]) - seconds_left}"),
+        ("python3", f'for last; do :; done; echo "$last" > "{cwd}/given"; exec "{shutil.which("python3")}" "$@"'),
+    ):
+        (tools / name).write_text(f"#!/bin/sh\n{text}\n", encoding="utf-8")
+        (tools / name).chmod(0o755)
+    command = start_command(Spec(JOB, "T4", 60, script), removal, confirm=confirm)
     command = command.replace('&& sleep "$left"', "&& true").replace("\nsleep infinity", "\nexit 0")
     # A file, not -c: the program is longer than Windows allows on a command line.
     runner = cwd / "pod.sh"
     runner.write_text(wrapped(command).removeprefix('bash -c "').removesuffix('"'), encoding="utf-8")
-    done = subprocess.run([shutil.which("bash"), str(runner)], cwd=cwd, capture_output=True, timeout=60, check=True)
-    return name, done.stdout.decode("utf-8")
+    env = {**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
+    done = subprocess.run(
+        [shutil.which("bash"), str(runner)], cwd=cwd, env=env, capture_output=True, timeout=60, check=True
+    )
+    return done.stdout.decode("utf-8")
 
 
 @_NEEDS_LINUX_TOOLS
 def test_pod_job_reading_stdin_leaves_wrapper_intact(tmp_path: Path) -> None:
     """A pod runs its program from stdin; a job that reads stdin must not swallow the exit marker."""
-    name, out = _run_pod(tmp_path, "cat >/dev/null; echo read", seconds_left=600)
+    out = _run_pod(tmp_path, "cat >/dev/null; echo read", seconds_left=600)
 
-    assert f"AIRIG_EXIT=0 {name}" in out
+    assert f"AIRIG_EXIT=0 {JOB}" in out
 
 
 @_NEEDS_LINUX_TOOLS
 def test_late_pod_ends_job_before_deadline(tmp_path: Path) -> None:
-    """A pod with two seconds of job time left ends the job then, so its result is out before the pod removes itself."""
-    name, out = _run_pod(tmp_path, "sleep 40; echo ran", seconds_left=PACKING_S + 2)
+    """A pod gives the job what is left less the packing time, so its result is out before the pod removes itself."""
+    out = _run_pod(tmp_path, "sleep 100; echo ran", seconds_left=PACKING_S + 2)
 
-    assert time.time() < int(name.split("-")[1])
-    assert files.timed_out(out, name)
+    assert (tmp_path / "given").read_text(encoding="utf-8").strip() == "2"
+    assert files.timed_out(out, JOB)
     assert "ran" not in out.splitlines()
 
 
@@ -192,19 +204,19 @@ def test_late_pod_ends_job_before_deadline(tmp_path: Path) -> None:
 )
 def test_pod_without_time_left_starts_no_job(tmp_path: Path, seconds_left: int) -> None:
     """A container restarted at the end of its life reports the timeout instead of starting paid work again."""
-    name, out = _run_pod(tmp_path, "touch started", seconds_left)
+    out = _run_pod(tmp_path, "touch started", seconds_left)
 
-    assert files.timed_out(out, name)
-    assert f"AIRIG_EXIT=124 {name}" in out
+    assert files.timed_out(out, JOB)
+    assert f"AIRIG_EXIT=124 {JOB}" in out
     assert not (tmp_path / "started").exists()
 
 
 @_NEEDS_LINUX_TOOLS
 def test_pod_removal_ends_on_provider_confirmation(tmp_path: Path) -> None:
     """A client that exits 0 either way is judged by what it prints, and nothing it prints reaches the job's output."""
-    name, out = _run_pod(tmp_path, "echo read", 600, "echo destroying instance 7", "destroying instance")
+    out = _run_pod(tmp_path, "echo read", 600, "echo destroying instance 7", "destroying instance")
 
-    assert f"AIRIG_EXIT=0 {name}" in out
+    assert f"AIRIG_EXIT=0 {JOB}" in out
     assert "destroying instance" not in out
 
 
@@ -217,15 +229,14 @@ def test_removal_try_without_timeout_binary_ends_at_its_limit(tmp_path: Path) ->
     tools.mkdir()
     (tools / "sleep").symlink_to(shutil.which("sleep") or "/bin/sleep")
     script = tmp_path / "step.sh"
-    script.write_text(f"{function}\nairig_timeout 1 sleep 20\necho status=$?\n", encoding="utf-8")
+    script.write_text(f"{function}\nairig_timeout 1 sleep 100\necho status=$?\n", encoding="utf-8")
 
-    started = time.monotonic()
     done = subprocess.run(
-        [shutil.which("bash"), str(script)], capture_output=True, timeout=30, check=True, env={"PATH": str(tools)}
+        [shutil.which("bash"), str(script)], capture_output=True, timeout=60, check=True, env={"PATH": str(tools)}
     )
 
-    assert time.monotonic() - started < 10
-    assert done.stdout.decode("utf-8").strip() != "status=0"
+    # The status of a step that was killed: one that ran to its end has 0, and it would outlast this call.
+    assert done.stdout.decode("utf-8").strip() == "status=137"
 
 
 @pytest.mark.parametrize(
@@ -324,6 +335,13 @@ def test_value_of_several_lines_is_screened_whole(value: str, found: list[bytes]
     assert supervisor.secret_values({"API_KEY": value}) == found
 
 
+def test_values_are_screened_in_one_order() -> None:
+    """Equally long values are replaced in one order on every run, so overlapping ones always hide the same text."""
+    environ = {"A_TOKEN": "cdefgh", "B_TOKEN": "abcdef", "C_TOKEN": "abcdefghi", "D_TOKEN": "bcdefg"}
+
+    assert supervisor.secret_values(environ) == [b"abcdefghi", b"abcdef", b"bcdefg", b"cdefgh"]
+
+
 @pytest.mark.parametrize(
     "chunks",
     [
@@ -372,9 +390,9 @@ def test_results_never_carry_secret_in_content_or_name(tmp_path: Path, monkeypat
     assert files.unpack(logs, tmp_path / "back", JOB) == (["out/clean.txt"], [])
 
 
-def test_value_straddling_forced_cut_is_redacted(monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(supervisor, "MAX_PENDING", new=64)
+def test_value_straddling_forced_cut_is_redacted() -> None:
     """A line that never ends is cut at the limit; a value that starts before the cut still comes out masked."""
-    monkeypatch.setattr(supervisor, "MAX_PENDING", 64)
     log, stream = _log([b"abcdefgh12345"])
 
     log.feed(b"x" * 64 + b"abcdefg")
@@ -385,9 +403,9 @@ def test_value_straddling_forced_cut_is_redacted(monkeypatch: pytest.MonkeyPatch
     assert b"[REDACTED] more" in stream.getvalue()
 
 
-def test_whole_value_inside_buffer_at_forced_cut_is_redacted(monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(supervisor, "MAX_PENDING", new=64)
+def test_whole_value_inside_buffer_at_forced_cut_is_redacted() -> None:
     """A value already whole in a buffer that is cut by size is masked before the cut, never emitted in two halves."""
-    monkeypatch.setattr(supervisor, "MAX_PENDING", 64)
     log, stream = _log([b"abcdefgh12345"])
 
     log.feed(b"x" * 60 + b"abcdefgh12345" + b"yyyy")
@@ -399,19 +417,18 @@ def test_whole_value_inside_buffer_at_forced_cut_is_redacted(monkeypatch: pytest
     assert b"[REDACTED]yyyy" in stream.getvalue()
 
 
-def test_packing_that_fails_is_never_framed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(tarfile.TarFile, "addfile", autospec=True, side_effect=PermissionError("unreadable"))
+def test_packing_that_fails_is_never_framed(
+    addfile: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A half-written archive must not read as the whole result."""
     (tmp_path / "out").write_text("x", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
-
-    def broken(*_args, **_kwargs) -> None:
-        raise PermissionError("unreadable")
-
-    monkeypatch.setattr(tarfile.TarFile, "addfile", broken)
     log, stream = _log([])
 
     supervisor.send_results(["out"], log)
 
+    addfile.assert_called_once()
     with pytest.raises(JobsError) as error:
         files.unpack(stream.getvalue().decode("utf-8"), tmp_path / "back", JOB)
     assert "FETCH=failed" in error.value.lines
@@ -453,13 +470,11 @@ def test_shortened_supervisor_is_same_program(warm: bool) -> None:
 
     A machine that is not kept warm goes without the functions only such a one calls.
     """
-    source = Path(supervisor.__file__).read_text(encoding="utf-8")
+    whole = Path(supervisor.__file__).read_text(encoding="utf-8")
+    before, _, rest = whole.partition(remote._WARM_PART[0])
+    source = whole if warm else before + rest.partition(remote._WARM_PART[1])[2]
 
-    if not warm:
-        before, _, rest = source.partition(remote._WARM_PART[0])
-        source = before + rest.partition(remote._WARM_PART[1])[2]
-        assert "run_warm(job: dict" not in source
-
+    assert ("run_warm(job: dict" in source) is warm
     assert _program(remote._supervisor(warm).decode("utf-8")) == _program(source)
 
 
@@ -500,19 +515,18 @@ def test_oversized_result_says_limit_met(tmp_path: Path, monkeypatch: pytest.Mon
     assert "1000" in str(error.value)
 
 
-def test_result_beyond_raw_bound_never_compressed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(tarfile, "open", autospec=True)
+@mock.patch.object(supervisor, "MAX_RAW_BYTES", new=100)
+def test_result_beyond_raw_bound_never_compressed(
+    compress: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A huge result is reported at once, so packing it cannot outlast the time the machine has left."""
     (tmp_path / "out").mkdir()
     (tmp_path / "out" / "big").write_bytes(b"0" * 500)
-    monkeypatch.setattr(supervisor, "MAX_RAW_BYTES", 100)
-
-    def never(*_args, **_kwargs) -> None:
-        raise AssertionError("the result was compressed")
-
-    monkeypatch.setattr(tarfile, "open", never)
 
     text = _result_of(tmp_path, monkeypatch, [])
 
+    compress.assert_not_called()
     assert f"{supervisor.RESULT_SKIPPED} 500 " in text
 
 
@@ -560,16 +574,17 @@ def test_machine_program_names_python_unable_to_run_job(tmp_path: Path, shim: st
 
 @_NEEDS_LINUX_TOOLS
 @pytest.mark.parametrize(
-    ("seconds_left", "timed_out"),
+    ("seconds_left", "script", "timed_out"),
     [
-        pytest.param("1", True, id="less-than-job-time"),
-        pytest.param("500", False, id="more-than-job-time"),
+        pytest.param("1", "sleep 100; echo ran", True, id="less-than-job-time"),
+        pytest.param("500", "echo ran", False, id="more-than-job-time"),
     ],
 )
-def test_job_gets_only_time_that_is_left(tmp_path: Path, seconds_left: str, timed_out: bool) -> None:
+def test_job_gets_only_time_that_is_left(tmp_path: Path, seconds_left: str, script: str, timed_out: bool) -> None:
     """A machine that started late tells the program how much time is left, and that is never more than was asked
     for."""
-    logs = _run(tmp_path, "sleep 3; echo ran", timeout_s=30, seconds_left=(seconds_left,))
+    # The job's own limit is past the one of this call, so only the time left can end the job in time.
+    logs = _run(tmp_path, script, timeout_s=300, seconds_left=(seconds_left,))
 
     assert files.timed_out(logs, JOB) is timed_out
     assert ("\nran\n" in f"\n{logs}") is not timed_out
@@ -591,13 +606,13 @@ def test_missing_result_path_is_named_and_rest_returned(tmp_path: Path, monkeypa
     assert "abcdefgh12345" not in logs
 
 
+@mock.patch.object(supervisor, "MAX_RAW_BYTES", new=100)
+@mock.patch.object(supervisor, "MAX_RESULT_FILES", new=3)
 def test_overlapping_result_paths_count_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A path inside another one asked for is packed once, so a result within the limits is not refused."""
     (tmp_path / "out" / "sub").mkdir(parents=True)
     (tmp_path / "out" / "sub" / "m").write_bytes(b"0" * 80)
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(supervisor, "MAX_RAW_BYTES", 100)
-    monkeypatch.setattr(supervisor, "MAX_RESULT_FILES", 3)
     log, stream = _log([])
 
     supervisor.send_results(["out", "out/sub", "out/sub/m", "out"], log)
@@ -730,15 +745,17 @@ def test_modal_preparation_failure_is_reported(
 
 
 @_NEEDS_LINUX_TOOLS
-def test_late_modal_start_ends_before_deadline(modal_app: ModuleType, capfd: pytest.CaptureFixture[str]) -> None:
-    """The real program, started with two seconds of job time left, reports its timeout before the deadline."""
-    deadline = int(time.time()) + modal_app.GRACE_S + 2
-    name = f"airig-{deadline}-abc123"
+def test_late_modal_start_ends_before_deadline(
+    modal_app: ModuleType, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The real program, started with two seconds of job time left, ends the job then and reports its timeout."""
+    monkeypatch.setattr(modal_app, "time", SimpleNamespace(time=lambda: 1_800_000_000 - modal_app.GRACE_S - 2))
 
-    modal_app.job(job_program(Spec(name, "", 300, "sleep 40")), 300, b"", name)
+    modal_app.job(job_program(Spec(JOB, "", 300, "sleep 100; echo ran")), 300, b"", JOB)
 
-    assert time.time() < deadline
-    assert files.timed_out(capfd.readouterr().out, name)
+    out = capfd.readouterr().out
+    assert files.timed_out(out, JOB)
+    assert "ran" not in out.splitlines()
 
 
 @_NEEDS_LINUX_TOOLS

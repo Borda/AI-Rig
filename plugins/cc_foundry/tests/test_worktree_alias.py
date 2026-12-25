@@ -16,7 +16,7 @@ _mod = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
 _spec.loader.exec_module(_mod)  # type: ignore[union-attr]
 
 # Windows falls back to a junction, so only other hosts depend on symbolic link support.
-pytestmark = pytest.mark.skipif(
+_requires_directory_links = pytest.mark.skipif(
     os.name != "nt" and not _symlinks_supported(), reason="host cannot create directory links"
 )
 
@@ -29,6 +29,7 @@ def _tree(primary: Path, name: str) -> Path:
     return tree
 
 
+@_requires_directory_links
 @pytest.mark.parametrize("runs", [pytest.param(1, id="first-run"), pytest.param(2, id="repeated-run")])
 def test_tree_shows_up_in_shared_directory(tmp_path: Path, runs: int) -> None:
     """The link opens the real tree, and the shared directory ignores itself."""
@@ -43,6 +44,7 @@ def test_tree_shows_up_in_shared_directory(tmp_path: Path, runs: int) -> None:
     assert (tmp_path / ".worktrees" / ".gitignore").read_text(encoding="utf-8") == "*\n"
 
 
+@_requires_directory_links
 def test_existing_entry_is_never_replaced(tmp_path: Path) -> None:
     """A real tree already using the name in the shared directory keeps its content."""
     tree = _tree(tmp_path, "dev-x")
@@ -56,6 +58,7 @@ def test_existing_entry_is_never_replaced(tmp_path: Path) -> None:
     assert [entry.name for entry in older.iterdir()] == ["mine.txt"]
 
 
+@_requires_directory_links
 def test_link_to_removed_tree_is_cleaned_by_next_run(tmp_path: Path) -> None:
     """Removing a tree leaves a dead link that the next run deletes."""
     gone = _tree(tmp_path, "dev-gone")
@@ -67,6 +70,7 @@ def test_link_to_removed_tree_is_cleaned_by_next_run(tmp_path: Path) -> None:
     assert sorted(os.listdir(tmp_path / ".worktrees")) == [".gitignore", "dev-next"]
 
 
+@_requires_directory_links
 @pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symbolic links")
 def test_dead_link_made_by_someone_else_is_kept(tmp_path: Path) -> None:
     """Cleanup leaves a dead link that does not point under ``.claude/worktrees``."""
@@ -79,6 +83,7 @@ def test_dead_link_made_by_someone_else_is_kept(tmp_path: Path) -> None:
     assert os.path.lexists(shared / "mine")
 
 
+@_requires_directory_links
 def test_tree_elsewhere_gets_no_link_and_no_failure(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """A path outside ``.claude/worktrees`` is reported without failing the calling skill."""
     status = _mod.main([str(tmp_path)])

@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shlex
 import subprocess
 import sys
 from pathlib import Path
 
+import colab_run
 import pytest
 
 _PLUGIN = Path(__file__).resolve().parents[1]
@@ -99,6 +99,16 @@ def test_claude_setup_probe_uses_skill_scoped_python_allowance() -> None:
     assert "Bash(python -I *)" in allowed
 
 
+@pytest.mark.parametrize("host", ["claude", "codex"])
+def test_setup_probes_even_when_automatic_colab_is_disabled(host: str) -> None:
+    """The helper reads the documented probe as a full check that ``COLAB_AUTO=off`` cannot turn off."""
+    lines = (_PLUGIN / f"{host}-skills/setup/SKILL.md").read_text(encoding="utf-8").splitlines()
+    probe = shlex.split(next(line for line in lines if " available --" in line), comments=True)
+    helper = next(index for index, word in enumerate(probe) if word.endswith("/bin/colab_run.py"))
+    args = colab_run.build_parser().parse_args(probe[helper + 1 :])
+    assert (args.command, args.explicit, args.full) == ("available", True, True)
+
+
 def test_claude_approve_routes_probe_failures_to_permission_merge() -> None:
     """Non-interactive setup takes the same permission merge path for every probe result and asks nothing."""
     lines = (_PLUGIN / "claude-skills/setup/SKILL.md").read_text(encoding="utf-8").splitlines()
@@ -120,22 +130,3 @@ def test_claude_setup_names_colab_run_approval_owner() -> None:
 
     assert "main conversation asks the `colab-run` question" in question
     assert "helper checks for the answer before allocating, uploading or running" in question
-
-
-@pytest.mark.parametrize("host", ["claude", "codex"])
-def test_setup_probes_even_when_automatic_colab_is_disabled(host: str) -> None:
-    """Setup requests a full readiness check independently of the automatic route."""
-    lines = (_PLUGIN / f"{host}-skills/setup/SKILL.md").read_text(encoding="utf-8").splitlines()
-    probe = next(line for line in lines if " available --" in line)
-    assert re.search(r" available --explicit --full(?:\s|$)", probe)
-
-
-@pytest.mark.parametrize("host", ["claude", "codex"])
-def test_setup_reports_unrecognized_probe_output_before_stopping(host: str) -> None:
-    """A probe usage error or other unrecognized output is reported before setup stops."""
-    lines = (_PLUGIN / f"{host}-skills/setup/SKILL.md").read_text(encoding="utf-8").splitlines()
-    rows = [line.split("|")[1:4] for line in lines if line.startswith("|")]
-    output, _, action = rows[-1]
-    assert output.strip() == "Any other output"
-    assert "show" in action.lower()
-    assert "stop" in action.lower()

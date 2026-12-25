@@ -168,14 +168,14 @@ def _sync_git_state(git: str) -> int | None:
     Returns:
         ``1`` when fetching origin failed (error already printed); ``None`` otherwise.
     """
-    remote_proc = run_bounded(program_command(git, ["remote", "-v"]), timeout=3)
-    if remote_proc.stdout:
-        print(remote_proc.stdout.decode("utf-8"), file=sys.stderr, end="")
-
-    # Always fetch origin so origin/$BASE_REF is current before Step 5 merges it.
-    # Conditional fetch (gated on current branch having @{u}) left origin/$BASE_REF stale
-    # when invoked from a branch with no upstream tracking ref.
     try:
+        remote_proc = run_bounded(program_command(git, ["remote", "-v"]), timeout=30)
+        if remote_proc.stdout:
+            print(remote_proc.stdout.decode("utf-8"), file=sys.stderr, end="")
+
+        # Always fetch origin so origin/$BASE_REF is current before Step 5 merges it.
+        # Conditional fetch (gated on current branch having @{u}) left origin/$BASE_REF stale
+        # when invoked from a branch with no upstream tracking ref.
         fetch_proc = run_bounded(program_command(git, ["fetch", "origin"]), timeout=30)
     except (OSError, subprocess.SubprocessError) as exc:
         print(f"Pre-flight failed: cannot fetch origin — {exc}", file=sys.stderr)

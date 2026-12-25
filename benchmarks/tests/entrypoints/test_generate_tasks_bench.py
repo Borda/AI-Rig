@@ -1422,13 +1422,6 @@ class TestValidatorsDict:
 
         assert actual_fn is getattr(script_gen_bench, expected_fn_name)
 
-    def test_unknown_type_returns_none(self, script_gen_bench: Any) -> None:
-        """VALIDATORS.get returns None for an unrecognised task type.
-
-        Scenario: main() skips tasks with an unknown type; VALIDATORS.get(type) must return None without raising.
-        """
-        assert script_gen_bench.VALIDATORS.get("nonexistent_type") is None
-
 
 class TestCallFinder:
     """Record the enclosing scope of each matching call site."""

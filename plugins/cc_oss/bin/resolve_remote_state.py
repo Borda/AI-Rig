@@ -51,7 +51,7 @@ from _path_executable import program_command, run_bounded  # noqa: E402
 #: Seconds allowed for the network read of the remote branch head.
 _LS_REMOTE_TIMEOUT = 30
 #: Seconds allowed for each local git call.
-_LOCAL_TIMEOUT = 15
+_LOCAL_TIMEOUT = 30
 #: A full SHA-1 or SHA-256 object id.
 _OID = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 #: A configured remote name: no option-like or path-like spelling reaches git argv.
@@ -338,7 +338,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--imports-file", type=Path, help="run ledger containing base and before/after pull records")
     parser.add_argument("--local-head", default="HEAD", help="local revision holding the run's commits")
     args = parser.parse_args(argv)
-    verdict = resolve_verdict(args)
+    try:
+        verdict = resolve_verdict(args)
+    except (OSError, subprocess.SubprocessError) as exc:
+        verdict = RemoteVerdict(RemoteState.UNKNOWN, f"could not read the local checkout: {exc}")
     if verdict is None:
         print("REMOTE_STATE=n/a")
         print("REMOTE_DETAIL=the run pushed, or has no PR branch")

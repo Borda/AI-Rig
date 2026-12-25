@@ -96,7 +96,7 @@ def _load_index(root: str) -> dict:
         print(f"Index too large ({size} bytes; max {MAX_INDEX_SIZE}): {index_path}")
         sys.exit(1)
     try:
-        with open(index_path) as f:
+        with open(index_path, encoding="utf-8") as f:
             return json.load(f)
     except FileNotFoundError:
         print(f"Index not found: {index_path} — run /codemap-py:scan-codebase first")

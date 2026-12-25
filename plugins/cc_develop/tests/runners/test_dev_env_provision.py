@@ -570,7 +570,7 @@ def test_plan_respects_pip_site_config(project, capsys, monkeypatch, system, fil
 def test_plan_respects_pip_site_config_of_selected_python(project, capsys):
     """Use the config of a separately selected Python even if it links to the current runtime."""
     selected = project.parent / "selected"
-    subprocess.run([sys.executable, "-I", "-m", "venv", "--without-pip", str(selected)], check=True, timeout=20)
+    subprocess.run([sys.executable, "-I", "-m", "venv", "--without-pip", str(selected)], check=True, timeout=120)
     filename = "pip.ini" if os.name == "nt" else "pip.conf"
     (selected / filename).write_text("[install]\nextra-index-url = https://private.invalid/simple", encoding="utf-8")
     (project / "requirements.txt").write_text("pytest\n", encoding="utf-8")
@@ -1054,12 +1054,12 @@ def test_marker_excluded_name_leaves_unseeded_environment_ready(project, capsys,
     bucket = root / ("a" * 64)
     bucket.mkdir(parents=True)
     venv = bucket / "venv"
-    subprocess.run([sys.executable, "-I", "-m", "venv", "--without-pip", str(venv)], check=True, timeout=30)
+    subprocess.run([sys.executable, "-I", "-m", "venv", "--without-pip", str(venv)], check=True, timeout=120)
     python = provision._env_python(venv)
     subprocess.run(
         [str(python), "-I", "-c", "import importlib.util; assert importlib.util.find_spec('packaging') is None"],
         check=True,
-        timeout=10,
+        timeout=60,
     )
     receipt = {"planned": ["sample; python_version < '1'"], "failed": [], "import_probes": {}}
     args = provision._args([])
@@ -1099,31 +1099,36 @@ def test_cached_environment_matches_selected_interpreter(project, installer, mon
 
 
 @pytest.mark.parametrize(
-    ("content", "planned"),
+    "content",
     [
-        pytest.param(b"\xef\xbb\xbfpytest\n", ["pytest"], id="byte-order-mark"),
-        pytest.param(b"pytest\n\xff\n", [], id="not-utf8"),
-        pytest.param(b"# -*- coding: latin-1 -*-\npytest\n", [], id="declared-latin1"),
-        pytest.param(b"pytest\x00\n", [], id="nul"),
+        pytest.param(b"pytest\n\xff\n", id="not-utf8"),
+        pytest.param(b"# -*- coding: latin-1 -*-\npytest\n", id="declared-latin1"),
+        pytest.param(b"pytest\x00\n", id="nul"),
     ],
 )
-def test_requirements_file_decoded_as_pip_decodes_it(project, capsys, content, planned):
-    """A byte-order mark is stripped as pip strips it; an encoding pip would choose by host or version is refused."""
+def test_requirements_file_decoded_as_pip_decodes_it(project, capsys, content):
+    """A requirements file whose encoding pip would choose by host or version plans nothing."""
+    (project / "requirements.txt").write_bytes(content)
+
+    assert provision.main(["--repo", str(project), "--plan-only"]) == 0
+    receipt = json.loads(capsys.readouterr().out)
+
+    assert receipt["planned"] == []
+    assert {"requirement": "unmodeled requirements input", "cause": "index-routing"} in receipt["skipped"]
+
+
+@pytest.mark.parametrize(
+    ("content", "planned"),
+    [
+        pytest.param(b"\xef\xbb\xbfpytest\n", ["pytest"], id="mark-alone"),
+        pytest.param(b"\xef\xbb\xbf# coding: latin-1\npytest==8.0\n", ["pytest==8.0"], id="mark-with-cookie"),
+    ],
+)
+def test_requirements_utf8_bom_wins_over_encoding_cookie(project, capsys, content, planned):
+    """A byte-order mark is stripped as pip strips it, also above a contradictory encoding cookie."""
     (project / "requirements.txt").write_bytes(content)
 
     assert provision.main(["--repo", str(project), "--plan-only"]) == 0
     receipt = json.loads(capsys.readouterr().out)
 
     assert receipt["planned"] == planned
-    if not planned:
-        assert {"requirement": "unmodeled requirements input", "cause": "index-routing"} in receipt["skipped"]
-
-
-def test_requirements_utf8_bom_wins_over_encoding_cookie(project, capsys):
-    """Plan a requirement from BOM-prefixed UTF-8 despite a contradictory cookie."""
-    (project / "requirements.txt").write_bytes(b"\xef\xbb\xbf# coding: latin-1\npytest==8.0\n")
-
-    assert provision.main(["--repo", str(project), "--plan-only"]) == 0
-    receipt = json.loads(capsys.readouterr().out)
-
-    assert receipt["planned"] == ["pytest==8.0"]

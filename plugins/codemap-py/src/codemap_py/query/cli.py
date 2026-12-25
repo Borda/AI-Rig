@@ -16,23 +16,11 @@ from pathlib import Path
 from codemap_py import _deadline, index_paths
 from codemap_py import query_state as state
 from codemap_py._process import checked_output
+from codemap_py.schema import EntityType
+from codemap_py.telemetry import CliInvocation
 
-# Transitional seam: exclusion rules live in codemap_py.scanner, but this
-# module still reaches them through the old bare-name ``_exclusions`` import
-# (bin/_exclusions.py, itself a shim onto codemap_py.scanner) via a
-# bin/-relative sys.path insert, the same route bin/scan-index used to take.
-# Every other import below is a direct package-internal import.
-# parents[3] not [2]: this file sits one level deeper than the pre-split query.py
-
-#: Plugin bin/ directory, added to sys.path so the _exclusions shim can be imported.
-_BIN = Path(__file__).resolve().parents[3] / "bin"
-if str(_BIN) not in sys.path:
-    sys.path.insert(0, str(_BIN))
-from codemap_py.schema import EntityType  # noqa: E402
-from codemap_py.telemetry import CliInvocation  # noqa: E402
-
-from . import index_io  # noqa: E402
-from .callgraph import (  # noqa: E402
+from . import index_io
+from .callgraph import (
     _explicit_fixture_names,
     cmd_fn_blast,
     cmd_fn_central,
@@ -41,10 +29,10 @@ from .callgraph import (  # noqa: E402
     cmd_mock_rdeps,
     cmd_test_impact,
 )
-from .diff_batch import cmd_batch, cmd_diff_impact  # noqa: E402
-from .docs_coverage import UncoveredSort, cmd_coverage, cmd_coverage_gap, cmd_uncovered, cmd_undocumented  # noqa: E402
-from .errors import _EXIT_BAD_INPUT, _EXIT_NOT_INDEXED, _die_json  # noqa: E402
-from .index_io import (  # noqa: E402
+from .diff_batch import cmd_batch, cmd_diff_impact
+from .docs_coverage import UncoveredSort, cmd_coverage, cmd_coverage_gap, cmd_uncovered, cmd_undocumented
+from .errors import _EXIT_BAD_INPUT, _EXIT_NOT_INDEXED, _die_json
+from .index_io import (
     _GIT_TIMEOUT_S,
     _autobuild_disabled,
     _detect_root_mismatch,
@@ -55,7 +43,7 @@ from .index_io import (  # noqa: E402
     maybe_self_heal,
     warn_if_stale,
 )
-from .modules import (  # noqa: E402
+from .modules import (
     _as_entity,
     _as_module_list,
     cmd_central,
@@ -67,21 +55,21 @@ from .modules import (  # noqa: E402
     cmd_path,
     cmd_rdeps,
 )
-from .output import _print  # noqa: E402
-from .subprocess_fixtures import (  # noqa: E402
+from .output import _print
+from .subprocess_fixtures import (
     cmd_fixture_graph,
     cmd_fixture_rdeps,
     cmd_subprocess_deps,
     cmd_subprocess_rdeps,
 )
-from .symbols import (  # noqa: E402
+from .symbols import (
     FIND_SYMBOL_TIMEOUT_SECONDS,
     _reject_multiline_args,
     cmd_find_symbol,
     cmd_symbol,
     cmd_symbols,
 )
-from .xrefs_dead import cmd_dead_modules, cmd_dead_symbols, cmd_xrefs  # noqa: E402
+from .xrefs_dead import cmd_dead_modules, cmd_dead_symbols, cmd_xrefs
 
 
 def _add_module_subparsers(sub: argparse._SubParsersAction) -> None:
@@ -714,7 +702,6 @@ def _run_query(argv: Sequence[str], deadline: _deadline.InterruptDeadline | None
     _explicit_fixture_names.cache_clear()
     index_io._exclusions_resolved = False
     index_io._exclusions_cache = None
-    index_io._current_sha_resolved = False
     if not args.no_heal:
         maybe_bootstrap(index_path, source_identity.root)
     index = _load_index_leased(index_path)

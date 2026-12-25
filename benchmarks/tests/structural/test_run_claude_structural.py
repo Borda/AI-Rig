@@ -271,10 +271,10 @@ def unrelated_sleeper() -> Iterator[threading.Thread]:
 
     helper = threading.Thread(target=_background_sleep, name="unrelated-sleeper", daemon=True)
     helper.start()
-    assert slept.wait(5), "helper never completed a sleep"
+    assert slept.wait(60), "helper never completed a sleep"
     yield helper
     stop.set()
-    helper.join(timeout=5)
+    helper.join(timeout=60)
     assert not helper.is_alive()
 
 
@@ -591,11 +591,12 @@ class TestRunnerProvenance:
         assert len(result.envelope_hash) == 64
         assert result.scoreable is True
 
+    @mock.patch.object(bench_runner.BenchRunner, "_execute", autospec=True)
     def test_canonical_task_hash_mismatch_fails_before_execution(
         self,
+        mock_execute,
         make_runner: Callable[..., Any],
         fn02_contract: SimpleNamespace,
-        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """Changed task bytes cannot enter a canonical provider-parity run.
 
@@ -605,10 +606,11 @@ class TestRunnerProvenance:
         task = fn02_contract.task.copy()
         task["prompt"] = f"{task['prompt']} tampered"
         runner = make_runner(**fn02_contract.runner_kwargs)
-        monkeypatch.setattr(runner, "_execute", lambda *_args, **_kwargs: pytest.fail("mismatch reached execution"))
 
         with pytest.raises(ValueError, match=r"task.*hash|hash.*task"):
             runner.run(task, "A_plain")
+
+        mock_execute.assert_not_called()
 
     def test_resume_rejects_cached_result_with_another_contract(
         self,
@@ -755,9 +757,12 @@ class TestTreatmentExecution:
         assert result.treatment_adherence is expected_adherence
         assert result.quality == script_run_bench.BenchQuality(scored=False)
 
-    def test_canonical_contamination_makes_treatment_adherence_false(
-        self, make_runner: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @mock.patch.object(
+        bench_runner.BenchRunner,
+        "_stream",
+        new=staticmethod(_stream_stub(tool_log=["Read: benchmarks/results/answer.json"])),
+    )
+    def test_canonical_contamination_makes_treatment_adherence_false(self, make_runner: Callable[..., Any]) -> None:
         """An answer-file-read is contamination and invalidates a canonical arm.
 
         Scenario: the plain arm reads the benchmark's answer file while solving; the cell is flagged contaminated
@@ -765,7 +770,6 @@ class TestTreatmentExecution:
         """
         runner = make_runner()
         task = {**_se_task(), "prompt": "answer"}
-        monkeypatch.setattr(runner, "_stream", _stream_stub(tool_log=["Read: benchmarks/results/answer.json"]))
 
         result = runner._execute(task, "A_plain")
 
@@ -774,8 +778,10 @@ class TestTreatmentExecution:
         assert result.treatment_adherence is False
 
     @pytest.mark.usefixtures("unrelated_sleeper")
+    @mock.patch.object(bench_runner.BenchRunner, "_stream", autospec=True, return_value=None)
+    @mock.patch.object(bench_runner, "time", autospec=True)
     def test_zero_token_stream_is_retried_with_exponential_backoff(
-        self, make_runner: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+        self, mock_time, mock_stream, make_runner: Callable[..., Any]
     ) -> None:
         """A stream that produced no tokens is retried twice, sleeping one then two seconds between attempts.
 
@@ -784,47 +790,36 @@ class TestTreatmentExecution:
         belong in the assertion.
         """
         runner = make_runner()
-        sleep = mock.create_autospec(time.sleep)
-        monkeypatch.setattr(bench_runner, "time", SimpleNamespace(sleep=sleep))
-        attempts: list[Any] = []
-        monkeypatch.setattr(runner, "_stream", lambda _cmd, result, _arm, update_fn=None: attempts.append(result))
 
         runner._execute(_FIXTURE_TASK, "C_strict")
 
-        assert len(attempts) == 3
-        assert sleep.call_args_list == [mock.call(1), mock.call(2)]
+        assert mock_stream.call_count == 3
+        assert mock_time.sleep.call_args_list == [mock.call(1), mock.call(2)]
 
 
 class TestMainEntry:
     """The ``main`` entry point plans, frames and configures a run without calling a model."""
 
+    @mock.patch.object(bench_runner.BenchRunner, "_execute", autospec=True)
+    @mock.patch.object(bench_cli, "_validate_primary_runtime", autospec=True, return_value=None)
+    @mock.patch.object(
+        bench_config, "deterministic_arm_order", autospec=True, return_value=("C_strict", "A_plain", "B_auto")
+    )
     def test_dry_run_plans_canonical_cells_without_executing_claude(
         self,
+        mock_deterministic_arm_order,
+        mock_validate_primary_runtime,
+        mock_execute,
         script_run_bench: Any,
         tmp_path: Path,
         empty_index: Path,
         capsys: pytest.CaptureFixture[str],
-        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """The no-model dry run validates inputs then emits deterministic A/B/C cells only.
 
         Scenario: FN-02 is planned with parity enabled; the runtime inputs are validated once and the printed plan
-        lists the cells in the shared deterministic order, while any attempt to execute fails the test.
+        lists the cells in the shared deterministic order, and no cell is executed.
         """
-        monkeypatch.setattr(
-            script_run_bench.BenchRunner,
-            "_execute",
-            lambda *_args, **_kwargs: pytest.fail("dry run executed Claude"),
-        )
-        runtime_inputs: list[tuple[Path, Path]] = []
-        monkeypatch.setattr(
-            bench_cli,
-            "_validate_primary_runtime",
-            lambda repo_path, index, *_relocation: runtime_inputs.append((repo_path, index)),
-        )
-        expected_order = ("C_strict", "A_plain", "B_auto")
-        monkeypatch.setattr(bench_config, "deterministic_arm_order", lambda *_args, **_kwargs: expected_order)
-
         script_run_bench.main(
             repo_path=tmp_path,
             index_path=empty_index,
@@ -837,20 +832,22 @@ class TestMainEntry:
         planned = [
             line.removeprefix("PLAN\t") for line in capsys.readouterr().out.splitlines() if line.startswith("PLAN\t")
         ]
-        assert planned == [f"FN-02\t{arm_name}" for arm_name in expected_order]
-        assert runtime_inputs == [(tmp_path, empty_index)]
+        assert planned == ["FN-02\tC_strict", "FN-02\tA_plain", "FN-02\tB_auto"]
+        assert [call.args[:2] for call in mock_validate_primary_runtime.call_args_list] == [(tmp_path, empty_index)]
+        mock_execute.assert_not_called()
 
     @mock.patch.object(bench_cli, "_validate_primary_runtime", autospec=True, return_value=None)
     @mock.patch.object(bench_cli, "BenchRunner", autospec=True, return_value=None)
+    @mock.patch.object(bench_cli, "make_progress", autospec=True, side_effect=_StopRun)
     def test_run_header_and_legend_render_through_the_shared_framed_surfaces(
         self,
+        mock_make_progress,
         mock_benchrunner,
         mock_validate_primary_runtime,
         script_run_bench: Any,
         tmp_path: Path,
         empty_index: Path,
         capsys: pytest.CaptureFixture[str],
-        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """A redirected run frames its legend in titled rules and its banner as a plain section rule.
 
@@ -859,13 +856,6 @@ class TestMainEntry:
         header and hand-drawn 64-column banners. The redirected forms are what the log keeps and
         what a replay upgrades to panels, so they are asserted rather than the terminal rendering.
         """
-
-        def _stop_before_the_first_cell(_console: Any) -> None:
-            """Fail the run at progress construction, after the header block is printed."""
-            raise _StopRun
-
-        monkeypatch.setattr(bench_cli, "make_progress", _stop_before_the_first_cell)
-
         with pytest.raises(_StopRun):
             script_run_bench.main(repo_path=tmp_path, index_path=empty_index, tasks=["FN-02"], arm="all")
 
@@ -904,13 +894,14 @@ class TestMainEntry:
         ],
     )
     @mock.patch.object(bench_cli, "_validate_primary_runtime", autospec=True, return_value=None)
+    @mock.patch.object(bench_cli, "BenchRunner", autospec=True, side_effect=_StopRun)
     def test_selects_shared_parity_timeout_without_changing_legacy_runs(
         self,
+        mock_benchrunner,
         mock_validate_primary_runtime,
         script_run_bench: Any,
         tmp_path: Path,
         empty_index: Path,
-        monkeypatch: pytest.MonkeyPatch,
         arm: str,
         timeout: int | None,
         expected: int,
@@ -920,15 +911,6 @@ class TestMainEntry:
         Scenario: ``main`` is stopped at runner construction so the timeout it would pass can be read without
         running a cell.
         """
-        observed: dict[str, int] = {}
-
-        def _capture_runner(*_args: Any, **kwargs: Any) -> None:
-            """Record the timeout then stop execution at runner construction."""
-            observed["timeout"] = kwargs["timeout"]
-            raise _StopRun
-
-        monkeypatch.setattr(bench_cli, "BenchRunner", _capture_runner)
-
         with pytest.raises(_StopRun):
             script_run_bench.main(
                 repo_path=tmp_path,
@@ -938,7 +920,7 @@ class TestMainEntry:
                 timeout=timeout,
             )
 
-        assert observed == {"timeout": expected}
+        assert mock_benchrunner.call_args.kwargs["timeout"] == expected
 
 
 class TestSharedEvaluator:

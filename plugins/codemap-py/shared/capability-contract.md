@@ -1,8 +1,8 @@
-<!-- file: capability-contract.md — consumers: plugins/codemap-py/claude-skills/*/SKILL.md, plugins/codemap-py/codex-skills/*/SKILL.md, tests/integration/test_skill_parity.py -->
+<!-- file: capability-contract.md — consumers: plugins/codemap-py/claude-skills/*/SKILL.md, plugins/codemap-py/codex-skills/*/SKILL.md -->
 
 # Codemap-py capability contract — v1
 
-Single source of truth-claims for the six `codemap-py` skills, shared by both runtime rosters (`claude-skills/`, `codex-skills/`). Under the Parity requirements section below, runtime skills may differ in invocation syntax and tool bindings but **must not** differ in truth claims — inputs, outputs, exit codes, completeness metadata, or caveats. `tests/integration/test_skill_parity.py` diffs both rosters against this file; a runtime skill that adds an undocumented capability, drops a documented one, or states a stronger/weaker guarantee than listed here fails parity.
+Single source of truth-claims for the six `codemap-py` skills, shared by both runtime rosters (`claude-skills/`, `codex-skills/`). Under the Parity requirements section below, runtime skills may differ in invocation syntax and tool bindings but **must not** differ in truth claims — inputs, outputs, exit codes, completeness metadata, or caveats. A runtime skill that adds an undocumented capability, drops a documented one, or states a stronger/weaker guarantee than listed here breaks parity; no test compares the rosters with this file, so review every change to one of them against it.
 
 The Shared exit-code contract and Parity requirements sections below define CLI outcomes and skill parity. `integration-contract.md` defines the integration protocol.
 

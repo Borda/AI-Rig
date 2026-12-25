@@ -10,19 +10,18 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
-from typing import Any
 
 import colab_run
 import pytest
 from _colab import context as colab_context
 from _colab import records as colab_records
-from _colab import remote as colab_remote
 from _colab_fakes import (
     DEFAULT_COMMANDS,
     METRIC_CMD,
     PROFILE_CMD,
     Harness,
     entry_record,
+    fail_local_file,
     other_live_call,
     write_entry,
 )
@@ -149,21 +148,13 @@ class TestHarvestFailurePastDeadline:
         assert waiting.code == colab_run.Exit.RUNNING, waiting.text
         ready.fake.finish_pending()
         ready.clock.now = ready.block()["outstanding"]["deadline"] + 5
-        cli_file = colab_remote._cli_file
-
-        def fail_result(root: Path, label: str) -> Any:
-            """Fail staging the result download locally, as a full disk does."""
-            if label == "result.json":
-                raise OSError(28, "No space left on device")
-            return cli_file(root, label)
-
-        monkeypatch.setattr(colab_remote, "_cli_file", fail_result)
-        failed = ready.call(*_METRIC)
+        with monkeypatch.context() as patched:
+            fail_local_file(patched, "result.json")
+            failed = ready.call(*_METRIC)
         assert failed.code != colab_run.Exit.OK, failed.text
         assert failed.value("COLAB_FAIL") != "hung", failed.text
         assert ready.fake.commands("stop") == []
         assert ready.block()["outstanding"]["job_id"] == waiting.value("JOB")
-        monkeypatch.setattr(colab_remote, "_cli_file", cli_file)
         again = ready.call(*_METRIC)
         assert (again.code, again.value("JOB"), again.value("RUNS")) == (0, waiting.value("JOB"), "1"), again.text
 
@@ -196,6 +187,13 @@ class TestHarvestFailurePastDeadline:
         assert Path(done.value("RESULT") or "").is_file(), done.text
         assert done.value("COLAB_FAIL") != "hung", done.text
         assert any("bind batch cursor" in warning for warning in done.values("WARN")), done.text
+
+
+def _damage_archived(harness: Harness, filename: str) -> None:
+    """Leave an unreadable record in the archive folder of closed allocations."""
+    closed = _registry(harness) / "closed"
+    closed.mkdir(parents=True, exist_ok=True)
+    (closed / filename).write_text("{", encoding="utf-8")
 
 
 class TestUnknownRuntimeSpend:
@@ -236,28 +234,24 @@ class TestUnknownRuntimeSpend:
         assert len(harness.fake.commands("new")) == allocations
 
     @pytest.mark.parametrize(
-        ("filename", "unknown"),
-        [
-            pytest.param("airig-demo-7.json", True, id="own"),
-            pytest.param("notes.json", True, id="unattributed"),
-            pytest.param("airig-other-1.json", False, id="other-run"),
-        ],
+        "filename",
+        [pytest.param("airig-demo-7.json", id="own"), pytest.param("notes.json", id="unattributed")],
     )
-    def test_unreadable_archived_record_counts_as_unknown_spend(
-        self, ready: Harness, filename: str, unknown: bool
-    ) -> None:
-        """An unreadable own or unattributed archived record reaches the limit; another run's record never does."""
-        closed = _registry(ready) / "closed"
-        closed.mkdir(parents=True, exist_ok=True)
-        (closed / filename).write_text("{", encoding="utf-8")
+    def test_unreadable_archived_record_counts_as_unknown_spend(self, ready: Harness, filename: str) -> None:
+        """An unreadable archived record that may be this run's reaches the limit and releases the runtime."""
+        _damage_archived(ready, filename)
         outcome = ready.call("sync")
-        if unknown:
-            assert (outcome.code, outcome.value("COLAB_FAIL")) == (colab_run.Exit.INFRA, "limit"), outcome.text
-            assert f".temp/colab/registry/closed/{filename}" in outcome.text
-            assert ready.fake.assignments == {}
-        else:
-            assert outcome.code == colab_run.Exit.OK, outcome.text
-            assert ready.fake.commands("stop") == []
+        assert (outcome.code, outcome.value("COLAB_FAIL")) == (colab_run.Exit.INFRA, "limit"), outcome.text
+        assert f".temp/colab/registry/closed/{filename}" in outcome.text
+        assert ready.fake.assignments == {}
+        assert "spend excludes" not in outcome.text
+
+    def test_unreadable_archived_record_of_other_run_never_stops_this_one(self, ready: Harness) -> None:
+        """Another run's unreadable archived record says nothing about this run's spend."""
+        _damage_archived(ready, "airig-other-1.json")
+        outcome = ready.call("sync")
+        assert outcome.code == colab_run.Exit.OK, outcome.text
+        assert ready.fake.commands("stop") == []
         assert "spend excludes" not in outcome.text
 
 

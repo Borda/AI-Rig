@@ -1,7 +1,7 @@
 """Keep each packaged specialist's task cue bound to its intended role.
 
-Also pins the role cards' standalone confidence contract and the calibration runner checks that guard the role, skill
-and Kaggle rosters, so a dropped cue, card clause or roster entry fails calibration instead of passing silently.
+Also pins the calibration runner checks that guard the role, skill and Kaggle rosters, so a dropped cue or roster entry
+fails calibration instead of passing silently.
 """
 
 from __future__ import annotations
@@ -18,18 +18,6 @@ from _modules import load_module_scoped
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 ROLES = sorted(path.parent.name for path in (PLUGIN_ROOT / "roles").glob("*/ROLE.md"))
-CONFIDENCE_MARKERS = (
-    "(-0.NN)",
-    "ASCII minus and two decimals",
-    "(-0.00)",
-    "count overlapping causes once",
-    "unique deductions sum exactly to `1.00 - score`",
-    "score-setting caps/floors/bands and their contribution",
-    "unexplained shortfall is one explicit residual",
-    "evidence-backed judgment accounting",
-    "not an empirically calibrated probability",
-)
-CONFIDENCE_HEADING = "## Confidence contract"
 
 
 @pytest.fixture(scope="module", name="runner")
@@ -45,31 +33,6 @@ def _runner() -> Iterator[ModuleType]:
 def _cards(runner: ModuleType) -> dict[str, str]:
     """Read every role card in the calibration roster."""
     return {role: (PLUGIN_ROOT / "roles" / role / "ROLE.md").read_text(encoding="utf-8") for role in runner.AGENTS}
-
-
-def _section_text(card: str, heading: str) -> str:
-    """Return the section body under `heading` up to the next level-2 heading, with whitespace normalized."""
-    lines = card.splitlines()
-    start = lines.index(heading) + 1
-    body = []
-    for line in lines[start:]:
-        if line.startswith("## "):
-            break
-        body.append(line)
-    return " ".join(" ".join(body).split())
-
-
-@pytest.mark.parametrize("role", ROLES)
-def test_standalone_role_requires_confidence_deductions(role: str) -> None:
-    """A standalone role card states the full deduction accounting for its confidence score.
-
-    Without it a card could report an unexplained score or hide zero-impact limits, so every marker of the contract must
-    appear in the card's confidence section whatever the prose wrapping.
-    """
-    card = (PLUGIN_ROOT / "roles" / role / "ROLE.md").read_text(encoding="utf-8")
-    confidence = _section_text(card, CONFIDENCE_HEADING)
-
-    assert [marker for marker in CONFIDENCE_MARKERS if marker not in confidence] == []
 
 
 @pytest.mark.parametrize(

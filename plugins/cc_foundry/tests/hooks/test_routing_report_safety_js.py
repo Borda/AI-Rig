@@ -10,19 +10,20 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _symlinks_supported
+from _limits import HANG_LIMIT
 
 HOOKS = Path(__file__).resolve().parents[2] / "hooks"
 _node_available = pytest.mark.skipif(shutil.which("node") is None, reason="requires node")
 _symlink_available = pytest.mark.skipif(not _symlinks_supported(), reason="symlink capability unavailable")
 
 
-def _node(script: str, *args: str, timeout: float = 10) -> object:
+def _node(script: str, *args: str, timeout: float = HANG_LIMIT) -> object:
     """Run the real helper with controlled external boundaries and decode its JSON output."""
     result = subprocess.run(["node", "-e", script, *args], capture_output=True, text=True, timeout=timeout, check=True)
     return json.loads(result.stdout)
 
 
-def _report_call(name: str, *args: object, timeout: float = 10) -> object:
+def _report_call(name: str, *args: object, timeout: float = HANG_LIMIT) -> object:
     """Invoke the report helper's exported contract in a real Node process."""
     return _node(
         "const h=require(process.argv[1]);process.stdout.write(JSON.stringify(h[process.argv[2]](...JSON.parse(process.argv[3]))));",
@@ -170,19 +171,17 @@ def test_report_reasons_do_not_repeat_untrusted_values(tmp_path: Path) -> None:
 
 @_node_available
 def test_blank_line_reply_is_processed_with_bounded_runtime(tmp_path: Path) -> None:
-    """A long blank reply cannot trigger quadratic table-regex scanning."""
+    """A long blank reply cannot trigger quadratic table-regex scanning, which would take many minutes here."""
     report = tmp_path / "report.md"
     report.write_text("---\nTitle: Review\nOutcome: PASS\nPath: report.md\n---\n", encoding="utf-8")
     got = _node(
-        "const h=require(process.argv[1]);const started=Date.now();"
-        "const problem=h.deliveryProblem(process.argv[2],null,'\\n'.repeat(200000)+'|x');"
-        "process.stdout.write(JSON.stringify({denied:typeof problem==='string',elapsed:Date.now()-started}));",
+        "const h=require(process.argv[1]);"
+        "const problem=h.deliveryProblem(process.argv[2],null,'\\n'.repeat(2000000)+'|x');"
+        "process.stdout.write(JSON.stringify({denied:typeof problem==='string'}));",
         str(HOOKS / "report-header-table.js"),
         str(report),
-        timeout=3,
     )
     assert got["denied"] is True
-    assert got["elapsed"] < 1000
 
 
 @_node_available

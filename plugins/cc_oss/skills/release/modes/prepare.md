@@ -63,7 +63,7 @@ if [ "$GATHER_REUSE" = 1 ]; then
     [ "$GATHER_REUSE" = 1 ] && python -I "$PLUGIN_ROOT/bin/parse_release_envelopes.py" --gather-file "$EXPECTED_GATHER_FILE" --envelope-gather "$ENVELOPE" || GATHER_REUSE=0  # timeout: 5000
 fi
 # moved HEAD: warn and continue, never stop or re-pin; Phase 2b on reads the checkout
-python -I "$PLUGIN_ROOT/bin/release_head_drift.py" --range="$RANGE" --repo-root="${REPO_ROOT:-.}" --checkout-scope=prepare || echo "⚠ HEAD drift check failed — HEAD not compared with the audited commit"  # timeout: 15000
+python -I "$PLUGIN_ROOT/bin/release_head_drift.py" --range="$RANGE" --repo-root="${REPO_ROOT:-.}" --checkout-scope=prepare || echo "⚠ HEAD drift check failed — HEAD not compared with the audited commit"  # timeout: 75000
 echo "GATHER_REUSE=$GATHER_REUSE GATHER_FILE=$GATHER_FILE BREAKING=$BREAKING"
 ```
 

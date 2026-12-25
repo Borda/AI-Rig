@@ -11,7 +11,7 @@ Find and read all source material in parallel:
 Use Read tool on `.notes/lessons.md` (skip if not found). Enumerate all project memory directories:
 
 ```bash
-# timeout: 15000
+# timeout: 45000
 # same resolver as prune.md (slug-divergence guard) — marks the working directory's memory as `current`
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 CUR_MEM=$(python -I "$PLUGIN_ROOT/bin/resolve_memory_dir.py" 2>/dev/null)
@@ -201,7 +201,7 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 export TMPDIR="${TMPDIR:-/tmp}"  # native Windows Python then reads the sentinel dir this Bash wrote
 # copies every existing target as-is — pre-existing uncommitted edits included, so a revert restores them instead of HEAD
-python -I "$PLUGIN_ROOT/bin/distill_snapshot.py" snapshot --kind memory  # timeout: 10000
+python -I "$PLUGIN_ROOT/bin/distill_snapshot.py" snapshot --kind memory  # timeout: 45000
 ```
 
 Block stops with `! BLOCKED`: apply nothing. Otherwise:
@@ -240,7 +240,7 @@ Print diff. A `! NOT VERIFIED` line (exit 1) means that target's change is unpro
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 export TMPDIR="${TMPDIR:-/tmp}"  # native Windows Python then reads the sentinel dir this Bash wrote
-python -I "$PLUGIN_ROOT/bin/distill_snapshot.py" revert --kind memory  # timeout: 10000
+python -I "$PLUGIN_ROOT/bin/distill_snapshot.py" revert --kind memory  # timeout: 45000
 ```
 
 Never `git checkout HEAD -- <file>` here — it would also wipe uncommitted edits the user made before this run. The helper restores only targets this run snapshotted, whose path still leads to the same file and whose backup is intact: `! BLOCKED` reverts nothing, and `restore FAILED` leaves that file as it is — report both, never retry by hand with `cp`. A file this run created (`new file — NOT removed`) is deleted only after `AskUserQuestion` confirms that exact path (§Report-first gate exclusion: per-item approval after printed diff).

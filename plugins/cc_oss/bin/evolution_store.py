@@ -738,11 +738,6 @@ def read_overrides(
     return list(accepted.values()), rejected
 
 
-def overrides_fingerprint(overrides: Iterable[Mapping[str, Any]]) -> str:
-    """Return the fingerprint of the effective overrides (cell and action; notes do not change scores)."""
-    return fingerprint("overrides", sorted([o["fix_id"], o["column_id"], o["action"]] for o in overrides))
-
-
 # --------------------------------------------------------------------------------------------------------------------
 # Matrix export
 # --------------------------------------------------------------------------------------------------------------------

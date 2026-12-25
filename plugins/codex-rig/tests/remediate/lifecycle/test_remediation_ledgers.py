@@ -145,10 +145,11 @@ class TestStatusEventAppend:
         assert (run / "resolution-events.jsonl").read_bytes().startswith(first)
 
     @pytest.mark.parametrize(
-        "payload",
+        ("payload", "error"),
         [
             pytest.param(
                 '{"kind":"bucket","id":"B1","status":"verified"}\n{"kind":"item","id":"R1","owner_status":"resolved"}',
+                "append-record-invalid-json",
                 id="jsonl-staging",
             ),
             pytest.param(
@@ -156,12 +157,13 @@ class TestStatusEventAppend:
                     {"kind": "bucket", "id": "B1", "status": "verified"},
                     {"kind": "item", "id": "R1", "owner_status": "resolved", "review_status": "clean"},
                 ],
+                "event-field-unknown:R1:review_status",
                 id="unsupported-review-field-in-batch",
             ),
         ],
     )
     def test_rejected_review_update_can_recover_without_losing_history(
-        self, valid_run: tuple[Path, dict], payload: object
+        self, valid_run: tuple[Path, dict], payload: object, error: str
     ) -> None:
         """Keep the previous ledger intact through malformed closure attempts and a valid repair.
 
@@ -175,7 +177,7 @@ class TestStatusEventAppend:
         before = (run / "resolution-events.jsonl").read_bytes()
         staged = _stage(run, "resolution-events.jsonl", payload)
         rejected = staged.read_bytes()
-        with pytest.raises(HELPER.DeriveError):
+        with pytest.raises(HELPER.DeriveError, match=f"^{error}$"):
             HELPER.append_record(run, "resolution-events.jsonl")
         assert (run / "resolution-events.jsonl").read_bytes() == before
         assert staged.read_bytes() == rejected

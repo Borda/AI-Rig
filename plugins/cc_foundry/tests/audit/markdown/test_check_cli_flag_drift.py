@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import errno
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from check_cli_flag_drift import (
@@ -392,6 +394,33 @@ class TestMain:
         out = capsys.readouterr().out
         assert "⚠ 42" in out
         assert "--ghost" in out
+
+    @pytest.mark.parametrize(
+        "relative",
+        [
+            pytest.param("myplugin/bin/tool.py", id="script"),
+            pytest.param("myplugin/skills/sk/SKILL.md", id="skill"),
+        ],
+    )
+    @mock.patch.object(Path, "read_text", autospec=True, side_effect=PermissionError(errno.EACCES, "denied"))
+    def test_exit_1_when_a_file_cannot_be_read(
+        self,
+        mock_read: mock.MagicMock,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        relative: str,
+    ) -> None:
+        """A script or skill the host refuses to open is reported once and fails the run."""
+        monkeypatch.chdir(tmp_path)
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True)
+        path.touch()
+
+        assert main(["--plugins-dir", str(tmp_path)]) == 1
+        out = capsys.readouterr().out
+        assert out.count("cannot read") == 1
+        assert f"⚠ 42: {path.resolve().as_posix()} — cannot read" in out
 
     def test_exit_2_for_missing_plugins_dir(self, tmp_path: Path) -> None:
         """An explicit ``--plugins-dir`` that does not exist is an argument error."""

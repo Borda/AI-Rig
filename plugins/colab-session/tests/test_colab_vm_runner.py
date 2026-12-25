@@ -27,6 +27,7 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from unittest import mock
 
 import colab_run
 import pytest
@@ -54,24 +55,20 @@ _LEAK_SCRIPT = (
     "sys.stdout.buffer.write(f\"LONG={os.environ['LONG']}|SHORT={os.environ['SHORT']}\".encode())\n"
     "sys.stderr.buffer.write(os.environ['LONG'].encode())\n"
 )
-#: Appends a tick to the file named by argv[1] every 0.1 s, for at most 60 s.
-_TICKER_SCRIPT = (
+#: Locks the file argv[2] with the runner in directory argv[3], writes one byte to the file argv[1], then holds on.
+_HOLDER_SCRIPT = (
     "import sys, time\n"
-    "end = time.monotonic() + 60\n"
-    "with open(sys.argv[1], 'ab', buffering=0) as handle:\n"
-    "    while time.monotonic() < end:\n"
-    "        handle.write(b'.')\n"
-    "        time.sleep(0.1)\n"
+    "from pathlib import Path\n"
+    "sys.path.insert(0, sys.argv[3])\n"
+    "from colab_vm_runner import JobLock\n"
+    "with JobLock(Path(sys.argv[2])):\n"
+    "    Path(sys.argv[1]).write_bytes(b'.')\n"
+    "    time.sleep(300)\n"
 )
-#: Starts the ticker script argv[1] on tick file argv[2], waits until it ticks, then sleeps past any test limit.
-_SPAWNER_SCRIPT = (
-    "import os, subprocess, sys, time\n"
-    "subprocess.Popen([sys.executable, sys.argv[1], sys.argv[2]])\n"
-    "end = time.monotonic() + 30\n"
-    "while not os.path.exists(sys.argv[2]) and time.monotonic() < end:\n"
-    "    time.sleep(0.05)\n"
-    "time.sleep(120)\n"
-)
+#: Starts the script argv[1] with the arguments after it, then sleeps past any test limit.
+_SPAWNER_SCRIPT = "import subprocess, sys, time\nsubprocess.Popen([sys.executable, *sys.argv[1:]])\ntime.sleep(300)\n"
+#: Appends one byte to the file argv[1], then sleeps far longer than one heartbeat of the runner.
+_STARTER_SCRIPT = "import sys, time\nwith open(sys.argv[1], 'ab') as handle:\n    handle.write(b'.')\ntime.sleep(60)\n"
 #: Waits up to 60 s for the release file argv[1], then creates the done file argv[2].
 _SURVIVOR_SCRIPT = (
     "import os, sys, time\n"
@@ -142,6 +139,18 @@ def _command(script: Path, *args: Path) -> str:
     return " ".join(f'"{part}"' for part in (Path(sys.executable), script, *args))
 
 
+def _wait_until_gone(lock: Path) -> None:
+    """Take the lock a killed process held; only the end of that process frees it, so this proves the kill."""
+    give_up = time.monotonic() + 60
+    while True:
+        try:
+            with runner.JobLock(lock):
+                return
+        except runner.LockHeldError:
+            assert time.monotonic() < give_up, "the process still holds its lock"
+            time.sleep(0.05)
+
+
 def _versions(installed: dict[str, str]) -> Callable[[str], str]:
     """Return an ``importlib.metadata.version`` fake that knows only the given distributions."""
 
@@ -178,17 +187,24 @@ def _raising(error: BaseException) -> Callable[..., object]:
 class _StepClock:
     """A runner clock that only moves when a faked run takes its whole limit, so budgets are exact and instant."""
 
+    #: Fixed wall time the clock starts at.
+    wall = 1_800_000_000.0
+
     def __init__(self) -> None:
         """Start at zero monotonic seconds."""
         self.now = 0.0
-        self.wall = time.time()
+
+    def stamp(self, spec: Path, *, age_s: float = 0.0) -> Path:
+        """Date the spec ``age_s`` before the clock's start, as the runner reads it; return the spec."""
+        os.utime(spec, (self.wall - age_s, self.wall - age_s))
+        return spec
 
     def monotonic(self) -> float:
         """Return the faked monotonic time."""
         return self.now
 
     def time(self) -> float:
-        """Return the wall time the clock was made at, moved on with the faked runs."""
+        """Return the fixed start time, moved on with the faked runs."""
         return self.wall + self.now
 
     def run_taking_whole_limit(self, limits: list[float]) -> Callable[..., object]:
@@ -206,17 +222,21 @@ class _StepClock:
 
 
 class _JumpClock:
-    """Stand-in for the runner's ``time`` module whose clock jumps forward once a trigger file holds data."""
+    """Stand-in for the runner's ``time`` module whose clock jumps forward for every byte in a trigger file."""
 
     def __init__(self, trigger: Path, *, jump_s: float) -> None:
-        """Store the file to watch and how far the clock jumps once it is non-empty."""
+        """Store the file to watch and how far the clock jumps for each byte written to it."""
         self._trigger = trigger
         self._jump_s = jump_s
 
+    def time(self) -> float:
+        """Return the real wall time."""
+        return time.time()
+
     def monotonic(self) -> float:
-        """Return the real monotonic time, plus the jump once the trigger file has data (it only ever grows)."""
-        started = self._trigger.exists() and self._trigger.stat().st_size > 0
-        return time.monotonic() + (self._jump_s if started else 0.0)
+        """Return the real monotonic time plus the jumps so far (the trigger file only ever grows)."""
+        started = self._trigger.stat().st_size if self._trigger.exists() else 0
+        return time.monotonic() + self._jump_s * started
 
 
 class _SignalClock:
@@ -300,6 +320,18 @@ def release_file(tmp_path: Path) -> Iterator[Path]:
     path = tmp_path / "release"
     yield path
     path.write_text("go", encoding="utf-8")
+
+
+@pytest.fixture
+def shells() -> Iterator[list[subprocess.Popen[bytes]]]:
+    """List a test fills with the shells it starts; any still running at teardown is killed with its group."""
+    kill_group = runner.kill_process_group
+    started: list[subprocess.Popen[bytes]] = []
+    yield started
+    for child in started:
+        if child.returncode is None:
+            kill_group(child, windows=False)
+            child.wait(timeout=60)
 
 
 def _result(job: Path) -> dict[str, object]:
@@ -432,7 +464,7 @@ class TestRunJob:
 
         rc = runner.main(["job", str(spec)])
         release_file.write_text("go", encoding="utf-8")
-        end = time.monotonic() + 30
+        end = time.monotonic() + 60
         while not done.exists() and time.monotonic() < end:
             time.sleep(0.05)
 
@@ -462,16 +494,29 @@ class TestRunJob:
 
     def test_heartbeat_printed_while_run_lasts(
         self,
+        tmp_path: Path,
+        release_file: Path,
         write_spec: Callable[..., Path],
         write_script: Callable[[str, str], Path],
+        monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         """A run lasting longer than ``heartbeat_s`` prints at least one heartbeat line on stdout.
 
-        Colab may drop a cell that stays silent; the heartbeat keeps the executing cell visibly alive.
+        Colab may drop a cell that stays silent; the heartbeat keeps the executing cell visibly alive. The command ends
+        only after the first heartbeat, so it cannot finish before one is due.
         """
-        script = write_script("slow", "import time\ntime.sleep(1.5)\n")
-        spec = write_spec(command=_command(script), heartbeat_s=0.2)
+        say = runner._say
+
+        def release_after_heartbeat(line: str) -> None:
+            """Print the line, then let the command end once it is a heartbeat."""
+            say(line)
+            if line.startswith("HEARTBEAT "):
+                release_file.write_text("go", encoding="utf-8")
+
+        monkeypatch.setattr(runner, "_say", release_after_heartbeat)
+        script = write_script("waiting", _SURVIVOR_SCRIPT)
+        spec = write_spec(command=_command(script, release_file, tmp_path / "done"), heartbeat_s=0.1)
 
         runner.main(["job", str(spec)])
 
@@ -506,39 +551,48 @@ class TestProcessGroups:
         write_script: Callable[[str, str], Path],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """At the limit the run is marked ``timed_out`` and a grandchild it spawned stops ticking.
+        """At the limit the run is marked ``timed_out`` and a grandchild it spawned is gone.
 
-        A grandchild left alive would keep the GPU busy and distort the next repeat; it writes a tick every 0.1 s, so a
-        tick file that stops growing after the runner returns proves it was killed. It exits by itself after 60 s. The
-        runner's clock jumps past the limit once the first tick lands, so the kill never races interpreter start-up.
+        A grandchild left alive would keep the GPU busy and distort the next repeat; it holds a lock only its end frees.
+        The runner's clock jumps past the limit once the grandchild has the lock, so the kill never races interpreter
+        start-up.
         """
-        ticks = tmp_path / "ticks"
-        grandchild = write_script("grandchild", _TICKER_SCRIPT)
+        started, lock = tmp_path / "started", tmp_path / "held.lock"
+        grandchild = write_script("grandchild", _HOLDER_SCRIPT)
         child = write_script("child", _SPAWNER_SCRIPT)
-        spec = write_spec(command=_command(child, grandchild, ticks), timeout_s=90, heartbeat_s=0.1)
-        monkeypatch.setattr(runner, "time", _JumpClock(ticks, jump_s=1000.0))
+        spec = write_spec(
+            command=_command(child, grandchild, started, lock, _SCRIPT.parent), timeout_s=900, heartbeat_s=0.1
+        )
+        monkeypatch.setattr(runner, "time", _JumpClock(started, jump_s=1000.0))
 
         runner.main(["job", str(spec)])
-        size_after_run = ticks.stat().st_size
-        time.sleep(1.0)
 
         assert _result(job)["runs"][0]["timed_out"] is True
-        assert size_after_run > 0
-        assert ticks.stat().st_size == size_after_run
+        assert started.exists()
+        _wait_until_gone(lock)
 
     def test_budget_ends_runs_before_spec_limit(
-        self, job: Path, write_spec: Callable[..., Path], write_script: Callable[[str, str], Path]
+        self,
+        tmp_path: Path,
+        job: Path,
+        write_spec: Callable[..., Path],
+        write_script: Callable[[str, str], Path],
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """All repeats share the submitted budget, so a run stops at it although its own limit is far longer."""
-        script = write_script("slow", "import time\ntime.sleep(30)\n")
-        spec = write_spec(command=_command(script), repeats=2, timeout_s=90)
-        started = time.monotonic()
+        """All repeats share the submitted budget, so a run stops at it although its own limit is far longer.
 
-        rc = runner.main(["job", str(spec), "--budget-s", "1"])
+        The clock jumps 6000 s as each run starts: past its share of the 10000 s budget, short of its 9000 s limit.
+        """
+        started = tmp_path / "started"
+        script = write_script("starter", _STARTER_SCRIPT)
+        spec = write_spec(command=_command(script, started), repeats=2, timeout_s=9000, heartbeat_s=0.1)
+        monkeypatch.setattr(runner, "time", _JumpClock(started, jump_s=6000.0))
+
+        rc = runner.main(["job", str(spec), "--budget-s", "10000"])
 
         assert rc == 0
+        assert started.stat().st_size == 2
         assert [run["timed_out"] for run in _result(job)["runs"]] == [True, True]
-        assert time.monotonic() - started < 20
 
     def test_spent_budget_starts_no_run(
         self,
@@ -559,11 +613,11 @@ class TestProcessGroups:
         assert [run["timed_out"] for run in _result(job)["runs"]] == [True, True]
 
     @pytest.mark.parametrize(
-        ("age_s", "limit_s"),
+        ("age_s", "expected"),
         [
-            pytest.param(100, None, id="start-used-up-budget"),
-            pytest.param(20, 40, id="start-used-part-of-budget"),
-            pytest.param(-100, 60, id="clock-stepped-back"),
+            pytest.param(100, [], id="start-used-up-budget"),
+            pytest.param(20, [40], id="start-used-part-of-budget"),
+            pytest.param(-100, [60], id="clock-stepped-back"),
         ],
     )
     def test_budget_counts_from_when_spec_was_written(
@@ -573,20 +627,18 @@ class TestProcessGroups:
         write_script: Callable[[str, str], Path],
         monkeypatch: pytest.MonkeyPatch,
         age_s: int,
-        limit_s: int | None,
+        expected: list[int],
     ) -> None:
         """A slow cell start is taken out of the budget, so it cannot push a job past the approved end."""
-        spec = write_spec(command=_command(write_script("noop", "")), timeout_s=90)
-        written = time.time() - age_s
-        os.utime(spec, (written, written))
         clock = _StepClock()
+        spec = clock.stamp(write_spec(command=_command(write_script("noop", "")), timeout_s=90), age_s=age_s)
         limits: list[float] = []
         monkeypatch.setattr(runner, "time", clock)
         monkeypatch.setattr(runner, "_run_once", clock.run_taking_whole_limit(limits))
 
         rc = runner.main(["job", str(spec), "--budget-s", "60"])
 
-        assert (rc, [round(limit) for limit in limits]) == (0, [] if limit_s is None else [limit_s])
+        assert (rc, [round(limit) for limit in limits]) == (0, expected)
 
     def test_cut_limit_is_never_reported_as_the_approved_limit(
         self,
@@ -596,14 +648,13 @@ class TestProcessGroups:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """A run cut by a fraction of a second still reports a limit under the one approved."""
-        spec = write_spec(command=_command(write_script("noop", "")), timeout_s=90)
         clock = _StepClock()
-        os.utime(spec, (clock.wall - 0.4, clock.wall - 0.4))
+        spec = clock.stamp(write_spec(command=_command(write_script("noop", "")), timeout_s=90), age_s=0.4)
         monkeypatch.setattr(runner, "time", clock)
         monkeypatch.setattr(runner, "_run_once", clock.run_taking_whole_limit([]))
 
         assert runner.main(["job", str(spec), "--budget-s", "90"]) == 0
-        [run] = json.loads((job / "result.json").read_text(encoding="utf-8"))["runs"]
+        [run] = _result(job)["runs"]
         assert (run["limit_s"], type(run["limit_s"])) == (89, int)
 
     def test_limit_shortened_by_the_host_is_named_in_result(
@@ -614,13 +665,13 @@ class TestProcessGroups:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """A run the budget did not cut further still reports a limit under the approved one."""
-        spec = write_spec(command=_command(write_script("noop", "")), timeout_s=40, approved_s=90)
         clock = _StepClock()
+        spec = clock.stamp(write_spec(command=_command(write_script("noop", "")), timeout_s=40, approved_s=90))
         monkeypatch.setattr(runner, "time", clock)
         monkeypatch.setattr(runner, "_run_once", clock.run_taking_whole_limit([]))
 
         assert runner.main(["job", str(spec), "--budget-s", "600"]) == 0
-        [run] = json.loads((job / "result.json").read_text(encoding="utf-8"))["runs"]
+        [run] = _result(job)["runs"]
         assert run["limit_s"] == 40
 
     @pytest.mark.parametrize(
@@ -645,8 +696,9 @@ class TestProcessGroups:
         expected: list[int],
     ) -> None:
         """Every started run has the minimum time, a run without it is recorded as never started."""
-        spec = write_spec(command=_command(write_script("noop", "")), repeats=repeats, timeout_s=timeout_s)
         clock = _StepClock()
+        command = _command(write_script("noop", ""))
+        spec = clock.stamp(write_spec(command=command, repeats=repeats, timeout_s=timeout_s))
         limits: list[float] = []
         monkeypatch.setattr(runner, "time", clock)
         monkeypatch.setattr(runner, "_run_once", clock.run_taking_whole_limit(limits))
@@ -674,27 +726,29 @@ class TestProcessGroups:
         handler its command would keep the GPU busy with nobody left to collect it. The signal is raised in this
         process, so the case runs the same way on every OS.
         """
-        ticks = tmp_path / "ticks"
-        grandchild = write_script("grandchild", _TICKER_SCRIPT)
+        started, lock = tmp_path / "started", tmp_path / "held.lock"
+        grandchild = write_script("grandchild", _HOLDER_SCRIPT)
         child = write_script("child", _SPAWNER_SCRIPT)
-        spec = write_spec(command=_command(child, grandchild, ticks), timeout_s=90, heartbeat_s=0.1)
+        spec = write_spec(
+            command=_command(child, grandchild, started, lock, _SCRIPT.parent), timeout_s=900, heartbeat_s=0.1
+        )
         outer = signal.getsignal(signal.SIGTERM)
-        monkeypatch.setattr(runner, "time", _SignalClock(ticks, outer))
+        monkeypatch.setattr(runner, "time", _SignalClock(started, outer))
 
         rc = runner.main(["job", str(spec)])
-        size_after_run = ticks.stat().st_size
-        time.sleep(1.0)
 
         assert rc == 1
         assert not (job / "result.json").exists()
-        assert ticks.stat().st_size == size_after_run
+        assert started.exists()
         assert signal.getsignal(signal.SIGTERM) is outer
+        _wait_until_gone(lock)
 
     @pytest.mark.skipif(not hasattr(signal, "pthread_sigmask"), reason="host cannot mask signals across fork and exec")
     @pytest.mark.parametrize("boundary", ["launch", "cleanup", "cleanup-after-error"])
     def test_sigterm_kills_and_reaps_shell_at_boundary(
         self,
         boundary: str,
+        shells: list[subprocess.Popen[bytes]],
         job: Path,
         write_spec: Callable[..., Path],
         write_script: Callable[[str, str], Path],
@@ -703,7 +757,6 @@ class TestProcessGroups:
         """SIGTERM during launch or at cleanup boundaries leaves no running shell or result."""
         waiting = write_script("waiting", "import time\ntime.sleep(60)\n")
         spec = write_spec(command=_command(waiting))
-        children: list[subprocess.Popen[bytes]] = []
         popen = subprocess.Popen
         kill_group = runner.kill_process_group
         sigmask = signal.pthread_sigmask
@@ -712,7 +765,7 @@ class TestProcessGroups:
         def launch(*args: object, **kwargs: object) -> subprocess.Popen[bytes]:
             """Raise the first SIGTERM after starting the child, before handing it to the caller."""
             child = popen(*args, **kwargs)
-            children.append(child)
+            shells.append(child)
             if boundary == "launch":
                 signal.raise_signal(signal.SIGTERM)
             return child
@@ -743,16 +796,9 @@ class TestProcessGroups:
         monkeypatch.setattr(runner, "_wait_with_heartbeat", wait)
         monkeypatch.setattr(runner, "kill_process_group", kill)
         monkeypatch.setattr(signal, "pthread_sigmask", mask)
-        try:
-            assert runner.main(["job", str(spec)]) == 1
-            assert len(children) == 1
-            assert children[0].returncode == -signal.SIGKILL
-            assert not (job / "result.json").exists()
-        finally:
-            for child in children:
-                if child.returncode is None:
-                    kill_group(child, windows=False)
-                    child.wait(timeout=30)
+        assert runner.main(["job", str(spec)]) == 1
+        assert [shell.returncode for shell in shells] == [-signal.SIGKILL]
+        assert not (job / "result.json").exists()
 
     def test_surviving_background_child_does_not_block_runner(
         self,
@@ -783,35 +829,29 @@ class TestProcessGroups:
 class TestKillProcessGroup:
     """Both platform branches of ``kill_process_group`` run on every host through fakes."""
 
-    def test_posix_branch_sends_sigkill_to_group(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(runner.signal, "SIGKILL", 9, create=True)
+    @mock.patch.object(runner.os, "killpg", new_callable=mock.Mock, create=True)
+    def test_posix_branch_sends_sigkill_to_group(self, killpg: mock.Mock) -> None:
         """On POSIX the group whose id is the shell's pid receives ``SIGKILL``.
 
         The shell was started in a new session, so its pid is the group id that reaches every descendant.
         """
-        calls: list[tuple[int, int]] = []
-        monkeypatch.setattr(runner.os, "killpg", lambda pgid, sig: calls.append((pgid, sig)), raising=False)
-        monkeypatch.setattr(runner.signal, "SIGKILL", 9, raising=False)
-
         runner.kill_process_group(_FakeProc(4321), windows=False)
 
-        assert calls == [(4321, 9)]
+        killpg.assert_called_once_with(4321, 9)
 
-    def test_posix_branch_ignores_vanished_group(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(runner.signal, "SIGKILL", 9, create=True)
+    @mock.patch.object(runner.os, "killpg", new_callable=mock.Mock, side_effect=ProcessLookupError, create=True)
+    def test_posix_branch_ignores_vanished_group(self, killpg: mock.Mock) -> None:
         """A group that already ended raises nothing.
 
         The shell and every child may exit between the limit check and the kill; that race is not a runner failure.
         """
-
-        def _gone(_pgid: int, _sig: int) -> None:
-            """Fail the way ``killpg`` does for a group with no members left."""
-            raise ProcessLookupError
-
-        monkeypatch.setattr(runner.os, "killpg", _gone, raising=False)
-        monkeypatch.setattr(runner.signal, "SIGKILL", 9, raising=False)
         proc = _FakeProc(4321)
 
         runner.kill_process_group(proc, windows=False)
 
+        killpg.assert_called_once_with(4321, 9)
         assert proc.killed is False
 
     @pytest.fixture
@@ -1127,24 +1167,6 @@ class TestRedaction:
         """
         assert runner.redaction_pairs({"EMPTY": ""}, 0) == []
 
-    def test_longer_secret_replaced_before_its_prefix(self) -> None:
-        """A secret that starts with a shorter secret is replaced whole.
-
-        Replacing the shorter one first would leave the longer one's tail readable in the output.
-        """
-        pairs = runner.redaction_pairs({"SHORT": "abcdefgh", "LONG": "abcdefgh-ijkl"}, 8)
-
-        assert runner.redact_bytes(b"x abcdefgh-ijkl y abcdefgh", pairs) == b"x [REDACTED:LONG] y [REDACTED:SHORT]"
-
-    def test_binary_bytes_around_secret_survive(self) -> None:
-        """Bytes that are not text stay unchanged around a replaced secret.
-
-        Program output is never decoded, so binary or mixed-encoding output cannot break redaction.
-        """
-        pairs = runner.redaction_pairs({"KEY": "s3cr3t-value"}, 8)
-
-        assert runner.redact_bytes(b"\x00\xffs3cr3t-value\x80", pairs) == b"\x00\xff[REDACTED:KEY]\x80"
-
     @pytest.mark.parametrize(
         ("env", "data", "expected"),
         [
@@ -1155,13 +1177,26 @@ class TestRedaction:
             pytest.param(
                 {"KEY_A_NAME": "abcdefgh", "B": "KEY_A_NAME"}, b"<abcdefgh>", b"<[REDACTED]>", id="marker-holds-value"
             ),
+            pytest.param(
+                {"SHORT": "abcdefgh", "LONG": "abcdefgh-ijkl"},
+                b"x abcdefgh-ijkl y abcdefgh",
+                b"x [REDACTED:LONG] y [REDACTED:SHORT]",
+                id="value-starts-with-shorter-value",
+            ),
+            pytest.param(
+                {"KEY": "s3cr3t-value"},
+                b"\x00\xffs3cr3t-value\x80",
+                b"\x00\xff[REDACTED:KEY]\x80",
+                id="binary-neighbours",
+            ),
         ],
     )
     def test_union_of_every_original_match_masked(self, env: dict[str, str], data: bytes, expected: bytes) -> None:
         """Every byte any secret covers in the original output is masked, and no marker spells another secret.
 
-        Replacing one secret after another leaves the tail of an overlapping second secret readable, and a marker naming
-        a key whose name is another secret's value would print that value.
+        Replacing one secret after another leaves the tail of an overlapping or longer secret readable, and a marker
+        naming a key whose name is another secret's value would print that value. Output is never decoded, so bytes that
+        are not text stay unchanged around a replaced secret.
         """
         redacted = runner.redact_bytes(data, runner.redaction_pairs(env, 8))
 

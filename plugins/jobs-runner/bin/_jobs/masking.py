@@ -20,11 +20,10 @@ from .remote.supervisor import URL_PASSWORD, secret_values
 MAX_WORD = 1000
 #: Tried at the start of a word only, so finding one takes one pass over the text.
 _LONG_WORD = re.compile(rf"(?<!\S)\S{{{MAX_WORD + 1},}}")
+#: The words that say what follows them is a key.
+_WORDS = r"(?:api[_-]?key|access[_-]?key|private[_-]?key|secret|token|password|passwd|authorization|cookie|signature)"
 #: A label that says what follows it is a key, with any suffix, up to the quote that may close it.
-_LABEL = (
-    r"(?:api[_-]?key|access[_-]?key|private[_-]?key|secret|token|password|passwd|authorization|cookie|signature)"
-    r"[A-Za-z0-9_-]*\\*[\"']?"
-)
+_LABEL = rf"{_WORDS}[A-Za-z0-9_-]*\\*[\"']?"
 #: Between a label and its value: ``=``, ``:`` or the comma of a header tuple, then the quote of the value.
 _BETWEEN = r"\s*[=:,]\s*b?\\*[\"']?"
 #: Options whose next word is a value to hide, written apart from it as in ``--api-key <value>``.
@@ -39,14 +38,8 @@ KEY_OPTION = rf"(?:{_PLAIN_OPTION}|{_JOINED_OPTION})"
 _SHAPES = (
     re.compile(r"(?i)((?:bearer|basic)\s+)\S+"),
     # A label's value even when it is, or starts like, a scheme word other than "bearer".
-    re.compile(
-        r"(?i)((?:api[_-]?key|access[_-]?key|private[_-]?key|secret|token|password|passwd|authorization|cookie"
-        r"|signature)[A-Za-z0-9_-]*[\"']?\s*[=:]\s*[\"']?)(?!\[REDACTED\]|bearer\b)[^\s\"'&,;]+"
-    ),
-    re.compile(
-        r"(?i)((?:api[_-]?key|access[_-]?key|private[_-]?key|secret|token|password|passwd|authorization|cookie"
-        r"|signature)[A-Za-z0-9_-]*\\*[\"']?\s*[=:]\s*\\*[\"']?)(?!\[REDACTED\]|bearer\b|basic\b)[^\s\"'&,;\\]+"
-    ),
+    re.compile(rf"(?i)({_WORDS}[A-Za-z0-9_-]*[\"']?\s*[=:]\s*[\"']?)(?!\[REDACTED\]|bearer\b)[^\s\"'&,;]+"),
+    re.compile(rf"(?i)({_LABEL}\s*[=:]\s*\\*[\"']?)(?!\[REDACTED\]|bearer\b|basic\b)[^\s\"'&,;\\]+"),
     re.compile(r"\b(?:rpa|hf|sk|ak|as|wk)[-_](?=[A-Za-z_-]*[0-9])[A-Za-z0-9_-]{16,}"),
     # A long unbroken run with a digit in it: a key, or a digest that is no loss here.
     re.compile(r"(?<![A-Za-z0-9+=_])(?=[A-Za-z+=_]*[0-9])[A-Za-z0-9+=_]{32,}"),
@@ -56,10 +49,7 @@ _SHAPES = (
     re.compile(rf"(?i)({_LABEL}{_BETWEEN}basic\s+)[^\s\"'&,;)]+"),
     re.compile(rf"(?i)(authorization[A-Za-z0-9_-]*\\*[\"']?{_BETWEEN}(?:token|key|apikey)\s+)[^\s\"'&,;)]{{8,}}"),
     # The value of a label, a backslash inside it included, also one that only starts like a scheme.
-    re.compile(
-        r"(?i)((?:api[_-]?key|access[_-]?key|private[_-]?key|secret|token|password|passwd|authorization|cookie"
-        r"|signature)[A-Za-z0-9_-]*\\*[\"']?\s*[=:]\s*\\*[\"']?)(?!\[REDACTED\]|(?:bearer|basic)\s)[^\s\"'&,;]+"
-    ),
+    re.compile(rf"(?i)({_LABEL}\s*[=:]\s*\\*[\"']?)(?!\[REDACTED\]|(?:bearer|basic)\s)[^\s\"'&,;]+"),
     # A token made of letters only.
     re.compile(r"\b(?:rpa|hf|sk|ak|as|wk)[-_][A-Za-z0-9]{16,}"),
 )

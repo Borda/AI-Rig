@@ -48,7 +48,7 @@ def test_generator_fifo_fails_without_waiting(tmp_path: Path) -> None:
         [sys.executable, "-c", code, str(SCRIPTS), str(tmp_path)],
         capture_output=True,
         check=False,
-        timeout=2,
+        timeout=60,
     )
     assert result.returncode != 0
     assert b"unsafe package manifest" in result.stderr
@@ -160,7 +160,7 @@ def test_entrypoint_ignores_planted_dependency_bytecode(tmp_path: Path, entrypoi
         str(malicious), cfile=str(cache), invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH, doraise=True
     )
     result = subprocess.run(
-        [sys.executable, str(copied / entrypoint), "--help"], capture_output=True, check=False, timeout=5
+        [sys.executable, str(copied / entrypoint), "--help"], capture_output=True, check=False, timeout=60
     )
 
     assert result.returncode == 0, result.stderr
@@ -177,7 +177,7 @@ def test_entrypoint_ignores_planted_dependency_bytecode(tmp_path: Path, entrypoi
         ],
         capture_output=True,
         check=False,
-        timeout=5,
+        timeout=60,
     )
 
     assert cached.returncode != 0

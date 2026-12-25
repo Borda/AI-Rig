@@ -759,11 +759,6 @@
       "kind": "command",
       "src": "skills/audit/templates/checks-setup.md:217"
     },
-    "271dfd6d2334a243586e05ee7b950c3c9f15a6cf8cc050aa6400c9020a0b0b33": {
-      "kind": "block",
-      "src": "skills/distill/modes/executables.md:11",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nEXEC_ARGS='<EXEC_PATH>'\ncase \"$EXEC_ARGS\" in *'<'*'>'*) echo \"! BLOCKED \u2014 <EXEC_PATH> not substituted (empty = auto-detect)\"; exit 1;; esac\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nRUN_DIR=$(python -I \"$PLUGIN_ROOT/bin/make_run_dir.py\" .reports/distill 2>/dev/null || echo \".reports/distill/$(date -u +%Y-%m-%dT%H-%M-%SZ)\")\nmkdir -p \"$RUN_DIR\"\n[ -d \"plugins/\" ] && _SCAN_DIR=\"plugins/\" || _SCAN_DIR=\".claude/\"\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/distill-exec-run-dir-${CSID}\" \"$RUN_DIR\" || exit $?\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/distill-exec-scan-dir-${CSID}\" \"$_SCAN_DIR\" || exit $?\necho \"RUN_DIR=$RUN_DIR SCAN_DIR=$_SCAN_DIR\"\nif [ -n \"$EXEC_ARGS\" ]; then\n\n  if [ -d \"$EXEC_ARGS\" ]; then\n    CHECK33_FILES=$(find \"$EXEC_ARGS\" -maxdepth 2 -type f -name 'efficiency-check33-*.md' 2>/dev/null | sort)\n  elif [ -f \"$EXEC_ARGS\" ]; then\n    CHECK33_FILES=\"$EXEC_ARGS\"\n  else\n    printf \"! MISSING \u2014 path not found: %s\\n\" \"$EXEC_ARGS\"\n    exit 1\n  fi\nelse\n  LATEST_RUN=$(find .reports/audit -maxdepth 1 -type d -name \"20*\" 2>/dev/null \\\n    | sort -r \\\n    | while IFS= read -r d; do\n        find \"$d\" -maxdepth 2 -type f -name 'efficiency-check33-*.md' 2>/dev/null | head -1 | grep -q . && echo \"$d\" && break\n      done)\n  [ -n \"$LATEST_RUN\" ] && CHECK33_FILES=$(find \"$LATEST_RUN\" -maxdepth 2 -type f -name 'efficiency-check33-*.md' 2>/dev/null | sort)\nfi\necho \"Check 33 files (from ${LATEST_RUN:-$EXEC_ARGS}), one per line \u2014 none listed = empty:\"\nprintf '%s\\n' \"$CHECK33_FILES\""
-    },
     "2786514254fc5301a95b2034dca30845ef840695e4474e4c10994d763dae8e25": {
       "kind": "command",
       "src": "skills/audit/templates/checks-skills-deadfiles.md:143"
@@ -1306,7 +1301,7 @@
     },
     "44676a7f021bec8dda0a7b5e654a871a85e0396417b02be5bfe8b952b2c1f148": {
       "kind": "block",
-      "src": "rules/_full/python-testing.md:162"
+      "src": "rules/_full/python-testing.md:183"
     },
     "449a1cacf0161492e494f5e0fb45c9d0aea6f5908573f589a32ab2e50d07b4b7": {
       "kind": "command",
@@ -1884,6 +1879,10 @@
       "kind": "block",
       "src": "skills/distill/modes/memory.md:161",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nRUN_DIR=$(python -I \"$PLUGIN_ROOT/bin/make_run_dir.py\" .reports/distill 2>/dev/null)\n[ -n \"$RUN_DIR\" ] || { echo \"! BLOCKED \u2014 make_run_dir.py returned no run dir; nothing applied\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/distill-memory-run-dir-${CSID}\" \"$RUN_DIR\" || exit $?\necho \"RUN_DIR=$RUN_DIR\""
+    },
+    "60f65ba477840e9e52404e24b5fa96b6e58b4cd9436ab673d82524e1e0ee5d04": {
+      "kind": "command",
+      "src": "skills/distill/modes/executables.md:11"
     },
     "60f9d8c62c3f64429b30064d389bb60bf838abe53baa8e1b15b16b33d373e301": {
       "kind": "command",
@@ -4118,6 +4117,11 @@
       "kind": "command",
       "src": "skills/distill/modes/executables.md:50"
     },
+    "d413721147d0abbef012bc8d5eedadf2b8fdcba11cf7c7f8a124105797c1723d": {
+      "kind": "block",
+      "src": "skills/distill/modes/executables.md:11",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nEXEC_ARGS='<EXEC_PATH>'\ncase \"$EXEC_ARGS\" in *'<'*'>'*) echo \"! BLOCKED \u2014 <EXEC_PATH> not substituted (empty = auto-detect)\"; exit 1;; esac\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nRUN_DIR=$(python -I \"$PLUGIN_ROOT/bin/make_run_dir.py\" .reports/distill)\n[ -n \"$RUN_DIR\" ] || { echo \"! BLOCKED \u2014 make_run_dir.py returned no run dir\"; exit 1; }\n[ -d \"plugins/\" ] && _SCAN_DIR=\"plugins/\" || _SCAN_DIR=\".claude/\"\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/distill-exec-run-dir-${CSID}\" \"$RUN_DIR\" || exit $?\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/distill-exec-scan-dir-${CSID}\" \"$_SCAN_DIR\" || exit $?\necho \"RUN_DIR=$RUN_DIR SCAN_DIR=$_SCAN_DIR\"\nif [ -n \"$EXEC_ARGS\" ]; then\n\n  if [ -d \"$EXEC_ARGS\" ]; then\n    CHECK33_FILES=$(find \"$EXEC_ARGS\" -maxdepth 2 -type f -name 'efficiency-check33-*.md' 2>/dev/null | sort)\n  elif [ -f \"$EXEC_ARGS\" ]; then\n    CHECK33_FILES=\"$EXEC_ARGS\"\n  else\n    printf \"! MISSING \u2014 path not found: %s\\n\" \"$EXEC_ARGS\"\n    exit 1\n  fi\nelse\n  LATEST_RUN=$(find .reports/audit -maxdepth 1 -type d -name \"20*\" 2>/dev/null \\\n    | sort -r \\\n    | while IFS= read -r d; do\n        find \"$d\" -maxdepth 2 -type f -name 'efficiency-check33-*.md' 2>/dev/null | head -1 | grep -q . && echo \"$d\" && break\n      done)\n  [ -n \"$LATEST_RUN\" ] && CHECK33_FILES=$(find \"$LATEST_RUN\" -maxdepth 2 -type f -name 'efficiency-check33-*.md' 2>/dev/null | sort)\nfi\necho \"Check 33 files (from ${LATEST_RUN:-$EXEC_ARGS}), one per line \u2014 none listed = empty:\"\nprintf '%s\\n' \"$CHECK33_FILES\""
+    },
     "d4a58b573687f5c534f98c9e28af2f465be602245a4bbb76af2527eccc927e3d": {
       "kind": "block",
       "src": "rules/artifact-lifecycle.md:22"
@@ -4932,6 +4936,6 @@
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r LOCAL_MODE < \"${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode\" 2>/dev/null || LOCAL_MODE=\"false\"\npython -I \"$PLUGIN_ROOT/bin/list_audit_files.py\" $( [ \"$LOCAL_MODE\" = \"true\" ] && echo \"--local\" )"
     }
   },
-  "plugin": "cc_foundry@0.94.3",
+  "plugin": "cc_foundry@0.94.4",
   "schema": 2
 }

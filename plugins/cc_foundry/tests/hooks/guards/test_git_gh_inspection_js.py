@@ -8,18 +8,19 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from _limits import HANG_LIMIT
 
 HOOKS = Path(__file__).resolve().parents[3] / "hooks"
 
 
 def _guard(hook: str, command: str, root: Path = HOOKS) -> subprocess.CompletedProcess[str]:
-    """Inspect command text without executing it, with a deadline shorter than the host hook timeout."""
+    """Inspect command text without executing it; the guard bounds its own work, the limit only stops a hang."""
     return subprocess.run(
         ["node", str(root / hook)],
         input=json.dumps({"tool_name": "Bash", "tool_input": {"command": command}}),
         text=True,
         capture_output=True,
-        timeout=5,
+        timeout=HANG_LIMIT,
         check=False,
     )
 
@@ -672,7 +673,7 @@ def test_missing_library_fallback_covers_library_names(hook: str, name: str, spe
         capture_output=True,
         text=True,
         check=False,
-        timeout=5,
+        timeout=HANG_LIMIT,
     )
     assert recognized.returncode == 0, recognized.stderr
     assert json.loads(recognized.stdout) is True

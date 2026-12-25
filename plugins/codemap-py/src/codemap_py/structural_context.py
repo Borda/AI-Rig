@@ -46,7 +46,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
-from codemap_py import index_paths
+from codemap_py import index_paths, rwgate
 from codemap_py._process import program_command, run_bounded, run_text
 from codemap_py.query.diff_batch import _unquote_git_path
 from codemap_py.scanner.discovery import _is_python_source, _iter_python_files, path_to_module
@@ -1059,11 +1059,13 @@ def build_request(args: argparse.Namespace, plugin_root: Path) -> ContextRequest
 
 
 def _write_out(path: Path, text: str) -> None:
-    """Write *text* to *path* through a sibling temporary file, so a reader never sees a partial record."""
+    """Publish *text* at *path* as UTF-8 bytes, so a reader never sees a partial record.
+
+    The sibling temporary file is created exclusively under a unique name: a link planted beside *path* is never
+    followed, and two runs writing the same file never share it.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.tmp")
-    temporary.write_text(text, encoding="utf-8")
-    os.replace(temporary, path)
+    rwgate.atomic_publish(path, text.encode("utf-8"))
 
 
 def main(argv: Sequence[str], plugin_root: Path) -> int:

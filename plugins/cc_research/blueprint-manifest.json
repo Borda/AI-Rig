@@ -2,7 +2,7 @@
   "entries": {
     "0024ed7b0c20f4aac9952b3cbb9ef646916fb35b66528abd7561f5c95bfa1b34": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:624"
+      "src": "skills/run/SKILL.md:630"
     },
     "00660d6412d5269960fa2fb1e7a7ce8f2738e04b9e9569bbf26bb45fcc1ed600": {
       "kind": "block",
@@ -28,11 +28,11 @@
     },
     "05351fccb52d9eae5162fa1ee8589cfb83b76e8dc52fc9e32fb201d985465fbb": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:997"
+      "src": "skills/run/SKILL.md:1003"
     },
     "056e36dd928d0cd89e6e3b82ea02dbd660ee7886a05ca2b0b3141fc1a8b7db50": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:875"
+      "src": "skills/run/SKILL.md:881"
     },
     "0586b1ca8b62f1a544c65de664ebb0b979daeab4c2f8e665fbeb79fd5abb85cb": {
       "kind": "block",
@@ -44,7 +44,7 @@
     },
     "06466ddd08303d44fb77efe90647a66966f9048f76caea39b8249823be292dec": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:624"
+      "src": "skills/run/SKILL.md:630"
     },
     "068f97c30b765878700f298b7bf6b7d02b1fb4776aa0b2b090c91b6927b10a67": {
       "kind": "command",
@@ -52,7 +52,7 @@
     },
     "077c96ef1df182ea8d4c37977b88328fb6aef0113e93bf6b2c0a1ed98ccc8173": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:624"
+      "src": "skills/run/SKILL.md:630"
     },
     "07e3a72cb48a9d23855496beb3dc2a6816169d24dcc5085a91b4af3e82236da0": {
       "kind": "command",
@@ -72,7 +72,7 @@
     },
     "097f5c46a87fec84c63751722caf4d1e055302c90e9a6336e5a3f9a332dc8589": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:444"
+      "src": "skills/run/SKILL.md:450"
     },
     "099da3de51068c46c695b290385826faf9112d8c96cdf25be94f667b598f67fa": {
       "kind": "block",
@@ -85,7 +85,7 @@
     },
     "0a51b2a572231936d57d31836fabfdef51e5e2a3395939148dc014fc30548b5b": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:1105"
+      "src": "skills/run/SKILL.md:1111"
     },
     "0aab8e6c6b826a384e50ddbbb76729d60cf0e285d4d5a8fb4d828a29af357268": {
       "kind": "command",
@@ -117,7 +117,7 @@
     },
     "0d0de1c69faddcf75a1decf21e444d39e915a86dd09c605a36d0b6edf7318b2c": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:1014"
+      "src": "skills/run/SKILL.md:1020"
     },
     "0d793eaa82264564d074fc8243eda7b676b345c45d89ee7ce23209ba0edccde9": {
       "kind": "command",
@@ -125,7 +125,7 @@
     },
     "0dc78e949b648cc51e475c2d5c9b052830be1610862b711a474f7cc8d217c963": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:1159",
+      "src": "skills/run/SKILL.md:1165",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\npython -I \"$PLUGIN_ROOT/bin/codex_state.py\" bump --state \".experiments/state/${RUN_ID}/codex-state\" --outcome blocked"
     },
     "0dea8b484dd378c06296f13f130c748066a5a0b6cf3c8bc406bfc18e00416579": {
@@ -168,7 +168,7 @@
     },
     "0f76f5b14d8d701e87baed206acfdfb6fcf3db7ef54e976be291b1f32c850c13": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:943"
+      "src": "skills/run/SKILL.md:949"
     },
     "0f7aa23243c7e15de8ec18224799bc1b17f3fb42d8e1faee337406d63bca42c1": {
       "kind": "command",
@@ -188,11 +188,11 @@
     },
     "106058de1cf5c4718e91c7afec1aa87cfe9658cd5797a8689d5dfa7f6d58e54e": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:400"
+      "src": "skills/run/SKILL.md:406"
     },
     "10cb4f96bee0a847842905654bbb5136a99ede51c42be65e77cea33d619b4756": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:385"
+      "src": "skills/run/SKILL.md:391"
     },
     "11ed4e3751cd7361fee7fcde4a0a8c7c9050c2afc9887978d876ea3610348ec0": {
       "kind": "command",
@@ -208,7 +208,7 @@
     },
     "12983709fef51c28c1d3d764a8255c09f49920c8b8c81ff6d18e3c47ffaacca8": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:444"
+      "src": "skills/run/SKILL.md:450"
     },
     "12e7eced337e1af59442e71798eaac6e95fdaaa29adb2668aabe1de04ec41c70": {
       "kind": "command",
@@ -220,12 +220,7 @@
     },
     "13c8fde51de6328f8d12c9d978705e6887bd4b316294e4e96e448e003879022a": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:1145"
-    },
-    "13dc768aff51bcba98eec51cd2f1bccad2b956c15605f1dc9c8ad11e44ae35ea": {
-      "kind": "block",
-      "src": "skills/run/SKILL.md:260",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}\" none || { echo \"! BLOCKED \u2014 cannot store sandbox_network=none\"; exit 1; }\nfor _P in .experiments/state; do [ ! -L \"$_P\" ] || { echo \"! BLOCKED \u2014 $_P is a link; an earlier sandboxed command may have left it\"; exit 1; }; done\nRUN_ID=$(date -u +%Y-%m-%dT%H-%M-%SZ)\nRUN_DIR=\".experiments/${RUN_ID}\"\nSTATE_DIR=\".experiments/state/${RUN_ID}\"\nmkdir -p \"$RUN_DIR\" \"$STATE_DIR\" || exit 1\n[ -f .experiments/.gitignore ] || python -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" .experiments/.gitignore '*' || exit $?;\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" \"$RUN_ID\" || exit $?;"
+      "src": "skills/run/SKILL.md:1151"
     },
     "1412692aac92b14af06124cb6664a71d829d035a9eaa48a6647eb7cd2d0b66b5": {
       "kind": "block",
@@ -238,7 +233,7 @@
     },
     "14468fd6dd97d9acada7fa233d31feadac12a3835a57d7bc1edc5f51b3fdb7c8": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:888"
+      "src": "skills/run/SKILL.md:894"
     },
     "14a07158d4479f055015a365f145bfa5458ff6aba26d99c75c36f905d8a0a1f5": {
       "kind": "command",
@@ -295,11 +290,11 @@
     },
     "1b26ce0103c596ef0b57f8d5f71b62f867875986bb59efb765469f0f1b1b4b5b": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:667"
+      "src": "skills/run/SKILL.md:673"
     },
     "1b2ebc76a6264786a9b2c7186391afbe64390383ffb433baa22bd9b192158d81": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:624"
+      "src": "skills/run/SKILL.md:630"
     },
     "1b9f6a511cff6c9e193d0e8c4e7b342db18f3cfc57f7a149cc9fa9cb50b5ed5a": {
       "kind": "command",
@@ -349,11 +344,11 @@
     },
     "1ed4d9e2ba43bb50bcaa2ea85ad330471340fd7c294a49ee43551360d427933c": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:1028"
+      "src": "skills/run/SKILL.md:1034"
     },
     "204951f7f6bc86dae96c83c0f9cb61c48d20e247c9cf648fa5652dd1ecd5d1fb": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:400"
+      "src": "skills/run/SKILL.md:406"
     },
     "207816b2bdba32ea9b09343e3fd11cd409792700d3fb04c141d4166417ee9e69": {
       "kind": "command",
@@ -361,11 +356,11 @@
     },
     "20a1e7deb5817aa1ca421d1354563ce6f6736b86f18f59e6129107e4fcebc1f2": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:790"
+      "src": "skills/run/SKILL.md:796"
     },
     "20b9ab61083549a31d19fd560fb83571beb6f41ca78ffd2d1de6214a41633975": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:385"
+      "src": "skills/run/SKILL.md:391"
     },
     "20cfac9fd45829b7dcfa72c017b4d69a7f32a64bbf1d548c374ae751810aa7d5": {
       "kind": "command",
@@ -382,7 +377,7 @@
     },
     "20effe2a307e9c595b81cd1e28876827e54adca5f17b7c4e9605d2e7b05919d0": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:875",
+      "src": "skills/run/SKILL.md:881",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\nIFS= read -r I < \"${TMPDIR:-/tmp}/research-run-iter-${CSID}\" 2>/dev/null || I=\"\"\n[ -n \"$RUN_ID\" ] && [ -n \"$I\" ] || { echo \"! BLOCKED \u2014 Phase 7: run-id or iteration sentinel missing (run the Phase 0 block first)\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/run_metric_stats.py\" decide \".experiments/state/$RUN_ID\" --iteration \"$I\""
     },
     "21fe883c18d54caf20b50c733eac5a62e767f26230d328f0ed88d1ec257d269a": {
@@ -399,7 +394,7 @@
     },
     "222fd929a066c7cf0b233c5ad3ed030ac1135588536568819609e25ad513b94e": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:1105"
+      "src": "skills/run/SKILL.md:1111"
     },
     "223f4a200ad4df32d14d07635a33f938a5f7349f009c394f6ccef7f1e852a9ff": {
       "kind": "block",
@@ -426,6 +421,10 @@
     "23800e06c17371f5c6fd4ec6aaad87d9278525c7d634f21d455de6c526e810b5": {
       "kind": "command",
       "src": "skills/fortify/SKILL.md:589"
+    },
+    "23c6feec01c0d93659d9b33e62504d2748291753284978320421f17d79f0aa7f": {
+      "kind": "command",
+      "src": "skills/run/SKILL.md:260"
     },
     "23d55fa72bc25f7273e7aea99a63b7774f7b1b89566b5c16d2096e35a054cee2": {
       "kind": "command",
@@ -469,11 +468,6 @@
       "kind": "block",
       "src": "skills/run/modes/jobs-setup.md:35",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 jobs: run-id sentinel missing\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/jobs_call.py\" --state-file \".experiments/state/$RUN_ID/state.json\" quote"
-    },
-    "276f8ec46c1f29a11b2aef5b4e5f80c594f254ec94f4136819ba30a356f20cd0": {
-      "kind": "block",
-      "src": "skills/run/SKILL.md:274",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}\" bridge || { echo \"! BLOCKED \u2014 cannot store sandbox_network=bridge\"; exit 1; }\nfor _P in .experiments/state; do [ ! -L \"$_P\" ] || { echo \"! BLOCKED \u2014 $_P is a link; an earlier sandboxed command may have left it\"; exit 1; }; done\nRUN_ID=$(date -u +%Y-%m-%dT%H-%M-%SZ)\nRUN_DIR=\".experiments/${RUN_ID}\"\nSTATE_DIR=\".experiments/state/${RUN_ID}\"\nmkdir -p \"$RUN_DIR\" \"$STATE_DIR\" || exit 1\n[ -f .experiments/.gitignore ] || python -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" .experiments/.gitignore '*' || exit $?;\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" \"$RUN_ID\" || exit $?;"
     },
     "279086ffcfce7c3889a3df2ce1e78873ac4318b1dd8e8e7e28e90b8dd266bf0a": {
       "kind": "command",
@@ -524,7 +518,7 @@
     },
     "2af3279f1c78e7e7b3cec261731118eaacb159cde569b141a49056022e6367ec": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:667"
+      "src": "skills/run/SKILL.md:673"
     },
     "2b003b4186da782a99935dc6c5d673f0b3af4292b076c5476ce1633c99b14029": {
       "kind": "command",
@@ -556,15 +550,20 @@
     },
     "2f8f221bc8d9c8baab1f96738c093deac8adeb252849ef6bdbbe22cc371ac786": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:860"
+      "src": "skills/run/SKILL.md:866"
     },
     "2fa2252c9703d2f9b171431c08a3d024ef7f0ed71267fe4e9bbd8ed94c07c783": {
       "kind": "block",
       "src": "skills/fortify/SKILL.md:201"
     },
+    "2fedaa2956a595589b6e2959f970607d1207bb89618bb485b3d0c625d289d00d": {
+      "kind": "block",
+      "src": "skills/run/SKILL.md:277",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}\" bridge || { echo \"! BLOCKED \u2014 cannot store sandbox_network=bridge\"; exit 1; }\nfor _P in .experiments/state; do [ ! -L \"$_P\" ] || { echo \"! BLOCKED \u2014 $_P is a link; an earlier sandboxed command may have left it\"; exit 1; }; done\nmkdir -p .experiments/state || exit 1\nRUN_ID=$(date -u +%Y-%m-%dT%H-%M-%SZ)\n\nuntil mkdir \".experiments/state/${RUN_ID}\" 2>/dev/null; do [ -d \".experiments/state/${RUN_ID}\" ] || { echo \"! BLOCKED \u2014 cannot create .experiments/state/${RUN_ID}\"; exit 1; }; sleep 1; RUN_ID=$(date -u +%Y-%m-%dT%H-%M-%SZ); done\nRUN_DIR=\".experiments/${RUN_ID}\"\nSTATE_DIR=\".experiments/state/${RUN_ID}\"\nmkdir -p \"$RUN_DIR\" || exit 1\n[ -f .experiments/.gitignore ] || python -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" .experiments/.gitignore '*' || exit $?;\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" \"$RUN_ID\" || exit $?;"
+    },
     "300f66a0ec2da63028085f4145eedcb1e22d50220c8c598c8b117c8758d7fe0a": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:851",
+      "src": "skills/run/SKILL.md:857",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n_REWORK_SHA=$(git rev-parse HEAD) || exit 1\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/research-run-rework-sha-${CSID}\" \"$_REWORK_SHA\" || exit $?"
     },
     "3026507cdc8fcbc2b84ba966705c19f0c19cd8b5fbb60d6789644461b6a1240d": {
@@ -600,7 +599,7 @@
     },
     "32ed38ef86ec7a11b17884bfcb44681f10fb8003b78ae6f8a157e9ac0c3166b6": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:546",
+      "src": "skills/run/SKILL.md:552",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 R4: research run-id sentinel missing; metric-runs.jsonl.rec left in place\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/append_ledger.py\" \".experiments/state/$RUN_ID/metric-runs.jsonl\"\npython -I \"$PLUGIN_ROOT/bin/run_metric_stats.py\" status \".experiments/state/$RUN_ID\" --iteration 0"
     },
     "32f420d388d1bb5e13dd655709cbf2de3ae99b2965e61f9130fc0078f2dd05d3": {
@@ -613,7 +612,7 @@
     },
     "333c794aceba924f7f09454ec91a879499db062801cd5ce4cdc3e3943976d366": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:400"
+      "src": "skills/run/SKILL.md:406"
     },
     "333d23fe9a15bf0322264fa999eec264d38f1797ee116ed8464eeb866e868ac7": {
       "kind": "command",
@@ -775,7 +774,7 @@
     },
     "3f21119602593506ec72ad0a568267a3c931ded38144f2897bf9e9812de6d31a": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:667"
+      "src": "skills/run/SKILL.md:673"
     },
     "3f373dc809e5cbfabe372af93bd5984d2ae449a51bc93355ba75d15a59fcf878": {
       "kind": "command",
@@ -800,7 +799,7 @@
     },
     "4115aea6a043ecfe0a8a7e60f7a9b8eae6e4635aeed27cc6376c77176ee009b4": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:1192",
+      "src": "skills/run/SKILL.md:1198",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$PLUGIN_ROOT/skills/run/modes/colab-setup.md\""
     },
     "42b750c15eb4f4f2aa6b3459e5d0027b98832a4eb2180be6b80f9ef304780808": {
@@ -831,7 +830,7 @@
     },
     "44638c88e5853b851489e2e056c3998c083f561e1a9b107834ecae93ab17d6e2": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:1028"
+      "src": "skills/run/SKILL.md:1034"
     },
     "449a1f70844ed7aeb1e457c742b016e2fd71cb918db9af0ae29dfeb7372d57a0": {
       "kind": "command",
@@ -843,7 +842,7 @@
     },
     "45089a7f465a490ca842b684ca02dda440295edcfab646f735112c21776300dd": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:400"
+      "src": "skills/run/SKILL.md:406"
     },
     "452a7a9a1e607fa63029c28b0a085f3a2fc126244d223c90b849d4c4e4846999": {
       "kind": "block",
@@ -892,7 +891,7 @@
     },
     "49641486f6147b1b36953cddfb09191108d4cf2af555bc949bf6afea631b39cf": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:624"
+      "src": "skills/run/SKILL.md:630"
     },
     "49781e674a4a5ad29530182007fe9a9530f3b8ad2498e03adab5c992821829a8": {
       "kind": "block",
@@ -911,15 +910,11 @@
     },
     "49e4db222eb975c8f60639c48e4917fe607624d7e1ad7a65c3cace7ebe04242e": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:444"
+      "src": "skills/run/SKILL.md:450"
     },
     "4a134e376bd114dadb2e301c60cfb16bffd676a683fcf583cb875dc445f99a2d": {
       "kind": "command",
       "src": "skills/sweep/SKILL.md:190"
-    },
-    "4a80f73fe74e3cfd48ce88174638bddad440fdc8f3e0c7fba8d8ce933d0c159a": {
-      "kind": "command",
-      "src": "skills/run/SKILL.md:260"
     },
     "4aca391514d9d00e721123caffaf4c1b017e84e126a19b0b03ae0a55ef954439": {
       "kind": "command",
@@ -941,7 +936,7 @@
     },
     "4cb3b152a704c33a61df255cc17f3b06d7516b788d80b9a816d09d870d58414f": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:1028"
+      "src": "skills/run/SKILL.md:1034"
     },
     "4d1c27db48cfe060a301815354785bf37a0d7168696266cfdf983801943a431d": {
       "kind": "command",
@@ -1029,7 +1024,7 @@
     },
     "535c6b183fe594c983a20a501aa12a9545c3d2abdb90a18080af553694d380d5": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:820"
+      "src": "skills/run/SKILL.md:826"
     },
     "53919ac6f5b5fddd30630b326164782d98d70a63c90585d2eb1055293094fbce": {
       "kind": "command",
@@ -1049,7 +1044,7 @@
     },
     "54b6378e149319ebf2bd0663e6da8d8a851c7a96881c043279ed3b8638f22ae5": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:997",
+      "src": "skills/run/SKILL.md:1003",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r _RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || _RUN_ID=\"\"\n[ -n \"$_RUN_ID\" ] || { echo \"! BLOCKED \u2014 research run-id sentinel missing; staged iteration records left in place\"; exit 1; }\nIFS= read -r I < \"${TMPDIR:-/tmp}/research-run-iter-${CSID}\" 2>/dev/null || I=\"\"\ncase \"$I\" in ''|0*|*[!0-9]*) echo \"! BLOCKED \u2014 Phase 8: iteration sentinel missing or malformed; staged iteration records left in place\"; exit 1;; esac\npython -I \"$PLUGIN_ROOT/bin/run_iteration_record.py\" \".experiments/state/$_RUN_ID/experiments.jsonl\" \"$I\" || { echo \"! BLOCKED \u2014 Phase 8: inspect experiment history and staging for iteration $I\"; exit 1; }\nfor _LEDGER in \".experiments/state/$_RUN_ID/experiments.jsonl\" \".experiments/state/$_RUN_ID/diary.md\" \".experiments/$_RUN_ID/checkpoint.jsonl\" \".experiments/$_RUN_ID/journal.md\"; do\n    python -I \"$PLUGIN_ROOT/bin/append_ledger.py\" \"$_LEDGER\" || exit 1\ndone"
     },
     "54e4468cd1699688b6e566b16898a344b06b6bef12123fee4198663a27686d82": {
@@ -1143,11 +1138,11 @@
     },
     "59948e223524449bc7d966e23b0a95444dcdbf5e18d640f86abdcce1e7bbbb47": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:444"
+      "src": "skills/run/SKILL.md:450"
     },
     "59be30f36cce8cb1e595863c6955a3cb87a9bac645330f4ddbb25a96ef6b227c": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:493",
+      "src": "skills/run/SKILL.md:499",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 R2 guard: run-id sentinel missing\"; exit 1; }\nIFS= read -r _CFG_NET < \"${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}\" 2>/dev/null || _CFG_NET=\"\"\n_CFG_NET=\"${_CFG_NET:-none}\"\nSANDBOX_NETWORK=\"${SANDBOX_NETWORK:-$_CFG_NET}\" python -I \"$PLUGIN_ROOT/bin/docker_sandbox_run.py\" --mode verify --state-json \".experiments/state/$RUN_ID/state.json\" --kind guard"
     },
     "59da79b0f829f06f19dba77de0bcbaffcb0f8ff5076ea5fd8af0122056ac9a2d": {
@@ -1165,11 +1160,11 @@
     },
     "5a0a2f9670d17afc45cd593ba50e7f7a27489ae3752b30eafc8cdb6f7c73afa3": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:1014"
+      "src": "skills/run/SKILL.md:1020"
     },
     "5acd5000706110942c967904576072c9c4204aa1cf3156a114e0e96f94cfef48": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:400"
+      "src": "skills/run/SKILL.md:406"
     },
     "5ae92d1d231fd1ee02de06e32b8ae74e3e03aad23c428145690f80c4b9746a67": {
       "kind": "command",
@@ -1235,11 +1230,11 @@
     },
     "5f0f0546a3085e32fed387fd406e03677ec591fd8c86c1603dc57ebac4b83cfb": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:851"
+      "src": "skills/run/SKILL.md:857"
     },
     "5fdcf3ae6c018932dcdaba47840407cf1cd265702346de41ea36afbe0df6122e": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:400"
+      "src": "skills/run/SKILL.md:406"
     },
     "5fe5899742203692df614356da3b5364836dfc8eab9635dd123f2b7920279fe0": {
       "kind": "block",
@@ -1284,7 +1279,7 @@
     },
     "62cbf7fbdf8a8ab09772664b9dd3eff5e83058a310f12d04827a0b03902568b6": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:1014"
+      "src": "skills/run/SKILL.md:1020"
     },
     "6354d1c95cca930e5234a791cad71bda65ffb323939198d972277837a2aa5e17": {
       "kind": "block",
@@ -1293,7 +1288,7 @@
     },
     "635bf37810fd92e925cf8c0e52fd7c88f1c2f2030f9a24dd9049c7a6fcb52a63": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:444"
+      "src": "skills/run/SKILL.md:450"
     },
     "635ec2770dd8f267c29fad394def1f192f574d2918ea3a23a5e9fd4d43b47de0": {
       "kind": "block",
@@ -1313,7 +1308,7 @@
     },
     "6411fb506f077b4beedfddead844f7746968489478e09e6c815d9f4ca89ba7f1": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:400"
+      "src": "skills/run/SKILL.md:406"
     },
     "645daf50d722c304244cba3690fdc8ca44979e893e98e1f66157919b17b52a01": {
       "kind": "command",
@@ -1325,7 +1320,7 @@
     },
     "64ea017d89a76bcc2a3dfeab24d5eda01eac3aa7ca658a9ed568e0cd3f75aaab": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:400"
+      "src": "skills/run/SKILL.md:406"
     },
     "65baee115afed35ad7bec5f8c0012216e2c46913c66e880e9ba271c116d0beaa": {
       "kind": "command",
@@ -1367,11 +1362,11 @@
     },
     "69511c912c77a74827cdf9b92b1c7d6dab7fef05e990ea0e282d5a3252b1bd50": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:860"
+      "src": "skills/run/SKILL.md:866"
     },
     "69baa56964085d395943411bd3f8e0eedaac7640870446924f75ab84194db099": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:1174",
+      "src": "skills/run/SKILL.md:1180",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\npython -I \"$PLUGIN_ROOT/bin/codex_state.py\" arm -- \"$ARGUMENTS\" || exit $?\npython -I \"$PLUGIN_ROOT/bin/extract-keep-flag.py\" research-run \"$ARGUMENTS\"\npython -I \"$PLUGIN_ROOT/bin/codemap-flag.py\" research-run \"$ARGUMENTS\" || {\n    python -I \"$PLUGIN_ROOT/bin/colab_call.py\" orphans || echo \"! Colab orphan check failed; release not verified\"\n    exit 1\n}\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$PLUGIN_ROOT/skills/run/modes/resume.md\""
     },
     "6a0b84ea9834f35923ce4c6f8f320da389d5980dcb04dda3f7090318bece11c8": {
@@ -1409,7 +1404,7 @@
     },
     "6d3081c0acfa349f499947de2f921e1c70abe7a21bfba7f7c49151d40196ed13": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:624"
+      "src": "skills/run/SKILL.md:630"
     },
     "6d98793e8474ede106b28abc26d3820105c68953c75d3d584a6aee73899a196d": {
       "kind": "command",
@@ -1421,7 +1416,7 @@
     },
     "6e1e8a66ba8df75b78e2e96f2bbfaae1675bd58a2282e2e256022f5e6ea8a6d4": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:385"
+      "src": "skills/run/SKILL.md:391"
     },
     "6e32e7bd070ac316d67d839985afe02082098bdf37fbcab74130cc0821b7dd3e": {
       "kind": "command",
@@ -1437,15 +1432,15 @@
     },
     "6ed59351f02b1d4766b03a6ee75044dd81b5ecd345a39f58cae3b9e52167d889": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:400"
+      "src": "skills/run/SKILL.md:406"
     },
     "6f0a44dae878085fb6ec89df5442b5e0a7ed197acfeaeb726f48775d38a71c65": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:888"
+      "src": "skills/run/SKILL.md:894"
     },
     "6f221e30c0a9f4e06c163aa32698c1741fde920a79c0fd45c42a3c7a236cfe50": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:400"
+      "src": "skills/run/SKILL.md:406"
     },
     "6fa3c3dc511d27daee59e0b1187bb8da42b016dac9ab3983bd50e43a0703d52f": {
       "kind": "command",
@@ -1465,7 +1460,7 @@
     },
     "712944c591896fe53492f4df3e01927aa08be7bfae9ce4c8a1ce7d9ecb3fc284": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:400"
+      "src": "skills/run/SKILL.md:406"
     },
     "7134e5baed4d2b5509d727bac661502a2084ed6ae793fdb49e3fdc91c50c5d94": {
       "kind": "command",
@@ -1481,7 +1476,7 @@
     },
     "72bcbc87d16bb5728b153581c271ab3a1845fcae347e252bc90e2a0570ea5b2c": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:860"
+      "src": "skills/run/SKILL.md:866"
     },
     "72da146c6aac133e83a9814266f67f112cd36ec6a42d634cae3526b519626a11": {
       "kind": "command",
@@ -1522,7 +1517,7 @@
     },
     "74f61fa73fb3412ce485de1cd8cc4244fc8c1edabbd2faf1aad28952749bac58": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:385"
+      "src": "skills/run/SKILL.md:391"
     },
     "74fa8cd250defbb5d6376190d4d2dd720ba913cff93d57284abc9aa0209ed738": {
       "kind": "command",
@@ -1530,7 +1525,7 @@
     },
     "7554aa8ed359daaa33641d6cb82fb6501d59ab5d49e7f8ebcde12538eb5b0948": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:400"
+      "src": "skills/run/SKILL.md:406"
     },
     "75a6804137c4c9de17250a174404fc91c647229a02425e2c11d364e1b8b6f0a7": {
       "kind": "command",
@@ -1538,12 +1533,12 @@
     },
     "7651aa123ac949b7d3e044e94f4428c3a30765622c0c9e9cba84e62fe09879ef": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:400",
+      "src": "skills/run/SKILL.md:406",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 R2 route: research run-id sentinel missing\"; exit 1; }\nSTATE=\".experiments/state/$RUN_ID/state.json\"\n\nfor _P in .experiments/state \".experiments/state/$RUN_ID\"; do [ ! -L \"$_P\" ] || { echo \"! BLOCKED \u2014 R2 route: $_P is a link\"; exit 1; }; done\nfor _P in \"$STATE\"; do [ ! -L \"$_P\" ] && { [ ! -e \"$_P\" ] || [ -f \"$_P\" ]; } || { echo \"! BLOCKED \u2014 R2 route: $_P is a link or not a regular file\"; exit 1; }; done\nCHECK=$(python -I \"$PLUGIN_ROOT/bin/colab_call.py\" check-config \"$STATE\"); CHECK_RC=$?\nif [ \"$CHECK\" != 'CONFIG=ok' ]; then printf '%s\\n' \"$CHECK\"; fi\n[ \"$CHECK_RC\" -eq 0 ] || exit \"$CHECK_RC\"\nREQUESTED=$(jq -b -r '.flags.compute_requested // empty' \"$STATE\") || { echo \"! BLOCKED \u2014 R2 route: state.json unreadable\"; exit 1; }\nCOLAB_FLAG=$(jq -b -r 'if .flags.colab == \"\" then \"--colab\" elif .flags.colab then \"--colab=\" + .flags.colab else empty end' \"$STATE\") || exit 1\nPROGRAM_COMPUTE=$(jq -b -r '.config.compute // \"local\"' \"$STATE\")\nPREFERRED_HW=$(jq -b -r '.config.colab_hw // empty' \"$STATE\")\nACCELERATOR=$(jq -b -r '.config.accelerator // \"none\"' \"$STATE\")\n\nCOLAB_AUTO_KEY=$(jq -b -r 'if .config.colab_auto == false then \"false\" else \"true\" end' \"$STATE\")\nif printf '%s\\n' \"$CHECK\" | grep -q '^CONFIG_WARNING='; then COLAB_AUTO_KEY=false; fi\nset -- --program-compute \"$PROGRAM_COMPUTE\" --accelerator \"$ACCELERATOR\" --colab-hw \"$PREFERRED_HW\" --colab-auto \"$COLAB_AUTO_KEY\"\nif [ -n \"$COLAB_FLAG\" ]; then\n    set -- \"$@\" \"$COLAB_FLAG\"\nelif [ -n \"$REQUESTED\" ]; then\n    set -- \"$@\" \"--compute=$REQUESTED\"\nfi\nROUTE=$(python -I \"$PLUGIN_ROOT/bin/colab_call.py\" resolve-compute \"$@\"); ROUTE_RC=$?\nprintf '%s\\n' \"$ROUTE\"\n[ \"$ROUTE_RC\" -eq 0 ] || exit \"$ROUTE_RC\"\nCOMPUTE=$(printf '%s\\n' \"$ROUTE\" | sed -n 's/^COMPUTE=//p')\nHW=$(printf '%s\\n' \"$ROUTE\" | sed -n 's/^HW=//p')\nAUTO=$(printf '%s\\n' \"$ROUTE\" | sed -n 's/^AUTO=//p')\n\n_ROUTED=$(jq -b -e --arg compute \"$COMPUTE\" --arg hw \"$HW\" --arg auto \"$AUTO\" '.flags.compute = $compute | .config.compute = $compute | .flags.colab_auto = ($auto == \"1\") | .colab_hw = (if $compute == \"colab\" then $hw else null end)' \"$STATE\") || exit 1\nprintf '%s\\n' \"$_ROUTED\" | python -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"$STATE.route\" - || exit $?\npython -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' \"$STATE.route\" \"$STATE\" || exit 1\n[ -n \"$(jq -b -r '.baseline_commit // .best_commit // empty' \"$STATE\")\" ] || exit 0\nSTORED=$(python -I \"$PLUGIN_ROOT/bin/colab_call.py\" --state-file \"$STATE\" state fingerprint get) || exit 1\n[ \"$COMPUTE\" = colab ] || [ \"$STORED\" != \"FINGERPRINT=none\" ] || exit 0\npython -I \"$PLUGIN_ROOT/bin/colab_call.py\" --state-file \"$STATE\" state fingerprint check --compute \"$COMPUTE\" --accelerator \"$HW\""
     },
     "7670c517531f1efc975e46f49bdd05089d59ba5b1de068e385d926b2e711e9ae": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:766"
+      "src": "skills/run/SKILL.md:772"
     },
     "7680bdf68c680188a37d3dca8edc69c372f9639e82242cf23e95c67342ae9f7e": {
       "kind": "command",
@@ -1567,7 +1562,7 @@
     },
     "7750e2a4da6f5073c29b84375f5cece00fe1333b713ecc2bfa2c8ccd55dd8ad8": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:444"
+      "src": "skills/run/SKILL.md:450"
     },
     "77e693d61c78a653b1fe3e2d24b73f87fbf255017dd274bd38d3f13dba8f1cea": {
       "kind": "block",
@@ -1580,7 +1575,7 @@
     },
     "7875a014a85f1b9b80cca93e44df9fda1b9360d37e0744ed93f1f1b188efd066": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:493"
+      "src": "skills/run/SKILL.md:499"
     },
     "787f822830f1ebd2b08a7db08975f48edf57db83f08cd0b05ed4b0dfd6bcc6b4": {
       "kind": "block",
@@ -1589,7 +1584,7 @@
     },
     "78a58ccc3735d3f994f4c3e3fe21c0771a29105cfaee19fd4e161b2d01928834": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:400"
+      "src": "skills/run/SKILL.md:406"
     },
     "78deb8b3c827294ae8918a8ca6eb408be0f0be469cd2142eb209e2952a635e3c": {
       "kind": "command",
@@ -1631,7 +1626,7 @@
     },
     "7b194a8e2d1ca2481e9bcd2efd7a396bee775c514bef3fccb509c4b2225fb628": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:400"
+      "src": "skills/run/SKILL.md:406"
     },
     "7b294835ed501e9d94f9262014add54399debfa99fc43f89087406f5c37ba2a9": {
       "kind": "block",
@@ -1644,7 +1639,7 @@
     },
     "7bce7410bd504488ccd1c1bdfd932cbdd4d281269e5f1340713db443ca91c238": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:811",
+      "src": "skills/run/SKILL.md:817",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$PLUGIN_ROOT/skills/run/modes/phase5-metric.md\""
     },
     "7d8a5ea7dc32aaf17497cba94dbecead5115d00ffb96825dd5e11966ebe68963": {
@@ -1685,7 +1680,7 @@
     },
     "7fca53e1972cac971539384fe5a70aef106fe62cdb2a6b3fa13a00f0105f2b7e": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:1145"
+      "src": "skills/run/SKILL.md:1151"
     },
     "801650540b57a7003540e4539048cb8c4aa6a219b9a38cc5393667f560466f0c": {
       "kind": "command",
@@ -1706,12 +1701,12 @@
     },
     "818944d0972362b40a3f0a8ea35489d5021e049bc1048e6344c3622cd25901bd": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:1094",
+      "src": "skills/run/SKILL.md:1100",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nprintf 'OUT='; python -I \"$PLUGIN_ROOT/bin/resolve-anti-overwrite-path.py\" .reports/research run --branch-date --mkdir"
     },
     "81eaf9910192fe894813d033b2055f45753e35ba9a41210d7538f604a2e4c518": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:400"
+      "src": "skills/run/SKILL.md:406"
     },
     "82c49f16f156a15e43e94f3e570cc0a9e3f6d50894f1a7d721c067c1f40cac94": {
       "kind": "block",
@@ -1720,7 +1715,7 @@
     },
     "83efc7aaa21e91d730ce19a7707001a61539dc073770b6c2c3fc03d8098e80e3": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:444"
+      "src": "skills/run/SKILL.md:450"
     },
     "848a3f9cdea35d9a0538fc27a6e46f5c394d323f8eecd6d839c0ac261228014a": {
       "kind": "command",
@@ -1764,7 +1759,7 @@
     },
     "86ea14b609f30a509ee0cc5245fa2a54b6952b372b309bdab2eb73e6aa433103": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:400"
+      "src": "skills/run/SKILL.md:406"
     },
     "86fb3e7162fd3d61eef404a92ab50ef3cd7cae3e624cb811318ec90a05b44185": {
       "kind": "command",
@@ -1780,7 +1775,7 @@
     },
     "8769cd9bae5bd1ab8c4c4e617a159da2ff0de50faa2a6bce3f6106f3adb4e861": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:1028"
+      "src": "skills/run/SKILL.md:1034"
     },
     "87cee81c01e50b8db6e9cb63201a383150f02d2a1639cc7a71c6fc97a8247410": {
       "kind": "command",
@@ -1792,11 +1787,11 @@
     },
     "897f709f3805be74e03d65ffc11f6ab5411350a0b23e74b81d06b5bd86d00890": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:790"
+      "src": "skills/run/SKILL.md:796"
     },
     "898f5fcd5851950d14576aaae7b7321421eff8a8c6e9807455cb5d285747fa08": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:667"
+      "src": "skills/run/SKILL.md:673"
     },
     "89c6accf4c2c902a7a66b4a0251baf40d52e468106a083d72b12a2be3f9c2a36": {
       "kind": "command",
@@ -1825,7 +1820,7 @@
     },
     "8b1f82309dd0c18c7e4ed619fb1bd437f91dbbe7b03f71432d2243f5068d1167": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:400"
+      "src": "skills/run/SKILL.md:406"
     },
     "8b446bf818095d5cfd753c57abcb5556589198b4223c261ebbdb657313319a02": {
       "kind": "command",
@@ -1837,7 +1832,7 @@
     },
     "8c4c4183ea4b6d13469597bf3bea25e445d4d7b74acc3c7e9c05b56c9a081dcf": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:1028"
+      "src": "skills/run/SKILL.md:1034"
     },
     "8ce5674a86865b039cb4ef7456b1c73040624ff19ab1d792f56c2820a94b23b4": {
       "kind": "command",
@@ -1876,7 +1871,7 @@
     },
     "91553a232c76b9fdd93ae40558baad6a642f1098605914ccfa8f7f28a7965e7f": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:444"
+      "src": "skills/run/SKILL.md:450"
     },
     "9186a2a217ef5579b5f3e613b452e6b079c5a4987e076d096da863d71252e9a4": {
       "kind": "command",
@@ -1897,7 +1892,7 @@
     },
     "94a89573c7efaa3f68b4d9e57764602a2d07bbc8c6854fd3b799db3414e4ea50": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:790"
+      "src": "skills/run/SKILL.md:796"
     },
     "94de48e1ffbdb3a2f0fb004f7961c625418d786cd92f0b8061da873a569964f9": {
       "kind": "command",
@@ -1956,15 +1951,15 @@
     },
     "98b39722e7410f2212bb88b5a9f6240817e4f1adef0cd1f1f3f196ad5872a2a1": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:444"
+      "src": "skills/run/SKILL.md:450"
     },
     "98ba2ad182a2b6aa210e7b3e60933ce8204c944378fa91830b3a61669249e3f3": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:875"
+      "src": "skills/run/SKILL.md:881"
     },
     "98e7f118c6084b0d154601e33a3c70fba14b35921bf2905608773eb93c907545": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:1014"
+      "src": "skills/run/SKILL.md:1020"
     },
     "98f405372bddc711b0d9237893588eed1285fdb2dbb77d4e9476b3de516f962f": {
       "kind": "command",
@@ -1984,7 +1979,7 @@
     },
     "99e0461be49cfe728b363002f9106fd2dc2577faa06641867ed186028694543d": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:444"
+      "src": "skills/run/SKILL.md:450"
     },
     "9a5999448d0bbcbe21929cfeb9ee32bf1631bf7214336c67487214495b756817": {
       "kind": "command",
@@ -2004,7 +1999,7 @@
     },
     "9b08af5e2e73a1189765b37e96c5853ce2094ef8bce085165e9f118e3d20247c": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:1028"
+      "src": "skills/run/SKILL.md:1034"
     },
     "9b50e938e1df8f23b56b8c3d6939ce7b4a286614f31e7e0a038d530181c3b468": {
       "kind": "command",
@@ -2062,7 +2057,7 @@
     },
     "9dea72926d063167fb79cefa9d015c5739077e6afb12d16cf47b463e8223ec94": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:400"
+      "src": "skills/run/SKILL.md:406"
     },
     "9df634efafc713c31ed5e6e335ba55c1142516bdbfa005491e4bc705f35c231e": {
       "kind": "block",
@@ -2092,11 +2087,11 @@
     },
     "a14ccb95bcede75e1c7ba190b25de718864b69c1c6c46eea5b6ad036ca2fc052": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:624"
+      "src": "skills/run/SKILL.md:630"
     },
     "a152d8f687339027266d5f2682fc0b3c44306c2fc6ad62459e0f9f6573ab48ac": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:790"
+      "src": "skills/run/SKILL.md:796"
     },
     "a16220a0227daf9b3874c70b7cf98d67ca297051160af8e26bc5e0bc4cd07d9e": {
       "kind": "block",
@@ -2106,6 +2101,10 @@
     "a18655b529e3e02f370b36244a404f28546adaf2e03b29af54b168bdc35b622b": {
       "kind": "command",
       "src": "skills/retro/SKILL.md:131"
+    },
+    "a1a54bd19021585df964d413f23a42e82c84825f6425ff594131d50977259106": {
+      "kind": "command",
+      "src": "skills/run/SKILL.md:260"
     },
     "a1cd7967b3914a3c7ba40dc8f7c36f08dc386a96970d3ec4515392e8f88e52ab": {
       "kind": "block",
@@ -2140,7 +2139,7 @@
     },
     "a3558a22b7b0e3c29c9f3b6293c1bda04412d8b6be5b8b470a66f7b8ce6e0944": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:400"
+      "src": "skills/run/SKILL.md:406"
     },
     "a3a9155da5e112551e8898c5ca87b8d48b251063bd2ef8d86e46d4b2744091b0": {
       "kind": "command",
@@ -2165,7 +2164,7 @@
     },
     "a43e5ceb0ef2987303bb7dae43344ef3330b6f9d2d315b0b2dccd4a6e9d4702a": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:400"
+      "src": "skills/run/SKILL.md:406"
     },
     "a4b82e875ddf9f3e4051e509578f4fbb1a16e3af2b612e950a91303eebe785a9": {
       "kind": "command",
@@ -2198,7 +2197,7 @@
     },
     "a697d893331ba74a6835d80e50286b5de5e636532a85f3eadfd4746ffa6c7460": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:888"
+      "src": "skills/run/SKILL.md:894"
     },
     "a71298280a740b90660abc4c9ec73e8e41ee0ba5dbfba0e97fce4fd73c108aaa": {
       "kind": "command",
@@ -2250,7 +2249,7 @@
     },
     "aab9ca6f621e00513d1c3e47e005e4316a5bb62dcb7e7133f43b8b34471e60cf": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:385",
+      "src": "skills/run/SKILL.md:391",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n_BRANCH=$(git rev-parse --abbrev-ref HEAD) && [ -n \"$_BRANCH\" ] || { echo \"! BLOCKED \u2014 branch lookup failed\"; exit 1; }\n[ \"$_BRANCH\" != HEAD ] || { echo \"! BLOCKED \u2014 detached HEAD; check out a branch and retry\"; exit 1; }\ncommand -v jq >/dev/null 2>&1 || { echo \"! MISSING \u2014 jq not on PATH; run reads state.json with jq (Phase 0 iteration counter, Phase 8 contract). Install jq and retry.\"; exit 1; }\nIFS= read -r _RESEARCH_SHARED < \"${TMPDIR:-/tmp}/research-shared-${CSID}\" 2>/dev/null || _RESEARCH_SHARED=\"\"\n[ -f \"$_RESEARCH_SHARED/codex-delegation.md\" ] || echo \"\u26a0 codex-delegation.md not found under $_RESEARCH_SHARED \u2014 R7 Codex delegation will be skipped; reinstall the research plugin.\"\n[ -f \"$_RESEARCH_SHARED/codex-delegation.md\" ] && _CODEX_DELEGATION=true || _CODEX_DELEGATION=false\necho \"CODEX_DELEGATION_AVAILABLE=$_CODEX_DELEGATION\"\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/research-run-codex-delegation-${CSID}\" \"$_CODEX_DELEGATION\" || exit $?;"
     },
     "aae267b3e963961279440f684b06ec3293f0c63aaf2b98c12a1705d768320dcb": {
@@ -2357,7 +2356,7 @@
     },
     "b1ac0ae532f4efd1013b3c495f0fd93471a0031dd14fe9fa4d27f07faba1525c": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:385"
+      "src": "skills/run/SKILL.md:391"
     },
     "b1f3a59b991e8cb4a90dd58353e17afc1d111bdca3c9d7230679cb0795bce299": {
       "kind": "command",
@@ -2369,7 +2368,7 @@
     },
     "b2091379d2aa2d88b6420cafd5011a80d3b2415cc6d383265911e2ca174f4547": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:888"
+      "src": "skills/run/SKILL.md:894"
     },
     "b2e90d289ed2c05d6f3f11f8cd0097be4e4d9d7e63250f450fb49567d9dd135a": {
       "kind": "command",
@@ -2394,11 +2393,11 @@
     },
     "b4c73389f31d4de1adce0f50536b57d372c0dbd9fbdf959674946a44638dcab9": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:624"
+      "src": "skills/run/SKILL.md:630"
     },
     "b4f38d493a9adc11b3d59ab77f799deb2859dd476be0e699ae41cccef5044fd8": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:1134"
+      "src": "skills/run/SKILL.md:1140"
     },
     "b4f90134355801c0ccfaa6a554628c0aa1fde83e0df4f31baeb5127796bf163f": {
       "kind": "command",
@@ -2411,7 +2410,7 @@
     },
     "b5b0c54de9050698c4f6225a1cfca6db85c3be4390a8a0e67122ead9edf68419": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:1028",
+      "src": "skills/run/SKILL.md:1034",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r _RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || _RUN_ID=\"\"\n[ -n \"$_RUN_ID\" ] || { echo \"! BLOCKED \u2014 research run-id sentinel missing; staged iteration records left in place\"; exit 1; }\nIFS= read -r I < \"${TMPDIR:-/tmp}/research-run-iter-${CSID}\" 2>/dev/null || I=\"\"\ncase \"$I\" in ''|0*|*[!0-9]*) echo \"! BLOCKED \u2014 Phase 8: iteration sentinel missing or malformed; staged iteration records left in place\"; exit 1;; esac\n_STATE_JSON=\".experiments/state/${_RUN_ID}/state.json\"\n\nfor _P in .experiments/state \".experiments/state/$_RUN_ID\"; do [ ! -L \"$_P\" ] || { echo \"! BLOCKED \u2014 Phase 8: $_P is a link\"; exit 1; }; done\nfor _P in \"$_STATE_JSON\" \".experiments/state/$_RUN_ID/experiments.jsonl\"; do [ ! -L \"$_P\" ] && { [ ! -e \"$_P\" ] || [ -f \"$_P\" ]; } || { echo \"! BLOCKED \u2014 Phase 8: $_P is a link or not a regular file\"; exit 1; }; done\n\njq -b -e -s --argjson i \"$I\" 'length == 1 and (.[0] | type == \"object\" and (.iteration | type == \"number\") and .iteration + 1 == $i)' \"$_STATE_JSON\" >/dev/null || { echo \"! BLOCKED \u2014 Phase 8: state.json is unreadable, empty or not at the iteration before $I; staged iteration records left in place\"; exit 1; }\n_LEDGER=\".experiments/state/$_RUN_ID/experiments.jsonl\"\n\n[ ! -s \"$_LEDGER\" ] || [ \"$(tail -c 1 \"$_LEDGER\" | wc -l)\" -eq 1 ] || { echo \"! BLOCKED \u2014 Phase 8: experiments.jsonl does not end with a newline; repair its last line, then re-run this block\"; exit 1; }\n\npython -I \"$PLUGIN_ROOT/bin/run_iteration_record.py\" \"$_LEDGER\" \"$I\" || { echo \"! BLOCKED \u2014 Phase 8: no one-line experiments.jsonl record for iteration $I or conflicting ledger data; inspect staging before retry\"; exit 1; }\nfor _LEDGER in \".experiments/state/$_RUN_ID/experiments.jsonl\" \".experiments/state/$_RUN_ID/diary.md\" \".experiments/$_RUN_ID/checkpoint.jsonl\" \".experiments/$_RUN_ID/journal.md\"; do\n    python -I \"$PLUGIN_ROOT/bin/append_ledger.py\" \"$_LEDGER\" || exit 1\n    if [ \"$_LEDGER\" = \".experiments/state/$_RUN_ID/experiments.jsonl\" ]; then\n        tail -n 1 \"$_LEDGER\" | jq -b -e -s --argjson i \"$I\" 'length == 1 and .[0].iteration == $i' >/dev/null || { echo \"! BLOCKED \u2014 Phase 8: iteration $I missing after flush\"; exit 1; }\n    fi\ndone\n_STAGED=$(jq -b -e --argjson i \"$I\" '.iteration = $i | .status = \"running\"' \"$_STATE_JSON\") || exit 1\nprintf '%s\\n' \"$_STAGED\" | python -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"$_STATE_JSON.p8\" - || exit $?\npython -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' \"$_STATE_JSON.p8\" \"$_STATE_JSON\" || exit 1\n_ITER=$(jq -b -r '.iteration // 0' \"$_STATE_JSON\" 2>/dev/null || echo \"?\")\n_BEST=$(jq -b -r '.best_metric // \"?\"' \"$_STATE_JSON\" 2>/dev/null || echo \"?\")\n_PROG=$(jq -b -r '.program_file // \"\"' \"$_STATE_JSON\" 2>/dev/null || echo \"\")\npython -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" --keep-sentinel research-run-keep-items \"research:run\" \"iteration-loop (after iter ${_ITER})\" \".experiments/${_RUN_ID}\" \"state-json=${_STATE_JSON}, program=${_PROG}, iter=${_ITER}, best-metric=${_BEST}, cat-once-files=_shared/codemap-context.md + modes/compute-docker.md + modes/codex-copilot.md + modes/phase5-metric.md + modes/colab-setup.md (re-cat after compaction only)\" \"continue R5 from iter $(( _ITER + 1 )) or proceed to R6 when loop done\" -- calls_ahead=30 \"drop=iteration diff, metric and guard output, ideation prompts\" || exit $?"
     },
     "b5bf8f7297c7c29e74b591e7f94bd2d0920bf3a65f7d2953c7e3f65b945fa058": {
@@ -2440,7 +2439,7 @@
     },
     "b757f35a0cee2917c0ad8fbac17f5f7022ca0ea0fb13e1a39b2496f89e43a497": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:624"
+      "src": "skills/run/SKILL.md:630"
     },
     "b789caf5e45d397d405501613f4935ebb23bc0005007793f3192df9b5083c948": {
       "kind": "command",
@@ -2452,7 +2451,7 @@
     },
     "b87883fffbd7d7625a4a319038e518e9073b46733ae794f31bde09232646f3fc": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:444"
+      "src": "skills/run/SKILL.md:450"
     },
     "b87fb825f230cd32ee56981baaac874b5c5e7913a20491c6529ad2c13c991be1": {
       "kind": "block",
@@ -2477,7 +2476,7 @@
     },
     "badd567df785a90498977366c17693cc18fcc060bf840b4691e5705f7cf6d5b4": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:624"
+      "src": "skills/run/SKILL.md:630"
     },
     "bb2d695c7440fb3b55fa122c3c3bb1655e3795285d3d8cafea435aad2d8e7d15": {
       "kind": "command",
@@ -2489,7 +2488,7 @@
     },
     "bb72275d59922db636119311d426ff6af3755992cbb5ef92332e8ebad5177371": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:444"
+      "src": "skills/run/SKILL.md:450"
     },
     "bb8bdfe1d1f81a424c0aeeeeb1d063ca182e43f196cb8011c20e8c6bb76facdd": {
       "kind": "command",
@@ -2518,7 +2517,7 @@
     },
     "bc9c77c44bb58408863d760c5050e1d6ddc2e67758b1bf0f285ca890fb531cde": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:1014",
+      "src": "skills/run/SKILL.md:1020",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r _RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || _RUN_ID=\"\"\n_STATE_JSON=\".experiments/state/${_RUN_ID}/state.json\"\n_ITER=$(jq -b -r '.iteration // 0' \"$_STATE_JSON\" 2>/dev/null || echo \"?\")\n_BEST=$(jq -b -r '.best_metric // \"?\"' \"$_STATE_JSON\" 2>/dev/null || echo \"?\")\n_PROG=$(jq -b -r '.program_file // \"\"' \"$_STATE_JSON\" 2>/dev/null || echo \"\")\npython -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" --keep-sentinel research-run-keep-items \"research:run\" \"iteration-loop (after iter ${_ITER})\" \".experiments/${_RUN_ID}\" \"state-json=${_STATE_JSON}, program=${_PROG}, iter=${_ITER}, best-metric=${_BEST}, cat-once-files=_shared/codemap-context.md + modes/compute-docker.md + modes/codex-copilot.md + modes/phase5-metric.md + modes/colab-setup.md (re-cat after compaction only)\" \"continue R5 from iter $(( _ITER + 1 )) or proceed to R6 when loop done; Colab compute: first \\`state pending get\\` (modes/resume.md Colab state block) \u2014 PENDING or STOP set \u2192 finish recovery in resume.md step 5 order on the standing approval, then down block before ideation\" -- calls_ahead=30 \"drop=iteration diff, metric and guard output, ideation prompts\" || exit $?"
     },
     "bcab61b50b6a9bba2112e189dc63074810608ebd357df90eab6d455621e89cd5": {
@@ -2528,7 +2527,7 @@
     },
     "bcf9ff769423eb069adf8c2d905e4eeca6a85a3e30414ef4eb255dc7ea73e2e0": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:444"
+      "src": "skills/run/SKILL.md:450"
     },
     "bd3b18d4663a00536394971a8f97a7fd1ef3dab7fe68fe290e2f870d93a6e6ea": {
       "kind": "command",
@@ -2586,7 +2585,7 @@
     },
     "c0be8b0233aa538ab509eca7d73cfbf2d76a179cf7d67365ab5ab159a4c5dc77": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:444"
+      "src": "skills/run/SKILL.md:450"
     },
     "c145de27c8225b898cd0e66f773f046031357a56ca302837cd62a159dc9febd3": {
       "kind": "command",
@@ -2615,7 +2614,7 @@
     },
     "c41e98a7018fbd754e0fe01cbbf164603f85c89a78d2c5e652b074c290bc9d4d": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:624"
+      "src": "skills/run/SKILL.md:630"
     },
     "c481f3101d707fd040b4283e4fe638fd8107c1e49392c521fce13be33c87206b": {
       "kind": "command",
@@ -2639,7 +2638,7 @@
     },
     "c508dfb48e4d6b4c716f82c7ee601118d85573e046488c1e7a9063a33c83196d": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:888"
+      "src": "skills/run/SKILL.md:894"
     },
     "c51ca8dd729ba7c51da120084264711ed9b44a27cc27e2cbf2ae5277dbfea7aa": {
       "kind": "block",
@@ -2647,11 +2646,11 @@
     },
     "c577b9ee7af6fd3b43466daa39f620d0d3ba0cd0da30bc09c8607c83275f1441": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:400"
+      "src": "skills/run/SKILL.md:406"
     },
     "c5bff1a87585d842e647866f6389157ac118231aa1ebc60bed2488dce57bde02": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:400"
+      "src": "skills/run/SKILL.md:406"
     },
     "c5e6cfebb432f6f1af0ef8d9d6dd2639a07b472132287d0fc6f3f0497e97cdde": {
       "kind": "command",
@@ -2668,7 +2667,7 @@
     },
     "c64eefb605796902ce54ea201221792cf795032af2f5973ac354161f5d104b67": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:888"
+      "src": "skills/run/SKILL.md:894"
     },
     "c67ac4b7c4d49cea6af446cad68bf3841856c05ccb98ae99a7b59dea199e1bec": {
       "kind": "block",
@@ -2681,11 +2680,11 @@
     },
     "c77647768947bfaa266ab35bacc80b6d459b13e339789908769a3b84be527351": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:444"
+      "src": "skills/run/SKILL.md:450"
     },
     "c7d2163c0b9fa4990cb0f5ff417926f4e1cdd18833b2bc46bdb4df3193765b56": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:820",
+      "src": "skills/run/SKILL.md:826",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 Phase 6: run-id sentinel missing\"; exit 1; }\nIFS= read -r _CFG_NET < \"${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}\" 2>/dev/null || _CFG_NET=\"\"\n_CFG_NET=\"${_CFG_NET:-none}\"\nSANDBOX_NETWORK=\"${SANDBOX_NETWORK:-$_CFG_NET}\" python -I \"$PLUGIN_ROOT/bin/docker_sandbox_run.py\" --mode verify --state-json \".experiments/state/$RUN_ID/state.json\" --kind guard"
     },
     "c816c38488745eab7ed7fa9adfc9e4eae16b64ce8509a4250cda259a584fea28": {
@@ -2698,7 +2697,7 @@
     },
     "c82b5a04f36c5d8a4aa5acfb7dc232df7946269b281c653c48925bbdcd5a8fbb": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:943"
+      "src": "skills/run/SKILL.md:949"
     },
     "c8709c3b9e6dd76fd845e79ab6aedf6d06852fec75fbc89d048941c1135a27bd": {
       "kind": "command",
@@ -2718,7 +2717,7 @@
     },
     "ca23e3a5802870a9da5969443a2d88cd678d9f5d252b209cfe122ed725b5f55a": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:444"
+      "src": "skills/run/SKILL.md:450"
     },
     "ca9dadd719a007b40da753a8c3986ac63daf78e480b52674d17cf2a081b1cd61": {
       "kind": "command",
@@ -2799,7 +2798,7 @@
     },
     "cf759332574125d674bf0484e059f55d4c12c6604f74ba6cb1fea86eb45c96f8": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:624"
+      "src": "skills/run/SKILL.md:630"
     },
     "cfe5252cee37f025b1b6727f1c39e1c7519c8aca8cde553916e377c1c6a652d5": {
       "kind": "command",
@@ -2853,7 +2852,7 @@
     },
     "d38286644b8014112e3186b70265f2bceddb6a7389025451010de932fe7c6fb6": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:575",
+      "src": "skills/run/SKILL.md:581",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$PLUGIN_ROOT/skills/run/modes/team.md\""
     },
     "d3bcd5332cd3dc9185f41e6ac834820f07b2f14d7e6e41ba35d97947a0afe5d6": {
@@ -2866,7 +2865,7 @@
     },
     "d417d5624400ec36487e8861fd0f631704a0703bafdb65ff29d34a49bdd4fb81": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:759",
+      "src": "skills/run/SKILL.md:765",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$PLUGIN_ROOT/skills/run/modes/codex-copilot.md\""
     },
     "d485fa1b7e92b3054860685260f2f8d73d50a4993415553ee94c329d275a2126": {
@@ -2879,7 +2878,7 @@
     },
     "d4e26cf729e277398121d78724507e99c57305a6eb6b09bd6e7c9fb5e07bad67": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:1028"
+      "src": "skills/run/SKILL.md:1034"
     },
     "d4f82100483add6f82bb94897a1b2db1e73142b8f2b8c5600177b94d4f675d73": {
       "kind": "command",
@@ -2891,7 +2890,7 @@
     },
     "d56c654cef137dfe6aed0e839aec59a7b1f56fbdb1559c98c276d74b34f3123a": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:400"
+      "src": "skills/run/SKILL.md:406"
     },
     "d5dc501a8f1e6c47825b348291b8c224e46bbf1cc491f8abf225820bd06ab031": {
       "kind": "command",
@@ -2931,7 +2930,7 @@
     },
     "d8bf0d1d55ec9c3bb14aa995f283a9336483862206f7747e45c992f2555e1f8c": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:943"
+      "src": "skills/run/SKILL.md:949"
     },
     "d8f8d5695e907fcbbae5a9b183d506d7f930b6909d9d50b632e3cab4421fbdc7": {
       "kind": "command",
@@ -2978,7 +2977,7 @@
     },
     "db02552c9cfe478950bc684e8d8cf6011777dc20cd35971d5802508817616f85": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:624"
+      "src": "skills/run/SKILL.md:630"
     },
     "db061d2029855e9172652cbded68a533400cbef02dfb793832265e1693403a12": {
       "kind": "command",
@@ -2990,7 +2989,7 @@
     },
     "db9919f0c95ea9236f94d13ad64b8021d71ed5a3ade523cdce885c0d0acc22fb": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:1028"
+      "src": "skills/run/SKILL.md:1034"
     },
     "dbcfbdfcb4854c79dc62a49118b841a07034977e60722e6a77fb103850ed8b74": {
       "kind": "command",
@@ -3014,7 +3013,7 @@
     },
     "dd9f1cbf8f59ae9fb4ca548fd039fb043966469bee21905148a3b48d23d372c2": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:1134",
+      "src": "skills/run/SKILL.md:1140",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\nIFS= read -r _CODEX_DELEGATION < \"${TMPDIR:-/tmp}/research-run-codex-delegation-${CSID}\" 2>/dev/null || _CODEX_DELEGATION=\"unknown\"\necho \"CODEX_DELEGATION_AVAILABLE=$_CODEX_DELEGATION\"\npython -I \"$PLUGIN_ROOT/bin/codex_state.py\" read --state \".experiments/state/${RUN_ID}/codex-state\""
     },
     "ddf45272949a2d88514240f56fbaaa12f4eadceafd420f2efc782bf2c4f10060": {
@@ -3067,11 +3066,16 @@
     },
     "e3141700ae50fc2dd76b0e8caf498e6be459343fc192d987e46929b682bf8bfb": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:385"
+      "src": "skills/run/SKILL.md:391"
     },
     "e319956c1cf50862470a280f0c823b8fa576e230555b14f5869a232b7ca57be9": {
       "kind": "command",
       "src": "skills/kaggle/SKILL.md:332"
+    },
+    "e34ebfd0cd1deb42666366ee3294abd8dffa73eb332cba3335a5248a937c5087": {
+      "kind": "block",
+      "src": "skills/run/SKILL.md:260",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/research-run-sandbox-network-${CSID}\" none || { echo \"! BLOCKED \u2014 cannot store sandbox_network=none\"; exit 1; }\nfor _P in .experiments/state; do [ ! -L \"$_P\" ] || { echo \"! BLOCKED \u2014 $_P is a link; an earlier sandboxed command may have left it\"; exit 1; }; done\nmkdir -p .experiments/state || exit 1\nRUN_ID=$(date -u +%Y-%m-%dT%H-%M-%SZ)\n\nuntil mkdir \".experiments/state/${RUN_ID}\" 2>/dev/null; do [ -d \".experiments/state/${RUN_ID}\" ] || { echo \"! BLOCKED \u2014 cannot create .experiments/state/${RUN_ID}\"; exit 1; }; sleep 1; RUN_ID=$(date -u +%Y-%m-%dT%H-%M-%SZ); done\nRUN_DIR=\".experiments/${RUN_ID}\"\nSTATE_DIR=\".experiments/state/${RUN_ID}\"\nmkdir -p \"$RUN_DIR\" || exit 1\n[ -f .experiments/.gitignore ] || python -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" .experiments/.gitignore '*' || exit $?;\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" \"$RUN_ID\" || exit $?;"
     },
     "e3793a89cc25081afa2d6f9a983ec627857c4379c7ef9f9708909003c2248b06": {
       "kind": "command",
@@ -3133,7 +3137,7 @@
     },
     "ea5f285e7e14afdd3c07f0ed228e917a7721759d837db5650ae5fa5b06a214a5": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:444"
+      "src": "skills/run/SKILL.md:450"
     },
     "ea5fc7a2c0efbe955ecc59ec04f4f8a4619887f63d4033ce78e0051da20a77b0": {
       "kind": "command",
@@ -3157,7 +3161,7 @@
     },
     "eada5ba8003f7ba372a87306eeb47a6fe601841310eac28ff556f9be00dcec97": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:900",
+      "src": "skills/run/SKILL.md:906",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r I < \"${TMPDIR:-/tmp}/research-run-iter-${CSID}\" 2>/dev/null || I=\"\"\npython -I \"$PLUGIN_ROOT/bin/revert_iteration_commit.py\" --iteration \"$I\" --phase 7"
     },
     "eb98c47379712f755273d624000c5e6950aad4b02c5b1ec25529e95ee4084065": {
@@ -3166,7 +3170,7 @@
     },
     "ec9f502e7a7ea39630a8e223674fb540e0d4055f8e0d30593028b2c99abdd6db": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:1075",
+      "src": "skills/run/SKILL.md:1081",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\npython -I \"$PLUGIN_ROOT/bin/compaction_boundary.py\""
     },
     "ecd07af17d5897200d48c1b1c1a2deec6e0bed80016702852ce4b301f88654e6": {
@@ -3192,7 +3196,7 @@
     },
     "ee8b395d93d9a0f4896f8190d9fc8092edc5eb59725726c2555859ffcdb0fabf": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:444"
+      "src": "skills/run/SKILL.md:450"
     },
     "ee8c8fb30803fd6e3d4166a8aac0c0282e2efff56d77f9b1487a4901e4186fa2": {
       "kind": "block",
@@ -3218,7 +3222,7 @@
     },
     "efb7c14b552eaed1f68b0f73962572115493b20ceb3497b8849deb25d1115f5f": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:624",
+      "src": "skills/run/SKILL.md:630",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 Phase 0: research run-id sentinel missing; run R1 or --resume first\"; exit 1; }\n\nfor _P in .experiments/state \".experiments/state/$RUN_ID\"; do [ ! -L \"$_P\" ] || { echo \"! BLOCKED \u2014 Phase 0: $_P is a link\"; exit 1; }; done\nfor _P in \".experiments/state/$RUN_ID/state.json\" \".experiments/state/$RUN_ID/experiments.jsonl\"; do [ ! -L \"$_P\" ] && { [ ! -e \"$_P\" ] || [ -f \"$_P\" ]; } || { echo \"! BLOCKED \u2014 Phase 0: $_P is a link or not a regular file\"; exit 1; }; done\n\nDONE_ITER=$(jq -b -e -r 'select(type == \"object\") | .iteration // 0' \".experiments/state/${RUN_ID}/state.json\") || { echo \"! BLOCKED \u2014 Phase 0: state.json unreadable or empty\"; exit 1; }\ncase \"$DONE_ITER\" in ''|*[!0-9]*) echo \"! BLOCKED \u2014 Phase 0: state.json iteration is not a non-negative integer\"; exit 1;; esac\nI=$((DONE_ITER + 1))\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/research-run-iter-${CSID}\" \"$I\" || exit $?\n_ITER_SHA=$(git rev-parse HEAD) || exit 1\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/research-run-iter-sha-${CSID}\" \"$_ITER_SHA\" || exit $?;\necho \"iteration=$I\"\n\n_STAGED=$(jq -b -e '.previous_best_metric = .best_metric' \".experiments/state/${RUN_ID}/state.json\") || exit 1\nprintf '%s\\n' \"$_STAGED\" | python -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \".experiments/state/${RUN_ID}/state.json.p0\" - || exit $?\npython -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' \".experiments/state/${RUN_ID}/state.json.p0\" \".experiments/state/${RUN_ID}/state.json\" || exit 1\n_RECENT=$(git log --oneline -10)\n\n{\n    printf '%s\\n' \"$_RECENT\"\n    tail -10 .experiments/state/${RUN_ID}/experiments.jsonl\n\n    if [ \"$(git rev-list HEAD --count 2>/dev/null)\" -gt 5 ]; then\n        git diff --stat HEAD~5 HEAD\n    else\n        git diff --stat HEAD\n    fi\n} | python -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \".experiments/state/${RUN_ID}/context-${I}.md\" - || exit $?"
     },
     "f02d1ef37f8dd8a8d826faa1729b7ec89f620d9d7fdfe48a4da1da12cc2428d8": {
@@ -3235,12 +3239,12 @@
     },
     "f0a68bfe8318f84f47edc7613fce536ef86c25bce445c682ed1853c1b39b57d7": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:746",
+      "src": "skills/run/SKILL.md:752",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$PLUGIN_ROOT/skills/run/modes/compute-docker.md\""
     },
     "f0d9f4ed43092594e5a8a6a9d20f9dc9be9a612dba5b2f33a41cd0c2c3cfc7e5": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:624"
+      "src": "skills/run/SKILL.md:630"
     },
     "f11f24698baec5d88b6d09fb98dad862d1190be5a79988def7028a13720a72d1": {
       "kind": "command",
@@ -3252,11 +3256,15 @@
     },
     "f1a2775429f0c9f61d49308b83b9580351bbc30688e587416569c6b092bff90c": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:624"
+      "src": "skills/run/SKILL.md:630"
     },
     "f1d3aabde081f038a8a710745528691925add94c8325545682bb10408f6b99a5": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:766"
+      "src": "skills/run/SKILL.md:772"
+    },
+    "f1f0b97cdf818d91d24ebfb68c2f514e4f00809e5cfed364e286020c3f99c157": {
+      "kind": "command",
+      "src": "skills/run/SKILL.md:260"
     },
     "f2517f5782725f857188f8e078b5ed098a2a56cf1d0ac8c9717a3f69e9852d21": {
       "kind": "block",
@@ -3278,7 +3286,7 @@
     },
     "f44d3b6ff7d41296145cdaad557164f7d6c9e8a0cef9ebe8faaa82cc81432974": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:546"
+      "src": "skills/run/SKILL.md:552"
     },
     "f45e974370f5bf5f0d61bfa9c3f042364773f6e0571ac973886df0563ff2db1a": {
       "kind": "command",
@@ -3291,7 +3299,7 @@
     },
     "f62f300abd943f2063a9cc1e68146b8384860f35fbac498dac7fdf635befb5b7": {
       "kind": "block",
-      "src": "skills/run/SKILL.md:943",
+      "src": "skills/run/SKILL.md:949",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r _RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || _RUN_ID=\"\"\nIFS= read -r I < \"${TMPDIR:-/tmp}/research-run-resume-iter-${CSID}\" 2>/dev/null || I=\"\"\n[ -n \"$_RUN_ID\" ] || { echo \"! BLOCKED \u2014 research run-id sentinel missing; staged iteration records left in place\"; exit 1; }\ncase \"$I\" in ''|0*|*[!0-9]*) echo \"! BLOCKED \u2014 Phase 8: recovering iteration missing or malformed\"; exit 1;; esac\npython -I \"$PLUGIN_ROOT/bin/run_iteration_record.py\" \".experiments/state/$_RUN_ID/experiments.jsonl\" \"$I\" --logged || { echo \"! BLOCKED \u2014 Phase 8: inspect logged outcome and staging for iteration $I\"; exit 1; }\nfor _LEDGER in \".experiments/state/$_RUN_ID/experiments.jsonl\" \".experiments/state/$_RUN_ID/diary.md\" \".experiments/$_RUN_ID/checkpoint.jsonl\" \".experiments/$_RUN_ID/journal.md\"; do\n    python -I \"$PLUGIN_ROOT/bin/append_ledger.py\" \"$_LEDGER\" || exit 1\ndone"
     },
     "f6db6907433725ee0c3284f48db130efe5547293945d448769218a03bbe85941": {
@@ -3325,11 +3333,11 @@
     },
     "f8742d2c189605b48b4ba07c1096b84b4af20ed52fa7bfe14ba94a17bbc6ba70": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:400"
+      "src": "skills/run/SKILL.md:406"
     },
     "f8e78d6fbc7494f106c0e79c640c23bae80afb232b64b03875887927aefe3716": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:444"
+      "src": "skills/run/SKILL.md:450"
     },
     "f8fdd3bbcd09b821cdd89c71d4fa0ef4636cf28ab8acc271019948fc83f2bb60": {
       "kind": "command",
@@ -3345,7 +3353,7 @@
     },
     "f97a5f26d5dfdb80d01fe3741dfc244c123d9f19447a70f4e991a00ebf9196ee": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:400"
+      "src": "skills/run/SKILL.md:406"
     },
     "f9b93ab26c761e6df6e6c3d6325fb432b81a6e20f17c26b754a05a45f8241c50": {
       "kind": "command",
@@ -3353,7 +3361,7 @@
     },
     "f9bb389f695450d954f04279574d668f7a24db819c4433fa1b641412b2eddc84": {
       "kind": "command",
-      "src": "skills/run/SKILL.md:943"
+      "src": "skills/run/SKILL.md:949"
     },
     "f9eb6434e14a2bcbd75ba420fa946010746cf8698c7bfba5732c23f01652251e": {
       "kind": "command",
@@ -3461,6 +3469,6 @@
       "src": "skills/verify/SKILL.md:87"
     }
   },
-  "plugin": "cc_research@0.42.1",
+  "plugin": "cc_research@0.42.2",
   "schema": 2
 }

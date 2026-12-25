@@ -61,15 +61,20 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import sys
-import tempfile
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Any
+
+# Isolated Python omits the script directory; resolve siblings shipped with this CLI.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _report_io import write_umask_report  # noqa: E402
 
 
 class Source(str, Enum):
@@ -846,25 +851,7 @@ def _summary(records: list[dict[str, Any]], rejections: list[Rejection]) -> dict
 
 def _write_json(path: Path, data: object) -> None:
     """Replace the output with fresh UTF-8 JSON without writing through an existing link."""
-    current = path.absolute().parent
-    trusted = {Path.cwd(), Path(tempfile.gettempdir()).absolute()}
-    while current not in trusted:
-        if current.is_symlink():
-            raise OSError(f"refusing symlinked report directory: {current}")
-        parent = current.parent
-        if parent == current:
-            break
-        current = parent
-    fd, staging = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
-        mask = os.umask(0)
-        os.umask(mask)
-        os.chmod(staging, 0o666 & ~mask)
-        os.replace(staging, path)
-    finally:
-        Path(staging).unlink(missing_ok=True)
+    write_umask_report(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 
 def run(

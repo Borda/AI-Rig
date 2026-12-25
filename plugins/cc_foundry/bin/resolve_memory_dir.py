@@ -43,6 +43,8 @@ from _path_executable import program_command, run_bounded
 
 #: Matches each single character outside ``A-Za-z0-9``; Claude Code replaces every one with its own hyphen.
 _NON_ALNUM_RE = re.compile(r"[^A-Za-z0-9]")
+#: Seconds ``git rev-parse`` may take; every calling skill block allows more.
+_GIT_TIMEOUT_S = 30
 
 #: Longest slug kept verbatim; longer ones are truncated to this length and get a hash suffix.
 _MAX_SLUG_LEN = 200
@@ -116,7 +118,7 @@ def slugify(project_path: str) -> str:
     return f"{slug[:_MAX_SLUG_LEN]}-{_path_hash(project_path)}"
 
 
-def _git_toplevel(timeout: int = 5) -> str | None:
+def _git_toplevel(timeout: int = _GIT_TIMEOUT_S) -> str | None:
     """Return ``git rev-parse --show-toplevel`` of cwd, or None if not in a repo."""
     try:
         result = run_bounded(
@@ -131,12 +133,12 @@ def _git_toplevel(timeout: int = 5) -> str | None:
     return top or None
 
 
-def resolve_memory_dir(project: str | None, timeout: int = 5) -> str | None:
+def resolve_memory_dir(project: str | None, timeout: int = _GIT_TIMEOUT_S) -> str | None:
     """Resolve the absolute MEMORY_DIR path for a project.
 
     Args:
         project: Explicit project root path; if None or empty, falls back to git.
-        timeout: Subprocess timeout in seconds for git fallback (default: 5).
+        timeout: Subprocess timeout in seconds for git fallback (default: 30).
 
     Returns:
         Absolute path string, or None if no project root resolvable.
@@ -165,8 +167,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--timeout",
         type=int,
-        default=5,
-        help="Subprocess timeout in seconds for git fallback (default: 5).",
+        default=_GIT_TIMEOUT_S,
+        help="Subprocess timeout in seconds for git fallback (default: %(default)s).",
     )
     args = parser.parse_args(argv)
 

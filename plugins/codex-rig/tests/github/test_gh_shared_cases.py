@@ -33,7 +33,7 @@ def _reader() -> ModuleType:
     return load_module("codex_rig_github_read_shared_cases", MODULE)
 
 
-@pytest.mark.parametrize("case", _cases(), ids=lambda case: str(case["id"]))
+@pytest.mark.parametrize("case", [pytest.param(case, id=str(case["id"])) for case in _cases()])
 def test_codex_verdict_matches_record(reader: ModuleType, case: dict[str, object]) -> None:
     """The reader accepts a command as a read exactly when the record says it does."""
     argv = shlex.split(str(case["command"]), posix=True)

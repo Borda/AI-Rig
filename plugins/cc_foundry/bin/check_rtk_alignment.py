@@ -10,15 +10,17 @@ verbs whose RTK output passed a fidelity comparison against the raw command, so 
 is a measured exclusion, never a gap; the exclusions and their reasons are listed in the hook's header comment.
 
 The check is skipped, with exit 0, when RTK is not installed or the hook file is absent — the same fail-open behaviour
-the shell block had. ``node`` is not needed: the prefix arrays are read with a regex here.
+the shell block had. A hook file that exists but cannot be read is no skip: it is reported and exits 1. ``node`` is not
+needed: the prefix arrays are read with a regex here.
 
 Usage:
     check_rtk_alignment.py [--hook <path>] [--timeout SECS]
 
 Exit codes:
-    0   always — findings are reported on stdout with their severity markers,
-        matching the inline block this replaced. A non-zero status would read as
-        "the check failed to run", not "the check found something".
+    0   the check ran or was skipped — findings are reported on stdout with their
+        severity markers, matching the inline block this replaced. A non-zero status
+        would read as "the check failed to run", not "the check found something".
+    1   the check failed to run: the hook file cannot be read
 """
 
 from __future__ import annotations
@@ -48,10 +50,14 @@ _DEFAULT_HOOK = Path(__file__).resolve().parent.parent / "hooks" / "rtk-rewrite.
 
 
 def hook_prefixes(hook: Path) -> list[str]:
-    """Return the prefixes declared in the hook's SAFE_PREFIXES and GUARDED_PREFIXES arrays."""
+    """Return the prefixes declared in the hook's SAFE_PREFIXES and GUARDED_PREFIXES arrays; none for an absent hook.
+
+    Raises:
+        OSError: The hook exists but cannot be read.
+    """
     try:
         source = hook.read_text(encoding="utf-8")
-    except OSError:
+    except FileNotFoundError:
         return []
     prefixes: list[str] = []
     for pattern in _PREFIX_ARRAYS:
@@ -111,7 +117,11 @@ def main() -> int:
         print(f"⚠ SKIPPED: Check 10 — {hook.as_posix()} not found")
         return 0
 
-    prefixes = hook_prefixes(hook)
+    try:
+        prefixes = hook_prefixes(hook)
+    except OSError as error:
+        print(f"! Check 10 — cannot read {hook.as_posix()}: {error}")
+        return 1
     if not prefixes:
         print("⚠ SKIPPED: Check 10 — could not parse SAFE_PREFIXES or GUARDED_PREFIXES from hook file")
         return 0

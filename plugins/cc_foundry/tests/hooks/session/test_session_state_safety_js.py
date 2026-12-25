@@ -12,13 +12,15 @@ import struct
 import subprocess
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from _frozen_clock import NOW
 from _hook_env import _symlinks_supported
+from _limits import HANG_LIMIT
 from project_state_dir import project_state_dir
 
 CANONICAL_HOOKS = Path(__file__).resolve().parents[3] / "hooks"
@@ -48,16 +50,18 @@ def _remove_git_tree(path: Path) -> None:
     shutil.rmtree(path)
 
 
-def _invoke(hook: str, project: Path, payload: dict, home: Path) -> subprocess.CompletedProcess:
+def _invoke(
+    hook: str, project: Path, payload: dict, home: Path, node_args: Sequence[str] = ()
+) -> subprocess.CompletedProcess:
     """Run a hook with isolated home and a deadline that bounds hostile regex input."""
     return subprocess.run(
-        ["node", str(HOOKS / hook)],
+        ["node", *node_args, str(HOOKS / hook)],
         input=json.dumps(payload),
         capture_output=True,
         encoding="utf-8",
         cwd=project,
         env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)},
-        timeout=3,
+        timeout=HANG_LIMIT,
         check=True,
     )
 
@@ -270,7 +274,8 @@ def test_error_breadcrumb_refuses_symlinks(tmp_path: Path, sid: str, surface: st
 @_node
 def test_env_masking_has_bounded_runtime(tmp_path: Path, sid: str, state_dir) -> None:
     """Repeated command substitutions followed by a dangling escape cannot trigger exponential backtracking."""
-    command = "X=" + "$()" * 24 + "\\"
+    # Backtracking would double the work with every pair, so 60 of them never finish within the limit.
+    command = "X=" + "$()" * 60 + "\\"
     payload = {
         "hook_event_name": "PreToolUse",
         "tool_name": "Bash",
@@ -350,7 +355,9 @@ def test_statusline_clear_refuses_linked_agents(tmp_path: Path, sid: str, state_
 
 
 @_node
-def test_statusline_strips_controls_from_all_labels(tmp_path: Path, sid: str, state_dir) -> None:
+def test_statusline_strips_controls_from_all_labels(
+    tmp_path: Path, sid: str, state_dir, frozen_clock: tuple[str, str]
+) -> None:
     """Only renderer-owned ANSI escapes survive model, directory, skill, tool and agent labels."""
     state = state_dir(sid)
     (state / "agents").mkdir(parents=True)
@@ -359,9 +366,7 @@ def test_statusline_strips_controls_from_all_labels(tmp_path: Path, sid: str, st
     attack = "label\x1b]52;c;PAYLOAD\x07\nINJECTED"
     (state / "agents" / "a.json").write_text(json.dumps({"type": attack, "model": "inherit"}), encoding="utf-8")
     (state / "skills" / "s.json").write_text(json.dumps({"skill": attack}), encoding="utf-8")
-    (state / "tools" / "t.json").write_text(
-        json.dumps({"tool": attack, "since": datetime.now(timezone.utc).isoformat()}), encoding="utf-8"
-    )
+    (state / "tools" / "t.json").write_text(json.dumps({"tool": attack, "since": NOW.isoformat()}), encoding="utf-8")
     result = _invoke(
         "statusline.js",
         tmp_path,
@@ -372,6 +377,7 @@ def test_statusline_strips_controls_from_all_labels(tmp_path: Path, sid: str, st
             "effort": {"level": attack},
         },
         tmp_path,
+        frozen_clock,
     )
     assert "\x1b]" not in result.stdout
     assert "\x07" not in result.stdout
@@ -397,7 +403,7 @@ def _age_tree(root: Path) -> None:
                 check=True,
                 capture_output=True,
                 encoding="utf-8",
-                timeout=10,
+                timeout=HANG_LIMIT,
             )
         else:
             os.utime(entry, (old, old))
@@ -420,7 +426,7 @@ def _cleanup(
         check=True,
         capture_output=True,
         encoding="utf-8",
-        timeout=10,
+        timeout=HANG_LIMIT,
     )
 
 
@@ -946,7 +952,7 @@ def _git_fixture(cwd: Path, *args: str) -> None:
     """Build a throwaway Git layout without relying on user configuration."""
     command = ["git", "-c", "user.name=Hook Test", "-c", "user.email=hooks@example.test", "-c", "commit.gpgsign=false"]
     env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-    result = subprocess.run([*command, *args], cwd=cwd, env=env, capture_output=True, timeout=30, check=False)
+    result = subprocess.run([*command, *args], cwd=cwd, env=env, capture_output=True, timeout=HANG_LIMIT, check=False)
     assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
 
 
@@ -1193,7 +1199,10 @@ def test_session_end_keeps_indexed_files_in_versioned_config(
 
     name = tracked.relative_to(configured).as_posix()
     _write_index(config, [name])
-    assert subprocess.check_output(["git", "ls-files", "-z"], cwd=config, timeout=30) == name.encode("utf-8") + b"\0"
+    assert (
+        subprocess.check_output(["git", "ls-files", "-z"], cwd=config, timeout=HANG_LIMIT)
+        == name.encode("utf-8") + b"\0"
+    )
 
     _invoke("task-log.js", project, {"hook_event_name": "SessionEnd", "session_id": sid}, tmp_path)
 
@@ -1369,7 +1378,7 @@ def test_task_created_appends_telemetry_under_versioned_or_linked_home(
 def _create_home_config(config: Path, location: str) -> Path:
     """Create the requested home configuration and return its physical directory."""
     if location == "versioned":
-        subprocess.run(["git", "init", str(config)], check=True, capture_output=True, timeout=30)
+        subprocess.run(["git", "init", str(config)], check=True, capture_output=True, timeout=HANG_LIMIT)
         return config
     parent = config.parent if location == "linked-inside-home" else config.parent.parent
     target = parent / "dotfiles"

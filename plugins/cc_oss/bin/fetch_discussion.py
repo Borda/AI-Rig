@@ -81,7 +81,7 @@ def _request(query: str, variables: dict[str, str | int], errors: list[str], lab
     for key, value in variables.items():
         arguments.extend(["-F" if isinstance(value, int) else "-f", f"{key}={value}"])
     try:
-        result = run_bounded(program_command("gh", arguments), timeout=15)
+        result = run_bounded(program_command("gh", arguments), timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         errors.append(f"{label}: request unavailable or timed out")
         return {}

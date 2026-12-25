@@ -357,10 +357,10 @@ def test_missing_reader_diagnostic_preserves_host_coordinates(
         pytest.param(
             "_missing_reader_error_path", "python: can't open file '" * 20000, "None", id="repeated-diagnostic"
         ),
-        pytest.param("_reviewer_sections", "## " + " " * 100000, "[('', 0, 100003, 100003)]", id="blank-heading"),
+        pytest.param("_reviewer_sections", "## " + " " * 10**6, "[('', 0, 1000003, 1000003)]", id="blank-heading"),
         pytest.param(
             "_text_reviewer_assessment",
-            "Rating: 2\nRationale: ok" + " " * 100000 + "end",
+            "Rating: 2\nRationale: ok" + " " * 10**6 + "end",
             "(2, 'ok",
             id="rationale-tail",
         ),
@@ -369,7 +369,11 @@ def test_missing_reader_diagnostic_preserves_host_coordinates(
 def test_reviewer_text_parsers_bound_adversarial_whitespace(
     tmp_path: Path, operation: str, content: str, expected: str
 ) -> None:
-    """Untrusted final-answer text cannot stall validation through regex backtracking."""
+    """Untrusted final-answer text cannot stall validation through regex backtracking.
+
+    Linear parsing of a megabyte takes milliseconds, while a backtracking pattern needs many minutes. The limit sits
+    between the two, so it also holds for an interpreter that starts slowly on a loaded machine.
+    """
     source = tmp_path / "response.txt"
     source.write_text(content, encoding="utf-8")
     code = (
@@ -383,7 +387,7 @@ def test_reviewer_text_parsers_bound_adversarial_whitespace(
         capture_output=True,
         text=True,
         check=False,
-        timeout=3,
+        timeout=60,
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip().startswith(expected)

@@ -18,8 +18,8 @@ backstop; on expiry the container is killed via its ``--cidfile`` id and ``124``
 Every container also carries in-container resource quotas — ``--cpus`` (``SANDBOX_CPUS``,
 default 2), ``--memory`` (``SANDBOX_MEMORY``, default ``2g``) and ``--pids-limit``
 (``SANDBOX_PIDS_LIMIT``, default 512) — so a runaway metric command is throttled where it runs
-instead of only being reaped at the wall-clock deadline. A malformed or non-positive override
-falls back to its default; the quotas can be loosened or tightened, never disabled.
+instead of only being reaped at the wall-clock deadline. A malformed, infinite or non-positive
+override falls back to its default; the quotas can be loosened or tightened, never disabled.
 
 Usage:
     docker_sandbox_run.py --mode explore <script-path>
@@ -263,6 +263,57 @@ def bind_mount(source: str | Path, target: str, *, readonly: bool) -> str:
     return buffer.getvalue()
 
 
+def _container_argv(
+    program: list[str],
+    network: str,
+    workdir: str,
+    cidfile: str | None,
+    limits: SandboxLimits,
+    extra_mounts: tuple[str, ...] = (),
+) -> list[str]:
+    """Render the ``docker run`` argv both modes share, so an isolation flag can never be set in only one of them.
+
+    Args:
+        program: Command run inside the container.
+        network: Docker network mode.
+        workdir: Host directory mounted read-only at ``/workspace``.
+        cidfile: Path docker writes the container id to, or ``None`` to omit the flag.
+        limits: Resource quotas for the container.
+        extra_mounts: Further ``--mount`` flags with their values; verify mode adds its writable directory here.
+
+    Returns:
+        Arguments for the Docker client, starting with ``run``.
+
+    Examples:
+        >>> argv = _container_argv(["true"], "none", "/proj", None, DEFAULT_LIMITS)
+        >>> [flag in argv for flag in ("--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only")]
+        [True, True, True]
+        >>> argv[-2:]
+        ['python:3.11-slim', 'true']
+    """
+    return [
+        "run",
+        "--rm",
+        *(("--cidfile", cidfile) if cidfile else ()),
+        "--network",
+        network,
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+        "--read-only",
+        *limits.as_flags(),
+        *(("--user", f"{os.getuid()}:{os.getgid()}") if hasattr(os, "getuid") else ()),
+        "--mount",
+        bind_mount(workdir, "/workspace", readonly=True),
+        *extra_mounts,
+        "--tmpfs",
+        TMPFS_MOUNT,
+        "-w",
+        "/workspace",
+        IMAGE,
+        *program,
+    ]
+
+
 def build_explore_command(
     arg: str,
     network: str,
@@ -328,28 +379,7 @@ def build_explore_command(
         raise ValueError(f"Absolute script path not allowed: {arg!r}")
     if any(part == ".." for part in script_path.parts):
         raise ValueError(f"Path traversal not allowed in script path: {arg!r}")
-    script = script_raw
-    return [
-        "run",
-        "--rm",
-        *(("--cidfile", cidfile) if cidfile else ()),
-        "--network",
-        network,
-        "--cap-drop=ALL",
-        "--security-opt=no-new-privileges",
-        "--read-only",
-        *limits.as_flags(),
-        *(("--user", f"{os.getuid()}:{os.getgid()}") if hasattr(os, "getuid") else ()),
-        "--mount",
-        bind_mount(workdir, "/workspace", readonly=True),
-        "--tmpfs",
-        TMPFS_MOUNT,
-        "-w",
-        "/workspace",
-        IMAGE,
-        "python",
-        f"/workspace/{script}",
-    ]
+    return _container_argv(["python", f"/workspace/{script_raw}"], network, workdir, cidfile, limits)
 
 
 def _experiments_path(workdir: str) -> Path:
@@ -403,30 +433,8 @@ def build_verify_command(
         ['--cpus', '1']
     """
     # arg in verify mode is treated as shell string — Docker container is primary isolation boundary
-    return [
-        "run",
-        "--rm",
-        *(("--cidfile", cidfile) if cidfile else ()),
-        "--network",
-        network,
-        "--cap-drop=ALL",
-        "--security-opt=no-new-privileges",
-        "--read-only",
-        *limits.as_flags(),
-        *(("--user", f"{os.getuid()}:{os.getgid()}") if hasattr(os, "getuid") else ()),
-        "--mount",
-        bind_mount(workdir, "/workspace", readonly=True),
-        "--mount",
-        bind_mount(_experiments_path(workdir), "/workspace/.experiments", readonly=False),
-        "--tmpfs",
-        TMPFS_MOUNT,
-        "-w",
-        "/workspace",
-        IMAGE,
-        "sh",
-        "-c",
-        arg,
-    ]
+    writable = bind_mount(_experiments_path(workdir), "/workspace/.experiments", readonly=False)
+    return _container_argv(["sh", "-c", arg], network, workdir, cidfile, limits, extra_mounts=("--mount", writable))
 
 
 #: Flags that take a value, in both ``--flag VALUE`` and ``--flag=VALUE`` spelling.
@@ -569,18 +577,18 @@ def _command_arg(invocation: _Invocation, workdir: str) -> str:
 
 
 def _resolve_positive_float(raw: str | float, default: float) -> float:
-    """Coerce an environment override into a positive float, falling back to ``default``.
+    """Coerce an environment override into a finite positive float, falling back to ``default``.
 
-    Shared contract for every numeric ``SANDBOX_*`` override: a malformed or non-positive value
-    falls back rather than raising, because each of these is a containment backstop that must
+    Shared contract for every numeric ``SANDBOX_*`` override: a malformed, infinite or non-positive
+    value falls back rather than raising, because each of these is a containment backstop that must
     never end up disabled by a typo in the environment.
 
     Args:
         raw: Raw env value, or the default itself when the variable is unset.
-        default: Value returned when ``raw`` is unparsable or ``<= 0``.
+        default: Value returned when ``raw`` is unparsable, not finite or ``<= 0``.
 
     Returns:
-        The parsed value when positive, otherwise ``default``; always ``> 0``.
+        The parsed value when finite and positive, otherwise ``default``; always ``> 0``.
 
     Examples:
         >>> _resolve_positive_float("30", 600)
@@ -589,12 +597,14 @@ def _resolve_positive_float(raw: str | float, default: float) -> float:
         600.0
         >>> _resolve_positive_float("-5", 600)
         600.0
+        >>> _resolve_positive_float("inf", 600)
+        600.0
     """
     try:
         value = float(raw)
     except (TypeError, ValueError):
         return float(default)
-    return value if value > 0 else float(default)
+    return value if math.isfinite(value) and value > 0 else float(default)
 
 
 def _resolve_timeout(raw: str | int) -> float:

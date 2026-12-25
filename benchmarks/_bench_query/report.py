@@ -68,7 +68,7 @@ def render_report(
     degraded_count = 0
     if index_path.exists():
         try:
-            with index_path.open() as f:
+            with index_path.open(encoding="utf-8") as f:
                 idx = json.load(f)
             mods = idx.get("modules", [])
             mod_count = len(mods)

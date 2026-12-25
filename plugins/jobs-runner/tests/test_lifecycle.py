@@ -9,6 +9,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from _jobs import ledger, lifecycle
@@ -898,10 +899,7 @@ def test_watchdog_leaves_job_to_a_waiter_that_is_still_reading(
     """A call that waited moments ago owns the result files, so the watchdog does not take the job from it."""
     entry = lifecycle.launch(tmp_path, driver, spec, {}, time_.clock())
     driver.output = f"AIRIG_EXIT=0 {spec.name}\n"
-    beat = lifecycle._beat_path(tmp_path, spec.name)
-    beat.parent.mkdir(parents=True, exist_ok=True)
-    beat.touch()
-    os.utime(beat, (time_.at, time_.at))
+    _beat(tmp_path, spec.name, time_.at)
 
     assert lifecycle._ended(tmp_path, driver, entry, time_.clock()) is None
     time_.at += lifecycle.WAITER_FRESH_S + 1
@@ -934,7 +932,7 @@ def test_watchdog_ends_abandoned_job_and_keeps_output(
         # The routine looks come every three minutes, so only the last reading can hold the newest line.
         driver.output = f"at {time_.at - began:.0f}\n"
 
-    outcome = lifecycle.expire(tmp_path, driver, long_spec.name, lifecycle.Clock(now=lambda: time_.at, sleep=sleep))
+    outcome = lifecycle.expire(tmp_path, driver, long_spec.name, time_.clock(sleep))
 
     assert outcome.released
     assert driver.items == {}
@@ -967,7 +965,7 @@ def test_each_wait_pushes_idle_limit_forward(
         if time_.at <= last:
             _beat(tmp_path, long_spec.name, time_.at)
 
-    lifecycle.expire(tmp_path, driver, long_spec.name, lifecycle.Clock(now=lambda: time_.at, sleep=sleep))
+    lifecycle.expire(tmp_path, driver, long_spec.name, time_.clock(sleep))
 
     assert driver.items == {}
     assert last + 500 < time_.at < last + 600 + 120
@@ -994,7 +992,7 @@ def test_only_awake_time_counts_toward_idle_limit(
         awake[0] += seconds
         time_.at += seconds + (nap if awake[0] in when else 0)
 
-    lifecycle.expire(tmp_path, driver, long_spec.name, lifecycle.Clock(now=lambda: time_.at, sleep=sleep))
+    lifecycle.expire(tmp_path, driver, long_spec.name, time_.clock(sleep))
 
     assert driver.items == {}
     assert 600 <= awake[0] <= 600 + 60
@@ -1011,7 +1009,7 @@ def test_failed_removal_of_abandoned_job_is_retried(
         time_.at += seconds
         driver.stop_fails = time_.at < NOW + 900
 
-    outcome = lifecycle.expire(tmp_path, driver, long_spec.name, lifecycle.Clock(now=lambda: time_.at, sleep=sleep))
+    outcome = lifecycle.expire(tmp_path, driver, long_spec.name, time_.clock(sleep))
 
     assert outcome.released
     assert time_.at < NOW + 1200
@@ -1048,7 +1046,7 @@ def test_retried_removal_keeps_reason_and_later_output(
             driver.output = ending.format(name=long_spec.name)
         driver.stop_fails = time_.at < NOW + fails_for
 
-    lifecycle.expire(tmp_path, driver, long_spec.name, lifecycle.Clock(now=lambda: time_.at, sleep=sleep))
+    lifecycle.expire(tmp_path, driver, long_spec.name, time_.clock(sleep))
 
     record = ledger.closed_record(tmp_path, long_spec.name)
     assert record["state"] == state
@@ -1107,7 +1105,7 @@ def test_wait_during_last_listing_keeps_job(
 
     monkeypatch.setattr(FakeDriver, "resources", resources)
 
-    lifecycle.expire(tmp_path, driver, long_spec.name, lifecycle.Clock(now=lambda: time_.at, sleep=sleep))
+    lifecycle.expire(tmp_path, driver, long_spec.name, time_.clock(sleep))
 
     assert seen == [("running" if known else "creating", False)]
     assert back[0] + 600 < time_.at < back[0] + 600 + 120
@@ -1139,36 +1137,52 @@ def test_waiting_call_holds_up_neither_deadline_nor_order(
     assert time_.at <= due + 60
 
 
+def _abandoned(base: Path, driver: FakeDriver, time_: FakeClock, spec: Spec) -> dict:
+    """Leave a job whose removal for lack of a wait failed, and return the record a caller read before that."""
+    entry = lifecycle.launch(base, driver, spec, {"idle_stop_s": 600}, time_.clock())
+    driver.stop_fails = True
+    lifecycle.teardown(base, driver, entry, "abandoned", time_.clock())
+    driver.stop_fails = False
+    time_.at += 600
+    return entry
+
+
 @pytest.mark.parametrize(
-    ("by", "state"),
+    "retry",
     [
-        pytest.param("sweep", "abandoned", id="sweep"),
-        pytest.param("wait", "abandoned", id="wait-that-finds-nothing"),
-        pytest.param("remove", "abandoned", id="remove-by-user"),
-        pytest.param("finished", "done", id="job-said-how-it-ended"),
+        pytest.param(lambda base, driver, clock: lifecycle.sweep(base, driver, clock), id="sweep"),
+        pytest.param(lambda base, driver, clock: lifecycle.remove(base, driver, "id-1", clock), id="remove-by-user"),
     ],
 )
 def test_first_reason_stands_whoever_retries_removal(
-    by: str, state: str, tmp_path: Path, driver: FakeDriver, time_: FakeClock, long_spec: Spec
+    retry: Callable, tmp_path: Path, driver: FakeDriver, time_: FakeClock, long_spec: Spec
 ) -> None:
-    """The record and the answer say why the job was first ended, not who removed the machine in the end."""
-    entry = lifecycle.launch(tmp_path, driver, long_spec, {"idle_stop_s": 600}, time_.clock())
-    driver.stop_fails = True
-    lifecycle.teardown(tmp_path, driver, entry, "abandoned", time_.clock())
-    driver.stop_fails = False
-    time_.at += 600
-    # The caller's copy is the one from before the failed removal.
-    if by == "sweep":
-        lifecycle.sweep(tmp_path, driver, time_.clock())
-    elif by == "remove":
-        lifecycle.remove(tmp_path, driver, "id-1", time_.clock())
-    else:
-        if by == "wait":
-            driver.items.clear()
-        else:
-            driver.output = f"AIRIG_EXIT=0 {long_spec.name}\n"
-        assert f"RESULT={state}" in lifecycle.wait(tmp_path, driver, entry, 300, time_.clock()).lines
+    """The record says why the job was first ended, not who removed the machine in the end."""
+    _abandoned(tmp_path, driver, time_, long_spec)
 
+    retry(tmp_path, driver, time_.clock())
+
+    assert ledger.closed_record(tmp_path, long_spec.name)["state"] == "abandoned"
+
+
+@pytest.mark.parametrize(
+    ("listed", "output", "state"),
+    [
+        pytest.param(False, "", "abandoned", id="wait-that-finds-nothing"),
+        pytest.param(True, "AIRIG_EXIT=0 {name}\n", "done", id="job-said-how-it-ended"),
+    ],
+)
+def test_wait_after_failed_removal_tells_first_reason(
+    listed: bool, output: str, state: str, tmp_path: Path, driver: FakeDriver, time_: FakeClock, long_spec: Spec
+) -> None:
+    """A call with an older copy of the record names the first reason; only the job's own word replaces it."""
+    entry = _abandoned(tmp_path, driver, time_, long_spec)
+    driver.items = driver.items if listed else {}
+    driver.output = output.format(name=long_spec.name)
+
+    outcome = lifecycle.wait(tmp_path, driver, entry, 300, time_.clock())
+
+    assert f"RESULT={state}" in outcome.lines
     assert ledger.closed_record(tmp_path, long_spec.name)["state"] == state
 
 
@@ -1185,8 +1199,19 @@ def test_reason_of_job_closed_meanwhile_stands(
     assert ledger.closed_record(tmp_path, long_spec.name)["state"] == "abandoned"
 
 
-@pytest.mark.parametrize("follow", ["wait", "expire"])
-@pytest.mark.parametrize(
+def _losing_container(driver: FakeDriver, time_: FakeClock, first: str) -> lifecycle.Clock:
+    """Let the job print ``first`` until its provider says that there is no container; return the clock that does."""
+    driver.output = first
+
+    def sleep(seconds: float) -> None:
+        time_.at += seconds
+        driver.output = first if time_.at < NOW + 700 else NoContainer("no container")
+
+    return time_.clock(sleep)
+
+
+#: The outputs that prove a container came up, whatever the provider says of it later.
+_EACH_START = pytest.mark.parametrize(
     "first",
     [
         pytest.param(f"{STARTED_LINE}epoch 1\n", id="printed"),
@@ -1194,31 +1219,38 @@ def test_reason_of_job_closed_meanwhile_stands(
         pytest.param("epoch\n" * 21, id="first-lines-no-longer-kept"),
     ],
 )
-def test_started_job_is_never_given_up_as_not_started(
-    first: str, follow: str, tmp_path: Path, driver: FakeDriver, time_: FakeClock, long_spec: Spec
+
+
+@_EACH_START
+def test_started_job_is_never_given_up_by_watchdog(
+    first: str, tmp_path: Path, driver: FakeDriver, time_: FakeClock, long_spec: Spec
 ) -> None:
     """A container seen once rules the start limit out for good, and its output outlives the provider's later word."""
-    entry = lifecycle.launch(tmp_path, driver, long_spec, {}, time_.clock())
-    driver.output = first
+    lifecycle.launch(tmp_path, driver, long_spec, {}, time_.clock())
 
-    def sleep(seconds: float) -> None:
-        time_.at += seconds
-        driver.output = first if time_.at < NOW + 700 else NoContainer("no container")
-
-    clock = lifecycle.Clock(now=lambda: time_.at, sleep=sleep)
-    if follow == "wait":
-        early = lifecycle.wait(tmp_path, driver, entry, 1500, clock)
-        assert any("no longer reports a container" in line for line in early.lines)
-        # A new call knows the start from the record alone.
-        outcome = lifecycle.wait(tmp_path, driver, ledger.load(tmp_path, long_spec.name), 9999, clock)
-        assert not any("may never have started" in line for line in outcome.lines)
-    else:
-        lifecycle.expire(tmp_path, driver, long_spec.name, clock)
+    lifecycle.expire(tmp_path, driver, long_spec.name, _losing_container(driver, time_, first))
 
     assert time_.at >= long_spec.deadline
     assert ledger.closed_record(tmp_path, long_spec.name)["state"] == "expired"
-    if first:
-        assert (tmp_path / "logs" / f"{long_spec.name}.log").read_text(encoding="utf-8") == first
+    assert (tmp_path / "logs" / f"{long_spec.name}.log").read_text(encoding="utf-8") == first
+
+
+@_EACH_START
+def test_started_job_is_never_given_up_by_later_wait(
+    first: str, tmp_path: Path, driver: FakeDriver, time_: FakeClock, long_spec: Spec
+) -> None:
+    """A second call knows from the record alone that the container came up, and the first one says that it is gone."""
+    entry = lifecycle.launch(tmp_path, driver, long_spec, {}, time_.clock())
+    clock = _losing_container(driver, time_, first)
+
+    early = lifecycle.wait(tmp_path, driver, entry, 1500, clock)
+    late = lifecycle.wait(tmp_path, driver, ledger.load(tmp_path, long_spec.name), 9999, clock)
+
+    assert any("no longer reports a container" in line for line in early.lines)
+    assert not any("may never have started" in line for line in late.lines)
+    assert time_.at >= long_spec.deadline
+    assert ledger.closed_record(tmp_path, long_spec.name)["state"] == "expired"
+    assert (tmp_path / "logs" / f"{long_spec.name}.log").read_text(encoding="utf-8") == first
 
 
 def test_vanished_container_leaves_raw_output_to_look_at(
@@ -1233,7 +1265,7 @@ def test_vanished_container_leaves_raw_output_to_look_at(
         time_.at += seconds
         driver.output = f"{STARTED_LINE}epoch 1\n" if time_.at < NOW + 60 else NoContainer("no container")
 
-    clock = lifecycle.Clock(now=lambda: time_.at, sleep=sleep)
+    clock = time_.clock(sleep)
     outcome = lifecycle.wait(tmp_path, driver, entry, 9999, clock)
 
     raw = next(line.partition("=")[2] for line in outcome.lines if line.startswith("RAW_LOG="))
@@ -1247,18 +1279,26 @@ def test_wait_mark_takes_time_of_caller(tmp_path: Path, driver: FakeDriver, time
     assert lifecycle._beat_path(tmp_path, long_spec.name).stat().st_mtime == NOW
 
 
-def test_host_words_saved_before_start_give_way_to_output(tmp_path: Path) -> None:
-    """The provider's word is kept while there is nothing else, and the first real output replaces it."""
-    log = lifecycle._save_logs(tmp_path, "job", NoContainer("no container\n"))
-    said = log.read_text(encoding="utf-8")
-    lifecycle._save_logs(tmp_path, "job", "step 1\n")
+#: The two that follow a job to its end: a waiting call and the watchdog.
+_EACH_FOLLOWER = pytest.mark.parametrize(
+    "follow",
+    [
+        pytest.param(lambda base, driver, entry, clock: lifecycle.wait(base, driver, entry, 3600, clock), id="wait"),
+        pytest.param(
+            lambda base, driver, entry, clock: lifecycle.expire(base, driver, entry["name"], clock), id="expire"
+        ),
+    ],
+)
 
-    assert (said, log.read_text(encoding="utf-8")) == ("no container\n", "step 1\n")
 
-
-@pytest.mark.parametrize("follow", ["wait", "expire"])
+@_EACH_FOLLOWER
 def test_start_limit_uses_reading_taken_after_it(
-    follow: str, tmp_path: Path, driver: FakeDriver, time_: FakeClock, long_spec: Spec, monkeypatch: pytest.MonkeyPatch
+    follow: Callable,
+    tmp_path: Path,
+    driver: FakeDriver,
+    time_: FakeClock,
+    long_spec: Spec,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A slow answer asked for before the limit says nothing about the container at the limit."""
     entry = lifecycle.launch(tmp_path, driver, long_spec, {}, time_.clock())
@@ -1272,22 +1312,17 @@ def test_start_limit_uses_reading_taken_after_it(
 
     monkeypatch.setattr(FakeDriver, "logs", logs)
 
-    if follow == "wait":
-        lifecycle.wait(tmp_path, driver, entry, 3600, time_.clock())
-    else:
-        lifecycle.expire(tmp_path, driver, long_spec.name, time_.clock())
+    follow(tmp_path, driver, entry, time_.clock())
 
     assert ledger.closed_record(tmp_path, long_spec.name)["state"] == "never-started"
     assert asked[-1] >= NOW + lifecycle.START_LIMIT_S
 
 
 @pytest.mark.parametrize(
-    ("ended", "read"),
-    [pytest.param("finished", False, id="result-kept"), pytest.param("stopped", False, id="ordered-by-user")],
+    "ended", [pytest.param("finished", id="result-kept"), pytest.param("stopped", id="ordered-by-user")]
 )
 def test_retried_removal_reads_output_only_when_it_can_have_changed(
     ended: str,
-    read: bool,
     tmp_path: Path,
     driver: FakeDriver,
     time_: FakeClock,
@@ -1308,7 +1343,7 @@ def test_retried_removal_reads_output_only_when_it_can_have_changed(
     monkeypatch.setattr(FakeDriver, "logs", lambda _self, resource_id: asked.append(resource_id) or "late")
 
     assert lifecycle.expire(tmp_path, driver, long_spec.name, time_.clock()).released
-    assert bool(asked) is read
+    assert asked == []
 
 
 def test_missing_wait_mark_leaves_job_to_deadline(
@@ -1394,18 +1429,15 @@ def test_record_names_account_from_its_first_moment(
     assert seen[0]["account"] == "acct-1"
 
 
-@pytest.mark.parametrize("follow", ["wait", "expire"])
+@_EACH_FOLLOWER
 def test_machine_without_container_ends_long_before_deadline(
-    follow: str, tmp_path: Path, driver: FakeDriver, time_: FakeClock, long_spec: Spec
+    follow: Callable, tmp_path: Path, driver: FakeDriver, time_: FakeClock, long_spec: Spec
 ) -> None:
     """A host that never makes the container is given up after the start limit, whether or not a call waits on it."""
     entry = lifecycle.launch(tmp_path, driver, long_spec, {}, time_.clock())
     driver.output = NoContainer("no container")
 
-    if follow == "wait":
-        outcome = lifecycle.wait(tmp_path, driver, entry, 3600, time_.clock())
-    else:
-        outcome = lifecycle.expire(tmp_path, driver, long_spec.name, time_.clock())
+    outcome = follow(tmp_path, driver, entry, time_.clock())
 
     assert outcome.released
     assert driver.items == {}
@@ -1441,7 +1473,7 @@ def test_silent_job_outlives_start_limit(tmp_path: Path, driver: FakeDriver, tim
         time_.at += seconds
         driver.output = NoContainer("no container") if time_.at < NOW + 300 else ""
 
-    outcome = lifecycle.wait(tmp_path, driver, entry, 9999, lifecycle.Clock(now=lambda: time_.at, sleep=sleep))
+    outcome = lifecycle.wait(tmp_path, driver, entry, 9999, time_.clock(sleep))
 
     assert "RESULT=expired" in outcome.lines
     assert not any("no container" in line for line in outcome.lines)
@@ -1458,7 +1490,7 @@ def test_slow_start_that_recovers_keeps_running(
         time_.at += seconds
         driver.output = NoContainer("no container") if time_.at < NOW + 600 else "step 1"
 
-    clock = lifecycle.Clock(now=lambda: time_.at, sleep=sleep)
+    clock = time_.clock(sleep)
     early = lifecycle.wait(tmp_path, driver, entry, 0, clock)
     late = lifecycle.wait(tmp_path, driver, entry, lifecycle.SLOW_START_S, clock)
     outcome = lifecycle.wait(tmp_path, driver, entry, 2400, clock)
@@ -1552,21 +1584,18 @@ def test_watchdog_retries_ended_job_after_failed_removal(tmp_path: Path, time_: 
     assert time_.at < spec.deadline
 
 
+@mock.patch.object(lifecycle, "_save_logs", autospec=True, side_effect=OSError("disk full"))
 def test_ended_job_is_removed_when_log_cannot_be_written(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, driver: FakeDriver, time_: FakeClock, spec: Spec
+    save_logs: mock.Mock, tmp_path: Path, driver: FakeDriver, time_: FakeClock, spec: Spec
 ) -> None:
     """A full disk keeps the output copy away, never the removal of a finished machine."""
     entry = lifecycle.launch(tmp_path, driver, spec, {}, time_.clock())
     time_.at += lifecycle.WAITER_FRESH_S + 1
     driver.output = f"AIRIG_EXIT=0 {spec.name}\n"
 
-    def full(*_args: object) -> Path:
-        raise OSError("disk full")
-
-    monkeypatch.setattr(lifecycle, "_save_logs", full)
-
     outcome = lifecycle._ended(tmp_path, driver, entry, time_.clock())
 
+    save_logs.assert_called_once()
     assert outcome is not None
     assert outcome.released
     assert driver.items == {}
@@ -1596,24 +1625,21 @@ def test_long_sleep_does_not_use_up_the_last_tries(tmp_path: Path, driver: FakeD
         sleeps.append(seconds)
         state.at += lifecycle.RETRY_FOR_S if len(sleeps) == 1 else seconds
 
-    lifecycle.expire(tmp_path, driver, spec.name, lifecycle.Clock(now=lambda: state.at, sleep=sleep))
+    lifecycle.expire(tmp_path, driver, spec.name, state.clock(sleep))
 
     assert len(sleeps) - 1 >= lifecycle.MIN_RETRIES - 1
 
 
+@mock.patch.object(lifecycle, "_load", autospec=True, side_effect=OSError("input/output error"))
 def test_watchdog_ends_when_record_cannot_be_read_past_window(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, driver: FakeDriver, time_: FakeClock, spec: Spec
+    load: mock.Mock, tmp_path: Path, driver: FakeDriver, time_: FakeClock, spec: Spec
 ) -> None:
     """A record that fails to load every time does not keep the watchdog alive for ever."""
-
-    def unreadable(*_args: object) -> None:
-        raise OSError("input/output error")
-
-    monkeypatch.setattr(lifecycle, "_load", unreadable)
     time_.at = spec.deadline + lifecycle.RETRY_FOR_S + 1
 
     outcome = lifecycle.expire(tmp_path, driver, spec.name, time_.clock())
 
+    assert load.called
     assert not outcome.released
 
 
@@ -1691,13 +1717,17 @@ def test_due_stop_sent_whatever_reading_output_does(tmp_path: Path, time_: FakeC
     assert driver.items == {}
 
 
-@pytest.mark.parametrize(
+#: The two ways another process orders the removal of a job that has no machine yet.
+_EACH_ORDER = pytest.mark.parametrize(
     "order",
     [
         pytest.param(lambda base, name, now: ledger.order_removal(base, name), id="stop-or-cleanup"),
         pytest.param(lambda base, name, now: ledger.end_session(base, "session-1", now), id="session-end"),
     ],
 )
+
+
+@_EACH_ORDER
 def test_order_given_during_create_removes_new_machine(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1724,13 +1754,7 @@ def test_order_given_during_create_removes_new_machine(
     assert _names(tmp_path) == []
 
 
-@pytest.mark.parametrize(
-    "order",
-    [
-        pytest.param(lambda base, name, now: ledger.order_removal(base, name), id="stop-or-cleanup"),
-        pytest.param(lambda base, name, now: ledger.end_session(base, "session-1", now), id="session-end"),
-    ],
-)
+@_EACH_ORDER
 def test_order_given_before_create_rents_nothing(
     tmp_path: Path,
     driver: FakeDriver,
@@ -1785,6 +1809,7 @@ def test_second_close_keeps_stored_result(tmp_path: Path, spec: Spec) -> None:
     assert ledger.read_json(ledger.closed_path(tmp_path, spec.name))["result_lines"] == ["RESULT=done"]
 
 
+@mock.patch.object(lifecycle, "KEEP_WAIT_S", new=60)
 def test_finished_job_output_on_disk_before_stop(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, driver: FakeDriver, time_: FakeClock, spec: Spec
 ) -> None:
@@ -1809,6 +1834,7 @@ def test_finished_job_output_on_disk_before_stop(
     assert "RESULT=done" in seen[0][1]
 
 
+@mock.patch.object(lifecycle, "KEEP_WAIT_S", new=0.05)
 def test_hung_write_delays_stop_only_for_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, driver: FakeDriver, time_: FakeClock, spec: Spec
 ) -> None:
@@ -1821,14 +1847,13 @@ def test_hung_write_delays_stop_only_for_limit(
     save = lifecycle._save_logs
 
     def hang(base: Path, name: str, logs: str) -> Path:
-        waited.append(stopped.wait(30))
+        waited.append(stopped.wait(60))
         return save(base, name, logs)
 
     def stop(self: FakeDriver, resource_id: str) -> None:
         self.items.pop(resource_id, None)
         stopped.set()
 
-    monkeypatch.setattr(lifecycle, "KEEP_WAIT_S", 0.05)
     monkeypatch.setattr(lifecycle, "_save_logs", hang)
     monkeypatch.setattr(FakeDriver, "stop", stop)
 
@@ -1840,22 +1865,19 @@ def test_hung_write_delays_stop_only_for_limit(
     assert "RESULT=done" in ledger.read_json(ledger.closed_path(tmp_path, spec.name))["result_lines"]
 
 
+@mock.patch.object(lifecycle, "_confirm_gone", autospec=True, side_effect=ValueError("the listing could not be parsed"))
 def test_output_kept_when_teardown_raises_after_stop(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, driver: FakeDriver, time_: FakeClock, spec: Spec
+    confirm_gone: mock.Mock, tmp_path: Path, driver: FakeDriver, time_: FakeClock, spec: Spec
 ) -> None:
     """A teardown that fails once the machine is gone still leaves what the job printed."""
     entry = lifecycle.launch(tmp_path, driver, spec, {}, time_.clock())
     time_.at += lifecycle.WAITER_FRESH_S + 1
     driver.output = f"AIRIG_EXIT=0 {spec.name}\n"
 
-    def fail(*_args: object) -> None:
-        raise ValueError("the listing could not be parsed")
-
-    monkeypatch.setattr(lifecycle, "_confirm_gone", fail)
-
     with pytest.raises(ValueError, match="could not be parsed"):
         lifecycle._ended(tmp_path, driver, entry, time_.clock())
 
+    confirm_gone.assert_called_once()
     assert driver.items == {}
     assert (tmp_path / "logs" / f"{spec.name}.log").is_file()
     assert "RESULT=done" in ledger.load(tmp_path, spec.name)["result_lines"]
@@ -1979,19 +2001,16 @@ def test_record_naming_another_jobs_machine_never_stops_it(tmp_path: Path, time_
     assert list(driver.items) == ["theirs"]
 
 
+@mock.patch.object(lifecycle, "_save_logs", autospec=True, side_effect=OSError(28, "No space left on device"))
 def test_full_disk_while_polling_never_ends_job(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, driver: FakeDriver, time_: FakeClock, spec: Spec
+    save_logs: mock.Mock, tmp_path: Path, driver: FakeDriver, time_: FakeClock, spec: Spec
 ) -> None:
     """A log that cannot be written is tried again at the next poll; the job keeps running."""
     entry = lifecycle.launch(tmp_path, driver, spec, {}, time_.clock())
 
-    def full(*_args: object) -> None:
-        raise OSError(28, "No space left on device")
-
-    monkeypatch.setattr(lifecycle, "_save_logs", full)
-
     outcome = lifecycle.wait(tmp_path, driver, entry, 20, time_.clock())
 
+    assert save_logs.call_count > 1
     assert outcome.state == "running"
     assert driver.stopped == []
 

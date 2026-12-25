@@ -16,6 +16,7 @@ import platform
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -285,8 +286,13 @@ def test_claim_prose_corpus_retains_candidates_and_binds_measured_effects(text: 
                 "not-run",
                 "claim not parsed",
             )
-    if "Windows sees" in text:
-        assert [c["requires_os"] for c in claims] == [["linux"], ["windows"]]
+
+
+def test_os_contrast_binds_each_effect_to_its_system() -> None:
+    """A sentence that contrasts two systems yields one claim per system, so neither effect is credited to the other."""
+    text = "This PR lowers Linux latency by 20%, while Windows sees a 10% increase."
+    claims = rcr.extract_claims([("body", text)])["claims"]
+    assert [c["requires_os"] for c in claims] == [["linux"], ["windows"]]
 
 
 @pytest.mark.parametrize(
@@ -919,7 +925,7 @@ class TestRun:
         The review block has a tool time cap; a run cut off by it would lose every measurement.
         """
         clock = iter([0.0] * 7)  # budget start and six runs (three rounds), then the budget is spent
-        monkeypatch.setattr(rcr.time, "monotonic", lambda: next(clock, 1000.0))
+        monkeypatch.setattr(rcr, "time", SimpleNamespace(monotonic=lambda: next(clock, 1000.0)))
         result = rcr.run_claims(_plan([_time_claim()]), _GUARD_MODE, 5, 30, 100)
         record = result["claims"][0]  # type: ignore[index]
         assert (result["rounds_completed"], record["head_samples_n"], record["verdict"]) == (3, 3, "reproduced")
@@ -1210,15 +1216,15 @@ class TestPlan:
         assert exact or "no exact-head benchmark approval" in claim["reason"]
 
     @pytest.mark.integration
-    @pytest.mark.parametrize("forged", [None, "NaN", "0.5"])
+    @pytest.mark.parametrize("forged", [None, "NaN", "0.001"])
     def test_benchmark_stdout_cannot_supply_a_sample(
         self, claim_cli: tuple, capsys: pytest.CaptureFixture, forged: str | None
     ) -> None:
         """A benchmark's last stdout line cannot replace a measured sample.
 
         The verdict is not asserted: it rests on wall-clock spread, which a loaded runner can inflate, and its
-        thresholds are covered with fixed measurements above. A forged reading would give both sides the same value or
-        fail the run.
+        thresholds are covered with fixed measurements above. A sleep never ends early, so each side has a floor that
+        no load can move, and the forged reading lies below both.
         """
         _, plan_args, run_args = claim_cli
         bench = Path(plan_args[plan_args.index("--bench") + 1])
@@ -1235,7 +1241,8 @@ class TestPlan:
         assert rcr.main(run_args) == 0
         claim = json.loads(capsys.readouterr().out)["claims"][0]
         assert (claim["base_samples_n"], claim["head_samples_n"]) == (3, 3), claim
-        assert 0 < claim["head_median"] < claim["base_median"], claim
+        assert claim["base_median"] > 0.06, claim
+        assert claim["head_median"] > 0.005, claim
         assert claim["verdict"] != "not-run", claim
 
     def test_ready_plan_clones_the_base_outside_the_repository(self, pair: dict[str, object], tmp_path: Path) -> None:

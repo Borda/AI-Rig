@@ -54,6 +54,8 @@ ARM_ORDER_POLICY = (
 TASK_SELECTION_REPETITIONS = 3
 #: Seconds one coordinate may run, recorded in the task-selection section of the manifest.
 TASK_SELECTION_COORDINATE_TIMEOUT_SECONDS = 600
+#: Seconds one Codemap package build or check may take. The limit only ends a hang.
+PACKAGE_TIMEOUT_S = 600
 #: Codex CLI version string that was reviewed for this experiment, recorded as reviewed_version.
 REVIEWED_CODEX_CLI_VERSION = "codex-cli 0.146.1"
 
@@ -167,7 +169,12 @@ def _codemap_package_manifest_sha256() -> str:
             [sys.executable, str(validator), "--package", str(candidate)],
             [sys.executable, str(builder), "--out", str(candidate), "--check", *mode_map_args],
         ):
-            completed = subprocess.run(command, cwd=ROOT, check=False, capture_output=True, text=True)  # noqa: S603 - argv list, no shell
+            try:
+                completed = subprocess.run(  # noqa: S603 - argv list, no shell
+                    command, cwd=ROOT, check=False, capture_output=True, text=True, timeout=PACKAGE_TIMEOUT_S
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise ValueError(f"Codemap package freeze failed: {exc}") from exc
             if completed.returncode != 0:
                 detail = completed.stderr.strip() or completed.stdout.strip()
                 raise ValueError(f"Codemap package freeze failed: {detail}")

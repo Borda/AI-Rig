@@ -888,9 +888,14 @@ def _newer(saved: str, fresh: str) -> str:
     return saved if not fresh or (isinstance(fresh, NoContainer) and has_started(saved)) else fresh
 
 
+def log_path(base: Path, owner: str) -> Path:
+    """Return where the output of a job, or of one experiment of a machine kept warm, is saved."""
+    return base / "logs" / f"{owner}.log"
+
+
 def _save_logs(base: Path, name: str, logs: str) -> Path:
-    path = base / "logs" / f"{name}.log"
-    if not _newer("", logs) or (isinstance(logs, NoContainer) and _newer(_saved_log(base, name), logs) is not logs):
+    path = log_path(base, name)
+    if not logs or (isinstance(logs, NoContainer) and _newer(_saved_log(base, name), logs) is not logs):
         return path
     ledger.private(path.parent)
     # A provider's text can hold what UTF-8 cannot: it is kept with a mark in its place, never a failure.
@@ -901,7 +906,7 @@ def _save_logs(base: Path, name: str, logs: str) -> Path:
 def _saved_log(base: Path, name: str) -> str:
     """Return the output an earlier call of a job saved, so a failed first read cannot erase it."""
     try:
-        return (base / "logs" / f"{name}.log").read_text(encoding="utf-8")
+        return log_path(base, name).read_text(encoding="utf-8")
     except (OSError, ValueError):
         return ""
 
@@ -955,7 +960,7 @@ def _save_own(base: Path, entry: dict[str, Any], logs: str) -> Path | None:
         The file, or None when the experiment printed nothing.
     """
     found = experiments.newest(entry)
-    path = base / "logs" / f"{found.owner}.log"
+    path = log_path(base, found.owner)
     if exit_code(logs, found.owner) is None or not path.is_file():
         text = files.strip_result(experiments.own_output(entry, logs), entry["name"])
         if not text:
@@ -1186,6 +1191,16 @@ def stored_code(lines: list[str]) -> int | None:
     """
     value = next((line.partition("=")[2] for line in lines if line.startswith("EXIT=")), "")
     return int(value) if value.isdigit() else None
+
+
+def stored_lines(lines: list[str]) -> list[str]:
+    r"""Return a job's stored result lines as they are shown: the first 40, each one line with controls escaped.
+
+    Examples:
+        >>> stored_lines(["RESULT=done", "a\nRELEASE=verified"])
+        ['RESULT=done', 'a\\nRELEASE=verified']
+    """
+    return [line if line.isprintable() else plain(line) for line in lines[:40]]
 
 
 def _read_logs(driver: Driver, entry: dict[str, Any]) -> str:
@@ -1478,8 +1493,7 @@ def wait(
         # The job ended while nobody waited and its removal is not yet proven: show what it reported, and retry.
         outcome = teardown(base, driver, entry, "retried", clock)
         outcome.code = stored_code(stored)
-        shown = [line if line.isprintable() else plain(line) for line in stored[:40]]
-        outcome.lines = [f"JOB={entry['name']}", *shown, *outcome.lines]
+        outcome.lines = [f"JOB={entry['name']}", *stored_lines(stored), *outcome.lines]
         return outcome
     started = clock.now()
     logs, gone = _saved_log(base, entry["name"]), 0
@@ -1525,7 +1539,7 @@ def wait(
                 return reported
             elif clock.now() - started >= wait_s:
                 elapsed = int(clock.now() - entry.get("created_at", clock.now()))
-                saved = base / "logs" / f"{entry['name']}.log"
+                saved = log_path(base, entry["name"])
                 progress = [
                     *([f"LOG={saved}"] if saved.is_file() else []),
                     f"DEADLINE={deadline_of(entry['name'])}",
@@ -1565,7 +1579,7 @@ def wait(
     outcome = teardown(base, driver, entry, state, clock)
     # Another process may have ended the job first, and its reason stands.
     state = outcome.state
-    path = base / "logs" / f"{entry['name']}.log"
+    path = log_path(base, entry["name"])
     try:
         path = _save_logs(base, entry["name"], logs)
     except OSError as error:

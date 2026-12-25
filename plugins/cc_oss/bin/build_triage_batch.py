@@ -94,13 +94,13 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     cand_path, out_path = Path(args.paths[0]), Path(args.paths[1])
     try:
-        lines = cand_path.read_text().splitlines()
+        lines = cand_path.read_text(encoding="utf-8").splitlines()
     except OSError as exc:
         print(f"! build_triage_batch: cannot read {cand_path}: {exc}", file=sys.stderr)
         return 1
     queries = build_queries(lines)
     try:
-        out_path.write_text(json.dumps(queries))
+        out_path.write_text(json.dumps(queries), encoding="utf-8")
     except OSError as exc:
         print(f"! build_triage_batch: cannot write {out_path}: {exc}", file=sys.stderr)
         return 1

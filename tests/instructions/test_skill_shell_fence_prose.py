@@ -21,9 +21,7 @@ import re
 from pathlib import Path
 
 import pytest
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
-PLUGINS_DIR = REPO_ROOT / "plugins"
+from _repo_files import PLUGINS_DIR, plugin_files
 
 _FENCE = re.compile(r"^\s*(`{3,})(.*)$")
 _SHELL_INFO = re.compile(r"^(bash|sh|shell|zsh|console)\b")
@@ -94,9 +92,7 @@ def _prose_violations(text: str, label: str) -> list[str]:
 
 
 #: Every Markdown file under ``plugins/``, one case per file so a failure names the exact file.
-_MARKDOWN_FILES = [
-    pytest.param(path, id=str(path.relative_to(PLUGINS_DIR))) for path in sorted(PLUGINS_DIR.rglob("*.md"))
-]
+_MARKDOWN_FILES = [pytest.param(path, id=str(path.relative_to(PLUGINS_DIR))) for path in plugin_files("*.md")]
 
 _SHIPPED_PARAGRAPH = (
     "> Review presentation is additive: keep the aggregate summary as prose and add `Reviewers:` after `Agents:`."
@@ -110,7 +106,7 @@ def test_shell_fences_contain_no_markdown_prose(path: Path) -> None:
     Every plugin Markdown file is scanned, because a skill, mode or template can ship a runnable fence and a paragraph
     placed a few lines too early would then execute as shell and be pre-authorized by the blueprint manifest.
     """
-    label = str(path.relative_to(REPO_ROOT))
+    label = str(path.relative_to(PLUGINS_DIR.parent))
 
     assert _prose_violations(path.read_text(encoding="utf-8"), label) == []
 

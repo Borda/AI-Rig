@@ -253,11 +253,6 @@ def check(root: Path, kind: str) -> tuple[str, int]:
     return "\n".join(lines) + "\n", 1 if dead or scan.failures else 0
 
 
-def render(root: Path, kind: str) -> str:
-    """Return the check's report text without its exit code."""
-    return check(root, kind)[0]
-
-
 def main(argv: list[str] | None = None) -> int:
     """Print the dead-fragment report for ``--kind`` below ``--root`` and return its exit code."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])

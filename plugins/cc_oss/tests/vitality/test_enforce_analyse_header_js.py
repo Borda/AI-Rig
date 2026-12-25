@@ -74,7 +74,7 @@ def _invoke(
     env.pop("CLAUDE_CODE_SESSION_ID", None)
     if session_id_env is not None:
         env["CLAUDE_CODE_SESSION_ID"] = session_id_env
-    return subprocess.run(["node", str(HOOK)], input=stdin, capture_output=True, text=True, timeout=10, env=env)
+    return subprocess.run(["node", str(HOOK)], input=stdin, capture_output=True, text=True, timeout=60, env=env)
 
 
 def _run(tmp_path: Path, payload: dict, *, session_id_env: str | None = CSID, tmpdir_suffix: str = "") -> dict:

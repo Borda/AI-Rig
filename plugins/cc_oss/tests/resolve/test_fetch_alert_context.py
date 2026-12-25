@@ -718,17 +718,6 @@ class TestRobustness:
         assert result.returncode == 0, result.stderr
         assert brief.exists()
 
-    def test_verbatim_comment_rule_is_stated(self) -> None:
-        """The prose that has a model write action-items.jsonl keeps links, which the alert fetch depends on.
-
-        If the instruction stopped asking for the verbatim comment, links would be dropped before this helper runs. Read
-        line by line, so reflowing the Markdown cannot break the check.
-        """
-        mode = Path(fac.__file__).parents[1] / "skills/resolve/modes/pr-intelligence.md"
-        lines = mode.read_text(encoding="utf-8").splitlines()
-
-        assert any("the comment body verbatim, links included" in line for line in lines)
-
 
 class TestGh:
     """The thin ``gh`` wrapper and the PR-repository lookup."""

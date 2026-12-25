@@ -515,8 +515,16 @@ codex_combined_scope_sha() {
   sha256_string "$1"$'\n'"$2"$'\n'
 }
 
+# Private run records and session state stay out: the copy is kept with the results. The patterns match below a copied
+# source only, so .agents/plugins/marketplace.json itself is kept.
 archive_paid_source() {
   local source_root="$1"
+  local name
+  local private_excludes=()
+  for name in .agents .claude .codex .developments .evolution .experiments .idea .idea_modules .investigate .notes \
+    .opencode-rig .outputs .plans .reports .sandbox .temp .worktrees; do
+    private_excludes+=("--exclude=*/$name" "--exclude=*/$name/*")
+  done
   mkdir -p "$source_root"
   (
     cd "$ROOT"
@@ -535,6 +543,7 @@ archive_paid_source() {
       --exclude='*/.ruff_cache/*' \
       --exclude='*/.mypy_cache' \
       --exclude='*/.mypy_cache/*' \
+      "${private_excludes[@]}" \
       --exclude='*.pyc' \
       --exclude='*.pyo' \
       -cf - \

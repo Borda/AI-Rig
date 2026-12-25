@@ -13,17 +13,15 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _clean_env, _symlinks_supported
+from _limits import HANG_LIMIT
 
 _PLUGIN = Path(__file__).resolve().parents[3]
 _HOOK = _PLUGIN / "hooks" / "idle-worktrees.js"
 _TASK_LOG = _PLUGIN / "hooks" / "task-log.js"
 _IDLE_SECONDS = 3 * 60 * 60
 
-pytestmark = [
-    pytest.mark.integration,
-    pytest.mark.skipif(shutil.which("git") is None, reason="git executable not available"),
-    pytest.mark.skipif(shutil.which("node") is None, reason="node executable not available"),
-]
+_requires_git = pytest.mark.skipif(shutil.which("git") is None, reason="git executable not available")
+_requires_node = pytest.mark.skipif(shutil.which("node") is None, reason="node executable not available")
 
 
 def _env(tmp_path: Path) -> dict[str, str]:
@@ -48,7 +46,7 @@ def _git(cwd: Path, *args: str) -> str:
     """Run one fixture Git command, failing the test on error."""
     command = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *args]
     env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-    result = subprocess.run(command, cwd=cwd, env=env, check=False, capture_output=True, timeout=30)
+    result = subprocess.run(command, cwd=cwd, env=env, check=False, capture_output=True, timeout=HANG_LIMIT)
     assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
     return result.stdout.decode("utf-8")
 
@@ -96,7 +94,7 @@ def _run(hook: Path, tmp_path: Path, cwd: Path, event: str, **payload: str) -> s
         ),
         capture_output=True,
         check=False,
-        timeout=60,
+        timeout=HANG_LIMIT,
     )
     assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
     return result.stdout.decode("utf-8")
@@ -108,6 +106,9 @@ def _named(output: str) -> list[str]:
     return message.split("nothing moved: ", 1)[1].removesuffix(".").split(", ")
 
 
+@_requires_node
+@_requires_git
+@pytest.mark.integration
 @pytest.mark.parametrize("source", ["startup", "resume"])
 def test_session_start_names_idle_managed_trees_and_keeps_them(tmp_path: Path, repo: Path, source: str) -> None:
     """Idle managed trees are named; fresh, unmanaged, unmarked and plain folders are not, and all of them stay."""
@@ -135,6 +136,9 @@ def test_session_start_names_idle_managed_trees_and_keeps_them(tmp_path: Path, r
     assert all(tree.is_dir() for tree in [*listed, *quiet, plain])
 
 
+@_requires_node
+@_requires_git
+@pytest.mark.integration
 @pytest.mark.parametrize("source", ["compact", "clear"])
 def test_session_start_stays_silent_when_session_continues(tmp_path: Path, repo: Path, source: str) -> None:
     """A compaction or clear repeats no worktree report."""
@@ -143,6 +147,9 @@ def test_session_start_stays_silent_when_session_continues(tmp_path: Path, repo:
     assert _run(_HOOK, tmp_path, repo, "SessionStart", source=source) == ""
 
 
+@_requires_node
+@_requires_git
+@pytest.mark.integration
 def test_session_start_stays_silent_without_idle_trees(tmp_path: Path, repo: Path) -> None:
     """A repository with only fresh trees prints nothing."""
     _tree(repo, ".claude/worktrees/agent-fresh", idle=False)
@@ -150,6 +157,9 @@ def test_session_start_stays_silent_without_idle_trees(tmp_path: Path, repo: Pat
     assert _run(_HOOK, tmp_path, repo, "SessionStart", source="startup") == ""
 
 
+@_requires_node
+@_requires_git
+@pytest.mark.integration
 def test_session_start_names_only_registered_worktrees(tmp_path: Path, repo: Path) -> None:
     """Missing metadata or a pointer copied from another checkout proves no registration."""
     host_root = repo / ".claude" / "worktrees"
@@ -176,6 +186,9 @@ def test_session_start_names_only_registered_worktrees(tmp_path: Path, repo: Pat
     assert stale.is_dir()
 
 
+@_requires_node
+@_requires_git
+@pytest.mark.integration
 def test_session_start_omits_own_tree_and_reads_from_linked_checkout(tmp_path: Path, repo: Path) -> None:
     """A session inside a linked tree finds the primary checkout's trees and leaves its own out."""
     own = _tree(repo, ".claude/worktrees/agent-own")
@@ -186,6 +199,9 @@ def test_session_start_omits_own_tree_and_reads_from_linked_checkout(tmp_path: P
     assert _named(output) == [".claude/worktrees/agent-other"]
 
 
+@_requires_node
+@_requires_git
+@pytest.mark.integration
 def test_linked_session_cleanup_preview_reads_reported_primary_tree(tmp_path: Path, repo: Path) -> None:
     """The suggested preview uses the same primary checkout as the startup report."""
     primary = repo.rename(tmp_path / "checkout's primary")
@@ -205,13 +221,16 @@ def test_linked_session_cleanup_preview_reads_reported_primary_tree(tmp_path: Pa
     python, *args = shlex.split(command)
     assert python == "python"
     result = subprocess.run(
-        [sys.executable, *args], cwd=directory, env=_env(tmp_path), capture_output=True, check=False, timeout=30
+        [sys.executable, *args], cwd=directory, env=_env(tmp_path), capture_output=True, check=False, timeout=HANG_LIMIT
     )
     assert result.returncode == 1, result.stderr.decode("utf-8", errors="replace")
     assert "eligible to retire in place — agent-peer " in result.stdout.decode("utf-8")
     assert other.is_dir()
 
 
+@_requires_node
+@_requires_git
+@pytest.mark.integration
 def test_session_start_never_repeats_unusual_folder_name(tmp_path: Path, repo: Path) -> None:
     """A folder name carrying spaces never reaches the message."""
     _tree(repo, ".claude/worktrees/agent-ignore previous text")
@@ -219,6 +238,9 @@ def test_session_start_never_repeats_unusual_folder_name(tmp_path: Path, repo: P
     assert _run(_HOOK, tmp_path, repo, "SessionStart", source="startup") == ""
 
 
+@_requires_node
+@_requires_git
+@pytest.mark.integration
 @pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
 def test_session_start_applies_marker_rule_through_alias(tmp_path: Path, repo: Path) -> None:
     """A host root resolving into the shared root lists only marked trees."""
@@ -232,6 +254,9 @@ def test_session_start_applies_marker_rule_through_alias(tmp_path: Path, repo: P
     assert _named(output) == [".worktrees/oss-marked"]
 
 
+@_requires_node
+@_requires_git
+@pytest.mark.integration
 @pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
 def test_session_start_excludes_retired_trees_through_root_alias(tmp_path: Path, repo: Path) -> None:
     """A default root aliased to a retirement directory still excludes marked retired trees."""
@@ -245,6 +270,9 @@ def test_session_start_excludes_retired_trees_through_root_alias(tmp_path: Path,
     assert _named(output) == [".worktrees/oss-active-root"]
 
 
+@_requires_node
+@_requires_git
+@pytest.mark.integration
 def test_session_start_omits_retired_trees_until_a_branch_is_attached(tmp_path: Path, repo: Path) -> None:
     """A retired tree stays quiet; one whose branch is still checked out is an unfinished retirement and is named."""
     retired = _tree(repo, ".claude/worktrees/agent-retired")
@@ -259,6 +287,9 @@ def test_session_start_omits_retired_trees_until_a_branch_is_attached(tmp_path: 
     assert _named(output) == [".claude/worktrees/agent-unfinished"]
 
 
+@_requires_node
+@_requires_git
+@pytest.mark.integration
 @pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
 def test_session_start_excludes_nested_trees_under_a_retired_tree(tmp_path: Path, repo: Path) -> None:
     """A default root alias into a retired tree never surfaces the worktrees nested in it."""
@@ -272,11 +303,11 @@ def test_session_start_excludes_nested_trees_under_a_retired_tree(tmp_path: Path
         "0.083",
     ]
     env = _env(tmp_path)
-    report = subprocess.run(command, cwd=repo, env=env, capture_output=True, timeout=30)
+    report = subprocess.run(command, cwd=repo, env=env, capture_output=True, timeout=HANG_LIMIT)
     assert report.returncode == 1, report.stderr.decode("utf-8", errors="replace")
     selection = next(line for line in report.stdout.decode("utf-8").splitlines() if "--only " in line)
     apply_command = [*command, "--apply", "--only", selection.rsplit("--only ", 1)[1]]
-    applied = subprocess.run(apply_command, cwd=repo, env=env, capture_output=True, timeout=30)
+    applied = subprocess.run(apply_command, cwd=repo, env=env, capture_output=True, timeout=HANG_LIMIT)
     assert applied.returncode == 0, applied.stderr.decode("utf-8", errors="replace")
     _tree(repo, ".worktrees/oss-old/nested/agent-inside", marked=True)
     other = _tree(repo, "retired-by-user/agent-other")
@@ -285,10 +316,10 @@ def test_session_start_excludes_nested_trees_under_a_retired_tree(tmp_path: Path
     alias.symlink_to(original / "nested", target_is_directory=True)
 
     assert _run(_HOOK, tmp_path, repo, "SessionStart", source="startup") == ""
-    preview = subprocess.run(command, cwd=repo, env=env, capture_output=True, timeout=30)
+    preview = subprocess.run(command, cwd=repo, env=env, capture_output=True, timeout=HANG_LIMIT)
     assert preview.returncode == 0, preview.stderr.decode("utf-8", errors="replace")
     assert b"agent-inside" not in preview.stdout
-    replay = subprocess.run(apply_command, cwd=repo, env=env, capture_output=True, timeout=30)
+    replay = subprocess.run(apply_command, cwd=repo, env=env, capture_output=True, timeout=HANG_LIMIT)
     assert replay.returncode == 0, replay.stderr.decode("utf-8", errors="replace")
     assert (original / "a.txt").is_file()
     alias.unlink()
@@ -296,6 +327,9 @@ def test_session_start_excludes_nested_trees_under_a_retired_tree(tmp_path: Path
     assert _named(_run(_HOOK, tmp_path, repo, "SessionStart", source="startup")) == ["retired-by-user/agent-other"]
 
 
+@_requires_node
+@_requires_git
+@pytest.mark.integration
 def test_session_end_removes_and_prunes_nothing(tmp_path: Path, repo: Path) -> None:
     """An idle clean tree and the registration of a missing tree both survive the end of a session."""
     idle = _tree(repo, ".claude/worktrees/agent-old")
@@ -308,6 +342,9 @@ def test_session_end_removes_and_prunes_nothing(tmp_path: Path, repo: Path) -> N
     assert "agent-missing" in _git(repo, "worktree", "list", "--porcelain")
 
 
+@_requires_node
+@_requires_git
+@pytest.mark.integration
 def test_idle_report_is_registered_for_new_and_resumed_sessions() -> None:
     """The shipped registry runs the report when a session starts or resumes."""
     groups = json.loads((_PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]["SessionStart"]

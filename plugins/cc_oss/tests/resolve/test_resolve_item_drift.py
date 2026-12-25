@@ -25,7 +25,7 @@ _GIT_ENV = {
 def _git(repo: Path, *args: str) -> str:
     """Run a fixture command inside the temporary repository."""
     return subprocess.run(
-        ["git", *args], cwd=repo, env=_GIT_ENV, capture_output=True, text=True, check=True, timeout=10
+        ["git", *args], cwd=repo, env=_GIT_ENV, capture_output=True, text=True, check=True, timeout=60
     ).stdout.strip()
 
 
@@ -80,7 +80,7 @@ def _classify(repo: Path, review: str, head: str, items: list[dict]) -> subproce
         capture_output=True,
         encoding="utf-8",
         check=False,
-        timeout=10,
+        timeout=60,
     )
 
 

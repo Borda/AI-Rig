@@ -686,21 +686,17 @@ class TestCrossPathParity:
         assert new_bin.stdout == cli.stdout
         assert new_bin.stderr == cli.stderr
 
-    def test_unknown_subcommand_error_content_matches_module_dispatch(self, built_project: Path) -> None:
-        """An invalid subcommand's error content (prog token aside) matches bin-vs-module."""
-        new_bin = _run_new_bin(["totally-bogus-cmd"], built_project)
-        cli = _run_cli_module(["totally-bogus-cmd"], built_project)
-        assert new_bin.returncode == cli.returncode == 2
-        assert new_bin.stdout == cli.stdout == ""
-        assert _error_suffix(new_bin.stderr) == _error_suffix(cli.stderr)
+    @pytest.mark.parametrize(
+        "subcommand",
+        [pytest.param("totally-bogus-cmd", id="unknown"), pytest.param("symbol", id="missing-required-arg")],
+    )
+    def test_usage_error_content_matches_module_dispatch(self, built_project: Path, subcommand: str) -> None:
+        """A usage error's content (prog token aside) matches bin-vs-module.
 
-    def test_missing_required_arg_error_content_matches_module_dispatch(self, built_project: Path) -> None:
-        """A missing required positional's error content matches bin-vs-module (prog aside).
-
-        This case was previously nested inside the preceding module-level test and therefore never collected.
+        Covers a subcommand that does not exist and one whose required positional is missing.
         """
-        new_bin = _run_new_bin(["symbol"], built_project)
-        cli = _run_cli_module(["symbol"], built_project)
+        new_bin = _run_new_bin([subcommand], built_project)
+        cli = _run_cli_module([subcommand], built_project)
         assert new_bin.returncode == cli.returncode == 2
         assert new_bin.stdout == cli.stdout == ""
         assert _error_suffix(new_bin.stderr) == _error_suffix(cli.stderr)
@@ -773,13 +769,13 @@ def _diff_impact_project(tmp_path_factory: pytest.TempPathFactory, request: pyte
     base = tmp_path_factory.mktemp("query_parity_git")
     root = base / request.param
     _write_fixture_project(root)
-    subprocess.run(["git", "init", "-q"], cwd=str(root), check=True, timeout=10)
-    subprocess.run(["git", "config", "user.email", "t@t.t"], cwd=str(root), check=True, timeout=10)
-    subprocess.run(["git", "config", "user.name", "t"], cwd=str(root), check=True, timeout=10)
+    subprocess.run(["git", "init", "-q"], cwd=str(root), check=True, timeout=60)
+    subprocess.run(["git", "config", "user.email", "t@t.t"], cwd=str(root), check=True, timeout=60)
+    subprocess.run(["git", "config", "user.name", "t"], cwd=str(root), check=True, timeout=60)
     # Windows write_text emits CRLF; autocrlf would commit LF blobs and make every file read as changed.
-    subprocess.run(["git", "config", "core.autocrlf", "false"], cwd=str(root), check=True, timeout=10)
-    subprocess.run(["git", "add", "-A"], cwd=str(root), check=True, timeout=10)
-    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=str(root), check=True, timeout=10)
+    subprocess.run(["git", "config", "core.autocrlf", "false"], cwd=str(root), check=True, timeout=60)
+    subprocess.run(["git", "add", "-A"], cwd=str(root), check=True, timeout=60)
+    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=str(root), check=True, timeout=60)
     _scan(root)
     gamma = root / "pkg" / "gamma.py"
     gamma.write_text(gamma.read_text().replace("return x + 1", "return x + 1  # trivial working-tree change"))

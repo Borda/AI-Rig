@@ -17,6 +17,7 @@ from pathlib import Path, PureWindowsPath
 import pytest
 import write_skill_contract as wsc
 from _hook_env import _symlinks_supported
+from _limits import HANG_LIMIT
 
 _ARGS = ["foundry:distill", "gap-analysis", ".reports/x", "run-dir=n/a", "Step 3 → Step 4"]
 _STATE = Path(".temp/state")
@@ -708,7 +709,7 @@ def test_keep_fifo_does_not_block_contract_write(session_tmp: Path) -> None:
         [sys.executable, str(Path(wsc.__file__).resolve()), "--keep-file", str(keep), *_ARGS],
         capture_output=True,
         text=True,
-        timeout=3,
+        timeout=HANG_LIMIT,
         check=False,
     )
 
@@ -892,18 +893,22 @@ class TestClearAtSkillEnd:
         main = tmp_path / "main"
         main.mkdir()
         git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
-        subprocess.run([*git, "init", "-q", str(main)], check=True, timeout=30)
-        subprocess.run([*git, "-C", str(main), "commit", "-q", "--allow-empty", "-m", "base"], check=True, timeout=30)
+        subprocess.run([*git, "init", "-q", str(main)], check=True, timeout=HANG_LIMIT)
+        subprocess.run(
+            [*git, "-C", str(main), "commit", "-q", "--allow-empty", "-m", "base"], check=True, timeout=HANG_LIMIT
+        )
         tree = main / ".claude" / "worktrees" / "dev-fix-example"
         subprocess.run(
-            [*git, "-C", str(main), "worktree", "add", "-q", "-b", "dev-fix-example", str(tree)], check=True, timeout=30
+            [*git, "-C", str(main), "worktree", "add", "-q", "-b", "dev-fix-example", str(tree)],
+            check=True,
+            timeout=HANG_LIMIT,
         )
         git_dir = subprocess.run(
             ["git", "-C", str(tree), "rev-parse", "--absolute-git-dir"],
             check=True,
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=HANG_LIMIT,
         ).stdout.strip()
         (Path(git_dir) / "ai-rig-managed").touch()
         monkeypatch.chdir(tree)

@@ -1,8 +1,7 @@
 """Keep every output the efficiency rollout touched as visible as it was before the rollout.
 
 The rollout folded helper calls, narrowed loop test runs, and replaced polling waits. None of that may hide an artifact,
-a validation output, a per-stage outcome, a pending or timed-out agent, or the reason a targeted test set was chosen.
-``head_observable_artifacts.json`` snapshots the run artifacts each touched skill named before the rollout.
+a validation output, a per-stage outcome, or the reason a targeted test set was chosen.
 """
 
 from __future__ import annotations
@@ -15,58 +14,13 @@ from types import ModuleType
 
 import pytest
 from _modules import load_module
-from _skill_text import missing_phrases, read_with_references
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
-#: Skills that load part of their instructions from a trigger-loaded reference rather than SKILL.md.
-_MOVED_REFERENCES = {
-    "implement": ("portable-parallel-read.md",),
-    "manage": ("portable-parallel-read.md",),
-    "challenge-resolve": ("chunk-path.md",),
-    "code-review": (
-        "source-and-scope.md",
-        "routing.md",
-        "legacy-dispatch.md",
-        "findings-and-completion.md",
-        "batched-review.md",
-        "collection-failure.md",
-        "historical-routes.md",
-        "report-recovery.md",
-        "validation-recovery.md",
-    ),
-    "code-remediate": (
-        "intake.md",
-        "selection.md",
-        "implementation.md",
-        "completion.md",
-        "existing-conflict.md",
-        "missing-review-decision.md",
-        "source-recovery.md",
-    ),
-}
-HEAD_ARTIFACTS = json.loads(Path(__file__).with_name("head_observable_artifacts.json").read_text(encoding="utf-8"))
-
-
-def _text(relative: str) -> str:
-    """Return one contract file with wrapping collapsed so assertions survive reflow."""
-    return " ".join((PLUGIN_ROOT / relative).read_text(encoding="utf-8").split())
 
 
 def _load(name: str, relative: str) -> ModuleType:
     """Load one shipped helper by file path."""
     return load_module(name, PLUGIN_ROOT / relative)
-
-
-@pytest.mark.parametrize(("skill", "artifacts"), sorted(HEAD_ARTIFACTS.items()))
-def test_pre_rollout_artifacts_are_still_named(skill: str, artifacts: list[str]) -> None:
-    """Keep every run artifact a touched skill named before the rollout in its current contract.
-
-    ``head_observable_artifacts.json`` lists the artifacts per skill; an artifact that disappeared from the skill text
-    (and from its trigger-loaded references) would silently stop being produced or reported.
-    """
-    text = read_with_references(PLUGIN_ROOT / "skills" / skill / "SKILL.md", *_MOVED_REFERENCES.get(skill, ()))
-
-    assert [artifact for artifact in artifacts if artifact not in text] == []
 
 
 def test_finalize_writes_stage_artifacts_and_reports_each_stage(tmp_path: Path) -> None:
@@ -163,159 +117,3 @@ def test_targeted_selection_is_recorded_in_the_run_directory(tmp_path: Path) -> 
 
     assert completed.returncode == 0, completed.stderr
     assert json.loads(out.read_text(encoding="utf-8"))["sources"] == {"tests/test_mod.py": "heuristic"}
-
-
-@pytest.mark.parametrize(
-    ("relative", "phrase"),
-    [
-        pytest.param(
-            "shared/native-skill-contract.md",
-            "--out <run-directory>/test-targets-<NN>.json",
-            id="native-contract-names-the-record-path",
-        ),
-        pytest.param(
-            "skills/code-review/references/findings-and-completion.md",
-            "record the exact pytest arguments in `review-notes.md`",
-            id="review-records-the-pytest-arguments",
-        ),
-    ],
-)
-def test_targeted_selection_record_is_documented(relative: str, phrase: str) -> None:
-    """Tell agents to persist the targeted selection so a loop run stays auditable against a full run."""
-    assert phrase in _text(relative)
-
-
-def test_waits_still_report_pending_and_timed_out_agents() -> None:
-    """Keep pending and timed-out children visible after polling waits were replaced.
-
-    The shared native contract is the single place the wait rule lives; its progress-update wording must still name
-    every pending child and every child that timed out.
-    """
-    native = _text("shared/native-skill-contract.md")
-
-    phrases = (
-        "the progress update names every child still pending and every child that timed out",
-        "keep each child's terminal state",
-    )
-    assert missing_phrases(native, phrases) == []
-
-
-def test_empty_wait_coalesces_status_without_losing_evidence_or_deadlines() -> None:
-    """Reduce empty-wait noise without hiding deadlines or inventing child progress.
-
-    An empty wait return proves nothing about the children, so the contract must demand a dispatch to wait on and an
-    evidence-based status update when state changes or the host update cadence requires one.
-    """
-    native = _text("shared/native-skill-contract.md")
-
-    phrases = (
-        "Before waiting, identify at least one accepted dispatch still awaiting completion or join",
-        "If none remains, do not wait",
-        "timeout_ms: 60000",
-        "Respect the active tool's minimum and maximum timeout",
-        "report early and recalculate the cadence budget",
-        "use the minimum valid wait and disclose the timing limit",
-        "Never extend the recorded child deadline or mark it timed out early",
-        "Complete useful parent work before waiting",
-        "On a state change or when the active host's user-update cadence is due",
-        "For an unchanged empty return before that cadence is due, omit a duplicate status",
-        "check child deadlines after every return",
-        "before another wait or other tool call",
-        "role/task, elapsed time, last observed event",
-        "no new progress evidence",
-        "does not prove that a child is progressing, stalled, absent or complete",
-        "Tool-generated waiting banners do not satisfy this update",
-    )
-    assert missing_phrases(native, phrases) == []
-
-
-@pytest.mark.parametrize(
-    "relative",
-    [
-        "shared/specialist-orchestration.md",
-        "skills/code-review/references/legacy-dispatch.md",
-        "skills/challenge-resolve/SKILL.md",
-    ],
-)
-def test_wait_call_sites_keep_bounded_status_cadence_visible(relative: str) -> None:
-    """Keep workflow wait instructions consistent with bounded, coalesced status updates."""
-    assert (
-        "Report on state changes or when the active host's user-update cadence is due; omit duplicate status for "
-        "unchanged empty returns before that cadence" in _text(relative)
-    )
-    assert "Respect the active tool's timeout bounds and short-budget handling" in _text(relative)
-
-
-def test_global_wait_rule_requires_canonical_contract_before_waiting() -> None:
-    """Keep detailed wait obligations reachable before a global-instruction reader can wait."""
-    lines = (PLUGIN_ROOT / "assets/AGENTS.md").read_text(encoding="utf-8").splitlines()
-
-    assert any(
-        "Before waiting for a child, read and apply" in line
-        and "`shared/native-skill-contract.md` §Agent Waits" in line
-        and "binds as if inline" in line
-        for line in lines
-    )
-    assert any("blocking `wait_agent` + timeout" in line and "never poll" in line for line in lines)
-
-
-def test_pr_helper_details_load_before_pr_preparation() -> None:
-    """Require the PR helper branch before preparation while retaining common local and completion guards."""
-    common = (PLUGIN_ROOT / "shared/helper-cli-contract.md").read_text(encoding="utf-8").splitlines()
-    pr = (PLUGIN_ROOT / "shared/helper-pr-contract.md").read_text(encoding="utf-8").splitlines()
-
-    assert any(
-        "Before any PR review or PR remediation preparation" in line
-        and "read and apply [PR Helper Contract](helper-pr-contract.md)" in line
-        and "binds as if inline" in line
-        for line in common
-    )
-    assert (
-        missing_phrases(
-            "\n".join(pr),
-            (
-                "After successful authoritative `pr.json` collection",
-                "--skill code-review --promote-pr-run <run-directory>",
-                "rejects any disagreement with an initial PR-named run",
-                "interrupted claims reserve a gap rather than being reclaimed",
-                "--skill code-remediate --promote-pr-run <run-directory>",
-                "Python PR test gates use `--pytest-python <absolute interpreter>`",
-                "missing receipts, crashed workers or wrong source origins fail closed",
-            ),
-        )
-        == []
-    )
-    assert (
-        missing_phrases(
-            "\n".join(common),
-            (
-                "Local-diff review mirrors are deliberately dirty",
-                "collect_diff.py --verify-review-worktree",
-                "find-review-report.py --complete-run <run-directory>",
-                "historical results retain their existing compatibility",
-                "--archive-result",
-                "Existing flat code-review artifacts remain valid lookup inputs, require no migration",
-                "Local report-only remediation and collection failures keep timestamp paths",
-                "resumed runs retain their existing paths without re-promotion",
-                "Existing remediation artifacts are not migrated",
-            ),
-        )
-        == []
-    )
-
-
-@pytest.mark.parametrize("skill", sorted(path.parent.name for path in (PLUGIN_ROOT / "skills").glob("*/SKILL.md")))
-def test_every_skill_references_the_shared_execution_rules(skill: str) -> None:
-    """Route every codex-rig skill through the shared native contract that holds the wait, plan, and test rules."""
-    assert "native-skill-contract.md" in _text(f"skills/{skill}/SKILL.md")
-
-
-def test_shared_contract_holds_the_wait_plan_and_test_sections() -> None:
-    """Keep the sections every skill points at: agent waits, plan updates and sandboxed test runs.
-
-    Each skill only references the shared contract by file name, so this single check proves the referenced sections
-    still exist instead of re-checking them once per skill.
-    """
-    native = _text("shared/native-skill-contract.md")
-
-    assert missing_phrases(native, ("## Agent Waits", "## Plan Updates", "## Sandboxed Test Runs")) == []

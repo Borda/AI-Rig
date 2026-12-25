@@ -758,7 +758,7 @@ class TestRecheckVerdicts:
 
         row = mfi.read_jsonl(items)[0]
         assert (row.get("verify_verdict"), row["verify_file"]) == (verdict, pointer)
-        mock_run.assert_called_once_with([_CYGPATH, "-w", pointer], timeout=5)
+        mock_run.assert_called_once_with([_CYGPATH, "-w", pointer], timeout=30)
         assert not (tmp_path / "injected").exists()
 
     @mock.patch(

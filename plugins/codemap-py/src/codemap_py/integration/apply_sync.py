@@ -9,7 +9,9 @@ import os
 import re
 import subprocess
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
+from typing import NoReturn
 from uuid import uuid4
 
 from codemap_py import index_paths
@@ -385,13 +387,30 @@ def _recovery_commands_source(applied: list[dict], journal: Journal) -> list[str
     return commands
 
 
-def _handle_apply_failure(op: dict, applied: list[dict], root: Path, journal: Journal, exc: IntegrationError) -> None:
-    """Stop, roll back any already-applied targets, and re-raise a bounded error."""
+def _handle_failure(
+    op: dict,
+    applied: list[dict],
+    journal: Journal,
+    exc: IntegrationError,
+    *,
+    rollback: Callable[[], str],
+    recovery_commands: Callable[[], list[str]],
+) -> NoReturn:
+    """Stop, roll back any already-applied targets, and re-raise a bounded error.
+
+    Args:
+        op: The op that failed.
+        applied: Ops completed before it, in execution order.
+        journal: The run's journal.
+        exc: The failure to re-raise.
+        rollback: Undoes *applied* and returns ``"rollback-succeeded"`` or ``"rollback-failed"``.
+        recovery_commands: Builds the manual recovery steps; called only when the rollback failed.
+    """
     journal.record("stopped", index=op["index"], detail={"code": exc.code, "message": str(exc)})
     if not applied:
         raise exc
     journal.record("rollback-started")
-    state = _rollback_source_writes(applied, root, journal)
+    state = rollback()
     journal.record(state)
     detail = {
         "state": state,
@@ -400,7 +419,7 @@ def _handle_apply_failure(op: dict, applied: list[dict], root: Path, journal: Jo
         "journal": str(journal.directory),
     }
     if state == "rollback-failed":
-        detail["recovery_commands"] = _recovery_commands_source(applied, journal)
+        detail["recovery_commands"] = recovery_commands()
         raise IntegrationError("recovery_required", "rollback failed; manual recovery required", detail=detail)
     raise IntegrationError(exc.code, f"{exc}; rolled back {len(applied)} prior target(s)", detail=detail)
 
@@ -434,7 +453,14 @@ def apply_plan(plan: dict, approve: str, plugin_root: Path, journal_dir: Path | 
         try:
             _apply_one(op, root, journal)
         except IntegrationError as exc:
-            _handle_apply_failure(op, applied, root, journal, exc)
+            _handle_failure(
+                op,
+                applied,
+                journal,
+                exc,
+                rollback=lambda: _rollback_source_writes(applied, root, journal),
+                recovery_commands=lambda: _recovery_commands_source(applied, journal),
+            )
         applied.append(op)
     journal.record("complete")
     return {"state": "complete", "applied": [op["index"] for op in applied], "journal": str(journal.directory)}
@@ -511,26 +537,6 @@ def _recovery_commands_sync(applied: list[dict]) -> list[str]:
     ]
 
 
-def _handle_sync_failure(op: dict, applied: list[dict], journal: Journal, exc: IntegrationError) -> None:
-    """Stop, best-effort roll back already-synced targets, and re-raise."""
-    journal.record("stopped", index=op["index"], detail={"code": exc.code, "message": str(exc)})
-    if not applied:
-        raise exc
-    journal.record("rollback-started")
-    state = _rollback_runtime_sync(applied, journal)
-    journal.record(state)
-    detail = {
-        "state": state,
-        "failed_index": op["index"],
-        "applied": [a["index"] for a in applied],
-        "journal": str(journal.directory),
-    }
-    if state == "rollback-failed":
-        detail["recovery_commands"] = _recovery_commands_sync(applied)
-        raise IntegrationError("recovery_required", "rollback failed; manual recovery required", detail=detail)
-    raise IntegrationError(exc.code, f"{exc}; rolled back {len(applied)} prior target(s)", detail=detail)
-
-
 def sync_plan(plan: dict, approve: str, source: str, plugin_root: Path, journal_dir: Path | None = None) -> dict:
     """Execute every ``runtime_sync`` op in *plan*.
 
@@ -561,7 +567,14 @@ def sync_plan(plan: dict, approve: str, source: str, plugin_root: Path, journal_
         try:
             _sync_one(op, journal, source, root)
         except IntegrationError as exc:
-            _handle_sync_failure(op, applied, journal, exc)
+            _handle_failure(
+                op,
+                applied,
+                journal,
+                exc,
+                rollback=lambda: _rollback_runtime_sync(applied, journal),
+                recovery_commands=lambda: _recovery_commands_sync(applied),
+            )
         applied.append(op)
     journal.record("complete")
     return {"state": "complete", "applied": [op["index"] for op in applied], "journal": str(journal.directory)}

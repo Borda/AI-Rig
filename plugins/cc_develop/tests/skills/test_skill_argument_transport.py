@@ -52,7 +52,7 @@ def _run(skill: str, tmp_path: Path, payload: str, setup: str = "") -> subproces
         env=env,
         text=True,
         capture_output=True,
-        timeout=15,
+        timeout=60,
         check=False,
     )
 

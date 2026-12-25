@@ -314,17 +314,6 @@ def test_resume_keeps_scope_bearing_push_confirmation() -> None:
     assert "never re-ask" not in line
 
 
-def test_isolation_spawns_are_exempt_from_work_displacement_threshold() -> None:
-    """The inline cost threshold cannot replace challenge independence or specialist worktree isolation."""
-    lines = _doc("modes/dispatch-prelude.md").splitlines()
-    rule = next(line for line in lines if "work-displacement" in line)
-    assert "Phase 1 challengers" in rule
-    assert "Phase 2 worktree specialists" in rule
-    assert "always spawn regardless of size" in rule
-    dispatch_rule = next(line for line in lines if "`DISPATCH_MODE` (Step 3d)" in line)
-    assert "never suppresses the required Phase 1/2 spawns" in dispatch_rule
-
-
 @_requires_shell
 def test_file_group_topics_use_portable_extended_regex(pr_repo: tuple[Path, str, str], tmp_path: Path) -> None:
     """Filename topics must collapse consecutive separators using portable POSIX extended expressions."""

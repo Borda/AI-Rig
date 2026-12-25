@@ -1720,15 +1720,6 @@ def _commit(repo: Path, ref: str) -> str:
     return _git(repo, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}")
 
 
-def _is_inside(path: Path, parent: Path) -> bool:
-    """Tell whether ``path`` resolves inside ``parent``."""
-    try:
-        path.resolve().relative_to(parent.resolve())
-    except ValueError:
-        return False
-    return True
-
-
 def _load(path: Path, what: str) -> dict[str, object]:
     """Read a JSON object or fail with exit status 2."""
     try:
@@ -1794,7 +1785,7 @@ def build_plan(inputs: PlanInputs) -> dict[str, object]:
     """Prepare both trees, the harness and the exact per-side commands; decide hardware per claim."""
     base, head = _commit(inputs.repo, inputs.base_ref), _commit(inputs.repo, inputs.head_ref)
     toplevel = Path(_git(inputs.repo, "rev-parse", "--show-toplevel"))
-    if _is_inside(inputs.work_dir, toplevel):
+    if provision.is_inside(inputs.work_dir, toplevel):
         raise ClaimReproError(f"--work-dir {inputs.work_dir} is inside the reviewed repository")
     host = inputs.env.get("host") if isinstance(inputs.env.get("host"), dict) else {}
     claims = [dict(c) for c in inputs.claims.get("claims") or [] if isinstance(c, dict)]  # type: ignore[union-attr]

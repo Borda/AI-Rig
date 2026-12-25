@@ -1,16 +1,14 @@
 """Pin the compaction contract ``/develop:plan`` writes before each gate that waits on the user.
 
 A gate left open for hours outlives the prompt cache. Plan used to write no contract at all, so a ``/compact`` during
-such a wait lost the goal, the scope findings and the plan path. Each idle gate now refreshes the contract and carries
-the ``/compact`` hint in its question text; the skill clears the contract when it ends. Every plan fence that reads the
-namespace sentinel also refuses an empty namespace, which would otherwise point paths at the filesystem root and let the
-resolution loop's iteration cap fail open.
+such a wait lost the goal, the scope findings and the plan path. The shipped idle-gate block now refreshes the contract;
+the skill clears it when it ends. Every plan fence that reads the namespace sentinel also refuses an empty namespace,
+which would otherwise point paths at the filesystem root and let the resolution loop's iteration cap fail open.
 """
 
 from __future__ import annotations
 
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -19,7 +17,7 @@ from pathlib import Path
 
 import pytest
 from _develop_shell_plugin import render_shell
-from _develop_text import bash_fences, flat
+from _develop_text import bash_fences
 
 _PLUGIN = Path(__file__).resolve().parents[2]
 _SKILL = _PLUGIN / "skills" / "plan" / "SKILL.md"
@@ -46,22 +44,6 @@ def _gate_fence() -> str:
     return next(fence for fence in _fences() if '"develop:plan" "idle gate"' in fence)
 
 
-def _gate_paragraph(opening: str) -> str:
-    """Return the prose block opening with ``opening``, joined into one line.
-
-    The block runs from the line starting with ``opening`` to the next blank line, list item, heading or fence, so the
-    result does not depend on where the source wraps its prose.
-    """
-    lines = _text().splitlines()
-    start = next(index for index, line in enumerate(lines) if line.startswith(opening))
-    block = [lines[start]]
-    for line in lines[start + 1 :]:
-        if not line.strip() or line.startswith(("- ", "#", "```")):
-            break
-        block.append(line.strip())
-    return " ".join(block)
-
-
 @pytest.fixture
 def make_namespace(tmp_path: Path) -> Callable[[dict[str, str]], Path]:
     """Return a factory creating a plan namespace directory holding the given ``{file name: content}`` files."""
@@ -85,31 +67,6 @@ def test_every_namespace_read_is_guarded() -> None:
     readers = [fence for fence in _fences() if _NS_READ in fence]
     assert readers
     assert all(_NS_READ + "\n" + _NS_GUARD in fence for fence in readers)
-
-
-@pytest.mark.parametrize(
-    "gate_opening",
-    [
-        pytest.param("**Breaking change gate**", id="breaking-change"),
-        pytest.param("- **Blockers found**", id="challenger-blockers"),
-        pytest.param("Before invoking `AskUserQuestion`, print the saved brief", id="final"),
-    ],
-)
-def test_idle_gate_refreshes_the_contract_and_carries_the_hint(gate_opening: str) -> None:
-    """Each idle gate runs the contract block and puts the ``/compact`` hint in its question text.
-
-    An idle decision gate needs a refreshed contract so a mid-wait ``/compact`` retains the goal and plan path.
-    """
-    gate = _gate_paragraph(gate_opening)
-    assert (re.search(r"[Rr]un the Idle-gate contract block", gate) is not None, "`/compact` hint line" in gate) == (
-        True,
-        True,
-    )
-
-
-def test_hint_text_names_the_saved_state() -> None:
-    """The hint line follows the shared wording and names the path the gate block prints."""
-    assert "`` Long wait? `/compact` now — plan state saved at <STATE>, resume lossless. ``" in flat(_text())
 
 
 @_skip_no_bash

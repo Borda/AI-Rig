@@ -33,7 +33,7 @@ def _extract(
             str(tmp_path / "claims.json"),
         ],
         capture_output=True,
-        timeout=30,
+        timeout=60,
         check=False,
     )
 
@@ -52,22 +52,21 @@ def _table_record(span: str, metric: str, quantity: str, columns: list[int]) -> 
 
 
 @pytest.mark.parametrize(
-    ("metric", "sample"),
+    ("metric", "expected"),
     [
-        pytest.param("peak_rss_mb", "peak_rss_mb", id="total-rss"),
-        pytest.param("rss_growth_mb", None, id="rss-growth-is-a-different-metric"),
+        pytest.param("peak_rss_mb", (0, None, "peak_rss_mb", -0.4), id="total-rss"),
+        pytest.param("rss_growth_mb", (2, "not-run", None, None), id="rss-growth-is-a-different-metric"),
     ],
 )
-def test_closed_claim_metric_identifies_the_named_sample(tmp_path: Path, metric: str, sample: str | None) -> None:
+def test_closed_claim_metric_identifies_the_named_sample(
+    tmp_path: Path, metric: str, expected: tuple[int, str | None, str | None, float | None]
+) -> None:
     """Only total process peak RSS can measure the stated peak RSS comparison."""
     span = "| Case | Peak RSS (MB) Before | Peak RSS (MB) After |\n|---|---|---|\n| Decoder | 500 | 300 |"
     done = _extract(tmp_path, span, _table_record(span, metric, "Peak RSS", [1, 2]))
     data = json.loads(done.stdout)
-    if sample is None:
-        assert (done.returncode, data["verdict"]) == (2, "not-run")
-    else:
-        claim = data["claims"][0]
-        assert (done.returncode, claim["metric_id"], claim["claimed_relative"]) == (0, sample, -0.4)
+    claim = next(iter(data.get("claims") or []), {})
+    assert (done.returncode, data.get("verdict"), claim.get("metric_id"), claim.get("claimed_relative")) == expected
 
 
 @pytest.mark.parametrize(

@@ -265,7 +265,7 @@ IFS= read -r _REPORT_DIR < "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" || ex
 [[ -n "$_RUN_DIR" && -n "$_REPORT_DIR" ]] || exit 1
 IFS= read -r _SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/null || _SNAP_DIR=""
 _PR_URL=$(jq -r '.url // empty' "$_SNAP_DIR/pr-meta.json" 2>/dev/null)
-python -I "$PLUGIN_ROOT/bin/gap_emit.py" prepare --kind review --dir "$_REPORT_DIR" --plugin-root "$PLUGIN_ROOT" --pr "$_PR_TAG" --pr-url "$_PR_URL" --head-file "$_REPORT_DIR/head-sha.txt" --watch "$_RUN_DIR/agent-watch-review.tsv"  # timeout: 15000
+python -I "$PLUGIN_ROOT/bin/gap_emit.py" prepare --kind review --dir "$_REPORT_DIR" --plugin-root "$PLUGIN_ROOT" --pr "$_PR_TAG" --pr-url "$_PR_URL" --head-file "$_REPORT_DIR/head-sha.txt" --watch "$_RUN_DIR/agent-watch-review.tsv"  # timeout: 105000
 ```
 
 The `GAP_*` lines are saved to `$REPORT_DIR/gap-prepare.txt` for the consolidator, which stages and appends this run's gap records. A `⚠ GAP_LEDGER=unavailable` line never stops the run.

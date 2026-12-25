@@ -1160,7 +1160,7 @@ def _repo_root() -> Path:
     include; name it with ``--project`` to measure it.
     """
     try:
-        done = run_bounded(program_command("git", ["rev-parse", "--show-toplevel", "--git-common-dir"]), timeout=5)
+        done = run_bounded(program_command("git", ["rev-parse", "--show-toplevel", "--git-common-dir"]), timeout=30)
     except (OSError, subprocess.SubprocessError):
         return Path.cwd()
     lines = os.fsdecode(done.stdout).splitlines()

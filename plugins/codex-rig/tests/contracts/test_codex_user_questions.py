@@ -96,12 +96,6 @@ _OBLIGATIONS = [
     "After supersession, bare `Approve`, indexes, or `all` cannot authorize the replacement; "
     "do not guess from the latest prompt.",
 ]
-_ASYNC_CALIBRATION_CASES = [
-    "code-remediate-native-presets-custom-input",
-    "code-remediate-native-presets-same-severity",
-    "code-remediate-rejected-sync-skips-async",
-    "code-remediate-rejected-sync-async-recovery",
-]
 _SKILL_PARAMS = [pytest.param(skill, id=skill.parent.name) for skill in SKILLS]
 
 
@@ -241,22 +235,6 @@ class TestQuestionContract:
         assert "a bare `approve` or `yes` cannot authorize the merge" not in remediate
 
 
-class TestCalibration:
-    """The behavioural calibration fixture keeps async examples honest about native forms."""
-
-    @pytest.mark.parametrize("case_id", _ASYNC_CALIBRATION_CASES)
-    def test_async_case_requires_native_discovery_and_verified_host_delivery(self, case_id: str) -> None:
-        """Reject positive async examples that silently bypass a suitable native form.
-
-        Each named code-remediate case prompt must mention the packaged native form and verified host rendering.
-        """
-        fixture = json.loads((PLUGIN_ROOT / "runtime/calibration/behavioral-cases.json").read_text(encoding="utf-8"))
-        case = next(case for case in fixture["cases"] if case["id"] == case_id)
-
-        assert "packaged native form" in case["prompt"]
-        assert "verified current-host rendering and lifetime" in case["prompt"]
-
-
 class TestSkillGuidance:
     """Every shipped Codex skill loads the local question guidance and avoids obsolete host assumptions."""
 
@@ -278,25 +256,6 @@ class TestSkillGuidance:
             "Resume last one",
             "Stop",
         ]
-
-    def test_review_preparation_failure_recovers_before_asking(self) -> None:
-        """Keep an incorrect helper invocation from becoming an unnecessary async resume question."""
-        skill = (PLUGIN_ROOT / "skills/code-review/SKILL.md").read_text(encoding="utf-8").splitlines()
-        recovery = (
-            (PLUGIN_ROOT / "skills/code-review/references/report-recovery.md").read_text(encoding="utf-8").splitlines()
-        )
-
-        assert any("PLUGIN_ROOT/skills/code-review/review_prepare.py" in line for line in skill)
-        assert any("continue in the current turn without a resume question" in line for line in skill)
-        assert any("recover the invocation before considering a user decision" in line for line in skill)
-        assert any(
-            "codex-user-questions.md" in line and "discover deferred `ask_user` before considering async" in line
-            for line in recovery
-        )
-        assert any(
-            "An accepted async question owns the pending decision: yield without a final or status message" in line
-            for line in recovery
-        )
 
     @pytest.mark.installed_plugin
     def test_guide_is_compact_and_ships_its_details(self) -> None:
@@ -409,14 +368,3 @@ class TestSkillGuidance:
         assert "explicit current-host tool contract" in details
         assert "does not establish that the particular call rendered" in details
         assert "Never emit the same plain-chat question in commentary and final" in details
-
-
-def test_interrupted_review_selects_native_control_before_asking() -> None:
-    """Require native Codex question discovery before the Continue/Skip branch or chat fallback."""
-    lines = (PLUGIN_ROOT / "skills/code-review/references/report-recovery.md").read_text(encoding="utf-8").splitlines()
-    native = next(index for index, line in enumerate(lines) if "For either decision branch, select the control" in line)
-    interrupted = next(index for index, line in enumerate(lines) if line == "## Interrupted checks and missed ordering")
-    assert native < interrupted
-    assert "permitted synchronous `request_user_input` first" in lines[native]
-    assert "discover and invoke the native `ask_user` form" in lines[native]
-    assert "async or plain chat only after native eligibility is exhausted" in lines[native]

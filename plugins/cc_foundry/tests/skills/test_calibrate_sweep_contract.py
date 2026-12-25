@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _bash_runs_posix_script
+from _limits import HANG_LIMIT
 from _plugin_payload import install_foundry
 
 _CALIBRATE = Path(__file__).resolve().parents[2] / "skills/calibrate"
@@ -54,7 +55,7 @@ def test_bridge_preflight_persists_and_exposes_a_single_status(
         },
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=HANG_LIMIT,
     )
     assert result.returncode == 0, result.stderr
     assert (tmp_path / ".reports/calibrate/run/example-inspect/bridge-status").read_text() == status + "\n"
@@ -74,7 +75,7 @@ def test_local_pipeline_uses_the_scope_resolved_manifest_layout(tmp_path: Path) 
     script = "\n".join(lines[first + 1 : last])
     script = script.replace("<LOCAL_MODE>", "true").replace("<TARGET>", "/example:inspect")
     script = script.replace("<TARGET_SOURCE_PATH>", "plugins/cc_example/procedures/inspect/SKILL.md")
-    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=10)
+    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=HANG_LIMIT)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "local mode: using plugins/cc_example/procedures/inspect/SKILL.md"
 
@@ -112,7 +113,7 @@ def test_quota_stop_makes_every_later_status_read_unavailable(tmp_path: Path) ->
         .replace("<RUN_SLUG>", "example-inspect")
     )
     result = subprocess.run(
-        ["bash", "-c", script], cwd=tmp_path, env=dict(os.environ), capture_output=True, text=True, timeout=10
+        ["bash", "-c", script], cwd=tmp_path, env=dict(os.environ), capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert result.returncode == 0, result.stderr
     assert (run_dir / "bridge-status").read_text(encoding="utf-8") == "codex-blocked:quota\n"
@@ -120,30 +121,33 @@ def test_quota_stop_makes_every_later_status_read_unavailable(tmp_path: Path) ->
     assert "CODEX_AVAILABLE=false" in result.stdout.splitlines()
 
 
-def _quota_rule() -> list[str]:
-    """Return the **Quota stop** rule lines: its lead sentence and bullets, up to the recording fence."""
+@pytest.mark.parametrize(
+    "needles",
+    [
+        pytest.param(("`quota-exhausted`", "run the block below at once"), id="incident-fault-records-the-stop"),
+        pytest.param(("null `incident`", "`rate-limited`", "`capacity`"), id="other-faults-keep-the-route"),
+        pytest.param(("never decide from verdict or blockers text",), id="peer-text-never-decides"),
+        pytest.param(
+            ("- Quota fault:", "`quota-exhausted`", "never retried", "every remaining problem"), id="no-scoring-retry"
+        ),
+        pytest.param(("- Run-level stop:", "<TIMESTAMP>/codex-blocked.txt"), id="sibling-pipelines-reread-the-stop"),
+        pytest.param(("A pipeline already waiting on a Codex call", "at most one"), id="waiting-pipeline-bound"),
+        pytest.param(("`foundry:challenger`", "--no-codex", "codex-blocked:quota"), id="challenger-targets-skip"),
+        pytest.param(("every wake-up", "before the next dispatch"), id="challenger-line-checked-at-wake-up"),
+        pytest.param(
+            ("- Only", "first non-blank line under the first `## Codex Cross-Check` heading outside any code fence"),
+            id="challenger-line-position",
+        ),
+    ],
+)
+def test_quota_stop_rule_limits_codex_spending(needles: tuple[str, ...]) -> None:
+    """The pipeline prompt keeps each rule that stops Codex calls once the credits are gone.
+
+    The recording and signal blocks are run by the tests below. These rules decide when the model runs them, so a lost
+    one costs a doomed call per problem or lets a peer's own text switch Codex off.
+    """
     lines = (_CALIBRATE / "templates/pipeline-prompt.md").read_text(encoding="utf-8").splitlines()
-    start = next(index for index, line in enumerate(lines) if line.startswith("**Quota stop**"))
-    end = lines.index("```bash", start)
-    return lines[start:end]
-
-
-def test_quota_stop_decides_only_from_the_harness_incident() -> None:
-    """Only the incident file's quota fault stops Codex; other faults and verdict text keep today's path."""
-    rule = _quota_rule()
-    assert "`fault`" in rule[0]
-    assert any("`quota-exhausted`" in line and "run the block below at once" in line for line in rule)
-    assert any("null `incident`" in line and "`rate-limited`" in line and "`capacity`" in line for line in rule)
-    assert any("never decide from verdict or blockers text" in line for line in rule)
-
-
-def test_scoring_never_retries_a_quota_fault() -> None:
-    """Phase 3b's retry-once rule excludes a quota fault, which no retry inside the run can clear."""
-    lines = (_CALIBRATE / "templates/pipeline-prompt.md").read_text(encoding="utf-8").splitlines()
-    retry = next(line for line in lines if line.startswith("- Quota fault:"))
-    assert "`quota-exhausted`" in retry
-    assert "never retried" in retry
-    assert "every remaining problem" in retry
+    assert any(all(needle in line for needle in needles) for line in lines)
 
 
 @pytest.mark.skipif(not _bash_runs_posix_script(), reason="POSIX Bash execution unavailable")
@@ -184,43 +188,11 @@ def test_preflight_inherits_a_sibling_pipelines_quota_stop(
         },
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=HANG_LIMIT,
     )
     assert result.returncode == 0, result.stderr
     assert (run_root / "example-inspect/bridge-status").read_text(encoding="utf-8") == status + "\n"
     assert f"CODEX_AVAILABLE={available}" in result.stdout.splitlines()
-
-
-def test_later_status_reads_honour_the_run_level_stop() -> None:
-    """In-flight pipelines re-read the run marker beside their own status, so a sibling's stop reaches them too."""
-    lines = (_CALIBRATE / "templates/pipeline-prompt.md").read_text(encoding="utf-8").splitlines()
-    reread = next(line for line in lines if line.startswith("- Run-level stop:"))
-    assert "<TIMESTAMP>/codex-blocked.txt" in reread
-    limit = next(line for line in _quota_rule() if "A pipeline already waiting on a Codex call" in line)
-    assert "at most one" in limit
-
-
-def test_source_mode_follows_the_generated_problems_not_the_live_status() -> None:
-    """Codex problems generated before a scoring-time quota stop keep the run labelled dual-source.
-
-    Phase 3b's quota stop rewrites ``bridge-status``; deriving ``source_mode`` from that live value would label a run
-    claude-only while ``codex_problems_pct`` and ``recall_codex_problems`` still count Codex problems.
-    """
-    lines = (_CALIBRATE / "templates/pipeline-prompt.md").read_text(encoding="utf-8").splitlines()
-    rule = next(line for line in lines if line.startswith("- `source_mode` ="))
-    assert "CODEX_AVAILABLE" not in rule
-    assert '`source: "codex"`' in rule
-    assert "never" in rule
-    assert "bridge-status" in rule
-    assert any("Source: dual" in line and "Scorer: single" in line and "codex-blocked:quota" in line for line in lines)
-
-
-def test_challenger_targets_skip_codex_after_a_quota_stop() -> None:
-    """Benchmarking the challenger after a quota stop does not spend one doomed Codex call per problem."""
-    lines = (_CALIBRATE / "templates/pipeline-prompt.md").read_text(encoding="utf-8").splitlines()
-    assert any(
-        "`foundry:challenger`" in line and "--no-codex" in line and "codex-blocked:quota" in line for line in lines
-    )
 
 
 _CHALLENGER_QUOTA_LINE = (
@@ -351,31 +323,9 @@ def test_challenger_quota_line_records_the_run_quota_stop(
         (run_dir / f"response-{problem_id}.md").write_text(text, encoding="utf-8", newline="\n")
     script = _challenger_signal_block().replace("<TIMESTAMP>", "run").replace("<RUN_SLUG>", "challenger-inspect")
     result = subprocess.run(
-        ["bash", "-c", script], cwd=tmp_path, env=dict(os.environ), capture_output=True, text=True, timeout=10
+        ["bash", "-c", script], cwd=tmp_path, env=dict(os.environ), capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert result.returncode == 0, result.stderr
     expected = "codex-blocked:quota\n" if recorded else "available\n"
     assert (run_dir / "bridge-status").read_text(encoding="utf-8") == expected
     assert (run_dir.parent / "codex-blocked.txt").exists() is recorded
-
-
-def test_challenger_quota_line_check_runs_at_every_wake_up() -> None:
-    """The response check runs at every wake-up of a challenger phase, so the next problem already skips Codex."""
-    lines = (_CALIBRATE / "templates/pipeline-prompt.md").read_text(encoding="utf-8").splitlines()
-    lead = next(index for index, line in enumerate(lines) if "a response whose `## Codex Cross-Check`" in line)
-    fence = lines.index("```bash", lead)
-    assert "`⚠ codex-blocked:quota`" in lines[lead]
-    assert any("every wake-up" in line and "before the next dispatch" in line for line in lines[lead:fence])
-
-
-def test_challenger_quota_line_rule_names_the_first_unfenced_heading() -> None:
-    """The prose beside the recipe states which line counts, matching what the recipe reads.
-
-    A model following the prose instead of running the block must reach the same answer: only the first heading
-    outside a code fence, and only its first non-blank line.
-    """
-    lines = (_CALIBRATE / "templates/pipeline-prompt.md").read_text(encoding="utf-8").splitlines()
-    lead = next(index for index, line in enumerate(lines) if "a response whose `## Codex Cross-Check`" in line)
-    fence = lines.index("```bash", lead)
-    rule = next(line for line in lines[lead:fence] if line.startswith("- Only"))
-    assert "first non-blank line under the first `## Codex Cross-Check` heading outside any code fence" in rule

@@ -40,6 +40,7 @@ import session_status_evidence
         pytest.param(lambda: session_status_evidence._capture(["status"], Path.cwd()), id="session"),
     ],
 )
+@mock.patch.object(_path_executable, "_WINDOWS", True)
 @mock.patch.object(subprocess, "Popen", autospec=True)
 def test_windows_git_ignores_checkout_and_prefers_native_program(launch, read, tmp_path, monkeypatch):
     """A planted Git and an earlier PATH shim both lose to the installed native program."""
@@ -52,7 +53,6 @@ def test_windows_git_ignores_checkout_and_prefers_native_program(launch, read, t
     (installed / "git.cmd").touch()
     monkeypatch.setenv("PATH", str(installed))
     monkeypatch.setenv("PATHEXT", ".cmd;.exe")
-    monkeypatch.setattr(_path_executable, "_WINDOWS", True)
     monkeypatch.setattr(shutil, "which", lambda name, **kwargs: str(planted))
     process = launch.return_value
     process.__enter__.return_value = process
@@ -74,17 +74,16 @@ def test_windows_git_ignores_checkout_and_prefers_native_program(launch, read, t
     assert process.communicate.call_args.kwargs["timeout"] > 0
 
 
+@mock.patch.object(_path_executable.signal, "SIGKILL", 9, create=True)
+@mock.patch.object(_path_executable.os, "killpg", new_callable=mock.Mock, create=True)
+@mock.patch.object(_path_executable, "_WINDOWS", False)
 @mock.patch.object(subprocess, "Popen", autospec=True)
-def test_probe_timeout_stops_process_group(launch, monkeypatch):
+def test_probe_timeout_stops_process_group(launch, kill):
     """A stalled probe must trigger group cleanup before returning the absent verdict."""
-    monkeypatch.setattr(_path_executable, "_WINDOWS", False)
     process = launch.return_value
     process.__enter__.return_value = process
     process.pid = 42
     process.communicate.side_effect = [subprocess.TimeoutExpired(sys.executable, 4), (b"", b"")]
-    kill = mock.Mock(spec=["__call__"])
-    monkeypatch.setattr(_path_executable.os, "killpg", kill, raising=False)
-    monkeypatch.setattr(_path_executable.signal, "SIGKILL", 9, raising=False)
 
     assert codex_run_status.probe_status() == "absent"
     kill.assert_called_once_with(42, 9)

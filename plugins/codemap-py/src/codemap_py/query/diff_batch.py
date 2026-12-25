@@ -13,20 +13,10 @@ from pathlib import Path
 from codemap_py import query_state as state
 from codemap_py._process import checked_output
 
-# Transitional seam: exclusion rules live in codemap_py.scanner, but this
-# module still reaches them through the old bare-name ``_exclusions`` import
-# (bin/_exclusions.py, itself a shim onto codemap_py.scanner) via a
-# bin/-relative sys.path insert, the same route bin/scan-index used to take.
-# Every other import below is a direct package-internal import.
-# parents[3] not [2]: this file sits one level deeper than the pre-split query.py
-#: Plugin bin/ directory, added to sys.path so the _exclusions shim can be imported.
-_BIN = Path(__file__).resolve().parents[3] / "bin"
-if str(_BIN) not in sys.path:
-    sys.path.insert(0, str(_BIN))
-from .coverage import _cmd_coverage  # noqa: E402
-from .errors import _EXIT_BAD_INPUT, _EXIT_GENERIC, _die_json  # noqa: E402
-from .index_io import _GIT_TIMEOUT_S  # noqa: E402
-from .output import _collectible_test, _print, _pytest_command  # noqa: E402
+from .coverage import _cmd_coverage
+from .errors import _EXIT_BAD_INPUT, _EXIT_GENERIC, _die_json
+from .index_io import _GIT_TIMEOUT_S
+from .output import _collectible_test, _print, _pytest_command
 
 # Reverse-dependency count thresholds mapping a module to a blast-radius risk tier.
 # Matches the develop plugin's convention so a diff-impact tier reads the same as the
@@ -132,6 +122,10 @@ def _git_diff_line_ranges(base: str, path: str, project_root: Path | None = None
     skipped. Any git failure yields an empty list — the caller then treats every symbol
     in the file as potentially changed rather than crashing.
 
+    The flags switch off every user setting that replaces, colours, converts or merges hunks (``diff.external``,
+    ``color.ui``, a ``textconv`` driver, ``diff.interHunkContext``): each of them made the headers unreadable or
+    moved their line numbers. Path prefixes are never read here, so ``diff.noprefix`` needs no flag.
+
     Args:
         base: git ref or range to diff against.
         path: project-relative file path to inspect.
@@ -139,7 +133,8 @@ def _git_diff_line_ranges(base: str, path: str, project_root: Path | None = None
     """
     if base.startswith("-"):
         return []
-    cmd = ["git", "diff", "--unified=0", base, "--", path]
+    stable = ["--no-ext-diff", "--no-textconv", "--no-color", "--inter-hunk-context=0"]
+    cmd = ["git", "diff", *stable, "--unified=0", base, "--", path]
     try:
         out = checked_output(cmd, cwd=project_root, timeout=_GIT_TIMEOUT_S).decode("utf-8", errors="replace")
     except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):

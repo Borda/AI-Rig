@@ -84,13 +84,13 @@ def _bind_rendered_handoff(tmp_path: Path, result_path: Path, **updates: Any) ->
 
     A `metadata` update is merged into the result metadata; every other keyword replaces a top-level result field.
     """
-    result = json.loads(result_path.read_text())
+    result = json.loads(result_path.read_text(encoding="utf-8"))
     result["metadata"]["challenge_table_contract_version"] = 2
     binding = json.loads((tmp_path / "final-handoff.validation.json").read_text())
     result["metadata"]["final_handoff"].update({key: binding[key] for key in BINDING_KEYS})
     result["metadata"].update(updates.pop("metadata", {}))
     result.update(updates)
-    result_path.write_text(json.dumps(result))
+    result_path.write_text(json.dumps(result), encoding="utf-8")
 
 
 def _keep_advisory(advisory: dict) -> None:
@@ -232,7 +232,7 @@ def test_mixed_history_preserves_canonical_reconciliation(
     ("status", "outcome"),
     [
         pytest.param("fail", nullcontext(), id="claims-failure"),
-        pytest.param("pass", pytest.raises(SystemExit), id="claims-pass"),
+        pytest.param("pass", pytest.raises(SystemExit, match=r"^pass-with-failed-checks$"), id="claims-pass"),
     ],
 )
 def test_advisory_only_history_cannot_pass_completion(

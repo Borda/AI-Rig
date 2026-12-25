@@ -203,6 +203,15 @@ def run_tail(
     return code, list(tail)
 
 
+def _verdict(code: int, tail: list[str]) -> tuple[str, int]:
+    """Return the verdict line for a finished run and this script's exit code: ``1`` for a gate error, else ``0``."""
+    if code not in (0, 1):
+        return _GATE_ERROR.format(code=code), 1
+    if code == 0:
+        return _NOT_REPRODUCED, 0
+    return (_REPRODUCED, 0) if failure_reported(tail) else (_NO_SUMMARY, 1)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the repro and print the verdict.
 
@@ -236,14 +245,9 @@ def main(argv: list[str] | None = None) -> int:
     if tail:
         print("\n".join(tail))
     write_sentinel(_GATE_EXIT_SENTINEL, str(code))
-    if code not in (0, 1):
-        print(_GATE_ERROR.format(code=code))
-        return 1
-    if code == 1 and not failure_reported(tail):
-        print(_NO_SUMMARY)
-        return 1
-    print(_REPRODUCED if code else _NOT_REPRODUCED)
-    return 0
+    verdict, status = _verdict(code, tail)
+    print(verdict)
+    return status
 
 
 if __name__ == "__main__":

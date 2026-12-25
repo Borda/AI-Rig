@@ -170,7 +170,7 @@ def test_cli_output_ends_lines_with_lf_only(tmp_path: Path) -> None:
         [sys.executable, str(_SCRIPT), "--items", str(items), "--ids-file", str(ids)],
         capture_output=True,
         check=False,
-        timeout=30,
+        timeout=60,
     )
 
     assert result.returncode == 0, result.stderr

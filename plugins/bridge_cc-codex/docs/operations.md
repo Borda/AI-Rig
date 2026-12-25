@@ -102,6 +102,14 @@ For Claude foreground Bash, reserve:
 
 Synchronous skill/subagent callers use at most 230 seconds for advice/review or 470 seconds for implementation, with Bash `timeout` 595 seconds, never background Bash.
 
+The margin covers the bridge's own steps. On a busy machine they wait longer only while the call has time left, so the end of the call stays the same:
+
+- The `git status` before a write peer may take up to 30 seconds; time past 8 seconds is taken from the reserve between the soft budget and the hard cutoff, never from the soft budget.
+- The `git status` after a failed write peer and the lock on `health.jsonl` may take up to 30 seconds while the call has time left, otherwise 10 and 2 seconds.
+- The output of a finished peer is read for up to 60 seconds while it keeps arriving, or 10 seconds without any, and never past the peer's hard cutoff, except for a 2 second minimum.
+
+Budget rules:
+
 - Report an incompatible explicit budget rather than silently replacing it.
 - Other callers may use background Bash when the foreground cap cannot fit the call or independent work can continue.
 

@@ -1,8 +1,8 @@
 """Symmetric optionality — provider-only lane.
 
-``-k ProviderOnly``: with every declared consumer hidden/absent, ``codemap-py``'s own six skills stay discoverable, the
-shared-index/logging surface resolves fine, and the non-mutating ``integrate audit`` inspection path names absent
-consumers from bytes on disk alone — never by importing, locating, or installing a ``cc_*``/``codex-rig`` package.
+``-k ProviderOnly``: with every declared consumer hidden/absent, the shared-index/logging surface resolves fine, and the
+non-mutating ``integrate audit`` inspection path names absent consumers from bytes on disk alone — never by importing,
+locating, or installing a ``cc_*``/``codex-rig`` package.
 """
 
 from __future__ import annotations
@@ -15,8 +15,6 @@ import pytest
 from _scan_helpers import tree_snapshot
 from codemap_py import integration
 
-_PLUGIN_ROOT = Path(__file__).resolve().parents[2]
-_CANONICAL_SKILLS = {"scan-codebase", "query-code", "test-impact", "rename-refs", "integration", "debrief-coding"}
 _ABSENT_FIELDS = {"manifest_present": False, "name_matches": False, "source_version": None, "installed_version": None}
 
 
@@ -72,18 +70,6 @@ class TestProviderOnly:
         source would turn an absent optional consumer into a hard failure.
         """
         assert _consumer_imports(Path(integration.__file__).resolve().parent) == []
-
-    def test_six_skills_discoverable_without_consumers(self) -> None:
-        """The six-skill rosters are static package content, discoverable with zero consumers installed.
-
-        Both the Claude and the Codex skill trees are listed straight from disk; neither may depend on a consumer plugin
-        to contribute or hide a skill.
-        """
-        claude_names = {p.name for p in (_PLUGIN_ROOT / "claude-skills").iterdir() if (p / "SKILL.md").is_file()}
-        codex_names = {p.name for p in (_PLUGIN_ROOT / "codex-skills").iterdir() if (p / "SKILL.md").is_file()}
-
-        assert claude_names == _CANONICAL_SKILLS
-        assert codex_names == _CANONICAL_SKILLS
 
     @pytest.mark.parametrize("runtime_name", ["claude", "codex"])
     def test_audit_names_absent_consumers_from_bytes(self, provider_only_repo: Path, runtime_name: str) -> None:

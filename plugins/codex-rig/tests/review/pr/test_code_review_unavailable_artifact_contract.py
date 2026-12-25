@@ -1054,7 +1054,7 @@ class TestResultPathAnchors:
         """A result path outside the run directory is refused and no result is written in the run.
 
         A sibling directory path and a `../..` traversal must fail finalization so the finalizer never promotes a result
-        outside the run it was asked to finalize.
+        outside the run it was asked to finalize. The outcome names the refusal and says how to correct the path.
         """
         run_dir = tmp_path / ".reports" / "codex" / "code-review" / "run-001"
         run_dir.mkdir(parents=True)
@@ -1064,4 +1064,8 @@ class TestResultPathAnchors:
         returncode, outcome = _finalize(unavailable, anchor(tmp_path, unavailable.result_path))
 
         assert returncode != 0, outcome
+        assert [(error["step"], error["code"]) for error in outcome["errors"]] == [
+            ("write-result", "result-artifact-path-mismatch")
+        ]
+        assert "--artifact-path" in outcome["errors"][0]["hint"]
         assert not unavailable.result_path.exists()

@@ -52,9 +52,8 @@ def repositories(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
 
 
 @pytest.mark.integration
-@mock.patch.object(subprocess, "run", autospec=True, side_effect=subprocess.run)
 def test_pinned_head_coordinates_resolve_in_one_git_process(
-    spawned: mock.MagicMock, evidence: ModuleType, repositories: SimpleNamespace
+    evidence: ModuleType, repositories: SimpleNamespace
 ) -> None:
     """A passing receipt asks Git for its work-tree, HEAD, and tree answers in a single call.
 
@@ -69,7 +68,8 @@ def test_pinned_head_coordinates_resolve_in_one_git_process(
         "candidates": [{"sha": repositories.head, "disposition": "internal-only", "reason": "fixture"}],
     }
 
-    repository, expected, included = evidence._validate_scope(receipt, {"release_head": repositories.head})
+    with mock.patch.object(evidence, "run_bounded", autospec=True, side_effect=evidence.run_bounded) as spawned:
+        repository, expected, included = evidence._validate_scope(receipt, {"release_head": repositories.head})
 
     rev_parse_calls = [call for call in spawned.call_args_list if "rev-parse" in call.args[0]]
     assert len(rev_parse_calls) == 1

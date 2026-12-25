@@ -635,7 +635,9 @@ class TestChunkedCoordinator:
         result["metadata"]["challenge_table_contract_version"] = table_version
         _bind_handoff(tmp_path, candidate, result, handoff)
         _drop_parent_ledger(tmp_path)
-        monkeypatch.setattr(load_shared_validator().subprocess, "run", _chunk_diff_summary_stub(summary))
+        checker_globals = load_shared_validator().run_checker.__globals__
+        stub = _chunk_diff_summary_stub(summary, checker_globals["run_bounded"])
+        monkeypatch.setitem(checker_globals, "run_bounded", stub)
 
         _validate(tmp_path, candidate)
 
@@ -1463,14 +1465,15 @@ class TestLoopClosure:
         assert "| 1 |" not in rendered
 
 
-def _chunk_diff_summary_stub(summary: dict[str, Any]) -> Callable[..., subprocess.CompletedProcess[str]]:
-    """Build a `subprocess.run` stand-in that returns the validated child summary for `chunk_diff.py` only."""
-    real_run = subprocess.run
+def _chunk_diff_summary_stub(
+    summary: dict[str, Any], real_run: Callable[..., subprocess.CompletedProcess[bytes]]
+) -> Callable[..., subprocess.CompletedProcess[bytes]]:
+    """Build a `run_bounded` stand-in that returns the validated child summary for `chunk_diff.py` only."""
 
-    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
         """Supply the child summary from the checker boundary; run every other command for real."""
         if Path(command[1]).name == "chunk_diff.py":
-            return subprocess.CompletedProcess(command, 0, stdout=json.dumps(summary), stderr="")
+            return subprocess.CompletedProcess(command, 0, stdout=json.dumps(summary).encode(), stderr=b"")
         return real_run(command, **kwargs)
 
     return run
@@ -1798,7 +1801,8 @@ def _bind_real_chunk_run(
         for old in ("child-1", "child-2", "spawn-1", "spawn-2"):
             content = content.replace(old, f"{identity}-{old}")
         file.write_text(content, encoding="utf-8", newline="\n")
-    for file in (home / "sessions").glob("rollout-*.jsonl"):
+    # The new names match the pattern too, so the listing is complete before the first rename.
+    for file in sorted((home / "sessions").glob("rollout-*.jsonl")):
         file.rename(file.with_name(file.name.replace("child-", f"{identity}-child-")))
     manifest_path = review / "specialist-manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))

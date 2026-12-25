@@ -169,7 +169,7 @@ MEMORY.md has 200-line truncation limit. Three sub-checks:
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-MEMORY_FILE="$(python -I "$PLUGIN_ROOT/bin/resolve_memory_dir.py" 2>/dev/null)/MEMORY.md" # timeout: 10000
+MEMORY_FILE="$(python -I "$PLUGIN_ROOT/bin/resolve_memory_dir.py" 2>/dev/null)/MEMORY.md" # timeout: 45000
 if [ -f "$MEMORY_FILE" ]; then
     grep -nE '(v[0-9]+\.[0-9]+\.[0-9]+|as of [A-Z][a-z]+ 20[0-9]{2})' "$MEMORY_FILE" || echo "no stale pins found" # timeout: 5000
 else
@@ -181,7 +181,7 @@ fi
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-MEMORY_DIR="$(python -I "$PLUGIN_ROOT/bin/resolve_memory_dir.py" 2>/dev/null)";  # timeout: 10000
+MEMORY_DIR="$(python -I "$PLUGIN_ROOT/bin/resolve_memory_dir.py" 2>/dev/null)";  # timeout: 45000
 if [ -d "$MEMORY_DIR" ]; then
     find "$MEMORY_DIR" -maxdepth 1 -type f -name '*.md' ! -name MEMORY.md -print 2>/dev/null;  # timeout: 5000
 else

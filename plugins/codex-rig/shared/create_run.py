@@ -175,7 +175,7 @@ def _read_pr_number(source: Path, *, check_review_entry: bool) -> int:
 def _next_run_index(pr_directory: Path) -> int:
     """Validate existing promoted runs and return their numeric maximum plus one."""
     indexes: list[int] = []
-    for sibling in pr_directory.iterdir():
+    for sibling in sorted(pr_directory.iterdir()):
         claim_match = PROMOTION_CLAIM_ID.fullmatch(sibling.name)
         if not sibling.name.startswith("run-") and claim_match is None:
             continue

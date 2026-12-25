@@ -147,13 +147,13 @@ class TestArgs:
             cai.main(["--message-file", str(msg_file), "--files", str(tmp_path / "f.py")])
 
 
+@mock.patch.object(_path_executable, "_WINDOWS", True)
 @mock.patch.object(cai, "run_inherited", autospec=True, return_value=subprocess.CompletedProcess([], 0))
 def test_batch_git_quotes_path_separators(run: mock.Mock, msg_file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep an ampersand in a reviewed file name literal during both staging and the staged diff."""
     git = msg_file.parent / "tools" / "git.cmd"
     git.parent.mkdir()
     git.touch()
-    monkeypatch.setattr(_path_executable, "_WINDOWS", True)
     monkeypatch.setattr(shutil, "which", lambda name: str(git))
     monkeypatch.setenv("PATH", str(git.parent))
     monkeypatch.setenv("PATHEXT", ".cmd")

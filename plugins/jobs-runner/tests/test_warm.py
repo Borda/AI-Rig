@@ -4,14 +4,20 @@ from __future__ import annotations
 
 import base64
 import builtins
+import contextlib
+import gzip
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 from _jobs import approval, campaign, cli, experiments, files, ledger, lifecycle, locks, warm
@@ -21,9 +27,11 @@ from _jobs.drivers.modal import _LEAVE, _LEAVE_LINE
 from _jobs.drivers.remote import job_program
 from _jobs.model import Spec, deadline_of, experiment_name, inbox_of
 from _jobs.remote import supervisor
-from _jobs_fakes import NOW, STARTED_LINE, FakeClock, Machine
+from _jobs_fakes import NOW, STARTED_LINE, FakeClock, Machine, wait_until
 
 NAME = f"airig-{NOW + 3600}-abcdef"
+#: The quote of one ordinary job; an option after it makes it another one.
+_QUOTE = ("quote", "--provider", "modal", "--gpu", "T4", "--timeout", "900", "--cap-usd", "2", "--command", "true")
 _ON_LINUX_TOOLS = pytest.mark.skipif(
     os.name == "nt" or not all(shutil.which(name) for name in ("bash", "python3", "base64", "gunzip")),
     reason="the machine program is bash and python3 on a Linux machine",
@@ -105,26 +113,57 @@ def _asked(context: cli.Context, say: Callable, name: str, command: str = "pytho
     return request
 
 
+#: Something that happens to a machine or its record: it gets the context, the job's name and the clock.
+_Fault = Callable[[cli.Context, str, FakeClock], None]
+
+
+def _saved(**fields: object) -> _Fault:
+    """Return the fault that another process saved the record with these values."""
+    return lambda context, name, _time: ledger.save(context.base, {**ledger.load(context.base, name), **fields})
+
+
+def _overwritten(**fields: object) -> _Fault:
+    """Return the fault that the record's file holds these values, which nobody checked."""
+
+    def write(context: cli.Context, name: str, _time: FakeClock) -> None:
+        path = ledger.entry_path(context.base, name)
+        path.write_text(json.dumps({**ledger.load(context.base, name), **fields}), encoding="utf-8")
+
+    return write
+
+
+def _runs_in(*containers: str) -> _Fault:
+    """Return the fault that the provider now lists these containers for the machine."""
+    return lambda context, _name, _time: setattr(context.run, "containers", list(containers))
+
+
+def _removal_ordered(context: cli.Context, name: str, _time: FakeClock) -> None:
+    ledger.order_removal(context.base, name, "stopped")
+
+
+def _removal_failed(context: cli.Context, name: str, _time: FakeClock) -> None:
+    client = context.run
+    context.run = lambda argv, timeout, env: (1, "", "no answer\n") if "stop" in argv else client(argv, timeout, env)
+    cli.run(["stop", name], context)
+
+
+def _time_nearly_over(_context: cli.Context, _name: str, time_: FakeClock) -> None:
+    # The container started at once, so its own limit comes before the deadline in the name.
+    time_.at = NOW + 1800 - 30
+
+
+def _other_environment(context: cli.Context, name: str, time_: FakeClock) -> None:
+    scope = ledger.load(context.base, name)["scope"]
+    _saved(scope={**scope, "MODAL_ENVIRONMENT": "prod"})(context, name, time_)
+
+
 class TestApproval:
     """Every experiment is a question of its own, and none rents anything new."""
 
     def test_question_says_machine_waits_and_bills(self, context: cli.Context, say: Callable) -> None:
         """The first question names the waiting time; without the option it is not there."""
-        argv = [
-            "quote",
-            "--provider",
-            "modal",
-            "--gpu",
-            "T4",
-            "--timeout",
-            "900",
-            "--cap-usd",
-            "2",
-            "--command",
-            "true",
-        ]
-        _, plain = say(*argv)
-        _, kept = say(*argv, "--keep-warm", "300")
+        _, plain = say(*_QUOTE)
+        _, kept = say(*_QUOTE, "--keep-warm", "300")
 
         texts = [
             (context.base / "requests" / f"{_value(lines, 'REQUEST')}.question.txt").read_text(encoding="utf-8")
@@ -258,20 +297,7 @@ class TestApproval:
 
     def test_first_request_with_waiting_time_as_text_is_refused(self, context: cli.Context, say: Callable) -> None:
         """A stored waiting time of another type reads the same in the question and is still not launched."""
-        argv = [
-            "quote",
-            "--provider",
-            "modal",
-            "--gpu",
-            "T4",
-            "--timeout",
-            "900",
-            "--cap-usd",
-            "2",
-            "--command",
-            "true",
-        ]
-        _, lines = say(*argv, "--keep-warm", "300")
+        _, lines = say(*_QUOTE, "--keep-warm", "300")
         request = _value(lines, "REQUEST")
         _approve(context, request)
         path = context.base / "requests" / f"{request}.json"
@@ -361,7 +387,9 @@ class TestHandOver:
         assert "REFUSED=ended" not in lines
         assert experiments.newest(ledger.load(context.base, rented)).number == 2
 
-    @pytest.mark.parametrize("answer", ["", "AIRIG_OTHER"], ids=["nothing-said", "number-taken"])
+    @pytest.mark.parametrize(
+        "answer", [pytest.param("", id="nothing-said"), pytest.param("AIRIG_OTHER", id="number-taken")]
+    )
     def test_unclear_answer_is_never_a_success(
         self, answer: str, context: cli.Context, say: Callable, rented: str
     ) -> None:
@@ -399,64 +427,33 @@ class TestHandOver:
         assert not context.run.taken
 
     @pytest.mark.parametrize(
-        "fault",
+        ("fault", "said"),
         [
-            "stopped",
-            "unreleased",
-            "session",
-            "late",
-            "price",
-            "gpu",
-            "scope",
-            "secrets",
-            "damaged",
-            "no-timeout",
-            "no-container",
-            "two",
+            pytest.param(_removal_ordered, "REFUSED=ended", id="stopped"),
+            pytest.param(_saved(state="unreleased"), "REFUSED=ended", id="unreleased"),
+            pytest.param(_saved(session="s2"), "REFUSED=session", id="session"),
+            pytest.param(_time_nearly_over, "REFUSED=time-left", id="late"),
+            pytest.param(_saved(price_hour=9.0), "APPROVAL=changed", id="price"),
+            pytest.param(_saved(gpu="A100"), "APPROVAL=changed", id="gpu"),
+            pytest.param(_other_environment, "APPROVAL=changed", id="scope"),
+            pytest.param(_saved(secrets=["hf"]), "APPROVAL=changed", id="secrets"),
+            pytest.param(_overwritten(handed=[{"request": "x"}]), "REFUSED=damaged", id="damaged"),
+            pytest.param(_overwritten(timeout_s=0), "REFUSED=damaged", id="no-timeout"),
+            pytest.param(_runs_in(), "REFUSED=ended", id="no-container"),
+            pytest.param(_runs_in("ta-1", "ta-2"), "ERROR=modal lists 2", id="two"),
         ],
     )
     def test_machine_not_as_shown_takes_nothing(
-        self, fault: str, context: cli.Context, say: Callable, rented: str, time_: FakeClock
+        self, fault: _Fault, said: str, context: cli.Context, say: Callable, rented: str, time_: FakeClock
     ) -> None:
         """An ordered removal, another session, too little time or another price each refuse the hand-over."""
         request = _asked(context, say, rented)
-        entry = ledger.load(context.base, rented)
-        if fault == "stopped":
-            ledger.order_removal(context.base, rented, "stopped")
-        elif fault == "unreleased":
-            ledger.save(context.base, {**entry, "state": "unreleased"})
-        elif fault == "two":
-            context.run.containers = ["ta-1", "ta-2"]
-        elif fault == "session":
-            ledger.save(context.base, {**entry, "session": "s2"})
-        elif fault == "late":
-            # The container started at once, so its own limit comes before the deadline in the name.
-            time_.at = NOW + 1800 - 30
-        elif fault in ("price", "gpu", "scope", "secrets"):
-            other = {"price": ("price_hour", 9.0), "gpu": ("gpu", "A100"), "secrets": ("secrets", ["hf"])}
-            key, value = other.get(fault, ("scope", {**entry["scope"], "MODAL_ENVIRONMENT": "prod"}))
-            ledger.save(context.base, {**entry, key: value})
-        elif fault == "no-timeout":
-            path = ledger.entry_path(context.base, rented)
-            path.write_text(json.dumps({**entry, "timeout_s": 0}), encoding="utf-8")
-        elif fault == "damaged":
-            path = ledger.entry_path(context.base, rented)
-            path.write_text(json.dumps({**entry, "handed": [{"request": "x"}]}), encoding="utf-8")
-        else:
-            context.run.containers = []
+        fault(context, rented, time_)
 
         status, lines = say("launch", request)
 
         assert status == 2
-        said = {
-            **dict.fromkeys(("stopped", "unreleased", "no-container"), "REFUSED=ended"),
-            **dict.fromkeys(("price", "gpu", "scope", "secrets"), "APPROVAL=changed"),
-            **dict.fromkeys(("damaged", "no-timeout"), "REFUSED=damaged"),
-            "session": "REFUSED=session",
-            "late": "REFUSED=time-left",
-            "two": "ERROR=modal lists 2",
-        }
-        assert any(line.startswith(said[fault]) for line in lines)
+        assert any(line.startswith(said) for line in lines)
         assert not context.run.taken
 
     def test_job_not_kept_warm_takes_no_experiment(self, context: cli.Context, say: Callable) -> None:
@@ -503,7 +500,7 @@ class TestEnd:
             if time_.at >= NOW + 900 and "AIRIG_EXIT=0 " + rented + "\n" not in machine.output:
                 machine.output += f"AIRIG_EXIT=0 {rented}\n"
 
-        clock = lifecycle.Clock(now=lambda: time_.at, sleep=sleep)
+        clock = time_.clock(sleep)
         outcome = lifecycle.expire(context.base, driver, rented, clock)
 
         assert outcome.released
@@ -550,18 +547,7 @@ class TestEnd:
         request = _asked(context, say, rented, "python b.py", "--fetch", "out")
 
         def ran(number: str) -> None:
-            stream = _Stream()
-            log = supervisor.Log(stream, [], experiment_name(rented, int(number)))
-            folder = context.checkout / "remote"
-            (folder / "out").mkdir(parents=True)
-            (folder / "out" / "metric").write_text("0.5", encoding="utf-8")
-            here = Path.cwd()
-            os.chdir(folder)
-            try:
-                supervisor.send_results(["out"], log)
-            finally:
-                os.chdir(here)
-            machine.output += stream.data.decode() + f"AIRIG_EXIT=0 {experiment_name(rented, int(number))}\n"
+            machine.output += _packed(context.checkout, experiment_name(rented, int(number)))
 
         machine.on_take = ran
         _, first = say("launch", request)
@@ -590,6 +576,13 @@ class _Stream:
         """Do nothing: nothing is held back."""
 
 
+class _Output:
+    """A standard output of its own, whose bytes can be read back."""
+
+    def __init__(self) -> None:
+        self.buffer = _Stream()
+
+
 def _leave(inbox: Path, number: int, script: str, *outputs: str) -> str:
     """Hand one experiment over with the program that runs in the container."""
     payload = json.dumps({"script": supervisor.base64.b64encode(script.encode()).decode(), "outputs": list(outputs)})
@@ -597,7 +590,7 @@ def _leave(inbox: Path, number: int, script: str, *outputs: str) -> str:
         [sys.executable, "-I", "-c", _LEAVE_LINE, str(inbox), str(number), base64.b64encode(payload.encode()).decode()],
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=60,
         check=True,
     )
     return done.stdout.strip()
@@ -652,18 +645,21 @@ def warm_program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Ca
 @_ON_LINUX_TOOLS
 def test_real_machine_shares_setup_between_experiments(tmp_path: Path, warm_program: Callable) -> None:
     """The second experiment finds what the first one made, both send their files, and keys stay hidden in both."""
-    process = warm_program(
-        "mkdir -p out && echo ready > setup && echo 1 > out/m",
-        3,
-        HF_TOKEN="abcdefgh12345",  # noqa: S106 - a dummy
-    )
     inbox = tmp_path / "inbox"
-    until = time.monotonic() + 20
-    while not inbox.is_dir() and time.monotonic() < until:
-        time.sleep(0.05)
-    said = _leave(inbox, 2, 'cat setup && echo "$HF_TOKEN" && echo 2 > out/m && exit 4', "out")
+    # Each experiment waits for the hand-over it depends on, so nothing here hangs on how fast that is.
+    process = warm_program(
+        'until [ -e "$INBOX/2.json" ]; do sleep 0.1; done; mkdir -p out && echo ready > setup && echo 1 > out/m',
+        1,
+        seconds=100,
+        HF_TOKEN="abcdefgh12345",  # noqa: S106 - a dummy
+        INBOX=str(inbox),
+    )
+    assert wait_until(inbox.is_dir)
+    second = 'until [ -e told ]; do sleep 0.1; done; cat setup && echo "$HF_TOKEN" && echo 2 > out/m && exit 4'
+    said = _leave(inbox, 2, second, "out")
+    (tmp_path / "work" / "told").touch()
 
-    logs = process.communicate(timeout=40)[0].decode("utf-8")
+    logs = process.communicate(timeout=100)[0].decode("utf-8")
 
     assert said == "AIRIG_QUEUED"
     assert "ready\n[REDACTED]\n" in logs
@@ -673,20 +669,19 @@ def test_real_machine_shares_setup_between_experiments(tmp_path: Path, warm_prog
     assert logs.strip().endswith(f"AIRIG_EXIT=4 {NAME}")
     # Each archive went out once, under its experiment's name.
     assert logs.count("AIRIG_RESULT_BEGIN") == 2
-    for number in (1, 2):
-        folder = tmp_path / f"back-{number}"
-        files.unpack(logs, folder, experiment_name(NAME, number))
-        assert (folder / "out" / "m").read_text(encoding="utf-8").strip() == str(number)
+    back = [files.unpack(logs, tmp_path / f"back-{number}", experiment_name(NAME, number)) for number in (1, 2)]
+    assert back == [(["out/m"], [])] * 2
+    sent = [(tmp_path / f"back-{number}" / "out" / "m").read_text(encoding="utf-8").strip() for number in (1, 2)]
+    assert sent == ["1", "2"]
     assert _leave(inbox, 3, "true") == "AIRIG_CLOSED"
 
 
 @_ON_LINUX_TOOLS
 def test_real_machine_ends_at_its_time_limit(warm_program: Callable) -> None:
     """The waiting time never outlives the job's own limit, and an experiment past it is reported as timed out."""
-    began = time.monotonic()
-    logs = warm_program("sleep 30", 60, seconds=2).communicate(timeout=30)[0].decode("utf-8")
+    # Either wait, the job's or the one for a next experiment, would outlast this call.
+    logs = warm_program("sleep 100", 600, seconds=2).communicate(timeout=60)[0].decode("utf-8")
 
-    assert time.monotonic() - began < 20
     assert f"AIRIG_TIMED_OUT {NAME}.1" in logs
     assert f"AIRIG_TIMED_OUT {NAME}\n" in logs
 
@@ -708,23 +703,32 @@ def test_experiment_arriving_as_inbox_closes_still_runs(tmp_path: Path, monkeypa
     assert inbox.is_dir()
 
 
-def test_waiting_machine_never_outlives_job_time(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+@mock.patch.object(supervisor, "_run_script", autospec=True, return_value=(0, False))
+@mock.patch.object(supervisor, "_next_experiment", autospec=True, return_value=None)
+def test_waiting_machine_never_outlives_job_time(
+    next_experiment: mock.Mock, run_script: mock.Mock, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """A warm limit longer than what is left of the job is cut to that."""
-    asked: list[float] = []
-    monkeypatch.setattr(supervisor, "_run_script", lambda *_args: (0, False))
-    monkeypatch.setattr(supervisor, "_next_experiment", lambda _inbox, _number, seconds: asked.append(seconds))
     job = {"name": NAME, "script": "", "outputs": [], "inbox": str(tmp_path / "in"), "warm_s": 3600}
-    monkeypatch.setattr(supervisor.sys, "stdout", type("Out", (), {"buffer": _Stream()})())
+    monkeypatch.setattr(sys, "stdout", _Output())
 
     assert supervisor.run_warm({**job, "width": 100, "limit": 100}, [], 50) == (0, False)
-    assert asked[0] <= 50
+    _inbox, number, seconds = next_experiment.call_args.args
+    assert number == 2
+    assert seconds <= 50
+
+
+def _carried(keep_warm_s: int) -> str:
+    """Return the supervisor's source as the start command of a job carries it."""
+    program = job_program(Spec(NAME, "T4", 60, "true\n", keep_warm_s=keep_warm_s))
+    packed = re.search(r"echo (\S+) \| base64 -d \| gunzip", program)
+    assert packed is not None
+    return gzip.decompress(base64.b64decode(packed.group(1))).decode("utf-8")
 
 
 def test_pod_program_leaves_warm_part_out() -> None:
     """A provider that cannot be kept warm does not carry that code in its start command."""
-    size = [len(job_program(Spec(NAME, "T4", 60, "true\n", keep_warm_s=seconds))) for seconds in (0, 300)]
-
-    assert size[0] < size[1]
+    assert ["def run_warm(" in _carried(seconds) for seconds in (0, 300)] == [False, True]
 
 
 def test_folder_without_locks_hands_nothing_over(
@@ -982,12 +986,9 @@ def _packed(checkout: Path, owner: str, content: str = "0.5", *also: str) -> str
     (folder / "out").mkdir(parents=True)
     for name in ("metric", *also):
         (folder / "out" / name).write_text(content, encoding="utf-8")
-    here = Path.cwd()
-    os.chdir(folder)
-    try:
+    with pytest.MonkeyPatch.context() as here:
+        here.chdir(folder)
         supervisor.send_results(["out"], supervisor.Log(stream, [], owner))
-    finally:
-        os.chdir(here)
     return stream.data.decode() + f"AIRIG_EXIT=0 {owner}\n"
 
 
@@ -998,7 +999,7 @@ def _watchdog(context: cli.Context, name: str, time_: FakeClock, turn: Callable[
         time_.at += seconds
         turn()
 
-    clock = lifecycle.Clock(now=lambda: time_.at, sleep=sleep)
+    clock = time_.clock(sleep)
     return lifecycle.expire(context.base, make("modal", context.run), name, clock)
 
 
@@ -1082,9 +1083,23 @@ class TestResultOfNewestExperiment:
         assert {"EXPERIMENT=1", "RESULT=done", "EXIT=0", f"ENDED={why}", "RELEASE=verified"} <= set(lines)
         assert (Path(_value(lines, "FILES")) / "out" / "metric").read_text(encoding="utf-8") == "0.5"
 
-    @pytest.mark.parametrize("how", ["stop", "session", "deadline-unread", "sweep"])
+    @pytest.mark.parametrize(
+        ("how", "ended"),
+        [
+            pytest.param("stop", "stopped", id="stop"),
+            pytest.param("session", "session-ended", id="session"),
+            pytest.param("deadline-unread", "expired", id="deadline-unread"),
+            pytest.param("sweep", "gone", id="sweep"),
+        ],
+    )
     def test_saved_result_is_named_after_ordered_end(
-        self, how: str, context: cli.Context, say: Callable, time_: FakeClock, monkeypatch: pytest.MonkeyPatch
+        self,
+        how: str,
+        ended: str,
+        context: cli.Context,
+        say: Callable,
+        time_: FakeClock,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """What the watchdog saved while the machine waited is shown, though the removal itself read nothing."""
         name = _rent(context, say, "--fetch", "out")
@@ -1104,7 +1119,6 @@ class TestResultOfNewestExperiment:
 
         status, lines = say("wait", name)
 
-        ended = {"stop": "stopped", "session": "session-ended", "sweep": "gone"}.get(how, "expired")
         assert status == 0
         assert {"EXPERIMENT=1", "RESULT=done", "EXIT=0", f"ENDED={ended}", "RELEASE=verified"} <= set(lines)
         assert Path(_value(lines, "FILES")).is_dir()
@@ -1126,7 +1140,7 @@ class TestResultOfNewestExperiment:
 
         assert "NEXT=experiment" in say("wait", rented)[1]
 
-    @pytest.mark.parametrize("over", [False, True], ids=["machine-waits", "machine-ended"])
+    @pytest.mark.parametrize("over", [pytest.param(False, id="machine-waits"), pytest.param(True, id="machine-ended")])
     def test_record_without_experiments_names_none(
         self, over: bool, context: cli.Context, say: Callable, rented: str
     ) -> None:
@@ -1369,21 +1383,27 @@ class TestResultOfNewestExperiment:
         lines = ledger.closed_record(context.base, rented)["result_lines"]
         assert {"EXPERIMENT=2", "REQUEST=abcd1234", "EXIT=5"} <= set(lines)
 
-    @pytest.mark.parametrize("slow", [False, True], ids=["written-in-time", "written-late"])
+    @pytest.mark.parametrize("slow", [pytest.param(False, id="written-in-time"), pytest.param(True, id="written-late")])
     def test_removal_by_watchdog_stores_result(
         self, slow: bool, context: cli.Context, say: Callable, time_: FakeClock, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A waiter finds it from the first moment of the removal, or right after it when the disk was slow."""
         name, client = _rent(context, say, "--idle-stop", "900"), context.run
         client.ended(1, 6)
-        real, during = lifecycle._keep_output, []
-        if slow:
-            monkeypatch.setattr(lifecycle, "KEEP_WAIT_S", 0.01)
-            monkeypatch.setattr(lifecycle, "_keep_output", lambda *args: (time.sleep(0.2), real(*args))[1])
+        real, during, stopping = lifecycle._keep_output, [], threading.Event()
+
+        def late(*args: object) -> list[str]:
+            # The last argument is why the machine is ended: only that write is held back, until the stop is sent.
+            assert not args[-1] or stopping.wait(60)
+            return real(*args)
+
+        monkeypatch.setattr(lifecycle, "KEEP_WAIT_S", 0.01 if slow else 60)
+        monkeypatch.setattr(lifecycle, "_keep_output", late if slow else real)
 
         def answer(argv, timeout, env):
             if "stop" in argv:
                 during.append("EXIT=6" in ledger.load(context.base, name).get("result_lines", []))
+                stopping.set()
             return client(argv, timeout, env)
 
         context.run = answer
@@ -1464,7 +1484,7 @@ def test_sent_words_put_experiment_into_inbox(context: cli.Context, say: Callabl
         [sys.executable, *program[1:-3], str(inbox), *program[-2:]],
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=60,
         check=True,
     )
 
@@ -1491,36 +1511,42 @@ def test_inbox_closing_during_hand_over(
 
     monkeypatch.setattr(os, "link", link)
     monkeypatch.setattr(sys, "argv", ["-c", str(inbox), "2", base64.b64encode(b"{}").decode()])
-    try:
+    with contextlib.suppress(SystemExit):
         exec(_LEAVE, {})  # noqa: S102 - the program the container runs
-    except SystemExit:
-        pass
 
     assert capsys.readouterr().out.split() == ["AIRIG_CLOSED" if moment == "before" else "AIRIG_UNSURE"]
     assert (tmp_path / "inbox.closed" / "2.json").exists() is (moment == "after")
 
 
 @pytest.fixture
-def run_warm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., tuple[tuple[int, bool], str]]:
+def machine_time(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
+    """Give the machine a clock that moves only when it sleeps, so nothing depends on how long a step took."""
+    clock = FakeClock(0)
+    monkeypatch.setattr(supervisor, "time", SimpleNamespace(monotonic=lambda: clock.at, sleep=clock.clock().sleep))
+    return clock
+
+
+@pytest.fixture
+def run_warm(
+    machine_time: FakeClock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Callable[..., tuple[tuple[int, bool], str]]:
     """Run a job kept warm in a folder of its own, and return how it ended and what its machine printed."""
-    monkeypatch.setattr(supervisor, "POLL_S", 0.01)
     monkeypatch.chdir(tmp_path)
-    job = {"name": NAME, "script": "", "outputs": [], "inbox": str(tmp_path / "in"), "warm_s": 0.05}
+    job = {"name": NAME, "script": "", "outputs": [], "inbox": str(tmp_path / "in"), "warm_s": 5}
 
     def run(**more: object) -> tuple[tuple[int, bool], str]:
-        stream = _Stream()
+        output = _Output()
         with monkeypatch.context() as shown:
-            shown.setattr(supervisor.sys, "stdout", type("Out", (), {"buffer": stream})())
+            shown.setattr(sys, "stdout", output)
             ended = supervisor.run_warm({**job, "width": 100, "limit": 10_000, **more}, [], 50)
-        return ended, stream.data.decode()
+        return ended, output.buffer.data.decode()
 
     return run
 
 
-def test_inbox_is_closed_after_time_limit(run_warm: Callable, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+@mock.patch.object(supervisor, "_run_script", autospec=True, return_value=(124, True))
+def test_inbox_is_closed_after_time_limit(run_script: mock.Mock, run_warm: Callable, tmp_path: Path) -> None:
     """A machine that stops for its time limit takes nothing any more, so nothing is confirmed and then not run."""
-    monkeypatch.setattr(supervisor, "_run_script", lambda *_args: (124, True))
-
     assert run_warm()[0] == (124, True)
     assert _leave(tmp_path / "in", 2, "true") == "AIRIG_CLOSED"
 
@@ -1538,7 +1564,7 @@ def test_missing_inbox_ends_machine_like_closed_one(
 
 
 def test_later_experiment_gets_only_time_left(
-    run_warm: Callable, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    run_warm: Callable, machine_time: FakeClock, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Two experiments share the job's one time limit."""
     given: list[float] = []
@@ -1547,15 +1573,13 @@ def test_later_experiment_gets_only_time_left(
         given.append(seconds)
         if len(given) == 1:
             _hand_in(tmp_path / "in", 2)
-            time.sleep(0.3)
+            machine_time.at += 7
         return 0, False
 
     monkeypatch.setattr(supervisor, "_run_script", run)
     run_warm()
 
-    assert len(given) == 2
-    # Less than the time slept: a Windows clock moves in steps of about 16 ms, so it can measure a little too little.
-    assert given[0] - given[1] > 0.2
+    assert given == [50, 43]
 
 
 def _hand_in(inbox: Path, number: int, *outputs: str) -> None:
@@ -1595,12 +1619,12 @@ def test_archive_without_first_line_leaves_saved_log() -> None:
     assert files.strip_result(f"a step\n{logs}", NAME) == f"a step\n{logs}"
 
 
+@mock.patch.object(supervisor, "_run_script", autospec=True, return_value=(0, False))
 def test_uploaded_file_sent_back_by_first_experiment_is_not_called_old(
-    run_warm: Callable, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    run_script: mock.Mock, run_warm: Callable, tmp_path: Path
 ) -> None:
     """Nothing ran before the first experiment, so no earlier one left what it sends."""
     (tmp_path / "given").write_text("1", encoding="utf-8")
-    monkeypatch.setattr(supervisor, "_run_script", lambda *_args: (0, False))
 
     logs = run_warm(outputs=["given"])[1]
 
@@ -1608,13 +1632,13 @@ def test_uploaded_file_sent_back_by_first_experiment_is_not_called_old(
     assert files.notes(logs, experiment_name(NAME, 1)) == []
 
 
+@mock.patch.object(supervisor, "MAX_RESULT_FILES", new=6)
 def test_folder_too_large_to_compare_is_said(
     run_warm: Callable, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Files of unknown age are not passed off as new once the experiment has made the folder small enough to send."""
     out, runs = tmp_path / "out", []
     out.mkdir()
-    monkeypatch.setattr(supervisor, "MAX_RESULT_FILES", 6)
 
     def run(*_args: object) -> tuple[int, bool]:
         runs.append(1)
@@ -1720,22 +1744,6 @@ def test_unpacking_killed_in_middle_leaves_nothing_among_results(
     assert [item.name for item in folder.iterdir()] == ["metric"]
 
 
-class _Sent:
-    """Collects what the machine program prints about the results of a second experiment."""
-
-    def __init__(self, folder: Path, monkeypatch: pytest.MonkeyPatch, secret: str) -> None:
-        monkeypatch.chdir(folder)
-        self._stream = _Stream()
-        log = supervisor.Log(self._stream, [secret.encode()], f"{NAME}.2")
-        before = supervisor._stamps(["out"])
-        supervisor._name_old(before, ["out"], supervisor.send_results(["out"], log), log)
-
-    @property
-    def text(self) -> str:
-        """Return the printed lines."""
-        return self._stream.data.decode()
-
-
 def test_old_file_name_never_shows_secret(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A secret value in the name of an earlier file stays on the machine."""
     (tmp_path / "out").mkdir()
@@ -1757,12 +1765,14 @@ def test_withheld_file_is_not_named_as_brought_back(tmp_path: Path, monkeypatch:
     (tmp_path / "out" / "a").write_text("1", encoding="utf-8")
     (tmp_path / "out" / "b").write_text("hf_secretvalue", encoding="utf-8")
 
-    old = [
-        line
-        for line in _Sent(tmp_path, monkeypatch, "hf_secretvalue").text.splitlines()
-        if supervisor.RESULT_OLD in line
-    ]
+    monkeypatch.chdir(tmp_path)
+    stream = _Stream()
+    log = supervisor.Log(stream, [b"hf_secretvalue"], f"{NAME}.2")
+    before = supervisor._stamps(["out"])
 
+    supervisor._name_old(before, ["out"], supervisor.send_results(["out"], log), log)
+
+    old = [line for line in stream.data.decode().splitlines() if supervisor.RESULT_OLD in line]
     assert old == [f"{supervisor.RESULT_OLD} 1 out/a {NAME}.2"]
 
 
@@ -1778,19 +1788,21 @@ def test_time_left_is_told_without_start_time(known: str) -> None:
 class TestApprovalAfterFailedLaunch:
     """An approval whose experiment ran, runs or may run is never called unspent."""
 
-    @pytest.mark.parametrize("why", ["time", "order", "container"])
+    @pytest.mark.parametrize(
+        "fault",
+        [
+            pytest.param(_time_nearly_over, id="time"),
+            pytest.param(_removal_ordered, id="order"),
+            pytest.param(_runs_in("ta-2"), id="container"),
+        ],
+    )
     def test_confirmed_experiment_is_followed_not_refused(
-        self, why: str, context: cli.Context, say: Callable, rented: str, time_: FakeClock
+        self, fault: _Fault, context: cli.Context, say: Callable, rented: str, time_: FakeClock
     ) -> None:
         """Launching it again while it runs shows how it stands, whatever became of its machine."""
         request = _asked(context, say, rented)
         say("launch", request, "--wait-seconds", "0")
-        if why == "time":
-            time_.at = NOW + 1800 - 60
-        elif why == "order":
-            ledger.order_removal(context.base, rented, "stopped")
-        else:
-            context.run.containers = ["ta-2"]
+        fault(context, rented, time_)
 
         _, lines = say("launch", request, "--wait-seconds", "0")
 
@@ -1923,57 +1935,57 @@ class TestNextStep:
         assert ledger.load(context.base, name)["at"] == "ta-1"
         assert "REFUSED=restarted" in launched
 
-    @pytest.mark.parametrize("why", ["ordered", "late", "damaged"])
+    @pytest.mark.parametrize(
+        "fault",
+        [
+            pytest.param(_removal_failed, id="ordered"),
+            pytest.param(_time_nearly_over, id="late"),
+            pytest.param(_overwritten(timeout_s="x"), id="damaged"),
+        ],
+    )
     def test_machine_that_takes_none_is_to_be_stopped(
-        self, why: str, context: cli.Context, say: Callable, rented: str, time_: FakeClock
+        self, fault: _Fault, context: cli.Context, say: Callable, rented: str, time_: FakeClock
     ) -> None:
         """After a stop that failed, near its end or with a damaged record, the answer is to stop it."""
-        client = context.run
-        if why == "ordered":
-            context.run = lambda argv, timeout, env: (
-                (1, "", "no answer\n") if "stop" in argv else client(argv, timeout, env)
-            )
-            say("stop", rented)
-        elif why == "late":
-            time_.at = NOW + 1800 - 60
-        else:
-            path = ledger.entry_path(context.base, rented)
-            path.write_text(json.dumps({**ledger.load(context.base, rented), "timeout_s": "x"}), encoding="utf-8")
+        fault(context, rented, time_)
 
         _, lines = say("wait", rented)
 
         assert "NEXT=experiment" not in lines
         assert "NEXT=stop" in lines
 
+    @mock.patch.object(files, "unpack", autospec=True, side_effect=OSError(28, "No space left on device"))
     def test_result_without_room_is_asked_for_again(
-        self, context: cli.Context, say: Callable, monkeypatch: pytest.MonkeyPatch
+        self, unpack: mock.Mock, context: cli.Context, say: Callable, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Files that could be kept nowhere come before a next experiment, which would be refused."""
         name = _rent(context, say, "--fetch", "out")
         context.run.output += _packed(context.checkout, f"{name}.1")
         real = Path.write_text
 
-        def full(*_args: object, **_more: object) -> None:
-            raise OSError(28, "No space left on device")
-
         def write(self: Path, *args: object, **more: object) -> object:
-            return (full if self.suffixes[-2:] == [".raw", ".log"] else real)(self, *args, **more)
+            if self.suffixes[-2:] == [".raw", ".log"]:
+                raise OSError(28, "No space left on device")
+            return real(self, *args, **more)
 
-        monkeypatch.setattr(files, "unpack", full)
         monkeypatch.setattr(Path, "write_text", write)
 
         _, lines = say("wait", name)
 
+        unpack.assert_called_once()
         assert {"FETCH=damaged", "NEXT=retry"} <= set(lines)
         assert "NEXT=experiment" not in lines
 
-    @pytest.mark.parametrize("answers", [[[], ["ta-1"]], [[], [], []]], ids=["empty-once", "just-rented"])
+    @pytest.mark.parametrize(
+        ("answers", "age_s"),
+        [pytest.param([[], ["ta-1"]], 900, id="empty-once"), pytest.param([[], [], []], 5, id="just-rented")],
+    )
     def test_empty_container_list_is_not_believed_at_once(
-        self, answers: list[list[str]], context: cli.Context, say: Callable, rented: str, time_: FakeClock
+        self, answers: list[list[str]], age_s: int, context: cli.Context, say: Callable, rented: str, time_: FakeClock
     ) -> None:
         """Neither one empty answer nor a list that may lag behind the rental ends a machine."""
         client = context.run
-        time_.at = NOW + (900 if len(answers) == 2 else 5)
+        time_.at = NOW + age_s
 
         def answer(argv, timeout, env):
             if "container" in argv and "list" in argv and answers:
@@ -2037,7 +2049,15 @@ class TestDamagedRecord:
 
         assert "damaged" not in ledger.load(context.base, rented)
 
-    @pytest.mark.parametrize("bad", [{"provider": 7}, {"handed": "x"}, {"price_hour": "cheap"}, {}], ids=str)
+    @pytest.mark.parametrize(
+        "bad",
+        [
+            pytest.param({"provider": 7}, id="provider-is-number"),
+            pytest.param({"handed": "x"}, id="experiments-are-text"),
+            pytest.param({"price_hour": "cheap"}, id="price-is-text"),
+            pytest.param({}, id="whole-record"),
+        ],
+    )
     def test_ordinary_job_keeps_files_and_result(
         self, bad: dict[str, object], context: cli.Context, say: Callable, time_: FakeClock
     ) -> None:
@@ -2056,7 +2076,14 @@ class TestDamagedRecord:
             _watchdog(context, name, time_)
             assert time_.at == began
 
-    @pytest.mark.parametrize("damaged", [["price_hour"], ["started"], True], ids=str)
+    @pytest.mark.parametrize(
+        "damaged",
+        [
+            pytest.param(["price_hour"], id="price"),
+            pytest.param(["started"], id="start"),
+            pytest.param(True, id="everything"),
+        ],
+    )
     def test_closed_record_with_older_mark_is_shown(self, damaged: object, context: cli.Context, say: Callable) -> None:
         """The mark names a field that is gone already; what is left was checked and is shown."""
         lines = ["RESULT=done", "EXIT=0"]

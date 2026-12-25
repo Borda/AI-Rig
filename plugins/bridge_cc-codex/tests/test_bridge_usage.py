@@ -535,13 +535,23 @@ class TestCallExport:
         assert "conflicting_duplicate_run" in {item["code"] for item in result["diagnostics"]}
 
 
-@pytest.mark.parametrize("field", ["verb", "status", "run_id", "direction"])
-def test_mismatched_report_cannot_replace_ledger_metrics(store: Path, field: str) -> None:
-    """A conflicting report remains visible even beyond the retention horizon."""
-    row = _current_row("run", report_path=".temp/bridge/result.json")
-    report = {**row, field: "other", "telemetry": {"attempts": []}}
-    if field in {"run_id", "direction"}:
-        del row[field]
+@pytest.mark.parametrize(
+    ("field", "in_ledger"),
+    [
+        pytest.param("verb", True, id="verb"),
+        pytest.param("status", True, id="status"),
+        pytest.param("run_id", False, id="run_id"),
+        pytest.param("direction", False, id="direction"),
+    ],
+)
+def test_mismatched_report_cannot_replace_ledger_metrics(store: Path, field: str, in_ledger: bool) -> None:
+    """A conflicting report remains visible even beyond the retention horizon.
+
+    The verb and status contradict the ledger row; the run id and direction are missing from that row.
+    """
+    current = _current_row("run", report_path=".temp/bridge/result.json")
+    report = {**current, field: "other", "telemetry": {"attempts": []}}
+    row = {key: value for key, value in current.items() if in_ledger or key != field}
     (store / "result.json").write_text(json.dumps(report), encoding="utf-8")
     _health(store, [row])
     result = bridge_usage.summarize([store.parents[1]])

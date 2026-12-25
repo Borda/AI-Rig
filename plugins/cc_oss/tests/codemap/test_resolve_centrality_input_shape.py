@@ -110,11 +110,11 @@ class TestMainExitCodes:
         monkeypatch.setattr("sys.stdin", io.StringIO(stdin_text))
         assert rc.main(["--files", "a.py"]) == 1
 
-    def test_error_object_is_never_stamped_as_a_map(self, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    @mock.patch("sys.stdin", new_callable=io.StringIO, initial_value='{"error": "index failed self-check"}')
+    def test_error_object_is_never_stamped_as_a_map(self, mock_stdin: io.StringIO, tmp_path) -> None:
         """With --map-dir an error object leaves the map empty, so the next --check does not reuse it."""
         index = tmp_path / "index.json"
         index.write_text("{}", encoding="utf-8")
-        monkeypatch.setattr("sys.stdin", io.StringIO('{"error": "index failed self-check"}'))
         stamp = rc.index_stamp(index)
         assert rc.main(["--map-dir", str(tmp_path), "--index", str(index), "--files", "a.py", "--stamp", stamp]) == 0
         assert not rc.maps_are_current(tmp_path, index, ["a.py"])

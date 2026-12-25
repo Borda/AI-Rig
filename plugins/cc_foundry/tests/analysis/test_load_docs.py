@@ -7,38 +7,15 @@ call sites depend on: byte-exact stdout, ``! BREAKING`` on stdout, and exit code
 
 from __future__ import annotations
 
-import importlib.util
 import sys
 from pathlib import Path
 from types import ModuleType
 
+import load_mode
+import load_shared_doc
 import pytest
 
 BIN_DIR = Path(__file__).resolve().parent.parent.parent / "bin"
-
-
-def _load(name: str) -> ModuleType:
-    """Import a ``bin/`` script by file name.
-
-    Args:
-        name: Script stem (e.g. ``load_mode``).
-
-    Returns:
-        The imported module.
-    """
-    if str(BIN_DIR) not in sys.path:
-        sys.path.insert(0, str(BIN_DIR))
-    spec = importlib.util.spec_from_file_location(name, BIN_DIR / f"{name}.py")
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-load_mode = _load("load_mode")
-load_shared_doc = _load("load_shared_doc")
 
 
 @pytest.fixture(name="fake_plugin")

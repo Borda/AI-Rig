@@ -93,6 +93,7 @@ The verb skills accept the bridge's task text and these caller-selected fields:
 - The range or commit is resolved at the start of every wave, files are packed by lines into groups, three groups run per call as one `--wave`, and the envelope adds `wave`, `waves`, `groups`, `partition_digest` and `skipped`.
 - A completed wave with later groups or skipped files reports `partial`, later waves pass `--expect-digest`, and the number of waves is not capped.
 - Files with no line count or no reviewable content (binary, `-diff`, an unusable name, a submodule, a changed file Git hides) are listed in `skipped` and reviewed by no group.
+- Listing the files may take 15 seconds plus a fifth of `--timeout-seconds` before the partition is refused. Time past 15 seconds is taken from the soft budget of that wave's scopes, at most a twelfth of it, and the envelope's `timeout_seconds` names the budget they had.
 
 For a large, separable review, start with a partition. Use explicit scopes to keep cross-file obligations together. A scope with a mismatched identity, malformed result or conflicting exit becomes an error row. Retain the other scopes’ findings and have the parent verify each uncovered obligation once before accepting the review.
 

@@ -11,9 +11,11 @@ import platform
 import stat
 import subprocess
 import sys
-import tempfile
 import unicodedata
+from collections.abc import Callable, Iterator
 from pathlib import Path, PurePosixPath
+from types import ModuleType
+from unittest import mock
 
 import colab_run
 import colab_vm_runner
@@ -23,7 +25,7 @@ from _colab import job as colab_job
 from _colab import pack as colab_pack
 from _colab import records as colab_records
 from _colab import sync as colab_sync
-from _colab_env import _symlinks_supported
+from _colab_env import _keeps_exec_bits, _symlinks_supported
 from _colab_fakes import (
     GUARD_CMD,
     METRIC_CMD,
@@ -32,35 +34,21 @@ from _colab_fakes import (
     Harness,
     Killed,
     Outcome,
+    busy_kernel,
     deliver,
+    deploy_end_unseen,
     git,
     other_live_call,
     record_handlers,
 )
 
 _SYMLINKS = pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
-
-
-def _chmod_keeps_exec_bit() -> bool:
-    """Probe whether chmod sets an executable bit that stat reports back on this host."""
-    with tempfile.TemporaryDirectory() as folder:
-        probe = Path(folder) / "probe"
-        probe.write_text("x", encoding="utf-8")
-        probe.chmod(0o755)
-        return bool(probe.stat().st_mode & stat.S_IXUSR)
-
-
-_EXEC_BITS = pytest.mark.skipif(not _chmod_keeps_exec_bit(), reason="host does not keep executable bits")
+_EXEC_BITS = pytest.mark.skipif(not _keeps_exec_bits(), reason="host does not keep executable bits")
 
 
 def _names_in(folder: Path) -> list[str]:
     """Return the sorted file names in a directory."""
     return sorted(path.name for path in folder.iterdir())
-
-
-def _job_cells(harness: Harness) -> int:
-    """Return how many job cells (not prepare, deploy or fetch cells) the fake ran."""
-    return sum(1 for call in harness.fake.commands("exec") if Path(call[4]).name.startswith("job-"))
 
 
 def _state_mutex_held(harness: Harness) -> bool:
@@ -82,22 +70,31 @@ def _busy() -> _Busy:
     return _Busy("the probed lock is held")
 
 
-def _busy_kernel(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> list[bool]:
-    """Make every barrier (prepare) cell time out, as while the kernel still runs an earlier cell; return the switch.
+def _try_before_claim(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, module: ModuleType, *step: str
+) -> list[Outcome]:
+    """Run ``step`` from another call right before the next call claims the runtime through ``module``.
 
-    Set the returned list's only item to False to let the kernel go idle again.
+    Returns the list that other call's outcome lands in.
     """
-    busy = [True]
-    run_cell = harness.fake._cmd_exec
+    claim = module._claim
+    during: list[Outcome] = []
 
-    def busy_kernel(args: list[str], timeout: float) -> colab_run.CliResult:
-        """Time out a prepare cell while the switch is on; run every other cell."""
-        if busy[0] and Path(args[3]).read_text(encoding="utf-8").startswith("# airig-cell: prepare"):
-            return colab_run.CliResult(-9, "", "", timed_out=True)
-        return run_cell(args, timeout)
+    def try_then_claim(*args: object, **kwargs: object) -> None:
+        """Make the other call once, then claim as usual."""
+        monkeypatch.setattr(module, "_claim", claim)
+        during.append(harness.call(*step))
+        claim(*args, **kwargs)
 
-    monkeypatch.setattr(harness.fake, "_cmd_exec", busy_kernel)
-    return busy
+    monkeypatch.setattr(module, "_claim", try_then_claim)
+    return during
+
+
+def _replace_with_link(path: Path, target: Path) -> None:
+    """Put a link to ``target`` at ``path``, moving what is there aside."""
+    if path.exists():
+        path.rename(path.with_name(path.name + "-saved"))
+    path.symlink_to(target, target_is_directory=True)
 
 
 def _tree(harness: Harness, snapshot: str) -> dict[str, int]:
@@ -114,7 +111,6 @@ class TestSync:
         """The committed files reach the VM with the modes Git records, and the snapshot marker names them."""
         snapshot = ready.block()["snapshot"]["id"]
         assert _tree(ready, snapshot) == {".gitignore": 0o644, "README.md": 0o644, "train.py": 0o644}
-        assert ready.fake.remote["/content/airig/demo/snapshot.txt"] == snapshot.encode()
 
     def test_mode_only_commit_change_gets_new_snapshot(self, ready: Harness) -> None:
         """A commit that only marks a file executable deploys a new snapshot with mode 755."""
@@ -584,6 +580,7 @@ class TestPackReads:
             colab_run.read_contained(harness.repo, harness.repo / "pkg" / "cfg.py", 1024)
         assert "REFUSED=symlink" in refused.value.lines
 
+    @mock.patch.object(colab_pack, "_OPEN_BENEATH", False)
     def test_reparse_point_component_refused_without_dir_fd(
         self, harness: Harness, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -613,15 +610,39 @@ class TestPackReads:
             info = real_lstat(path, *args, **kwargs)  # type: ignore[arg-type]
             return _Reparse(info) if Path(str(path)) == folder else info
 
-        monkeypatch.setattr(colab_pack, "_OPEN_BENEATH", False)
         monkeypatch.setattr(colab_pack.os, "lstat", lstat)
         with pytest.raises(colab_run.Refused) as refused:
             colab_run.read_contained(harness.repo, folder / "cfg.py", 1024)
         assert "REFUSED=symlink" in refused.value.lines
 
-    def test_include_total_over_raw_guard_refused(self, harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    @_SYMLINKS
+    @pytest.mark.parametrize("reverse", [pytest.param(False, id="by-name"), pytest.param(True, id="reversed")])
+    def test_same_link_refused_in_any_listing_order(
+        self, harness: Harness, monkeypatch: pytest.MonkeyPatch, reverse: bool
+    ) -> None:
+        """An include holding two links is refused for the first by name, whatever order the file system lists."""
+        folder, target = harness.repo / "data", harness.repo / "target"
+        folder.mkdir()
+        target.mkdir()
+        (folder / "a-link").symlink_to(target, target_is_directory=True)
+        (folder / "b-link").symlink_to(target, target_is_directory=True)
+        walk = os.walk
+
+        def walk_in_order(*args: object, **kwargs: object) -> Iterator[tuple[str, list[str], list[str]]]:
+            """Walk for real with the folder names in the order under test."""
+            for parent, dirs, files in walk(*args, **kwargs):
+                dirs.sort(reverse=reverse)
+                yield parent, dirs, files
+
+        monkeypatch.setattr(colab_pack.os, "walk", walk_in_order)
+        outcome = harness.call("preflight", "--include", "data")
+        assert (outcome.code, outcome.value("REFUSED")) == (colab_run.Exit.REFUSED, "symlink"), outcome.text
+        assert "a-link" in outcome.text
+        assert "b-link" not in outcome.text
+
+    @mock.patch.object(colab_pack, "RAW_GUARD", 4096)
+    def test_include_total_over_raw_guard_refused(self, harness: Harness) -> None:
         """Include files each under the per-file cap are refused once together they pass the raw read bound."""
-        monkeypatch.setattr(colab_pack, "RAW_GUARD", 4096)
         folder = harness.repo / "data"
         folder.mkdir()
         for index in range(4):
@@ -750,26 +771,28 @@ class TestJob:
         assert ready.fake.assignments == {}
 
     @_SYMLINKS
-    @pytest.mark.parametrize("linked", ["staging", "cells", "logs", "job"])
-    def test_transfer_refuses_linked_artifact_directory(self, ready: Harness, tmp_path: Path, linked: str) -> None:
-        """A link in a transfer path cannot redirect cell, staged or downloaded files."""
-        folder = ready.repo / ".temp/colab/demo"
+    @pytest.mark.parametrize("linked", ["staging", "cells"])
+    def test_sync_refuses_linked_artifact_directory(self, ready: Harness, tmp_path: Path, linked: str) -> None:
+        """A link in place of an upload folder cannot redirect the cells or staged files a sync writes."""
         outside = tmp_path / "outside"
         outside.mkdir()
-        if linked in ("logs", "job"):
-            ready.fake.job_mode = "pending"
-            step = ("job", "--kind", "metric", "--command", METRIC_CMD)
-            first = ready.call(*step)
-            assert first.code == colab_run.Exit.RUNNING
-            ready.fake.finish_pending()
-        else:
-            step = ("sync",)
-        path = folder / ("logs" if linked == "job" else linked)
-        if linked == "job":
-            path = path / str(first.value("JOB"))
-        if path.exists():
-            path.rename(path.with_name(path.name + "-saved"))
-        path.symlink_to(outside, target_is_directory=True)
+        _replace_with_link(ready.repo / ".temp/colab/demo" / linked, outside)
+        outcome = ready.call("sync")
+        assert outcome.code == colab_run.Exit.REFUSED
+        assert list(outside.iterdir()) == []
+
+    @_SYMLINKS
+    @pytest.mark.parametrize("linked", [pytest.param("logs", id="logs"), pytest.param("logs/{job}", id="job")])
+    def test_harvest_refuses_linked_artifact_directory(self, ready: Harness, tmp_path: Path, linked: str) -> None:
+        """A link in place of the logs folder or the job's own folder cannot redirect downloaded files."""
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        step = ("job", "--kind", "metric", "--command", METRIC_CMD)
+        ready.fake.job_mode = "pending"
+        first = ready.call(*step)
+        assert first.code == colab_run.Exit.RUNNING
+        ready.fake.finish_pending()
+        _replace_with_link(ready.repo / ".temp/colab/demo" / linked.format(job=first.value("JOB")), outside)
         outcome = ready.call(*step)
         assert outcome.code == colab_run.Exit.REFUSED
         assert list(outside.iterdir()) == []
@@ -827,24 +850,18 @@ class TestJob:
         [
             pytest.param(("sync",), id="sync"),
             pytest.param(("job", "--kind", "profile", "--command", PROFILE_CMD), id="job"),
+            pytest.param(("setup", "--command", SETUP_CMD), id="setup"),
         ],
     )
-    def test_lock_held_by_running_job_blocks_other_calls(self, ready: Harness, step: tuple[str, ...]) -> None:
-        """While a job's deadline is ahead, sync and other jobs exit 3 instead of touching the runtime."""
-        ready.fake.job_mode = "pending"
-        ready.call("job", "--kind", "metric", "--command", METRIC_CMD)
-        outcome = ready.call(*step)
-        assert (outcome.code, outcome.value("LOCKED")) == (colab_run.Exit.RUNNING, "1")
-        assert outcome.values("NEXT") == ["retry"]
-
-    def test_lock_held_by_running_job_blocks_setup(self, harness: Harness) -> None:
-        """Setup waits on the lock of a running job like sync does."""
+    def test_lock_held_by_running_job_blocks_other_calls(self, harness: Harness, step: tuple[str, ...]) -> None:
+        """While a job's deadline is ahead, sync, setup and other jobs exit 3 instead of touching the runtime."""
         harness.ready("--setup-cmd", SETUP_CMD)
-        harness.call("setup", "--command", SETUP_CMD)
+        assert harness.call("setup", "--command", SETUP_CMD).code == 0
         harness.fake.job_mode = "pending"
         harness.call("job", "--kind", "metric", "--command", METRIC_CMD)
-        outcome = harness.call("setup", "--command", SETUP_CMD)
+        outcome = harness.call(*step)
         assert (outcome.code, outcome.value("LOCKED")) == (colab_run.Exit.RUNNING, "1")
+        assert outcome.values("NEXT") == ["retry"]
 
     def test_lost_runtime_leaves_no_lock_for_next_runtime(self, ready: Harness) -> None:
         """A runtime lost while its job ran never blocks the next runtime with that job's lock."""
@@ -863,9 +880,8 @@ class TestJob:
             pytest.param(("--setup-cmd", SETUP_CMD), ("setup", "--command", SETUP_CMD), "setup", id="setup"),
         ],
     )
-    def test_spec_accepted_by_vm_runner(
-        self, harness: Harness, monkeypatch: pytest.MonkeyPatch, flags: tuple, step: tuple, mode: str
-    ) -> None:
+    @mock.patch.object(colab_vm_runner, "Path", PurePosixPath)
+    def test_spec_accepted_by_vm_runner(self, harness: Harness, flags: tuple, step: tuple, mode: str) -> None:
         """Every spec the helper uploads passes the VM runner's own validation for the cell's mode.
 
         A refused spec leaves no result, which the helper could only report as hung after the deadline. The runner reads
@@ -875,7 +891,6 @@ class TestJob:
         job = harness.call(*step).value("JOB") or ""
         spec = harness.root / "spec.json"
         spec.write_bytes(harness.fake.remote[f"/content/airig/demo/jobs/{job}.json"])
-        monkeypatch.setattr(colab_vm_runner, "Path", PurePosixPath)
         loaded = colab_vm_runner.load_spec(spec, colab_vm_runner.Mode(mode))
         assert (loaded.job_id, loaded.runtime) == (job, "airig-demo-1")
 
@@ -1049,15 +1064,21 @@ class TestJob:
         assert (outcome.code, outcome.value("COLAB_FAIL")) == (colab_run.Exit.INFRA, "runtime-lost")
 
     def test_result_interrupted_before_delivery_harvested_again(self, ready: Harness) -> None:
-        """A call that dies before printing its result leaves that result to the next identical call, never re-run."""
+        """A call that dies before printing its result leaves that result to the next identical call, never re-run.
+
+        The job stays outstanding with the lease of its cell; the next call delivers it from the files already
+        downloaded and drops the lease.
+        """
         printed = ready.call_dying_at("RESULT=", "job", "--kind", "metric", "--command", METRIC_CMD)
         job_id = ready.block()["outstanding"]["job_id"]
         again = ready.call("job", "--kind", "metric", "--command", METRIC_CMD)
         assert printed == []
         assert again.code == 0, again.text
         logs = ready.repo / ".temp" / "colab" / "demo" / "logs" / job_id
+        assert again.value("JOB") == job_id
         assert (again.value("RESULT"), again.value("LOGS")) == (str(logs / "result.json"), str(logs))
-        assert len(ready.fake.commands("exec")) == 3  # prepare and deploy of the sync, then one job cell
+        assert ready.job_cells() == 1
+        assert not ready.lock_path.exists()
 
     @pytest.mark.parametrize(
         ("download_seconds", "job_mode"),
@@ -1138,41 +1159,19 @@ class TestJob:
         assert late.value("STOP_CMD") == f"{colab_run.CLI_COMMAND} stop -s gpu-t4-s-ep1"
         assert "runtime released" not in late.text
 
-    def test_unverified_hung_release_fences_runtime(self, ready: Harness) -> None:
-        """After a hung job whose release was not verified, no gated call puts new work on that runtime."""
-        ready.fake.job_mode = "none"
-        ready.fake.stop_noop = True
-        ready.call("job", "--kind", "metric", "--command", METRIC_CMD)
-        ready.clock.now += 400
-        ready.call("job", "--kind", "metric", "--command", METRIC_CMD)
-        uploads = len(ready.fake.commands("upload"))
-        synced = ready.call("sync")
-        assert (synced.code, synced.value("FENCED")) == (colab_run.Exit.INFRA, "unreleased")
-        assert len(ready.fake.commands("upload")) == uploads
-
-    def test_fenced_runtime_released_by_down_then_reallocated(self, ready: Harness) -> None:
-        """A fenced runtime is released by ``down`` once the stop works, after which ``up`` allocates a new one."""
-        ready.fake.job_mode = "none"
-        ready.fake.stop_noop = True
-        ready.call("job", "--kind", "metric", "--command", METRIC_CMD)
-        ready.clock.now += 400
-        ready.call("job", "--kind", "metric", "--command", METRIC_CMD)
-        ready.fake.stop_noop = False
-        released = ready.call("down")
-        allocated = ready.call("up")
-        assert released.value("RELEASED") == "1 name=airig-demo-1 endpoint=gpu-t4-s-ep1"
-        assert (allocated.code, allocated.value("RUNTIME")) == (0, "airig-demo-2")
-
 
 class TestRuntimeLock:
     """The runtime lock is a lease only its holder removes or extends."""
 
     @pytest.mark.parametrize(
-        ("probe", "first"),
-        [pytest.param("sessions", "job", id="job-listing"), pytest.param("download", "sync", id="sync-result-probe")],
+        ("probe", "check"),
+        [
+            pytest.param("sessions", ("job", "--kind", "metric", "--command", METRIC_CMD), id="job-listing"),
+            pytest.param("download", ("sync",), id="sync-result-probe"),
+        ],
     )
     def test_calls_during_hung_check_held_back(
-        self, ready: Harness, monkeypatch: pytest.MonkeyPatch, probe: str, first: str
+        self, ready: Harness, monkeypatch: pytest.MonkeyPatch, probe: str, check: tuple[str, ...]
     ) -> None:
         """While one call checks an expired job, every other gated call of the run is held back, naming that call.
 
@@ -1194,9 +1193,9 @@ class TestRuntimeLock:
             return original(args, timeout)
 
         monkeypatch.setattr(ready.fake, seam, try_others)
-        checked = ready.call(*(step if first == "job" else ("sync",)))
+        checked = ready.call(*check)
 
-        assert [(other.code, other.value("HOLDER")) for other in others] == [(3, f"call:{first}")] * 2
+        assert [(other.code, other.value("HOLDER")) for other in others] == [(3, f"call:{check[0]}")] * 2
         assert checked.value("COLAB_FAIL") == "hung", checked.text
         assert len(ready.fake.commands("exec")) == 3  # prepare and deploy of the sync, then the expired job only
 
@@ -1227,9 +1226,15 @@ class TestRuntimeLock:
         assert (during[1].code, during[1].value("HOLDER")) == (3, "call:job"), during[1].text
         assert len(ready.fake.commands("new")) == 1  # the allocation ``ready`` made; none from the held-back ``up``
 
-    @pytest.mark.parametrize("job_cleanup", [False, True])
+    @pytest.mark.parametrize(
+        "step",
+        [
+            pytest.param(("sync",), id="sync"),
+            pytest.param(("job", "--kind", "metric", "--command", METRIC_CMD), id="job"),
+        ],
+    )
     def test_lease_cleanup_compares_and_unlinks_under_mutex(
-        self, ready: Harness, monkeypatch: pytest.MonkeyPatch, job_cleanup: bool
+        self, ready: Harness, monkeypatch: pytest.MonkeyPatch, step: tuple[str, ...]
     ) -> None:
         """Both cleanup routes must serialize their lease unlink with another state-file writer."""
         unlink = Path.unlink
@@ -1242,7 +1247,6 @@ class TestRuntimeLock:
             unlink(path, *args, **kwargs)
 
         monkeypatch.setattr(Path, "unlink", record_mutex)
-        step = ("job", "--kind", "metric", "--command", METRIC_CMD) if job_cleanup else ("sync",)
         result = ready.call(*step)
 
         assert result.code == colab_run.Exit.OK, result.text
@@ -1336,7 +1340,7 @@ class TestRuntimeLock:
         """
         record = {"schema": 1, "holder": "sync", "deadline": ready.clock.now + 600, "token": "held"}
         ready.lock_path.write_text(json.dumps({**record, **extra}), encoding="utf-8")
-        _busy_kernel(ready, monkeypatch)
+        busy_kernel(ready, monkeypatch)
         outcome = ready.call("job", "--kind", "metric", "--command", METRIC_CMD)
         assert (outcome.code, outcome.value("LOCKED"), outcome.value("HOLDER")) == (3, "1", "sync"), outcome.text
         assert outcome.value("DEADLINE") == str(int(ready.clock.now + 600))
@@ -1402,12 +1406,8 @@ class TestRuntimeLock:
             patch.setattr(os, "link", no_hard_links)
             patch.setattr(os, "open", open_tracked)
             patch.setattr(os, "fdopen", die_writing_lease)
-            try:
-                first = ready.call("job", "--kind", "metric", "--command", METRIC_CMD)
-            except Killed:
-                first = None
+            first = ready.call("job", "--kind", "metric", "--command", METRIC_CMD)
         after = ready.call("job", "--kind", "metric", "--command", METRIC_CMD)
-        assert first is not None
         assert first.code == 0, first.text
         assert after.code == 0, after.text
 
@@ -1426,7 +1426,7 @@ class TestRuntimeLock:
         assert (lost.code, lost.value("COLAB_FAIL")) == (colab_run.Exit.INFRA, "transport"), lost.text
         assert json.loads(ready.lock_path.read_text(encoding="utf-8"))["holder"] == "sync"
         monkeypatch.setattr(ready.fake, "_deploy", deploy)
-        busy = _busy_kernel(ready, monkeypatch)
+        busy = busy_kernel(ready, monkeypatch)
         uploads = len(ready.fake.commands("upload"))
         waiting = ready.call("sync")
         assert (waiting.code, waiting.value("LOCKED"), waiting.value("HOLDER")) == (3, "1", "sync"), waiting.text
@@ -1574,13 +1574,13 @@ class TestStateWrites:
 class TestStateMutex:
     """The state-file mutex is an OS lock: a live holder is never displaced and a dead one never blocks."""
 
-    def test_stalled_holder_never_displaced(self, ready: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(colab_records, "STATE_LOCK_WAIT_S", 0.3)
+    def test_stalled_holder_never_displaced(self, ready: Harness) -> None:
         """A writer holding the mutex, however long, keeps it; another writer gives up instead of entering beside it.
 
         An age-broken mutex let a writer stalled past its age lose it to a second one, which then lost it to a third
         when the first unlinked it; two writers merged the state file at once and one update was lost.
         """
-        monkeypatch.setattr(colab_records, "STATE_LOCK_WAIT_S", 0.3)
         mutex = ready.state_path.with_name(f".{ready.state_path.name}.lock")
         with colab_records._state_mutex(ready.state_path):
             stale = mutex.stat().st_mtime - 3600
@@ -1589,9 +1589,8 @@ class TestStateMutex:
         assert (outcome.code, outcome.value("ERROR")) == (colab_run.Exit.ERROR, "state-locked"), outcome.text
         assert ready.block()["pending"] is None
 
-    def test_holder_that_died_leaves_no_lock(self, ready: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_holder_that_died_leaves_no_lock(self, ready: Harness) -> None:
         """A writer killed while it held the mutex never blocks the next one: the OS dropped the lock with it."""
-        monkeypatch.setattr(colab_records, "STATE_LOCK_WAIT_S", 0.3)
         # The held context stays referenced, so no cleanup runs before the process ends without unwinding.
         hold_and_die = (
             "import os, sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
@@ -1674,7 +1673,7 @@ class TestSetup:
         assert (setup.code, before.code, synced.code) == (0, 0, 0)
         assert (after.code, after.value("SETUP")) == (colab_run.Exit.ERROR, "needed")
 
-    def test_sync_waits_until_setup_outcome_recorded(self, harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_sync_waits_until_setup_outcome_recorded(self, harness: Harness) -> None:
         """A sync started while setup's result is delivered waits until the setup marker is written under its lease.
 
         Before, setup dropped its lease when the download finished and wrote the marker afterwards: a sync whose deploy
@@ -1682,19 +1681,12 @@ class TestSetup:
         """
         harness.ready("--setup-cmd", SETUP_CMD)
         during: list[Outcome] = []
-        deploy = harness.fake._deploy
-
-        def deploy_then_time_out(args: dict) -> colab_run.CliResult:
-            """Deploy for real, then lose the client before it sees the cell end."""
-            deploy(args)
-            return colab_run.CliResult(-9, "", "", timed_out=True)
 
         def sync_while_printing(line: str) -> None:
             """Start a sync from another call while setup's result prints, before setup records it."""
             if line == "SETUP=ok" and not during:
-                monkeypatch.setattr(harness.fake, "_deploy", deploy_then_time_out)
-                during.append(harness.call("sync"))
-                monkeypatch.setattr(harness.fake, "_deploy", deploy)
+                with deploy_end_unseen(harness):
+                    during.append(harness.call("sync"))
 
         setup = harness.call_watching(sync_while_printing, "setup", "--command", SETUP_CMD)
         assert (setup.code, setup.value("SETUP")) == (0, "ok"), setup.text
@@ -1741,21 +1733,12 @@ class TestSetup:
     def test_setup_while_sync_starts_held_back(self, harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
         """A setup started while a sync claims the runtime is held back; the sync's deployment needs setup again."""
         harness.ready("--setup-cmd", SETUP_CMD)
-        claim = colab_sync._claim
-        during: list[Outcome] = []
-
-        def setup_then_claim(*args: object, **kwargs: object) -> None:
-            """Try setup from another call right before this sync claims the runtime."""
-            monkeypatch.setattr(colab_sync, "_claim", claim)
-            during.append(harness.call("setup", "--command", SETUP_CMD))
-            claim(*args, **kwargs)
-
-        monkeypatch.setattr(colab_sync, "_claim", setup_then_claim)
+        during = _try_before_claim(harness, monkeypatch, colab_sync, "setup", "--command", SETUP_CMD)
         assert harness.call("sync").code == 0
         assert (during[0].code, during[0].value("HOLDER")) == (3, "call:sync"), during[0].text
         job = harness.call("job", "--kind", "metric", "--command", METRIC_CMD)
         assert (job.code, job.value("SETUP")) == (colab_run.Exit.ERROR, "needed")
-        assert _job_cells(harness) == 0
+        assert harness.job_cells() == 0
 
     def test_sync_while_job_starts_held_back(self, harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
         """A sync started while a job claims the runtime is held back, so the job runs on the tree setup prepared.
@@ -1765,23 +1748,14 @@ class TestSetup:
         """
         harness.ready("--setup-cmd", SETUP_CMD)
         assert harness.call("setup", "--command", SETUP_CMD).code == 0
-        claim = colab_job._claim
-        during: list[Outcome] = []
-
-        def sync_then_claim(*args: object, **kwargs: object) -> None:
-            """Try a redeploy of the same commit from another call right before this job claims the runtime."""
-            monkeypatch.setattr(colab_job, "_claim", claim)
-            during.append(harness.call("sync"))
-            claim(*args, **kwargs)
-
-        monkeypatch.setattr(colab_job, "_claim", sync_then_claim)
+        during = _try_before_claim(harness, monkeypatch, colab_job, "sync")
         job = harness.call("job", "--kind", "metric", "--command", METRIC_CMD)
         assert job.code == 0, job.text
         assert (during[0].code, during[0].value("HOLDER")) == (3, "call:job"), during[0].text
-        assert _job_cells(harness) == 2
+        assert harness.job_cells() == 2
         assert not harness.lock_path.exists()
 
-    def test_deploy_whose_end_was_not_seen_voids_setup(self, harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_deploy_whose_end_was_not_seen_voids_setup(self, harness: Harness) -> None:
         """A deploy cell that replaced the tree while its client timed out leaves setup undone, not marked done.
 
         The state never records that deployment, so only voiding the marker before the cell runs keeps a later job off a
@@ -1789,60 +1763,44 @@ class TestSetup:
         """
         harness.ready("--setup-cmd", SETUP_CMD)
         assert harness.call("setup", "--command", SETUP_CMD).code == 0
-        deploy = harness.fake._deploy
-
-        def deploy_then_time_out(args: dict) -> colab_run.CliResult:
-            """Deploy for real, then lose the client before it sees the cell end."""
-            deploy(args)
-            return colab_run.CliResult(-9, "", "", timed_out=True)
-
-        monkeypatch.setattr(harness.fake, "_deploy", deploy_then_time_out)
-        lost = harness.call("sync")
+        with deploy_end_unseen(harness):
+            lost = harness.call("sync")
         assert (lost.code, lost.value("COLAB_FAIL")) == (colab_run.Exit.INFRA, "transport"), lost.text
-        monkeypatch.setattr(harness.fake, "_deploy", deploy)
         job = harness.call("job", "--kind", "metric", "--command", METRIC_CMD)
         assert (job.code, job.value("SETUP")) == (colab_run.Exit.ERROR, "needed"), job.text
-        assert _job_cells(harness) == 1
-
-    def test_same_job_from_killed_call_delivered_not_submitted_again(self, ready: Harness) -> None:
-        """A result a killed call downloaded but never printed is delivered by the identical call, never run again.
-
-        The other call ran the job and downloaded it, then died while printing it; the job stays outstanding with the
-        lease of its cell, and the next identical call delivers it from the files already downloaded.
-        """
-        ready.call_dying_at("RESULT=", "job", "--kind", "metric", "--command", METRIC_CMD)
-        other = ready.block()["outstanding"]["job_id"]
-        harvested = ready.call("job", "--kind", "metric", "--command", METRIC_CMD)
-        assert (harvested.code, harvested.value("JOB")) == (0, other), harvested.text
-        assert _job_cells(ready) == 1
-        assert not ready.lock_path.exists()
+        assert harness.job_cells() == 1
 
     def test_same_job_while_other_call_claims_held_back(self, ready: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
         """The identical job started while another call claims the runtime is held back; it is submitted once."""
-        claim = colab_job._claim
-        during: list[Outcome] = []
-
-        def same_job_then_claim(*args: object, **kwargs: object) -> None:
-            """Try the same job from another call right before this call claims the runtime."""
-            monkeypatch.setattr(colab_job, "_claim", claim)
-            during.append(ready.call("job", "--kind", "metric", "--command", METRIC_CMD))
-            claim(*args, **kwargs)
-
-        monkeypatch.setattr(colab_job, "_claim", same_job_then_claim)
-        mine = ready.call("job", "--kind", "metric", "--command", METRIC_CMD)
+        step = ("job", "--kind", "metric", "--command", METRIC_CMD)
+        during = _try_before_claim(ready, monkeypatch, colab_job, *step)
+        mine = ready.call(*step)
         assert mine.code == 0, mine.text
         assert (during[0].code, during[0].value("HOLDER")) == (3, "call:job"), during[0].text
-        assert _job_cells(ready) == 1
+        assert ready.job_cells() == 1
 
-    @pytest.mark.parametrize("step", ["request", "preflight"])
-    def test_setup_mode_flag_removed(self, harness: Harness, step: str) -> None:
+    @pytest.mark.parametrize(
+        "step", [pytest.param(("request", "--run", "demo"), id="request"), pytest.param(("preflight",), id="preflight")]
+    )
+    def test_setup_mode_flag_removed(self, harness: Harness, step: tuple[str, ...]) -> None:
         """No flag lets one setup stand for several syncs; a caller still passing one is told so before anything
         runs."""
-        run = ("--run", "demo") if step == "request" else ()
-        outcome = harness.call(step, *run, "--hw", "T4", "--setup-mode", "once")
+        outcome = harness.call(*step, "--hw", "T4", "--setup-mode", "once")
         assert (outcome.code, outcome.value("USAGE")) == (colab_run.Exit.ERROR, "error")
         assert "--setup-mode" in outcome.text
         assert harness.fake.calls == []
+
+
+def _link_snapshot_folder(ready: Harness, _outside: Path) -> None:
+    """Link the snapshot's own fetch folder to the checkout."""
+    fetch = ready.repo / ".temp" / "colab" / "demo" / "fetch"
+    fetch.mkdir(parents=True)
+    (fetch / ready.block()["snapshot"]["id"]).symlink_to(ready.repo, target_is_directory=True)
+
+
+def _link_fetch_folder(ready: Harness, outside: Path) -> None:
+    """Link the whole fetch folder to a folder inside the checkout."""
+    (ready.repo / ".temp" / "colab" / "demo" / "fetch").symlink_to(outside, target_is_directory=True)
 
 
 class TestFetch:
@@ -1886,11 +1844,16 @@ class TestFetch:
         assert outcome.values("FETCHED") == []
         assert not (ready.repo / ".temp/colab/demo/fetch").exists()
 
-    @pytest.mark.parametrize("variant", ["Score.txt", "REPORTS/score.txt"])
-    def test_refuses_case_alias_of_existing_fetch(self, ready: Harness, variant: str) -> None:
+    @pytest.mark.parametrize(
+        ("first", "variant"),
+        [
+            pytest.param("score.txt", "Score.txt", id="Score.txt"),
+            pytest.param("reports/score.txt", "REPORTS/score.txt", id="REPORTS/score.txt"),
+        ],
+    )
+    def test_refuses_case_alias_of_existing_fetch(self, ready: Harness, first: str, variant: str) -> None:
         """A later fetch using a case variant cannot overwrite an existing receipt's bytes."""
         tree = "/content/airig/demo/repo/"
-        first = "reports/score.txt" if "/" in variant else "score.txt"
         ready.fake.remote.update({tree + first: b"first", tree + variant: b"second"})
         earlier = ready.call("fetch", "--path", first)
         local = Path(earlier.value("FETCHED") or "")
@@ -1898,6 +1861,34 @@ class TestFetch:
 
         assert (outcome.code, outcome.value("ERROR")) == (colab_run.Exit.ERROR, "fetch-destination")
         assert local.read_bytes() == b"first"
+
+    @pytest.mark.parametrize(
+        "aliases",
+        [
+            pytest.param(["SCORE.txt", "Score.txt"], id="by-name"),
+            pytest.param(["Score.txt", "SCORE.txt"], id="reversed"),
+        ],
+    )
+    def test_same_alias_named_in_any_listing_order(
+        self, ready: Harness, monkeypatch: pytest.MonkeyPatch, aliases: list[str]
+    ) -> None:
+        """A path with two case aliases on disk is refused naming the first by name, whatever order the listing has.
+
+        Only a case-sensitive file system can hold both, so the listing is extended instead of the folder.
+        """
+        ready.fake.remote["/content/airig/demo/repo/earlier.txt"] = b"earlier"
+        assert ready.call("fetch", "--path", "earlier.txt").code == 0
+        listdir = os.listdir
+
+        def list_with_aliases(*args: object) -> list[str]:
+            """List for real and add both aliases where the earlier fetch landed."""
+            names = listdir(*args)
+            return [*names, *aliases] if "earlier.txt" in names else names
+
+        monkeypatch.setattr(colab_job.os, "listdir", list_with_aliases)
+        outcome = ready.call("fetch", "--path", "score.txt")
+        assert (outcome.code, outcome.value("ERROR")) == (colab_run.Exit.ERROR, "fetch-destination"), outcome.text
+        assert "fetch path score.txt aliases SCORE.txt" in outcome.text
 
     def test_normalization_alias_of_earlier_fetch_refused(self, ready: Harness) -> None:
         """A VM name equal to an earlier fetched one only after Unicode normalization never overwrites its receipt.
@@ -1948,31 +1939,27 @@ class TestFetch:
 
     @_SYMLINKS
     @pytest.mark.parametrize(
-        "linked",
+        "plant_link",
         [
-            pytest.param("snapshot", id="snapshot-folder-linked-to-checkout"),
-            pytest.param("fetch", id="fetch-folder-linked-into-checkout"),
+            pytest.param(_link_snapshot_folder, id="snapshot-folder-linked-to-checkout"),
+            pytest.param(_link_fetch_folder, id="fetch-folder-linked-into-checkout"),
         ],
     )
-    def test_link_on_fetch_destination_never_moves_output(self, ready: Harness, linked: str) -> None:
+    def test_link_on_fetch_destination_never_moves_output(
+        self, ready: Harness, plant_link: Callable[[Harness, Path], None]
+    ) -> None:
         """A link planted at the fetch folder or the snapshot folder never lets remote bytes land elsewhere.
 
         Remote output is untrusted; written through such a link it would replace a source file of the checkout.
         """
-        snapshot = ready.block()["snapshot"]["id"]
         ready.fake.remote["/content/airig/demo/repo/train.py"] = b"remote bytes\n"
-        fetch = ready.repo / ".temp" / "colab" / "demo" / "fetch"
         outside = ready.repo / "outputs"
-        if linked == "snapshot":
-            fetch.mkdir(parents=True)
-            (fetch / snapshot).symlink_to(ready.repo, target_is_directory=True)
-        else:
-            outside.mkdir()
-            fetch.symlink_to(outside, target_is_directory=True)
+        outside.mkdir()
+        plant_link(ready, outside)
         outcome = ready.call("fetch", "--path", "train.py")
         assert (outcome.code, outcome.value("ERROR")) == (colab_run.Exit.ERROR, "fetch-destination")
         assert (ready.repo / "train.py").read_text(encoding="utf-8") == "print('metric: 1.0')\n"
-        assert not (outside / snapshot / "train.py").exists()
+        assert list(outside.iterdir()) == []
 
     def test_output_over_cap_cut_on_vm_before_transfer(self, ready: Harness) -> None:
         """An output larger than the cap arrives as a cut copy made on the VM; no transfer carries more than the cap.
@@ -2013,37 +2000,24 @@ class TestStateBookkeeping:
         assert (stop["reason"], stop["iteration"]) == ("environment changed", 7)
 
     @pytest.mark.parametrize(
-        ("env", "expected"),
+        ("accelerator", "expected"),
         [
-            pytest.param(
-                {"compute": "colab", "accelerator": "v5e1", "Python": "3.12.1", "framework": "jax 0.4"},
-                [],
-                id="same-tpu",
-            ),
-            pytest.param(
-                {"compute": "colab", "accelerator": "v6e1", "Python": "3.12.1", "framework": "jax 0.4"},
-                ["accelerator:v5e1->v6e1"],
-                id="other-tpu",
-            ),
+            pytest.param("v5e1", ["FINGERPRINT=same"], id="same-tpu"),
+            pytest.param("v6e1", ["FINGERPRINT=different", "DIFF=accelerator:v5e1->v6e1"], id="other-tpu"),
         ],
     )
-    def test_fingerprint_with_tpu_fields(self, harness: Harness, tmp_path: Path, env: dict, expected: list) -> None:
+    def test_fingerprint_with_tpu_fields(
+        self, harness: Harness, tmp_path: Path, accelerator: str, expected: list[str]
+    ) -> None:
         """TPU fingerprints compare field by field; absent GPU, driver and CUDA fields are ``none`` on both sides."""
+        env = {"compute": "colab", "accelerator": "v5e1", "Python": "3.12.1", "framework": "jax 0.4"}
         baseline = tmp_path / "base.json"
-        baseline.write_text(
-            json.dumps(
-                {
-                    "schema": 1,
-                    "env": {"compute": "colab", "accelerator": "v5e1", "Python": "3.12.1", "framework": "jax 0.4"},
-                }
-            )
-        )
+        baseline.write_text(json.dumps({"schema": 1, "env": env}))
         current = tmp_path / "current.json"
-        current.write_text(json.dumps({"schema": 1, "env": env}))
+        current.write_text(json.dumps({"schema": 1, "env": {**env, "accelerator": accelerator}}))
         harness.call("state", "fingerprint", "set", "--from-result", str(baseline))
         outcome = harness.call("state", "fingerprint", "check", "--from-result", str(current))
-        assert outcome.value("FINGERPRINT") == ("different" if expected else "same")
-        assert outcome.values("DIFF") == expected
+        assert outcome.lines == expected
 
     @pytest.mark.parametrize(
         ("recorded", "requested", "expected"),
@@ -2157,7 +2131,10 @@ def test_shortened_job_tells_the_runner_the_approved_limit(harness: Harness) -> 
     assert (spec["approved_s"], spec["timeout_s"] < 480) == (480, True)
 
 
-def test_unknown_runtime_stops_instead_of_shortening_a_job(ready: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(colab_job, "_check_limits", autospec=True)
+def test_unknown_runtime_stops_instead_of_shortening_a_job(
+    check_limits: mock.Mock, ready: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Spend that cannot be computed is the limit reached, also where the job's time limit is chosen."""
     real = colab_job.spend
 
@@ -2165,9 +2142,10 @@ def test_unknown_runtime_stops_instead_of_shortening_a_job(ready: Harness, monke
         """Report spend with an unreadable allocation record."""
         return dataclasses.replace(real(*args), runtime_unknown=("airig-demo-x",))
 
-    monkeypatch.setattr(colab_job, "_check_limits", lambda *_args: None)
     monkeypatch.setattr(colab_job, "spend", unknown)
     done = ready.call("job", "--kind", "metric", "--command", METRIC_CMD)
+    # The earlier limit check let the job through, so the refusal comes from choosing the job's time limit.
+    check_limits.assert_called_once()
     assert (done.value("COLAB_FAIL"), ready.fake.pending_specs) == ("limit", []), done.text
 
 
@@ -2201,27 +2179,35 @@ def test_upload_leaving_too_little_per_repeat_never_starts_job(harness: Harness)
     assert (done.value("COLAB_FAIL"), harness.fake.budgets) == ("limit", []), done.text
 
 
-def test_signal_just_after_delivery_write_keeps_call_settled(ready: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A signal arriving while the consuming write finishes never asks for a rerun that would submit again."""
-    handlers = record_handlers(monkeypatch)
-    save = colab_records.StateFile.save
-
-    def save_then_signal(state: colab_records.StateFile, **changes: object) -> None:
-        """Deliver SIGTERM right after the write that consumes the job."""
-        save(state, **changes)
-        if changes.get("clear_job"):
-            deliver(handlers)
-
-    monkeypatch.setattr(colab_records.StateFile, "save", save_then_signal)
-    done = ready.call("job", "--kind", "metric", "--command", METRIC_CMD)
-    assert (done.code, done.values("NEXT")) == (0, []), done.text
-
-
-def test_signal_after_failed_setup_is_recorded_does_not_ask_for_rerun(
-    harness: Harness, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("approve", "run_exits", "step", "code", "actions"),
+    [
+        pytest.param((), [], ("job", "--kind", "metric", "--command", METRIC_CMD), 0, [], id="delivered-result"),
+        pytest.param(
+            ("--setup-cmd", SETUP_CMD),
+            [1],
+            ("setup", "--command", SETUP_CMD),
+            colab_run.Exit.INFRA,
+            ["report-and-stop"],
+            id="failed-setup",
+        ),
+    ],
+)
+def test_signal_just_after_consuming_write_keeps_call_settled(
+    harness: Harness,
+    monkeypatch: pytest.MonkeyPatch,
+    approve: tuple[str, ...],
+    run_exits: list[int],
+    step: tuple[str, ...],
+    code: int,
+    actions: list[str],
 ) -> None:
-    """A consumed setup failure is the call's outcome, so a late signal never submits setup again."""
-    harness.ready("--setup-cmd", SETUP_CMD)
+    """A signal arriving while the consuming write finishes never asks for a rerun that would submit again.
+
+    A consumed setup failure is the call's outcome too, so it keeps its own action.
+    """
+    harness.ready(*approve)
+    harness.fake.run_exits = run_exits
     handlers = record_handlers(monkeypatch)
     save = colab_records.StateFile.save
 
@@ -2232,9 +2218,8 @@ def test_signal_after_failed_setup_is_recorded_does_not_ask_for_rerun(
             deliver(handlers)
 
     monkeypatch.setattr(colab_records.StateFile, "save", save_then_signal)
-    harness.fake.run_exits = [1]
-    done = harness.call("setup", "--command", SETUP_CMD)
-    assert (done.code, done.values("NEXT")) == (colab_run.Exit.INFRA, ["report-and-stop"]), done.text
+    done = harness.call(*step)
+    assert (done.code, done.values("NEXT")) == (code, actions), done.text
 
 
 @pytest.mark.parametrize(

@@ -25,10 +25,8 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import sys
-import tempfile
 from pathlib import Path
 
 # Isolated Python omits the script directory; restore it for sibling imports.
@@ -36,7 +34,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
-from dev_run_dir import write_atomic  # noqa: E402  # sibling bin/ script; atomic, link-safe sentinel writes
+from dev_run_dir import sentinel_path, write_atomic  # noqa: E402  # sibling script; link-safe writes
 
 #: Candidate module runs for the same dotted-module, ``::``, bare-function spelling as the original ``grep -oE``.
 _QNAME_RE = re.compile(r"[A-Za-z0-9_.]+")
@@ -82,17 +80,6 @@ def split_qname(arguments: str) -> tuple[str, str, str]:
     return "", "", ""
 
 
-def _sentinel_dir() -> Path:
-    """Return the session temp directory (never a hardcoded ``/tmp`` — absent on native Windows)."""
-    tmp_fallback = tempfile.gettempdir() if os.name == "nt" else "/tmp"  # noqa: S108 - shell default of ${TMPDIR:-/tmp}
-    return Path(os.environ.get("TMPDIR") or tmp_fallback)
-
-
-def _session_token() -> str:
-    """Return the sentinel session suffix; ``os.getppid()`` would name the calling shell, not the session."""
-    return os.environ.get("CSID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "shared"
-
-
 def main(argv: list[str] | None = None) -> int:
     """Resolve the codemap route plus target fields and persist them for later Bash calls.
 
@@ -125,8 +112,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"parse_target_qname: {exc}", file=sys.stderr)
         return 1
 
-    tmp = _sentinel_dir()
-    csid = _session_token()
     payload = {
         "codemap-query-kind": query_kind,
         "target-module": module,
@@ -134,11 +119,10 @@ def main(argv: list[str] | None = None) -> int:
         "target-qualified": qualified,
     }
     for name, value in payload.items():
-        sentinel = tmp / f"dev-fix-{name}-{csid}"
         try:
-            write_atomic(sentinel, value)
+            write_atomic(sentinel_path(f"dev-fix-{name}"), value)
         except OSError as exc:
-            print(f"parse_target_qname: cannot write {sentinel}: {exc}", file=sys.stderr)
+            print(f"parse_target_qname: cannot write dev-fix-{name}: {exc}", file=sys.stderr)
             return 1
 
     print(f"route={query_kind} module={module or '-'} fn={function or '-'} qualified={qualified or '-'}")

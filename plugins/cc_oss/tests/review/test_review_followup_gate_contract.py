@@ -58,7 +58,7 @@ def _seed_owned_contract(tmp_path: Path, session: str) -> Path:
         cwd=tmp_path,
         env=_env(tmp_path, session),
         check=True,
-        timeout=30,
+        timeout=60,
     )
     return tmp_path / ".temp/state/skill-contract.md"
 

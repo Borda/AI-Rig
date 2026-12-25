@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.42.2
+
+- **Two runs in one second stay apart**: research runs that start in the same second, `/research:run` campaigns included, now get separate run folders instead of sharing one.
+- **No endless wait on a named pipe or a slow helper**: the judge verdict check, the iteration scope check and the retro scan report a named pipe that sits where a run file belongs and stop, and the search for the latest run names the run it skipped. The judge's working-tree snapshot and the codemap check stop after 60 seconds without an answer and say so.
+- **Extreme values end with a reason**: `/research:fortify` reports extreme or deeply nested metric values with a failed-run marker or `! BLOCKED` instead of a traceback, and an infinite `SANDBOX_CPUS` or `SANDBOX_PIDS_LIMIT` falls back to the default quota instead of reaching Docker.
+- **Bridge found beside a damaged install**: one cached bridge version that cannot be read no longer hides a usable one, so the Codex steps are not skipped.
+
 ## 0.42.1
 
 - **Neutral judge brief**: `/research:judge` names the program file it pinned and hands Codex its top findings as unverified. A reply that only disputes one of them is shown under Codex Review and changes no count or verdict.

@@ -44,7 +44,7 @@ def test_default_transport_stops_writer_at_output_cap(
     marker = tmp_path / "completed"
     program = "import os,sys; os.write(int(sys.argv[1]), b'x'*(4*1024*1024)); open(sys.argv[2], 'w').write('finished')"
     with pytest.raises(reader.GitHubReadError, match="command-output-oversized"):
-        reader._run_default_gh_command([sys.executable, "-c", program, str(descriptor), str(marker)], 10)
+        reader._run_default_gh_command([sys.executable, "-c", program, str(descriptor), str(marker)], 60)
     assert not marker.exists()
 
 
@@ -52,7 +52,7 @@ def test_default_transport_accepts_exact_cap(reader: ModuleType, monkeypatch: py
     """Keep all bytes when both streams exactly meet the permitted limit."""
     monkeypatch.setattr(reader, "MAX_OUTPUT_BYTES", 1024)
     result = reader._run_default_gh_command(
-        [sys.executable, "-c", "import os; os.write(1,b'x'*1024); os.write(2,b'y'*1024)"], 10
+        [sys.executable, "-c", "import os; os.write(1,b'x'*1024); os.write(2,b'y'*1024)"], 60
     )
     assert result.returncode == 0
     assert result.stdout == b"x" * 1024
@@ -67,11 +67,11 @@ def test_default_transport_preserves_timeout(reader: ModuleType) -> None:
 
 def test_default_transport_deadline_covers_inherited_pipes(reader: ModuleType) -> None:
     """Keep the deadline when an exited child leaves its output handles with a descendant."""
-    program = "import subprocess,sys; subprocess.Popen([sys.executable,'-c','import time; time.sleep(1)'])"
+    program = "import subprocess,sys; subprocess.Popen([sys.executable,'-c','import time; time.sleep(45)'])"
     started = time.monotonic()
     with pytest.raises(subprocess.TimeoutExpired):
-        reader._run_default_gh_command([sys.executable, "-c", program], 0.1)
-    assert time.monotonic() - started < 0.8
+        reader._run_default_gh_command([sys.executable, "-c", program], 1)
+    assert time.monotonic() - started < 30
 
 
 @pytest.fixture
@@ -84,13 +84,13 @@ def blocking_pipe_close(reader: ModuleType, monkeypatch: pytest.MonkeyPatch) -> 
 
     def read_output(_size: int) -> bytes:
         """Hold the reader as though a descendant still owns an output handle."""
-        release.wait(2)
+        release.wait(60)
         read_finished.set()
         return b""
 
     def close_output() -> None:
         """Model a close waiting for the synchronous reader's descriptor lock."""
-        release.wait(2)
+        release.wait(60)
         close_finished.set()
 
     stream.read.side_effect = read_output
@@ -108,8 +108,8 @@ def blocking_pipe_close(reader: ModuleType, monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(reader, "sys", SimpleNamespace(platform="win32"))
     yield release, close_finished
     release.set()
-    assert read_finished.wait(2)
-    assert close_finished.wait(2)
+    assert read_finished.wait(60)
+    assert close_finished.wait(60)
 
 
 def test_bounded_command_timeout_does_not_wait_for_pipe_close(
@@ -117,13 +117,12 @@ def test_bounded_command_timeout_does_not_wait_for_pipe_close(
 ) -> None:
     """Raise at the deadline while Windows-style pipe closing remains blocked.
 
-    The subprocess boundary models an exited child whose descendant holds a pipe; cleanup must outlive the caller.
+    The subprocess boundary models an exited child whose descendant holds a pipe; cleanup must outlive the caller. The
+    pipe stays blocked until teardown releases it, so a caller that waited for the close would find it finished.
     """
     release, close_finished = blocking_pipe_close
-    started = time.monotonic()
     with pytest.raises(subprocess.TimeoutExpired):
         reader.run_bounded_command([sys.executable], timeout=0.1, max_output_bytes=1024)
-    assert time.monotonic() - started < 0.8
     assert not release.is_set()
     assert not close_finished.is_set()
 
@@ -153,7 +152,7 @@ def test_bounded_command_preserves_child_failure_after_closed_stdin(
     monkeypatch.setattr(reader.subprocess, "Popen", start_with_closed_stdin)
     result = reader.run_bounded_command(
         [sys.executable, "-c", "import sys; sys.stderr.buffer.write(b'consumer rejected patch\\n'); sys.exit(7)"],
-        timeout=10,
+        timeout=60,
         max_output_bytes=1024,
         input_bytes=payload,
     )

@@ -46,25 +46,6 @@ if _BIN_DIR not in sys.path:
 
 from _report_io import write_report  # noqa: E402
 
-#: Tool names treated as local work when bucketing time; unknown tools also fall into this bucket.
-_LOCAL_TOOLS = frozenset(
-    {
-        "Bash",
-        "Read",
-        "Edit",
-        "Write",
-        "Grep",
-        "Glob",
-        "TaskCreate",
-        "TaskUpdate",
-        "TaskList",
-        "ToolSearch",
-        "NotebookEdit",
-        "SendMessage",
-        "EnterPlanMode",
-        "ExitPlanMode",
-    }
-)
 #: Tool names that spawn a subagent and are bucketed as agent time.
 _AGENT_TOOLS = frozenset({"Task", "Agent"})
 #: Tool names that invoke a skill and are bucketed as skill time.
@@ -199,7 +180,7 @@ def iter_jsonl(path: Path) -> Iterator[dict]:
     """
     if not path.exists():
         return
-    with path.open() as fh:
+    with path.open(encoding="utf-8") as fh:
         for raw in fh:
             line = raw.strip()
             if not line:
@@ -364,37 +345,22 @@ def build_invocation_pairs(invocations_path: Path, *, end: float = float("inf"))
     return [p for p in pairs if p["wall_ms"] is not None]
 
 
-def resolve_agent_ms(row: dict, pairs: list[dict]) -> int:
-    """Return effective ms for an Agent/Task row, substituting bg pair on hit.
+def _resolve_agent_timing(row: dict, pairs: list[dict]) -> tuple[int, bool, dict | None]:
+    """Return duration, unresolved-join status and the matching invocation if available.
 
-    For ``duration_ms < _BG_THRESHOLD_MS`` (the run_in_background
-    false-zero case), look up a matching ``(agent, desc)`` pair in
-    ``pairs`` whose end-time is within ``±_BG_MATCH_WINDOW_S`` seconds
-    of the timings row's ts.  Returns the original ``duration_ms`` when
-    no pair matches.
-
-    Args:
-        row: a single timings.jsonl Task/Agent row.
-        pairs: output of ``build_invocation_pairs``.
-
-    Returns:
-        Effective wall-time ms.
+    A duration under ``_BG_THRESHOLD_MS`` is the false zero of a background spawn: the matching ``(agent, desc)`` pair
+    whose end lies within ``_BG_MATCH_WINDOW_S`` seconds of the row then supplies the real duration.
 
     Examples:
         >>> row = {"ts": "1970-01-01T00:00:10Z", "duration_ms": 50,
         ...        "args": "type=foundry:curator desc=Curator audit"}
         >>> pairs = [{"agent": "foundry:curator", "desc": "Curator audit batch",
         ...           "start": 0.0, "end": 10.0, "wall_ms": 10000}]
-        >>> resolve_agent_ms(row, pairs)
-        10000
-        >>> resolve_agent_ms({"ts": "1970-01-01T00:00:10Z", "duration_ms": 5000, "args": ""}, [])
-        5000
+        >>> _resolve_agent_timing(row, pairs)[:2]
+        (10000, False)
+        >>> _resolve_agent_timing({"ts": "1970-01-01T00:00:10Z", "duration_ms": 5000, "args": ""}, [])
+        (5000, False, None)
     """
-    return _resolve_agent_timing(row, pairs)[0]
-
-
-def _resolve_agent_timing(row: dict, pairs: list[dict]) -> tuple[int, bool, dict | None]:
-    """Return duration, unresolved-join status and the matching invocation if available."""
     raw = int(row.get("duration_ms") or 0)
     if raw >= _BG_THRESHOLD_MS:
         return raw, False, None

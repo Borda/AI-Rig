@@ -114,8 +114,8 @@ def _call(message_id: str, tokens: int = 100, **message: object) -> dict:
 
 
 def _dated_call(message_id: str, tokens: int = 100) -> dict:
-    """Construct an assistant call stamped just before analysis."""
-    recent = datetime.now(timezone.utc) - timedelta(seconds=1)
+    """Construct an assistant call one hour old, well inside every ``--since`` window used here."""
+    recent = datetime.now(timezone.utc) - timedelta(hours=1)
     return {**_call(message_id, tokens), "timestamp": recent.isoformat()}
 
 

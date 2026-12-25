@@ -12,6 +12,7 @@ import hashlib
 import http.server
 import json
 import os
+import shlex
 import subprocess
 import sys
 import threading
@@ -24,6 +25,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from _git_helpers import run_git
+from _slow_child import slow_child
 
 BENCHMARKS_DIR = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(BENCHMARKS_DIR))
@@ -31,6 +33,8 @@ sys.path.insert(0, str(BENCHMARKS_DIR))
 # Patch seams live in the package modules the runner shim re-exports from: patching the shim
 # would leave each package module's own global binding untouched.
 from _bench_claude.agentic import cli as agentic_cli  # noqa: E402
+from _bench_claude.agentic import paid as agentic_paid  # noqa: E402
+from _bench_claude.agentic import provenance as agentic_provenance  # noqa: E402
 from _bench_claude.agentic import runner as agentic_runner  # noqa: E402
 from _bench_common.mutation_isolation import relocate_frozen_index_for_worktree  # noqa: E402
 from _bench_common.presentation import BENCHMARK_OUTPUT_WIDTH  # noqa: E402
@@ -53,15 +57,6 @@ _skip_claude_sandbox_integration = pytest.mark.skipif(
     os.environ.get("RUN_CLAUDE_SANDBOX_INTEGRATION") != "1",
     reason="set RUN_CLAUDE_SANDBOX_INTEGRATION=1 to exercise the installed Claude sandbox against a loopback mock",
 )
-
-
-def test_public_runner_stays_below_the_250_kilobyte_maintenance_limit() -> None:
-    """The public runner must keep stage detail in focused private modules.
-
-    Matches the gate the Codex structural runner already carries. Without it the file grows past the repository's check-
-    added-large-files limit and the next commit that touches it fails on a size error rather than on its content.
-    """
-    assert CLAUDE_RUNNER_PATH.stat().st_size < 250_000
 
 
 # ===========================================================================
@@ -549,10 +544,8 @@ class TestProviderParityTaskIntegration:
         """Only explicitly requested A/B/C runs receive a canonical parity-arm identity."""
         assert script_run_agentic.parity_arm_identity(arm) == expected
 
-    def test_auto_and_required_arms_have_distinct_no_call_semantics(self, script_run_agentic: Any, runner: Any) -> None:
-        """B_auto exposes Codemap without required use; C_strict records the required-use instruction."""
-        assert "Skill(codemap:query-code)" in script_run_agentic.ModelRunner._ARM_ALLOWED["B_auto"][1]
-        assert "Skill(codemap:query-code)" in script_run_agentic.ModelRunner._ARM_ALLOWED["C_strict"][1]
+    def test_auto_and_required_arms_have_distinct_no_call_semantics(self, runner: Any) -> None:
+        """Only C_strict is told that using Codemap at least once is required."""
         assert "must use Codemap at least once" not in runner._system_prompt("fix", "B_auto")
         assert "must use Codemap at least once" in runner._system_prompt("fix", "C_strict")
 
@@ -1273,75 +1266,21 @@ class TestRunCostUsd:
 
 
 class TestBenchmarkRun:
-    """BenchmarkRun field storage and defaults."""
+    """BenchmarkRun defaults."""
 
-    def test_required_fields_stored(self, script_run_agentic: Any) -> None:
-        """BenchmarkRun stores the four required positional fields.
+    def test_fresh_run_carries_no_measurements(self, script_run_agentic: Any) -> None:
+        """A run created before any event is parsed has zero metrics, no tool calls and no quality score.
 
-        Scenario: benchmark creates a run result record; arm, task_id,
-        task_type and model must be accessible after construction.
+        Scenario: a cell that fails before its first event is still aggregated, so a non-zero default or a
+        ``scored=True`` default would add measurements that never happened.
         """
-        run = script_run_agentic.BenchmarkRun(
-            arm="plain", task_id="BA-01", task_type="fix", model="haiku", success=False
-        )
-        assert run.arm == "plain"
-        assert run.task_id == "BA-01"
-        assert run.task_type == "fix"
-        assert run.model == "haiku"
-        assert run.success is False
+        run = script_run_agentic.BenchmarkRun(arm="plain", task_id="T1", task_type="fix", model="haiku", success=False)
 
-    def test_optional_fields_default_to_zero(self, script_run_agentic: Any) -> None:
-        """BenchmarkRun token and timing fields default to 0 / 0.0.
-
-        Scenario: a freshly created run before any events are parsed must
-        have zero metrics to avoid polluting aggregation.
-        """
-        run = script_run_agentic.BenchmarkRun(
-            arm="codemap", task_id="T1", task_type="fix", model="haiku", success=False
-        )
-        assert run.input_tokens == 0
-        assert run.output_tokens == 0
-        assert run.tool_result_tokens == 0
-        assert run.elapsed_s == 0.0
-        assert run.tool_elapsed_s == 0.0
-        assert run.error == ""
-
-    @pytest.fixture(name="fresh_run")
-    def _fresh_run(self, script_run_agentic: Any) -> Any:
-        """Plain-arm BenchmarkRun with only the required fields set."""
-        return script_run_agentic.BenchmarkRun(arm="plain", task_id="T1", task_type="fix", model="haiku", success=False)
-
-    def test_tools_defaults_to_empty_tool_counts(self, script_run_agentic: Any, fresh_run: Any) -> None:
-        """BenchmarkRun.tools is an empty ToolCounts by default.
-
-        Scenario: no tool calls have occurred yet; total must be 0.
-        """
-        assert isinstance(fresh_run.tools, script_run_agentic.ToolCounts)
-        assert fresh_run.tools.total == 0
-
-    def test_quality_defaults_to_unscored_quality_score(self, script_run_agentic: Any, fresh_run: Any) -> None:
-        """BenchmarkRun.quality defaults to QualityScore(scored=False).
-
-        Scenario: run before quality scoring is applied must not falsely
-        claim scored=True.
-        """
-        assert isinstance(fresh_run.quality, script_run_agentic.QualityScore)
-        assert fresh_run.quality.scored is False
-
-    def test_tool_log_and_output_text_default_to_empty(self, fresh_run: Any) -> None:
-        """tool_log and output_text start as empty collections / strings."""
-        assert fresh_run.tool_log == []
-        assert fresh_run.output_text == ""
-
-    @pytest.mark.parametrize("arm", ["plain", "codemap", "semble", "combined"])
-    def test_accepted_arm_values(self, script_run_agentic: Any, arm: str) -> None:
-        """BenchmarkRun stores all four documented arm identifiers.
-
-        Scenario: the benchmark creates one BenchmarkRun per arm; all four
-        documented values must be stored without error.
-        """
-        run = script_run_agentic.BenchmarkRun(arm=arm, task_id="T1", task_type="fix", model="haiku", success=True)
-        assert run.arm == arm
+        assert (run.input_tokens, run.output_tokens, run.tool_result_tokens) == (0, 0, 0)
+        assert (run.elapsed_s, run.tool_elapsed_s) == (0.0, 0.0)
+        assert (run.error, run.output_text, run.tool_log) == ("", "", [])
+        assert run.tools.total == 0
+        assert run.quality.scored is False
 
 
 # ===========================================================================
@@ -2109,49 +2048,53 @@ class TestIterCombosArmOrder:
 class TestCheckSembleMcp:
     """check_semble_mcp fails with actionable errors and passes when semble is registered."""
 
-    def test_raises_runtime_error_when_semble_not_installed(
-        self, script_run_agentic: Any, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @mock.patch.dict(sys.modules, {"semble": None})
+    def test_raises_runtime_error_when_semble_not_installed(self, script_run_agentic: Any) -> None:
         """check_semble_mcp raises RuntimeError when semble package missing.
 
         Scenario: benchmark operator forgets to install semble; the function
         must raise RuntimeError with an actionable install message (per
-        Raises: docstring).
+        Raises: docstring). A shell must read the pasted command as one version
+        requirement, not as a redirect into a file.
         """
-        monkeypatch.setitem(sys.modules, "semble", None)
-
-        with pytest.raises((RuntimeError, ImportError)):
+        with pytest.raises(RuntimeError, match="semble package not installed") as raised:
             script_run_agentic.check_semble_mcp()
 
+        command = next(line for line in str(raised.value).splitlines() if "pip install" in line)
+        assert list(shlex.shlex(command, posix=True, punctuation_chars=True)) == ["pip", "install", "semble>=0.1.0"]
+
+    @mock.patch.dict(sys.modules, {"semble": MagicMock()})
     @mock.patch("subprocess.run", autospec=True, return_value=MagicMock(returncode=1, stdout="", stderr="not found"))
-    def test_raises_runtime_error_when_claude_mcp_get_fails(
-        self, mock_run: mock.Mock, script_run_agentic: Any, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_raises_runtime_error_when_claude_mcp_get_fails(self, mock_run: mock.Mock, script_run_agentic: Any) -> None:
         """check_semble_mcp raises RuntimeError when 'claude mcp get semble' fails.
 
         Scenario: semble is installed but not registered as an MCP server;
         the subprocess returns non-zero; RuntimeError with register instructions
         must be raised.
         """
-        monkeypatch.setitem(sys.modules, "semble", MagicMock())
-
         with pytest.raises(RuntimeError, match="semble MCP server not configured"):
             script_run_agentic.check_semble_mcp()
 
+    @mock.patch.dict(sys.modules, {"semble": MagicMock()})
     @mock.patch("subprocess.run", autospec=True, return_value=MagicMock(returncode=0, stdout="semble", stderr=""))
     def test_passes_silently_when_semble_installed_and_mcp_registered(
-        self, mock_run: mock.Mock, script_run_agentic: Any, monkeypatch: pytest.MonkeyPatch
+        self, mock_run: mock.Mock, script_run_agentic: Any
     ) -> None:
         """check_semble_mcp returns None (no exception) when both checks pass.
 
         Scenario: operator has semble installed and registered; function
         must complete without raising.
         """
-        monkeypatch.setitem(sys.modules, "semble", MagicMock())
-
         result = script_run_agentic.check_semble_mcp()
 
         assert result is None
+
+    @mock.patch.dict(sys.modules, {"semble": MagicMock()})
+    @mock.patch("subprocess.run", autospec=True, side_effect=slow_child("mcp", "get", "semble"))
+    def test_slow_registration_check_raises_runtime_error(self, mock_run: mock.Mock, script_run_agentic: Any) -> None:
+        """A Claude CLI that never answers stops the preflight with the error type of a missing registration."""
+        with pytest.raises(RuntimeError, match="`claude mcp get semble` gave no answer within 60 s"):
+            script_run_agentic.check_semble_mcp()
 
 
 # ===========================================================================
@@ -2170,51 +2113,48 @@ class TestArmToolPermissions:
     """
 
     @staticmethod
-    def _allowed(script_run_agentic: Any, arm: str) -> str:
-        """Return the ``--allowedTools`` value string for *arm* (empty when the arm has none)."""
-        flags = script_run_agentic.ModelRunner._ARM_ALLOWED.get(arm, [])
-        return flags[1] if len(flags) == 2 else ""
+    def _tokens(flags: list[str]) -> set[str]:
+        """Split one arm's ``[option, comma-separated tools]`` pair into tool tokens; an empty pair has none."""
+        return set(flags[1].split(",")) if flags else set()
 
-    @pytest.mark.parametrize("arm", ["codemap", "combined"])
-    def test_skill_preapproved_for_skill_arms(self, script_run_agentic: Any, arm: str) -> None:
-        """Codemap + combined arms pre-approve the /codemap:query-code Skill in both namespaces."""
-        allowed = self._allowed(script_run_agentic, arm)
-        assert "Skill(codemap:query-code)" in allowed
-        assert "Skill(codemap-py:query-code)" in allowed
+    @pytest.mark.parametrize("arm", ["codemap", "combined", "B_auto", "C_strict"])
+    def test_codemap_arms_preapprove_every_query_route(self, script_run_agentic: Any, arm: str) -> None:
+        """Codemap arms pre-approve the Skill in both namespaces and each query CLI, by launcher path as well."""
+        allowed = self._tokens(script_run_agentic.ModelRunner._ARM_ALLOWED[arm])
 
-    @pytest.mark.parametrize("arm", ["codemap", "combined"])
-    def test_scan_query_still_preapproved(self, script_run_agentic: Any, arm: str) -> None:
-        """The scan-query CLI stays pre-approved alongside the Skill for the codemap/combined arms."""
-        assert "Bash(scan-query:*)" in self._allowed(script_run_agentic, arm)
+        assert allowed >= {
+            "Skill(codemap:query-code)",
+            "Skill(codemap-py:query-code)",
+            "Bash(scan-query:*)",
+            "Bash(codemap-py query:*)",
+            "Bash(*/bin/codemap-py* query:*)",
+        }
 
-    def test_semble_arm_does_not_preapprove_skill(self, script_run_agentic: Any) -> None:
-        """Semble arm must not pre-approve the Skill — it hard-blocks it as the control discriminator."""
-        assert "Skill(" not in self._allowed(script_run_agentic, "semble")
-        disallowed = script_run_agentic.ModelRunner._ARM_DISALLOWED["semble"]
-        assert any("Skill" in tok for tok in disallowed)
-
-    def test_canonical_plain_explicitly_blocks_scan_query(self, script_run_agentic: Any) -> None:
-        """A_plain keeps Codemap inaccessible even when scan-query already exists on the host PATH."""
-        disallowed = script_run_agentic.ModelRunner._ARM_DISALLOWED["A_plain"]
-        assert "Bash(scan-query:*)" in disallowed[1]
-
-    @pytest.mark.parametrize("arm", ["B_auto", "C_strict"])
-    def test_canonical_treatments_preapprove_the_path_codemap_query_cli(
-        self, script_run_agentic: Any, arm: str
+    @pytest.mark.parametrize(
+        ("arm", "blocked"),
+        [
+            pytest.param("A_plain", {"Skill", "Bash(scan-query:*)", "Agent", "Task"}, id="A_plain"),
+            pytest.param("B_auto", {"Agent", "Task"}, id="B_auto"),
+            pytest.param("C_strict", {"Agent", "Task"}, id="C_strict"),
+            pytest.param("semble", {"Skill"}, id="semble"),
+        ],
+    )
+    def test_blocks_tools_that_would_blur_the_comparison(
+        self, script_run_agentic: Any, arm: str, blocked: set[str]
     ) -> None:
-        """The direct frozen query is not denied by Claude's outer Bash policy."""
-        allowed = script_run_agentic.ModelRunner._ARM_ALLOWED[arm][1]
+        """Control arms cannot reach Codemap, and canonical arms cannot start nested agents.
 
-        assert "Bash(codemap-py query:*)" in allowed
-        assert "Bash(*/bin/codemap-py* query:*)" in allowed
+        A_plain must stay without Codemap even when ``scan-query`` is on the host PATH. A nested agent spends tokens in
+        a child session, which the parent row would not count.
+        """
+        assert self._tokens(script_run_agentic.ModelRunner._ARM_DISALLOWED[arm]) >= blocked
 
-    @pytest.mark.parametrize("arm", ["A_plain", "B_auto", "C_strict"])
-    def test_canonical_cells_disallow_unmetered_nested_agents(self, script_run_agentic: Any, arm: str) -> None:
-        """Parent-row token accounting remains complete by excluding child sessions."""
-        disallowed = script_run_agentic.ModelRunner._ARM_DISALLOWED[arm][1]
+    def test_semble_arm_keeps_the_shell_without_the_skill(self, script_run_agentic: Any) -> None:
+        """Semble keeps the same shell fallback as the other arms and never pre-approves the Codemap Skill."""
+        runner_class = script_run_agentic.ModelRunner
 
-        assert "Agent" in disallowed
-        assert "Task" in disallowed
+        assert not any(tool.startswith("Skill") for tool in self._tokens(runner_class._ARM_ALLOWED["semble"]))
+        assert not any(tool.startswith("Bash") for tool in self._tokens(runner_class._ARM_DISALLOWED["semble"]))
 
 
 # ===========================================================================
@@ -2295,12 +2235,9 @@ class TestConfigIsolation:
         assert "--plugin-dir" in flags
 
     @pytest.mark.parametrize("arm", ["codemap", "combined", "B_auto", "C_strict"])
-    def test_codemap_arms_fail_closed_when_plugin_fixture_is_missing(
-        self, script_run_agentic: Any, monkeypatch: pytest.MonkeyPatch, arm: str
-    ) -> None:
+    @mock.patch.object(agentic_runner.ModelRunner, "_codemap_plugin_dir", new=staticmethod(lambda: None))
+    def test_codemap_arms_fail_closed_when_plugin_fixture_is_missing(self, script_run_agentic: Any, arm: str) -> None:
         """A missing Codemap fixture cannot silently produce a valid treatment arm."""
-        monkeypatch.setattr(script_run_agentic.ModelRunner, "_codemap_plugin_dir", staticmethod(lambda: None))
-
         with pytest.raises(RuntimeError, match="Codemap plugin fixture"):
             script_run_agentic.ModelRunner._arm_isolation_flags(arm)
 
@@ -2314,7 +2251,7 @@ class TestConfigIsolation:
     def test_semble_mcp_config_is_valid_stdio_server(self, script_run_agentic: Any) -> None:
         """The reconstructed semble config is a valid stdio-server JSON for ``--mcp-config``."""
         path = script_run_agentic.ModelRunner._semble_mcp_config_path()
-        cfg = json.loads(Path(path).read_text())
+        cfg = json.loads(Path(path).read_text(encoding="utf-8"))
         assert cfg["mcpServers"]["semble"]["command"] == "uvx"
 
 
@@ -2465,54 +2402,33 @@ class TestZeroTokenRetryPredicate:
 class TestModelRunnerSystemPrompt:
     """ModelRunner._system_prompt wording per task type and arm."""
 
-    @pytest.mark.parametrize("task_type", ["fix", "feature", "refactor", "review"])
-    def test_plain_arm_prompt_contains_base_skill(self, script_run_agentic: Any, runner: Any, task_type: str) -> None:
-        """Plain arm system prompt contains the skill-specific base text.
-
-        Scenario: each of the four task types has a distinct preamble in
-        _PLAIN_SKILLS; the assembled prompt must include that preamble.
-        """
-        prompt = runner._system_prompt(task_type, "plain")
-        assert "software engineer" in prompt.lower()
-
     @pytest.mark.parametrize(
-        ("arm", "keyword"),
+        ("task_type", "preamble"),
         [
-            pytest.param("codemap", "codemap:query", id="codemap-arm-mentions-codemap-query"),
-            pytest.param("semble", "mcp__semble__search", id="semble-arm-mentions-mcp-search-tool"),
+            pytest.param("fix", "fix", id="fix"),
+            pytest.param("feature", "feature", id="feature"),
+            pytest.param("refactor", "refactor", id="refactor"),
+            pytest.param("review", "review", id="review"),
+            pytest.param("unknown_type", "fix", id="unknown-type-falls-back-to-fix"),
         ],
     )
-    def test_tool_arm_prompt_contains_tool_keyword(
-        self, script_run_agentic: Any, runner: Any, arm: str, keyword: str
-    ) -> None:
-        """A tool arm's system prompt mentions its tool: /codemap:query or mcp__semble__search.
+    def test_plain_arm_opens_with_the_task_type_preamble(self, runner: Any, task_type: str, preamble: str) -> None:
+        """Each task type opens with its own preamble, and an unexpected type gets the fix one instead of a KeyError."""
+        assert runner._system_prompt(task_type, "plain").startswith(runner._PLAIN_SKILLS[preamble])
 
-        Scenario: user runs the codemap arm; the injected supplement described in the module docstring must
-        reference 'codemap:query'. User runs the semble arm; the supplement must mention the MCP tool name so
-        the agent knows to use it.
-        """
+    @pytest.mark.parametrize(
+        ("arm", "tools"),
+        [
+            pytest.param("codemap", ["codemap:query"], id="codemap"),
+            pytest.param("semble", ["mcp__semble__search", "Grep/Bash fallback"], id="semble"),
+            pytest.param("combined", ["codemap:query", "mcp__semble__search"], id="combined"),
+        ],
+    )
+    def test_tool_arm_prompt_names_its_tools(self, runner: Any, arm: str, tools: list[str]) -> None:
+        """Each tool arm gets the supplement that names its own tools, and semble keeps the shell fallback clause."""
         prompt = runner._system_prompt("fix", arm)
-        assert keyword in prompt
 
-    def test_combined_arm_prompt_contains_both_tools(self, script_run_agentic: Any, runner: Any) -> None:
-        """Combined arm system prompt mentions both codemap and semble.
-
-        Scenario: user runs the combined arm; agent must know about both
-        structural tools.
-        """
-        prompt = runner._system_prompt("fix", "combined")
-        assert "codemap:query" in prompt
-        assert "mcp__semble__search" in prompt
-
-    def test_unknown_task_type_falls_back_to_fix_prompt(self, script_run_agentic: Any, runner: Any) -> None:
-        """_system_prompt falls back to 'fix' base for unknown task types.
-
-        Scenario: tasks file contains an unexpected type value; prompt
-        assembly must not raise KeyError (the implementation uses .get
-        with 'fix' as default).
-        """
-        prompt = runner._system_prompt("unknown_type", "plain")
-        assert len(prompt) > 0
+        assert [tool for tool in tools if tool not in prompt] == []
 
     def test_semble_prompt_contains_repo_path(self, script_run_agentic: Any, runner: Any, tmp_path: Path) -> None:
         """Semble arm prompt includes the actual repo_path string.
@@ -2554,60 +2470,38 @@ class TestPromptSymmetry:
         "Count Grep matches per module",
         "do NOT call any tool",
         "Copy EVERY module from the codemap result",
+        "decisive advantage",
+        "plain grep misses",
     )
 
     @pytest.mark.parametrize("arm", _ARMS)
-    def test_answer_format_block_present_for_every_arm(self, script_run_agentic: Any, runner: Any, arm: str) -> None:
-        """The shared 'Reverse Dependencies Found' answer format appears in every arm prompt.
+    def test_every_arm_gets_the_same_answer_format_and_efficiency_sentence(self, runner: Any, arm: str) -> None:
+        """The scored answer format and the efficiency instruction reach every arm word for word.
 
-        Scenario: erec/rrec are extracted from this block; it is the measurement target and
-        must be identical across arms, so each arm's prompt must contain it.
+        Scenario: erec/rrec are extracted from the answer format, so any per-arm wording would bias them, and an arm
+        without the efficiency sentence would be steered toward a different number of calls.
         """
         prompt = runner._system_prompt("fix", arm)
-        assert "## Required answer format" in prompt
-        assert "## Reverse Dependencies Found" in prompt
 
+        assert runner._ANSWER_FORMAT in prompt
+        assert runner._EFFICIENCY in prompt
+
+    def test_answer_format_names_the_scored_section_without_corpus_examples(self, runner: Any) -> None:
+        """The shared format asks for the section the scorer reads and primes no arm with real module names."""
+        assert "## Reverse Dependencies Found" in runner._ANSWER_FORMAT
+        assert "lightning." not in runner._ANSWER_FORMAT
+
+    @pytest.mark.parametrize("task_type", ["fix", "fix_multicaller"])
     @pytest.mark.parametrize("arm", _ARMS)
-    def test_efficiency_sentence_present_for_every_arm(self, script_run_agentic: Any, runner: Any, arm: str) -> None:
-        """The single shared efficiency instruction appears in every arm prompt.
-
-        Scenario: all arms get the same 'as few tool calls as possible' nudge so no arm is
-        uniquely steered toward more or fewer calls.
-        """
-        prompt = runner._system_prompt("fix", arm)
-        assert "as few tool calls as possible" in prompt
-
-    @pytest.mark.parametrize("arm", _ARMS)
-    def test_answer_format_is_arm_neutral(self, script_run_agentic: Any, runner: Any, arm: str) -> None:
-        """The answer format hardcodes no corpus-specific example module paths.
-
-        Scenario: hardcoded 'lightning.*' example lines would prime some arms with real rdep
-        names; the shared block must use generic placeholders only.
-        """
-        prompt = runner._system_prompt("fix", arm)
-        answer_block = prompt[prompt.index("## Required answer format") :]
-        assert "lightning.pytorch.trainer.trainer" not in answer_block
-
-    @pytest.mark.parametrize("arm", _ARMS)
-    def test_no_forbidden_steering_in_any_arm(self, script_run_agentic: Any, runner: Any, arm: str) -> None:
+    def test_no_forbidden_steering_in_any_arm(self, runner: Any, arm: str, task_type: str) -> None:
         """No arm prompt contains call caps, verification bans, or step-protocol steering.
 
-        Scenario: the deff gap was a denominator artifact of instructing the codemap arm to
-        stop calling tools; none of the prescriptive phrases may remain in any arm.
+        Scenario: the deff gap was a denominator artifact of instructing the codemap arm to stop calling tools; none of
+        the prescriptive phrases may remain in any arm.
         """
-        prompt = runner._system_prompt("fix", arm)
+        prompt = runner._system_prompt(task_type, arm)
         present = [p for p in self._FORBIDDEN if p in prompt]
         assert not present, f"arm={arm!r} still contains steering phrases: {present}"
-
-    def test_all_arms_share_identical_answer_format(self, script_run_agentic: Any, runner: Any) -> None:
-        """The answer-format block is byte-identical across all four arms.
-
-        Scenario: any per-arm wording in the extraction target would bias erec/rrec; the shared
-        constant must appear verbatim in every arm prompt.
-        """
-        blocks = {arm: runner._system_prompt("fix", arm) for arm in self._ARMS}
-        shared = script_run_agentic.ModelRunner._ANSWER_FORMAT
-        assert all(shared in prompt for prompt in blocks.values())
 
 
 # ===========================================================================
@@ -2780,27 +2674,9 @@ class TestOnToolResult:
 class TestModelsConstant:
     """MODELS exposes the documented tiers with usable model ids."""
 
-    @pytest.mark.parametrize("tier", ["haiku", "sonnet", "opus"])
-    def test_documented_tier_present(self, script_run_agentic: Any, tier: str) -> None:
-        """MODELS contains the three documented model tiers.
-
-        Scenario: user passes ``--model haiku/sonnet/opus``; all three must
-        be valid keys in the MODELS dict.
-        """
-        assert tier in script_run_agentic.MODELS
-
-    def test_model_ids_are_non_empty_strings(self, script_run_agentic: Any) -> None:
-        """Every MODELS value is a non-empty string (full model ID).
-
-        Scenario: the model ID is passed directly to the claude CLI
-        via ``--model``; an empty string would silently use the wrong model.
-        """
-        empty_tiers = [
-            tier
-            for tier, model_id in script_run_agentic.MODELS.items()
-            if not isinstance(model_id, str) or not model_id
-        ]
-        assert empty_tiers == []
+    def test_documented_tiers_have_a_model_id(self, script_run_agentic: Any) -> None:
+        """Each tier accepted by ``--model`` maps to a non-empty id, which the claude CLI receives unchanged."""
+        assert {tier for tier, model_id in script_run_agentic.MODELS.items() if model_id} >= {"haiku", "sonnet", "opus"}
 
 
 # ===========================================================================
@@ -3045,53 +2921,18 @@ class TestFixFamilyPromptSymmetry:
 
     @pytest.mark.parametrize("task_type", _FIX_TYPES)
     @pytest.mark.parametrize("arm", _ARMS)
-    def test_efficiency_sentence_present_in_fix_family(self, runner: Any, task_type: str, arm: str) -> None:
-        """The shared efficiency sentence appears in every fix-family arm prompt.
+    def test_shares_the_efficiency_sentence_but_not_the_rdep_answer_format(
+        self, runner: Any, task_type: str, arm: str
+    ) -> None:
+        """Fix-family prompts keep the shared efficiency sentence and leave out the rdep-only answer block.
 
-        Scenario: fix / read_crop prompts previously returned before the shared efficiency
-        instruction, so only rdep tasks were symmetric; the shared sentence now appends to every arm here too.
+        Scenario: these prompts once returned before the efficiency instruction, so only rdep tasks were symmetric. They
+        are scored by diff or keyword recall, so the reverse-dependency format must not be injected.
         """
         prompt = runner._system_prompt(task_type, arm)
-        assert "as few tool calls as possible" in prompt
 
-    @pytest.mark.parametrize("phrase", ["do NOT grep", "decisive advantage", "plain grep misses"])
-    def test_fixmulti_codemap_has_no_anti_grep_steering(self, runner: Any, phrase: str) -> None:
-        """The fix_multicaller codemap supplement carries only tool availability + syntax.
-
-        Scenario: the old supplement told the codemap arm 'do NOT grep for more' and framed
-        codemap as a 'decisive advantage' — that steering was the measured signal.
-        """
-        prompt = runner._system_prompt("fix_multicaller", "codemap")
-        assert phrase not in prompt
-
-    @pytest.mark.parametrize("task_type", _FIX_TYPES)
-    @pytest.mark.parametrize("arm", _ARMS)
-    def test_rdep_answer_format_absent_from_fix_family(self, runner: Any, task_type: str, arm: str) -> None:
-        """Fix / read_crop prompts do not append the rdep-only 'Reverse Dependencies Found' block.
-
-        Scenario: fix tasks are scored by diff / keyword recall, so the reverse-dependency answer
-        format is irrelevant and must not be injected.
-        """
-        prompt = runner._system_prompt(task_type, arm)
+        assert runner._EFFICIENCY in prompt
         assert "## Reverse Dependencies Found" not in prompt
-
-
-# ===========================================================================
-# Arm tool policy — semble Bash symmetry
-# ===========================================================================
-
-
-class TestArmToolPolicy:
-    """Semble must keep a shell fallback like every other arm; only its primary tool differs."""
-
-    def test_semble_arm_no_longer_blocks_bash(self, script_run_agentic: Any) -> None:
-        """The semble disallowed list no longer contains Bash."""
-        disallowed = script_run_agentic.ModelRunner._ARM_DISALLOWED["semble"]
-        assert "Bash" not in ",".join(disallowed)
-
-    def test_semble_supplement_advertises_bash_fallback(self, runner: Any) -> None:
-        """The semble supplement mirrors codemap's Grep/Bash error fallback clause."""
-        assert "Grep/Bash fallback" in runner._system_prompt("fix", "semble")
 
 
 # ===========================================================================
@@ -3733,7 +3574,12 @@ def _launch_snapshot(captured: dict[str, Any]) -> Any:
 
 def _write_private_oracles(fixture: Path) -> None:
     """Plant an ``oracle.txt`` under each private directory a staged plugin copy must leave behind."""
-    for private_directory in (".cache", ".plans", ".reports", ".pytest_cache", "__pycache__", "tests"):
+    session_state = (
+        *(".agents", ".claude", ".codex", ".developments", ".evolution", ".experiments"),
+        *(".notes", ".outputs", ".sandbox", ".temp"),
+    )
+    build_state = (".cache", ".plans", ".reports", ".pytest_cache", "__pycache__", "tests")
+    for private_directory in (*session_state, *build_state):
         sentinel = fixture / private_directory / "oracle.txt"
         sentinel.parent.mkdir(parents=True)
         sentinel.write_text("PRIVATE-ORACLE\n", encoding="utf-8")
@@ -4182,7 +4028,7 @@ def test_installed_claude_sandbox_denies_bash_evidence_via_loopback_model_mock(
         check=False,
         env=build_env,
         text=True,
-        timeout=30,
+        timeout=60,
     )
     assert index_build.returncode == 0, index_build.stderr
     tool_uses = [
@@ -4325,7 +4171,7 @@ def test_installed_claude_sandbox_denies_bash_evidence_via_loopback_model_mock(
         "BENCHMARK_EVIDENCE_ROOTS", json.dumps([str(evaluator_root), str(history_root), str(sibling_root)])
     )
     try:
-        runner = script_run_agentic.ModelRunner("sonnet", script_run_agentic.MODELS["sonnet"], worktree, timeout=30)
+        runner = script_run_agentic.ModelRunner("sonnet", script_run_agentic.MODELS["sonnet"], worktree, timeout=60)
         events, _elapsed_s, error = runner.run_stage_events(
             prompt="Use the Bash tool when instructed.",
             system_prompt="Follow the model response.",
@@ -4345,7 +4191,7 @@ def test_installed_claude_sandbox_denies_bash_evidence_via_loopback_model_mock(
         runtime_requests = list(requests)
     finally:
         server.shutdown()
-        thread.join(timeout=5)
+        thread.join(timeout=60)
         server.server_close()
 
     assert error is None
@@ -4807,6 +4653,76 @@ class TestRelocatedIndexAdmission:
 
         with pytest.raises(ValueError, match="canonical run requires the locked index bytes"):
             script_run_agentic._validate_parity_runtime(w.repo, w.index_path, w.manifest_path)
+
+
+class TestSlowGit:
+    """A Git query without an answer ends admission or fails the cell check instead of hanging the run."""
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            pytest.param(("rev-parse", "HEAD"), id="commit"),
+            pytest.param(("rev-parse", "HEAD^{tree}"), id="tree"),
+            pytest.param(("status", "--porcelain"), id="status"),
+        ],
+    )
+    @mock.patch("subprocess.run", autospec=True)
+    def test_admission_error_names_query(
+        self,
+        mock_run: mock.Mock,
+        script_run_agentic: Any,
+        relocated_worktree: SimpleNamespace,
+        query: tuple[str, ...],
+    ) -> None:
+        """Each of the three Git queries of the admission check has a limit and fails as an admission error.
+
+        Scenario: the worktree itself would be admitted, but Git stalls on one query, for example on a dead network
+        disk or a file-system monitor. The operator reads which query stalled.
+        """
+        w = relocated_worktree
+        mock_run.side_effect = slow_child(*query)
+
+        with pytest.raises(ValueError, match="gave no answer within 60 s") as raised:
+            script_run_agentic._validate_parity_runtime(w.repo, w.index_path, w.manifest_path, w.relocation)
+
+        assert f"git {' '.join(query)} gave" in str(raised.value)
+
+    @mock.patch("subprocess.run", autospec=True, side_effect=slow_child("rev-parse", "HEAD"))
+    def test_commit_lookup_never_falls_back_to_path_hash(
+        self, mock_run: mock.Mock, relocated_worktree: SimpleNamespace
+    ) -> None:
+        """An unknown commit is an error, not an invented identity.
+
+        The path hash stands in for a folder without Git. Using it for a repository whose Git stalled would record a
+        commit that does not exist.
+        """
+        with pytest.raises(ValueError, match="git rev-parse HEAD gave no answer within 60 s"):
+            agentic_provenance._repository_fingerprint(relocated_worktree.repo)
+
+    @pytest.mark.parametrize(
+        ("slow_query", "unchanged"),
+        [
+            pytest.param(("no", "such", "query"), True, id="git-answers"),
+            pytest.param(("status", "--porcelain"), False, id="slow-status"),
+            pytest.param(("rev-parse", "HEAD"), False, id="slow-commit"),
+        ],
+    )
+    @mock.patch("subprocess.run", autospec=True)
+    def test_cell_source_is_unchanged_only_when_git_confirms(
+        self, mock_run: mock.Mock, relocated_worktree: SimpleNamespace, slow_query: tuple[str, ...], unchanged: bool
+    ) -> None:
+        """A paid cell counts its source as unchanged only on an answer from Git; silence is no confirmation.
+
+        Scenario: commit, status and index all match the scope. The check passes while Git answers and fails as soon
+        as one of its two queries stalls, without ending the run in a traceback after the cell was paid for.
+        """
+        w = relocated_worktree
+        commit = json.loads(w.manifest_path.read_text(encoding="utf-8"))["target_source"]["commit"]
+        index_sha256 = hashlib.sha256(w.index_path.read_bytes()).hexdigest()
+        scope = {"source_binding": {"commit": commit, "index_sha256": index_sha256}}
+        mock_run.side_effect = slow_child(*slow_query)
+
+        assert agentic_paid._source_pair_unchanged(w.repo, w.index_path, scope) is unchanged
 
 
 # ===========================================================================

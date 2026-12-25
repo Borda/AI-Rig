@@ -23,10 +23,12 @@ from _guard_corpus import (
     classify,
     run_hook,
 )
+from _limits import HANG_LIMIT
 
-pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node is required")
+_requires_node = pytest.mark.skipif(shutil.which("node") is None, reason="node is required")
 
 
+@_requires_node
 @pytest.mark.parametrize(
     ("args", "expected"), [pytest.param(*value, id=key) for key, value in GIT_CLASSIFICATIONS.items()]
 )
@@ -36,6 +38,7 @@ def test_git_invocation_classification(args: list[str], expected: tuple[bool, bo
     assert (verdict["push"], verdict["force"], verdict["dryRun"]) == expected
 
 
+@_requires_node
 @pytest.mark.parametrize(("args", "expected"), [pytest.param(*value, id=key) for key, value in GH_SCOPES.items()])
 def test_gh_invocation_scope(args: list[str], expected: str) -> None:
     """The classifier names the approval scope a gh invocation needs."""
@@ -61,16 +64,18 @@ session.post('Profiler.takePreciseCoverage', {}, (error, { result }) => {
 """
 
 
+@_requires_node
 @pytest.mark.parametrize("guard", [COMMIT_GUARD, GH_WRITE_GUARD, HOOKS_DIR / "lib" / "approval-grants.js"])
 def test_guards_define_no_parser_of_their_own(guard: Path) -> None:
     """Guards import parser functions without defining shared names locally."""
     out = subprocess.check_output(
-        ["node", "-e", LOCAL_PARSERS, str(guard), str(CLASSIFIER)], stdin=subprocess.DEVNULL, timeout=30
+        ["node", "-e", LOCAL_PARSERS, str(guard), str(CLASSIFIER)], stdin=subprocess.DEVNULL, timeout=HANG_LIMIT
     )
     local_parsers = json.loads(out)
     assert local_parsers == []
 
 
+@_requires_node
 def test_push_guard_uses_shared_classification(tmp_path: Path) -> None:
     """The hook uses the shared classifier's force verdict even when the command looks like a dry run."""
     preload = tmp_path / "trace-classifier.js"
@@ -89,6 +94,7 @@ def test_push_guard_uses_shared_classification(tmp_path: Path) -> None:
     assert "force-push is forbidden" in blocked.stderr.lower()
 
 
+@_requires_node
 def test_force_push_is_blocked_when_exact_inspection_throws(tmp_path: Path) -> None:
     """A lexer failure keeps the coarse force verdict and its blocking exit code."""
     preload = tmp_path / "fail-exact-lexer.js"

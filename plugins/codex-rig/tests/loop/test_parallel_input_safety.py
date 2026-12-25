@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -42,15 +43,14 @@ def test_both_scanners_reject_provider_tokens(token: str) -> None:
 def test_git_read_disables_command_hooks_and_diff_transforms(tmp_path: Path, binary: bool) -> None:
     """Prevent parent reads from invoking child-configured commands."""
     lifecycle = load_module("worktree_input_safety", SHARED / "parallel_worktrees.py")
-    result = subprocess.CompletedProcess([], 0, stdout=b"" if binary else "")
-    probe = subprocess.CompletedProcess([], 1, stdout=b"")
+    result = subprocess.CompletedProcess([], 0, stdout=b"")
+    no_filters = subprocess.CompletedProcess([], 1, stdout=b"")
+    reader = lifecycle._git_bytes if binary else lifecycle._git
 
-    def fake_run(argv: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess:
-        # The executable-filter probe always captures bytes; only the requested read honors text mode.
-        return probe if "--get-regexp" in argv else result
-
-    with mock.patch.object(lifecycle.subprocess, "run", autospec=True, side_effect=fake_run) as run:
-        reader = lifecycle._git_bytes if binary else lifecycle._git
+    with (
+        mock.patch.object(lifecycle._DIFF_MODULE, "run_bounded", autospec=True, return_value=no_filters),
+        mock.patch.object(lifecycle, "run_bounded", autospec=True, return_value=result) as run,
+    ):
         reader(tmp_path, "diff", "--binary", "HEAD", "--", "owned.txt")
     argv = run.call_args.args[0]
     assert "core.fsmonitor=false" in argv
@@ -59,7 +59,8 @@ def test_git_read_disables_command_hooks_and_diff_transforms(tmp_path: Path, bin
     assert "--no-textconv" in argv
 
 
-def test_child_gitfile_cannot_redirect_to_other_repository(tmp_path: Path) -> None:
+@mock.patch("subprocess.Popen", autospec=True)
+def test_child_gitfile_cannot_redirect_to_other_repository(start: mock.MagicMock, tmp_path: Path) -> None:
     """Reject a rewritten child gitfile before a parent Git subprocess starts."""
     lifecycle = load_module("worktree_gitfile_safety", SHARED / "parallel_worktrees.py")
     source = tmp_path / "source"
@@ -72,27 +73,44 @@ def test_child_gitfile_cannot_redirect_to_other_repository(tmp_path: Path) -> No
     (child / ".git").write_text("gitdir: " + str(foreign), encoding="utf-8")
     state = {"repository": "source", "baseline_head": "a" * 40}
     node = {"node_id": "n1", "worktree_path": "child", "owned_paths": ["owned.txt"]}
-    with mock.patch.object(lifecycle.subprocess, "run", autospec=True) as run:
-        with pytest.raises(lifecycle.PilotError, match="worktree-gitfile"):
-            lifecycle._child_patch(state, tmp_path, node)
-    run.assert_not_called()
+    with pytest.raises(lifecycle.PilotError, match="worktree-gitfile"):
+        lifecycle._child_patch(state, tmp_path, node)
+    start.assert_not_called()
 
 
-def test_send_returns_at_shared_deadline_when_pipe_blocks() -> None:
-    """Keep a nonreading reviewer from blocking the parent indefinitely."""
-    reviewer = load_module_registered("reviewer_send_safety", SHARED / "local_reviewer_wave.py")
+@pytest.fixture
+def pipe_release() -> Iterator[threading.Event]:
+    """Yield the event that unblocks a stalled pipe and set it afterwards, so no writer thread outlives its test."""
     release = threading.Event()
+    yield release
+    release.set()
+
+
+def test_send_returns_at_shared_deadline_when_pipe_blocks(
+    monkeypatch: pytest.MonkeyPatch, pipe_release: threading.Event
+) -> None:
+    """Keep a nonreading reviewer from blocking the parent indefinitely.
+
+    The module's clock stands still 0.04 s before the deadline, so the send always reaches the blocked pipe however
+    loaded the machine is. The timeout is raised while the write is still blocked.
+    """
+    reviewer = load_module_registered("reviewer_send_safety", SHARED / "local_reviewer_wave.py")
+    monkeypatch.setattr(reviewer, "time", SimpleNamespace(monotonic=lambda: 100.0))
+    written = threading.Event()
+
+    def block(frame: str) -> None:
+        """Hold the write until the test ends."""
+        pipe_release.wait(60)
+        written.set()
+
     stream = mock.Mock(spec=io.TextIOBase)
-    stream.write.side_effect = lambda frame: release.wait(2)
-    process = SimpleNamespace(stdin=stream, stdout=io.StringIO())
-    client = reviewer._JsonRpcStdio(process, time.monotonic() + 0.04)
-    start = time.monotonic()
-    try:
-        with pytest.raises(reviewer.ReviewRouteError, match="app-server-timeout"):
-            client.send({"method": "initialize"})
-        assert time.monotonic() - start < 0.5
-    finally:
-        release.set()
+    stream.write.side_effect = block
+    client = reviewer._JsonRpcStdio(SimpleNamespace(stdin=stream, stdout=io.StringIO()), 100.04)
+
+    with pytest.raises(reviewer.ReviewRouteError, match="app-server-timeout"):
+        client.send({"method": "initialize"})
+
+    assert not written.is_set()
 
 
 def test_event_queue_retains_at_most_two_maximum_frames() -> None:
@@ -128,20 +146,20 @@ def test_mcp_discovery_reads_configuration_without_starting_app_server(
         return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(servers).encode(), stderr=b"")
 
     with mock.patch.object(reviewer, "run_bounded", autospec=True, side_effect=list_servers) as run:
-        names = reviewer._discover_mcp_servers(Path("codex"), tmp_path, time.monotonic() + 1)
+        names = reviewer._discover_mcp_servers(Path("codex"), tmp_path, time.monotonic() + 60)
     run.assert_called_once()
     discovery = run.call_args.args[0]
     launch = reviewer._server_command(Path("codex"), names)
     assert names == ["local"]
     assert discovery[:4] == [str(installed), "mcp", "list", "--json"]
     assert launch == ["codex", "app-server", "--stdio", *discovery[4:], "-c", "mcp_servers.local.enabled=false"]
-    assert run.call_args.kwargs["timeout"] <= 1
+    assert 0 < run.call_args.kwargs["timeout"] <= 60
 
 
 def test_pending_events_obey_aggregate_byte_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     """Bound unmatched decoded events by bytes while permitting normal small lifecycle notifications."""
     reviewer = load_module_registered("reviewer_pending_safety", SHARED / "local_reviewer_wave.py")
-    client = reviewer._JsonRpcStdio(SimpleNamespace(stdin=io.StringIO(), stdout=io.StringIO()), time.monotonic() + 1)
+    client = reviewer._JsonRpcStdio(SimpleNamespace(stdin=io.StringIO(), stdout=io.StringIO()), time.monotonic() + 60)
     monkeypatch.setattr(reviewer, "MAX_BUFFERED_EVENT_BYTES", 100)
     monkeypatch.setattr(client, "_read", lambda: {"id": 2, "result": {"text": "a" * 75}})
     with pytest.raises(reviewer.ReviewRouteError, match="pending-events-overflow"):

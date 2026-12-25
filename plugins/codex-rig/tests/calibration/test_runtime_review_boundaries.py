@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 from _modules import load_module_scoped
@@ -73,7 +75,7 @@ def test_command_preserves_unicode_help_with_legacy_encoding(
 def test_command_deadline_returns_failure_status(runtime: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
     """A real over-deadline subprocess returns a failing result usable by existing gates."""
     monkeypatch.setattr(runtime.runner, "SUBPROCESS_TIMEOUT_SECONDS", 0.05, raising=False)
-    result = runtime.runner.run_command([sys.executable, "-c", "import time; time.sleep(0.3)"])
+    result = runtime.runner.run_command([sys.executable, "-c", "import time; time.sleep(60)"])
     assert result.returncode == 124
     assert result.stderr == "calibration-command-timeout"
 
@@ -141,8 +143,9 @@ def test_syntax_timeout_records_failed_gate(
     assert failures == [("shared-script-selftests", "shared-script-syntax:fixture")]
 
 
+@mock.patch.object(shutil, "which", autospec=True, return_value=sys.executable)
 def test_subscription_probe_timeout_fails_before_paid_run(
-    runtime: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+    which: mock.Mock, runtime: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Login status expiration yields an explicit pre-execution failure."""
     monkeypatch.delenv("CI", raising=False)
@@ -155,7 +158,6 @@ def test_subscription_probe_timeout_fails_before_paid_run(
         assert 0 < kwargs["timeout"] <= 10
         raise subprocess.TimeoutExpired(args, kwargs["timeout"])
 
-    monkeypatch.setattr(sys.modules["_path_executable"].shutil, "which", lambda name: sys.executable)
     monkeypatch.setattr(runtime.live, "run_bounded", timeout)
     with pytest.raises(SystemExit, match="live-paid-run-login-status-timeout"):
         runtime.live._require_local_subscription_run()

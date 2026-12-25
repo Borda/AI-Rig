@@ -5,7 +5,6 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from time import monotonic
 from unittest import mock
 
 import parse_audit_json
@@ -259,25 +258,33 @@ def test_capped_file_scan_reads_partial(workdir: Path, capsys: pytest.CaptureFix
 
 @mock.patch.object(run_audit_checks, "find_on_path", {"git": "/fake/git", "pip-audit": "/fake/pip-audit"}.get)
 @mock.patch.object(run_audit_checks, "_DEPENDENCY_SCAN_SECONDS", 0.3)
-def test_stalled_manifest_read_preserves_readiness_output(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """The dependency deadline stops a stalled manifest reader and still emits the audit end marker."""
+@mock.patch.object(run_audit_checks, "monotonic", autospec=True, return_value=0.0)
+def test_stalled_manifest_read_preserves_readiness_output(
+    clock: mock.Mock, workdir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The dependency deadline stops a stalled manifest reader and still emits the audit end marker.
+
+    The clock stands still, so the reader always starts with the whole section budget as its limit. It would block for
+    two minutes, so only that limit can end it.
+    """
     (workdir / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+    limits = []
 
     def run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
         """Replace the manifest reader with a stalled child while supplying local Git evidence."""
         if cmd[-1] == "--scan-input":
-            return _REAL_RUN([sys.executable, "-c", "import time; time.sleep(30)"], **kwargs)
+            limits.append(kwargs["timeout"])
+            return _REAL_RUN([sys.executable, "-c", "import time; time.sleep(120)"], **kwargs)
         if cmd[1:] == ["rev-parse", "--show-toplevel"]:
             return subprocess.CompletedProcess(cmd, 0, stdout=f"{workdir.as_posix()}\n".encode(), stderr=b"")
         stdout = b"abc1234 Retained release evidence\n" if cmd[1] == "log" else b""
         return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr=b"")
 
-    start = monotonic()
     with mock.patch("run_audit_checks.run_bounded", side_effect=run, autospec=True):
         assert run_audit_checks.main(["--range", "HEAD..HEAD"]) == 0
 
     out = capsys.readouterr().out
-    assert monotonic() - start < 5
+    assert limits == [0.3]
     assert "abc1234 Retained release evidence" in out
     assert "scan-skipped: dependency scan deadline exceeded" in out
     assert out.splitlines()[-1] == "--- check: end ---"

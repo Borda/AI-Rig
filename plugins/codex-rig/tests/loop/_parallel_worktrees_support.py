@@ -205,6 +205,47 @@ def _approved_plan(workspace: Path, repository_templates: RepositoryTemplates) -
     return plan_path, approval_path, repository
 
 
+def _prepare_generated_state(
+    lifecycle: ModuleType, workspace: Path, plan_path: Path, approval_path: Path, state_path: Path
+) -> dict[str, object]:
+    """Write the schema-1 state of a generated-fixture plan and add its real detached child worktrees.
+
+    Nothing shipped creates such a state; the lifecycle only reads, joins, collects and integrates one.
+    """
+    plan = read_json(plan_path)
+    stage = plan["stages"][0]
+    repository = workspace / stage["fixture_repository"]
+    head, tree = _git(repository, "rev-parse", "HEAD", "HEAD^{tree}").stdout.split()
+    nodes = []
+    for node in stage["nodes"]:
+        worktree = f"{stage['worktree_root']}/{node['node_id']}"
+        _git(repository, "worktree", "add", "--detach", str(workspace / worktree), head)
+        progress = {"created": True, "terminal_status": "pending", "joined": False, "patch_status": "not-collected"}
+        nodes.append({**node, "worktree_path": worktree, **progress})
+    state = {
+        "schema_version": 1,
+        "status": "prepared",
+        "workspace_root": str(workspace.resolve()),
+        "plan_path": plan_path.relative_to(workspace).as_posix(),
+        "plan_sha256": file_sha256(plan_path),
+        "approval_path": approval_path.relative_to(workspace).as_posix(),
+        "approval_sha256": file_sha256(approval_path),
+        "state_path": state_path.relative_to(workspace).as_posix(),
+        "repository": stage["fixture_repository"],
+        "worktree_root": stage["worktree_root"],
+        "baseline_head": head,
+        "baseline_tree": tree,
+        "retry_count": 0,
+        "nodes": nodes,
+        "integration_status": "not-started",
+        "cleanup_status": "not-started",
+    }
+    if "prior_attempt" in plan:
+        state["prior_attempt_fingerprint"] = lifecycle._prior_attempt_fingerprint(plan, stage, workspace)
+    _write_json(state_path, state)
+    return state
+
+
 def _approved_code_remediate_plan(
     workspace: Path,
     repository_templates: RepositoryTemplates,

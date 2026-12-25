@@ -2105,12 +2105,12 @@ class TestHeadingReader:
 class TestSnapshotInputs:
     """Covers what the inventory hashes: every input that decides merge eligibility."""
 
-    def test_shared_digest_changes_with_the_propagation_manifest(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @_EMPTY_MANIFEST
+    def test_shared_digest_changes_with_the_propagation_manifest(self) -> None:
         """Shared-file membership blocks merging but lives in no inventoried file, so it has its own digest."""
-        monkeypatch.setattr(ci, "MANIFEST", [])
         before = ci.shared_digest()
-        monkeypatch.setattr(ci, "MANIFEST", [{"canonical": "plugins/cc_a/rules/s.md", "copies": []}])
-        assert ci.shared_digest() != before
+        with mock.patch.object(ci, "MANIFEST", [{"canonical": "plugins/cc_a/rules/s.md", "copies": []}]):
+            assert ci.shared_digest() != before
 
     def test_inventory_records_the_shared_digest(self, corpus: Path) -> None:
         """A freshness diff of the inventory sees the shared-file digest beside the file digests."""
@@ -2602,34 +2602,6 @@ class TestQuotedHeadingLists:
         assert [(m.path, m.heading) for m in ci._mentions(tmp_path)] == [("a.md", "alpha"), ("a.md", "beta")]
 
 
-class TestHeadingReaderCommonMark:
-    """Covers heading and fence spellings the reader must follow as CommonMark does."""
-
-    @pytest.mark.parametrize(
-        ("text", "titles"),
-        [
-            pytest.param(
-                "## Target\n\n    ```\n\n## Guarded\nnever delete\n",
-                ["Target", "Guarded"],
-                id="indented-code-is-not-a-fence",
-            ),
-            pytest.param(
-                "## Target\n\n```a`b\n\n## Guarded\nnever delete\n",
-                ["Target", "Guarded"],
-                id="backtick-in-info-string-is-not-a-fence",
-            ),
-            pytest.param(
-                "# Target\nGuarded\n---\nnever delete\n", ["Target", "Guarded"], id="setext-right-under-a-heading"
-            ),
-            pytest.param("first line\nsecond line\n---\n", ["first line second line"], id="multi-line-setext"),
-            pytest.param("## Target\n\n```\n## Hidden\n```\n", ["Target"], id="real-fence-still-hides-headings"),
-        ],
-    )
-    def test_headings_found(self, text: str, titles: list[str]) -> None:
-        """The reader finds every heading CommonMark does and none inside a real fence."""
-        assert [title for title, _ in ci._headings(text)] == titles
-
-
 class TestWriteReplacesTheName:
     """Covers writes that must never reach through a link standing at the output name."""
 
@@ -2694,7 +2666,7 @@ class TestStash:
 
 
 class TestRound13Readers:
-    """Covers quoted citation lists, headings that start with punctuation, and unprintable text."""
+    """Covers quoted citation lists, unprintable text and null judgment fields."""
 
     @pytest.mark.parametrize(
         ("citation", "headings"),
@@ -2709,19 +2681,6 @@ class TestRound13Readers:
         """A quote or emphasis mark closing a cited title before a comma is dropped from the title."""
         _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", f"## Steps\n\nsee {citation} here\n")
         assert [m.heading for m in ci._mentions(tmp_path)] == headings
-
-    @pytest.mark.parametrize(
-        ("text", "titles"),
-        [
-            pytest.param("!Alpha\n---\nMust stop.\n", ["!Alpha"], id="bang-title"),
-            pytest.param("*Alpha* text\n===\nbody\n", ["*Alpha* text"], id="emphasis-first-title"),
-            pytest.param("#hashtag\n---\nbody\n", ["#hashtag"], id="hash-without-space-is-text"),
-            pytest.param("- item\n---\nbody\n", [], id="list-item-then-rule-is-no-heading"),
-        ],
-    )
-    def test_setext_paragraph_starts_follow_commonmark(self, text: str, titles: list[str]) -> None:
-        """Only a real block starter keeps a line from being the heading text above an underline."""
-        assert [title for title, _ in ci._headings(text)] == titles
 
     def test_printing_an_unencodable_character_does_not_raise(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A lone surrogate in a model-written id prints as an escape instead of ending the run."""
@@ -2740,23 +2699,7 @@ class TestRound13Readers:
 
 
 class TestHtmlBlocksAndSetextRuns:
-    """Covers CommonMark constructs that change which lines are headings."""
-
-    @pytest.mark.parametrize(
-        ("text", "titles"),
-        [
-            pytest.param("Alpha\n---\nBeta\n---\n", ["Alpha", "Beta"], id="two-setext-headings-in-a-row"),
-            pytest.param("<pre>\n## CI\n</pre>\n## After\n", ["After"], id="pre-block-hides-its-heading"),
-            pytest.param("<div>\n## CI\n\n## Real\n", ["Real"], id="block-tag-runs-to-the-blank-line"),
-            pytest.param("<span>\n## CI\n\n## Real\n", ["Real"], id="complete-tag-alone-runs-to-the-blank-line"),
-            pytest.param("text <b>x</b>\n## H\n", ["H"], id="inline-html-is-no-block"),
-            pytest.param("<pre>one</pre>\n## H\n", ["H"], id="block-closed-on-its-own-line"),
-            pytest.param("<!-- note -->\n## H\n", ["H"], id="comment-line-keeps-the-next-heading"),
-        ],
-    )
-    def test_headings_found(self, text: str, titles: list[str]) -> None:
-        """A heading counts only where CommonMark makes it one."""
-        assert [title for title, _ in ci._headings(text)] == titles
+    """Covers a cited heading hidden by an HTML block, and quoted titles that hold a file name."""
 
     def test_opening_an_html_block_before_a_cited_heading_loses_it(self) -> None:
         """Adding ``<pre>`` right above ``## CI`` hides the heading, so the edit needs a repoint."""
@@ -2828,22 +2771,7 @@ class TestCollect:
 
 
 class TestContainerHeadings:
-    """Covers headings inside blockquotes and list items, which are headings in CommonMark."""
-
-    @pytest.mark.parametrize(
-        ("text", "titles"),
-        [
-            pytest.param("## Wrapper\n\n> ##### CI\n> Must run checks.\n", ["Wrapper", "CI"], id="blockquote-heading"),
-            pytest.param("## Wrapper\n\n- ##### CI\n  Must run checks.\n", ["Wrapper", "CI"], id="list-item-heading"),
-            pytest.param("> - ## Deep\n", ["Deep"], id="nested-containers"),
-            pytest.param("> Alpha\n> ---\n", ["Alpha"], id="blockquote-setext"),
-            pytest.param("- item\n---\n", [], id="rule-after-a-list-item-is-no-underline"),
-            pytest.param("> ```\n> ## Hidden\n> ```\n", [], id="fence-inside-a-blockquote-hides-its-lines"),
-        ],
-    )
-    def test_headings_found(self, text: str, titles: list[str]) -> None:
-        """A heading inside a container counts, at any level, and a container fence still hides its lines."""
-        assert [title for title, _ in ci._headings(text)] == titles
+    """Covers the guard on a cited heading inside a blockquote or list item."""
 
     def test_cited_container_heading_is_guarded_and_its_deletion_is_a_loss(self) -> None:
         """A cited ``> ##### CI`` inside a section guards that line; deleting it needs a repoint."""
@@ -2900,10 +2828,65 @@ class TestBlockReader:
             pytest.param("<pre>\n## Hidden\n</pre>\n## Shown\n", ["Shown"], id="html-block-hides-its-lines"),
             pytest.param("<!--\n## Hidden\n-->\n## Shown\n", ["Shown"], id="comment-block-hides-its-lines"),
             pytest.param("## Title <!-- note -->\n", ["Title"], id="inline-comment-dropped-from-the-title"),
+            pytest.param(
+                "## Target\n\n    ```\n\n## Guarded\nnever delete\n",
+                ["Target", "Guarded"],
+                id="indented-code-is-not-a-fence",
+            ),
+            pytest.param(
+                "## Target\n\n```a`b\n\n## Guarded\nnever delete\n",
+                ["Target", "Guarded"],
+                id="backtick-in-info-string-is-not-a-fence",
+            ),
+            pytest.param(
+                "# Target\nGuarded\n---\nnever delete\n", ["Target", "Guarded"], id="setext-right-under-a-heading"
+            ),
+            pytest.param("first line\nsecond line\n---\n", ["first line second line"], id="multi-line-setext"),
+            pytest.param("## Target\n\n```\n## Hidden\n```\n", ["Target"], id="real-fence-still-hides-headings"),
+            pytest.param("!Alpha\n---\nMust stop.\n", ["!Alpha"], id="bang-title"),
+            pytest.param("*Alpha* text\n===\nbody\n", ["*Alpha* text"], id="emphasis-first-title"),
+            pytest.param("#hashtag\n---\nbody\n", ["#hashtag"], id="hash-without-space-is-text"),
+            pytest.param("- item\n---\nbody\n", [], id="list-item-then-rule-is-no-heading"),
+            pytest.param("Alpha\n---\nBeta\n---\n", ["Alpha", "Beta"], id="two-setext-headings-in-a-row"),
+            pytest.param("<pre>\n## CI\n</pre>\n## After\n", ["After"], id="pre-block-hides-its-heading"),
+            pytest.param("<div>\n## CI\n\n## Real\n", ["Real"], id="block-tag-runs-to-the-blank-line"),
+            pytest.param("<span>\n## CI\n\n## Real\n", ["Real"], id="complete-tag-alone-runs-to-the-blank-line"),
+            pytest.param("text <b>x</b>\n## H\n", ["H"], id="inline-html-is-no-block"),
+            pytest.param("<pre>one</pre>\n## H\n", ["H"], id="block-closed-on-its-own-line"),
+            pytest.param("<!-- note -->\n## H\n", ["H"], id="comment-line-keeps-the-next-heading"),
+            pytest.param("## Wrapper\n\n> ##### CI\n> Must run checks.\n", ["Wrapper", "CI"], id="blockquote-heading"),
+            pytest.param("## Wrapper\n\n- ##### CI\n  Must run checks.\n", ["Wrapper", "CI"], id="list-item-heading"),
+            pytest.param("> - ## Deep\n", ["Deep"], id="nested-containers"),
+            pytest.param("> Alpha\n> ---\n", ["Alpha"], id="blockquote-setext"),
+            pytest.param("- item\n---\n", [], id="rule-after-a-list-item-is-no-underline"),
+            pytest.param("> ```\n> ## Hidden\n> ```\n", [], id="fence-inside-a-blockquote-hides-its-lines"),
+            pytest.param("[ref]: <foo\n===\nMust run checks.\n", ["[ref]: <foo"], id="unterminated-angle-destination"),
+            pytest.param("[ref]: foo(bar\n===\n", ["[ref]: foo(bar"], id="unbalanced-parenthesis"),
+            pytest.param('[ref]: <foo> "t"\n===\n', [], id="complete-definition-with-title"),
+            pytest.param("paragraph\u2028```\n##### CI\n", ["CI"], id="u2028-is-not-a-line-break"),
+            pytest.param("paragraph\x0c```\n##### CI\n", ["CI"], id="form-feed-is-not-a-line-break"),
+            pytest.param("a\n\u00a0\n---\n", ["a"], id="no-break-space-line-is-text-not-blank"),
+            pytest.param("text\n\u2003##### CI\n", [], id="em-space-is-not-indentation-of-a-heading"),
+            pytest.param("[a[b]: /url\n===\nMust run.\n", ["[a[b]: /url"], id="bracket-in-a-definition-label"),
+            pytest.param("[a\\[b]: /url\n===\n", [], id="escaped-bracket-is-a-valid-label"),
+            pytest.param("[ ]: /url\n===\n", ["[ ]: /url"], id="blank-label-is-no-definition"),
+            pytest.param("[a]: /u\x01rl\n===\n", ["[a]: /u\x01rl"], id="control-character-in-a-destination"),
+            pytest.param('[a]: /url\n "title"\n===\n', [], id="title-on-the-next-line"),
+            pytest.param('[a]: /url\n "title" x\n===\n', ['"title" x'], id="spoiled-title-is-paragraph-text"),
+            pytest.param("[a]:\n/url\n===\n", [], id="destination-on-the-next-line"),
+            pytest.param("[a]: /url\n===\n---\n", ["==="], id="definition-then-paragraph-then-underline"),
+            pytest.param('[a]: /url "t" "u"\n===\n', ['[a]: /url "t" "u"'], id="two-titles-are-no-definition"),
+            pytest.param('[a]: /url "multi\nline"\n===\n', [], id="title-over-two-lines"),
+            pytest.param('- [a]: /url\n"title"\n    # H\n', ["H"], id="lazy-title-line-keeps-the-item-open"),
+            pytest.param("[\u00a0]: /x\n---\n", ["[ ]: /x"], id="label-of-only-no-break-space"),
         ],
     )
     def test_headings_found(self, text: str, titles: list[str]) -> None:
-        """The reader returns the headings a CommonMark renderer shows, in line order, and no others."""
+        """The reader returns the headings a CommonMark renderer shows, in line order, and no others.
+
+        Fences, HTML blocks, containers, setext runs, reference definitions and line breaks each decide which lines are
+        headings; a wrong answer leaves a cited heading unguarded.
+        """
         assert [title for title, _ in ci._headings(text)] == titles
 
     def test_deleting_a_cited_list_continuation_heading_is_a_loss(self) -> None:
@@ -2959,10 +2942,33 @@ class TestInlineMarkupTitles:
             pytest.param("![logo](x.png) CI", "logo CI", id="image-keeps-its-alt-text"),
             pytest.param("[CI][ref]", "CI", id="reference-link"),
             pytest.param("\uff23\uff29", "CI", id="fullwidth-letters"),
+            pytest.param("CI Checks", "CI   Checks", id="spaces-in-the-citation"),
+            pytest.param("CI   Checks", "CI Checks", id="spaces-in-the-heading"),
+            pytest.param("CI\u00a0Checks", "CI Checks", id="no-break-space"),
+            pytest.param("CI&nbsp;Checks", "CI\tChecks", id="entity-and-tab"),
+            pytest.param("Stra\u00dfe", "STRASSE", id="case-folding"),
+            pytest.param("C\\*I", "C*I", id="escaped-star"),
+            pytest.param("C\\*I", "CI", id="escaped-star-against-no-star"),
+            pytest.param("a\\_b\\_", "a_b_", id="escaped-underscores"),
+            pytest.param("\\[CI\\]", "CI", id="escaped-brackets"),
+            pytest.param("\\<i>", "<i>", id="escaped-angle-bracket"),
+            pytest.param("<https://example.com>", "https://example.com", id="autolink"),
+            pytest.param("<a@b.co>", "a@b.co", id="email-autolink"),
+            pytest.param('[CI](url(a) "t")', "CI", id="target-with-parentheses-and-title"),
+            pytest.param("[x](<u v>)", "x", id="angle-destination-with-space"),
+            pytest.param("[e](u\\))", "e", id="escaped-parenthesis-in-the-destination"),
+            pytest.param("![img](p.png)", "img", id="image"),
+            pytest.param('<code title="x > y">CI</code>', "CI", id="tag-attribute-holding-an-angle-bracket"),
+            pytest.param("<span class='a>b'>CI</span>", "CI", id="single-quoted-attribute-with-angle-bracket"),
+            pytest.param("[CI](u&#41;tail)", "CI", id="entity-in-a-link-target"),
+            pytest.param("[CI](u&amp;v)", "CI", id="ampersand-entity-in-a-link-target"),
+            pytest.param("<!-- note -->CI", "CI", id="inline-comment"),
+            pytest.param("CI<br/>", "CI", id="self-closing-tag"),
+            pytest.param("a<b", "a<b", id="bare-angle-bracket-is-text"),
         ],
     )
     def test_equal_after_inline_markup(self, heading: str, cited: str) -> None:
-        """Both sides reduce to the same words, so the citation is found and the heading is guarded."""
+        """A heading and a citation of it reduce alike, whatever markup, escapes or spacing either has."""
         assert (ci._normalize_title(heading), ci._full_title(heading)) == (
             ci._normalize_title(cited),
             ci._full_title(cited),
@@ -2972,18 +2978,26 @@ class TestInlineMarkupTitles:
         """Underscores inside a word are part of the title, not emphasis."""
         assert ci._normalize_title("run_all_checks") == "run_all_checks"
 
-    @pytest.mark.parametrize("heading", [pytest.param("**CI**", id="bold"), pytest.param("`CI`", id="code")])
-    def test_deleting_a_marked_up_cited_heading_is_a_loss(self, heading: str) -> None:
-        """A cited heading written with markup still guards its section: deleting it needs a repoint."""
-        body = f"##### {heading}\nMust check.\n"
-        index = {"f.md": [(ci._normalize_title("CI"), "x.md")]}
+    @pytest.mark.parametrize(
+        ("body", "cited", "title"),
+        [
+            pytest.param("##### **CI**\nMust check.\n", "CI", "**CI**", id="bold"),
+            pytest.param("##### `CI`\nMust check.\n", "CI", "`CI`", id="code"),
+            pytest.param("##### Run `tests`\nMust run.\n", "Run `tests`", "Run `tests`", id="code-span-in-title"),
+            pytest.param("##### [CI]\nMust check.\n\n[CI]: /x\n", "CI", "[CI]", id="shortcut-reference-link"),
+            pytest.param("##### CI Checks\nMust check.\n", "CI   Checks", "CI Checks", id="spaced-citation"),
+        ],
+    )
+    def test_deleting_a_marked_up_cited_heading_is_a_loss(self, body: str, cited: str, title: str) -> None:
+        """A cited heading written with markup or other spacing guards its section: deleting it needs a repoint."""
+        index = {"f.md": [(ci._normalize_title(cited), "x.md")]}
         guards = [dict(g, file="f.md", id="f#0") for g in ci._guarded("f.md", "Wrapper", 1, body, index)]
         edit = {"file": "f.md", "action": "delete", "lines": "1-2", "before": "x", "after": ""}
-        assert [g["title"] for g in ci._lost_headings(guards, [edit], body)] == [heading]
+        assert [g["title"] for g in ci._lost_headings(guards, [edit], body)] == [title]
 
 
 class TestFlowListComments:
-    """Covers a flow-list `paths:` whose comment or quoted item holds a closing bracket."""
+    """Covers which ``paths:`` values are read as a glob list and which stay unparsed."""
 
     @pytest.mark.parametrize(
         ("front", "globs"),
@@ -2993,10 +3007,27 @@ class TestFlowListComments:
             pytest.param("paths: [a, # c\n  b]", ["a", "b"], id="comment-line-inside-a-multi-line-list"),
             pytest.param('paths: ["a#b", c]', ["a#b", "c"], id="hash-inside-quotes-is-text"),
             pytest.param("paths: [a, b]  # note", ["a", "b"], id="trailing-comment"),
+            pytest.param(
+                'paths: ["src/\n  #private\n  **"]', ["src/ #private **"], id="hash-inside-a-quoted-continuation"
+            ),
+            pytest.param('paths: ["src/  **"]', ["src/  **"], id="two-spaces-inside-quotes-are-kept"),
+            pytest.param('paths: ["a\u00a0\n b"]', ["a\u00a0 b"], id="no-break-space-at-a-fold"),
+            pytest.param('paths: ["a b"]', ["a b"], id="plain-space"),
+            pytest.param("paths: a\u00a0b", ["a\u00a0b"], id="no-break-space-inside-a-scalar"),
+            pytest.param("paths:\n  - a\u00a0", ["a\u00a0"], id="trailing-no-break-space-in-a-block-item"),
+            pytest.param("paths: [a,\u00a0b]", ["a", "\u00a0b"], id="leading-no-break-space-in-a-flow-item"),
+            pytest.param('paths: ["- a"]', ["- a"], id="quoted-dash-and-space"),
+            pytest.param("paths: -a", ["-a"], id="dash-without-space"),
+            pytest.param("paths:\n  - a - b", ["a - b"], id="dash-inside-a-scalar"),
+            pytest.param("paths: [a,\n#c\n b]", ["a", "b"], id="comment-line-inside-a-flow-list"),
+            pytest.param("paths:\n  - x\n#c\n  - ? y", [ci.UNPARSED_PATHS], id="comment-line-then-a-structured-item"),
+            pytest.param("paths:\n  - x\n#c\n  - y", [ci.UNPARSED_PATHS], id="comment-line-inside-a-block-list"),
+            pytest.param("paths: [a, b,]", ["a", "b"], id="trailing-comma"),
+            pytest.param("paths: [\"a\", 'b']", ["a", "b"], id="mixed-quotes"),
         ],
     )
     def test_globs_read(self, front: str, globs: list[str]) -> None:
-        """The list ends at the bracket YAML ends it on, and comments never become globs."""
+        """A value the reader accepts gives the globs YAML reads: comments, quotes, folds and white space included."""
         assert ci.parse_paths(f"---\n{front}\n---\n") == globs
 
     @pytest.mark.parametrize(
@@ -3006,10 +3037,38 @@ class TestFlowListComments:
             pytest.param("paths: [[a]]", id="nested-list"),
             pytest.param("paths: [a, b", id="unterminated"),
             pytest.param("paths: [a]#c", id="comment-without-a-space"),
+            pytest.param('paths: ["src/**\n\n docs/**"]', id="blank-line-in-a-quoted-item"),
+            pytest.param("paths: [src/**,\n\n  docs/**]", id="blank-line-between-items"),
+            pytest.param("paths: [\n   'it''s']", id="doubled-quote-escape-in-a-flow-item"),
+            pytest.param("paths:\n- xdocs/**\n\n  - x", id="deeper-line-continues-the-item-above"),
+            pytest.param("paths:\n  # only a comment", id="comment-line-is-no-glob"),
+            pytest.param("paths: true", id="boolean-is-no-glob"),
+            pytest.param("paths: ~", id="null-is-no-glob"),
+            pytest.param("paths: 123", id="number-is-no-glob"),
+            pytest.param("paths: 2026-01-02", id="date-is-no-glob"),
+            pytest.param("paths:\n  - - a", id="nested-block-sequence"),
+            pytest.param("paths: [- a]", id="block-entry-inside-a-flow-list"),
+            pytest.param("paths:\n  - ? a", id="explicit-key-entry"),
+            pytest.param("paths:\n  - -", id="bare-nested-dash"),
+            pytest.param("paths:\n  - : a", id="empty-key-mapping"),
+            pytest.param("paths: [a,,b]", id="empty-flow-item"),
+            pytest.param('paths: ["a" "b"]', id="two-quoted-items-without-a-comma"),
+            pytest.param("paths: [a b: c]", id="colon-inside-a-flow-item"),
+            pytest.param("paths: [file?.py]", id="question-mark-inside-a-flow-item"),
+            pytest.param("paths:\n  ,", id="comma-starts-a-plain-scalar"),
+            pytest.param("paths:\n  }", id="brace-starts-a-plain-scalar"),
+            pytest.param("paths: \n-a", id="scalar-at-column-zero"),
+            pytest.param("paths:\n[ a ]", id="flow-list-at-column-zero"),
+            pytest.param("paths: [a, b]\n\t", id="tab-line"),
+            pytest.param("paths: a\n   \t", id="spaces-then-a-tab"),
+            pytest.param("paths: [a # c\n  b]", id="comment-ends-a-plain-item"),
         ],
     )
     def test_unreadable_list_is_unparsed(self, front: str) -> None:
-        """Anything the reader cannot place stays unparsed rather than guessed."""
+        """A value YAML refuses, or reads as something other than a flat list, stays unparsed rather than guessed.
+
+        An unparsed scope gets a group of its own, so a wrong guess can never merge two rules that load differently.
+        """
         assert ci.parse_paths(f"---\n{front}\n---\n") == [ci.UNPARSED_PATHS]
 
     def test_bracket_in_comment_does_not_merge_two_scopes(self) -> None:
@@ -3020,23 +3079,7 @@ class TestFlowListComments:
 
 
 class TestMarkdownLineAndBlankRules:
-    """Covers what Markdown calls a line break, a blank line and a link reference definition."""
-
-    @pytest.mark.parametrize(
-        ("text", "titles"),
-        [
-            pytest.param("[ref]: <foo\n===\nMust run checks.\n", ["[ref]: <foo"], id="unterminated-angle-destination"),
-            pytest.param("[ref]: foo(bar\n===\n", ["[ref]: foo(bar"], id="unbalanced-parenthesis"),
-            pytest.param('[ref]: <foo> "t"\n===\n', [], id="complete-definition-with-title"),
-            pytest.param("paragraph\u2028```\n##### CI\n", ["CI"], id="u2028-is-not-a-line-break"),
-            pytest.param("paragraph\x0c```\n##### CI\n", ["CI"], id="form-feed-is-not-a-line-break"),
-            pytest.param("a\n\u00a0\n---\n", ["a"], id="no-break-space-line-is-text-not-blank"),
-            pytest.param("text\n\u2003##### CI\n", [], id="em-space-is-not-indentation-of-a-heading"),
-        ],
-    )
-    def test_headings_found(self, text: str, titles: list[str]) -> None:
-        """The reader draws line and blank boundaries where CommonMark does, not where Python's string methods do."""
-        assert [title for title, _ in ci._headings(text)] == titles
+    """Covers what Markdown calls a line break."""
 
     def test_lines_split_only_at_markdown_breaks(self) -> None:
         """``\\n``, ``\\r\\n`` and ``\\r`` end a line; U+2028 and form feed do not."""
@@ -3060,29 +3103,9 @@ class TestCitedTitleWithCodeTicks:
         _write(tmp_path, "plugins/p/rules/b.md", f"## B\n\nSee {citation}.\n")
         assert ci._mentions(tmp_path)[0].heading.startswith(title)
 
-    def test_deleting_a_heading_with_a_code_span_is_a_loss(self) -> None:
-        """A cited ``Run `tests``` heading is found by its citation, so deleting it needs a repoint."""
-        body = "##### Run `tests`\nMust run.\n"
-        index = {"f.md": [(ci._normalize_title("Run `tests`"), "x.md")]}
-        guards = [dict(g, file="f.md", id="f#0") for g in ci._guarded("f.md", "Wrapper", 1, body, index)]
-        edit = {"file": "f.md", "action": "delete", "lines": "1-2", "before": "x", "after": ""}
-        assert [g["title"] for g in ci._lost_headings(guards, [edit], body)] == ["Run `tests`"]
-
 
 class TestFlowListBlankLines:
     """Covers a blank line inside a multi-line flow list, which YAML folds to a newline, not a space."""
-
-    @pytest.mark.parametrize(
-        "front",
-        [
-            pytest.param('paths: ["src/**\n\n docs/**"]', id="blank-line-in-a-quoted-item"),
-            pytest.param("paths: [src/**,\n\n  docs/**]", id="blank-line-between-items"),
-        ],
-    )
-    def test_blank_line_leaves_the_list_unparsed(self, front: str) -> None:
-        """A list whose lines include a blank one is not guessed at, so it never groups with a differently spelled
-        one."""
-        assert ci.parse_paths(f"---\n{front}\n---\n") == [ci.UNPARSED_PATHS]
 
     def test_continued_list_without_blank_line_is_read(self) -> None:
         """A flow list continued on the next line, with no blank line, is still read."""
@@ -3090,63 +3113,13 @@ class TestFlowListBlankLines:
 
 
 class TestRoundEighteenRoutes:
-    """Covers a definition label with a bracket, a shortcut reference link in a title, and quoted flow items."""
-
-    @pytest.mark.parametrize(
-        ("text", "titles"),
-        [
-            pytest.param("[a[b]: /url\n===\nMust run.\n", ["[a[b]: /url"], id="bracket-in-a-definition-label"),
-            pytest.param("[a\\[b]: /url\n===\n", [], id="escaped-bracket-is-a-valid-label"),
-            pytest.param("[ ]: /url\n===\n", ["[ ]: /url"], id="blank-label-is-no-definition"),
-        ],
-    )
-    def test_definition_labels(self, text: str, titles: list[str]) -> None:
-        """A line is taken as a link reference definition only when CommonMark takes it as one."""
-        assert [title for title, _ in ci._headings(text)] == titles
-
-    def test_shortcut_reference_link_title_matches_its_citation(self) -> None:
-        """A heading ``[CI]`` (a link only when a definition exists) and the citation ``§CI`` name the same section."""
-        body = "##### [CI]\nMust check.\n\n[CI]: /x\n"
-        index = {"f.md": [(ci._normalize_title("CI"), "x.md")]}
-        guards = [dict(g, file="f.md", id="f#0") for g in ci._guarded("f.md", "Wrapper", 1, body, index)]
-        edit = {"file": "f.md", "action": "delete", "lines": "1-2", "before": "x", "after": ""}
-        assert [g["title"] for g in ci._lost_headings(guards, [edit], body)] == ["[CI]"]
-
-    @pytest.mark.parametrize(
-        ("front", "globs"),
-        [
-            pytest.param(
-                'paths: ["src/\n  #private\n  **"]', ["src/ #private **"], id="hash-inside-a-quoted-continuation"
-            ),
-            pytest.param('paths: ["src/  **"]', ["src/  **"], id="two-spaces-inside-quotes-are-kept"),
-            pytest.param("paths: [a, # c\n  b]", ["a", "b"], id="comment-line-outside-quotes"),
-        ],
-    )
-    def test_quote_state_runs_across_lines(self, front: str, globs: list[str]) -> None:
-        """A ``#`` inside a quoted item is text on any line; outside quotes it starts a comment."""
-        assert ci.parse_paths(f"---\n{front}\n---\n") == globs
+    """Covers quoted flow items: distinct scopes, and agreement with a YAML parser."""
 
     def test_the_two_spellings_are_not_one_scope(self) -> None:
         """A folded quoted item with a ``#`` and the same words with plain spacing are different globs."""
         folded = ci.parse_paths('---\npaths: ["src/\n  #private\n  **"]\n---\n')
         plain = ci.parse_paths('---\npaths: ["src/  **"]\n---\n')
         assert folded != plain
-
-    @pytest.mark.parametrize(
-        "front",
-        [
-            pytest.param("paths: [\n   'it''s']", id="doubled-quote-escape-in-a-flow-item"),
-            pytest.param("paths:\n- xdocs/**\n\n  - x", id="deeper-line-continues-the-item-above"),
-            pytest.param("paths:\n  # only a comment", id="comment-line-is-no-glob"),
-            pytest.param("paths: true", id="boolean-is-no-glob"),
-            pytest.param("paths: ~", id="null-is-no-glob"),
-            pytest.param("paths: 123", id="number-is-no-glob"),
-            pytest.param("paths: 2026-01-02", id="date-is-no-glob"),
-        ],
-    )
-    def test_value_yaml_reads_otherwise_is_unparsed(self, front: str) -> None:
-        """A spelling YAML reads as another type, or as one longer scalar, is never taken as a glob list."""
-        assert ci.parse_paths(f"---\n{front}\n---\n") == [ci.UNPARSED_PATHS]
 
     @pytest.mark.parametrize(
         ("starts", "pieces"),
@@ -3192,25 +3165,7 @@ class TestRoundEighteenRoutes:
 
 
 class TestRoundNineteenRoutes:
-    """Covers link reference definitions over several lines, white space in cited titles, and YAML-only white space."""
-
-    @pytest.mark.parametrize(
-        ("text", "titles"),
-        [
-            pytest.param("[a]: /u\x01rl\n===\n", ["[a]: /u\x01rl"], id="control-character-in-a-destination"),
-            pytest.param('[a]: /url\n "title"\n===\n', [], id="title-on-the-next-line"),
-            pytest.param('[a]: /url\n "title" x\n===\n', ['"title" x'], id="spoiled-title-is-paragraph-text"),
-            pytest.param("[a]:\n/url\n===\n", [], id="destination-on-the-next-line"),
-            pytest.param("[a]: /url\n===\n---\n", ["==="], id="definition-then-paragraph-then-underline"),
-            pytest.param('[a]: /url "t" "u"\n===\n', ['[a]: /url "t" "u"'], id="two-titles-are-no-definition"),
-            pytest.param('[a]: /url "multi\nline"\n===\n', [], id="title-over-two-lines"),
-            pytest.param('- [a]: /url\n"title"\n    # H\n', ["H"], id="lazy-title-line-keeps-the-item-open"),
-            pytest.param("[\u00a0]: /x\n---\n", ["[ ]: /x"], id="label-of-only-no-break-space"),
-        ],
-    )
-    def test_definition_spans(self, text: str, titles: list[str]) -> None:
-        """A definition takes the lines CommonMark gives it; what is left over can still be a heading."""
-        assert [title for title, _ in ci._headings(text)] == titles
+    """Covers agreement on reference definitions, no-break spaces and characters YAML refuses."""
 
     def test_definitions_agree_with_a_reference_parser(self) -> None:
         """Every three-line mix of definition parts, containers and underlines reads as markdown-it reads it.
@@ -3225,43 +3180,6 @@ class TestRoundNineteenRoutes:
         ]  # fmt: skip
         documents = ["\n".join(lines) + "\n" for lines in itertools.product(fragments, repeat=3)]
         assert _heading_mismatches(markdown_it.MarkdownIt("commonmark"), documents) == []
-
-    @pytest.mark.parametrize(
-        ("heading", "cited"),
-        [
-            pytest.param("CI Checks", "CI   Checks", id="spaces-in-the-citation"),
-            pytest.param("CI   Checks", "CI Checks", id="spaces-in-the-heading"),
-            pytest.param("CI\u00a0Checks", "CI Checks", id="no-break-space"),
-            pytest.param("CI&nbsp;Checks", "CI\tChecks", id="entity-and-tab"),
-            pytest.param("Stra\u00dfe", "STRASSE", id="case-folding"),
-        ],
-    )
-    def test_spacing_and_case_do_not_split_a_title(self, heading: str, cited: str) -> None:
-        """A heading and its citation reduce to the same words however the white space and case are spelled."""
-        assert ci._normalize_title(heading) == ci._normalize_title(cited)
-        assert ci._full_title(heading) == ci._full_title(cited)
-
-    def test_a_spaced_citation_still_guards_its_heading(self) -> None:
-        """A citation ``§CI   Checks`` protects the heading ``CI Checks``: deleting it needs a repoint."""
-        body = "##### CI Checks\nMust check.\n"
-        index = {"f.md": [(ci._normalize_title("CI   Checks"), "x.md")]}
-        guards = [dict(g, file="f.md", id="f#0") for g in ci._guarded("f.md", "Wrapper", 1, body, index)]
-        edit = {"file": "f.md", "action": "delete", "lines": "1-2", "before": "x", "after": ""}
-        assert [g["title"] for g in ci._lost_headings(guards, [edit], body)] == ["CI Checks"]
-
-    @pytest.mark.parametrize(
-        ("front", "globs"),
-        [
-            pytest.param('paths: ["a\u00a0\n b"]', ["a\u00a0 b"], id="no-break-space-at-a-fold"),
-            pytest.param('paths: ["a b"]', ["a b"], id="plain-space"),
-            pytest.param("paths: a\u00a0b", ["a\u00a0b"], id="no-break-space-inside-a-scalar"),
-            pytest.param("paths:\n  - a\u00a0", ["a\u00a0"], id="trailing-no-break-space-in-a-block-item"),
-            pytest.param("paths: [a,\u00a0b]", ["a", "\u00a0b"], id="leading-no-break-space-in-a-flow-item"),
-        ],
-    )
-    def test_only_space_and_tab_are_white_space(self, front: str, globs: list[str]) -> None:
-        """A no-break space is part of a glob, as YAML reads it; it is never trimmed away."""
-        assert ci.parse_paths(f"---\n{front}\n---\n") == globs
 
     def test_a_no_break_space_makes_a_different_scope(self) -> None:
         """Two values YAML reads as different strings are never one merge scope."""
@@ -3287,7 +3205,7 @@ class TestRoundNineteenRoutes:
 
 
 class TestRoundTwentyRoutes:
-    """Covers survivor headings in the whole file, escaped marks in titles, nested YAML items and registered skills."""
+    """Covers survivor headings in the whole file, nested YAML items and registered skills."""
 
     @pytest.mark.parametrize(
         ("proposal", "lost"),
@@ -3309,21 +3227,6 @@ class TestRoundTwentyRoutes:
         sources = {"f.md": "## Prev\nprevious paragraph\n## CI\nMust preserve.\n", "g.md": "## G\nbody\n"}
         assert ci._merge_losses(vet, "f.md#1", proposal, set(), sources) == lost
 
-    @pytest.mark.parametrize(
-        ("heading", "cited"),
-        [
-            pytest.param("C\\*I", "C*I", id="escaped-star"),
-            pytest.param("C\\*I", "CI", id="escaped-star-against-no-star"),
-            pytest.param("a\\_b\\_", "a_b_", id="escaped-underscores"),
-            pytest.param("\\[CI\\]", "CI", id="escaped-brackets"),
-            pytest.param("\\<i>", "<i>", id="escaped-angle-bracket"),
-        ],
-    )
-    def test_escaped_and_bare_marks_reduce_alike(self, heading: str, cited: str) -> None:
-        """A heading that escapes a mark and a citation that writes it bare name the same section."""
-        assert ci._normalize_title(heading) == ci._normalize_title(cited)
-        assert ci._full_title(heading) == ci._full_title(cited)
-
     def test_titles_agree_with_the_text_a_reference_parser_renders(self) -> None:
         """A heading's markup and the plain text markdown-it renders for it reduce to the same words.
 
@@ -3343,32 +3246,6 @@ class TestRoundTwentyRoutes:
         ]  # fmt: skip
         pools = ((1, parts + links), (2, parts + links), (3, parts), (3, links))
         assert _title_mismatches(markdown_it.MarkdownIt("commonmark"), pools) == []
-
-    @pytest.mark.parametrize(
-        "front",
-        [
-            pytest.param("paths:\n  - - a", id="nested-block-sequence"),
-            pytest.param("paths: [- a]", id="block-entry-inside-a-flow-list"),
-            pytest.param("paths:\n  - ? a", id="explicit-key-entry"),
-            pytest.param("paths:\n  - -", id="bare-nested-dash"),
-            pytest.param("paths:\n  - : a", id="empty-key-mapping"),
-        ],
-    )
-    def test_items_that_start_like_yaml_structure_are_unparsed(self, front: str) -> None:
-        """An item YAML reads as a nested sequence or mapping is never taken as a glob."""
-        assert ci.parse_paths(f"---\n{front}\n---\n") == [ci.UNPARSED_PATHS]
-
-    @pytest.mark.parametrize(
-        ("front", "globs"),
-        [
-            pytest.param('paths: ["- a"]', ["- a"], id="quoted-dash-and-space"),
-            pytest.param("paths: -a", ["-a"], id="dash-without-space"),
-            pytest.param("paths:\n  - a - b", ["a - b"], id="dash-inside-a-scalar"),
-        ],
-    )
-    def test_dash_inside_a_scalar_is_still_a_glob(self, front: str, globs: list[str]) -> None:
-        """Only a dash, question mark or colon followed by a space opens structure; elsewhere it is text."""
-        assert ci.parse_paths(f"---\n{front}\n---\n") == globs
 
     def test_a_nested_sequence_is_not_the_scope_of_its_quoted_text(self) -> None:
         """``- - a`` and ``["- a"]`` are different values and never one merge scope."""
@@ -3411,37 +3288,9 @@ class TestRoundTwentyRoutes:
         """``other`` selects the groups of the plugin ``other``, not only ``cc_other``."""
         assert ci._token_groups("other", ["lazy:other:skills/q", "lazy:cc_a:skills/s"], {}) == {"lazy:other:skills/q"}
 
-    @pytest.mark.parametrize(
-        ("front", "globs"),
-        [
-            pytest.param("paths: [a,\n#c\n b]", ["a", "b"], id="comment-line-inside-a-flow-list"),
-            pytest.param("paths:\n  - x\n#c\n  - ? y", [ci.UNPARSED_PATHS], id="comment-line-then-a-structured-item"),
-            pytest.param("paths:\n  - x\n#c\n  - y", [ci.UNPARSED_PATHS], id="comment-line-inside-a-block-list"),
-        ],
-    )
-    def test_a_comment_line_at_column_zero_does_not_end_the_value(self, front: str, globs: list[str]) -> None:
-        """A comment line between list items is skipped by YAML; the reader never stops reading the value there."""
-        assert ci.parse_paths(f"---\n{front}\n---\n") == globs
-
 
 class TestRoundTwentyOneRoutes:
-    """Covers autolinks and link targets in titles, YAML numbers, additive skill registration and review artifacts."""
-
-    @pytest.mark.parametrize(
-        ("heading", "cited"),
-        [
-            pytest.param("<https://example.com>", "https://example.com", id="autolink"),
-            pytest.param("<a@b.co>", "a@b.co", id="email-autolink"),
-            pytest.param('[CI](url(a) "t")', "CI", id="target-with-parentheses-and-title"),
-            pytest.param("[x](<u v>)", "x", id="angle-destination-with-space"),
-            pytest.param("[e](u\\))", "e", id="escaped-parenthesis-in-the-destination"),
-            pytest.param("![img](p.png)", "img", id="image"),
-        ],
-    )
-    def test_links_reduce_to_their_visible_text(self, heading: str, cited: str) -> None:
-        """A link, image or autolink in a heading and the words a citation uses for it reduce alike."""
-        assert ci._normalize_title(heading) == ci._normalize_title(cited)
-        assert ci._full_title(heading) == ci._full_title(cited)
+    """Covers YAML numbers, additive skill registration and review artifacts."""
 
     @pytest.mark.parametrize(
         "value",
@@ -3587,24 +3436,7 @@ class TestRoundTwentyOneRoutes:
 
 
 class TestRoundTwentyTwoRoutes:
-    """Covers HTML tags and entities in titles, quoted citations, registered agents, one-skill folders and floats."""
-
-    @pytest.mark.parametrize(
-        ("heading", "cited"),
-        [
-            pytest.param('<code title="x > y">CI</code>', "CI", id="tag-attribute-holding-an-angle-bracket"),
-            pytest.param("<span class='a>b'>CI</span>", "CI", id="single-quoted-attribute-with-angle-bracket"),
-            pytest.param("[CI](u&#41;tail)", "CI", id="entity-in-a-link-target"),
-            pytest.param("[CI](u&amp;v)", "CI", id="ampersand-entity-in-a-link-target"),
-            pytest.param("<!-- note -->CI", "CI", id="inline-comment"),
-            pytest.param("CI<br/>", "CI", id="self-closing-tag"),
-            pytest.param("a<b", "a<b", id="bare-angle-bracket-is-text"),
-        ],
-    )
-    def test_markup_reduces_to_its_visible_text(self, heading: str, cited: str) -> None:
-        """A heading with raw HTML or entities and the words a citation uses for it reduce alike."""
-        assert ci._normalize_title(heading) == ci._normalize_title(cited)
-        assert ci._full_title(heading) == ci._full_title(cited)
+    """Covers quoted citations, registered agents, one-skill folders and floats."""
 
     @pytest.mark.parametrize(
         ("citing", "headings"),
@@ -3834,39 +3666,6 @@ class TestRoundTwentyThreeRoutes:
 class TestRoundTwentyFourRoutes:
     """Covers invalid YAML, wrapped and spaced citations, word-boundary prefixes, child skills and schema types."""
 
-    @pytest.mark.parametrize(
-        "front",
-        [
-            pytest.param("paths: [a,,b]", id="empty-flow-item"),
-            pytest.param('paths: ["a" "b"]', id="two-quoted-items-without-a-comma"),
-            pytest.param("paths: [a b: c]", id="colon-inside-a-flow-item"),
-            pytest.param("paths: [file?.py]", id="question-mark-inside-a-flow-item"),
-            pytest.param("paths:\n  ,", id="comma-starts-a-plain-scalar"),
-            pytest.param("paths:\n  }", id="brace-starts-a-plain-scalar"),
-            pytest.param("paths: \n-a", id="scalar-at-column-zero"),
-            pytest.param("paths:\n[ a ]", id="flow-list-at-column-zero"),
-            pytest.param("paths: [a, b]\n\t", id="tab-line"),
-            pytest.param("paths: a\n   \t", id="spaces-then-a-tab"),
-            pytest.param("paths: [a # c\n  b]", id="comment-ends-a-plain-item"),
-        ],
-    )
-    def test_frontmatter_a_yaml_parser_refuses_is_unparsed(self, front: str) -> None:
-        """A value PyYAML cannot parse is never read as a list; it gets a group of its own."""
-        assert ci.parse_paths(f"---\n{front}\n---\n") == [ci.UNPARSED_PATHS]
-
-    @pytest.mark.parametrize(
-        ("front", "globs"),
-        [
-            pytest.param("paths: [a, b,]", ["a", "b"], id="trailing-comma"),
-            pytest.param("paths: [\"a\", 'b']", ["a", "b"], id="mixed-quotes"),
-            pytest.param("paths: [a, # c\n  b]", ["a", "b"], id="comment-after-a-comma"),
-            pytest.param("paths: [a, b]  # note", ["a", "b"], id="trailing-comment"),
-        ],
-    )
-    def test_ordinary_flow_lists_still_read(self, front: str, globs: list[str]) -> None:
-        """Tightening the reader leaves the usual spellings alone."""
-        assert ci.parse_paths(f"---\n{front}\n---\n") == globs
-
     def test_never_reads_what_a_yaml_parser_refuses(self) -> None:
         """Whenever PyYAML rejects a ``paths:`` value, ``parse_paths`` returns it unreadable (or empty), never a list.
 
@@ -3978,8 +3777,7 @@ class TestRoundTwentyFourRoutes:
 
 
 class TestRoundTwentyFiveRoutes:
-    """Covers lists of sections that wrap, invalid YAML beside ``paths:`` and a registered child skill named like a
-    folder."""
+    """Covers citations that wrap over lines, invalid YAML beside ``paths:`` and a registered child skill."""
 
     @pytest.mark.parametrize(
         ("citing", "expected"),
@@ -3993,15 +3791,68 @@ class TestRoundTwentyFiveRoutes:
             pytest.param("see tgt.md §First,\n> §Second", ["First"], id="quote-is-a-new-block"),
             pytest.param("see tgt.md §First\n\n§Second", ["First"], id="blank-line-ends-the-paragraph"),
             pytest.param("see tgt.md §First,\nother.md §Second", ["First"], id="next-line-cites-another-file"),
+            pytest.param("> see tgt.md §First,\n> §Second", ["First", "Second"], id="quoted-wrapped-list"),
+            pytest.param("> see tgt.md §First,\n§Second", ["First", "Second"], id="quoted-then-lazy-line"),
+            pytest.param("> > see tgt.md §First,\n> > §Second", ["First", "Second"], id="nested-quote"),
+            pytest.param("> see tgt.md §First\n>\n> §Second", ["First"], id="quoted-blank-line-ends-it"),
+            pytest.param("> see tgt.md §First,\n> - §Second", ["First"], id="quoted-list-item-is-new-block"),
+            pytest.param("> see tgt.md §First,\n> > §Second", ["First"], id="deeper-quote-is-another-container"),
+            pytest.param("- > see tgt.md §First,\n  > §Second", ["First", "Second"], id="quote-inside-a-list-item"),
+            pytest.param("> - see tgt.md §First,\n>   §Second", ["First", "Second"], id="list-item-inside-a-quote"),
+            pytest.param("- see tgt.md §First,\n  §Second", ["First", "Second"], id="list-item-continuation"),
+            pytest.param("1. see tgt.md §First,\n   §Second", ["First", "Second"], id="numbered-item-continuation"),
+            pytest.param("- see tgt.md §First,\n§Second", ["First", "Second"], id="lazy-line-of-a-list-item"),
+            pytest.param("- - see tgt.md §First,\n    §Second", ["First", "Second"], id="nested-list-items"),
+            pytest.param("> - > see tgt.md §First,\n>   > §Second", ["First", "Second"], id="quote-list-quote"),
+            pytest.param("- see tgt.md §First,\n- §Second", ["First"], id="next-item-is-a-new-block"),
+            pytest.param("- see tgt.md §First,\n\n  §Second", ["First"], id="blank-line-inside-an-item"),
+            pytest.param("- > see tgt.md §First,\n  >\n  > §Second", ["First"], id="blank-quoted-line"),
+            pytest.param("- see tgt.md §First,\n  > §Second", ["First"], id="quote-inside-the-item-is-a-new-block"),
         ],
     )
     @_EMPTY_MANIFEST
     def test_a_wrapped_list_of_sections_is_one_citation(self, tmp_path: Path, citing: str, expected: list[str]) -> None:
-        """Section signs on the following lines of the same paragraph are cited like those on the first line."""
+        """Section signs on the following lines of the same paragraph are cited like those on the first line.
+
+        Quote markers and item indents at the start of those lines are container syntax, not text and not a new block.
+        """
         _write(tmp_path, "plugins/cc_a/skills/t/tgt.md", "## First\n\nx\n\n## Second\n\ny\n\n## Third\n\nz\n")
         _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", f"## Steps\n\n{citing}\n")
         items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
         assert sorted(g["title"] for item in items for g in item["guarded"]) == expected
+
+    @pytest.mark.parametrize(
+        ("name", "target", "citing", "title"),
+        [
+            pytest.param(
+                "tgt.md",
+                "## Wrap\n\n##### CI CD\nbody\n",
+                "> see tgt.md §CI\n> CD later",
+                "CI CD",
+                id="title-in-a-quote",
+            ),
+            pytest.param(
+                "tgt.md",
+                "## Wrap\n\n##### CI CD\nbody\n",
+                "- see tgt.md §CI\n  CD later",
+                "CI CD",
+                id="title-in-an-item",
+            ),
+            pytest.param(
+                "tgt.md", "## Wrap\n\n##### CI\nbody\n", "> see tgt.md\n> §CI", "CI", id="sign-on-the-next-quoted-line"
+            ),
+            pytest.param("my rules.md", "## Target\n\nx\n", "see my\nrules.md §Target", "Target", id="file-name"),
+        ],
+    )
+    @_EMPTY_MANIFEST
+    def test_wrapped_citation_names_its_heading(
+        self, tmp_path: Path, name: str, target: str, citing: str, title: str
+    ) -> None:
+        """A title or file name wrapped over a line break reads as on one line, without quote marker or item indent."""
+        _write(tmp_path, f"plugins/cc_a/skills/t/{name}", target)
+        _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", f"## Steps\n\n{citing}\n")
+        items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
+        assert [g["title"] for item in items for g in item["guarded"]] == [title]
 
     @pytest.mark.parametrize(
         "other",
@@ -4084,36 +3935,6 @@ class TestRoundTwentySixRoutes:
     """Covers wrapped citations inside blockquotes, command files and a root skill beside child skills."""
 
     @pytest.mark.parametrize(
-        ("citing", "expected"),
-        [
-            pytest.param("> see tgt.md §First,\n> §Second", ["First", "Second"], id="quoted-wrapped-list"),
-            pytest.param("> see tgt.md §First,\n§Second", ["First", "Second"], id="quoted-then-lazy-line"),
-            pytest.param("> > see tgt.md §First,\n> > §Second", ["First", "Second"], id="nested-quote"),
-            pytest.param("> see tgt.md §First\n>\n> §Second", ["First"], id="quoted-blank-line-ends-it"),
-            pytest.param("> see tgt.md §First,\n> - §Second", ["First"], id="quoted-list-item-is-new-block"),
-            pytest.param("> see tgt.md §First,\n> > §Second", ["First"], id="deeper-quote-is-another-container"),
-            pytest.param("see tgt.md §First,\n> §Second", ["First"], id="unquoted-then-quote"),
-        ],
-    )
-    @_EMPTY_MANIFEST
-    def test_a_wrapped_list_inside_a_blockquote_is_one_citation(
-        self, tmp_path: Path, citing: str, expected: list[str]
-    ) -> None:
-        """Quote markers at the start of the following lines are container syntax, not a new block."""
-        _write(tmp_path, "plugins/cc_a/skills/t/tgt.md", "## First\n\nx\n\n## Second\n\ny\n")
-        _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", f"## Steps\n\n{citing}\n")
-        items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
-        assert sorted(g["title"] for item in items for g in item["guarded"]) == expected
-
-    @_EMPTY_MANIFEST
-    def test_a_title_wrapped_inside_a_blockquote_is_found(self, tmp_path: Path) -> None:
-        """``> tgt.md §CI`` then ``> CD`` cites the heading ``CI CD`` without the quote marker in the title."""
-        _write(tmp_path, "plugins/cc_a/skills/t/tgt.md", "## Wrap\n\n##### CI CD\nbody\n")
-        _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", "## Steps\n\n> see tgt.md §CI\n> CD later\n")
-        items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
-        assert [g["title"] for item in items for g in item["guarded"]] == ["CI CD"]
-
-    @pytest.mark.parametrize(
         ("manifest", "files", "expected"),
         [
             pytest.param({}, ["commands/run.md"], ["commands/run.md"], id="default-directory"),
@@ -4176,48 +3997,6 @@ class TestRoundTwentySixRoutes:
 class TestRoundTwentySevenRoutes:
     """Covers citations wrapped inside any container, read from the block reader's paragraphs."""
 
-    @pytest.mark.parametrize(
-        ("citing", "expected"),
-        [
-            pytest.param("- > see tgt.md §First,\n  > §Second", ["First", "Second"], id="quote-inside-a-list-item"),
-            pytest.param("> - see tgt.md §First,\n>   §Second", ["First", "Second"], id="list-item-inside-a-quote"),
-            pytest.param("- see tgt.md §First,\n  §Second", ["First", "Second"], id="list-item-continuation"),
-            pytest.param("1. see tgt.md §First,\n   §Second", ["First", "Second"], id="numbered-item-continuation"),
-            pytest.param("- see tgt.md §First,\n§Second", ["First", "Second"], id="lazy-line-of-a-list-item"),
-            pytest.param("- - see tgt.md §First,\n    §Second", ["First", "Second"], id="nested-list-items"),
-            pytest.param("> - > see tgt.md §First,\n>   > §Second", ["First", "Second"], id="quote-list-quote"),
-            pytest.param("- see tgt.md §First,\n- §Second", ["First"], id="next-item-is-a-new-block"),
-            pytest.param("- see tgt.md §First,\n\n  §Second", ["First"], id="blank-line-inside-an-item"),
-            pytest.param("- > see tgt.md §First,\n  >\n  > §Second", ["First"], id="blank-quoted-line"),
-            pytest.param("- see tgt.md §First,\n  > §Second", ["First"], id="quote-inside-the-item-is-a-new-block"),
-        ],
-    )
-    @_EMPTY_MANIFEST
-    def test_a_wrapped_list_in_any_container_is_one_citation(
-        self, tmp_path: Path, citing: str, expected: list[str]
-    ) -> None:
-        """The container markers of the following lines are not text: the paragraph decides what is one citation."""
-        _write(tmp_path, "plugins/cc_a/skills/t/tgt.md", "## First\n\nx\n\n## Second\n\ny\n")
-        _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", f"## Steps\n\n{citing}\n")
-        items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
-        assert sorted(g["title"] for item in items for g in item["guarded"]) == expected
-
-    @_EMPTY_MANIFEST
-    def test_a_title_wrapped_inside_a_list_item_is_found(self, tmp_path: Path) -> None:
-        """``- tgt.md §CI`` then ``  CD`` cites ``CI CD`` without the item's indent in the title."""
-        _write(tmp_path, "plugins/cc_a/skills/t/tgt.md", "## Wrap\n\n##### CI CD\nbody\n")
-        _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", "## Steps\n\n- see tgt.md §CI\n  CD later\n")
-        items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
-        assert [g["title"] for item in items for g in item["guarded"]] == ["CI CD"]
-
-    @_EMPTY_MANIFEST
-    def test_a_file_name_and_its_section_sign_on_two_quoted_lines_are_one_citation(self, tmp_path: Path) -> None:
-        """``> tgt.md`` then ``> §CI`` names the file and the section across the quote marker."""
-        _write(tmp_path, "plugins/cc_a/skills/t/tgt.md", "## Wrap\n\n##### CI\nbody\n")
-        _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", "## Steps\n\n> see tgt.md\n> §CI\n")
-        items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
-        assert [g["title"] for item in items for g in item["guarded"]] == ["CI"]
-
     def test_the_paragraphs_match_a_commonmark_parser(self) -> None:
         """Every paragraph markdown-it reports is one the reader reports, and the reader adds only setext headings.
 
@@ -4234,14 +4013,6 @@ class TestRoundTwentySevenRoutes:
 
 class TestRoundTwentyEightRoutes:
     """Covers wrapped file names, container-free code blocks, heading units, long titles and unloadable typed values."""
-
-    @_EMPTY_MANIFEST
-    def test_a_file_name_wrapped_over_a_line_break_is_resolved(self, tmp_path: Path) -> None:
-        """``see my`` then ``rules.md §Target`` names the file ``my rules.md``, as it does on one line."""
-        _write(tmp_path, "plugins/cc_a/skills/t/my rules.md", "## Target\n\nx\n")
-        _write(tmp_path, "plugins/cc_a/skills/s/SKILL.md", "## Steps\n\nsee my\nrules.md §Target\n")
-        items = ci.build_inventory(tmp_path, ci.ALL_KINDS)["items"]
-        assert [g["title"] for item in items for g in item["guarded"]] == ["Target"]
 
     @pytest.mark.parametrize(
         ("citing", "expected"),

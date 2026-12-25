@@ -34,17 +34,20 @@ if _BIN_DIR not in sys.path:
 
 from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 from _sentinel_io import sentinel_dir  # noqa: E402
-from resolve_commit_hooks import commit_with_hooks  # noqa: E402
+from resolve_commit_hooks import CallBudget, commit_with_hooks  # noqa: E402
 
 #: Fixed commit message, including the co-author trailer, for the lint auto-fix commit.
 _COMMIT_MESSAGE = "lint: auto-fix violations after resolve cycle\n\n---\nCo-authored-by: claude[bot] <209825114+claude[bot]@users.noreply.github.com>"
 #: Sentinel base name that holds the target branch the lint step diffed against.
 _BASE_REF_SENTINEL = "resolve-base-ref"
 #: Seconds allowed for each cheap git plumbing call (diff, merge-base, add).
-_PLUMBING_TIMEOUT = 3
+_PLUMBING_TIMEOUT = 30
 #: Seconds allowed for ``git commit``: far above any normal pre-commit hook run, yet bounded so a hook or a signing
 #: prompt waiting on input that never comes cannot hang the resolve run for ever.
 _COMMIT_TIMEOUT = 540
+#: Seconds for the whole run, below the 600 s the harness allows one Bash call. Slow plumbing shortens the commit's
+#: share, so the run still ends with its own message.
+_BUDGET_SECONDS = 585
 
 
 class _CommitAbort(RuntimeError):
@@ -162,7 +165,7 @@ def _lint_scope(git: str) -> set[str]:
     return set(_parse_z(_git_output(git, "diff", "-z", "--name-only", "--no-renames", merge_base, "HEAD")))
 
 
-def _commit_scoped(git: str, files: list[str]) -> int:
+def _commit_scoped(git: str, files: list[str], budget: CallBudget) -> int:
     """Stage ``files`` and commit exactly them.
 
     ``--literal-pathspecs`` stops a name containing ``*``, ``?`` or ``[`` from matching other files, and the trailing
@@ -171,6 +174,7 @@ def _commit_scoped(git: str, files: list[str]) -> int:
     Args:
         git: Absolute path to the ``git`` executable.
         files: Repository-relative paths to commit.
+        budget: Time the run has left; the commit gets no more than that.
 
     Returns:
         ``git commit``'s exit code.
@@ -185,7 +189,10 @@ def _commit_scoped(git: str, files: list[str]) -> int:
     # Matches commit_action_item.py; short timeouts stay only on cheap plumbing calls.
     try:
         return commit_with_hooks(
-            git, ["--literal-pathspecs", "commit", "-m", _COMMIT_MESSAGE, "--", *files], files, _COMMIT_TIMEOUT
+            git,
+            ["--literal-pathspecs", "commit", "-m", _COMMIT_MESSAGE, "--", *files],
+            files,
+            budget.cap(_COMMIT_TIMEOUT),
         )
     except subprocess.TimeoutExpired as exc:
         raise _CommitAbort(f"git commit timed out after {exc.timeout} s — no commit created") from exc
@@ -229,6 +236,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.parse_args(["-h"])
 
     git = _resolve("git")
+    budget = CallBudget.starting_now(_BUDGET_SECONDS)
     try:
         changed = _parse_z(_git_output(git, "diff", "-z", "--name-only", "--no-renames", "HEAD"))
         new: set[str] = set()
@@ -247,7 +255,7 @@ def main(argv: list[str] | None = None) -> int:
         if not files:
             print("[lint] no lint-scope changes to commit")
             return 0
-        return _commit_scoped(git, files)
+        return _commit_scoped(git, files, budget)
     except _CommitAbort as exc:
         print(f"[lint] {exc}", file=sys.stderr)
         return exc.returncode

@@ -7,6 +7,7 @@ rest exercises git-bound behaviour with the git subprocess boundary mocked and t
 from __future__ import annotations
 
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
@@ -235,4 +236,22 @@ class TestMain:
         rc = resolve_memory_dir.main([])
 
         assert rc == 1
+        assert capsys.readouterr().out == ""
+
+    @mock.patch(_RUN, autospec=True, return_value=_completed(returncode=128))
+    def test_git_lookup_gets_30_seconds_by_default(self, mock_run: mock.Mock) -> None:
+        """The library call and the CLI allow git the same 30 s, so a loaded machine does not lose the directory."""
+        assert resolve_memory_dir.resolve_memory_dir(None) is None
+        assert resolve_memory_dir.main([]) == 1
+
+        assert [call.kwargs["timeout"] for call in mock_run.call_args_list] == [30, 30]
+
+    @mock.patch(
+        "resolve_memory_dir.program_command",
+        autospec=True,
+        return_value=[sys.executable, "-c", "import threading; threading.Event().wait()"],
+    )
+    def test_git_that_never_ends_exits_1(self, mock_command: mock.Mock, capsys: pytest.CaptureFixture[str]) -> None:
+        """A blocked git is stopped at the given limit and reads as "no project root", never as a traceback."""
+        assert resolve_memory_dir.main(["--timeout", "1"]) == 1
         assert capsys.readouterr().out == ""

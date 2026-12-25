@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import json
 import subprocess
-import time
 from pathlib import Path
 
 import pytest
+from _limits import HANG_LIMIT
 
 HOOKS = Path(__file__).resolve().parents[3] / "hooks"
 
@@ -20,7 +20,7 @@ def _inspect(hook: str, command: str, cwd: Path, *node_options: str) -> subproce
         cwd=cwd,
         capture_output=True,
         encoding="utf-8",
-        timeout=2,
+        timeout=HANG_LIMIT,
         check=False,
     )
 
@@ -33,13 +33,22 @@ def _inspect(hook: str, command: str, cwd: Path, *node_options: str) -> subproce
         pytest.param("&" * 16384, id="ampersands"),
     ],
 )
-def test_pathological_source_text_finishes_within_two_seconds(hook: str, command: str, tmp_path: Path) -> None:
-    """The size-capped worst-case source prefixes cannot stall a hook past its internal time budget."""
-    started = time.monotonic()
-    result = _inspect(hook, command, tmp_path)
-    assert time.monotonic() - started < 2
+def test_pathological_source_text_needs_work_linear_in_its_length(hook: str, command: str, tmp_path: Path) -> None:
+    """The size-capped worst-case source prefixes take a few inspection steps per character.
+
+    Every step reads the CPU clock for the inspection deadline. Counting those reads measures the work itself, which is
+    the same on a fast and on a loaded host; the clock stands still, so the deadline never cuts the count short.
+    """
+    counter = tmp_path / "counter.cjs"
+    counter.write_text(
+        "let reads = 0; process.cpuUsage = () => { reads += 1; return { user: 0, system: 0 }; };\n"
+        "process.on('exit', () => require('fs').writeFileSync(__dirname + '/reads', String(reads)));\n",
+        encoding="utf-8",
+    )
+    result = _inspect(hook, command, tmp_path, "--require", str(counter))
     assert result.returncode == 0, result.stderr
     assert result.stdout == result.stderr == ""
+    assert 0 < int((tmp_path / "reads").read_text(encoding="utf-8")) <= 4 * len(command)
 
 
 @pytest.mark.parametrize(

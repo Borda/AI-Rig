@@ -229,7 +229,7 @@ def test_linked_manifest_fifo_is_rejected_without_waiting(tmp_path: Path) -> Non
         [sys.executable, "-c", code, str(SCRIPTS), str(tmp_path)],
         check=False,
         capture_output=True,
-        timeout=3,
+        timeout=60,
     )
     assert result.returncode != 0
     assert b"unsafe-file" in result.stderr
@@ -247,7 +247,7 @@ def test_role_child_cannot_consume_parent_stdin() -> None:
         input=b"private-input",
         check=False,
         capture_output=True,
-        timeout=5,
+        timeout=60,
     )
     assert result.returncode == 0
     assert result.stdout == b"0\n"

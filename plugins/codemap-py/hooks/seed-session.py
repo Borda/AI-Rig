@@ -28,9 +28,7 @@ Used by:
 from __future__ import annotations
 
 import json
-import os
 import sys
-import tempfile
 from pathlib import Path
 
 #: Claude launches this hook as `python "<plugin-root>/hooks/seed-session.py"`, which
@@ -65,8 +63,7 @@ def main() -> int:
         session_id = _hookutil.runtime_session(payload)
         if not session_id:
             return 0
-        tmp_dir = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
-        _hookutil.write_sentinel(tmp_dir / f"codemap-{project_name()}-session", session_id)
+        _hookutil.write_sentinel(_hookutil.tmp_dir() / f"codemap-{project_name()}-session", session_id)
     return 0
 
 

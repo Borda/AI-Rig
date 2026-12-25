@@ -104,7 +104,7 @@ IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null |
 IFS= read -r INTAKE_DEGRADED < "${TMPDIR:-/tmp}/resolve-intake-degraded-${CSID}" 2>/dev/null || INTAKE_DEGRADED=""
 # the script picks findings.jsonl beside the report (else mints the parsed $IMPL_DIR copy) and persists its path;
 # --intake-accepted admits only the report accepted at Gap triage (report-intake.md), compared by file identity (relative vs absolute spelling)
-python -I "$PLUGIN_ROOT/bin/merge_action_items.py" --items "$IMPL_DIR/action-items.jsonl" --report-file "$REPORT_FILE" --impl-dir "$IMPL_DIR" --persist-findings "${TMPDIR:-/tmp}/resolve-findings-file-${CSID}" --intake-accepted "$INTAKE_DEGRADED"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/merge_action_items.py" --items "$IMPL_DIR/action-items.jsonl" --report-file "$REPORT_FILE" --impl-dir "$IMPL_DIR" --persist-findings "${TMPDIR:-/tmp}/resolve-findings-file-${CSID}" --intake-accepted "$INTAKE_DEGRADED"  # timeout: 45000
 _MERGE_RC=$?
 # report-only route mirrors the degraded-intake acceptance here (pr + report mirrors it in report-merge.md)
 IFS= read -r _ACTIVE < "${TMPDIR:-/tmp}/oss-resolve-active-${CSID}" 2>/dev/null || _ACTIVE=""
@@ -157,7 +157,7 @@ Two distinct retained proof classes may reduce Part 1 without skipping repair as
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-python -I "$PLUGIN_ROOT/bin/resolve_pr_refs.py" --local-base  # timeout: 15000
+python -I "$PLUGIN_ROOT/bin/resolve_pr_refs.py" --local-base  # timeout: 165000
 ```
 
 Exit 1 prints `⛔ Cannot determine a valid origin default branch for report QA` (the helper's message reads `…for QA`) → stop: the helper tries `origin/HEAD`, then `git remote show origin`, and refuses an invalid name; QA cannot run without a base.

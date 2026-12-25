@@ -634,11 +634,6 @@ def _matches(pattern: re.Pattern[str], texts: Iterable[str]) -> list[str]:
     return sorted({match.group(0).lower() for text in texts for match in pattern.finditer(text)})
 
 
-def _searches(pattern: re.Pattern[str], text: str | None) -> bool | None:
-    """Regex presence in ``text``; ``None`` when the text was not fetched."""
-    return None if text is None else bool(pattern.search(text))
-
-
 def _in_any(name: str, *listings: frozenset[str] | None) -> bool:
     """Tell whether a lower-case file name appears in any available listing."""
     return any(listing is not None and name in listing for listing in listings)

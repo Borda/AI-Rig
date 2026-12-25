@@ -13,13 +13,17 @@ import os
 import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from unittest import mock
 
 import pytest
+from _host_skips import skip_file_symlink_unavailable
 from _scan_helpers import git_output, init_repo, run_git
 from codemap_py import cli, structural_context
 from codemap_py.structural_context import ContextCause, ContextRequest, ContextStatus, parse_change_set
 
 _PLUGIN_ROOT = Path(__file__).resolve().parents[2]
+#: The real rename, kept for the test that runs a second writer just before it.
+_REAL_REPLACE = os.replace
 
 
 def _write(root: Path, files: Mapping[str, str]) -> None:
@@ -215,6 +219,73 @@ class TestIndexAtHead:
         assert printed["schema"] == structural_context.SCHEMA
         assert printed["schema_version"] == structural_context.SCHEMA_VERSION
         assert printed["status"] == ContextStatus.AVAILABLE.value
+
+
+def _windows_write_text(
+    self: Path, data: str, encoding: str | None = None, errors: str | None = None, newline: str | None = None
+) -> int:
+    """Write *data* as Windows text mode does: each newline becomes CRLF unless *newline* says otherwise."""
+    return self.write_bytes(data.replace("\n", newline or "\r\n").encode(encoding or "utf-8", errors or "strict"))
+
+
+class TestRecordFile:
+    """``--out`` receives exactly the printed record, whatever else sits or runs beside it."""
+
+    @skip_file_symlink_unavailable
+    def test_link_planted_at_a_temporary_name_is_not_followed(self, tmp_path: Path) -> None:
+        """A link waiting at the once-fixed temporary name keeps its target, and the record is a regular file.
+
+        Another party able to write in the output directory could otherwise choose which file the record overwrites.
+        """
+        victim = tmp_path / "victim.txt"
+        victim.write_text("keep me", encoding="utf-8")
+        run_dir = tmp_path / "run"
+        run_dir.mkdir()
+        (run_dir / ".rec.json.tmp").symlink_to(victim)
+        out = run_dir / "rec.json"
+
+        structural_context._write_out(out, "{}\n")
+
+        assert victim.read_text(encoding="utf-8") == "keep me"
+        assert not out.is_symlink()
+        assert out.read_bytes() == b"{}\n"
+
+    @mock.patch.object(Path, "write_text", autospec=True, side_effect=_windows_write_text)
+    def test_record_bytes_are_the_same_on_windows(self, mock_write_text: mock.Mock, tmp_path: Path) -> None:
+        """The file holds the record's own UTF-8 bytes with ``\\n`` line ends, even where text mode writes CRLF.
+
+        The Windows text layer is forced on every host, so a return to text mode fails here and not only on Windows.
+        """
+        out = tmp_path / "rec.json"
+
+        structural_context._write_out(out, '{\n  "root": "modé"\n}\n')
+
+        assert out.read_bytes() == '{\n  "root": "modé"\n}\n'.encode()
+
+    @mock.patch.object(os, "replace", autospec=True)
+    def test_second_writer_does_not_take_the_first_writers_file(self, mock_replace: mock.Mock, tmp_path: Path) -> None:
+        """Two runs writing one ``--out`` at the same time both finish, and the last rename wins whole.
+
+        The second run writes and publishes between the first run's write and its rename, the interleaving that broke
+        the first run when both used one temporary file. The record already there is replaced as before.
+        """
+        out = tmp_path / "rec.json"
+        out.write_text("old", encoding="utf-8")
+        pending = ["second"]
+
+        def publish_second_run_first(source: str | Path, target: str | Path) -> None:
+            """Run the whole second write once, just before the first run's rename."""
+            if pending:
+                structural_context._write_out(out, pending.pop())
+                assert out.read_text(encoding="utf-8") == "second"
+            _REAL_REPLACE(source, target)
+
+        mock_replace.side_effect = publish_second_run_first
+
+        structural_context._write_out(out, "first")
+
+        assert out.read_text(encoding="utf-8") == "first"
+        assert [entry.name for entry in tmp_path.iterdir()] == ["rec.json"]
 
 
 class TestUnavailableCauses:

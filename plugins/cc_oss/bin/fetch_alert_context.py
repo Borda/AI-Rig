@@ -408,7 +408,7 @@ def read_item(items: Path, item_id: str) -> dict[str, Any] | None:
     Returns:
         The record, or ``None`` when no record carries that id.
     """
-    for line in items.read_text(encoding="utf-8").splitlines():
+    for line in items.read_text(encoding="utf-8").split("\n"):
         if not line.strip():
             continue
         record = json.loads(line)

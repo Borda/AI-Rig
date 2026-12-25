@@ -3,28 +3,27 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import ntpath
 import os
-import shutil
 import stat
 import subprocess
 import sys
 import tarfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 from _jobs import approval, campaign, cli, journal, ledger, lifecycle, locks
 from _jobs.drivers import make
 from _jobs.model import JobsError
-from _jobs_fakes import NOW, FakeClock, FakeDriver
-
-_RATES = {"cpu_hour_cost": "0.05", "mem_gib_hour_cost": "0.01", "gpu_hour_cost_t4": "0.54"}
+from _jobs_fakes import NOW, RATES, FakeClock, FakeDriver, wait_until
 
 
 class _Modal:
@@ -33,7 +32,7 @@ class _Modal:
     def __init__(self) -> None:
         self.calls: list[list[str]] = []
         self.apps: list[dict[str, str]] = []
-        self.rates = _RATES
+        self.rates = RATES
 
     def __call__(self, argv, timeout, env):
         """Answer one CLI call."""
@@ -63,15 +62,20 @@ def context(tmp_path: Path) -> cli.Context:
     return cli.Context(cwd=tmp_path, environ=environ, home=home, run=_Modal(), clock=FakeClock().clock())
 
 
-def _quote(context: cli.Context, capsys: pytest.CaptureFixture[str], cap: str = "1") -> str:
-    argv = ["quote", "--provider", "modal", "--gpu", "T4", "--timeout", "60", "--cap-usd", cap, "--command", "echo hi"]
+def _question(context: cli.Context, request: str) -> str:
+    """Return the text a request asks the user."""
+    return (context.base / "requests" / f"{request}.question.txt").read_text(encoding="utf-8")
+
+
+def _quote(context: cli.Context, capsys: pytest.CaptureFixture[str]) -> str:
+    argv = ["quote", "--provider", "modal", "--gpu", "T4", "--timeout", "60", "--cap-usd", "1", "--command", "echo hi"]
     cli.run(argv, context)
     out = capsys.readouterr().out
     return next((line.split("=", 1)[1] for line in out.splitlines() if line.startswith("REQUEST=")), out)
 
 
 def _answer(context: cli.Context, request: str, answer: str, header: str = "jobs-run") -> None:
-    question = (context.base / "requests" / f"{request}.question.txt").read_text(encoding="utf-8")
+    question = _question(context, request)
     ask = {
         "question": question,
         "header": header,
@@ -172,7 +176,7 @@ def test_idle_limit_is_shown_in_question_and_kept_in_record(
     ]
     cli.run([*argv, "--idle-stop", "600"], context)
     request = _request_id(capsys)
-    question = (context.base / "requests" / f"{request}.question.txt").read_text(encoding="utf-8")
+    question = _question(context, request)
     _answer(context, request, "Approve")
     answer = context.run
     context.run = lambda argv, timeout, env: (0, "step 1\n", "") if "logs" in argv else answer(argv, timeout, env)
@@ -222,8 +226,9 @@ def test_changed_provider_terms_refuse_launch(
     request = _quote(context, capsys)
     path = context.base / "requests" / f"{request}.json"
     changed = {**json.loads(path.read_text(encoding="utf-8")), key: value}
+    changed["question"] = campaign.question(changed)
     path.write_text(json.dumps(changed), encoding="utf-8")
-    path.with_name(f"{request}.question.txt").write_text(campaign.question(changed), encoding="utf-8")
+    path.with_name(f"{request}.question.txt").write_text(changed["question"], encoding="utf-8")
     _answer(context, request, "Approve")
 
     cli.run(["launch", request], context)
@@ -300,15 +305,46 @@ def test_changed_script_voids_the_approval(context: cli.Context, capsys: pytest.
     assert not _launched(context)
 
 
-def test_quote_above_cap_is_refused(context: cli.Context, capsys: pytest.CaptureFixture[str]) -> None:
-    """The worst case over the whole allowed life must fit the cap."""
-    out = _quote(context, capsys, cap="0.01")
+@pytest.mark.parametrize(
+    ("cap", "more"),
+    [
+        pytest.param("0.01", [], id="far-below"),
+        pytest.param("0.133", [], id="without-price-margin"),
+        pytest.param("0.15", [], id="without-removal-time"),
+        pytest.param("0.2", ["--runs", "5"], id="one-run-only"),
+    ],
+)
+def test_cap_below_worst_case_is_refused(
+    context: cli.Context, capsys: pytest.CaptureFixture[str], cap: str, more: list[str]
+) -> None:
+    """The worst case holds every run over its whole allowed life, at the highest price a launch accepts.
 
+    The removal after the deadline is part of that life, so a cap that covers only the window is refused as well.
+    """
+    argv = ["quote", "--provider", "modal", "--gpu", "T4", "--timeout", "60", "--command", "echo hi"]
+
+    status = cli.run([*argv, "--cap-usd", cap, *more], context)
+
+    out = capsys.readouterr().out
+    assert status == 2
     assert "REFUSED=cap" in out
+    assert "120 s to remove" in out
 
 
 def _request_id(capsys: pytest.CaptureFixture[str]) -> str:
     return next(line.split("=", 1)[1] for line in capsys.readouterr().out.splitlines() if line.startswith("REQUEST="))
+
+
+def _work_in_repository(context: cli.Context, *untracked: str) -> Path:
+    """Move the context into a git checkout that tracks ``train.py`` and also holds the given untracked files."""
+    repository = context.cwd / "work"
+    for name in ("train.py", *untracked):
+        (repository / name).parent.mkdir(parents=True, exist_ok=True)
+        (repository / name).write_text("print(1)\n", encoding="utf-8", newline="\n")
+    for argv in (["init", "-q"], ["add", "train.py"]):
+        subprocess.run(["git", "-C", str(repository), *argv], check=True, timeout=60)
+    context.cwd = repository
+    return repository
 
 
 def test_one_approval_covers_its_runs_and_no_more(
@@ -329,21 +365,11 @@ def test_one_approval_covers_its_runs_and_no_more(
     assert [started[started.index("expire") :][2:] for started in watchdogs] == [["--provider", "modal", *middle]] * 2
 
 
-def test_cap_covers_every_run_together(context: cli.Context, capsys: pytest.CaptureFixture[str]) -> None:
-    """A cap that fits one job but not all requested runs is refused."""
-    argv = ["quote", "--provider", "modal", "--gpu", "T4", "--timeout", "60", "--command", "a", "--cap-usd", "0.2"]
-
-    status = cli.run([*argv, "--runs", "5"], context)
-
-    assert status == 2
-    assert "REFUSED=cap" in capsys.readouterr().out
-
-
 def test_higher_price_voids_the_approval(context: cli.Context, capsys: pytest.CaptureFixture[str]) -> None:
     """A price above the approved one rents nothing."""
     request = _quote(context, capsys)
     _answer(context, request, "Approve")
-    context.run.rates = {**_RATES, "gpu_hour_cost_t4": "5"}
+    context.run.rates = {**RATES, "gpu_hour_cost_t4": "5"}
 
     status = cli.run(["launch", request], context)
 
@@ -354,18 +380,11 @@ def test_higher_price_voids_the_approval(context: cli.Context, capsys: pytest.Ca
 
 def test_upload_is_named_in_question_and_frozen(context: cli.Context, capsys: pytest.CaptureFixture[str]) -> None:
     """The question states what leaves this machine, and a changed archive is refused."""
-    repository = context.cwd / "work"
-    repository.mkdir()
-    git = shutil.which("git")
-    assert git is not None
-    subprocess.run([git, "init", "-q", str(repository)], check=True, timeout=30)
-    (repository / "train.py").write_text("print(1)\n", encoding="utf-8")
-    context.cwd = repository
+    _work_in_repository(context)
     argv = ["quote", "--provider", "modal", "--timeout", "60", "--cap-usd", "1", "--command", "python train.py"]
-    subprocess.run([git, "-C", str(repository), "add", "train.py"], check=True, timeout=30)
     cli.run([*argv, "--upload", "train.py", "--fetch", "out"], context)
     request = _request_id(capsys)
-    text = (context.base / "requests" / f"{request}.question.txt").read_text(encoding="utf-8")
+    text = _question(context, request)
     _answer(context, request, "Approve")
     (context.base / "requests" / f"{request}.upload.tgz").write_bytes(b"other")
 
@@ -376,6 +395,27 @@ def test_upload_is_named_in_question_and_frozen(context: cli.Context, capsys: py
     assert status == 2
     assert "APPROVAL=changed" in capsys.readouterr().out
     assert not _launched(context)
+
+
+def test_question_shows_half_of_upload_digest_within_its_limit(
+    context: cli.Context, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The digest is never cut for a long command: a question that is exactly full holds it, a longer one is refused."""
+    _work_in_repository(context)
+    argv = ["quote", "--provider", "modal", "--timeout", "60", "--cap-usd", "1", "--upload", "train.py"]
+    cli.run([*argv, "--command", "x"], context)
+    request = ledger.read_json(context.base / "requests" / f"{_request_id(capsys)}.json")
+    digest = hashlib.sha256((context.base / "requests" / f"{request['id']}.upload.tgz").read_bytes()).hexdigest()
+    nameless = {**request, "upload": {**request["upload"], "names": [], "untracked": [], "skipped": []}}
+    longest = "x" * (campaign.MAX_QUESTION - len(campaign.question(nameless)) + 1)
+
+    full = campaign.question({**request, "jobs": [{**request["jobs"][0], "script": f"{longest}\n"}]})
+
+    assert f"sha256 {digest[:32]}, " in request["question"]
+    assert len(full) == campaign.MAX_QUESTION
+    assert f"sha256 {digest[:32]}, " in full
+    with pytest.raises(JobsError, match="above 1500"):
+        campaign.question({**request, "jobs": [{**request["jobs"][0], "script": f"{longest}x\n"}]})
 
 
 def test_pod_provider_refuses_upload(context: cli.Context, capsys: pytest.CaptureFixture[str]) -> None:
@@ -394,24 +434,14 @@ def test_windows_watchdog_is_detached_from_console_and_group() -> None:
 
 
 def test_live_upload_sends_current_files_under_one_approval(
-    context: cli.Context, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    context: cli.Context, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Each launch packs the files as they are then, and run records never travel with the checkout."""
-    repository = context.cwd / "work"
-    (repository / ".temp").mkdir(parents=True)
-    git = shutil.which("git")
-    assert git is not None
-    subprocess.run([git, "init", "-q", str(repository)], check=True, timeout=30)
-    (repository / ".temp" / "note.txt").write_text("record", encoding="utf-8")
-    (repository / ".cache").mkdir()
-    (repository / ".cache" / "tools.jsonl").write_text("{}", encoding="utf-8")
-    (repository / "train.py").write_text("print(1)\n", encoding="utf-8", newline="\n")
-    subprocess.run([git, "-C", str(repository), "add", "train.py"], check=True, timeout=30)
-    context.cwd = repository
+    repository = _work_in_repository(context, ".temp/note.txt", ".cache/tools.jsonl")
     argv = ["quote", "--provider", "modal", "--timeout", "60", "--cap-usd", "1", "--command", "python train.py"]
     cli.run([*argv, "--upload", ".", "--live-upload", "--runs", "2"], context)
     request = _request_id(capsys)
-    text = (context.base / "requests" / f"{request}.question.txt").read_text(encoding="utf-8")
+    text = _question(context, request)
     _answer(context, request, "Approve")
     sent: list[dict[str, bytes]] = []
     scripted = context.run
@@ -513,13 +543,6 @@ def test_nothing_is_rented_without_the_local_watchdog(context: cli.Context, caps
     assert not _launched(context)
 
 
-def test_cap_holds_at_the_highest_price_a_launch_accepts(
-    context: cli.Context, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A cap that fits the quoted price only, without the launch margin, is refused."""
-    assert "REFUSED=cap" in _quote(context, capsys, cap="0.133")
-
-
 @pytest.mark.parametrize(
     ("path", "text"),
     [
@@ -541,7 +564,7 @@ def test_script_that_must_not_be_sent_is_refused(
 
 
 def test_records_stay_out_of_version_control(context: cli.Context, capsys: pytest.CaptureFixture[str]) -> None:
-    """The plugin's own folder ignores itself."""
+    """A quote writes nothing into the checkout: requests and records live in the user's own state folder."""
     _quote(context, capsys)
 
     assert not (context.cwd / ".temp").exists()
@@ -568,25 +591,23 @@ def test_command_whose_launch_failed_runs_next_time(context: cli.Context, capsys
     assert "COMMAND=1" in capsys.readouterr().out
 
 
-def test_untracked_upload_is_sent_only_when_asked(context: cli.Context, capsys: pytest.CaptureFixture[str]) -> None:
-    """The question says which files are left behind, or sent, and a live launch keeps to that choice."""
-    repository = context.cwd / "work"
-    repository.mkdir()
-    git = shutil.which("git")
-    assert git is not None
-    subprocess.run([git, "init", "-q", str(repository)], check=True, timeout=30)
-    (repository / "train.py").write_text("print(1)\n", encoding="utf-8")
-    (repository / "notes.txt").write_text("n\n", encoding="utf-8")
-    subprocess.run([git, "-C", str(repository), "add", "train.py"], check=True, timeout=30)
-    context.cwd = repository
+@pytest.mark.parametrize(
+    ("extra", "shown"),
+    [
+        pytest.param([], "Leaves out", id="left-behind"),
+        pytest.param(["--include-untracked"], "Includes", id="sent"),
+    ],
+)
+def test_untracked_upload_is_sent_only_when_asked(
+    context: cli.Context, capsys: pytest.CaptureFixture[str], extra: list[str], shown: str
+) -> None:
+    """The question names the files git does not track, and says whether they are left behind or sent."""
+    _work_in_repository(context, "notes.txt")
     argv = ["quote", "--provider", "modal", "--timeout", "60", "--cap-usd", "1", "--command", "a", "--upload", "."]
-    texts = []
-    for extra in ([], ["--include-untracked"]):
-        cli.run([*argv, *extra], context)
-        texts.append((context.base / "requests" / f"{_request_id(capsys)}.question.txt").read_text(encoding="utf-8"))
 
-    assert 'Leaves out 1 files git does not track: "notes.txt"' in texts[0]
-    assert 'Includes 1 files git does not track: "notes.txt"' in texts[1]
+    cli.run([*argv, *extra], context)
+
+    assert f'{shown} 1 files git does not track: "notes.txt"' in _question(context, _request_id(capsys))
 
 
 @pytest.mark.parametrize("os_name", [pytest.param("nt", id="windows"), pytest.param("posix", id="posix")])
@@ -715,7 +736,7 @@ def test_commands_not_fitting_question_are_refused(context: cli.Context, capsys:
     assert status == 2
     assert "REFUSED=question" in out
     assert "QUESTION=" not in out
-    assert not list((context.base / "requests").glob("*.detail.txt"))
+    assert not (context.base / "requests").exists()
 
 
 def test_cleanup_of_named_jobs_leaves_later_ones(context: cli.Context, capsys: pytest.CaptureFixture[str]) -> None:
@@ -737,17 +758,9 @@ def test_cleanup_of_named_jobs_leaves_later_ones(context: cli.Context, capsys: p
 
 def test_spent_approval_with_upload_says_used(context: cli.Context, capsys: pytest.CaptureFixture[str]) -> None:
     """The dropped upload of a spent approval is not reported as a missing file."""
-    (context.cwd / "work").mkdir()
-    git = shutil.which("git")
-    assert git is not None
-    subprocess.run([git, "init", "-q", str(context.cwd / "work")], check=True, timeout=30)
-    (context.cwd / "work" / "a.py").write_text("x\n", encoding="utf-8")
-    subprocess.run([git, "-C", str(context.cwd / "work"), "add", "a.py"], check=True, timeout=30)
-    context.cwd = context.cwd / "work"
-    cli.run(
-        ["quote", "--provider", "modal", "--timeout", "60", "--cap-usd", "1", "--command", "true", "--upload", "a.py"],
-        context,
-    )
+    _work_in_repository(context)
+    argv = ["quote", "--provider", "modal", "--timeout", "60", "--cap-usd", "1", "--command", "true"]
+    cli.run([*argv, "--upload", "train.py"], context)
     request = _request_id(capsys)
     _answer(context, request, "Approve")
     cli.run(["launch", request], context)
@@ -767,9 +780,7 @@ def test_question_values_show_as_escapes(context: cli.Context, capsys: pytest.Ca
 
     cli.run(argv, context)
 
-    out = capsys.readouterr().out
-    request = next(line.split("=", 1)[1] for line in out.splitlines() if line.startswith("REQUEST="))
-    text = (context.base / "requests" / f"{request}.question.txt").read_text(encoding="utf-8")
+    text = _question(context, _request_id(capsys))
     assert not any(line.startswith(("Price: 0.010", "Worst case")) for line in text.splitlines())
     assert "\\u2028" in text
     assert "\\x1b[8m" in text
@@ -787,9 +798,7 @@ def test_question_tells_text_from_escape_and_items_from_list(
 
     cli.run(argv, context)
 
-    out = capsys.readouterr().out
-    request = next(line.split("=", 1)[1] for line in out.splitlines() if line.startswith("REQUEST="))
-    text = (context.base / "requests" / f"{request}.question.txt").read_text(encoding="utf-8")
+    text = _question(context, _request_id(capsys))
     assert 'Brings back: "a, b", "c"' in text
     assert "echo \\t \\\\t \\u2800 end  \\x20\\x20\\x20\\x20tail" in text
     assert "\u2800" not in text
@@ -801,7 +810,7 @@ def test_launch_refused_when_account_scope_differs_from_quote(
     """The approval names the profile the jobs bill under, and a launch under another profile is refused whole."""
     monkeypatch.setenv("MODAL_PROFILE", "work")
     request = _quote(context, capsys)
-    text = (context.base / "requests" / f"{request}.question.txt").read_text(encoding="utf-8")
+    text = _question(context, request)
     _answer(context, request, "Approve")
     monkeypatch.setenv("MODAL_PROFILE", "private")
 
@@ -835,23 +844,16 @@ def test_launch_returned_when_nothing_rented(
     assert cli.run(["launch", request], context) == 0
 
 
-def _named_cleanup(context: cli.Context, name: str) -> tuple[int, str]:
-    """Run ``cleanup --only`` and return its status and output."""
-    context.run = _OnlyModal(context.run)
-    status = cli.run(["cleanup", "--only", name], context)
-    return status, ""
-
-
 def test_named_open_job_not_listed_is_unresolved(context: cli.Context, capsys: pytest.CaptureFixture[str]) -> None:
     """A job the user approved for removal is never reported as gone while its record is still open."""
     name = "airig-2000000000-aaaaaa"
     ledger.save(context.base, {"name": name, "provider": "modal", "id": "ap-9", "state": "running"})
+    context.run = _OnlyModal(context.run)
 
-    status, _ = _named_cleanup(context, name)
+    status = cli.run(["cleanup", "--only", name], context)
 
-    out = capsys.readouterr().out
     assert status == 3
-    assert f"NOT_LISTED={name}" in out
+    assert f"NOT_LISTED={name}" in capsys.readouterr().out
 
 
 class _ModalAndTimeoutRunpod:
@@ -869,12 +871,25 @@ class _ModalAndTimeoutRunpod:
         raise JobsError(f"{argv[0]} cannot run", "CAUSE=missing-cli")
 
 
-def test_named_job_never_gone_while_a_provider_cannot_be_listed(
-    context: cli.Context, capsys: pytest.CaptureFixture[str]
+def _nothing_installed(argv, timeout, env):
+    """Answer as a machine on which every client is missing."""
+    raise JobsError(f"{argv[0]} cannot run", "CAUSE=missing-cli")
+
+
+@pytest.mark.parametrize(
+    ("client", "name"),
+    [
+        pytest.param(_OnlyModal, "airig-2000000000-aaaaaa", id="no-record"),
+        pytest.param(_OnlyModal, "my-own-app", id="foreign-name"),
+        pytest.param(_ModalAndTimeoutRunpod, "airig-2000000000-aaaaaa", id="provider-without-answer"),
+        pytest.param(lambda _modal: _nothing_installed, "airig-2000000000-aaaaaa", id="no-client-installed"),
+    ],
+)
+def test_named_cleanup_never_calls_unproven_job_gone(
+    context: cli.Context, capsys: pytest.CaptureFixture[str], client: Callable, name: str
 ) -> None:
-    """A name with no local record is unresolved when a provider that may hold it did not answer in this call."""
-    name = "airig-2000000000-aaaaaa"
-    context.run = _ModalAndTimeoutRunpod(context.run)
+    """A named job is gone only when its record says where it was rented and each provider that may hold it answered."""
+    context.run = client(context.run)
 
     status = cli.run(["cleanup", "--only", name], context)
 
@@ -888,8 +903,9 @@ def test_named_ended_job_reported_gone(context: cli.Context, capsys: pytest.Capt
     """A named job with no open record ended between the question and the removal; nothing is left to do."""
     name = "airig-2000000000-aaaaaa"
     ledger.close(context.base, {"name": name, "provider": "modal", "state": "done"})
+    context.run = _OnlyModal(context.run)
 
-    status, _ = _named_cleanup(context, name)
+    status = cli.run(["cleanup", "--only", name], context)
 
     assert status == 0
     assert f"GONE={name}" in capsys.readouterr().out
@@ -1021,36 +1037,58 @@ def test_modal_recovery_commands_unset_what_launch_unset(context: cli.Context) -
     assert all(word in stop for word in ("MODAL_ENVIRONMENT", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "work"))
 
 
-def test_cap_counts_time_to_remove(context: cli.Context, capsys: pytest.CaptureFixture[str]) -> None:
-    """The worst case includes the removal after the deadline, so a cap that only covers the window is refused."""
-    result = _quote(context, capsys, cap="0.15")
-
-    assert "REFUSED=cap" in result
-    assert "120 s to remove" in result
+_DATABASE_URL = "postgres://app:s3cretpw99@db.local/x"
 
 
-def test_local_credential_value_in_command_is_refused(context: cli.Context, capsys: pytest.CaptureFixture[str]) -> None:
-    """A command the local shell expanded to a credential's value is refused, naming the variable only."""
-    context.environ = {**context.environ, "HF_TOKEN": "hf_abcdefghijklmnop"}
-    argv = [
-        "quote",
-        "--provider",
-        "modal",
-        "--timeout",
-        "60",
-        "--cap-usd",
-        "1",
-        "--command",
-        "echo hf_abcdefghijklmnop",
-    ]
+@pytest.mark.parametrize(
+    ("variable", "value", "hidden", "argv"),
+    [
+        pytest.param(
+            "HF_TOKEN",
+            "hf_abcdefghijkl",
+            "hf_abcdefghijkl",
+            ["--command", "echo hf_abcdefghijkl"],
+            id="token-in-command",
+        ),
+        pytest.param(
+            "HF_TOKEN",
+            "hf_abcdefghijkl",
+            "hf_abcdefghijkl",
+            ["--command", "echo hi", "--secret", "hf_abcdefghijkl"],
+            id="token-as-secret-name",
+        ),
+        pytest.param(
+            "DATABASE_URL",
+            _DATABASE_URL,
+            "s3cretpw99",
+            ["--command", "psql -W s3cretpw99"],
+            id="url-password-in-command",
+        ),
+        pytest.param(
+            "DATABASE_URL",
+            _DATABASE_URL,
+            "s3cretpw99",
+            ["--command", "echo hi", "--image", "s3cretpw99/img"],
+            id="url-password-in-image",
+        ),
+    ],
+)
+def test_credential_value_in_any_text_is_refused(
+    context: cli.Context, capsys: pytest.CaptureFixture[str], variable: str, value: str, hidden: str, argv: list[str]
+) -> None:
+    """A credential's value, or the password inside a URL, is refused wherever it is typed, naming the variable only.
 
-    status = cli.run(argv, context)
+    The local shell expands a double-quoted command, so the value would be stored, shown and sent.
+    """
+    context.environ = {**context.environ, variable: value}
+
+    status = cli.run(["quote", "--provider", "modal", "--timeout", "60", "--cap-usd", "1", *argv], context)
 
     out = capsys.readouterr().out
     assert status == 2
     assert "REFUSED=secret-in-command" in out
-    assert "HF_TOKEN" in out
-    assert "hf_abcdefghijklmnop" not in out
+    assert variable in out
+    assert hidden not in out
 
 
 @dataclass
@@ -1087,7 +1125,7 @@ def test_launch_binds_provider_account_to_quote(
     driver = _Signed(account_id=quoted)
     monkeypatch.setattr(cli, "make", lambda *_args: driver)
     request = _quote(context, capsys)
-    text = (context.base / "requests" / f"{request}.question.txt").read_text(encoding="utf-8")
+    text = _question(context, request)
     _answer(context, request, "Approve")
     driver.account_id = now
 
@@ -1099,30 +1137,15 @@ def test_launch_binds_provider_account_to_quote(
     assert ("REFUSED=" in out) is bool(refused)
 
 
+@mock.patch.object(cli, "make", autospec=True, return_value=_Signed(account_id=""))
 def test_quote_refused_when_account_cannot_be_read(
-    context: cli.Context, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    make_driver: mock.Mock, context: cli.Context, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Nothing is quoted for an account the provider's CLI cannot name."""
-    monkeypatch.setattr(cli, "make", lambda *_args: _Signed(account_id=""))
-
     result = _quote(context, capsys)
 
+    make_driver.assert_called_once()
     assert "REFUSED=account" in result
-
-
-def test_record_with_wrong_field_types_is_unreadable(context: cli.Context, capsys: pytest.CaptureFixture[str]) -> None:
-    """A record whose id is a list ends no command with a traceback: it is named unreadable and the sweep is unclean."""
-    name = f"airig-{NOW + 600}-abcdef"
-    folder = context.base / "open"
-    folder.mkdir(parents=True)
-    (folder / f"{name}.json").write_text(json.dumps({"name": name, "provider": "modal", "id": ["x"]}), encoding="utf-8")
-
-    status = cli.run(["sweep", "--provider", "modal"], context)
-
-    out = capsys.readouterr().out
-    assert status == 3
-    assert "unreadable record" in out
-    assert "ERROR" not in out
 
 
 def test_planted_record_scope_never_reaches_provider_environment(
@@ -1177,6 +1200,7 @@ def test_record_field_the_provider_call_cannot_take_is_unreadable(
     out = capsys.readouterr().out
     assert status == 3
     assert "unreadable record" in out
+    assert "ERROR" not in out
     assert not any(call[:2] == ["app", "stop"] for call in context.run.calls)
 
 
@@ -1189,7 +1213,7 @@ def test_modal_question_is_the_same_after_the_request_is_stored(
     monkeypatch.setenv("MODAL_CONFIG_PATH", str(context.cwd / "modal.toml"))
     request = _quote(context, capsys)
 
-    shown = (context.base / "requests" / f"{request}.question.txt").read_text(encoding="utf-8")
+    shown = _question(context, request)
     loaded, _archive = campaign.load(context.base, request, context.checkout)
 
     assert campaign.question(loaded) == shown
@@ -1209,7 +1233,6 @@ def test_launch_refused_when_account_changes_during_gate(
 
     def switching(self: _Signed) -> list:
         # The first listing after the approval is the sweep gate: the user signs in elsewhere meanwhile.
-        _Signed.resources = listing
         self.account_id = "acct-2"
         return listing(self)
 
@@ -1223,49 +1246,10 @@ def test_launch_refused_when_account_changes_during_gate(
     assert driver.items == {}
 
 
-def test_report_write_failure_never_ends_removal(monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(cli, "print", new=mock.Mock(side_effect=OSError(28, "No space left on device")), create=True)
+def test_report_write_failure_never_ends_removal() -> None:
     """A full disk or a closed pipe while reporting is swallowed, so the loop that reports goes on removing."""
-
-    def failing(*_args: object, **_kwargs: object) -> None:
-        raise OSError(28, "No space left on device")
-
-    monkeypatch.setattr(cli, "print", failing, raising=False)
-
-    cli._emit("JOB=a", "RELEASE=verified")
-
-
-def test_named_cleanup_with_no_provider_listed_is_not_gone(
-    context: cli.Context, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """With no client installed at all, nothing was listed, so a named job is unresolved, not gone."""
-
-    def nothing_installed(argv, timeout, env):
-        raise JobsError(f"{argv[0]} cannot run", "CAUSE=missing-cli")
-
-    context.run = nothing_installed
-
-    status = cli.run(["cleanup", "--only", "airig-1900000000-abcdef"], context)
-
-    out = capsys.readouterr().out
-    assert status == 3
-    assert "NOT_LISTED=airig-1900000000-abcdef" in out
-    assert "GONE=" not in out
-
-
-def test_credential_inside_url_variable_is_refused_in_any_text(
-    context: cli.Context, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """The password inside a URL variable counts as a credential, in a command and in an image name alike."""
-    context.environ = {**context.environ, "DATABASE_URL": "postgres://app:s3cretpw99@db.local/x"}
-    base = ["quote", "--provider", "modal", "--timeout", "60", "--cap-usd", "1"]
-
-    first = cli.run([*base, "--command", "psql -W s3cretpw99"], context)
-    second = cli.run([*base, "--command", "echo hi", "--image", "s3cretpw99/img"], context)
-
-    out = capsys.readouterr().out
-    assert (first, second) == (2, 2)
-    assert out.count("REFUSED=secret-in-command") == 2
-    assert "s3cretpw99" not in out.replace("s3cretpw99/img", "").replace("psql -W s3cretpw99", "")
+    assert not cli._emit("JOB=a", "RELEASE=verified")
 
 
 def test_doctor_names_unreadable_account(context: cli.Context, capsys: pytest.CaptureFixture[str]) -> None:
@@ -1282,28 +1266,6 @@ def test_doctor_names_unreadable_account(context: cli.Context, capsys: pytest.Ca
     assert status == 1
     assert "AUTH=ok" in out
     assert "ACCOUNT=unreadable" in out
-
-
-def test_named_cleanup_without_record_is_never_gone(context: cli.Context, capsys: pytest.CaptureFixture[str]) -> None:
-    """No listing can be trusted to have looked where an unrecorded job was rented, so the name stays unresolved."""
-    context.run = _OnlyModal(context.run)
-
-    status = cli.run(["cleanup", "--only", "airig-2000000000-aaaaaa"], context)
-
-    out = capsys.readouterr().out
-    assert status == 3
-    assert "NOT_LISTED=airig-2000000000-aaaaaa" in out
-    assert "GONE=" not in out
-
-
-def test_named_cleanup_of_foreign_name_is_not_listed(context: cli.Context, capsys: pytest.CaptureFixture[str]) -> None:
-    """A name that has nothing of this plugin's form is never reported as gone."""
-    context.run = _OnlyModal(context.run)
-
-    status = cli.run(["cleanup", "--only", "my-own-app"], context)
-
-    assert status == 3
-    assert "NOT_LISTED=my-own-app" in capsys.readouterr().out
 
 
 def test_wait_without_any_record_leaves_release_unknown(
@@ -1392,6 +1354,10 @@ def test_launch_job_number_below_one_is_refused(
     assert not _launched(context)
 
 
+#: The access and change time of a heartbeat nobody has touched since; a new watchdog's touch is always later.
+_LONG_AGO = (1_000_000_000, 1_000_000_000)
+
+
 def _open_job(context: cli.Context, deadline: int, watchdog: str = "") -> str:
     """Record a running Modal job whose watchdog is ``running``, ``gone`` or, by default, never was."""
     name = f"airig-{deadline}-abc123"
@@ -1401,8 +1367,7 @@ def _open_job(context: cli.Context, deadline: int, watchdog: str = "") -> str:
         heartbeat = lifecycle.heartbeat_path(context.base, name)
         heartbeat.parent.mkdir(parents=True, exist_ok=True)
         heartbeat.touch()
-        old = time.time() - 3600
-        os.utime(heartbeat, (old, old))
+        os.utime(heartbeat, _LONG_AGO)
     return name
 
 
@@ -1459,10 +1424,10 @@ def test_watchdog_is_not_started_twice(context: cli.Context) -> None:
     assert started == []
 
 
-def test_second_watchdog_of_job_leaves_at_once(context: cli.Context, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(cli, "WATCHDOG_LOCK_WAIT_S", new=0.0)
+def test_second_watchdog_of_job_leaves_at_once(context: cli.Context) -> None:
     """A watchdog that finds the lock taken does nothing: the one that holds it is at work."""
     name = _open_job(context, NOW + 600)
-    monkeypatch.setattr(cli, "WATCHDOG_LOCK_WAIT_S", 0.0)
 
     with _running(context, name):
         status = cli.run(["expire", name, "--provider", "modal"], context)
@@ -1516,21 +1481,15 @@ def test_killed_watchdog_process_is_replaced(context: cli.Context, monkeypatch: 
         cli._watchdog("modal", name), cwd=context.cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     )
     try:
-        until = time.monotonic() + 30
-        while not heartbeat.is_file() and time.monotonic() < until:
-            time.sleep(0.1)
-        assert heartbeat.is_file()
+        assert wait_until(heartbeat.is_file)
         assert not lifecycle.watchdog_gone(context.base, name)
     finally:
         watchdog.kill()
-        watchdog.wait(timeout=30)
+        watchdog.wait(timeout=60)
     # Windows frees the lock of a killed process a moment later, and there the killed one is only the environment's
     # launcher, whose Python ends after it.
-    until = time.monotonic() + 30
-    while not lifecycle.watchdog_gone(context.base, name) and time.monotonic() < until:
-        time.sleep(0.1)
-    old = time.time() - 3600
-    os.utime(heartbeat, (old, old))
+    assert wait_until(lambda: lifecycle.watchdog_gone(context.base, name))
+    os.utime(heartbeat, _LONG_AGO)
     started = _spawned(context)
 
     cli.run(["rearm"], context)
@@ -1581,31 +1540,6 @@ def test_log_command_escapes_job_output(context: cli.Context, capsys: pytest.Cap
     assert "hidden" in out
 
 
-def test_secret_value_given_as_secret_name_is_refused(context: cli.Context, capsys: pytest.CaptureFixture[str]) -> None:
-    """A token typed where its provider-side name belongs never reaches the question or the stored request."""
-    context.environ = {**context.environ, "HF_TOKEN": "hf_abcdefghijkl"}
-    argv = ["quote", "--provider", "modal", "--gpu", "T4", "--timeout", "60", "--cap-usd", "1", "--command", "echo hi"]
-
-    status = cli.run([*argv, "--secret", "hf_abcdefghijkl"], context)
-
-    out = capsys.readouterr().out
-    assert status == 2
-    assert "REFUSED=secret-in-command" in out
-    assert "hf_abcdefghijkl" not in out
-
-
-def test_refusal_never_repeats_value_of_unknown_option(
-    context: cli.Context, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A token passed the wrong way is named by its option only, on screen."""
-    with pytest.raises(SystemExit):
-        cli.run(["status", "--env", "HF_TOKEN=plain-planted-value"], context)
-
-    captured = capsys.readouterr()
-    assert "--env" in captured.err
-    assert "plain-planted-value" not in captured.err + captured.out
-
-
 def test_launcher_never_loads_project_modules(tmp_path: Path, user_home: Path) -> None:
     """A project file named like a standard module stays unloaded, also when PYTHONPATH names the project."""
     project = tmp_path / "project"
@@ -1654,6 +1588,7 @@ def test_session_cleanup_marks_session_without_record(context: cli.Context) -> N
     assert ledger.session_ended(context.base, "s1", NOW - 60)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no owner-only mode bits, which are all this test reads")
 def test_refused_command_leaves_state_folder_owner_only(context: cli.Context) -> None:
     """An open state folder is closed by any command before it writes there."""
     context.base.mkdir(parents=True, mode=0o755)
@@ -1661,12 +1596,13 @@ def test_refused_command_leaves_state_folder_owner_only(context: cli.Context) ->
 
     cli.run(["status"], context)
 
-    if os.name != "nt":
-        assert stat.S_IMODE(context.base.stat().st_mode) == 0o700
+    assert stat.S_IMODE(context.base.stat().st_mode) == 0o700
 
 
+@mock.patch.object(cli, "_LEAVES_OPEN", new={"rearm"})
+@mock.patch.object(cli, "_rearm", autospec=True, side_effect=KeyboardInterrupt)
 def test_interrupt_during_housekeeping_stops_launched_job(
-    context: cli.Context, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    housekeeping: mock.Mock, context: cli.Context, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An interrupt that comes while other jobs' watchdogs are seen to still removes this command's job."""
     name = _open_job(context, NOW + 600)
@@ -1680,17 +1616,13 @@ def test_interrupt_during_housekeeping_stops_launched_job(
         ctx.owned[:] = [(object(), {"name": name, "provider": "modal"})]
         return 0
 
-    def rearm(*_args: object) -> bool:
-        raise KeyboardInterrupt
-
     monkeypatch.setitem(cli._COMMANDS, "rearm", interrupted)
-    monkeypatch.setattr(cli, "_LEAVES_OPEN", {"rearm"})
-    monkeypatch.setattr(cli, "_rearm", rearm)
     monkeypatch.setattr(lifecycle, "teardown", outcome)
 
     with pytest.raises(KeyboardInterrupt):
         cli.run(["rearm"], context)
 
+    housekeeping.assert_called_once()
     assert stopped == [f"{name}:interrupted"]
     assert "RELEASE=verified" in capsys.readouterr().out
 
@@ -1716,20 +1648,17 @@ def test_interrupt_as_launch_returns_removes_job(
     assert ledger.open_entries(context.base) == []
 
 
+@mock.patch.object(cli, "parser", autospec=True, side_effect=KeyboardInterrupt)
 def test_interrupt_while_wait_is_parsed_removes_job(
-    context: cli.Context, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    parser: mock.Mock, context: cli.Context, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A wait owns the job its command line names before anything else of the command runs."""
     name = _open_job(context, NOW + 600)
 
-    def parser() -> object:
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(cli, "parser", parser)
-
     with pytest.raises(KeyboardInterrupt):
         cli.run(["wait", name], context)
 
+    parser.assert_called_once()
     assert "RELEASE=verified" in capsys.readouterr().out
     assert ledger.open_entries(context.base) == []
 
@@ -1768,23 +1697,29 @@ def test_unencodable_line_keeps_release_line(monkeypatch: pytest.MonkeyPatch) ->
 
 
 @pytest.mark.parametrize(
-    "argv",
+    ("argv", "said"),
     [
-        pytest.param(["status", "-kplanted-secret-value"], id="joined-to-short-option"),
-        pytest.param(["status", "--x", "-----BEGIN planted-secret-value"], id="starts-with-dash"),
-        pytest.param(["status", "error: planted-secret-value"], id="holds-marker-text"),
-        pytest.param(["wait", "j", "--wait-seconds", "planted-secret-value\\x"], id="wrong-type"),
+        pytest.param(["status", "--env", "HF_TOKEN=planted-secret-value"], "--env <value>", id="unknown-option"),
+        pytest.param(["status", "-kplanted-secret-value"], "<value>", id="joined-to-short-option"),
+        pytest.param(["status", "--x", "-----BEGIN planted-secret-value"], "--x <value>", id="starts-with-dash"),
+        pytest.param(["status", "error: planted-secret-value"], "<value>", id="holds-marker-text"),
+        pytest.param(
+            ["wait", "j", "--wait-seconds", "planted-secret-value\\x"],
+            "argument --wait-seconds: invalid value",
+            id="wrong-type",
+        ),
     ],
 )
 def test_refusal_form_never_repeats_value(
-    context: cli.Context, capsys: pytest.CaptureFixture[str], argv: list[str]
+    context: cli.Context, capsys: pytest.CaptureFixture[str], argv: list[str], said: str
 ) -> None:
-    """No shape of a wrong command line puts its text on screen."""
+    """No shape of a wrong command line puts its text on screen; the option it was given to is named."""
     with pytest.raises(SystemExit):
         cli.run(argv, context)
 
-    said = capsys.readouterr()
-    assert "planted-secret-value" not in said.out + said.err
+    captured = capsys.readouterr()
+    assert said in captured.err
+    assert "planted-secret-value" not in captured.out + captured.err
 
 
 def test_launcher_keeps_own_library_on_search_path(tmp_path: Path) -> None:
@@ -1885,7 +1820,10 @@ def test_only_newest_plain_question_approves(records: list[dict[str, object]], e
     assert approval._claude_answer(records, "Rent it?") == expected
 
 
-@pytest.mark.parametrize("spelled", ["C:\\Python312\\Lib", "c:\\python312\\lib"], ids=["same-case", "other-case"])
+@pytest.mark.parametrize(
+    "spelled",
+    [pytest.param("C:\\Python312\\Lib", id="same-case"), pytest.param("c:\\python312\\lib", id="other-case")],
+)
 def test_launcher_keeps_own_library_under_windows_rules(spelled: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """A search path that names the interpreter's own library in any case leaves that library in place."""
     launcher = Path(cli.__file__).resolve().parents[1] / "jobs-runner"

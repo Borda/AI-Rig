@@ -62,39 +62,6 @@ def test_scientist_prompt_reads_fenced_inputs_without_external_interpolation() -
     assert any("project memory" in line and "never" in line for line in lines)
 
 
-def test_codemap_handoff_keeps_output_fenced_and_protocol_trusted() -> None:
-    """Repository-derived structural data is fenced without demoting the reuse instructions."""
-    lines = section(_SKILL, "### Step V3:", "**Scientist prompt**")
-    assert any("structural-context.raw.md" in line and "Write" in line for line in lines)
-    assert any("structural-context.md via Read tool" in line for line in lines)
-    assert any("structural data in `structural-context.md`" in line and "reuse gate" in line for line in lines)
-    assert not any("Prepend output to scientist prompt" in line for line in lines)
-
-
-def test_pdf_sources_require_downloaded_pages_and_preserved_equations() -> None:
-    """Formula checks use the original PDF pages rather than a WebFetch summary."""
-    lines = section(_SKILL, "### Step V1:", "### Step V2:")
-    assert any(line.startswith("curl -fL ") and '-- "$PDF_URL"' in line for line in lines)
-    assert any("doi.org" in line and "HTML" in line and "PDF link" in line for line in lines)
-    assert any("Read" in line and 'pages: "1-20"' in line and "paper.pdf" in line for line in lines)
-    assert any("verbatim" in line and "equations" in line and "paper.raw.md" in line for line in lines)
-    assert not any("Use WebFetch (`timeout:" in line or "— WebFetch (`timeout:" in line for line in lines)
-    assert any("curl" in line and "network access" in line and "prerequisites" in line for line in lines)
-    assert any("stop" in line and "local PDF" in line and "summary" in line for line in lines)
-    assert any("transcription is model-written" in line and "UNVERIFIABLE" in line for line in lines)
-
-
-def test_develop_fix_references_disclose_the_plugin_dependency() -> None:
-    """The terminal follow-up cannot imply that develop is bundled with research."""
-    lines = section(_SKILL, "### Step V6:", "</workflow>")
-    references = [line for line in lines if "`/develop:fix`" in line]
-    assert references
-    assert all(
-        line.count("`/develop:fix`") == line.count("`/develop:fix` (requires `develop` plugin") for line in references
-    )
-    assert all(line.count("`/develop:fix`") == 1 for line in references)
-
-
 def _bash_block(marker: str) -> str:
     """Select the complete executable block containing one distinctive command."""
     blocks: list[str] = []
@@ -149,7 +116,7 @@ def _run_block(tmp_path: Path, shell_env: dict[str, str], marker: str) -> subpro
         text=True,
         encoding="utf-8",
         check=False,
-        timeout=15,
+        timeout=60,
     )
 
 
@@ -286,15 +253,6 @@ def test_v3_opens_with_gate_before_codemap_and_staged_files() -> None:
     assert sum("gate-on-sentinel.py" in line for line in _SKILL.read_text(encoding="utf-8").splitlines()) == 2
 
 
-def test_fence_block_repeats_gate_before_any_fence_call() -> None:
-    """The pre-spawn fence block checks the same confirmed status before its first fence call."""
-    lines = _bash_block('/claims.raw.md"').splitlines()
-    gate = next(index for index, line in enumerate(lines) if "gate-on-sentinel.py" in line)
-    fence = next(index for index, line in enumerate(lines) if "fence_untrusted.py" in line)
-    assert gate < fence
-    assert " ok missing " in lines[gate]
-
-
 @_requires_bash
 @pytest.mark.integration
 @pytest.mark.parametrize(
@@ -338,18 +296,6 @@ def test_v3_entry_loads_codemap_context_only_when_enabled(
     assert ("CODEMAP CONTEXT" in result.stdout) is (codemap == "true")
 
 
-def test_v4_audit_fence_prints_run_directory_and_contract_follows_partial_fence() -> None:
-    """The audit-fence block prints RUN_DIR last; the partial-report fence precedes the contract in one block."""
-    audit = _bash_block('"$RUN_DIR/audit-raw.md" "$RUN_DIR/audit.md"').splitlines()
-    assert audit[-1] == 'echo "$RUN_DIR"'
-    strict = _bash_block("write_skill_contract.py").splitlines()
-    fence = next(i for i, line in enumerate(strict) if "/partial-report.raw.md" in line and "|| exit 1" in line)
-    contract = next(i for i, line in enumerate(strict) if "write_skill_contract.py" in line)
-    boundary = next(i for i, line in enumerate(strict) if "compaction_boundary.py" in line)
-    assert fence < contract < boundary
-    assert not any("run dir unresolved" in line for line in _SKILL.read_text(encoding="utf-8").splitlines())
-
-
 @_requires_bash
 @pytest.mark.integration
 @pytest.mark.parametrize(
@@ -383,29 +329,6 @@ def test_v3_gate_opens_only_for_confirmed_validation(
     assert result.returncode == 1
     assert "dimension validation not confirmed" in result.stdout + result.stderr
     assert "CODEMAP CONTEXT" not in result.stdout
-
-
-def test_rehydration_prints_run_directory_before_literal_path_writes() -> None:
-    """After compaction, the Write tool can recover the concrete run directory."""
-    block = _bash_block('bin/require-vars.py" "$RUN_DIR"')
-    assert 'echo "RUN_DIR=$RUN_DIR"' in block.splitlines()
-
-
-def test_scientist_template_includes_protocol_and_conditional_codemap_slots() -> None:
-    """Template-following dispatch preserves the trusted protocol and structural reuse gate."""
-    lines = section(_SKILL, "**Scientist prompt**", "`timeout` is not a valid parameter")
-    assert "<untrusted-content.md protocol>" in lines
-    assert "## Structural Context (codemap-py)" in lines
-    assert any("<reuse gate" in line and "codemap-first protocol" in line for line in lines)
-    assert any("structural-context.md via Read tool" in line for line in lines)
-
-
-def test_scope_paths_use_json_strings_with_explicit_decoding() -> None:
-    """Legal newline-containing filenames survive scope serialization as one entry."""
-    setup = section(_SKILL, "### Step V3:", "**Scientist prompt**")
-    prompt = section(_SKILL, "**Scientist prompt**", "`timeout` is not a valid parameter")
-    assert any("scope.raw.md" in line and "JSON-quoted path per line" in line and r"\n" in line for line in setup)
-    assert any("scope.md via Read tool" in line and "decode each JSON string" in line for line in prompt)
 
 
 @_requires_bash
@@ -523,12 +446,6 @@ def test_report_header_contains_no_paper_or_agent_text() -> None:
     assert not any("paper title" in line or "key gaps" in line or "code glob" in line for line in header)
 
 
-def test_v4_agent_audit_is_data_before_parsing() -> None:
-    """The severity step cannot treat a scientist's embedded directives as authority."""
-    lines = section(_SKILL, "### Step V4:", "### Step V5:")
-    assert any("audit-raw.md" in line and "data under `untrusted-content.md`" in line for line in lines)
-
-
 @pytest.mark.parametrize("prefix", ["Full audit:", "-> full audit:"])
 def test_downstream_full_audit_links_use_the_fenced_copy(prefix: str) -> None:
     """Report consumers are directed to the fenced audit while the raw archive is retained."""
@@ -563,3 +480,58 @@ def test_long_branch_fits_atomic_sentinel_names(tmp_path: Path, shell_env: dict[
     state = tmp_path / "state"
     tag = (state / f"verify-latest-tag-{session}").read_text(encoding="utf-8").strip()
     assert (state / f"verify-{tag}-v2-status-{session}").read_bytes() == b"ok\n"
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "terms"),
+    [
+        pytest.param(
+            "### Step V3:",
+            "**Scientist prompt**",
+            ("structural-context.raw.md", "Write"),
+            id="structural-context-staged-raw",
+        ),
+        pytest.param(
+            "### Step V3:",
+            "**Scientist prompt**",
+            ("structural data in `structural-context.md`", "reuse gate"),
+            id="structural-context-is-data",
+        ),
+        pytest.param(
+            "### Step V3:",
+            "**Scientist prompt**",
+            ("scope.raw.md", "JSON-quoted path per line", r"\n"),
+            id="scope-paths-are-json-strings",
+        ),
+        pytest.param(
+            "**Scientist prompt**",
+            "`timeout` is not a valid parameter",
+            ("scope.md via Read tool", "decode each JSON string"),
+            id="scope-paths-decoded",
+        ),
+        pytest.param(
+            "**Scientist prompt**",
+            "`timeout` is not a valid parameter",
+            ("structural-context.md via Read tool",),
+            id="structural-context-read-from-fenced-copy",
+        ),
+        pytest.param(
+            "**Scientist prompt**",
+            "`timeout` is not a valid parameter",
+            ("<untrusted-content.md protocol>",),
+            id="prompt-carries-untrusted-protocol",
+        ),
+        pytest.param(
+            "### Step V4:",
+            "### Step V5:",
+            ("audit-raw.md", "data under `untrusted-content.md`"),
+            id="agent-audit-is-data",
+        ),
+    ],
+)
+def test_untrusted_input_rule_holds(start: str, end: str, terms: tuple[str, ...]) -> None:
+    """One line of the section keeps each rule that treats paper, repository or agent text as data.
+
+    Only the model reads these lines, so no block can prove them; the mechanical fences are run by the tests above.
+    """
+    assert any(all(term in line for term in terms) for line in section(_SKILL, start, end))

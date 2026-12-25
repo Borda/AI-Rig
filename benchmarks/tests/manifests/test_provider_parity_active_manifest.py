@@ -112,11 +112,10 @@ SHORTHAND_REVISION = re.compile(
 )
 
 
-def _run_methodology_builder(*args: str) -> subprocess.CompletedProcess[str]:
-    """Run the provider-neutral relock utility without model or auth access."""
-    return subprocess.run(
-        [sys.executable, str(METHODOLOGY_BUILDER), *args], cwd=ROOT, check=False, capture_output=True, text=True
-    )
+def _run_methodology_builder(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """Run the provider-neutral relock utility of the checkout at ``root`` without model or auth access."""
+    command = [sys.executable, str(root / METHODOLOGY_BUILDER.relative_to(ROOT)), *args]
+    return subprocess.run(command, cwd=root, check=False, capture_output=True, text=True)
 
 
 def _suites_by_path(manifest: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -357,13 +356,13 @@ class TestMethodologyBuilder:
 
         assert (row["oracle_class"], row["effective_scoreable"], row["headline_eligible_v1"]) == expected
 
-    def test_committed_output_is_current(self) -> None:
-        """The committed provider-neutral source equals the explicit deterministic relock output.
+    def test_committed_output_is_current(self, built_checkout: Path) -> None:
+        """A generated provider-neutral source equals the output of a second, checking run of its generator.
 
         This runs the real generator in check mode as a subprocess: its exit status is the contract users and hooks
         depend on.
         """
-        result = _run_methodology_builder("--check")
+        result = _run_methodology_builder(built_checkout, "--check")
 
         assert result.returncode == 0, result.stderr
 
@@ -506,12 +505,13 @@ class TestMethodologyManifest:
         assert task["expected_queries"] == [{"cmd": "fn-rdeps", "args": [target, "--exclude-tests"]}]
         assert "production functions (excluding test files)" in core.materialize_task_prompt(task)
 
-    def test_locks_codex_model_stratum_and_exact_implementation_identities(self) -> None:
+    def test_locks_codex_model_stratum_and_exact_implementation_identities(self, built_checkout: Path) -> None:
         """The shared methodology binds the one allowed Codex model setting and the hash of every code artifact.
 
         Changing any benchmark runner, contract module, query skill, or Codemap source must move the pinned hash.
         """
-        manifest = load_manifest(METHODOLOGY_MANIFEST)
+        benchmarks = built_checkout / "benchmarks"
+        manifest = load_manifest(benchmarks / "manifests" / METHODOLOGY_MANIFEST.name)
         implementation = manifest["implementation_contract"]
 
         assert implementation["codex_model_stratum"] == {
@@ -520,31 +520,31 @@ class TestMethodologyManifest:
             "strict_config": True,
         }
         assert implementation["artifact_sha256"] == {
-            "agentic_contracts": sha256_file(BENCHMARKS / "_bench_common" / "agentic_contracts.py"),
-            "agentic_reporting": sha256_file(BENCHMARKS / "_bench_common" / "agentic_reporting.py"),
-            "claude_query_skill": sha256_file(ROOT / "plugins/codemap-py/claude-skills/query-code/SKILL.md"),
-            "codemap_graph": module_sha256(ROOT / "plugins/codemap-py/src/codemap_py/graph.py"),
+            "agentic_contracts": sha256_file(benchmarks / "_bench_common" / "agentic_contracts.py"),
+            "agentic_reporting": sha256_file(benchmarks / "_bench_common" / "agentic_reporting.py"),
+            "claude_query_skill": sha256_file(built_checkout / "plugins/codemap-py/claude-skills/query-code/SKILL.md"),
+            "codemap_graph": module_sha256(built_checkout / "plugins/codemap-py/src/codemap_py/graph.py"),
             # query.py is now a package; module_sha256 tree-hashes it, matching the generator.
-            "codemap_query": module_sha256(ROOT / "plugins/codemap-py/src/codemap_py/query"),
-            "codex_query_skill": sha256_file(ROOT / "plugins/codemap-py/codex-skills/query-code/SKILL.md"),
-            "edit_patch_contracts": sha256_file(BENCHMARKS / "_bench_common" / "edit_patch_contracts.py"),
-            "mutation_isolation": sha256_file(BENCHMARKS / "_bench_common" / "mutation_isolation.py"),
-            "paid_lifecycle": sha256_file(BENCHMARKS / "_bench_common" / "paid_lifecycle.py"),
-            "presentation": sha256_file(BENCHMARKS / "_bench_common" / "presentation.py"),
-            "patch_index_locks": sha256_file(BENCHMARKS / "suites" / "patch-index-locks.json"),
-            "provider_parity_contracts": sha256_file(BENCHMARKS / "_bench_common" / "provider_parity_contracts.py"),
-            "run_all": sha256_file(BENCHMARKS / "run-all.sh"),
+            "codemap_query": module_sha256(built_checkout / "plugins/codemap-py/src/codemap_py/query"),
+            "codex_query_skill": sha256_file(built_checkout / "plugins/codemap-py/codex-skills/query-code/SKILL.md"),
+            "edit_patch_contracts": sha256_file(benchmarks / "_bench_common" / "edit_patch_contracts.py"),
+            "mutation_isolation": sha256_file(benchmarks / "_bench_common" / "mutation_isolation.py"),
+            "paid_lifecycle": sha256_file(benchmarks / "_bench_common" / "paid_lifecycle.py"),
+            "presentation": sha256_file(benchmarks / "_bench_common" / "presentation.py"),
+            "patch_index_locks": sha256_file(benchmarks / "suites" / "patch-index-locks.json"),
+            "provider_parity_contracts": sha256_file(benchmarks / "_bench_common" / "provider_parity_contracts.py"),
+            "run_all": sha256_file(benchmarks / "run-all.sh"),
             "run_claude_agentic": runner_sha256(
-                BENCHMARKS / "run-claude-agentic.py", BENCHMARKS / "_bench_claude" / "agentic"
+                benchmarks / "run-claude-agentic.py", benchmarks / "_bench_claude" / "agentic"
             ),
             # Split runner: the pin covers the shim plus its package, so a change to the code that
             # actually runs still moves the hash. See _bench_common.artifact_hashing.runner_sha256.
             "run_claude_structural": runner_sha256(
-                BENCHMARKS / "run-claude-structural.py", BENCHMARKS / "_bench_claude" / "structural"
+                benchmarks / "run-claude-structural.py", benchmarks / "_bench_claude" / "structural"
             ),
-            "run_codex_agentic": sha256_file(BENCHMARKS / "run-codex-agentic.py"),
+            "run_codex_agentic": sha256_file(benchmarks / "run-codex-agentic.py"),
             "run_codex_structural": runner_sha256(
-                BENCHMARKS / "run-codex-structural.py", BENCHMARKS / "_bench_codex" / "structural"
+                benchmarks / "run-codex-structural.py", benchmarks / "_bench_codex" / "structural"
             ),
         }
         assert "CODEMAP_BIN" in manifest["codex_permission_profiles"]["shell_environment"]["set_allowlist"]

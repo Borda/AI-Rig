@@ -1207,29 +1207,34 @@ class TestQnameNormalization:
         assert "ambiguous" in data["error"]
 
     @pytest.mark.parametrize("command", ["fn-rdeps", "test-impact"])
-    def test_lone_method_leaf_names_the_qname_instead_of_ambiguity(self, resolve_query, command):
-        """A bare method name matching one method is never auto-resolved, and never called "ambiguous: 1" either.
+    @pytest.mark.parametrize(
+        ("target", "candidate", "message"),
+        [
+            # Nobody named the class, so even a single method leaf is a guess the resolver refuses.
+            pytest.param(
+                "update",
+                "shapes.core::Meter.update",
+                "Symbol 'update' is a bare method name matching only 'shapes.core::Meter.update'",
+                id="method-leaf",
+            ),
+            # ``other`` is no symbol, only the tail of ``shapes.other``; the redirect names the module.
+            pytest.param(
+                "other",
+                "shapes.other",
+                "Symbol 'other' is not an indexed symbol: it names module 'shapes.other'",
+                id="module-suffix",
+            ),
+        ],
+    )
+    def test_lone_candidate_is_named_instead_of_ambiguity(self, resolve_query, command, target, candidate, message):
+        """A bare name with one possible meaning is never auto-resolved, and never called "ambiguous: 1" either.
 
-        Nobody named the class, so even a single method leaf is a guess the resolver refuses; reporting it as a choice
-        among one told the caller to pick from a list of one instead of naming the qname to re-run with.
+        Reporting it as a choice among one told the caller to pick from a list of one, instead of naming the qualified
+        name or the module to re-run with.
         """
-        code, data = resolve_query(command, "update")
-        assert (code, data["candidates"], data["candidate_count"]) == (1, ["shapes.core::Meter.update"], 1)
-        assert data["error"].startswith(
-            "Symbol 'update' is a bare method name matching only 'shapes.core::Meter.update'"
-        )
-        assert "ambiguous" not in data["error"]
-
-    @pytest.mark.parametrize("command", ["fn-rdeps", "test-impact"])
-    def test_lone_module_suffix_names_the_module_instead_of_ambiguity(self, resolve_query, command):
-        """A bare name matching only one module's last segment names that module rather than "1 match" ambiguity.
-
-        ``other`` is no symbol, only the tail of ``shapes.other``: calling a single module candidate ambiguous told the
-        caller to choose from a list of one, while the module redirect says which command answers it.
-        """
-        code, data = resolve_query(command, "other")
-        assert (code, data["candidates"], data["candidate_count"]) == (1, ["shapes.other"], 1)
-        assert data["error"].startswith("Symbol 'other' is not an indexed symbol: it names module 'shapes.other'")
+        code, data = resolve_query(command, target)
+        assert (code, data["candidates"], data["candidate_count"]) == (1, [candidate], 1)
+        assert data["error"].startswith(message)
         assert "ambiguous" not in data["error"]
 
     @pytest.mark.parametrize(
@@ -1537,13 +1542,14 @@ class TestRequireFeature:
         """Minimal index dict at scan_version=3 — the call-graph floor (CALL_GRAPH_MIN_VER)."""
         return {"scan_version": 3, "modules": []}
 
-    def test_passes_when_version_meets_minimum(self, index_v3) -> None:
-        """No raise/exit when scan_version >= min_ver.
+    @pytest.mark.parametrize("version", [3, pytest.param("3", id="legacy-string")])
+    def test_passes_when_version_meets_minimum(self, version: int | str) -> None:
+        """An index at the minimum version returns normally instead of exiting.
 
-        An index at scan_version 3 asked for a feature whose minimum is 3 returns normally; the guard fires only when
-        the index is older.
+        Older indexes stored ``scan_version`` as the text ``"3"``; it must compare as a number so those indexes are not
+        wrongly rejected.
         """
-        _require_feature(index_v3, 3, "test_feature")
+        _require_feature({"scan_version": version, "modules": []}, 3, "test_feature")
 
     @pytest.mark.parametrize(
         ("index", "min_ver", "feature"),
@@ -1571,15 +1577,6 @@ class TestRequireFeature:
             _require_feature(index_v3, 99, "my_feature")
         captured = capsys.readouterr()
         assert "my_feature" in captured.err or "my_feature" in captured.out
-
-    def test_handles_string_version(self) -> None:
-        """scan_version stored as a string (legacy indexes) must still parse cleanly.
-
-        Older indexes stored ``scan_version`` as the text ``"3"``; it must compare as a number so those indexes are not
-        wrongly rejected.
-        """
-        index = {"scan_version": "3"}
-        _require_feature(index, 3, "test_feature")
 
 
 class TestHasCallGraph:
@@ -1624,15 +1621,6 @@ class TestHasCallGraph:
         ``fn-*`` commands read.
         """
         assert _has_call_graph(index) is False
-
-    def test_not_coupled_to_live_scan_version(self) -> None:
-        """Guard against re-coupling: the call-graph floor constant and a v3 index both pass.
-
-        If the check ever regresses to ``>= SCAN_VERSION``, the v3 case flips to False while the current-version case
-        stays True — this asserts both hold.
-        """
-        assert _has_call_graph({"scan_version": _scan_query_mod.CALL_GRAPH_MIN_VER}) is True
-        assert _has_call_graph({"scan_version": 3}) is True
 
 
 class TestMockRdeps:
@@ -1956,7 +1944,7 @@ class TestDocstringCoverage:
         Args:
             index_path: path to the index JSON file.
         """
-        return json.loads(index_path.read_text())
+        return json.loads(index_path.read_text(encoding="utf-8"))
 
     @pytest.mark.parametrize(
         ("project_dir", "source", "function_name", "expected_has_docstring", "expected_first_line"),

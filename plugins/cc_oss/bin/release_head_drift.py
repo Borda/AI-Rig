@@ -36,7 +36,7 @@ if _BIN_DIR not in sys.path:
 
 from _path_executable import find_on_path, launch_command, run_bounded  # noqa: E402
 
-DEFAULT_GIT_TIMEOUT_S = 5
+DEFAULT_GIT_TIMEOUT_S = 30
 # Keep the millisecond timeout representable by poll's signed 32-bit argument.
 _MAX_GIT_TIMEOUT_S = (2**31 - 1) // 1000
 

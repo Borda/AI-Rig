@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from unittest import mock
 
 import check_bridge
 import pytest
@@ -43,6 +44,16 @@ def _write_manifest(home: Path) -> None:
 def _make_cache_dir(home: Path) -> None:
     """Create the marketplace cache directory a bridge install leaves on disk."""
     _install_payload(home / ".claude" / "plugins" / "cache" / check_bridge.MARKETPLACE / "bridge" / "0.1.0")
+
+
+_REAL_EXISTS = Path.exists
+
+
+def _exists_unless_broken(path: Path) -> bool:
+    """Answer like ``Path.exists``, but fail inside the version directory ``0.0.9`` as an unreadable one does."""
+    if path.parent.name == "0.0.9":
+        raise PermissionError(13, "Permission denied", str(path))
+    return _REAL_EXISTS(path)
 
 
 @pytest.fixture
@@ -151,6 +162,15 @@ class TestBridgeStatus:
         _make_cache_dir(tmp_path)
 
         assert check_bridge.bridge_status(tmp_path) == "available"
+
+    @mock.patch.object(check_bridge.Path, "exists", autospec=True, side_effect=_exists_unless_broken)
+    def test_unreadable_cached_version_does_not_hide_a_usable_one(self, exists: mock.Mock, tmp_path: Path) -> None:
+        """One cached version nobody can read must not end the search before the intact version is reached."""
+        _make_cache_dir(tmp_path)
+        (tmp_path / ".claude/plugins/cache" / check_bridge.MARKETPLACE / "bridge/0.0.9").mkdir()
+
+        assert check_bridge.bridge_status(tmp_path) == "available"
+        assert exists.called
 
     def test_stale_cache_never_overrides_a_readable_registry(self, tmp_path: Path) -> None:
         """Leftover cache directories from an uninstall must not report available.

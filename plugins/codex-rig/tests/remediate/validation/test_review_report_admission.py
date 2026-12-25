@@ -188,7 +188,7 @@ class TestDirectOriginObligations:
         report = _direct_origin_report("unverified")
         damage(report["metadata"])
 
-        with pytest.raises(SystemExit):
+        with pytest.raises(SystemExit, match=r"^code-remediate-report-source-mapping-invalid$"):
             VALIDATOR.report_obligation_sources(report)
 
     @pytest.mark.parametrize("disposition", [PENDING, "unverified"])
@@ -533,7 +533,7 @@ def _malformed_proof(evidence: dict, consumer: Path, home: Path) -> None:
     """Append unrequested execution text to the second recorded custom tool call of a child rollout."""
     child, rows = next(
         (path, records)
-        for path in home.rglob("*.jsonl")
+        for path in sorted(home.rglob("*.jsonl"))
         if (records := [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()])
         and any(record.get("payload", {}).get("type") == "custom_tool_call" for record in records)
     )

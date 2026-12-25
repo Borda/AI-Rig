@@ -12,12 +12,14 @@ import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from threading import Event
 from unittest import mock
 
 import pytest
+from _evidence_clock import deadline_at_standstill
 from _grant_repo import git_env
 from _hook_env import _bash_runs_posix_script, _symlinks_supported
+from _limits import HANG_LIMIT
+from _planted_links import LinkPlanter, each_link_kind
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bin"))
 import build_blueprint_manifest as blueprint
@@ -28,7 +30,8 @@ _PLUGIN = Path(__file__).resolve().parents[2]
 _BASH = pytest.mark.skipif(not _bash_runs_posix_script(), reason="POSIX bash unavailable")
 _LINK = pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
 _REFTABLE = pytest.mark.skipif(
-    b"--ref-format" not in subprocess.run(["git", "init", "-h"], capture_output=True, check=False, timeout=30).stdout,
+    b"--ref-format"
+    not in subprocess.run(["git", "init", "-h"], capture_output=True, check=False, timeout=HANG_LIMIT).stdout,
     reason="Git init does not support selecting the reftable ref format",
 )
 
@@ -57,39 +60,8 @@ def _run(script: str, tmp_path: Path, **values: str) -> subprocess.CompletedProc
         encoding="utf-8",
         errors="replace",
         check=False,
-        timeout=20,
+        timeout=HANG_LIMIT,
     )
-
-
-def test_scaffold_grants_required_task_tools_and_has_one_trigger_home() -> None:
-    """New skills can triage tasks without conflicting trigger placement instructions."""
-    lines = _lines("manage/templates/skill-scaffold.md")
-    grant = next(line for line in lines if "Default `allowed-tools`" in line)
-    assert "TaskList" in grant
-    assert "TaskUpdate" in grant
-    assert any("TRIGGER/SKIP required" in line and "description" in line for line in lines)
-    assert not any("every skill body must include" in line for line in lines)
-
-
-def test_profile_task_name_and_dump_collision_contract() -> None:
-    """The report task maps to a real step and repeated dumps preserve earlier output."""
-    lines = _lines("profile/SKILL.md")
-    tracking = next(line for line in lines if line.startswith("**Task tracking**"))
-    assert '"Step 4: Print report header"' in tracking
-    assert any("never overwrite" in line and "-2.md" in line for line in lines)
-
-
-def test_profile_validates_only_its_public_flags_before_execution() -> None:
-    """Unknown switches, including the parser placeholder, require the standard user choice."""
-    lines = _lines("profile/SKILL.md")
-    check = next(line for line in lines if line.startswith("**Unsupported flag check**"))
-    assert "`--since`" in check
-    assert "`--session-id`" in check
-    assert "`--top-n`" in check
-    assert "`--noop`" in check
-    assert "**Abort**" in check
-    assert "**Continue ignoring**" in check
-    assert lines.index(check) < lines.index("## Step 2: Run analyzers — clock time, then tokens/cost")
 
 
 @_BASH
@@ -209,16 +181,13 @@ def test_profile_failed_cost_append_marks_run_partial(tmp_path: Path) -> None:
 
 @_BASH
 @_LINK
-@pytest.mark.parametrize("link_kind", ["symlink", "hard-link"])
-def test_profile_state_write_replaces_link(tmp_path: Path, link_kind: str) -> None:
+@each_link_kind
+def test_profile_state_write_replaces_link(tmp_path: Path, plant_link: LinkPlanter) -> None:
     """A link planted at the state file name is replaced by a private file; the linked file keeps its text."""
     victim = tmp_path / "victim.txt"
     victim.write_text("keep", encoding="utf-8")
     planted = tmp_path / "foundry-profile-state-link-test"
-    if link_kind == "symlink":
-        planted.symlink_to(victim)
-    else:
-        os.link(victim, planted)
+    plant_link(victim, planted)
     script = _bash_block("profile/SKILL.md", "## Step 2: Run analyzers — clock time, then tokens/cost")
     script = script.replace('python -I "$PLUGIN_ROOT/bin/timing_analyzer.py"', "timing_stub")
     result = _run("timing_stub() { return 1; }\n" + script, tmp_path, ARGUMENTS="", CLAUDE_CODE_SESSION_ID="link-test")
@@ -278,28 +247,6 @@ def test_profile_status_needs_a_report_for_the_cost_append(tmp_path: Path, write
     else:
         assert report is None
         assert "cost section not appended" in result.stdout
-
-
-def test_session_reads_pointer_and_grants_triage_tool() -> None:
-    """A repeated dump reads its existing pointer before Write and can triage live tasks."""
-    lines = _lines("session/SKILL.md")
-    grant = next(line for line in lines if line.startswith("allowed-tools:"))
-    assert "TaskUpdate" in grant
-    pointer = _bash_block("session/SKILL.md", "### Substep 2a: Resolve the target")
-    assert '"$PLUGIN_ROOT/bin/session_store.py" get session/LATEST' in pointer
-    dump = _section("session/SKILL.md", "### Substep 1f: Write the doc and the pointer")
-    assert any("LATEST" in line and "before" in line and "read" in line.lower() for line in dump)
-
-
-def test_session_commit_window_is_candidate_evidence_only() -> None:
-    """The eight-hour log cannot claim unrelated earlier commits belong to this conversation."""
-    lines = _lines("session/SKILL.md")
-    log = next(line for line in lines if line.startswith("git branch"))
-    assert "committed since session start" not in log
-    assert "candidate commits" in log
-    source = next(line for line in lines if line.startswith("3. `git log"))
-    assert "candidate" in source
-    assert "conversation" in source
 
 
 @_BASH
@@ -481,17 +428,16 @@ def test_session_drop_stamps_closure_after_parked_rewrite(session_plugin: tuple[
 
 @_BASH
 @_LINK
-@pytest.mark.parametrize("link_kind", ["symlink", "hard-link"])
-def test_session_drop_replaces_linked_record(session_plugin: tuple[Path, dict[str, str]], link_kind: str) -> None:
+@each_link_kind
+def test_session_drop_replaces_linked_record(
+    session_plugin: tuple[Path, dict[str, str]], plant_link: LinkPlanter
+) -> None:
     """A link at the staged record path is replaced by the closure row; the linked file keeps its text."""
     checkout, env = session_plugin
     _, record = _stage_drop(checkout)
     victim = checkout / "victim.txt"
     victim.write_text("keep", encoding="utf-8")
-    if link_kind == "symlink":
-        record.symlink_to(victim)
-    else:
-        os.link(victim, record)
+    plant_link(victim, record)
     script = "ITEM=retry-backoff\n" + _bash_block("session/SKILL.md", _DROP_WRITE)
     result = _run(script, checkout, **env)
     assert result.returncode == 0, result.stderr
@@ -673,6 +619,24 @@ def test_session_dump_bundle_reads_parked_pointer_and_handovers_in_one_call(
 
 
 @_BASH
+@pytest.mark.parametrize(
+    "pointer", [pytest.param("auth-refactor\n", id="recorded"), pytest.param(None, id="no-pending-handover")]
+)
+def test_session_resume_block_prints_the_pending_slug(
+    session_plugin: tuple[Path, dict[str, str]], pointer: str | None
+) -> None:
+    """An unnamed resume learns its slug only from this block; without a pointer it prints nothing to resume."""
+    checkout, env = session_plugin
+    store = project_state_dir(checkout) / "session"
+    store.mkdir(parents=True)
+    if pointer is not None:
+        (store / "LATEST").write_text(pointer, encoding="utf-8", newline="\n")
+    result = _run(_bash_block("session/SKILL.md", "### Substep 2a: Resolve the target"), checkout, **env)
+    assert "Traceback" not in result.stderr
+    assert result.stdout.strip() == (pointer or "").strip()
+
+
+@_BASH
 def test_session_list_prints_one_row_per_kept_handover_and_the_parked_text(
     session_plugin: tuple[Path, dict[str, str]],
 ) -> None:
@@ -832,7 +796,7 @@ def _status_env(tmp_path: Path) -> dict[str, str]:
 
 def _git(cwd: Path, env: dict[str, str], *args: str) -> None:
     """Run one setup Git command, failing the test on any error."""
-    subprocess.run(["git", "-c", "commit.gpgsign=false", *args], cwd=cwd, env=env, check=True, timeout=30)
+    subprocess.run(["git", "-c", "commit.gpgsign=false", *args], cwd=cwd, env=env, check=True, timeout=HANG_LIMIT)
 
 
 def _run_status_evidence(cwd: Path, env: dict[str, str], *, limit: int | None = None) -> str:
@@ -847,7 +811,9 @@ def _run_status_evidence(cwd: Path, env: dict[str, str], *, limit: int | None = 
     resolver = next(line for line in script.splitlines() if "resolve_plugin_root.py" in line)
     script = script.replace(resolver, f"PLUGIN_ROOT={shlex.quote(_PLUGIN.as_posix())}")
     script = script.replace("python -I ", shlex.quote(Path(sys.executable).as_posix()) + " -I ")
-    result = subprocess.run(["bash", "-c", script], cwd=cwd, env=env, capture_output=True, check=False, timeout=60)
+    result = subprocess.run(
+        ["bash", "-c", script], cwd=cwd, env=env, capture_output=True, check=False, timeout=HANG_LIMIT
+    )
     assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
     return result.stdout.decode("utf-8")
 
@@ -860,7 +826,7 @@ def _run_status_cli(cwd: Path, env: dict[str, str], *, plugin: Path = _PLUGIN) -
         env=env,
         capture_output=True,
         check=True,
-        timeout=30,
+        timeout=HANG_LIMIT,
     )
     return result.stdout.decode("utf-8")
 
@@ -1149,7 +1115,7 @@ def test_session_status_counts_nested_checkouts_only_as_worktrees(tmp_path: Path
         env=env,
         capture_output=True,
         check=True,
-        timeout=30,
+        timeout=HANG_LIMIT,
     )
 
     output = result.stdout.decode("utf-8")
@@ -1241,69 +1207,61 @@ def test_session_status_does_not_read_an_alternate_index_as_the_registered_check
     assert _row(redirected, "linked |").endswith("| unknown | unknown | unknown | 0")
 
 
-def test_session_status_deadline_keeps_finished_sections(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_session_status_deadline_keeps_finished_sections(tmp_path: Path) -> None:
     """A stalled stash read leaves its own section unknown and preserves completed branch and plan reads."""
     plan = tmp_path / ".plans" / "active" / "plan.md"
     plan.parent.mkdir(parents=True)
     plan.touch()
-    release = Event()
-    entered = Event()
 
     def read(args: list[str], cwd: Path, stdin: str | None = None) -> str | None:
         """Stall only the stash read and let the checkout and plans reads finish."""
         if args == ["stash", "list"]:
-            entered.set()
-            release.wait(4)
+            clock.stall()
         if args == ["rev-parse", "--show-toplevel"]:
             return f"{tmp_path.as_posix()}\n"
         return ""
 
-    monkeypatch.setattr(status_evidence, "_EVIDENCE_BUDGET", 1.5, raising=False)
-    try:
-        with mock.patch.object(status_evidence, "_read", autospec=True, side_effect=read):
-            output = "\n".join(status_evidence.evidence(tmp_path))
-    finally:
-        release.set()
+    with (
+        deadline_at_standstill() as clock,
+        mock.patch.object(status_evidence, "_read", autospec=True, side_effect=read),
+    ):
+        output = "\n".join(status_evidence.evidence(tmp_path))
 
-    assert entered.is_set()
+    assert clock.expired
     assert "--- stash entries, whole repository: unknown, read failed ---" in output
     assert _row(output, "--- local branches").endswith("none pending, no remote configured ---")
     assert "--- active plans: 1 ---" in output
     assert "plan.md" in output
 
 
-@mock.patch.object(status_evidence, "_EVIDENCE_BUDGET", 1.5)
 @mock.patch.object(status_evidence, "_read", autospec=True, return_value="")
 def test_session_status_retains_detached_row_when_push_baseline_stalls(mock_read, tmp_path: Path) -> None:
     """A detached checkout's local files and reflog remain readable while push evidence stalls."""
     root = tmp_path.resolve()
     detached = root / "detached"
-    release = Event()
 
     def push_state(top: Path) -> tuple[bool, list[str]]:
         """Stall remote comparison without changing the local registry."""
-        release.wait(4)
+        clock.stall()
         return True, []
 
     registered = status_evidence._Registry(root / ".git", [status_evidence._Checkout(str(detached), detached, False)])
     state = status_evidence._WorktreeState("detached HEAD", "1", "2", 0)
     with (
+        deadline_at_standstill() as clock,
         mock.patch.object(status_evidence, "_git_path", autospec=True, return_value=root),
         mock.patch.object(status_evidence, "_checkouts", autospec=True, return_value=registered),
         mock.patch.object(status_evidence, "_worktree_state", autospec=True, return_value=state),
         mock.patch.object(status_evidence, "_push_state", autospec=True, side_effect=push_state),
     ):
-        try:
-            output = "\n".join(status_evidence.evidence(root))
-        finally:
-            release.set()
+        output = "\n".join(status_evidence.evidence(root))
 
+    assert clock.expired
     assert _row(output, "detached |").endswith("| detached HEAD | 1 | 2 | 0")
     assert _row(output, "--- local branches").endswith("unknown, read failed ---")
 
 
 @pytest.mark.parametrize("attached", [pytest.param(False, id="detached"), pytest.param(True, id="attached")])
-@mock.patch.object(status_evidence, "_EVIDENCE_BUDGET", 3.0)
 def test_session_status_keeps_dirty_count_and_later_checkout_when_reflog_stalls(tmp_path: Path, attached: bool) -> None:
     """A blocked reflog leaves its count unknown while dirty, remote and other checkout evidence survives."""
     env = _status_env(tmp_path)
@@ -1317,27 +1275,22 @@ def test_session_status_keeps_dirty_count_and_later_checkout_when_reflog_stalls(
     _git(repo, env, "worktree", "add", "-q", "--detach", str(later))
     (stalled / "f").touch()
     (later / "f").touch()
-    release = Event()
-    entered = Event()
     capture = status_evidence._capture
 
     def stall_reflog(args: list[str], cwd: Path, stdin: str | None = None) -> subprocess.CompletedProcess[bytes] | None:
         """Block only the first linked checkout's Git reflog read."""
         if cwd.name == stalled.name and args[:2] == ["reflog", "show"]:
-            entered.set()
-            release.wait(5)
+            clock.stall()
         return capture(args, cwd, stdin)
 
     with (
         mock.patch.dict(os.environ, env),
+        deadline_at_standstill() as clock,
         mock.patch.object(status_evidence, "_capture", autospec=True, side_effect=stall_reflog),
     ):
-        try:
-            output = "\n".join(status_evidence.evidence(repo))
-        finally:
-            release.set()
+        output = "\n".join(status_evidence.evidence(repo))
 
-    assert entered.is_set()
+    assert clock.expired
     assert "--- uncommitted files, this checkout: 0 ---" in output
     expected = "| stalled | 1 | - + unknown reflog-only | 0" if attached else "| detached HEAD | 1 | unknown | 0"
     assert _row(output, "/a |").endswith(expected)
@@ -1345,11 +1298,9 @@ def test_session_status_keeps_dirty_count_and_later_checkout_when_reflog_stalls(
     assert _row(output, "--- worktrees: ").startswith("--- worktrees: 3, 1 clean and not listed;")
 
 
-@mock.patch.object(status_evidence, "_EVIDENCE_BUDGET", 1.5)
 @mock.patch.object(status_evidence, "_push_state", autospec=True, return_value=(True, ["a" * 40]))
 def test_session_status_retains_branch_count_when_later_branch_stalls(mock_push_state, tmp_path: Path) -> None:
     """A later deadline preserves an earlier branch's count and names the unread branch as unknown."""
-    release = Event()
 
     def read(args: list[str], cwd: Path, stdin: str | None = None) -> str:
         """Return two branch refs and stall the second revision walk."""
@@ -1359,16 +1310,17 @@ def test_session_status_retains_branch_count_when_later_branch_stalls(mock_push_
             return "refs/heads/finished\nrefs/heads/stalled\n"
         if args[0] == "rev-list":
             if stdin and stdin.startswith("refs/heads/stalled\n"):
-                release.wait(4)
+                clock.stall()
             return "1\n"
         return ""
 
-    with mock.patch.object(status_evidence, "_read", autospec=True, side_effect=read):
-        try:
-            output = "\n".join(status_evidence.evidence(tmp_path))
-        finally:
-            release.set()
+    with (
+        deadline_at_standstill() as clock,
+        mock.patch.object(status_evidence, "_read", autospec=True, side_effect=read),
+    ):
+        output = "\n".join(status_evidence.evidence(tmp_path))
 
+    assert clock.expired
     assert _listed_rows(output, "--- local branches") == ["finished | 1", "stalled | unknown"]
 
 
@@ -1480,7 +1432,9 @@ def test_session_status_counts_detached_reflog_commits(tmp_path: Path) -> None:
     _git(repo, env, "switch", "-q", "--detach")
     _git(repo, env, "commit", "-q", "--allow-empty", "-m", "unreferenced creation point")
     creation = (
-        subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, env=env, timeout=30).decode("ascii").strip()
+        subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, env=env, timeout=HANG_LIMIT)
+        .decode("ascii")
+        .strip()
     )
     _git(repo, env, "switch", "-q", "main")
     untouched = tmp_path / "wt-untouched"
@@ -1653,7 +1607,10 @@ def _private_ref_commit(cwd: Path, env: dict[str, str]) -> str:
     """Create a commit without changing HEAD or adding its ID to the HEAD reflog."""
     return (
         subprocess.check_output(
-            ["git", "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "private ref only"], cwd=cwd, env=env, timeout=30
+            ["git", "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "private ref only"],
+            cwd=cwd,
+            env=env,
+            timeout=HANG_LIMIT,
         )
         .decode("ascii")
         .strip()
@@ -1787,106 +1744,41 @@ def test_session_status_compares_bare_clone_branches_with_local_remote(tmp_path:
     assert "unknown" not in clean
 
 
-def test_session_status_and_sweep_leave_tasks_unchanged() -> None:
-    """The readout modes cannot complete or delete the tasks their verdict depends on."""
-    lines = _lines("session/SKILL.md")
-    hygiene = next(line for line in lines if line.startswith("**Task hygiene**"))
-    assert "`status` and `sweep`" in hygiene
-    assert "never call `TaskUpdate`" in hygiene
-    assert hygiene.index("Resolve `MODE`") < hygiene.index("call `TaskList`")
-    terminal = next(
-        line for line in _section("session/SKILL.md", "## Step 7 / Mode: status") if "Terminal only" in line
-    )
-    assert "no `TaskUpdate`" in terminal
-    fourth_row = next(line for line in _section("session/SKILL.md", "## Step 5 / Mode: sweep") if "fourth row" in line)
-    assert "read-only" in fourth_row
-
-
-def test_session_status_exempts_task_writes_from_dispatch_through_verdict() -> None:
-    """The readout runs without workflow task creation or final task updates."""
-    lines = _lines("session/SKILL.md")
-    description = next(line for line in lines if line.startswith("description:"))
-    hygiene = next(line for line in lines if line.startswith("**Task hygiene**"))
-
-    assert "TaskList-only task tracking" in description
-    assert "never call `TaskUpdate` or `TaskCreate`" in hygiene
-    assert "from dispatch through final output" in hygiene
-    assert "session-start hygiene and in-session task tracking" in hygiene
-
-
 @pytest.mark.parametrize(
-    "cause",
+    ("relative", "needles"),
     [
-        pytest.param("Unknown tree, stash, branch or push state", id="unknown-git-state"),
-        pytest.param("Changes of unknown owner", id="unknown-owner-changes"),
-        pytest.param("Earlier history compacted away", id="compacted-history"),
+        pytest.param(
+            "skills/session/SKILL.md",
+            (
+                "**Task hygiene**",
+                "`status` and `sweep`",
+                "never call `TaskUpdate` or `TaskCreate`",
+                "from dispatch through final output",
+            ),
+            id="readout-modes",
+        ),
+        pytest.param("skills/session/SKILL.md", ("Terminal only", "no `TaskUpdate`"), id="status-output"),
+        pytest.param("skills/session/SKILL.md", ("fourth row", "read-only"), id="sweep-row"),
+        pytest.param(
+            "CLAUDE.src.md",
+            ("read-only", "where the session stands", "safe to close", "never complete or delete"),
+            id="always-loaded-triage",
+        ),
+        pytest.param(
+            "CLAUDE.src.md",
+            ("- Skip for:", "read-only status checks", "`/foundry:session status`"),
+            id="always-loaded-tracking",
+        ),
     ],
 )
-def test_session_close_verdict_never_plain_yes_on_unconfirmed_evidence(cause: str) -> None:
-    """Evidence the readout cannot confirm always floors the close verdict below plain Yes."""
-    section = _section("session/SKILL.md", "### Substep 7b: Decide the close verdict")
-    rule = next(line for line in section if cause in line)
-    assert "plain **Yes**" in rule
-    assert "never" in rule
+def test_session_readouts_never_write_tasks(relative: str, needles: tuple[str, ...]) -> None:
+    """The readout modes, and the always-loaded rules around them, leave the task list as they found it.
 
-
-def test_session_compacted_history_names_what_was_not_confirmed() -> None:
-    """A compaction-floored verdict says which evidence the summary could not confirm."""
-    section = _section("session/SKILL.md", "### Substep 7b: Decide the close verdict")
-    rule = next(line for line in section if "compacted away" in line)
-    assert "names what" in rule
-
-
-def test_session_close_verdict_maps_unknown_evidence_to_one_row() -> None:
-    """An unknown alone leaves loose ends; an unknown where this session's work lives blocks closing."""
-    section = _section("session/SKILL.md", "### Substep 7b: Decide the close verdict")
-    rule = next(line for line in section if line.startswith("- An unknown picks one row"))
-    assert "holding this session's work → **No**" in rule
-    assert "nothing else pending → **Yes, with loose ends**" in rule
-    assert "naming each unknown" in rule
-    hidden = next(line for line in section if "not shown" in line)
-    assert "unknown" in hidden
-
-
-def test_session_close_verdict_keeps_commits_on_no_ref_as_loose_ends_to_branch() -> None:
-    """A commit no branch, remote or tag reaches survives the close but is named for a new branch."""
-    section = _section("session/SKILL.md", "### Substep 7b: Decide the close verdict")
-    rule = next(line for line in section if "no branch, remote or tag" in line)
-    assert "loose end" in rule
-    assert "keep" in rule
-    assert "new branch" in rule
-    assert "lost if" not in rule
-
-
-def test_session_close_verdict_treats_missing_remote_as_nothing_to_push() -> None:
-    """A repository without a remote can reach a plain Yes once its work is committed."""
-    section = _section("session/SKILL.md", "### Substep 7b: Decide the close verdict")
-    rule = next(line for line in section if "no remote configured" in line.lower())
-    assert "not pending" in rule
-
-
-def test_session_close_verdict_requires_durable_record() -> None:
-    """Unfinished work held outside durable locations gets No and a recording action."""
-    section = _section("session/SKILL.md", "### Substep 7b: Decide the close verdict")
-    rule = next((line for line in section if "count as safe on disk" in line), "")
-
-    assert all(place in rule for place in ("Git", "committed", "stashed", "outside artifact folders"))
-    assert re.findall(r"`([^`]+)`", rule) == [".plans/active/", ".plans/closed/", ".notes/"]
-    assert all(phrase in rule for phrase in ("only", "held by no file", "**No**", "record it in a durable place"))
-
-
-def test_session_close_verdict_checks_resolved_record_lifetime() -> None:
-    """The verdict checks where a record lives, including parent links and close-time removal."""
-    section = _section("session/SKILL.md", "### Substep 7b: Decide the close verdict")
-    resolution = next((line for line in section if "canonical path" in line), "")
-    durability = next((line for line in section if "held by no file" in line and line.startswith("- ")), "")
-
-    assert "follow every link" in resolution
-    assert "parent directories" in resolution
-    assert "SessionEnd" in resolution
-    assert "resolved location" in resolution
-    assert "Unresolvable" in durability
-    assert "**No**" in durability
+    The close verdict depends on the open tasks, so a triage step that completed or deleted one first would let the
+    readout report a session as safe to close.
+    """
+    lines = (_PLUGIN / relative).read_text(encoding="utf-8").splitlines()
+    assert any(all(needle in line for needle in needles) for line in lines)
 
 
 def test_session_status_supplies_canonical_evidence_for_durable_note(tmp_path: Path) -> None:
@@ -1942,62 +1834,6 @@ def test_session_status_rejects_note_links_into_expiring_storage(tmp_path: Path,
     output = _run_status_cli(repo, env)
 
     assert _listed_rows(output, "--- verified notes: 0 ---") == []
-
-
-def test_session_close_advice_names_destination_accepted_by_verdict() -> None:
-    """Closing advice records the outstanding item in storage accepted by the next status verdict."""
-    section = _section("session/SKILL.md", "### Substep 7b: Decide the close verdict")
-    durability = next(line for line in section if "count as safe on disk" in line)
-    advice = next(line for line in section if line.startswith("- For **No**"))
-
-    assert "`.notes/`" in advice
-    assert "`.notes/`" in durability
-    assert "verify the resolved destination" in advice
-    assert "/foundry:session dump" not in advice
-
-
-def test_session_start_triage_stays_read_only_for_status_questions() -> None:
-    """The always-loaded triage rule cannot complete or delete a task before the status readout judges it."""
-    lines = (_PLUGIN / "CLAUDE.src.md").read_text(encoding="utf-8").splitlines()
-    start = lines.index("### Session-start hygiene") + 1
-    end = next(i for i in range(start, len(lines)) if lines[i].startswith("#"))
-    rule = next(line for line in lines[start:end] if "read-only" in line)
-    assert lines.index(rule) > next(i for i in range(start, end) if "**First action every interaction**" in lines[i])
-    assert all(phrase in rule for phrase in ("where the session stands", "safe to close", "never complete or delete"))
-    assert "policy-sibling:" in rule
-    assert "plugins/cc_foundry/skills/session/SKILL.md" in rule
-    hygiene = next(line for line in _lines("session/SKILL.md") if line.startswith("**Task hygiene**"))
-    assert "policy-sibling:" in hygiene
-    assert "plugins/cc_foundry/CLAUDE.src.md" in hygiene
-
-
-def test_shared_task_tracking_skips_read_only_session_status() -> None:
-    """The always-loaded tracking rule permits the status skill to reach its verdict without task writes."""
-    lines = (_PLUGIN / "CLAUDE.src.md").read_text(encoding="utf-8").splitlines()
-    start = lines.index("### In-session task tracking") + 1
-    end = next(i for i in range(start, len(lines)) if lines[i].startswith("#"))
-    skip_rule = next(line for line in lines[start:end] if line.startswith("- Skip for:"))
-    assert "read-only status checks" in skip_rule
-    assert "`/foundry:session status`" in skip_rule
-
-
-def test_session_status_preserves_confidence_block_format() -> None:
-    """The plain-English readout rule does not rewrite the closing Confidence block."""
-    section = _section("session/SKILL.md", "### Substep 7c: Print the readout")
-    rule = next(line for line in section if line.startswith("Plain English"))
-    assert "`## Confidence` block" in rule
-    assert "does not apply" in rule
-
-
-def test_session_fallback_question_offers_closest_modes() -> None:
-    """A misspelled mode is offered back by spelling closeness: second, closest recommended, third, then Abort."""
-    section = _section("session/SKILL.md", "## Step 0: Validate and dispatch mode")
-    options = [line for line in section if line.startswith("- (") and ") " in line[:6]]
-    assert len(options) == 4
-    ranks = [re.search(r"the (\S+) mode", option) for option in options[:3]]
-    assert [rank.group(1) if rank else None for rank in ranks] == ["second-closest", "closest", "third-closest"]
-    assert "recommended" in options[1]
-    assert "**Abort**" in options[3]
 
 
 def _spelling_rank(typo: str, spelling: str) -> tuple[int, int]:

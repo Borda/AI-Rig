@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import io
 import json
 import os
@@ -14,16 +13,14 @@ from unittest import mock
 import pytest
 import setup_scan_env
 from _host_skips import skip_file_symlink_unavailable
+from _scan_helpers import load_script
 
 _PLUGIN = Path(setup_scan_env.__file__).resolve().parent.parent
 
 
 def _hook(name: str) -> ModuleType:
     """Load the real installed-layout hook without invoking its CLI guard."""
-    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), _PLUGIN / "hooks" / f"{name}.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_script(_PLUGIN / "hooks" / f"{name}.py", name.replace("-", "_"))
 
 
 def _write_hook_sentinel(flag: Path, monkeypatch: pytest.MonkeyPatch, writer: str) -> None:
@@ -103,7 +100,7 @@ def test_touch_rejects_foreign_owned_file(tmp_path: Path, monkeypatch: pytest.Mo
 def test_safe_writer_replaces_regular_content_without_nofollow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The portable writer creates missing sentinels and truncates old content after validation."""
     hook = _hook("seed-session")
-    monkeypatch.delattr(hook.os, "O_NOFOLLOW", raising=False)
+    monkeypatch.delattr(hook._hookutil.os, "O_NOFOLLOW", raising=False)
     sentinel = tmp_path / "sentinel"
     hook._hookutil.write_sentinel(sentinel, "long previous content")
     hook._hookutil.write_sentinel(sentinel, "new")
@@ -140,7 +137,7 @@ def test_sentinel_rejects_dangling_link_before_exclusive_open(
 def test_safe_writer_rejects_swap_without_nofollow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A symlink swapped after inspection cannot redirect writes even without O_NOFOLLOW."""
     hook = _hook("seed-session")
-    monkeypatch.delattr(hook.os, "O_NOFOLLOW", raising=False)
+    monkeypatch.delattr(hook._hookutil.os, "O_NOFOLLOW", raising=False)
     sentinel = tmp_path / "sentinel"
     sentinel.write_text("original", encoding="utf-8")
     victim = tmp_path / "victim"
@@ -154,7 +151,7 @@ def test_safe_writer_rejects_swap_without_nofollow(tmp_path: Path, monkeypatch: 
             sentinel.symlink_to(victim)
         return original_open(path, flags, mode)
 
-    monkeypatch.setattr(hook.os, "open", swap)
+    monkeypatch.setattr(hook._hookutil.os, "open", swap)
     with pytest.raises(OSError, match="changed while opening"):
         hook._hookutil.write_sentinel(sentinel, "redirected")
     assert victim.read_text(encoding="utf-8") == "untouched"
@@ -212,7 +209,7 @@ def test_safe_writer_rejects_foreign_owner(tmp_path: Path, monkeypatch: pytest.M
     hook = _hook("seed-session")
     marker = tmp_path / "marker"
     marker.write_text("untouched", encoding="utf-8")
-    monkeypatch.setattr(hook.os, "getuid", lambda: marker.stat().st_uid + 1, raising=False)
+    monkeypatch.setattr(hook._hookutil.os, "getuid", lambda: marker.stat().st_uid + 1, raising=False)
     with pytest.raises(OSError, match="owned by another user"):
         hook._hookutil.write_sentinel(marker, "redirected")
     assert marker.read_text(encoding="utf-8") == "untouched"

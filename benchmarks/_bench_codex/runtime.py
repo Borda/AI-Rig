@@ -422,23 +422,6 @@ def _canonical_query_arguments(
     return None
 
 
-def _records_compact_query_attempt(
-    command: str,
-    *,
-    launcher_path: str | Path | None = None,
-    allow_equivalent_launcher: bool = False,
-) -> bool:
-    """Return whether a native item records a compact-query attempt for C ordering."""
-    return (
-        _canonical_query_arguments(
-            command,
-            launcher_path=launcher_path,
-            allow_equivalent_launcher=allow_equivalent_launcher,
-        )
-        is not None
-    )
-
-
 #: Shell operators and control keywords that end one command segment and start the next.
 _SHELL_SEGMENT_BOUNDARIES = frozenset({";", "|", "&&", "||", "do", "then", "else"})
 #: Shell builtins that, when applied to ``CODEMAP_BIN``, can change the injected Codemap launcher.
@@ -564,20 +547,6 @@ def _is_codemap_command(
             allow_equivalent_launcher=allow_equivalent_launcher,
         )
         is not None
-    )
-
-
-def _is_compact_codemap_query(
-    command: str,
-    *,
-    launcher_path: Path | None = None,
-    allow_equivalent_launcher: bool = False,
-) -> bool:
-    """Return whether a command satisfies the canonical compact-query form."""
-    return _is_codemap_command(
-        command,
-        launcher_path=launcher_path,
-        allow_equivalent_launcher=allow_equivalent_launcher,
     )
 
 
@@ -830,7 +799,8 @@ def parse_codex_jsonl(
                         result.fallback_calls += 1
                     if skill_read_verified and not compact_query_attempt_seen:
                         result.skill_delivery_observed = True
-                    if _records_compact_query_attempt(
+                    # A canonical query attempt, successful or not, ends the window that credits Skill delivery.
+                    if _is_codemap_command(
                         command,
                         launcher_path=launcher_path,
                         allow_equivalent_launcher=allow_equivalent_launcher,

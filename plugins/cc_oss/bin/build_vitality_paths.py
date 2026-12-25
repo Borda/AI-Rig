@@ -176,7 +176,7 @@ def resolve_version_file() -> Path:
         (key, path) for path in Path.home().glob(_VERSION_GLOB) if (key := _version_key(path.parts[-3])) is not None
     ]
     return (
-        max(matches, key=lambda item: item[0])[1]
+        max(matches, key=lambda item: (item[0], item[1].as_posix()))[1]
         if matches
         else Path(__file__).resolve().parents[1] / ".claude-plugin/plugin.json"
     )
@@ -237,7 +237,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--owner", default="", help="GitHub owner (GH_OWNER).")
     parser.add_argument("--repo", default="", help="GitHub repository name (GH_REPO).")
     parser.add_argument("--quick", default="false", help="QUICK_MODE sentinel value ('true' skips review passes).")
-    parser.add_argument("--timeout", type=int, default=10, help="Max subprocess wait in seconds (default: 10).")
+    parser.add_argument("--timeout", type=int, default=30, help="Max subprocess wait in seconds (default: 30).")
     parser.add_argument(
         "--dry-run",
         action="store_true",

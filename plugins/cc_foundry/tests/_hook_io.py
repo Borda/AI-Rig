@@ -11,6 +11,8 @@ import os
 import subprocess
 from pathlib import Path
 
+from _limits import HANG_LIMIT
+
 #: Session id the header-gate hook tests run under, so the hook finds the state sentinel they plant.
 CSID = "test-session-1234"
 
@@ -24,7 +26,7 @@ def run_hook_json(
     if session_id_env is not None:
         env["CLAUDE_CODE_SESSION_ID"] = session_id_env
     proc = subprocess.run(
-        ["node", str(hook)], input=json.dumps(payload), capture_output=True, text=True, timeout=10, env=env
+        ["node", str(hook)], input=json.dumps(payload), capture_output=True, text=True, timeout=HANG_LIMIT, env=env
     )
     assert proc.returncode == 0, f"hook exited {proc.returncode}: {proc.stderr}"
     out = proc.stdout.strip()
@@ -38,7 +40,7 @@ def call_export(hook: Path, name: str, *args: object) -> object:
         ["node", "-e", script, str(hook), name, json.dumps(args)],
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=HANG_LIMIT,
         check=True,
     )
     return json.loads(proc.stdout)

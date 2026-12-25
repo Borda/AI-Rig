@@ -71,7 +71,7 @@ def is_valid_module(name: str) -> bool:
         >>> is_valid_module("bad name")
         False
     """
-    return bool(_MODULE_RE.match(name))
+    return bool(_MODULE_RE.fullmatch(name))
 
 
 class ScanSource(str, Enum):

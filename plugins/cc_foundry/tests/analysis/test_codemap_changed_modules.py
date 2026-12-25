@@ -179,9 +179,9 @@ class TestChangedModules:
         with pytest.raises(ccm.DiscoveryError, match="central"):
             ccm.changed_modules()
 
-    def test_failed_git_diff_is_discovery_failure(self, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(ccm, "_run", autospec=True, return_value=None)
+    def test_failed_git_diff_is_discovery_failure(self, run: mock.MagicMock, repo: Path) -> None:
         """A ``git diff`` that cannot run is a failed lookup, never an empty change set."""
-        monkeypatch.setattr(ccm, "_run", lambda _command, _timeout: None)
         with pytest.raises(ccm.DiscoveryError, match="git diff"):
             ccm.changed_python_files("HEAD~1")
 
@@ -282,11 +282,10 @@ def test_batch_git_refuses_command_syntax_before_launch(launcher, argv, outputs,
         pytest.param("git.exe", "main&ver", id="native-git"),
     ],
 )
-def test_windows_git_receives_supported_refs_unchanged(launcher, base, monkeypatch):
+@mock.patch.object(ccm, "run_capture", autospec=True, return_value=(0, "abcd\n"))
+def test_windows_git_receives_supported_refs_unchanged(capture, launcher, base, monkeypatch):
     """Keep normal batch arguments and native executable refs intact."""
-    capture = mock.create_autospec(ccm.run_capture, return_value=(0, "abcd\n"))
     monkeypatch.setattr(ccm, "find_executable", lambda name: launcher)
-    monkeypatch.setattr(ccm, "run_capture", capture)
     with monkeypatch.context() as patch:
         patch.setattr(ccm.os, "name", "nt")
         point = ccm.comparison_point(base)
@@ -306,11 +305,11 @@ def test_program_in_the_working_directory_never_replaces_git(tmp_path: Path, mon
     assert not (tmp_path / "planted-ran").exists()
 
 
+@mock.patch.object(_path_executable, "_WINDOWS", True)
 def test_windows_lookup_ignores_current_directory_program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """On native Windows only a directory that ``PATH`` names is searched, never the working directory."""
     (tmp_path / "codemap-py.EXE").write_text("", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(_path_executable, "_WINDOWS", True)
     monkeypatch.setattr(shutil, "which", lambda name, **kwargs: str(tmp_path / "codemap-py.EXE"))
     monkeypatch.setenv("PATHEXT", ".EXE")
     assert ccm.find_executable("codemap-py", {"PATH": str(tmp_path / "empty"), "PATHEXT": ".EXE"}) is None

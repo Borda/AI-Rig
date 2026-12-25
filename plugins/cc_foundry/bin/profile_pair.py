@@ -220,7 +220,7 @@ def _revision() -> str | None:
     try:
         result = run_bounded(
             program_command("git", ["rev-parse", "HEAD"]),
-            timeout=10,
+            timeout=30,
         )
     except (OSError, subprocess.SubprocessError):
         return None

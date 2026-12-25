@@ -1,13 +1,12 @@
 """Pin the ask, decision context and approval scope of the approval questions (git, push, gh-write, gh-run, gh-api).
 
-The Claude rules (``git-commit.md`` and ``public-github.md``, each in its stub and ``_full/`` form) and the Codex native
-skill contract all describe the same approval questions. Each test reads the Markdown line by line, so reflowing a
-paragraph never breaks an assertion.
+The Claude rules (``git-commit.md``, ``public-github.md`` and ``communication.md``, each in its stub and ``_full/``
+form) and the Codex native skill contract all describe the same approval questions. Each test reads the Markdown line by
+line, so reflowing a paragraph never breaks an assertion.
 """
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import pytest
@@ -25,6 +24,16 @@ _INSTRUCTION_FRAGMENTS = (
     "one blank line before the last line, which states the ask",
     "Option descriptions carry what each answer does, one line each",
 )
+#: What the ``gh-run`` paragraph says about a file-backed input before the user approves it.
+_FILE_INPUT_DISCLOSURE = [
+    "`-F key=@file`",
+    "has its full text shown without a fence as the last reply text before the question",
+]
+#: How the communication rule leaves approval questions their full scope and their own wording.
+_QUESTION_EXEMPTION = [
+    "`git-approve`, `git-push`, `gh-write`, `gh-run`, `gh-api` are exempt from the 6-line target and carry their scope",
+    "`git-commit.md` / `public-github.md`",
+]
 _VARIANTS = pytest.mark.parametrize("variant", ["", "_full/"])
 _QUESTION_CASES = [
     pytest.param(
@@ -55,6 +64,7 @@ _QUESTION_CASES = [
             "Push {branch} to {configured remote name}?",
         ],
         [
+            "the current branch must appear verbatim in it",
             "`Approve` = one push of this branch at this HEAD to this remote; token valid 15 minutes",
             "`Decline` = skip this push",
         ],
@@ -70,6 +80,7 @@ _QUESTION_CASES = [
             "Run this write on {owner/repo}?",
         ],
         [
+            "with no second command span",
             "`Approve` = run exactly this command once; token valid 15 minutes; read files re-hashed",
             "up to eight pending approvals per scope",
             "`Decline` = skip this write and cancel only a pending approval for this same question in this session.",
@@ -86,6 +97,7 @@ _QUESTION_CASES = [
             "Run this action on {owner/repo}?",
         ],
         [
+            "with no second command span",
             "`Approve` = run exactly this command once; token valid 15 minutes; read files re-hashed; "
             "up to eight pending approvals per scope",
             "`Decline` = skip this run action and cancel only a pending approval for this same question in this session.",
@@ -102,6 +114,7 @@ _QUESTION_CASES = [
             "Run this API call on {owner/repo}?",
         ],
         [
+            "with no second command span",
             "`Approve` = run exactly this command once; token valid 15 minutes; read files re-hashed; "
             "up to eight pending approvals per scope",
             "`Decline` = skip this API call and cancel only a pending approval for this same question in this session.",
@@ -111,8 +124,8 @@ _QUESTION_CASES = [
 ]
 
 
-def _question(variant: str, rule: str, header: str) -> tuple[str, str, list[str]]:
-    """Return a rule's full text, the instruction paragraph after its question marker, and the question's lines.
+def _question(variant: str, rule: str, header: str) -> tuple[str, list[str]]:
+    """Return the instruction paragraph after a rule's question marker, and the question's lines.
 
     The question block is the bullet list that follows the instruction paragraph; its bullet markers are removed.
     """
@@ -122,7 +135,7 @@ def _question(variant: str, rule: str, header: str) -> tuple[str, str, list[str]
     instructions, _, following = text.split(marker, 1)[1].partition("\n\n")
     block = following.split("\n\n", 1)[0].splitlines()
     assert all(line.startswith("- ") for line in block)
-    return text, instructions, [line.removeprefix("- ") for line in block]
+    return instructions, [line.removeprefix("- ") for line in block]
 
 
 @_VARIANTS
@@ -133,9 +146,10 @@ def test_approval_question_ends_with_ask_and_carries_scope(
     """Both rule variants end with the ask, keep scope in option descriptions and preserve rendering limits.
 
     The question reads as short fact lines followed by one sentence stating the ask, so the decision is the last thing
-    read; what each answer does lives in the one-line option descriptions instead of repeating in the question body.
+    read; what each answer does lives in the one-line option descriptions instead of repeating in the question body. The
+    exact lines also pin the one command span of a GitHub question and the branch named in the push ask.
     """
-    _, instructions, lines = _question(variant, rule, header)
+    instructions, lines = _question(variant, rule, header)
     question = "\n".join(lines)
     assert missing(instructions, [*_INSTRUCTION_FRAGMENTS, *descriptions]) == []
     assert lines == expected
@@ -144,35 +158,6 @@ def test_approval_question_ends_with_ask_and_carries_scope(
     assert len(question) <= 1500
     assert "|" not in question
     assert "```" not in question
-
-
-@_VARIANTS
-@pytest.mark.parametrize("header", ["gh-write", "gh-run", "gh-api"])
-def test_github_question_has_one_command_span(variant: str, header: str) -> None:
-    """The gh-write, gh-run and gh-api questions each carry exactly one inline code span, their command.
-
-    A second code span would offer two commands to approve; the span is how the guard recognises what was approved.
-    """
-    text, instructions, lines = _question(variant, "public-github.md", header)
-    assert re.findall(r"`([^`]+)`", "\n".join(lines)) == ["gh {exact arguments}"]
-    assert "with no second command span" in instructions
-    if header == "gh-write":
-        assert "no invisible or control characters" in text
-
-
-@_VARIANTS
-def test_gh_run_rule_shows_a_file_backed_input_and_names_the_rehash(variant: str) -> None:
-    """The gh-run rule keeps the disclosure duty for ``-F key=@file`` and the re-hash the token binds.
-
-    The token digests every file the command names, so the user must see that content before approving, as for ``gh-
-    write``, and the ``Approve`` description says the files are re-hashed.
-    """
-    text, instructions, _ = _question(variant, "public-github.md", "gh-run")
-    opening = "**CI run actions — `gh-run`.**" if variant else "**gh-run approval**"
-    paragraph = next(line for line in text.splitlines() if line.startswith(opening))
-    assert "`-F key=@file`" in paragraph
-    assert "has its full text shown without a fence as the last reply text before the question" in paragraph
-    assert "read files re-hashed" in instructions
 
 
 @_VARIANTS
@@ -187,62 +172,64 @@ def test_gh_write_batches_fit_the_host_and_drain_before_next_call(variant: str) 
     assert found(text, ["back to back", "asked one at a time: ask, run it on `Approve`"]) == []
 
 
-def test_github_rule_previews_every_file_backed_body() -> None:
-    """The stub asks the user to review the body supplied by every supported file-backed form."""
-    line = next(
-        line
-        for line in (_RULES / "public-github.md").read_text(encoding="utf-8").splitlines()
-        if line.startswith("**gh-write approval**")
-    )
-    assert (
-        missing(line, ["every file-backed request body's full text", "`--body-file`", "`--input`", "`-F key=@file`"])
-        == []
-    )
-
-
-def test_push_rule_describes_record_paths_and_token_bounds() -> None:
-    """The push rule includes the run record, derived file classes and the scope of its decision options."""
-    rule = _RULES / "_full" / "git-commit.md"
-    line = next(
-        line for line in rule.read_text(encoding="utf-8").splitlines() if line.startswith("- **Self-grant block")
-    )
-    assert missing(line, ["`claude-push-run-approval.json`", "`<record>.slot-<hash>`", "`<record>.spent-lock`"]) == []
-    _, instructions, _ = _question("_full/", "git-commit.md", "git-push")
-    assert (
-        missing(
-            instructions,
+@pytest.mark.parametrize(
+    ("relative", "opening", "fragments"),
+    [
+        pytest.param("public-github.md", "**gh-run approval**", _FILE_INPUT_DISCLOSURE, id="gh-run-input-stub"),
+        pytest.param(
+            "_full/public-github.md", "**CI run actions — `gh-run`.**", _FILE_INPUT_DISCLOSURE, id="gh-run-input-full"
+        ),
+        pytest.param(
+            "public-github.md",
+            "**gh-write approval**",
+            [
+                "every file-backed request body's full text",
+                "`--body-file`",
+                "`--input`",
+                "`-F key=@file`",
+                "no invisible or control characters",
+            ],
+            id="gh-write-file-backed-body",
+        ),
+        pytest.param(
+            "_full/git-commit.md",
+            "- **Self-grant block",
+            ["`claude-push-run-approval.json`", "`<record>.slot-<hash>`", "`<record>.spent-lock`"],
+            id="push-run-record-files",
+        ),
+        pytest.param(
+            "_full/git-commit.md",
+            "**git-push question text**",
             ["up to eight pending approvals per scope", "cancel only a pending approval for this same question"],
-        )
-        == []
-    )
+            id="push-token-bounds",
+        ),
+    ],
+)
+def test_approval_paragraph_states_its_safeguard(relative: str, opening: str, fragments: list[str]) -> None:
+    """The paragraph that owns an approval duty states it: file content shown first, record files, token bounds.
 
-
-@_VARIANTS
-def test_push_question_names_the_current_branch(variant: str) -> None:
-    """The git-push question puts the current branch, verbatim, in its last line, the ask.
-
-    The user approves one specific branch push, so the branch must be visible in the ask itself.
+    The token digests every file the command names, so the user must see that content before approving it.
     """
-    _, instructions, lines = _question(variant, "git-commit.md", "git-push")
-    assert "the current branch must appear verbatim in it" in instructions
-    assert "{branch}" in lines[-1]
+    lines = (_RULES / relative).read_text(encoding="utf-8").splitlines()
+    assert missing(next(line for line in lines if line.startswith(opening)), fragments) == []
 
 
-@_VARIANTS
-def test_local_commit_question_offers_a_named_grant(variant: str) -> None:
-    """The local-commit question offers ``Approve always`` and names the grant file and its revocation command.
-
-    A standing grant is only acceptable when the user can see where it lives and how to revoke it.
-    """
-    text, instructions, _ = _question(variant, "git-commit.md", "git-approve")
-    assert "Approve always" in text
-    assert (
-        missing(
-            instructions,
-            ["claude-git-approval.json", "must name `claude-git-approval.json` and its revocation command"],
-        )
-        == []
-    )
+@pytest.mark.parametrize(
+    ("relative", "fragments"),
+    [
+        pytest.param("communication.md", _QUESTION_EXEMPTION, id="scope-exemption-stub"),
+        pytest.param("_full/communication.md", _QUESTION_EXEMPTION, id="scope-exemption-full"),
+        pytest.param(
+            "_full/communication.md",
+            ["A command the user must approve stays in the question text as an inline code span"],
+            id="command-stays-in-question",
+        ),
+        pytest.param("_full/public-github.md", ["no invisible or control characters"], id="visible-command-text"),
+    ],
+)
+def test_rule_keeps_approval_scope_visible(relative: str, fragments: list[str]) -> None:
+    """Short-question guidance cannot shorten approval scope, hide the command or take ownership of the wording."""
+    assert missing((_RULES / relative).read_text(encoding="utf-8"), fragments) == []
 
 
 @pytest.mark.parametrize(

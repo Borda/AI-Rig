@@ -206,3 +206,17 @@ def _shebang_safe_path(path: str | None) -> str | None:
 
 
 POSIX_BASH_SHEBANG = _shebang_safe_path(POSIX_BASH)
+
+
+def descendant_finished(lock: Path, marker: Path) -> bool:
+    """Return whether the process holding ``lock`` ran to its end and wrote ``marker`` instead of being killed.
+
+    The started program takes an exclusive ``flock`` on ``lock`` and keeps it for life. The kernel drops the lock when
+    that process dies, so this waits for its real end instead of a fixed pause: a killed process releases the lock at
+    once, while a survivor is waited out and has written its marker by then. POSIX only.
+    """
+    import fcntl
+
+    with lock.open("ab") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+    return marker.exists()

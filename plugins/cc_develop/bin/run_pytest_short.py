@@ -46,7 +46,6 @@ import os
 import shlex
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -116,26 +115,6 @@ def is_allowed_pytest_cmd(cmd: str, *, provisioned: bool = False) -> bool:
         (True, False)
     """
     return cmd in ({"pytest", "python -m pytest"} if provisioned else _PYTEST_ALLOWLIST)
-
-
-def within_workspace(path: str) -> bool:
-    """Report whether ``path`` resolves inside the working directory or the session temp dir.
-
-    The batch Codemap writer, run logs and selection records use the narrower :func:`within_run_directory` boundary.
-
-    Examples:
-        >>> within_workspace("logs/run.log")
-        True
-    """
-    resolved = Path(path).resolve()
-    tmp_fallback = tempfile.gettempdir() if os.name == "nt" else "/tmp"  # noqa: S108 - shell default of ${TMPDIR:-/tmp}
-    # Both temp spellings stay roots: the shell's ${TMPDIR:-/tmp} and the platform dir that TEMP/TMP may name.
-    roots = (
-        Path.cwd(),
-        Path(os.environ.get("TMPDIR") or tmp_fallback),
-        Path(os.environ.get("TMPDIR") or tempfile.gettempdir()),
-    )
-    return any(resolved.is_relative_to(root.resolve()) for root in roots)
 
 
 def within_run_directory(path: str) -> bool:
@@ -233,7 +212,10 @@ _TIMEOUT_SECONDS = 600
 
 
 def _capture(proc: subprocess.Popen[str]) -> tuple[int, str]:
-    """Drain merged, size-limited output without waiting for a descendant to close the pipe."""
+    """Drain merged, size-limited output without waiting for a descendant to close the pipe.
+
+    A deadline returns 124; any other interruption also stops the process tree, then reaches the caller.
+    """
     if proc.stdout is None:
         raise RuntimeError("proc.stdout must not be None")
     stream = proc.stdout
@@ -259,16 +241,18 @@ def _capture(proc: subprocess.Popen[str]) -> tuple[int, str]:
     # The reader owns the stream lock. Closing it here can block even after the launcher dies.
     deadline = time.monotonic() + _TIMEOUT_SECONDS
     reader = threading.Thread(target=drain, daemon=True)
-    reader.start()
-    reader.join(_TIMEOUT_SECONDS)
     try:
+        reader.start()
+        reader.join(_TIMEOUT_SECONDS)
         if reader.is_alive():
             raise subprocess.TimeoutExpired(proc.args, _TIMEOUT_SECONDS)
         # launch-ok: kill_tree handles expiration after the pipe closes.
         code = proc.wait(timeout=max(0.0, deadline - time.monotonic()))
-    except subprocess.TimeoutExpired:
+    except BaseException as exc:
         if not kill_tree(proc):
             print("run-pytest-short: runner cleanup unconfirmed", file=sys.stderr)
+        if not isinstance(exc, subprocess.TimeoutExpired):
+            raise
         return 124, "".join(chunks) + "\n[run-pytest-short: runner deadline expired]"
     if errors:
         raise errors[0]

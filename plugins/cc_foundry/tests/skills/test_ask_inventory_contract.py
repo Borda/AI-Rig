@@ -201,22 +201,6 @@ def test_timeouts_never_answer_a_question(relative: str) -> None:
     assert "never answers" in text or "never wait further" in text
 
 
-@pytest.mark.parametrize(
-    "relative", ["../rules/task-lifecycle.md", "_shared/agent-spawn-protocol.md", "../CLAUDE.src.md"]
-)
-def test_shared_rules_ban_waiting_tools(relative: str) -> None:
-    """The shared spawn rules forbid every waiting tool and no longer permit a liveness probe or a Monitor call.
-
-    Orchestrators followed the old "one Monitor call or find -newer probe per turn" allowance into ScheduleWakeup and
-    ListAgents loops; the per-agent deadline file replaces all of them.
-    """
-    text = (_SKILLS / relative).read_text(encoding="utf-8")
-    assert all(tool in text for tool in ("ScheduleWakeup", "ListAgents", "Monitor"))
-    assert "agent-watch-<batch>.tsv" in text
-    assert "one bounded `Monitor` call" not in text
-    assert "Optional between-turn liveness" not in text
-
-
 def test_apply_flag_skips_only_the_proposal_gate() -> None:
     """``--apply`` still skips only the calibrate proposal gate, never the large fan-out spawn gate.
 

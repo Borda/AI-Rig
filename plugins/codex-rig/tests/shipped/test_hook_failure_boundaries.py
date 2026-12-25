@@ -16,6 +16,8 @@ import pytest
 from _modules import load_module
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
+#: Hang guard for one hook process; no test expects it to expire.
+HOOK_TIMEOUT_SECONDS = 60
 
 
 def _fifo_available() -> bool:
@@ -42,7 +44,7 @@ def test_stop_hook_rejects_fifo_without_waiting(tmp_path: Path) -> None:
         text=True,
         capture_output=True,
         check=False,
-        timeout=3,
+        timeout=HOOK_TIMEOUT_SECONDS,
     )
 
     assert completed.returncode == 0
@@ -145,7 +147,7 @@ def _startup(root: Path, home: Path) -> subprocess.CompletedProcess[str]:
         text=True,
         capture_output=True,
         check=False,
-        timeout=5,
+        timeout=HOOK_TIMEOUT_SECONDS,
         env={**os.environ, "PLUGIN_ROOT": str(root), "CODEX_HOME": str(home)},
     )
 
@@ -204,7 +206,7 @@ def test_startup_errors_do_not_disclose_private_paths(tmp_path: Path, missing_ro
         text=True,
         capture_output=True,
         check=False,
-        timeout=5,
+        timeout=HOOK_TIMEOUT_SECONDS,
         env={**os.environ, "PLUGIN_ROOT": missing_root, "CODEX_HOME": str(tmp_path)},
     )
 

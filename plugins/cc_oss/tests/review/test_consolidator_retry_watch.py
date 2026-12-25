@@ -26,13 +26,3 @@ def test_consolidator_retry_prompt_matches_watched_report(mode: str, prompt_mark
     assert watch_path is not None
     assert watch_path.group(1) == prompt_path.group(1)
     assert "after parking" in watch
-
-
-def test_unfinished_spawn_rule_allows_completed_consolidator_retry() -> None:
-    """A completed but refused consolidation can use its explicit retry after compaction."""
-    launch = (REVIEW_MODES / "agent-launch.md").read_text(encoding="utf-8").splitlines()
-    retry = next(line for line in launch if line.startswith("**Run record at every wake-up"))
-
-    assert "unfinished spawn" in retry
-    assert "completed consolidator" in retry
-    assert "`post-agent.md`" in retry

@@ -21,16 +21,20 @@ import stat
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from unittest import mock
 
 import distill_snapshot as ds
 import pytest
 from _hook_env import _symlinks_supported
+from _limits import HANG_LIMIT
 
 _SCRIPT = Path(__file__).resolve().parents[3] / "bin" / "distill_snapshot.py"
 _KINDS = [pytest.param(kind, id=kind) for kind in ds.KINDS]
 _END = "--- end distill delta ---"
+#: Command that never ends by itself, so whatever limit it runs under is certain to fire.
+_BLOCKED_CHILD = [sys.executable, "-c", "import threading; threading.Event().wait()"]
 _requires_symlink = pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
 _requires_fifo = pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="host cannot create a FIFO")
 
@@ -87,7 +91,7 @@ def _cli(*argv: str) -> subprocess.CompletedProcess[bytes]:
         [sys.executable, "-I", str(_SCRIPT), *argv],
         env={**os.environ},
         capture_output=True,
-        timeout=60,
+        timeout=HANG_LIMIT,
         check=False,
     )
 
@@ -889,27 +893,23 @@ def test_snapshot_refuses_link_whose_target_collapses_onto_other_file(
     assert "dangling symlink" in out
 
 
+@mock.patch.object(sys, "platform", "darwin")
 def test_darwin_snapshot_and_revert_request_acl_preserving_copy(work, run_dir, capsys, monkeypatch):
     """Use macOS metadata preservation for both copies while keeping restore staged."""
     target = work / "rule file.md"
     target.write_bytes(b"before")
     copies = []
-    run = subprocess.run
 
     def copy(argv, **kwargs):
         """Stand in for macOS cp on every host."""
-        if argv[0] != "/bin/cp":
-            return run(argv, **kwargs)
         assert isinstance(argv, list)
-        assert argv[1] == "-p"
-        assert not kwargs.get("shell")
+        assert argv[:2] == ["/bin/cp", "-p"]
         source, destination = map(Path, argv[2:])
         copies.append((source, destination, destination.read_bytes()))
         destination.write_bytes(source.read_bytes())
-        return subprocess.CompletedProcess(argv, 0)
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
 
-    monkeypatch.setattr(sys, "platform", "darwin")
-    monkeypatch.setattr(subprocess, "run", copy)
+    monkeypatch.setattr(ds, "run_bounded", copy)
     _snapshotted(run_dir, capsys, target.name)
     target.write_bytes(b"edited")
     _list(run_dir, "revert.txt", target.name)
@@ -931,23 +931,50 @@ def test_darwin_copy_failure_prevents_restore_publication(work, run_dir, capsys,
     _snapshotted(run_dir, capsys, target.name)
     target.write_bytes(b"edited")
     _list(run_dir, "revert.txt", target.name)
-    run = subprocess.run
 
     def fail_copy(argv, **kwargs):
         """Return incomplete bytes even when cp reports success."""
-        if argv[0] != "/bin/cp":
-            return run(argv, **kwargs)
+        assert argv[0] == "/bin/cp"
         Path(argv[-1]).write_bytes(b"partial")
-        return subprocess.CompletedProcess(argv, status)
+        return subprocess.CompletedProcess(argv, status, b"", b"")
 
     monkeypatch.setattr(sys, "platform", "darwin")
-    monkeypatch.setattr(subprocess, "run", fail_copy)
+    monkeypatch.setattr(ds, "run_bounded", fail_copy)
     assert _call(capsys, "revert", "--kind", "memory")[0] == 1
     assert target.read_bytes() == b"edited"
     assert list(work.glob(".distill-restore-*")) == []
 
 
+@mock.patch.object(ds, "_COPY_TIMEOUT_S", 0.5)
+@mock.patch.object(ds, "program_command", autospec=True, return_value=_BLOCKED_CHILD)
+@mock.patch.object(sys, "platform", "darwin")
+def test_darwin_copy_that_never_ends_blocks_the_snapshot(
+    mock_command: mock.MagicMock, work: Path, run_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A cp stuck on a stalled volume is stopped at the limit; the run blocks and keeps no partial backup."""
+    (work / "rule.md").write_bytes(b"before")
+    _list(run_dir, "targets.txt", "rule.md")
+    _register("memory", run_dir)
+
+    code, out = _call(capsys, "snapshot", "--kind", "memory")
+
+    assert code == 1
+    assert "! BLOCKED" in out
+    assert "macOS copy did not finish" in out
+    assert list((run_dir / "pre").iterdir()) == []
+
+
+@pytest.fixture
+def shared_umask() -> Iterator[None]:
+    """Create files readable by everyone unless the code under test says otherwise."""
+    previous = os.umask(0o022)
+    yield
+    os.umask(previous)
+
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits; native Windows has no group or other mode bits")
+@pytest.mark.usefixtures("shared_umask")
+@mock.patch.object(sys, "platform", "linux")
 def test_backup_stays_private_until_complete(
     work: Path, run_dir: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -961,31 +988,23 @@ def test_backup_stays_private_until_complete(
         modes.append(stat.S_IMODE(os.stat(dst).st_mode))
         real_copystat(src, dst)
 
-    monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(ds.shutil, "copystat", _spy)
-    previous = os.umask(0o022)
-    try:
-        _snapshotted(run_dir, capsys, "secret.md")
-    finally:
-        os.umask(previous)
+    _snapshotted(run_dir, capsys, "secret.md")
     assert modes == [0o600]
     assert stat.S_IMODE((run_dir / "pre").stat().st_mode) == 0o700
 
 
+@mock.patch.object(sys, "platform", "win32" if os.name == "nt" else "linux")
+@mock.patch.object(ds.shutil, "copystat", autospec=True, side_effect=PermissionError(1, "Operation not permitted"))
 def test_backup_removed_when_stat_copy_fails(
-    work: Path, run_dir: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    copystat: mock.MagicMock, work: Path, run_dir: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A failed mode copy leaves no backup behind, so none can stay exposed or block a rerun."""
     (work / "rule.md").write_bytes(b"rule\n")
-
-    def _fail(src: str, dst: Path) -> None:
-        raise PermissionError(1, "Operation not permitted")
-
-    monkeypatch.setattr(sys, "platform", "win32" if os.name == "nt" else "linux")
-    monkeypatch.setattr(ds.shutil, "copystat", _fail)
     _list(run_dir, "targets.txt", "rule.md")
     _register("memory", run_dir)
     assert _call(capsys, "snapshot", "--kind", "memory")[0] == 1
+    copystat.assert_called_once()
     assert list((run_dir / "pre").iterdir()) == []
 
 
@@ -1086,20 +1105,20 @@ def test_record_survives_failed_publication(work, run_dir, capsys, monkeypatch):
     assert record.read_bytes() == before
 
 
-def test_git_bash_target_resolves_on_named_drive(monkeypatch):
+# The lookup itself is stubbed: this test covers the spelling it receives, not the filesystem.
+@mock.patch.object(ds, "physical_path", lambda value: value)
+@mock.patch.object(ds.os.path, "lexists", autospec=True, return_value=True)
+@mock.patch.object(ds.os.path, "abspath", lambda value: value)
+@mock.patch.object(ds.sys, "platform", "win32")
+def test_git_bash_target_resolves_on_named_drive(lexists):
     """Native Windows must translate drive syntax before absolute path lookup."""
-    monkeypatch.setattr(ds.sys, "platform", "win32")
-    monkeypatch.setattr(ds.os.path, "abspath", lambda value: value)
-    monkeypatch.setattr(ds.os.path, "lexists", lambda value: True)
-    # Stub the lookup itself: this test covers the spelling it receives, not the filesystem.
-    monkeypatch.setattr(ds, "physical_path", lambda value: value)
     assert ds._resolve("/d/Users/me/rule.md") == str(Path("D:/Users/me/rule.md"))
 
 
-def test_case_distinct_targets_keep_separate_identity(monkeypatch):
+@mock.patch.object(ds.os.path, "samefile", autospec=True, return_value=False)
+@mock.patch.object(ds.os.path, "normcase", str.lower)
+def test_case_distinct_targets_keep_separate_identity(samefile):
     """Windows case folding alone cannot identify files on case-sensitive volumes."""
-    monkeypatch.setattr(ds.os.path, "normcase", str.lower)
-    monkeypatch.setattr(ds.os.path, "samefile", lambda left, right: False)
     assert not ds._same_file("Rule.md", "rule.md")
 
 
@@ -1200,9 +1219,9 @@ def test_initial_publish_failure_allows_retry(work, run_dir, capsys, monkeypatch
     _snapshotted(run_dir, capsys, "created")
 
 
-def test_normalized_alias_retains_first_backup(monkeypatch):
+@mock.patch.object(os.path, "samefile", autospec=True, return_value=True)
+def test_normalized_alias_retains_first_backup(samefile):
     """Equivalent Unicode spellings can refer to one file on macOS."""
-    monkeypatch.setattr(os.path, "samefile", lambda left, right: True)
     assert ds._same_file("café.md", "cafe\u0301.md")
 
 

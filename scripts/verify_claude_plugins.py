@@ -292,7 +292,7 @@ def check_plugin(plugin_id: str, records: list[dict], expected: str | None, head
 
 def check_freshness(marketplace: Marketplace, remote: str, run: Runner) -> Finding:
     """Compare the marketplace clone's ``HEAD`` with the remote's, so a stale clone cannot vouch for old installs."""
-    remote_head = _git(["ls-remote", remote, "HEAD"], run, REMOTE_TIMEOUT_SECONDS)
+    remote_head = _git(["ls-remote", "--", remote, "HEAD"], run, REMOTE_TIMEOUT_SECONDS)
     if remote_head is None or marketplace.head is None:
         missing = remote if remote_head is None else f"HEAD of {marketplace.root}"
         return Finding(Status.WARN, f"cannot read {missing}; marketplace clone freshness unchecked")

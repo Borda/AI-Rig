@@ -85,7 +85,7 @@ def test_every_reader_path_resolves_in_run_config(skill: str, minimum: set[str])
 
 
 def test_run_config_is_never_empty_and_names_a_direction() -> None:
-    """The template carries a populated config with an explicit metric direction, not ``{}``.
+    """The template carries a populated config with an explicit metric direction and one repeat, not ``{}``.
 
     An empty config was the original defect: readers got nothing, and retro treated a lower-is-better metric as higher.
     """
@@ -93,16 +93,4 @@ def test_run_config_is_never_empty_and_names_a_direction() -> None:
 
     assert config
     assert _resolve(config, "metric.direction") in {"higher", "lower"}
-
-
-def test_run_parse_persists_effective_metric_repeats() -> None:
-    """Admission, the Colab request and metric statistics read one normalized repeat count."""
-    lines = (_SKILLS / "run" / "SKILL.md").read_text(encoding="utf-8").splitlines()
-    start = lines.index("**If argument is a `.md` file** — read and parse with these rules:")
-    end = next(index for index in range(start + 1, len(lines)) if lines[index].startswith("**`--colab"))
-    preserve = next(line for line in lines[start:end] if "Preserve supplied values" in line)
-    repeats = next(line for line in lines[start:end] if "`METRIC_REPEATS_DEFAULT`" in line)
-    assert "except `metric_repeats`" in preserve
-    assert "warn" in repeats or "⚠ metric_repeats" in repeats
-    assert "write the effective integer to `config.metric_repeats`" in repeats
-    assert _run_config()["metric_repeats"] == 1
+    assert config["metric_repeats"] == 1

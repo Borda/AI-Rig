@@ -50,13 +50,7 @@ import _hookutil  # noqa: E402  (needs the sys.path insert above)
 # ``guard-redundant-scan.py`` reads, so a divergence between their two copies of the key
 # would not raise — it would write one file and read another, and the deny would simply
 # never fire.
-tmp_dir = _hookutil.tmp_dir
-session_key = _hookutil.session_key
-
-
-def sentinel_path(session_id: object) -> Path:
-    """Return the shared per-session exhausted-query sentinel path."""
-    return tmp_dir() / f"codemap-exhausted-{session_key(session_id)}"
+sentinel_path = _hookutil.exhausted_sentinel
 
 
 def _loads_dict(text: object) -> dict | None:

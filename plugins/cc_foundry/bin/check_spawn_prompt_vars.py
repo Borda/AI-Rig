@@ -11,7 +11,7 @@ Usage:
     python "${CLAUDE_PLUGIN_ROOT}/bin/check_spawn_prompt_vars.py" --scan-dir plugins/
 
 Output (stdout):
-    One finding line per violation with prefix "C42-CRITICAL:", or a single pass line.
+    One finding line per violation or unreadable file with prefix "C42-CRITICAL:", or a single pass line.
 
 Exit codes:
     0   all files pass
@@ -135,9 +135,11 @@ def check_file(path: Path) -> list[str]:
         True
     """
     try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:  # deleted since it was listed
         return []
+    except OSError as error:
+        return [f"C42-CRITICAL: {path}: cannot read — {error}"]
 
     default_vars, directive_vars = scan_file_context(text)
     findings: list[str] = []
@@ -157,7 +159,7 @@ def check_file(path: Path) -> list[str]:
             continue
         for m in _VAR_REF.finditer(line):
             var = m.group(1)
-            if len(var) <= 1 or is_suppressed(var, m.start(), line, default_vars, directive_vars):
+            if is_suppressed(var, m.start(), line, default_vars, directive_vars):
                 continue
             key = (block_num, var)
             if key in reported:
@@ -169,6 +171,14 @@ def check_file(path: Path) -> list[str]:
             )
 
     return findings
+
+
+def _prompt_files(root: Path) -> list[Path]:
+    """Return every SKILL.md and skill template below ``root``, the files that can hold a spawn prompt.
+
+    ``root`` may be a directory of plugins, one plugin or ``.claude``, whose ``skills/`` sits directly in it.
+    """
+    return [*root.rglob("skills/*/SKILL.md"), *root.rglob("skills/*/templates/*.md")]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -186,16 +196,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout", type=int, help="ignored — accepted for CLI compatibility")
     args = parser.parse_args(argv)
 
-    paths: list[Path] = []
-    if args.scan_dir:
-        root = Path(args.scan_dir)
-        paths.extend(root.rglob("*/skills/*/SKILL.md"))
-        paths.extend(root.rglob("*/skills/*/templates/*.md"))
+    paths = _prompt_files(Path(args.scan_dir)) if args.scan_dir else []
     paths.extend(Path(f) for f in args.files)
-    if not paths:
-        root = Path(".")
-        paths.extend(root.rglob("*/skills/*/SKILL.md"))
-        paths.extend(root.rglob("*/skills/*/templates/*.md"))
+    if not paths and not args.scan_dir:  # an explicit --scan-dir with no match must not fall back to scanning cwd
+        paths = _prompt_files(Path("."))
 
     all_findings: list[str] = []
     for p in sorted(set(paths)):

@@ -8,7 +8,7 @@ stays here is that the prescribed scan actually finds the routing.
 
 from __future__ import annotations
 
-import re
+import runpy
 import shutil
 import subprocess
 from pathlib import Path
@@ -17,15 +17,13 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 CODEX_CONTRACT = ROOT / "plugins/codex-rig/shared/native-skill-contract.md"
+_PARITY = runpy.run_path(str(ROOT / "scripts" / "check_policy_parity.py"))
 GIT = shutil.which("git")
 
 
 def _scan_patterns(path: Path) -> list[str]:
     """Return the ``-e`` patterns of the routing content-scan ``git grep`` command one host's procedure prescribes."""
-    text = path.read_text(encoding="utf-8")
-    command = re.search(r"`(git grep -n -I -i -E [^`]+)`", text)
-    assert command is not None, f"no routing content-scan command in {path.name}"
-    return re.findall(r"-e '([^']+)'", command.group(1))
+    return _PARITY["routing_patterns"]()(path.read_text(encoding="utf-8")).text.splitlines()
 
 
 @pytest.fixture

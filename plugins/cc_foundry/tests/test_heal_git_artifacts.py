@@ -32,6 +32,7 @@ from unittest import mock
 
 import pytest
 from _hook_env import _symlinks_supported
+from _limits import HANG_LIMIT
 
 _MODULE_NAME = "foundry_heal_git_artifacts"
 _SCRIPT = Path(__file__).resolve().parent.parent / "bin" / "heal_git_artifacts.py"
@@ -143,7 +144,7 @@ def test_foreign_orphan_filter_never_runs(
     with (foreign / "config").open("a", encoding="utf-8") as handle:
         handle.write(f'[filter "external"]\nclean = {json.dumps(command)}\n')
     control = subprocess.run(
-        ["git", "status", "--porcelain"], cwd=child, capture_output=True, text=True, check=False, timeout=30
+        ["git", "status", "--porcelain"], cwd=child, capture_output=True, text=True, check=False, timeout=HANG_LIMIT
     )
     assert control.returncode == 0, control.stderr
     assert marker.exists(), "negative control must execute the clean filter"
@@ -162,7 +163,7 @@ _ISOLATED_GIT = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgs
 def _real_git(cwd: Path, *args: str) -> str:
     """Run one fixture git command isolated from user configuration, failing the test on error."""
     return (
-        subprocess.run(["git", *_ISOLATED_GIT, *args], cwd=cwd, capture_output=True, check=True, timeout=30)
+        subprocess.run(["git", *_ISOLATED_GIT, *args], cwd=cwd, capture_output=True, check=True, timeout=HANG_LIMIT)
         .stdout.decode("utf-8")
         .replace("\r\n", "\n")
     )
@@ -187,10 +188,10 @@ def test_fresh_review_checkpoint_keeps_old_snapshot_unlocked(tmp_path: Path, mon
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "reviewer")
     writer = _SCRIPT.with_name("write_skill_contract.py")
     command = [sys.executable, "-I", str(writer), "oss:review"]
-    subprocess.run([*command, "analysis", "run", "preserve", "next"], cwd=tree, check=True, timeout=30)
+    subprocess.run([*command, "analysis", "run", "preserve", "next"], cwd=tree, check=True, timeout=HANG_LIMIT)
     admin = _backdate_checkout(tree)
     _backdate(admin / "ai-rig-review-checkpoint")
-    subprocess.run([*command, "reply", "run", "preserve", "next"], cwd=tree, check=True, timeout=30)
+    subprocess.run([*command, "reply", "run", "preserve", "next"], cwd=tree, check=True, timeout=HANG_LIMIT)
     contract = tree / ".temp/state/skill-contract.md"
     contents = contract.read_bytes()
     monkeypatch.chdir(repo)
@@ -1315,7 +1316,7 @@ def test_review_checkpoint_under_placement_alias_allows_retirement(
         [sys.executable, "-I", str(writer), "oss:review", "reply", "run", "preserve", "next"],
         cwd=tree,
         check=True,
-        timeout=30,
+        timeout=HANG_LIMIT,
     )
     admin = _backdate_checkout(tree)
     owner = tree / ".temp/state/skill-contract.owner"
@@ -1352,7 +1353,7 @@ def test_review_snapshot_retires_only_with_proven_checkpoint_residue(
         [sys.executable, "-I", str(writer), "oss:review", "reply", "run", "preserve", "next"],
         cwd=tree,
         check=True,
-        timeout=30,
+        timeout=HANG_LIMIT,
     )
     if extra:
         (tree / extra).write_bytes(b"local bytes\n")
@@ -2218,7 +2219,7 @@ class TestReclamationBounds:
             encoding="utf-8",
         )
         control = subprocess.run(
-            ["git", "status", "--porcelain"], cwd=child, capture_output=True, text=True, timeout=30, check=False
+            ["git", "status", "--porcelain"], cwd=child, capture_output=True, text=True, timeout=HANG_LIMIT, check=False
         )
         assert control.returncode == 0
         assert marker.exists(), "negative control must actually execute the configured monitor"
@@ -2357,3 +2358,34 @@ class TestReclamationBounds:
         monkeypatch.setattr(_mod, "_git", repository_only)
         assert _mod.main(["worktrees", "--include-orphans", "--apply", _only(orphan, registered=False)]) == 0
         assert (orphan / "payload").read_text(encoding="utf-8") == "keep"
+
+
+class TestNestedCheckoutSearch:
+    """The search for checkouts inside a tree gives one answer for one tree."""
+
+    @pytest.mark.parametrize("newest_first", [False, True])
+    def test_answer_ignores_the_listing_order(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, newest_first: bool
+    ) -> None:
+        """A tree with an unreadable folder and a nested checkout is reported as nested in either listing order.
+
+        Operating systems list a directory in arbitrary order. Reaching the unreadable folder first used to end the
+        search as unknown, so the reason for keeping the tree changed between machines.
+        """
+        (tmp_path / "locked").mkdir()
+        (tmp_path / "nested" / ".git").mkdir(parents=True)
+        real_scandir = os.scandir
+
+        def ordered_scandir(directory: Path) -> object:
+            """List entries in the requested order and refuse the locked folder."""
+            if Path(directory).name == "locked":
+                raise PermissionError(13, "Permission denied", str(directory))
+            with real_scandir(directory) as listing:
+                entries = sorted(listing, key=lambda entry: entry.name, reverse=newest_first)
+            return mock.MagicMock(
+                __enter__=mock.Mock(return_value=iter(entries)), __exit__=mock.Mock(return_value=None)
+            )
+
+        monkeypatch.setattr(_mod.os, "scandir", ordered_scandir)
+
+        assert _mod._nested_worktrees(tmp_path, []) == 1

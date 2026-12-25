@@ -8,6 +8,7 @@ import stat
 import subprocess
 import sys
 from pathlib import Path
+from unittest import mock
 
 import codex_run_status
 import pytest
@@ -161,7 +162,10 @@ def test_quota_stop_recorded_during_probe_wins(bin_dir: Path, state_dir: Path, t
 
 
 @pytest.mark.parametrize("peer_saved", [pytest.param(True, id="peer-published"), pytest.param(False, id="marker-only")])
-def test_quota_stop_wins_during_status_publication(bin_dir, state_dir, tmp_path, monkeypatch, capsys, peer_saved):
+@mock.patch.object(codex_run_status, "probe_status", autospec=True, return_value="available")
+def test_quota_stop_wins_during_status_publication(
+    probe_status, bin_dir, state_dir, tmp_path, monkeypatch, capsys, peer_saved
+):
     """A delayed probe must not overwrite a peer's quota verdict or miss a marker arriving during its write."""
     _install_probe(bin_dir, "print('available')")
     (state_dir / "run-dir").write_text(f"{tmp_path}\n", encoding="utf-8", newline="\n")
@@ -187,7 +191,6 @@ def test_quota_stop_wins_during_status_publication(bin_dir, state_dir, tmp_path,
         if peer_saved and Path(destination).name == status.name:
             assert status.read_bytes() == _QUOTA_SENTINEL
 
-    monkeypatch.setattr(codex_run_status, "probe_status", lambda: "available")
     monkeypatch.setattr(os, "open", start_write)
     monkeypatch.setattr(os, "replace", publish)
     assert codex_run_status.main(["--state-dir", str(state_dir)]) == 0
@@ -202,13 +205,13 @@ def test_quota_stop_survives_nul_padding(tmp_path):
     assert codex_run_status.quota_stopped(tmp_path)
 
 
-def test_undecodable_record_refreshes_verdict(state_dir, monkeypatch, capsys):
+@mock.patch.object(codex_run_status, "probe_status", autospec=True, return_value="disabled")
+def test_undecodable_record_refreshes_verdict(probe_status, state_dir, monkeypatch, capsys):
     """A Windows filesystem decode failure follows the unreadable-record fallback."""
     (state_dir / "run-dir").write_bytes(b"\xff\n")
     (state_dir / "codex-status").write_bytes(b"available\n")
     decode = os.fsdecode
     monkeypatch.setattr(os, "fsdecode", lambda raw: raw.decode("utf-8") if raw == b"\xff" else decode(raw))
-    monkeypatch.setattr(codex_run_status, "probe_status", lambda: "disabled")
     assert codex_run_status.main(["--state-dir", str(state_dir)]) == 0
     assert capsys.readouterr().out.splitlines() == ["CODEX_AVAILABLE=false", "CODEX_STATUS=disabled"]
     assert (state_dir / "codex-status").read_bytes() == b"disabled\n"

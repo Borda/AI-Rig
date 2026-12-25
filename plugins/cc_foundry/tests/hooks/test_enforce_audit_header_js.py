@@ -33,6 +33,7 @@ from pathlib import Path
 
 import pytest
 from _hook_io import CSID, call_export, denial_reason, run_hook_json, stop_payload, write_transcript
+from _limits import HANG_LIMIT
 
 HOOK = Path(__file__).resolve().parent.parent.parent / "hooks" / "enforce-audit-header.js"
 
@@ -371,7 +372,7 @@ class TestPassThrough:
             input="not json",
             capture_output=True,
             text=True,
-            timeout=10,
+            timeout=HANG_LIMIT,
             env={**os.environ, "TMPDIR": str(tmp_path)},
         )
 

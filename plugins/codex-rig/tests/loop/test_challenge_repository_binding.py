@@ -32,8 +32,8 @@ def test_chunk_check_forwards_caller_repository(tmp_path: Path, monkeypatch: pyt
     (chunks / "results.json").write_text("{}", encoding="utf-8")
     repository = tmp_path / "trusted"
     repository.mkdir()
-    checker = Mock(return_value=subprocess.CompletedProcess([], 0, '{"runs":[]}', ""))
-    monkeypatch.setattr(validator.subprocess, "run", checker)
+    checker = Mock(return_value=subprocess.CompletedProcess([], 0, b'{"runs":[]}', b""))
+    monkeypatch.setitem(validator.run_checker.__globals__, "run_bounded", checker)
 
     assert validator._validate_challenge_scope(
         {

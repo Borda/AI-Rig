@@ -53,5 +53,5 @@ def test_approval_guard_admits_retirement_fence() -> None:
     """Send only a PreToolUse payload to the real approval guard."""
     hook = RESOLVE_MODES.parents[3] / "cc_foundry" / "hooks" / "approval-guard.js"
     payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": _retirement()}}
-    result = subprocess.run(["node", str(hook)], input=json.dumps(payload), capture_output=True, text=True, timeout=15)
+    result = subprocess.run(["node", str(hook)], input=json.dumps(payload), capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr

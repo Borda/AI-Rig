@@ -26,6 +26,7 @@ Used by:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import math
 import os
 import shutil
@@ -79,7 +80,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def terminate_process_tree(process: subprocess.Popen[bytes], platform: str) -> None:
-    """Terminate the child process tree within a bounded cleanup window."""
+    """Terminate the child process tree within a bounded cleanup window.
+
+    A child that is still running after the last kill is left behind, so the caller can report its own exit status.
+    """
     if platform == "win32":
         try:
             subprocess.run(  # noqa: S603 - fixed Windows process-tree utility and numeric PID.
@@ -95,7 +99,8 @@ def terminate_process_tree(process: subprocess.Popen[bytes], platform: str) -> N
             process.wait(timeout=TERMINATION_GRACE_SECONDS)
         except subprocess.TimeoutExpired:
             process.kill()
-            process.wait(timeout=TERMINATION_GRACE_SECONDS)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.wait(timeout=TERMINATION_GRACE_SECONDS)
         return
 
     try:
@@ -110,7 +115,8 @@ def terminate_process_tree(process: subprocess.Popen[bytes], platform: str) -> N
         os.killpg(process.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
-    process.wait(timeout=TERMINATION_GRACE_SECONDS)
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        process.wait(timeout=TERMINATION_GRACE_SECONDS)
 
 
 def run(command: list[str], timeout_seconds: float, label: str, platform: str = sys.platform) -> int:

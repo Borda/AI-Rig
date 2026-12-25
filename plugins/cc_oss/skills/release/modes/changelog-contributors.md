@@ -39,12 +39,12 @@ EDIT_CHANGELOG_FILE="$CHANGELOG_FILE"
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-append-stage-${CSID}" || exit $?
 if [ "$RELEASE_MODE" = notes ]; then
     [ -n "$FROZEN_HEAD" ] && [ -n "$FROZEN_BRANCH" ] && [ -f "$FROZEN_TAGS_FILE" ] || { echo "Error: frozen append source missing" >&2; exit 1; }
-    python -I "$PLUGIN_ROOT/bin/release_append_publish.py" check --branch "$BRANCH" --head-sha "$FROZEN_HEAD" --branch-ref "$FROZEN_BRANCH" --tag-state-file "$FROZEN_TAGS_FILE" || exit 1
+    python -I "$PLUGIN_ROOT/bin/release_append_publish.py" check --branch "$BRANCH" --head-sha "$FROZEN_HEAD" --branch-ref "$FROZEN_BRANCH" --tag-state-file "$FROZEN_TAGS_FILE" || exit 1  # timeout: 105000
 fi
 if [ "$RELEASE_MODE" = notes ]; then
     [ -n "$FROZEN_START" ] || { echo "Error: frozen append interval missing" >&2; exit 1; }
     START_ARG=()
-    if [ "$(python -I "$PLUGIN_ROOT/bin/release_append_marker.py" is-valid --branch "$FROZEN_BRANCH" --last-tag "$LAST_TAG")" = true ]; then
+    if [ "$(python -I "$PLUGIN_ROOT/bin/release_append_marker.py" is-valid --branch "$FROZEN_BRANCH" --last-tag "$LAST_TAG")" = true ]; then  # timeout: 75000
         IFS= read -r SAVED_MARKER < ".temp/release-state-v2/$BRANCH_KEY/marker" || exit 1
         START_ARG[1]=--start-sha; START_ARG[2]=$SAVED_MARKER
     fi
@@ -53,7 +53,7 @@ if [ "$RELEASE_MODE" = notes ]; then
         [ "$DO_SUMMARY" != true ] || { EXTRA_ARGS[_EXTRA_N]=--output; _EXTRA_N=$((_EXTRA_N+1)); EXTRA_ARGS[_EXTRA_N]=".temp/output-release-summary-$BRANCH-$DATE.md"; _EXTRA_N=$((_EXTRA_N+1)); }
         [ "$DO_MIGRATION" != true ] || { EXTRA_ARGS[_EXTRA_N]=--output; _EXTRA_N=$((_EXTRA_N+1)); EXTRA_ARGS[_EXTRA_N]=".temp/output-release-migration-$BRANCH-$DATE.md"; _EXTRA_N=$((_EXTRA_N+1)); }
     fi
-    APPEND_STAGE=$(python -I "$PLUGIN_ROOT/bin/release_append_publish.py" begin --branch "$BRANCH" --changelog "$CHANGELOG_FILE" --head-sha "$FROZEN_HEAD" --marker-sha "$FROZEN_END" --range-start "$FROZEN_START" --last-tag "$LAST_TAG" "${START_ARG[@]}" "${EXTRA_ARGS[@]}" --branch-ref "$FROZEN_BRANCH" --tag-state-file "$FROZEN_TAGS_FILE") || exit 1
+    APPEND_STAGE=$(python -I "$PLUGIN_ROOT/bin/release_append_publish.py" begin --branch "$BRANCH" --changelog "$CHANGELOG_FILE" --head-sha "$FROZEN_HEAD" --marker-sha "$FROZEN_END" --range-start "$FROZEN_START" --last-tag "$LAST_TAG" "${START_ARG[@]}" "${EXTRA_ARGS[@]}" --branch-ref "$FROZEN_BRANCH" --tag-state-file "$FROZEN_TAGS_FILE") || exit 1  # timeout: 600000
     python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/release-append-stage-${CSID}" -- "$APPEND_STAGE" || exit $?
     EDIT_CHANGELOG_FILE="$APPEND_STAGE/$CHANGELOG_FILE"
 fi
@@ -101,7 +101,7 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # reload $RANGE (Check 41)
 IFS= read -r RANGE < "${TMPDIR:-/tmp}/release-range-${CSID}" 2>/dev/null || RANGE=""
-python -I "$PLUGIN_ROOT/bin/extract_contributors.py" --range "$RANGE" --exclude-file "${TMPDIR:-/tmp}/release-shipped-${CSID}" --include-bots  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/extract_contributors.py" --range "$RANGE" --exclude-file "${TMPDIR:-/tmp}/release-shipped-${CSID}" --include-bots  # timeout: 75000
 ```
 
 `extract_contributors.py --include-bots` emits one `Name <email>` line per contributor, already deduplicated by email. Keep GitHub privacy-email humans; separate bot identities into the single automated-contributions line required by `guidelines/writing-rules.md`. Every commit counts, including docs and typo fixes.

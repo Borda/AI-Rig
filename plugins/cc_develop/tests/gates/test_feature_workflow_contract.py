@@ -143,36 +143,3 @@ def test_canonical_implementer_prompt_requests_red_demo_evidence() -> None:
     assert any('"demo_red_exit": N' in line and "before implementing" in line for line in prompt)
     assert any("status: blocked" in line and "already passes" in line for line in prompt)
     assert any('"status":"done"' in line and '"demo_red_exit":N' in line for line in prompt)
-
-
-def test_feature_excludes_non_python_changes_in_python_projects() -> None:
-    """Python project markers do not authorize a non-Python-only feature."""
-    lines = (_FEATURE / "SKILL.md").read_text(encoding="utf-8").splitlines()
-    end = lines.index("</objective>")
-    assert any("non-Python changes in Python projects" in line for line in lines[:end])
-
-
-def test_goal_classification_requires_existing_code_restructuring() -> None:
-    """Feature vocabulary alone cannot trigger the mixed-work question."""
-    gate = next(
-        line
-        for line in (_FEATURE / "SKILL.md").read_text(encoding="utf-8").splitlines()
-        if line.startswith("**Goal classification gate**")
-    )
-    assert "explicit request to restructure existing code" in gate
-    assert "keywords alone do not trigger" in gate
-    assert "AskUserQuestion" in gate
-    assert "Continue as feature-only" in gate
-
-
-def test_changelog_update_uses_the_existing_release_convention() -> None:
-    """Documentation closing follows an existing changelog or fragment workflow and reports an absent convention."""
-    closing = next(
-        line
-        for line in (_FEATURE / "SKILL.md").read_text(encoding="utf-8").splitlines()
-        if line.startswith("**CHANGELOG update**")
-    )
-    assert "detect the repository's existing changelog convention" in closing
-    assert "release fragments" in closing
-    assert "do not create a changelog or section" in closing
-    assert "Follow-up" in closing

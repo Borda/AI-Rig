@@ -49,7 +49,7 @@ def _rescan(scan_index: Path, root: Path) -> None:
 
 def _load_index(index_path: Path) -> dict:
     """Return the parsed index JSON stored at *index_path*."""
-    return json.loads(index_path.read_text())
+    return json.loads(index_path.read_text(encoding="utf-8"))
 
 
 def _module_paths(index: dict) -> set[str]:

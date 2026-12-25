@@ -40,7 +40,7 @@ def _find_bash(git: str | None, path_bash: str | None, *, windows: bool) -> str 
         if not Path(candidate).is_file():
             continue
         try:
-            probe = subprocess.run([candidate, "-c", "uname -s"], capture_output=True, timeout=5)
+            probe = subprocess.run([candidate, "-c", "uname -s"], capture_output=True, timeout=60)
         except (OSError, subprocess.TimeoutExpired):
             continue
         if probe.returncode == 0 and re.match(rb"^(?:MINGW\d+|MSYS|UCRT\d+|CLANGARM\d+)_NT-", probe.stdout):

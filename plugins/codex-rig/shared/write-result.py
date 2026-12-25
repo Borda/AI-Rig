@@ -55,7 +55,11 @@ sys.pycache_prefix = (not sys.flags.ignore_environment and os.environ.get("CODEX
 )
 
 from gate_test_approval import validate_pass  # noqa: E402
-from review_evidence_validation import closed_review_handoff, validate_closed_review_handoff  # noqa: E402
+from review_evidence_validation import (  # noqa: E402
+    closed_review_handoff,
+    validate_closed_review_handoff,
+    validate_confidence_gap_closures,
+)
 
 #: Schema revision stamped into a standard result.json; current-format review results use revision 3 instead.
 RESULT_SCHEMA_VERSION = 2
@@ -85,14 +89,6 @@ class ResultStatus(str, Enum):
     PASS = "pass"  # noqa: S105 - verdict enum value, not a credential
     FAIL = "fail"
     TIMEOUT = "timeout"
-
-
-class ClosureStatus(str, Enum):
-    """How one declared confidence gap was closed out."""
-
-    CLOSED = "closed"
-    UNRESOLVED = "unresolved"
-    DEFERRED = "deferred"
 
 
 class RecoveryStatus(str, Enum):
@@ -138,51 +134,6 @@ def require_string_list(payload: dict[str, Any], key: str) -> list[str]:
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         raise SystemExit(f"invalid-confidence-metadata:{key}")
     return value
-
-
-def validate_confidence_gap_closures(metadata: dict[str, Any], confidence_gaps: list[str]) -> None:
-    """Validate that each active confidence gap has closure evidence or rationale."""
-    active_gaps = [gap.strip() for gap in confidence_gaps]
-    if any(not gap for gap in active_gaps):
-        raise SystemExit("invalid-confidence-gap")
-    if len(active_gaps) != len(set(active_gaps)):
-        raise SystemExit("duplicate-confidence-gap")
-    closures = metadata.get("confidence_gap_closures")
-    if not active_gaps:
-        if closures not in (None, []):
-            raise SystemExit("confidence-gap-closure-undeclared")
-        return
-
-    if not isinstance(closures, list):
-        raise SystemExit("missing-confidence-gap-closures")
-
-    closed_gaps: set[str] = set()
-    for index, closure in enumerate(closures):
-        if not isinstance(closure, dict):
-            raise SystemExit(f"confidence-gap-closure-not-object:{index}")
-        gap = closure.get("gap")
-        if not isinstance(gap, str) or not gap.strip():
-            raise SystemExit(f"confidence-gap-closure-missing-gap:{index}")
-        closure_status = closure.get("status")
-        if closure_status not in {s.value for s in ClosureStatus}:
-            raise SystemExit(f"confidence-gap-closure-invalid-status:{index}")
-        evidence = closure.get("evidence") or closure.get("evidence_path")
-        rationale = closure.get("rationale")
-        if closure_status == ClosureStatus.CLOSED and not (isinstance(evidence, str) and evidence.strip()):
-            raise SystemExit(f"confidence-gap-closure-missing-evidence:{index}")
-        unclosed = {ClosureStatus.UNRESOLVED, ClosureStatus.DEFERRED}
-        if closure_status in unclosed and not (isinstance(rationale, str) and rationale.strip()):
-            raise SystemExit(f"confidence-gap-closure-missing-rationale:{index}")
-        normalized_gap = gap.strip()
-        if normalized_gap not in active_gaps:
-            raise SystemExit(f"confidence-gap-closure-undeclared:{index}")
-        if normalized_gap in closed_gaps:
-            raise SystemExit(f"confidence-gap-closure-duplicate:{normalized_gap}")
-        closed_gaps.add(normalized_gap)
-
-    missing = sorted(set(active_gaps) - closed_gaps)
-    if missing:
-        raise SystemExit("confidence-gap-closure-missing:" + ",".join(missing))
 
 
 def validate_confidence_recovery(

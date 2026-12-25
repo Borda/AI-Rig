@@ -27,6 +27,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from _limits import HANG_LIMIT
 
 HOOK = Path(__file__).resolve().parent.parent.parent / "hooks" / "agent-router.js"
 
@@ -155,7 +156,7 @@ def _run_node(script: str, *, env: dict[str, str] | None = None) -> dict:
         capture_output=True,
         encoding="utf-8",
         env={**os.environ, **(env or {})},
-        timeout=10,
+        timeout=HANG_LIMIT,
         check=False,
     )
     assert proc.returncode == 0, f"node failed: {proc.stderr}"

@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
+from _limits import HANG_LIMIT
 
 LIBRARY = Path(__file__).resolve().parents[1] / "hooks" / "lib" / "shell-git.js"
 
@@ -43,7 +44,7 @@ def _node(script: str) -> subprocess.CompletedProcess[str]:
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=15,
+        timeout=HANG_LIMIT,
         check=False,
     )
 
@@ -117,7 +118,7 @@ class TestModule:
         rule injector at once, so it is caught here before any behaviour test runs.
         """
         proc = subprocess.run(
-            ["node", "--check", str(LIBRARY)], capture_output=True, text=True, timeout=15, check=False
+            ["node", "--check", str(LIBRARY)], capture_output=True, text=True, timeout=HANG_LIMIT, check=False
         )
 
         assert proc.returncode == 0, proc.stderr

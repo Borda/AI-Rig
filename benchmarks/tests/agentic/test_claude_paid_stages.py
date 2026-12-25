@@ -19,6 +19,7 @@ sys.path.insert(0, str(BENCHMARKS))
 # Patch seams live in the package modules the runner shim re-exports from: patching the shim
 # would leave each package module's own global binding untouched.
 from _bench_claude.agentic import paid as agentic_paid  # noqa: E402
+from _bench_codex import stage_fix  # noqa: E402
 from _bench_common import paid_lifecycle  # noqa: E402
 from _bench_common.artifact_hashing import runner_sha256  # noqa: E402
 
@@ -266,20 +267,29 @@ def test_paid_scope_hashes_the_path_launcher_used_by_headless_claude(
     assert scope["treatment_sha256"]["bin/codemap-py"] == script_run_agentic._sha256_file(launcher)
 
 
+#: One loaded Patch task and the index coordinates its validation returns.
+_PATCH_TASKS = [
+    {
+        "task": {"id": "PT-01"},
+        "contract": SimpleNamespace(task_id="PT-01", baseline_commit="a" * 40, provider_binding=dict),
+    }
+]
+_PATCH_COORDINATES = {"PT-01": {"baseline_commit": "a" * 40, "index_sha256": "b" * 64, "raw_index_sha256": "b" * 64}}
+
+
+@mock.patch.object(agentic_paid, "load_claude_patch_tasks", autospec=True, return_value=_PATCH_TASKS)
+@mock.patch.object(agentic_paid, "validate_patch_index_bundle", autospec=True, return_value=_PATCH_COORDINATES)
 def test_paid_patch_scope_and_snapshot_close_over_shared_runtime_bytes(
-    script_run_agentic: Any, monkeypatch: pytest.MonkeyPatch, paid_scope_runtime: SimpleNamespace
+    mock_validate_patch_index_bundle,
+    mock_load_claude_patch_tasks,
+    script_run_agentic: Any,
+    paid_scope_runtime: SimpleNamespace,
 ) -> None:
     """Claude Patch approval and artifacts bind the exact shared scorer/runtime closure.
 
     The scope records the hash of each shared implementation file the patch stage runs, and the runner entrypoint hash
     covers its whole package (the entrypoint itself is only a re-export shim).
     """
-    contract = SimpleNamespace(task_id="PT-01", baseline_commit="a" * 40, provider_binding=lambda: {})
-    loaded = [{"task": {"id": "PT-01"}, "contract": contract}]
-    coordinates = {"PT-01": {"baseline_commit": "a" * 40, "index_sha256": "b" * 64, "raw_index_sha256": "b" * 64}}
-    monkeypatch.setattr(agentic_paid, "load_claude_patch_tasks", lambda *_args: loaded)
-    monkeypatch.setattr(agentic_paid, "validate_patch_index_bundle", lambda *_args: coordinates)
-
     scope = script_run_agentic._resolve_claude_paid_scope(
         base_scope={
             "provider": "claude",
@@ -427,13 +437,16 @@ def test_patch_row_keeps_quality_separate_from_pooling_eligibility(script_run_ag
     assert "^" not in rendered
 
 
-def test_claude_patch_strict_query_anchors_pt02_at_existing_class(script_run_agentic: Any) -> None:
-    """Claude PT-02 uses the same pre-fix structural anchor as Codex.
+@pytest.mark.parametrize(
+    "table", ["_FIX_SINGLE_QUERY_ARGUMENTS", "_FIX_MULTI_QUERY_ARGUMENTS", "_PATCH_QUERY_ARGUMENTS"]
+)
+def test_strict_query_tables_match_the_codex_stage(script_run_agentic: Any, table: str) -> None:
+    """Both providers give the strict arm the same locked query for every executable task.
 
-    The strict query for PT-02 anchors on the class that exists before the fix, so both providers receive the same
-    treatment query.
+    Each provider keeps its own copy of these tables, so a one-sided edit would run different treatments under one task
+    ID and make the provider results incomparable.
     """
-    assert script_run_agentic._PATCH_QUERY_ARGUMENTS["PT-02"] == ("symbol", "DistributedSamplerWrapper")
+    assert getattr(script_run_agentic, table) == getattr(stage_fix, table)
 
 
 def test_claude_patch_commands_preserve_the_admitted_pytest_runtime(

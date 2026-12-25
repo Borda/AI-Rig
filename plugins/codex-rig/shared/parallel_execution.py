@@ -336,8 +336,7 @@ def admit_wave_token_budget(
 
     The returned decision governs dispatch admission only. It preserves existing work and routes the first non-fitting
     node plus every later unstarted node to same-gate serial re-planning. Provider usage can exceed a reservation
-    because the current host does not expose an enforceable per-child token cap; telemetry must report that difference
-    separately.
+    because the current host does not expose an enforceable per-child token cap.
     """
     if not isinstance(ceiling_tokens, int) or isinstance(ceiling_tokens, bool) or ceiling_tokens <= 0:
         raise ValueError("token-budget-ceiling-invalid")
@@ -947,19 +946,6 @@ def _runtime_integer(value: object, label: str, node_id: str) -> int:
     if not isinstance(value, int) or isinstance(value, bool):
         raise ValueError(f"runtime-{label}-invalid:{node_id}")
     return value
-
-
-def _runtime_timestamp(value: object, label: str, node_id: str) -> datetime:
-    """Return one timezone-aware host timestamp from a rollout row."""
-    if not isinstance(value, str) or not value:
-        raise ValueError(f"runtime-{label}-invalid:{node_id}")
-    try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError as error:
-        raise ValueError(f"runtime-{label}-invalid:{node_id}") from error
-    if parsed.tzinfo is None:
-        raise ValueError(f"runtime-{label}-invalid:{node_id}")
-    return parsed
 
 
 def _runtime_manifest_bytes(manifest: dict[str, object], manifest_path: Path) -> str:

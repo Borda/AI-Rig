@@ -30,7 +30,7 @@ python -I "$PLUGIN_ROOT/bin/run_record.py" init --run-dir "$IMPL_DIR" --skill re
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-head-ref-${CSID}" || exit $?;  # no PR branch: Step 9.0 takes its n/a path
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-change-scope-${CSID}" targeted || exit $?;  # no per-item effort classification here
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-is-cross-repo-${CSID}" || exit $?;  # a helper that fails early must not leave an earlier run's false readable
-python -I "$PLUGIN_ROOT/bin/resolve_pr_refs.py" --local-base  # timeout: 15000
+python -I "$PLUGIN_ROOT/bin/resolve_pr_refs.py" --local-base  # timeout: 165000
 IFS= read -r _XREPO < "${TMPDIR:-/tmp}/resolve-is-cross-repo-${CSID}" 2>/dev/null || _XREPO=true
 [ "$_XREPO" != false ] || python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/pr-code-clause.txt" "PR code: run tests directly in the checkout; no guard." || exit $?;  # own-code branch only; 12a and 12b read this file, so it exists before them
 ```
@@ -80,7 +80,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; run the Step 12 setup block first"; exit 1; }
 # harness incident fault only; a peer-authored blocked reply carries incident null
-_FAULT=$(python -I "$PLUGIN_ROOT/bin/bridge_quota_check.py" "$IMPL_DIR/comment-bridge-reply.json") || _FAULT=none  # timeout: 15000
+_FAULT=$(python -I "$PLUGIN_ROOT/bin/bridge_quota_check.py" "$IMPL_DIR/comment-bridge-reply.json") || _FAULT=none  # timeout: 45000
 [ "$_FAULT" != unresolved ] || { echo "COMMENT_QUOTA=unresolved — recheck the original reply and incident from the launch directory before any paid retry"; exit 0; }
 _QUOTA_RC=0
 [ "$_FAULT" != quota-exhausted ] || python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/codex-quota-blocked.txt" codex-blocked:quota || { _QUOTA_RC=$?; echo "! BLOCKED — cannot record the Codex quota stop"; }

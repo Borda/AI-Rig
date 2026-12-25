@@ -65,37 +65,26 @@ FIELDS: dict[str, FieldSpec] = {
 }
 
 
-def frontmatter_value(text: str, field: str) -> str | None:
-    """Return the raw value of ``field`` from a document's frontmatter, or ``None`` when it has no such line.
+def _field_value(lines: Iterable[str], field: str) -> str | None:
+    """Return the raw value of ``field`` from the frontmatter lines, or ``None`` when they hold no such line.
 
-    The frontmatter is the span between the first two lines that are exactly ``---``. Lines are split on ``\\n`` only,
-    so a ``---`` with a trailing ``\\r`` does not open or close it. Every line starting ``<field>:`` counts; its
-    ``<field>: `` prefix (one space) is removed when present, and the whole line is kept when it is not.
-
-    Args:
-        text: Full document text.
-        field: Frontmatter key to read, without the colon.
-
-    Returns:
-        The values joined by a newline, possibly empty, or ``None`` when the frontmatter has no line for ``field``.
+    The frontmatter is the span between the first two lines that are exactly ``---``; no line after the closing one is
+    consumed. A ``---`` with a trailing ``\\r`` does not open or close it. Every line starting ``<field>:`` counts; its
+    ``<field>: `` prefix (one space) is removed when present, and the whole line is kept when it is not. Several values
+    are joined by a newline.
 
     Examples:
-        >>> frontmatter_value("---\\nmodel: sonnet\\n---\\nbody", "model")
+        >>> _field_value(["---", "model: sonnet", "---", "body"], "model")
         'sonnet'
-        >>> frontmatter_value("---\\nmodel:sonnet\\n---\\n", "model")
+        >>> _field_value(["---", "model:sonnet", "---"], "model")
         'model:sonnet'
-        >>> frontmatter_value("---\\nname: x\\n---\\nmodel: opus\\n", "model") is None
+        >>> _field_value(["---", "name: x", "---", "model: opus"], "model") is None
         True
-        >>> frontmatter_value("model: opus\\n---\\n", "model") is None
+        >>> _field_value(["model: opus", "---"], "model") is None
         True
-        >>> frontmatter_value("---\\nmodel: sonnet\\nmodel: opusplan\\n---\\n", "model")
+        >>> _field_value(["---", "model: sonnet", "model: opusplan", "---"], "model")
         'sonnet\\nopusplan'
     """
-    return _field_value(text.split("\n"), field)
-
-
-def _field_value(lines: Iterable[str], field: str) -> str | None:
-    """Consume only the lines through the closing delimiter."""
     delimiters = 0
     spaced = f"{field}: "
     values = []

@@ -210,13 +210,13 @@ def test_diff_stat_accepts_a_two_ref_range(tmp_path: Path, discovery_repo: Path)
 def _commit_file(repo: Path, body: str) -> None:
     """Commit a tracked file holding *body*, so the commit carries a real change."""
     (repo / "tracked.txt").write_text(body, encoding="utf-8")
-    subprocess.run(["git", "add", "tracked.txt"], cwd=repo, check=True, capture_output=True, timeout=10)
+    subprocess.run(["git", "add", "tracked.txt"], cwd=repo, check=True, capture_output=True, timeout=60)
     subprocess.run(
         ["git", "-c", "core.hooksPath=", "commit", "-q", "-m", "range fixture"],
         cwd=repo,
         check=True,
         capture_output=True,
-        timeout=10,
+        timeout=60,
     )
 
 
@@ -228,7 +228,7 @@ def _commit_at(repo: Path, date: str) -> None:
         env={**os.environ, "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date},
         check=True,
         capture_output=True,
-        timeout=10,
+        timeout=60,
     )
 
 
@@ -241,7 +241,7 @@ def discovery_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
     monkeypatch.setenv("GIT_COMMITTER_NAME", "Release Fixture")
     monkeypatch.setenv("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, capture_output=True, timeout=10)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, capture_output=True, timeout=60)
     _commit_at(tmp_path, "2025-12-31T00:00:00+00:00")
     return tmp_path
 

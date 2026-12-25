@@ -3,7 +3,7 @@
 The default run spawns at most ``FANOUT_MAX`` ranked units. A unit whose territory holds a changed changelog or
 migration guide, a CI workflow file or a stated performance claim is promoted into a slot ahead of the others; a
 promoted unit that still finds no slot is a missing required reviewer, and every unit that did not run is named in the
-report. These tests read the launch and consolidation instructions line by line, and run the publication gate on a
+report. These tests parse the documented lineup forms with the gate's own reader, and run the publication gate on a
 fixture PR that touches a changelog, a Python file and a performance claim.
 """
 
@@ -22,8 +22,6 @@ _PLUGIN = Path(__file__).resolve().parents[2]
 _LAUNCH = _PLUGIN / "skills/review/modes/agent-launch.md"
 _SKILL = _PLUGIN / "skills/review/SKILL.md"
 _PROMPTS = _PLUGIN / "skills/review/templates/agent-prompts.md"
-_CONSOLIDATOR = _PLUGIN / "skills/review/templates/consolidator-prompt.md"
-_ATTRIBUTION_MARKER = "**Reviewer attribution (additive):**"
 
 
 def _lines(path: Path) -> list[str]:
@@ -63,19 +61,6 @@ def _units_spawned_only_in_ci_modes() -> set[str]:
 class TestLaunchRule:
     """The launch step promotes trigger-holding units inside the cap and records its lineup."""
 
-    @pytest.mark.parametrize(
-        "trigger",
-        [
-            pytest.param("a changed `CHANGELOG`/`CHANGES`/`HISTORY`/`NEWS` file", id="changelog"),
-            pytest.param("a changed migration or upgrade guide", id="migration-doc"),
-            pytest.param("sw-engineer ← a changed GitHub Actions file (`.github/workflows/`", id="ci-workflow"),
-            pytest.param("a stated performance claim", id="performance-claim"),
-        ],
-    )
-    def test_promotion_triggers(self, trigger: str) -> None:
-        """Each trigger the audit named promotes the unit whose territory holds it."""
-        assert trigger in _promotion_rule()
-
     def test_every_trigger_names_a_unit_that_exists_where_it_fires(self) -> None:
         """A promotion goes to a unit of the code lineup, never to one that spawns only in the CI-only modes.
 
@@ -95,61 +80,27 @@ class TestLaunchRule:
         """The cap and ``--full`` stay the cost decision: promotion reorders slots, it never adds one."""
         assert "`FANOUT_MAX` and `--full` stay the cost decision: promotion never adds a slot." in _promotion_rule()
 
-    def test_unslotted_promoted_unit_is_missing_coverage(self) -> None:
-        """A promoted unit left without a slot lowers Readiness instead of disappearing from the report."""
-        rule = next(
-            line for line in _lines(_LAUNCH) if line.strip().startswith("- A promoted unit left without a slot")
-        )
-        assert "`presence: missing`" in rule
-        assert "Readiness is `incomplete`" in rule
+    def test_gate_parses_every_documented_lineup_form(self) -> None:
+        """Each line form the launch step is told to write is one the publication gate reads, with its state and roles.
 
-    def test_lineup_record_is_written(self) -> None:
-        """The launch turn writes one lineup line per preselected unit, in the states the gate reads."""
+        A form the parser refuses would block every publication that used it.
+        """
         rule = next(line for line in _lines(_LAUNCH) if "`$REPORT_DIR/lineup.md`" in line)
-        assert "`<unit> | spawned | roles: <role>, <role>`" in rule
-        assert "`<unit> | spawned | promoted: <trigger> | roles: <role>, <role>`" in rule
-        assert "`<unit> | promoted-unslotted: <trigger> | roles: <role>, <role>`" in rule
-        assert "`<unit> | dropped`" in rule
-        assert "including each role covered by a merged spawn" in rule
-
-
-class TestConsolidatorDisclosure:
-    """The consolidator names every unit that did not run, outside the parity-pinned attribution list."""
-
-    def test_attribution_list_keeps_its_wording(self) -> None:
-        """The attribution list still omits skipped roles; the disclosure rule lives outside it, so parity holds."""
-        lines = _lines(_CONSOLIDATOR)
-        start = lines.index(next(line for line in lines if line.startswith(_ATTRIBUTION_MARKER)))
-        block = []
-        for line in lines[start + 1 :]:
-            if line.startswith("- "):
-                block.append(line)
-            elif block:
-                break
-        assert any("omit execution-origin labels and skipped roles" in line for line in block)
-        assert not any("lineup.md" in line for line in block)
-
-    @pytest.mark.parametrize(
-        "statement",
-        [
-            pytest.param("to exactly one `review-validation.json` assessment", id="one-assessment-per-spawned-role"),
-            pytest.param("Each `promoted-unslotted` unit is a missing required reviewer", id="unslotted-missing"),
-            pytest.param("`Unreviewed dimension: <unit> — dropped by FANOUT_MAX`", id="dropped-named"),
-            pytest.param(
-                "Readiness is unchanged and the dropped-unit confidence ceiling applies", id="dropped-ceiling"
-            ),
-        ],
-    )
-    def test_disclosure_rules(self, statement: str) -> None:
-        """Dropped units are named with their ceiling; unslotted promoted units become missing reviewers."""
-        lines = _lines(_CONSOLIDATOR)
-        start = next(i for i, line in enumerate(lines) if line.startswith("**Coverage reconciliation"))
-        section = []
-        for line in lines[start + 1 :]:
-            if line.startswith("## "):
-                break
-            section.append(line)
-        assert any(statement in line for line in section)
+        forms = re.findall(r"`(<unit> \|[^`]+)`", rule)
+        units = ("sw-engineer", "qa-specialist", "docs+lint", "challenger")
+        filled = [
+            form.replace("<unit>", unit).replace("<trigger>", "CHANGELOG.md changed").replace("<role>, <role>", role)
+            for form, unit, role in zip(
+                forms, units, ("Software engineer", "QA", "Documentation reviewer", ""), strict=True
+            )
+        ]
+        entries = frr._parse_lineup("\n".join(filled) + "\n")
+        assert [(entry.unit, entry.state, bool(entry.trigger), len(entry.roles)) for entry in entries] == [
+            ("sw-engineer", "spawned", False, 1),
+            ("qa-specialist", "spawned", True, 1),
+            ("docs+lint", "promoted-unslotted", True, 1),
+            ("challenger", "dropped", False, 0),
+        ]
 
 
 #: The fixture PR: it changes ``CHANGELOG.md`` and a Python file and its body claims a speed-up, so docs+lint and

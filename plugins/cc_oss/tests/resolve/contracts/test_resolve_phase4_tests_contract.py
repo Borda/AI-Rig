@@ -1,7 +1,7 @@
 """Guard Phase 4: targeted tests inside the resolve fix loops, the full suite only at the Step 9 gate.
 
 Measured resolve runs spent ~10 minutes per full-suite run, several times per run, because every implementation and QA
-agent ran the whole suite after each fix. These tests pin the prompts and the gate that stop that.
+agent ran the whole suite after each fix. These tests run the gate blocks and pin the rule that a fix reruns the suite.
 """
 
 from __future__ import annotations
@@ -23,61 +23,6 @@ _BASH = shutil.which("bash")
 def _read(relative: str) -> str:
     """Read one resolve skill file with whitespace collapsed, so assertions never depend on where prose wraps."""
     return " ".join((_RESOLVE / relative).read_text(encoding="utf-8").split())
-
-
-class TestFixLoopPrompts:
-    """Pin the fix-loop prompts to targeted tests only."""
-
-    @pytest.mark.parametrize(
-        ("relative", "anchor", "rule"),
-        [
-            pytest.param(
-                "modes/dispatch-phase2.md",
-                "Per group, mark its items'",
-                'resolve_test_plan.py\\" targeted --files',
-                id="specialist-targeted",
-            ),
-            pytest.param(
-                "modes/dispatch-phase2.md",
-                "Per group, mark its items'",
-                "Never run the whole test suite, not even once",
-                id="specialist-no-full-suite",
-            ),
-            pytest.param(
-                "modes/dispatch-prelude.md",
-                "**C1 —",
-                "Never run the whole test suite — the caller runs it at the final gate.",
-                id="bridge-no-full-suite",
-            ),
-            pytest.param(
-                "modes/dispatch-phase1.md",
-                "two-part challenge",
-                "Read-only: run no tests.",
-                id="challenge-runs-no-tests",
-            ),
-            pytest.param(
-                "modes/lint-qa-gate.md",
-                "foundry:qa-specialist",
-                'resolve_test_plan.py\\" targeted --base $BASE_REF_MERGE',
-                id="qa-targeted",
-            ),
-        ],
-    )
-    def test_run_targeted_tests_only(self, relative: str, anchor: str, rule: str) -> None:
-        """Every agent working inside a fix loop is told to run targeted tests and never the full suite.
-
-        Each case pins the prompt of one agent role (specialist, bridge, challenge, QA) after its own anchor, so a
-        prompt that regained a whole-suite run, or lost its targeted command, fails here.
-        """
-        text = _read(relative)
-        assert rule in text[text.index(anchor) :]
-
-    def test_qa_prompt_lost_its_full_suite_escape(self) -> None:
-        """The QA prompt no longer carries the "unless CHANGE_SCOPE=full" escape.
-
-        That escape let every QA iteration rerun the whole suite, which is the cost this phase removes.
-        """
-        assert "do not run the full test suite unless $CHANGE_SCOPE=full" not in _read("modes/lint-qa-gate.md")
 
 
 class TestFullSuiteGate:

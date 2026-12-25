@@ -35,8 +35,10 @@ from .registry import (
     _same_file,
     _save_if_current,
     _scan,
+    _skipped_lines,
+    _write_failure,
 )
-from .text import _field_text, classify, visible_name
+from .text import classify, visible_name
 
 
 class ReleaseVerdict(str, Enum):
@@ -84,10 +86,10 @@ class ReleaseTrack:
 
 def _warn_unsaved(ctx: Ctx, what: str, error: Exception) -> None:
     """Keep write failures for the final report, after any owed stop; the same failure met twice is reported once."""
-    detail = "run lock is held" if isinstance(error, StillRunning) else _field_text(str(error))
+    warning = f"{what}: {_write_failure(error)}"
     unsaved = _begin_release(ctx).unsaved
-    if f"{what}: {detail}" not in unsaved:
-        unsaved.append(f"{what}: {detail}")
+    if warning not in unsaved:
+        unsaved.append(warning)
 
 
 @dataclass(frozen=True)
@@ -535,7 +537,7 @@ def _release_owned(ctx: Ctx, state: StateFile, name: str | None = None) -> list[
     _begin_release(ctx).report_empty = True
     auth = _shown_auth(ctx.host)
     entries = _own_records(ctx, state, name)[0]
-    skipped = [f"REGISTRY_SKIPPED={visible_name(file)}" for file in _unreadable_records(ctx, state, name)]
+    skipped = _skipped_lines(_unreadable_records(ctx, state, name))
     runtime = state.block.runtime
     target_run = _entry_run(name) if name is not None else state.block.run
     lines = []

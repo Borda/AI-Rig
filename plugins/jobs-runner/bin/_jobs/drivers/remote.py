@@ -158,6 +158,11 @@ def start_command(
     )
 
 
+def piped(command: str) -> str:
+    """Encode a whole program into one shell line that decodes and runs it, free of quotes."""
+    return f"echo {_encoded(command)} | base64 -d | bash"
+
+
 def wrapped(command: str) -> str:
     """Encode a whole program into one quoting-safe ``bash`` argument string."""
-    return f'bash -c "echo {_encoded(command)} | base64 -d | bash"'
+    return f'bash -c "{piped(command)}"'

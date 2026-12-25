@@ -66,8 +66,11 @@ class TestBatchOutputFence:
         code = build_codemap_batch.main([str(obstacle / ".." / destination.name), "--modules", "pkg.mod"])
         assert (code, destination.read_bytes()) == (1, b"keep")
 
+    # Watch Path.replace itself: before Python 3.11 it reaches os.replace through a reference bound at import time, so a
+    # patched os.replace never sees the publication there. A first argument of ``self`` is the staged file.
     @requires_symlinks
-    def test_batch_staging_stays_inside_resolved_parent(self, run_dir: Path, tmp_path: Path) -> None:
+    @patch.object(Path, "replace", autospec=True, side_effect=Path.replace)
+    def test_batch_staging_stays_inside_resolved_parent(self, replace, run_dir: Path, tmp_path: Path) -> None:
         """Staging and publication use the same parent even when a link precedes a parent segment."""
         sub = run_dir / "sub"
         sub.mkdir()
@@ -75,10 +78,7 @@ class TestBatchOutputFence:
         other.mkdir()
         (other / "link").symlink_to(sub, target_is_directory=True)
         output = other / "link" / ".." / "batch.json"
-        # Watch Path.replace itself: before Python 3.11 it reaches os.replace through a reference bound at import time,
-        # so a patched os.replace never sees the publication there. A first argument of ``self`` is the staged file.
-        with patch.object(Path, "replace", autospec=True, side_effect=Path.replace) as replace:
-            code = build_codemap_batch.main([str(output), "--modules", "pkg.mod"])
+        code = build_codemap_batch.main([str(output), "--modules", "pkg.mod"])
         # Every host follows the link before the ``..``, as the shell does, native Windows included: the batch lands in
         # the run directory, never beside the link.
         assert code == 0

@@ -53,7 +53,7 @@ def _report(tmp_path: Path, ground: bytes | None = b"REJECT_SCOPE\n", evidence: 
 
 def _run(*args: str) -> subprocess.CompletedProcess[bytes]:
     """Run the helper isolated, as the shipped blocks do, and capture raw bytes."""
-    return subprocess.run([sys.executable, "-I", str(_SCRIPT), *args], capture_output=True, check=False, timeout=30)
+    return subprocess.run([sys.executable, "-I", str(_SCRIPT), *args], capture_output=True, check=False, timeout=60)
 
 
 def _prose_grounds() -> list[str]:

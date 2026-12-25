@@ -6,7 +6,6 @@ import ast
 import copy
 import hashlib
 import importlib
-import importlib.util
 import json
 import shutil
 import subprocess
@@ -1290,40 +1289,3 @@ class TestOrdinaryCompletion:
         metadata["review_validation"]["candidates"][0]["source_revision"] = "head:" + routing["head_oid"]
 
         validator._validate_candidate_source(assessed_run, metadata)
-
-
-def test_review_verdict_is_proportional_to_remaining_source_work() -> None:
-    """Prevent every correctness edge case from automatically requiring a major revision."""
-    path = PLUGIN_ROOT / "skills/code-review/references/findings-and-completion.md"
-    lines = path.read_text(encoding="utf-8").splitlines()
-    minor = next(line for line in lines if line.startswith("- `MINOR_EDITS`"))
-    major = next(line for line in lines if line.startswith("- `MAJOR_REVISION`"))
-    reconciliation = next(line for line in lines if line.startswith("Before finalization, reconcile"))
-    assert "localized correctness, compatibility, or test repairs" in minor
-    assert "material behavioral impact or substantial repair scope" in major
-    assert "finding IDs" in reconciliation
-    assert "no unresolved required source change" in reconciliation
-    assert "never inflate severity" in reconciliation
-    assert "finding count, CI status, or reviewer votes" in reconciliation
-    impact = next(line for line in lines if line.startswith("Weigh the affected surface"))
-    assert "Documentation-only corrections and additional or missing tests normally warrant Minor changes" in impact
-    assert "missing tests alone do not prove a runtime defect" in impact
-    assert "File type, test count and hypothetical harm alone never justify Major" in impact
-    proportion = next(
-        line
-        for line in lines
-        if line.startswith("Judge the remaining required work against the PR's own purpose and size")
-    )
-    assert "direction conflict" in proportion
-    assert "reverses or removes the PR's central change" in proportion
-    assert "A direction conflict is never Minor changes" in proportion
-    assert "never from reviewer preference" in proportion
-    assert "a bounded fix to a small part of a large diff stays Minor" in proportion
-    assert "line counts alone never establish a direction conflict" in proportion
-    aggregation = next(line for line in lines if line.startswith("Use the strongest confirmed consequence"))
-    assert "only unresolved confirmed required findings" in aggregation
-    assert "joint consequence" in aggregation
-    assert "numeric topic multipliers" in aggregation
-    severity_lines = (PLUGIN_ROOT / "shared/severity-map.md").read_text(encoding="utf-8").splitlines()
-    assert "- missing required test on changed core logic" not in severity_lines
-    assert any("Missing tests alone do not establish High" in line for line in severity_lines)

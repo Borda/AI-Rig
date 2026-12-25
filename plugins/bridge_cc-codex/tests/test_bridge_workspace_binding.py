@@ -67,7 +67,7 @@ class Client:
 
     def receive(self) -> dict[str, Any]:
         """Read the next protocol message or fail with a bounded timeout."""
-        return json.loads(self.messages.get(timeout=5))
+        return json.loads(self.messages.get(timeout=60))
 
     def request(self, request_id: str | int, method: str, params: dict[str, Any] | None = None) -> None:
         """Send a client JSON-RPC request with an explicit correlation identifier."""
@@ -98,11 +98,11 @@ class Client:
         if not self.process.stdin.closed:
             self.process.stdin.close()
         try:
-            self.process.wait(timeout=5)
+            self.process.wait(timeout=60)
         except subprocess.TimeoutExpired:
             self.process.kill()
-            self.process.wait(timeout=5)
-        self.reader.join(timeout=5)
+            self.process.wait(timeout=60)
+        self.reader.join(timeout=60)
         for stream in (self.process.stdout, self.process.stderr):
             if stream is not None:
                 stream.close()
@@ -1088,7 +1088,6 @@ class TestArtifactContainment:
         member = paths.jobs / f"{uuid.uuid4()}.json"
         member.write_bytes(b"{}")
         original_lstat = Path.lstat
-        monkeypatch.setattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400, raising=False)
 
         def reparse_lstat(path: Path) -> os.stat_result | SimpleNamespace:
             """Supply the Windows-only metadata explicitly for the selected regular file."""

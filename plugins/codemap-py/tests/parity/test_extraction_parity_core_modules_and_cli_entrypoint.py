@@ -37,6 +37,7 @@ for _p in (_SRC, _BIN, _SCRIPTS):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+import _exclusions  # noqa: E402  (bin/ shim — aliases codemap_py.scanner)
 import _index_identity  # noqa: E402  (bin/ shim — aliases codemap_py.index_paths)
 import _runtime_log  # noqa: E402  (bin/ shim — aliases codemap_py.runtime_log)
 import _rwgate  # noqa: E402  (bin/ shim — aliases codemap_py.rwgate)
@@ -46,6 +47,7 @@ import codemap_py.cli as cli_pkg  # noqa: E402  (needs the sys.path insert above
 import codemap_py.index_paths as index_paths_pkg  # noqa: E402  (needs the sys.path insert above)
 import codemap_py.runtime_log as runtime_log_pkg  # noqa: E402
 import codemap_py.rwgate as rwgate_pkg  # noqa: E402
+import codemap_py.scanner as scanner_pkg  # noqa: E402
 import codemap_py.schema as schema_pkg  # noqa: E402
 import codemap_py.telemetry as telemetry_pkg  # noqa: E402
 import codemap_py_cli  # noqa: E402  (scripts/ shim — aliases codemap_py.cli)
@@ -79,6 +81,7 @@ def _child_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     ("shim", "pkg"),
     [
         pytest.param(_schema, schema_pkg, id="schema"),
+        pytest.param(_exclusions, scanner_pkg, id="exclusions"),
         pytest.param(_index_identity, index_paths_pkg, id="index_paths"),
         pytest.param(_rwgate, rwgate_pkg, id="rwgate"),
         pytest.param(_runtime_log, runtime_log_pkg, id="runtime_log"),

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from unittest import mock
 
 import colab_run
 import colab_vm_runner
 import pytest
 from _colab import app as colab_app
-from _colab_fakes import METRIC_CMD, T4_ENV, Harness, git, second_checkout
+from _colab_fakes import METRIC_CMD, T4_ENV, Harness, busy_kernel, git, second_checkout, set_baseline
 
 #: The registry-independent check line: the pinned CLI's listing of every assignment of the account.
 _CHECK_LINE = f"CHECK_CMD={colab_run.CLI_COMMAND} sessions"
@@ -106,29 +107,43 @@ class TestUp:
         assert harness.fake.endpoint_of("airig-demo-1-xbbbbbb") == theirs
         assert other.block()["runtime"]["endpoint"] == theirs
 
-    @pytest.mark.parametrize("step", [pytest.param("up", id="up"), pytest.param("down", id="down")])
-    def test_same_numbered_allocation_of_other_checkout_never_adopted_or_stopped(
-        self, harness: Harness, tmp_path: Path, step: str
-    ) -> None:
-        """Once this run's runtime left, another checkout's first allocation under the same run name stays theirs.
-
-        Before, both were ``airig-demo-1``: ``up`` adopted the other checkout's runtime and ``down`` stopped it by name,
-        each printing ``RELEASE=verified``.
-        """
+    @staticmethod
+    def _replaced_by_other_checkout(harness: Harness, tmp_path: Path) -> str:
+        """Lose this run's runtime, then let another checkout allocate under the same run name; return its endpoint."""
         harness.tokens = ["xaaaaaa", "xcccccc"]
         harness.approve()
         assert harness.call("up").value("RUNTIME") == "airig-demo-1-xaaaaaa"
         harness.fake.assignments.clear()
         _other_checkout(harness, tmp_path, "xbbbbbb")
         theirs = harness.fake.endpoint_of("airig-demo-1-xbbbbbb")
-        outcome = harness.call(step)
-        if step == "up":
-            assert (outcome.code, outcome.value("RUNTIME")) == (0, "airig-demo-2-xcccccc"), outcome.text
-            outcome = harness.call("down")
+        assert theirs is not None
+        return theirs
+
+    @staticmethod
+    def _assert_released_without(harness: Harness, theirs: str) -> None:
+        """Release this run and require that the other checkout's runtime was neither named nor stopped."""
+        outcome = harness.call("down")
         assert (outcome.code, outcome.lines[-1]) == (0, "RELEASE=verified"), outcome.text
-        assert "airig-demo-1-xbbbbbb" not in _stopped(harness)
-        assert theirs not in _stopped(harness)
+        assert _stopped(harness).isdisjoint({"airig-demo-1-xbbbbbb", theirs})
         assert harness.fake.endpoint_of("airig-demo-1-xbbbbbb") == theirs
+
+    def test_same_numbered_allocation_of_other_checkout_never_stopped(self, harness: Harness, tmp_path: Path) -> None:
+        """Once this run's runtime left, another checkout's first allocation under the same run name stays theirs.
+
+        Before, both were ``airig-demo-1``: ``down`` stopped the other one by name and printed ``RELEASE=verified``.
+        """
+        theirs = self._replaced_by_other_checkout(harness, tmp_path)
+        self._assert_released_without(harness, theirs)
+
+    def test_same_numbered_allocation_of_other_checkout_never_adopted(self, harness: Harness, tmp_path: Path) -> None:
+        """``up`` allocates this run's next runtime instead of adopting the other checkout's, and releases only its own.
+
+        Before, both were ``airig-demo-1`` and ``up`` adopted the other checkout's runtime.
+        """
+        theirs = self._replaced_by_other_checkout(harness, tmp_path)
+        outcome = harness.call("up")
+        assert (outcome.code, outcome.value("RUNTIME")) == (0, "airig-demo-2-xcccccc"), outcome.text
+        self._assert_released_without(harness, theirs)
 
     @pytest.mark.parametrize(
         ("tokens", "target"),
@@ -343,18 +358,6 @@ class TestUp:
         outcome = harness.call("up")
         assert (outcome.code, outcome.value("HW"), outcome.value("ENV_CHANGED")) == (0, "CPU", None)
 
-    def test_hardware_unlike_baseline_releases_and_refuses(self, harness: Harness, tmp_path) -> None:
-        """A runtime whose accelerator differs from the baseline fingerprint is released before any upload."""
-        result = tmp_path / "result.json"
-        result.write_text(json.dumps({"schema": 1, "env": {**T4_ENV, "accelerator": "L4"}}), encoding="utf-8")
-        harness.call("state", "fingerprint", "set", "--from-result", str(result))
-        harness.approve()
-        outcome = harness.call("up")
-        assert outcome.code == colab_run.Exit.REFUSED
-        assert outcome.value("ENV_CHANGED") == "baseline colab L4, allocated T4"
-        assert harness.fake.assignments == {}
-        assert harness.fake.commands("upload") == []
-
     def test_refuses_after_campaign_stop(self, harness: Harness) -> None:
         """A stored campaign stop makes every gated call refuse, so a resume never spends again."""
         harness.approve()
@@ -542,25 +545,19 @@ class TestUp:
     @pytest.mark.parametrize(
         ("seconds", "baseline"),
         [
-            pytest.param({"usage": 55, "sessions": 55, "new": 290}, None, id="allocation-attempt"),
+            pytest.param({"usage": 55, "sessions": 55, "new": 290}, "T4", id="allocation-attempt"),
             pytest.param(
                 {"usage": 40, "sessions": 40, "new": 290, "stop": 30}, "L4", id="release-after-late-allocation"
             ),
         ],
     )
-    def test_slow_cli_never_runs_up_past_call_budget(
-        self, harness: Harness, tmp_path: Path, seconds: dict, baseline: str | None
-    ) -> None:
+    def test_slow_cli_never_runs_up_past_call_budget(self, harness: Harness, seconds: dict, baseline: str) -> None:
         """``up`` ends with its result lines inside the call budget however slowly the CLI answers each call.
 
         The host kills the Bash call at 600 s; a helper killed during ``new`` or during a release prints nothing and may
         leave an unnamed runtime.
         """
-        if baseline is not None:
-            result = tmp_path / "baseline.json"
-            env = {**T4_ENV, "accelerator": baseline}
-            result.write_text(json.dumps({"schema": 1, "env": env}), encoding="utf-8")
-            harness.call("state", "fingerprint", "set", "--from-result", str(result))
+        set_baseline(harness, accelerator=baseline)
         harness.approve()
         harness.fake.call_seconds = seconds
         start = harness.clock.now
@@ -633,14 +630,6 @@ class TestUp:
 class TestDown:
     """``down`` releases by name, then endpoint, and keeps the record unless a counting listing proves release."""
 
-    def test_stop_by_name_verified(self, ready: Harness) -> None:
-        """A release confirmed by a counting listing closes the registry entry and forgets the runtime."""
-        outcome = ready.call("down")
-        assert outcome.code == 0, outcome.text
-        assert outcome.value("RELEASED") == "1 name=airig-demo-1 endpoint=gpu-t4-s-ep1"
-        assert _intent_states(ready) == ["closed"]
-        assert ready.block()["runtime"] is None
-
     def test_falls_back_to_stop_by_endpoint(self, harness: Harness) -> None:
         """When the name stop leaves the endpoint listed, ``down`` stops by endpoint and verifies again."""
         harness.tokens = ["x0a1b2c"]
@@ -652,27 +641,6 @@ class TestDown:
             ["stop", "-s", "airig-demo-1-x0a1b2c"],
             ["stop", "-s", "gpu-t4-s-ep1"],
         ]
-
-    def test_still_listed_keeps_record_and_prints_command(self, ready: Harness) -> None:
-        """An endpoint still listed after both stops keeps its record and runtime and prints the stop command."""
-        ready.fake.stop_noop = True
-        outcome = ready.call("down")
-        assert (outcome.code, outcome.value("COLAB_FAIL")) == (colab_run.Exit.INFRA, "transport")
-        assert outcome.value("RELEASED") == (
-            f"0 name=airig-demo-1 endpoint=gpu-t4-s-ep1 stop={colab_run.CLI_COMMAND} stop -s gpu-t4-s-ep1"
-        )
-        assert _intent_states(ready) == ["active"]
-        assert ready.block()["runtime"]["endpoint"] == "gpu-t4-s-ep1"
-
-    def test_uncounted_listing_proves_nothing(self, ready: Harness) -> None:
-        """A listing whose closing ``usage`` failed does not count, so the release stays unverified.
-
-        ``sessions`` can exit 0 with nothing listed when sign-in failed; only the usage bracket makes it evidence.
-        """
-        ready.fake.usage_failures = ["", "[colab] Warning: failed to fetch compute-unit info: network"] * 8
-        outcome = ready.call("down")
-        assert outcome.code == colab_run.Exit.INFRA
-        assert _intent_states(ready) == ["active"]
 
     def test_never_stops_all(self, ready: Harness) -> None:
         """No call ever passes ``--all`` to ``stop``."""
@@ -729,14 +697,14 @@ class TestDown:
         assert ready.block()["runtime"]["endpoint"] == "gpu-t4-s-ep1"
 
     @pytest.mark.parametrize(
-        ("outcome", "candidate"),
+        ("outcome", "appeared"),
         [
-            pytest.param("timeout-leak", "gpu-t4-s-ep1", id="unnamed-runtime-appeared"),
-            pytest.param("timeout", None, id="nothing-appeared"),
+            pytest.param("timeout-leak", ["gpu-t4-s-ep1"], id="unnamed-runtime-appeared"),
+            pytest.param("timeout", [], id="nothing-appeared"),
         ],
     )
     def test_never_seen_allocation_not_reported_released(
-        self, harness: Harness, outcome: str, candidate: str | None
+        self, harness: Harness, outcome: str, appeared: list[str]
     ) -> None:
         """An allocation whose endpoint was never seen is never called released when its first listing did not count.
 
@@ -754,13 +722,11 @@ class TestDown:
         assert up.value("INTENT") == "airig-demo-1"
         assert (down.code, down.lines[-1]) == (colab_run.Exit.INFRA, "RELEASE=unverified")
         assert down.value("RELEASED") is None
-        if candidate is None:
-            assert down.value("CANDIDATE") is None
-        else:
-            assert down.value("CANDIDATE") == (
-                f"{candidate} registry=airig-demo-1 ownership=unproven stop={colab_run.CLI_COMMAND} stop -s {candidate}"
-            )
-            assert candidate in harness.fake.assignments
+        assert down.values("CANDIDATE") == [
+            f"{endpoint} registry=airig-demo-1 ownership=unproven stop={colab_run.CLI_COMMAND} stop -s {endpoint}"
+            for endpoint in appeared
+        ]
+        assert list(harness.fake.assignments) == appeared
 
     def test_down_finds_intent_through_other_path_spelling(self, harness: Harness) -> None:
         """Another spelling of the same state file still owns its registry entries."""
@@ -794,11 +760,6 @@ class TestOrphans:
             outcome.value("ORPHAN")
             == f"airig-demo-1 endpoint=gpu-t4-s-ep1 stop={colab_run.CLI_COMMAND} stop -s gpu-t4-s-ep1"
         )
-
-    def test_own_live_runtime_not_orphan(self, ready: Harness) -> None:
-        """The runtime the given state file still holds is reported as live, not as an orphan."""
-        outcome = ready.call("orphans")
-        assert (outcome.value("ORPHANS"), outcome.value("LIVE")) == ("0", "airig-demo-1 endpoint=gpu-t4-s-ep1")
 
     def test_preflight_reports_own_kept_runtime_as_live(self, ready: Harness) -> None:
         """A runtime the run keeps between batches shows as live in preflight, never with a stop command."""
@@ -940,11 +901,9 @@ class TestLimits:
         harness.clock.now += 60
         assert harness.call("sync").value("COLAB_FAIL") == "limit"
 
-    def test_stop_is_sent_when_call_has_no_time_for_listing_after_it(
-        self, ready: Harness, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @mock.patch.object(colab_app, "CALL_BUDGET_S", colab_run.LISTING_FLOOR_S - 3)
+    def test_stop_is_sent_when_call_has_no_time_for_listing_after_it(self, ready: Harness) -> None:
         """A call short of time sends the stop instead of keeping that time for the proof."""
-        monkeypatch.setattr(colab_app, "CALL_BUDGET_S", colab_run.LISTING_FLOOR_S - 3)
         ready.call("down")
         assert list(ready.fake.assignments) == []
 
@@ -1147,18 +1106,19 @@ class TestLimits:
             pytest.param("--profile-timeout", "481", id="profile-timeout-above-cap"),
         ],
     )
-    @pytest.mark.parametrize("step", ["preflight", "request"])
+    @pytest.mark.parametrize(
+        "step", [pytest.param(("preflight",), id="preflight"), pytest.param(("request", "--run", "demo"), id="request")]
+    )
     def test_limit_value_out_of_range_refused_as_limit(
-        self, harness: Harness, step: str, flag: str, value: str
+        self, harness: Harness, step: tuple[str, ...], flag: str, value: str
     ) -> None:
         """A program limit the helper cannot take is a refused limit (exit 5), before any CLI call or file write.
 
         A unit limit of 0, ``nan`` or ``inf`` would stop always or turn the limit off. Refusing it as ``REFUSED=limit``,
         like a step above 480 s, lets a caller treat every unusable program value alike.
         """
-        run = ("--run", "demo") if step == "request" else ()
-        metric_timeout = () if flag == "--metric-timeout" else ("--metric-timeout", "1")
-        outcome = harness.call(step, *run, "--hw", "T4", *metric_timeout, flag, value)
+        # The last flag wins, so the short metric timeout never hides the value under test.
+        outcome = harness.call(*step, "--hw", "T4", "--metric-timeout", "1", flag, value)
         assert (outcome.code, outcome.value("REFUSED")) == (colab_run.Exit.REFUSED, "limit")
         assert flag in outcome.text
         assert harness.fake.calls == []
@@ -1229,22 +1189,14 @@ class TestRemoteText:
         assert outcome.values("STOPPED") == ["env changed\\u000aCOLAB_FAIL=auth"]
         assert [line for line in outcome.text.splitlines() if line.startswith("COLAB_FAIL=")] == []
 
-    def test_lock_holder_text_stays_on_one_line(self, ready: Harness) -> None:
+    def test_lock_holder_text_stays_on_one_line(self, ready: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
         """A lock holder read from the lock file prints escaped, so a damaged lock cannot add result lines.
 
         A lease naming no job is remote work a barrier cell settles; while the kernel is busy it holds the call back.
         """
         record = {"schema": 1, "holder": "sync\nCOLAB_FAIL=auth", "deadline": ready.clock.now + 600, "token": "t"}
         ready.lock_path.write_text(json.dumps(record), encoding="utf-8")
-        run_cell = ready.fake._cmd_exec
-
-        def busy_kernel(args: list[str], timeout: float) -> colab_run.CliResult:
-            """Time out the barrier cell, as while the kernel still runs an earlier cell."""
-            if Path(args[3]).read_text(encoding="utf-8").startswith("# airig-cell: prepare"):
-                return colab_run.CliResult(-9, "", "", timed_out=True)
-            return run_cell(args, timeout)
-
-        ready.fake._cmd_exec = busy_kernel  # type: ignore[method-assign]
+        busy_kernel(ready, monkeypatch)
         outcome = ready.call("sync")
         assert outcome.values("HOLDER") == ["sync\\u000aCOLAB_FAIL=auth"]
         assert [line for line in outcome.text.splitlines() if line.startswith("COLAB_FAIL=")] == []

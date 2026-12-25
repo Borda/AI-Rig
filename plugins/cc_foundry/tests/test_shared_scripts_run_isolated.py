@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from _limits import HANG_LIMIT
 
 _ROOT = Path(__file__).resolve().parents[3]
 _PROPAGATE = _ROOT / "plugins/cc_foundry/bin/propagate_shared.py"
@@ -93,7 +94,9 @@ def test_shared_script_starts_with_isolated_python(script: Path, tmp_path: Path)
         tmp_path: Empty working directory outside the checkout.
     """
     args, returncode = _NO_OPS.get(script.stem, (("--help",), 0))
-    result = subprocess.run([sys.executable, "-I", str(script), *args], cwd=tmp_path, capture_output=True, timeout=30)
+    result = subprocess.run(
+        [sys.executable, "-I", str(script), *args], cwd=tmp_path, capture_output=True, timeout=HANG_LIMIT
+    )
     output = (result.stdout + result.stderr).decode("utf-8", errors="replace")
     assert "ModuleNotFoundError" not in output, output
     assert result.returncode == returncode, output
@@ -148,7 +151,7 @@ def test_shared_script_emits_utf8_in_isolated_mode(
         cwd=tmp_path,
         env={**os.environ, "LC_ALL": "C", "PYTHONIOENCODING": "utf-8"},
         capture_output=True,
-        timeout=30,
+        timeout=HANG_LIMIT,
     )
     assert result.returncode == returncode, result.stderr
     assert expected.encode("utf-8") in getattr(result, stream)

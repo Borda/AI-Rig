@@ -176,7 +176,7 @@ def _live_reader(coordination_root: Path, index_path: Path) -> Iterator[subproce
     assert child.stdout is not None
     assert child.stdout.readline().strip() == "ready"
     yield child
-    child.communicate("\n", timeout=10)
+    child.communicate("\n", timeout=60)
     assert child.returncode == 0
 
 

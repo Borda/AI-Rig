@@ -34,7 +34,6 @@ because the hook itself reads real git state and the six setup commands dominate
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import io
 import json
 import os
@@ -50,7 +49,7 @@ from typing import NamedTuple
 from unittest import mock
 
 import pytest
-from _scan_helpers import index_path_for, run_scan
+from _scan_helpers import index_path_for, load_script, run_scan
 
 _HOOKS = Path(__file__).parent.parent.parent / "hooks"
 _INJECT = _HOOKS / "inject-preamble.py"
@@ -59,11 +58,7 @@ _SEED = _HOOKS / "seed-session.py"
 _SKILL = _HOOKS / "log-skill-start.py"
 _TOOL_HOOK = _HOOKS / "log-tool-use.py"
 
-_INJECT_SPEC = importlib.util.spec_from_file_location("codemap_inject_preamble", _INJECT)
-assert _INJECT_SPEC
-assert _INJECT_SPEC.loader
-_INJECT_MODULE = importlib.util.module_from_spec(_INJECT_SPEC)
-_INJECT_SPEC.loader.exec_module(_INJECT_MODULE)
+_INJECT_MODULE = load_script(_INJECT, "codemap_inject_preamble")
 
 
 def _load_scanner_module():
@@ -1614,7 +1609,7 @@ def _edit_source(repo: Path, path: Path, content: str) -> None:
 
 def _edit_input(repo: Path, path: Path, content: str) -> None:
     """Rewrite the consumed input file."""
-    path.write_text(content + "\n")
+    path.write_text(content + "\n", encoding="utf-8")
 
 
 def _delete_input(repo: Path, path: Path, content: str) -> None:

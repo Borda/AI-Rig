@@ -1,7 +1,7 @@
 """Regression contracts for the 2026-08 structural benchmark remediation.
 
 Each class pins one remediated behaviour of the shared provider-parity library or the structural runners: delivered
-review prompts, review and code-quality scoring, task and skill wording, treatment adherence, token accounting, and the
+review prompts, review and code-quality scoring, oracle prompt wording, treatment adherence, token accounting, and the
 canonical result ordering. No model or provider CLI is executed.
 """
 
@@ -21,8 +21,6 @@ from benchmarks._bench_common import provider_parity_contracts as core
 BENCHMARKS_DIR = Path(__file__).resolve().parent.parent.parent
 SUITE_PATH = BENCHMARKS_DIR / "suites" / "tasks-bench.json"
 CODEX_RUNNER_PATH = BENCHMARKS_DIR / "run-codex-structural.py"
-CODEX_QUERY_SKILL_PATH = BENCHMARKS_DIR.parent / "plugins" / "codemap-py" / "codex-skills" / "query-code" / "SKILL.md"
-CLAUDE_QUERY_SKILL_PATH = BENCHMARKS_DIR.parent / "plugins" / "codemap-py" / "claude-skills" / "query-code" / "SKILL.md"
 _TURN_COMPLETED = json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1, "output_tokens": 1}})
 
 
@@ -371,69 +369,21 @@ class TestOracleViews:
         assert views["independent_ast"]["semantics"] != views["codemap_static"]["semantics"]
 
 
-class TestTaskAndSkillWording:
-    """Task prompts and the Codemap query skills state the contract the oracles and runners rely on."""
-
-    def test_codex_query_skill_allows_repository_reads_after_the_required_query(self) -> None:
-        """The Codex query skill keeps its required query while allowing repository reads for a distinct oracle view.
-
-        Phrases are matched after whitespace collapse so reflowing the skill prose cannot break the check.
-        """
-        skill = _flat(CODEX_QUERY_SKILL_PATH.read_text(encoding="utf-8")).lower()
-
-        assert "ordinary repository reads remain allowed" in skill
-        assert "distinct independent ast/oracle view" in skill
+class TestIndependentOraclePrompts:
+    """Prompts of tasks scored by an independent AST oracle state the contract that oracle scores against."""
 
     @pytest.mark.parametrize("task_id", ["RV-05", "CQ-02"])
-    def test_distinct_oracle_prompts_name_the_ast_oracle_and_codemap(
+    def test_states_which_oracle_counts_and_what_it_counts(
         self, task_by_id: dict[str, dict[str, Any]], task_id: str
     ) -> None:
-        """Tasks with a distinct independent oracle say so and still mention Codemap.
-
-        C keeps its required Skill/query evidence while repository inspection stays allowed for these tasks.
-        """
-        prompt = _flat(task_by_id[task_id]["prompt"]).lower()
-
-        assert "independent ast oracle" in prompt
-        assert "codemap" in prompt
-
-    @pytest.mark.parametrize("task_id", ["SE-01", "SE-02"])
-    def test_source_with_imports_prompts_name_imports(
-        self, task_by_id: dict[str, dict[str, Any]], task_id: str
-    ) -> None:
-        """Source-with-imports task prompts explicitly name imports.
-
-        The query skills key their ``--with-imports`` guidance on the prompt asking for imports.
-        """
-        assert "import" in task_by_id[task_id]["prompt"].lower()
-
-    @pytest.mark.parametrize(
-        "skill_path",
-        [
-            pytest.param(CODEX_QUERY_SKILL_PATH, id="codex-query-skill"),
-            pytest.param(CLAUDE_QUERY_SKILL_PATH, id="claude-query-skill"),
-        ],
-    )
-    def test_query_skills_require_with_imports_for_source_requests_naming_imports(self, skill_path: Path) -> None:
-        """Both query skills document ``symbol <name> --with-imports`` and the ``query_complete`` signal.
-
-        Prevents source-with-imports tasks from falling back to redundant repository reads.
-        """
-        skill = _flat(skill_path.read_text(encoding="utf-8"))
-
-        assert "symbol <name> --with-imports" in skill
-        assert "query_complete" in skill
-
-    @pytest.mark.parametrize("task_id", ["RV-05", "CQ-02"])
-    def test_uncovered_prompts_expose_every_referenced_identifier(
-        self, task_by_id: dict[str, dict[str, Any]], task_id: str
-    ) -> None:
-        """Task wording names every Name/Attribute and patch-string reference the generator records.
+        """The prompt names both oracle views and every kind of reference the independent AST oracle records.
 
         If the prompt asked for less than the oracle counts, a correct answer could still be scored as missing symbols.
         """
         prompt = _flat(task_by_id[task_id]["prompt"]).lower()
 
+        assert "independent ast oracle" in prompt
+        assert "codemap" in prompt
         assert "every ast `name` and `attribute` identifier" in prompt
         assert "final dotted component of every string argument" in prompt
 

@@ -8,11 +8,9 @@ import os
 import sys
 import time
 from pathlib import Path
+from unittest import mock
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).parents[1] / "bin"))
-
 from _jobs import cli, journal, ledger
 from _jobs.model import JobsError
 
@@ -104,14 +102,9 @@ def test_client_that_cannot_run_is_kept_and_still_raises(tmp_path: Path) -> None
     assert (call["argv"], call["error"], call["detail"]) == (["modal", "app", "list"], "JobsError", "modal cannot run")
 
 
-def test_crash_leaves_traceback(tmp_path: Path, monkeypatch, capsys) -> None:
+@mock.patch.dict(cli._COMMANDS, {"status": mock.Mock(side_effect=RuntimeError("boom"))})
+def test_crash_leaves_traceback(tmp_path: Path) -> None:
     """An error no branch expects keeps its whole trace and still propagates."""
-
-    def broken(args, ctx):
-        raise RuntimeError("boom")
-
-    monkeypatch.setitem(cli._COMMANDS, "status", broken)
-
     with pytest.raises(RuntimeError):
         cli.run(["status"], context(tmp_path))
 
@@ -165,6 +158,17 @@ def test_journal_that_cannot_be_written_never_ends_command(tmp_path: Path, capsy
     assert cli.run(["status"], ctx) == 0
 
 
+def test_value_after_key_option_word_is_masked(tmp_path: Path) -> None:
+    """A command line keeps each word apart, and the word after a key option is the value."""
+    journal.Journal(tmp_path, "quote", {}).add("start", argv=["quote", "--api-key", "dXNlcjpwYXNz", "--gpu", "T4"])
+
+    assert events(tmp_path)[0]["argv"] == ["quote", "--api-key", "[REDACTED]", "--gpu", "T4"]
+
+
+#: The keys, and the readable parts of keys, that the texts below hold.
+_PLANTED = ("planted-secret", "abcdefghij", "cGxhbnRl", "value", "abcdefgh12345678", "dXNlcjpwYXNz")
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -173,37 +177,10 @@ def test_journal_that_cannot_be_written_never_ends_command(tmp_path: Path, capsy
         pytest.param('{"api_key": "abcdefgh12345678"}', id="json-field"),
         pytest.param("key rpa_ABCDEFGH12345678 refused", id="prefixed-key"),
         pytest.param("saw abcdefgh12345678abcdefgh12345678abcdefgh", id="long-run"),
-    ],
-)
-def test_key_shapes_never_reach_journal(text: str) -> None:
-    """Whatever carries it, the key itself is masked."""
-    assert "abcdefgh12345678" not in journal.mask(text, {}).lower()
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
         pytest.param("Authorization: Basic dXNlcjpwYXNz", id="basic-authorization"),
         pytest.param("run --api-key dXNlcjpwYXNz now", id="key-as-next-word"),
         pytest.param('{\\"api_key\\": \\"dXNlcjpwYXNz\\"}', id="escaped-json"),
         pytest.param("token sk-proj-ab12-cd34_ef56-dXNlcjpwYXNz", id="key-in-short-parts"),
-    ],
-)
-def test_more_key_forms_are_masked(text: str) -> None:
-    """A key written with an authorization scheme, a space, escaped quotes or dashes never reaches the file."""
-    assert "dXNlcjpwYXNz" not in journal.mask(text, {})
-
-
-def test_value_after_key_option_word_is_masked(tmp_path: Path) -> None:
-    """A command line keeps each word apart, and the word after a key option is the value."""
-    journal.Journal(tmp_path, "quote", {}).add("start", argv=["quote", "--api-key", "dXNlcjpwYXNz", "--gpu", "T4"])
-
-    assert events(tmp_path)[0]["argv"] == ["quote", "--api-key", "[REDACTED]", "--gpu", "T4"]
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
         pytest.param("hf_" + "abcdefghijklmnopqrstuvwxyzABCDEFGH", id="token-without-digit"),
         pytest.param("token=planted-secret\\value", id="backslash-inside"),
         pytest.param("token=basic-planted-secret", id="starts-like-scheme"),
@@ -231,12 +208,9 @@ def test_value_after_key_option_word_is_masked(tmp_path: Path) -> None:
 )
 def test_key_forms_are_masked(text: str) -> None:
     """Each way a key is written in an error text leaves none of it."""
-    shown = journal.mask(text, {})
+    shown = journal.mask(text, {}).lower()
 
-    assert "planted-secret" not in shown
-    assert "abcdefghij" not in shown
-    assert "cGxhbnRl" not in shown
-    assert "value" not in shown
+    assert [part for part in _PLANTED if part.lower() in shown] == []
 
 
 @pytest.mark.parametrize(
@@ -284,19 +258,22 @@ def test_credential_value_is_hidden_before_word_limit() -> None:
 @pytest.mark.parametrize(
     "text",
     [
-        pytest.param(" ".join(["-key" * 250] * 40), id="option-names"),
-        pytest.param(" ".join(["-" * 1000] * 400), id="dash-rules"),
-        pytest.param("basic fake " * 160_000, id="many-places"),
+        pytest.param(" ".join(["-key" * 250] * 400), id="option-names"),
+        pytest.param(" ".join(["-" * 1000] * 2400), id="dash-rules"),
+        pytest.param("basic fake " * 320_000, id="many-places"),
     ],
 )
 def test_long_text_is_read_in_usable_time(text: str) -> None:
-    """Text whose words all stay inside the limit takes a fraction of the bound, however much of it there is."""
-    began = time.perf_counter()
+    """Text whose words all stay inside the limit takes a fraction of the bound, however much of it there is.
+
+    The processor time of this process is measured, so a busy host does not count. Each case takes two to three seconds,
+    and takes more than the bound once the cause it stands for is back.
+    """
+    began = time.process_time()
 
     journal.mask(text, {})
 
-    # Far above what a slow host needs; each case took more than twice as long before its cause was removed.
-    assert time.perf_counter() - began < 5
+    assert time.process_time() - began < 30
 
 
 def test_label_value_spelled_like_scheme_is_masked() -> None:

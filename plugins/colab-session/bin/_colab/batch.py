@@ -95,7 +95,7 @@ def _check_resume(state: StateFile, cursor: BatchCursor) -> None:
         raise UsageError("the saved batch step is invalid", "ERROR=state")
     if step != "up" and (state.block.runtime is None or state.block.runtime.name != cursor.runtime):
         raise InfraFailure(Fail.RUNTIME_LOST, "the runtime saved for this batch is no longer held")
-    if step in ("setup", "job", "fetch") and _require_snapshot(state).id != cursor.snapshot:
+    if step in ("setup", "job", "fetch") and _require_snapshot(state.block).id != cursor.snapshot:
         raise UsageError("the snapshot saved for this batch is no longer deployed", "ERROR=batch-snapshot")
     outstanding = state.block.outstanding
     if cursor.job_id is not None and (outstanding is None or outstanding.job_id != cursor.job_id):

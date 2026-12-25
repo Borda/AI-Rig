@@ -5,12 +5,10 @@ each consumer (policy-sibling markers), and the three that run before ``run`` ca
 ``colab_call.py resolve-compute``. Prose phrases are matched on whitespace-collapsed text. The resolver blocks are
 executed from the skill text against the shipped helper copy on paths that never reach the network: no accelerator need,
 a TPU need (never local) with no Colab config directory in the fake home, or a required Colab with the same fake home.
-The skills use the helper for hardware discovery and omit the retired Colab MCP tools.
 """
 
 from __future__ import annotations
 
-import ast
 import json
 import os
 import re
@@ -26,8 +24,6 @@ from _research_text import flat
 
 _PLUGIN = Path(__file__).resolve().parents[2]
 _SKILLS = _PLUGIN / "skills"
-_DOCS = _PLUGIN.parents[1] / "docs"
-_HELPER = PROVIDER_HELPER
 #: These tests run the provider beside this plugin; an installed Research payload has no sibling source tree.
 pytestmark = pytest.mark.skipif(
     not PROVIDER_HELPER.is_file(), reason="colab-session source tree not beside this plugin"
@@ -42,18 +38,6 @@ _RULE = (
 _CONSUMERS = ("run", "plan", "sweep", "judge")
 _BLOCK_OWNERS = ("plan", "sweep", "judge")
 _SUBSTITUTED_BLOCKS = ("plan", "sweep")
-_PROGRAM_KEYS = (
-    "accelerator",
-    "colab_auto",
-    "colab_wait_minutes",
-    "colab_setup",
-    "colab_setup_timeout_sec",
-    "colab_env_file",
-    "colab_keep_runtime",
-    "colab_max_units",
-    "colab_max_runtime_minutes",
-)
-_MCP_TOKENS = ("colab-mcp", "colab_mcp", "mcp__colab", "runtime_execute_code")
 _FENCE = re.compile(r"^```bash\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 _PLACEHOLDER_LINE = re.compile(r"^(?P<name>[A-Z_]+)='<[^'\n]*>'$", re.MULTILINE)
 
@@ -73,24 +57,6 @@ def _resolver_block(skill: str) -> str:
     found = _blocks(skill, 'colab_call.py" resolve-compute')
     assert len(found) == 1, f"{skill} must hold exactly one resolver block, found {len(found)}"
     return found[0]
-
-
-def _helper_lists() -> dict[str, tuple[str, ...]]:
-    """Read the helper's ``GPU_TYPES`` and ``TPU_TYPES`` lists without importing it."""
-    tree = ast.parse((_HELPER.parent / "_colab" / "constants.py").read_text(encoding="utf-8"))
-    lists: dict[str, tuple[str, ...]] = {}
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-            if node.targets[0].id in ("GPU_TYPES", "TPU_TYPES"):
-                lists[node.targets[0].id] = tuple(ast.literal_eval(node.value))
-    assert set(lists) == {"GPU_TYPES", "TPU_TYPES"}
-    return lists
-
-
-def _helper_hardware() -> tuple[str, ...]:
-    """Read the helper's GPU and TPU type lists without importing it."""
-    lists = _helper_lists()
-    return lists["GPU_TYPES"] + lists["TPU_TYPES"]
 
 
 def _write_judge_input(tmp_path: Path, session_id: str, config: dict) -> None:
@@ -170,23 +136,6 @@ def test_resolver_rule_sentence_is_identical_in_every_consumer(skill: str) -> No
     Colab required; a consumer that rewords it has drifted from the helper's rule.
     """
     assert _RULE in flat(_text(skill))
-
-
-@pytest.mark.parametrize("skill", _CONSUMERS)
-def test_every_consumer_names_resolver_subcommand(skill: str) -> None:
-    """Each of the four consumers names ``resolve-compute``, the one subcommand that decides the route."""
-    assert "resolve-compute" in _text(skill)
-
-
-@pytest.mark.parametrize("skill", _SUBSTITUTED_BLOCKS)
-def test_resolver_block_has_probe_timeout_and_placeholder_guard(skill: str) -> None:
-    """The block outlasts the 60 s availability probe and aborts on an unsubstituted placeholder."""
-    block = _resolver_block(skill)
-    timeouts = [int(value) for value in re.findall(r"# timeout: (\d+)", block)]
-    assert timeouts
-    assert timeouts[-1] >= 120000
-    assert "*'<'*'>'*)" in block
-    assert "exit 1" in block
 
 
 @pytest.mark.parametrize("skill", _BLOCK_OWNERS)
@@ -362,13 +311,6 @@ def test_plan_probe_block_reports_local_device(tmp_path: Path) -> None:
     assert re.search(r"^LOCAL_ACCEL=(none|cuda:\d+)$", done.stdout, re.MULTILINE)
 
 
-@pytest.mark.parametrize("key", _PROGRAM_KEYS)
-@pytest.mark.parametrize("skill", ["plan", "judge"])
-def test_plan_documents_and_judge_parses_every_program_key(skill: str, key: str) -> None:
-    """Plan documents each new program key and judge parses it, so run's R1 keys have both a writer and a reader."""
-    assert f"`{key}`" in flat(_text(skill))
-
-
 def test_plan_template_defaults_accelerator_to_none_and_drops_colab_hw() -> None:
     """The emitted Config block carries ``accelerator: none``; hardware lives in that key, not in ``colab_hw``."""
     text = _text("plan")
@@ -376,112 +318,6 @@ def test_plan_template_defaults_accelerator_to_none_and_drops_colab_hw() -> None
     config = template.split("## Config\n```yaml\n", 1)[1].split("```", 1)[0].splitlines()
     assert "accelerator: none" in config
     assert not any(line.startswith("colab_hw") for line in config)
-    assert "keep or omit `compute` using the P-P2 accelerator rule" in flat(template)
-
-
-def test_plan_sets_accelerator_only_after_failed_dry_run_or_user_ask() -> None:
-    """A keyword hint never sets the key: a dry-run that failed for lack of the device, or the user, does.
-
-    No local CUDA device alone is not that evidence: a misspelled guard also fails on a CPU host, and taking it for a
-    missing GPU would first surface the broken evaluator on a paid Colab batch.
-    """
-    text = flat(_text("plan"))
-    rule = next(line for line in _text("plan").splitlines() if line.startswith("**Accelerator rule**"))
-    assert "`tpu`" in rule.partition("in the goal")[0]
-    assert "only arms the device-lack check, never sets the key" in text
-    assert "When the family is unspecified, a `jax` hint means `gpu`" in text
-    assert "`LOCAL_ACCEL=none` plus a failure output that names the missing device" in text
-    assert "or any other failure → the failure question above" in text
-
-
-def test_accelerator_preserves_explicit_compute_across_writers() -> None:
-    """The proposal, dry-run recovery, sweep and final writer use one omission rule."""
-    lines = _text("plan").splitlines()
-    rule = next(line for line in lines if line.startswith("**Accelerator rule**"))
-    proposal = next(line for line in lines if line.startswith("compute:         local"))
-    recovery = next(line for line in lines if "On that evidence:" in line)
-    sweep = next(line for line in _text("sweep").splitlines() if "On either kind of device-lack evidence" in line)
-    assert "omit `compute` only if it is the template default `local`" in rule
-    assert "Keep every explicit `compute` value, including `local`, `docker` and `colab`" in rule
-    assert "by the accelerator rule below" in proposal
-    assert "apply the accelerator rule above to `compute`" in recovery
-    assert "apply plan's accelerator rule to `compute`" in sweep
-
-
-def test_sweep_writes_typed_compute_for_judge() -> None:
-    """The program passed to judge carries explicit Docker and local compute selections from S1."""
-    lines = _text("sweep").splitlines()
-    start = next(index for index, line in enumerate(lines) if line.startswith("### Step S2:"))
-    end = next(index for index, line in enumerate(lines) if line.startswith("### Step S3:"))
-    typed_compute = "`--compute=local|docker|colab|jobs` → write the selected `compute` value into Config"
-    assert any(typed_compute in line for line in lines[start:end])
-
-
-def test_sweep_asks_nothing_and_requires_device_evidence() -> None:
-    """Sweep sets ``accelerator`` without a question, and only on the same evidence plan uses."""
-    text = flat(_text("sweep"))
-    assert "no question is asked" in text
-    assert "no S1 compute flag" in text
-    assert "`LOCAL_ACCEL=none`" in text
-    assert "the failure output names the missing device" in text
-
-
-@pytest.mark.parametrize("skill", ["plan", "sweep"])
-def test_tpu_device_error_counts_even_when_cuda_is_present(skill: str) -> None:
-    """A missing TPU or XLA backend is device evidence regardless of the local CUDA count."""
-    lines = _text(skill).splitlines()
-    tpu = next((line for line in lines if "TPU or XLA backend error" in line), "")
-    assert "regardless of `LOCAL_ACCEL`" in tpu
-    assert "`tpu`" in tpu
-
-
-@pytest.mark.parametrize(
-    ("skill", "phrase"),
-    [
-        pytest.param("plan", "evaluator dry-run skipped (compute resolves to Colab", id="plan"),
-        pytest.param("sweep", "evaluator dry-run skipped (compute resolves to Colab)", id="sweep"),
-        pytest.param("judge", "Validation skipped (compute resolves to Colab", id="judge"),
-    ],
-)
-def test_colab_route_skips_local_dry_run_and_says_so(skill: str, phrase: str) -> None:
-    """When the route is Colab the local dry-run of metric and guard commands is skipped, with a printed notice."""
-    assert phrase in flat(_text(skill))
-
-
-def test_judge_report_shows_accelerator_route_and_colab_keys() -> None:
-    """Judge's report and terminal summary show the accelerator, the resolved route and the Colab keys."""
-    text = _text("judge")
-    report = text.split("### Compute", 1)[1].split("### Methodology Review", 1)[0]
-    assert all(label in report for label in ("Accelerator:", "Route:", "Colab keys:", "Warning:"))
-    assert any(line.startswith("Compute:") and "accelerator" in line for line in text.splitlines())
-
-
-def test_research_skills_omit_copied_hardware_lists() -> None:
-    """No Research skill or sidecar restates the helper's complete hardware inventory."""
-    expected = set(_helper_hardware())
-    offenders = [
-        path.relative_to(_SKILLS).as_posix()
-        for path in sorted(_SKILLS.rglob("*.md"))
-        if expected <= set(re.findall(r"\b\w+\b", path.read_text(encoding="utf-8")))
-    ]
-    assert offenders == []
-    assert "colab_call.py hardware" in _text("plan")
-    assert "colab_call.py hardware" in _text("sweep")
-    assert "--colab[=<hardware>]" in _text("sweep").split("---", 2)[1]
-
-
-def test_research_skills_name_no_colab_mcp_tool() -> None:
-    """No research skill or mode file names the retired Colab MCP server or its tools.
-
-    Colab runs go through the helper; a leftover tool name would send the model to a server that is no longer
-    registered.
-    """
-    offenders = {
-        path.relative_to(_SKILLS).as_posix(): [token for token in _MCP_TOKENS if token in text]
-        for path in sorted(_SKILLS.rglob("*.md"))
-        if (text := path.read_text(encoding="utf-8")) and any(token in text for token in _MCP_TOKENS)
-    }
-    assert offenders == {}
 
 
 @pytest.mark.parametrize("skill", _SUBSTITUTED_BLOCKS)
@@ -498,12 +334,6 @@ def test_resolver_block_refuses_value_outside_closed_set(skill: str, name: str, 
     assert done.returncode == 1, (done.stdout, done.stderr)
     assert "! BLOCKED" in done.stdout
     assert not any(line.startswith(("COMPUTE=", "USAGE=")) for line in _lines(done))
-
-
-@pytest.mark.parametrize("skill", _SUBSTITUTED_BLOCKS)
-def test_substitution_takes_closed_set_values_only(skill: str) -> None:
-    """Each placeholder sentence tells the model to substitute closed-set values, never the program's raw text."""
-    assert "never raw program text" in flat(_text(skill))
 
 
 _CAPTURE_STUB = """python() {
@@ -597,47 +427,6 @@ def test_run_and_judge_pass_identical_program_inputs(config: dict, tmp_path: Pat
     )
 
 
-@pytest.mark.parametrize("skill", ["run", "judge"])
-def test_resolver_consumers_show_ignored_preference(skill: str) -> None:
-    """A preference the resolver rejected is visible alongside the hardware it actually resolved."""
-    line = next(line for line in _text(skill).splitlines() if "COLAB_HW_IGNORED=<hw> accelerator=<family>" in line)
-    assert "use the resolved `HW=`" in line
-
-
-@pytest.mark.parametrize("skill", _SUBSTITUTED_BLOCKS)
-def test_default_route_skips_resolver_block(skill: str) -> None:
-    """No accelerator and no Colab compute resolve without the resolver block, which takes substituted values.
-
-    A substituted block never matches its manifest entry, so running it on the default path adds a permission prompt.
-    """
-    assert "Skip the block when `accelerator` is `none` and `compute` is not `colab`" in flat(_text(skill))
-
-
-def test_judge_colab_checks_match_run_admission() -> None:
-    """Judge blocks invalid route inputs and required Colab refusals before any evaluator commands run."""
-    lines = _text("judge").splitlines()
-    rows = {line.split("|")[1].strip(): line for line in lines if line.startswith("| C1")}
-    assert "`CONFIG_ERROR=`" in rows["C10"]
-    assert "`CONFIG_WARNING=`" in rows["C10"]
-    resolution = next(line for line in lines if line.startswith("On success, read `COMPUTE=`"))
-    assert "`USAGE=error` (including unknown hardware)" in resolution
-    assert "`AVAILABLE=0` for required Colab" in resolution
-    assert "add a `critical` finding that run stops at R2" in resolution
-    assert "both commands as `not run (compute refused)`" in resolution
-
-
-def test_judge_uses_config_verdict_for_hardware_admission() -> None:
-    """The unconditional audit takes compute and hardware findings from the static config check."""
-    text = _text("judge")
-    audit = next(line for line in text.splitlines() if line.startswith("| C11 |"))
-    assert "`CONFIG_ERROR=`" in audit
-    assert "J2" in audit
-    assert "known set" not in audit
-    assert "Skip the resolver and both evaluator commands" not in text
-    assert 'case "$ACCELERATOR"' not in _resolver_block("judge")
-    assert 'case "$PREFERRED_HW"' not in _resolver_block("judge")
-
-
 @pytest.mark.skipif(not _BASH or not shutil.which("jq"), reason="compute blocks require Bash and jq")
 @pytest.mark.parametrize("skip", ["true", "false"])
 def test_judge_audits_config_with_or_without_execution(tmp_path: Path, skip: str) -> None:
@@ -715,54 +504,6 @@ def test_judge_route_reports_shared_resolver_verdict(tmp_path: Path, config: dic
 
 
 @pytest.mark.parametrize("skill", _BLOCK_OWNERS)
-def test_automatic_transport_failure_continues_local_validation(skill: str) -> None:
-    """After the retry, an automatic route has the same warning and local dry-run in every pre-run skill."""
-    assert (
-        "On an automatic route, if the resolver still fails with a transport error or timeout, "
-        "print one `WARNING=` naming the failure and continue the local dry-run."
-    ) in flat(_text(skill))
-
-
-@pytest.mark.parametrize(
-    "relative",
-    ["run/modes/colab-setup.md", "judge/SKILL.md", "plan/SKILL.md", "sweep/SKILL.md"],
-)
-def test_colab_consumers_omit_retired_setup_mode(relative: str) -> None:
-    """Colab consumers omit the retired setup key, argument and result line."""
-    lines = (_SKILLS / relative).read_text(encoding="utf-8").splitlines()
-    retired = ("colab_setup_mode", "--setup-mode", "SETUP_SCOPE")
-    assert not any(token in line for token in retired for line in lines)
-
-
-@pytest.mark.skipif(not _DOCS.is_dir(), reason="repository docs not shipped with research plugin")
-def test_llms_index_links_colab_session_setup_and_run_docs() -> None:
-    """An LLM can find the standalone setup and run instructions through the documentation index."""
-    lines = (_DOCS / "llms.txt").read_text(encoding="utf-8").splitlines()
-    start = lines.index("## Documentation")
-    end = lines.index("## Runtime guides", start)
-    link = "[colab-session](https://borda.github.io/AI-Rig/colab-session/)"
-    assert any(line.startswith(f"- {link}") for line in lines[start:end])
-    assert (_DOCS / "colab-session.md").is_file()
-
-
-def test_run_warns_once_and_omits_retired_setup_mode_from_config() -> None:
-    """R1 warns about legacy input once and keeps the key out of the config template."""
-    lines = _text("run").splitlines()
-    (warning,) = (line for line in lines if "colab_setup_mode" in line)
-    assert "print once: `⚠ colab_setup_mode is retired — setup runs after every sync`" in warning
-    assert "colab_setup_mode" not in warning.split("If the program sets")[0]
-    assert not any("--setup-mode" in line or "SETUP_SCOPE" in line for line in lines)
-
-
-@pytest.mark.parametrize("skill", _BLOCK_OWNERS)
-def test_resolver_termination_repeats_same_block(skill: str) -> None:
-    """A terminated resolver is replayed like a Bash timeout instead of becoming an unresolved route."""
-    line = next(line for line in _text(skill).splitlines() if "NEXT=harvest-once" in line)
-    assert "Bash timeout kill with no output" in line
-    assert "run the same resolver block once more before handling failure" in line
-
-
-@pytest.mark.parametrize("skill", _BLOCK_OWNERS)
 def test_resolver_next_is_handled_inside_consumer(skill: str) -> None:
     """Plan, judge and sweep handle the resolver's ``NEXT=`` themselves and never run the campaign's release step.
 
@@ -774,19 +515,6 @@ def test_resolver_next_is_handled_inside_consumer(skill: str) -> None:
     assert "holds nothing" in line
     assert "never run `down` or a release step" in line
     assert "every other `NEXT=`" in line
-
-
-def test_explicit_local_compute_with_accelerator_turns_automatic_colab_off() -> None:
-    """A user who confirmed ``compute: local`` keeps it: the program also gets ``colab_auto: false``.
-
-    Resolvers read a ``local`` equal to the template default as no choice, so without the key the accelerator rule would
-    route to Colab and ask for approval.
-    """
-    lines = _text("plan").splitlines()
-    rule = next(line for line in lines if line.startswith("**Accelerator rule**"))
-    writer = next(line for line in lines if line.startswith("Write file using canonical template"))
-    assert "explicitly selected `compute: local` with an accelerator also writes `colab_auto: false`" in rule
-    assert "`colab_auto: false` for an explicit `compute: local`" in writer
 
 
 def test_sweep_stop_message_distinguishes_invalid_and_unavailable_hardware(tmp_path: Path) -> None:
@@ -816,3 +544,50 @@ def test_crashed_config_check_cannot_admit_compute(tmp_path: Path) -> None:
     assert resolved.returncode != 0
     assert not capture.exists()
     assert "BLOCKED" in resolved.stdout
+
+
+@pytest.mark.parametrize(
+    ("skill", "sentence"),
+    [
+        pytest.param("plan", "only arms the device-lack check, never sets the key", id="plan-keyword-is-no-evidence"),
+        pytest.param(
+            "plan",
+            "`LOCAL_ACCEL=none` plus a failure output that names the missing device",
+            id="plan-device-evidence",
+        ),
+        pytest.param(
+            "plan",
+            "Keep every explicit `compute` value, including `local`, `docker` and `colab`",
+            id="plan-keeps-explicit-compute",
+        ),
+        pytest.param(
+            "plan",
+            "explicitly selected `compute: local` with an accelerator also writes `colab_auto: false`",
+            id="plan-explicit-local-turns-automatic-colab-off",
+        ),
+        pytest.param("plan", "apply the accelerator rule above to `compute`", id="plan-recovery-uses-rule"),
+        pytest.param("plan", "never raw program text", id="plan-substitutes-closed-set-values"),
+        pytest.param("sweep", "applies only when no S1 compute flag", id="sweep-typed-flag-beats-evidence"),
+        pytest.param(
+            "sweep",
+            "`LOCAL_ACCEL=none` and the failure output names the missing device",
+            id="sweep-device-evidence",
+        ),
+        pytest.param("sweep", "apply plan's accelerator rule to `compute`", id="sweep-uses-plan-rule"),
+        pytest.param(
+            "sweep",
+            "`--compute=local|docker|colab|jobs` → write the selected `compute` value into Config",
+            id="sweep-writes-typed-compute",
+        ),
+        pytest.param("sweep", "never raw program text", id="sweep-substitutes-closed-set-values"),
+        pytest.param("judge", "add a `critical` finding that run stops at R2", id="judge-blocks-refused-route"),
+        pytest.param("judge", "both commands as `not run (compute refused)`", id="judge-runs-nothing-when-refused"),
+    ],
+)
+def test_skill_states_paid_route_rule(skill: str, sentence: str) -> None:
+    """A program reaches paid Colab only on device evidence or an explicit choice, and no raw program text gets there.
+
+    Only the model reads these sentences, so no block can prove them. Losing one would start a paid route nobody chose,
+    override a typed ``compute``, or paste untrusted program text into a shell block.
+    """
+    assert sentence in flat(_text(skill))

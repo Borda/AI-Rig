@@ -96,7 +96,7 @@ printf 'REPORT_DIR=%s\nPR_HEAD_SHA=%s\n' "$REPORT_DIR" "$PR_HEAD_SHA"
 IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}" 2>/dev/null || CLEAN_ARGS=""
 IFS= read -r SNAP_DIR < "${TMPDIR:-/tmp}/oss-review-snap-dir-${CSID}" 2>/dev/null || SNAP_DIR=""
 _PR_URL=$(jq -r '.url // empty' "$SNAP_DIR/pr-meta.json" 2>/dev/null)
-python -I "$PLUGIN_ROOT/bin/gap_emit.py" prepare --kind review --dir "$REPORT_DIR" --plugin-root "$PLUGIN_ROOT" --pr "$CLEAN_ARGS" --pr-url "$_PR_URL" --head-file "$REPORT_DIR/head-sha.txt"  # timeout: 15000
+python -I "$PLUGIN_ROOT/bin/gap_emit.py" prepare --kind review --dir "$REPORT_DIR" --plugin-root "$PLUGIN_ROOT" --pr "$CLEAN_ARGS" --pr-url "$_PR_URL" --head-file "$REPORT_DIR/head-sha.txt"  # timeout: 105000
 IFS= read -r _OSS_SHARED < "${TMPDIR:-/tmp}/review-oss-shared-${CSID}" 2>/dev/null || _OSS_SHARED=""
 cat "$_OSS_SHARED/gap-emission.md" 2>/dev/null || echo "⚠ gap-emission.md absent — record no gap ledger this run"
 ```
@@ -152,7 +152,7 @@ For a confirmed duplicate, link the exact earlier PR and solved issue in `Summar
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r REPORT_DIR < "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" 2>/dev/null || REPORT_DIR=""
-python -I "$PLUGIN_ROOT/bin/gap_emit.py" append --dir "$REPORT_DIR"  # timeout: 15000
+python -I "$PLUGIN_ROOT/bin/gap_emit.py" append --dir "$REPORT_DIR"  # timeout: 105000
 ```
 
 Run the terminal release in `modes/post-agent.md` Step 5, including its carry check for a fill-gaps run. Only after release succeeds, jump straight to Step 5b's print sequence and Step 7's gate.

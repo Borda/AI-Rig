@@ -174,14 +174,12 @@ class TestMainCLI:
         assert message in captured.err
 
     @mock.patch.object(ces, "MAX_STDIN_CHARS", 32)
-    def test_oversized_stdin_exits_two(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
+    @mock.patch("sys.stdin", new_callable=lambda: io.StringIO('{"n": 8, "statistic": 36.0, "pad": "%s"}' % ("x" * 64)))
+    def test_oversized_stdin_exits_two(self, stdin: io.StringIO, capsys: pytest.CaptureFixture[str]) -> None:
         """Stdin longer than the cap → exit 2 before parsing, so a runaway producer cannot exhaust memory.
 
         The payload here is valid JSON padded past a lowered cap: the size check, not the parser, must reject it.
         """
-        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"n": 8, "statistic": 36.0, "pad": "x" * 64})))
         exit_code = ces.main([])
         captured = capsys.readouterr()
         assert exit_code == 2

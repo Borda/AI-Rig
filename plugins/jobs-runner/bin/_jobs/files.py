@@ -236,52 +236,22 @@ def _unsendable(root: Path, name: str, modes: dict[str, int]) -> tuple[str, str]
     return None
 
 
-def pack(root: Path, paths: list[str], include_untracked: bool = False) -> Upload:
-    """Archive the files git tracks under ``paths``, as they are on disk now.
+def _covers(item: str, name: str) -> bool:
+    """Say whether a listed file is, or lies below, an upload path asked for by name."""
+    return name == item or name.startswith(f"{item}/")
 
-    With ``include_untracked`` the files git does not track and does not ignore go too. Either way ``untracked`` names
-    them, so the approval question can say what was sent or left behind.
+
+def _unmatched(wanted: list[str], names: list[str]) -> str | None:
+    """Return the first upload path asked for by name that no listed file belongs to, or None when each has one."""
+    return next((item for item in wanted if item != "." and not any(_covers(item, name) for name in names)), None)
+
+
+def _archive(root: Path, names: list[str], modes: dict[str, int]) -> tuple[bytes, int]:
+    """Return a tar of the named files, each judged again as it is read, and their total size.
 
     Raises:
-        JobsError: Nothing is listed, a named file cannot be sent, or the total is too large. In a whole-checkout
-            upload an entry that cannot be sent is left out and named instead.
+        JobsError: One of them cannot be sent, or the total is too large.
     """
-    wanted = [upload_path(item) for item in paths]
-    names = [name for name in _listed(root, wanted) if (root / name).exists() or (root / name).is_symlink()]
-    modes = _modes(root, wanted)
-    skipped: list[str] = []
-    if "." in wanted:
-        names = [name for name in names if not name.startswith(RUNTIME_DIRS)]
-        # One link, submodule or credential file must not refuse the whole checkout; a path asked for by name does.
-        named = [item for item in wanted if item != "."]
-        skipped = [
-            name
-            for name in names
-            if _unsendable(root, name, modes) and not any(name == item or name.startswith(f"{item}/") for item in named)
-        ]
-        names = [name for name in names if name not in skipped]
-    for item in wanted:
-        # A path asked for by name that nothing matches would run the job without a file the user named.
-        if item != "." and not any(name == item or name.startswith(f"{item.rstrip('/')}/") for name in names):
-            raise JobsError(
-                f"{_plain(item)} matches no file git tracks or lists; it is ignored, absent or in a runtime folder, "
-                "so it is not uploaded",
-                "REFUSED=file-path",
-            )
-    fresh = set(_listed(root, wanted, "--others"))
-    untracked = tuple(_plain(name) for name in names if name in fresh)
-    if not include_untracked:
-        names = [name for name in names if name not in fresh]
-        for item in wanted:
-            # A path named on its own that holds only files git does not track would otherwise vanish from the upload.
-            if item != "." and not any(name == item or name.startswith(f"{item.rstrip('/')}/") for name in names):
-                raise JobsError(
-                    f"{_plain(item)} holds only files git does not track; add them to git or use --include-untracked",
-                    "REFUSED=file-path",
-                )
-    if not names:
-        hint = "; files not added to git need --include-untracked" if untracked else ""
-        raise JobsError(f"--upload matched no file to send; ignored files are never uploaded{hint}")
     buffer = io.BytesIO()
     total = 0
     with tarfile.open(fileobj=buffer, mode="w") as bundle:
@@ -304,10 +274,58 @@ def pack(root: Path, paths: list[str], include_untracked: bool = False) -> Uploa
             executable = (modes[name] & 0o111) if name in modes else (path.stat().st_mode & 0o111)
             info.mode = 0o755 if executable else 0o644
             bundle.addfile(info, io.BytesIO(data))
+    return buffer.getvalue(), total
+
+
+def pack(root: Path, paths: list[str], include_untracked: bool = False) -> Upload:
+    """Archive the files git tracks under ``paths``, as they are on disk now.
+
+    With ``include_untracked`` the files git does not track and does not ignore go too. Either way ``untracked`` names
+    them, so the approval question can say what was sent or left behind.
+
+    Raises:
+        JobsError: Nothing is listed, a named file cannot be sent, or the total is too large. In a whole-checkout
+            upload an entry that cannot be sent is left out and named instead.
+    """
+    wanted = [upload_path(item) for item in paths]
+    names = [name for name in _listed(root, wanted) if (root / name).exists() or (root / name).is_symlink()]
+    modes = _modes(root, wanted)
+    skipped: list[str] = []
+    if "." in wanted:
+        names = [name for name in names if not name.startswith(RUNTIME_DIRS)]
+        # One link, submodule or credential file must not refuse the whole checkout; a path asked for by name does.
+        named = [item for item in wanted if item != "."]
+        skipped = [
+            name for name in names if _unsendable(root, name, modes) and not any(_covers(item, name) for item in named)
+        ]
+        names = [name for name in names if name not in skipped]
+    # A path asked for by name that nothing matches would run the job without a file the user named.
+    absent = _unmatched(wanted, names)
+    if absent is not None:
+        raise JobsError(
+            f"{_plain(absent)} matches no file git tracks or lists; it is ignored, absent or in a runtime folder, "
+            "so it is not uploaded",
+            "REFUSED=file-path",
+        )
+    fresh = set(_listed(root, wanted, "--others"))
+    untracked = tuple(_plain(name) for name in names if name in fresh)
+    if not include_untracked:
+        names = [name for name in names if name not in fresh]
+        # A path named on its own that holds only files git does not track would otherwise vanish from the upload.
+        absent = _unmatched(wanted, names)
+        if absent is not None:
+            raise JobsError(
+                f"{_plain(absent)} holds only files git does not track; add them to git or use --include-untracked",
+                "REFUSED=file-path",
+            )
+    if not names:
+        hint = "; files not added to git need --include-untracked" if untracked else ""
+        raise JobsError(f"--upload matched no file to send; ignored files are never uploaded{hint}")
+    data, total = _archive(root, names, modes)
     # A fixed gzip timestamp keeps the digest of the same files the same.
     shown = tuple(_plain(name) for name in skipped)
     sent = tuple(_plain(name) for name in names)
-    return Upload(gzip.compress(buffer.getvalue(), mtime=0), sent, total, untracked, shown)
+    return Upload(gzip.compress(data, mtime=0), sent, total, untracked, shown)
 
 
 def named(shown: list[str], limit: int = 10) -> str:

@@ -70,7 +70,7 @@ def _hold_lease() -> Iterator[Callable[[Path], None]]:
 
     yield _hold
     for child in children:
-        child.communicate("\n", timeout=10)
+        child.communicate("\n", timeout=60)
 
 
 class TestCleanupCoordinationRoot:

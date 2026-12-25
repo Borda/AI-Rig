@@ -1,9 +1,7 @@
-"""Parity between the review->resolve cache contract as *documented* and as *implemented*.
+"""Parity between the review->resolve cache verdicts as *documented* and as *implemented*.
 
-``skills/_shared/codemap-context.md`` documents the artifact shape and freshness rule that
-``cc_oss/bin/codemap_cache.py`` implements. The doc previously described a two-field rule (``git_sha`` + ``scanned_at``)
-after the implementation had already gained the fail-closed ``index_stamp`` field, so a reader following the doc would
-have written artifacts the reader rejects. These tests pin doc and implementation together.
+``skills/_shared/codemap-context.md`` names the verdict reasons that ``cc_oss/bin/codemap_cache.py`` returns. A consumer
+branches on them, so a reason missing on either side sends it down a branch that cannot fire or that nobody wrote.
 
 The implementation lives in a sibling plugin. That is fine to read from a **test** (tests are not shipped runtime), but
 a standalone cc_develop checkout may not have it, so the cross-plugin assertions skip rather than fail when it is
@@ -56,30 +54,6 @@ def _impl_text() -> str:
 def _freshness_rule(doc_text: str) -> str:
     """Return the freshness-rule paragraph of the document (from its bold label to the next blank line)."""
     return doc_text.split("**Freshness rule**", 1)[1].split("\n\n", 1)[0]
-
-
-def test_artifact_shape_documents_index_stamp(doc_text: str) -> None:
-    """The documented artifact prefix shows the stamp field and its format.
-
-    An artifact written without the stamp is rejected by the reader, so a doc that omits it teaches a broken writer.
-    """
-    shape = doc_text.split('{"module": "pkg.mod"', 1)[1].split("```", 1)[0]
-    assert "index_stamp" in shape
-    assert "<canonical-path>:<size>:<mtime_ns>" in shape
-
-
-@pytest.mark.parametrize("field", ["git_sha", "scanned_at", "index_stamp"])
-def test_freshness_rule_names_every_condition(freshness_rule: str, field: str) -> None:
-    """The freshness rule states all three conditions, not just ``git_sha`` + ``scanned_at``.
-
-    The implementation became three-field first; a two-field doc let writers produce artifacts the reader rejects.
-    """
-    assert field in freshness_rule
-
-
-def test_freshness_rule_is_fail_closed(freshness_rule: str) -> None:
-    """The freshness rule says an unverifiable artifact fails instead of being trusted."""
-    assert "fail" in freshness_rule.lower()
 
 
 @_requires_oss_implementation

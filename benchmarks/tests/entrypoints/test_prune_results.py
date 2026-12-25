@@ -27,6 +27,7 @@ import prune_results  # noqa: E402  (needs the sys.path insert above)
 #: Bound before the autouse stub can replace the attribute, so the one test that must
 #: exercise the real git lookup still reaches it.
 _REAL_CITED_NAMES = prune_results.cited_names
+_REAL_UTIME = os.utime
 
 _SECONDS_PER_DAY = 86400
 #: Captured once at import so fixture stamps and boundary assertions share one clock,
@@ -39,6 +40,13 @@ def _age(path: Path, days: float) -> None:
     """Stamp *path*'s mtime to *days* before the fixed reference clock."""
     when = _NOW - days * _SECONDS_PER_DAY
     os.utime(path, (when, when))
+
+
+def _utime_without_no_follow(*args: object, **kwargs: object) -> None:
+    """Behave like ``os.utime`` on a platform that cannot stamp a symlink itself."""
+    if kwargs.get("follow_symlinks") is False:
+        raise NotImplementedError("follow_symlinks unavailable")
+    _REAL_UTIME(*args, **kwargs)
 
 
 def _remaining(root: Path) -> set[str]:
@@ -108,9 +116,8 @@ def _linked_results(results: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPat
     return link
 
 
-def test_age_stamps_regular_entry_when_follow_symlinks_is_unavailable(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@mock.patch.object(os, "utime", new=_utime_without_no_follow)
+def test_age_stamps_regular_entry_when_follow_symlinks_is_unavailable(tmp_path: Path) -> None:
     """Regular fixture entries can be aged when the optional symlink capability is absent.
 
     Some platforms reject ``os.utime(..., follow_symlinks=False)``. The fixture helper must still stamp ordinary
@@ -119,15 +126,6 @@ def test_age_stamps_regular_entry_when_follow_symlinks_is_unavailable(
     entry = tmp_path / "entry"
     entry.mkdir()
     requested_days = 5
-    real_utime = os.utime
-
-    def _utime_without_no_follow(*args, **kwargs):
-        """Reject only the unavailable symlink-specific timestamp option."""
-        if kwargs.get("follow_symlinks") is False:
-            raise NotImplementedError("follow_symlinks unavailable")
-        return real_utime(*args, **kwargs)
-
-    monkeypatch.setattr(os, "utime", _utime_without_no_follow)
 
     _age(entry, requested_days)
 
@@ -146,6 +144,23 @@ class TestStaleEntries:
         stale = prune_results.stale_entries(prune_results.results_dir(results), days=30, now=_NOW)
 
         assert [path.name for path in stale] == ["ancient", "just-outside"]
+
+    def test_entries_of_equal_age_come_in_name_order(self, tmp_path: Path) -> None:
+        """Runs stamped in the same moment are listed by name, not in the order the filesystem returns them.
+
+        A listing shows only its first ten entries, so an arbitrary order would name different runs each time.
+        """
+        directory = prune_results.results_dir(tmp_path)
+        directory.mkdir(parents=True)
+        runs = [directory / name for name in ("run-c", "run-a", "run-b")]
+        for run in runs:
+            run.mkdir()
+            _age(run, 90)
+
+        with mock.patch.object(Path, "iterdir", autospec=True, return_value=iter(runs)):
+            stale = prune_results.stale_entries(directory, days=30, now=_NOW)
+
+        assert [path.name for path in stale] == ["run-a", "run-b", "run-c"]
 
     def test_missing_results_directory_yields_nothing(self, tmp_path: Path) -> None:
         """A repository that has never run a benchmark has no stale entries.

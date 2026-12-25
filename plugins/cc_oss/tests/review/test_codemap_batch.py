@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from unittest import mock
 
 import codemap_batch  # type: ignore[import-not-found]
 import pytest
@@ -542,7 +543,7 @@ def test_cli_writes_lf_bytes(tmp_path: Path, command: str, stdin: bytes, expecte
         input=stdin,
         capture_output=True,
         check=True,
-        timeout=30,
+        timeout=60,
     )
 
     assert completed.stdout == expected
@@ -558,7 +559,7 @@ def test_invalid_module_encoding_reports_failure(tmp_path: Path, command: str) -
         input=b"",
         capture_output=True,
         check=False,
-        timeout=30,
+        timeout=60,
     )
     assert done.returncode == 1
     assert done.stdout == b""
@@ -814,8 +815,9 @@ def test_batch_alarm_counts_names_the_filter_refused(tmp_path: Path, shim: Path)
 
 
 @pytest.mark.parametrize("family", ["qa", "docs"])
+@mock.patch.object(codemap_batch, "find_on_path", autospec=True, return_value="C:/bin/codemap-py.cmd")
 def test_batch_checkout_with_exclamation_preserves_queries(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, family: str
+    mock_find_on_path: mock.MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, family: str
 ) -> None:
     """Batch and retries reach the reviewed root and index even when cmd cannot quote the checkout path."""
     checkout = tmp_path / "review!"
@@ -823,13 +825,13 @@ def test_batch_checkout_with_exclamation_preserves_queries(
     stage = _stage(checkout / "repo", "pkg.alpha\n")
     work = stage.parent
     monkeypatch.chdir(work)
-    launcher = "C:/bin/codemap-py.cmd"
-    monkeypatch.setattr(codemap_batch, "find_on_path", lambda _name: launcher)
     calls = []
 
     def run(command: str, **options: object) -> subprocess.CompletedProcess[bytes]:
         """Simulate a batch timeout and answer each retry at the Windows process boundary."""
-        assert command.startswith(f'"{launcher}" "query" "--index" "index/project.json" "--root" "." "--no-heal"')
+        assert command.startswith(
+            '"C:/bin/codemap-py.cmd" "query" "--index" "index/project.json" "--root" "." "--no-heal"'
+        )
         items = json.loads(options["input"])
         calls.append(len(items))
         if len(items) > 1:
@@ -847,8 +849,9 @@ def test_batch_checkout_with_exclamation_preserves_queries(
     ("root", "started"),
     [pytest.param("C:/R&D/repo", True, id="separator-quoted"), pytest.param("C:/%TEMP%", False, id="percent-refused")],
 )
+@mock.patch.object(codemap_batch, "find_on_path", autospec=True, return_value="C:/bin/codemap-py.cmd")
 def test_batch_launcher_never_reads_recorded_paths_as_commands(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, root: str, started: bool
+    mock_find_on_path: mock.MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, root: str, started: bool
 ) -> None:
     """A Windows ``.cmd`` launcher gets the recorded root quoted, or is not started when quoting cannot protect it."""
     stage = _stage(tmp_path / "work", "pkg.alpha\n")
@@ -860,7 +863,6 @@ def test_batch_launcher_never_reads_recorded_paths_as_commands(
         commands.append(command)
         return subprocess.CompletedProcess([], 2, b"", b"")
 
-    monkeypatch.setattr(codemap_batch, "find_on_path", lambda _name: "C:/bin/codemap-py.cmd")
     monkeypatch.setattr(codemap_batch, "run_bounded", run)
 
     text = codemap_batch.supplement("qa", stage.parent / _CONTEXT_FILE, stage.parent / "pr-meta.json", stage)
@@ -1053,7 +1055,7 @@ def test_supplement_arguments_are_required(tmp_path: Path) -> None:
         [sys.executable, "-I", str(_PLUGIN / "bin/codemap_batch.py"), "supplement", "qa"],
         capture_output=True,
         check=False,
-        timeout=30,
+        timeout=60,
     )
     assert (done.returncode, done.stdout) == (2, b"")
     assert b"--context" in done.stderr

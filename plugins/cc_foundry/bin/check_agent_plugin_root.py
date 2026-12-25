@@ -9,7 +9,7 @@ inside this repository. An installed plugin then silently loses the file it mean
 plain host-substituted token; loaded modes, templates and sidecars require the owning plugin's literal renderer.
 
 Findings, one per offending line: ``plugin-root-default: <path>:<line>: <text>``. A line carrying
-``plugin-root-check: allow`` is an explicit, reviewed exemption.
+``plugin-root-check: allow`` is an explicit, reviewed exemption. A file that cannot be read is a finding on line 0.
 
 Usage:
     python "${CLAUDE_PLUGIN_ROOT}/bin/check_agent_plugin_root.py" --scan-dir plugins
@@ -74,12 +74,14 @@ def scan_file(path: Path) -> list[Finding]:
         path: Plugin Markdown file.
 
     Returns:
-        One finding per offending line; an unreadable file yields none.
+        One finding per offending line, or one on line 0 when the file cannot be read; a deleted file yields none.
     """
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
+    except FileNotFoundError:  # deleted since it was listed
         return []
+    except OSError as error:
+        return [Finding(path.as_posix(), 0, f"cannot read — {error}")]
     return [
         Finding(path.as_posix(), number, text.strip()[:_TEXT_LIMIT])
         for number, text in enumerate(lines, start=1)

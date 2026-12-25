@@ -7,6 +7,7 @@ spawns a process.
 
 from __future__ import annotations
 
+import errno
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -150,6 +151,24 @@ class TestCli:
         assert run_cli("--hook", str(tmp_path / "absent.js")) == 0
         assert "not found" in capsys.readouterr().out
 
+    @mock.patch.object(Path, "read_text", autospec=True, side_effect=PermissionError(errno.EACCES, "denied"))
+    @mock.patch.object(cra, "find_on_path", autospec=True, return_value=_RTK_PATH)
+    def test_unreadable_hook_fails(
+        self,
+        mock_which: mock.MagicMock,
+        mock_read: mock.MagicMock,
+        hook_file: Callable[[str], Path],
+        run_cli,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """A hook that exists but cannot be opened exits 1; only an absent hook is a skip."""
+        hook = hook_file(_HOOK_SRC)
+
+        assert run_cli("--hook", str(hook)) == 1
+        out = capsys.readouterr().out
+        assert f"! Check 10 — cannot read {hook.as_posix()}" in out
+        assert "SKIPPED" not in out
+
     @mock.patch.object(cra, "find_on_path", autospec=True, return_value=_RTK_PATH)
     def test_unparseable_prefix_arrays_skip(
         self, mock_which: mock.MagicMock, hook_file: Callable[[str], Path], run_cli, capsys: pytest.CaptureFixture[str]
@@ -276,6 +295,7 @@ class TestCli:
 class TestExecutableResolution:
     """Executable lookup excludes the audited checkout before consulting the platform finder."""
 
+    @mock.patch.object(_path_executable, "_WINDOWS", True)
     def test_windows_lookup_checks_pathext_candidates(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """A Windows finder preferring the checkout still selects the external PATH executable."""
         checkout = tmp_path / "checkout"
@@ -285,7 +305,6 @@ class TestExecutableResolution:
         executable = external / "rtk.EXE"
         executable.touch()
         monkeypatch.chdir(checkout)
-        monkeypatch.setattr(_path_executable, "_WINDOWS", True)
         monkeypatch.setenv("PATH", str(external))
         monkeypatch.setenv("PATHEXT", ".COM;.EXE;.BAT")
         monkeypatch.setattr(_path_executable.shutil, "which", lambda name, **kwargs: str(checkout / "rtk.EXE"))

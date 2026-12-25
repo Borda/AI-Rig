@@ -13,8 +13,6 @@ Strategy:
 from __future__ import annotations
 
 import hashlib
-import importlib.machinery
-import importlib.util
 import json
 import os
 import shutil
@@ -29,20 +27,11 @@ from typing import Any
 from unittest import mock
 
 import pytest
-from _scan_helpers import write_tree
+from _scan_helpers import load_script, write_tree
 from codemap_py import rwgate
 
-# ---------------------------------------------------------------------------
-# Import hyphen-named bin script (no .py extension — must use SourceFileLoader)
-# ---------------------------------------------------------------------------
-
-_BIN_DIR = Path(__file__).parent.parent.parent / "bin"
-_CIC_PATH = _BIN_DIR / "check-index-currency"
-
-_loader = importlib.machinery.SourceFileLoader("check_index_currency", str(_CIC_PATH))
-_spec = importlib.util.spec_from_loader("check_index_currency", _loader)
-cic = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
-_loader.exec_module(cic)
+_CIC_PATH = Path(__file__).parent.parent.parent / "bin" / "check-index-currency"
+cic = load_script(_CIC_PATH, "check_index_currency")
 
 SHA_A = "a" * 40
 SHA_B = "b" * 40
@@ -66,20 +55,17 @@ _skip_directory_symlink_unavailable = pytest.mark.skipif(
 )
 
 
-def test_malformed_file_shas_returns_status(tmp_path: Path) -> None:
-    """A list-shaped hash table yields status JSON rather than an AttributeError."""
+@pytest.mark.parametrize(
+    "contents",
+    [
+        pytest.param('{"file_shas":[]}', id="legacy-index"),
+        pytest.param('{"source_fingerprint":"bad","file_shas":[]}', id="fingerprint-bearing-index"),
+    ],
+)
+def test_malformed_file_shas_returns_status(tmp_path: Path, contents: str) -> None:
+    """A list-shaped hash table yields status JSON rather than an AttributeError, with or without a fingerprint."""
     path = tmp_path / "index.json"
-    path.write_text('{"file_shas":[]}', encoding="utf-8")
-    result, code = cic.check_currency(path, tmp_path)
-    assert code == 2
-    assert result["status"] == "no_index"
-    assert "file_shas" in result["reason"]
-
-
-def test_malformed_file_shas_in_fingerprint_returns_status(tmp_path: Path) -> None:
-    """Fingerprint-bearing indexes receive the same shape validation as legacy indexes."""
-    path = tmp_path / "index.json"
-    path.write_text('{"source_fingerprint":"bad","file_shas":[]}', encoding="utf-8")
+    path.write_text(contents, encoding="utf-8")
     result, code = cic.check_currency(path, tmp_path)
     assert code == 2
     assert result["status"] == "no_index"

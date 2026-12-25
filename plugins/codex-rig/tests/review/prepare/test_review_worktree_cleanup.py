@@ -8,10 +8,13 @@ import os
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 from threading import Barrier
+from types import ModuleType
+from typing import NamedTuple
 
 import pytest
 from _git_fixtures import git_text, historical_review_workspace
@@ -187,90 +190,177 @@ def test_ordinary_cleanup_preserves_worktree_without_producer_or_with_existing_i
     assert not (run / helper.RECEIPT).exists()
 
 
+class _Review(NamedTuple):
+    """One review run with its owned slot, collected worktree and cleanup command."""
+
+    helper: ModuleType
+    command: list[str]
+    run: Path
+    root: Path
+    worktree: Path
+
+
+def _replace_checkout(review: _Review) -> None:
+    """Remove the collected worktree and register another one at the same path and revision."""
+    git_text(review.root, "worktree", "remove", str(review.worktree))
+    git_text(review.root, "worktree", "add", "--detach", str(review.worktree), "HEAD")
+
+
+def _hide_edit_from_index(review: _Review, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Edit a tracked file that the index tells Git to treat as unchanged."""
+    git_text(review.worktree, "update-index", "--assume-unchanged", "file")
+    (review.worktree / "file").write_text("preserve", encoding="utf-8")
+
+
+def _hold_for_inspection(review: _Review, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hold the slot for inspection and take Git away, so nothing but the slot can decide."""
+    review.helper.review_checkout_slot._operate("hold", review.root / ".git/codex-review-slot", "run-owner", False)
+    monkeypatch.setenv("PATH", "")
+
+
+def _drift_receipt(review: _Review, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Change the checkout receipt after its digest was handed to the cleanup command."""
+    receipt = review.run / "local-checkout.json"
+    receipt.write_bytes(receipt.read_bytes() + b"\n")
+
+
+def _add_admin_file(review: _Review, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Store user data in Git's administrative directory of the worktree."""
+    admin = Path(git_text(review.worktree, "rev-parse", "--absolute-git-dir"))
+    (admin / "user-notes").write_text("preserve", encoding="utf-8")
+
+
+def _pass_slot_to_later_run(review: _Review, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let another run own the slot and ask for cleanup under its name."""
+    slot = review.root / ".git/codex-review-slot"
+    review.helper.review_checkout_slot._operate("release", slot, "run-owner", False)
+    review.helper.review_checkout_slot._operate("acquire", slot, "new-owner", False)
+    review.command[review.command.index("--owner") + 1] = "new-owner"
+
+
+def _record_integrity_interval(review: _Review, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Leave a protected execution interval in the run without giving its digest to the cleanup."""
+    snapshot = {"repo": str(review.worktree), "main_checkout": str(review.root), "watch_surface": True}
+    (review.run / "integrity.json").write_text(json.dumps(snapshot), encoding="utf-8")
+
+
+def _claim_other_integrity_digest(review: _Review, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Leave a protected execution interval and give the cleanup a digest of something else."""
+    _record_integrity_interval(review, monkeypatch)
+    review.command[-1:] = ["--integrity-sha256", "0" * 64]
+
+
+def _change_ignored_file_mode(review: _Review, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make a tracked file executable in a repository whose Git ignores file modes."""
+    git_text(review.root, "config", "core.fileMode", "false")
+    (review.worktree / "file").chmod(0o755)
+    assert git_text(review.worktree, "status", "--porcelain") == ""
+
+
+def _use_real_completion_check(review: _Review, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Restore the real completion check, which this incomplete run cannot pass."""
+    real = load_module("cleanup_real_test", SHARED / "review_worktree_cleanup.py")
+    monkeypatch.setattr(review.helper, "_verify_completion", real._verify_completion)
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    "condition",
+    "name",
     [
         pytest.param("ignored", id="ignored-user-content"),
         pytest.param("loose", id="untracked-user-content"),
         pytest.param("file", id="tracked-edit"),
-        pytest.param("empty", id="untracked-empty-directory"),
-        pytest.param("hidden-index", id="index-masks-change"),
-        pytest.param("hold", id="inspection-stop"),
-        pytest.param("replaced", id="same-path-and-head-replacement"),
-        pytest.param("attached", id="attached-branch"),
-        pytest.param("mismatched-receipt", id="unbound-receipt"),
-        pytest.param("pending", id="unfinished-candidate"),
-        pytest.param("invalid-completion", id="real-validator-rejects-incomplete-run"),
-        pytest.param("late-replacement", id="checkout-replaced-during-validation"),
-        pytest.param("admin-file", id="worktree-admin-has-local-data"),
-        pytest.param("different-run", id="later-slot-holder-cannot-remove-older-checkout"),
-        pytest.param("no-anchor", id="lost-integrity-anchor"),
-        pytest.param("wrong-anchor", id="invalid-integrity-anchor"),
+    ],
+)
+def test_preserves_user_content_in_worktree(review, name: str, capsys: pytest.CaptureFixture[str]) -> None:
+    """Ignored, untracked and edited files stop the cleanup and keep their bytes."""
+    helper, command, run, _root, worktree = review
+    (worktree / name).write_text("preserve", encoding="utf-8")
+    assert helper.main(command) != 0
+    reason = json.loads(capsys.readouterr().out)["reason"]
+    assert reason == "worktree contains changed, untracked or ignored data"
+    assert (worktree / name).read_text(encoding="utf-8") == "preserve"
+    assert (worktree / ".git").exists()
+    assert not (run / "review-worktree-cleanup.json").exists()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("arrange", "refusal"),
+    [
         pytest.param(
-            "mode",
+            lambda review, monkeypatch: (review.worktree / "empty").mkdir(),
+            "worktree contains additional filesystem entries",
+            id="untracked-empty-directory",
+        ),
+        pytest.param(_hide_edit_from_index, "worktree index masks local state", id="index-masks-change"),
+        pytest.param(
+            _hold_for_inspection,
+            "review slot is held for inspection or not owned by this run",
+            id="inspection-stop",
+        ),
+        pytest.param(
+            lambda review, monkeypatch: _replace_checkout(review),
+            "codex-review-owner",
+            id="same-path-and-head-replacement",
+        ),
+        pytest.param(
+            lambda review, monkeypatch: git_text(review.worktree, "switch", "-c", "new-owner"),
+            "worktree registration, owner or detached head changed",
+            id="attached-branch",
+        ),
+        pytest.param(_drift_receipt, "checkout receipt differs from original digest", id="unbound-receipt"),
+        pytest.param(
+            lambda review, monkeypatch: (review.run / "result.candidate.json").write_text("{}", encoding="utf-8"),
+            "review has pending or missing results",
+            id="unfinished-candidate",
+        ),
+        pytest.param(_use_real_completion_check, "find-review-report.py", id="real-validator-rejects-incomplete-run"),
+        pytest.param(
+            lambda review, monkeypatch: monkeypatch.setattr(
+                review.helper, "_verify_completion", lambda *_args: _replace_checkout(review)
+            ),
+            "codex-review-owner",
+            id="checkout-replaced-during-validation",
+        ),
+        pytest.param(_add_admin_file, "unexpected worktree administrative data", id="worktree-admin-has-local-data"),
+        pytest.param(
+            _pass_slot_to_later_run,
+            "missing fresh collector ownership or mismatched run/worktree",
+            id="later-slot-holder-cannot-remove-older-checkout",
+        ),
+        pytest.param(_record_integrity_interval, "original integrity digest required", id="lost-integrity-anchor"),
+        pytest.param(
+            _claim_other_integrity_digest,
+            "original integrity digest does not match",
+            id="invalid-integrity-anchor",
+        ),
+        pytest.param(
+            _change_ignored_file_mode,
+            "worktree contents differ from the collected checkout",
             id="git-ignores-file-mode",
             marks=pytest.mark.skipif(os.name == "nt", reason="POSIX executable bits"),
         ),
     ],
 )
 def test_preserves_worktree_on_unverified_or_changed_state(
-    review, condition: str, monkeypatch: pytest.MonkeyPatch
+    review,
+    arrange: Callable[[_Review, pytest.MonkeyPatch], object],
+    refusal: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Every uncertain disposition preserves the checkout and excludes a removed receipt."""
-    helper, command, run, root, worktree = review
-    if condition in {"ignored", "loose", "file"}:
-        (worktree / condition).write_text("preserve", encoding="utf-8")
-    elif condition == "empty":
-        (worktree / "empty").mkdir()
-    elif condition == "hidden-index":
-        git_text(worktree, "update-index", "--assume-unchanged", "file")
-        (worktree / "file").write_text("preserve", encoding="utf-8")
-    elif condition == "hold":
-        helper.review_checkout_slot._operate("hold", root / ".git/codex-review-slot", "run-owner", False)
-        monkeypatch.setenv("PATH", "")
-    elif condition == "replaced":
-        git_text(root, "worktree", "remove", str(worktree))
-        git_text(root, "worktree", "add", "--detach", str(worktree), "HEAD")
-    elif condition == "attached":
-        git_text(worktree, "switch", "-c", "new-owner")
-    elif condition == "mismatched-receipt":
-        (run / "local-checkout.json").write_bytes((run / "local-checkout.json").read_bytes() + b"\n")
-    elif condition == "pending":
-        (run / "result.candidate.json").write_text("{}", encoding="utf-8")
-    elif condition == "late-replacement":
+    """Every uncertain disposition preserves the checkout and excludes a removed receipt.
 
-        def replace_checkout(*_args) -> None:
-            git_text(root, "worktree", "remove", str(worktree))
-            git_text(root, "worktree", "add", "--detach", str(worktree), "HEAD")
-
-        monkeypatch.setattr(helper, "_verify_completion", replace_checkout)
-    elif condition == "admin-file":
-        admin = Path(git_text(worktree, "rev-parse", "--absolute-git-dir"))
-        (admin / "user-notes").write_text("preserve", encoding="utf-8")
-    elif condition == "different-run":
-        slot = root / ".git/codex-review-slot"
-        helper.review_checkout_slot._operate("release", slot, "run-owner", False)
-        helper.review_checkout_slot._operate("acquire", slot, "new-owner", False)
-        command[command.index("--owner") + 1] = "new-owner"
-    elif condition in {"no-anchor", "wrong-anchor"}:
-        (run / "integrity.json").write_text(
-            json.dumps({"repo": str(worktree), "main_checkout": str(root), "watch_surface": True}), encoding="utf-8"
-        )
-        if condition == "wrong-anchor":
-            command[-1:] = ["--integrity-sha256", "0" * 64]
-    elif condition == "mode":
-        git_text(root, "config", "core.fileMode", "false")
-        (worktree / "file").chmod(0o755)
-        assert git_text(worktree, "status", "--porcelain") == ""
-    else:
-        real = load_module("cleanup_real_test", SHARED / "review_worktree_cleanup.py")
-        monkeypatch.setattr(helper, "_verify_completion", real._verify_completion)
+    The reason is part of the check: a case refused by an earlier, unrelated rule would leave its own rule untested. A
+    replaced checkout is recognized by the missing owner marker, so that marker's name stands for the reason.
+    """
+    arrange(_Review(*review), monkeypatch)
+    helper, command, run, _root, worktree = review
     assert helper.main(command) != 0
+    assert refusal in json.loads(capsys.readouterr().out)["reason"]
     assert (worktree / ".git").exists()
     assert not (run / "review-worktree-cleanup.json").exists()
-    if condition in {"ignored", "loose", "file"}:
-        assert (worktree / condition).read_text(encoding="utf-8") == "preserve"
 
 
 @pytest.mark.integration
@@ -307,44 +397,24 @@ def test_existing_witness_with_missing_object_is_preserved_for_inspection(review
     assert not blob.exists()
 
 
-@pytest.mark.integration
-@pytest.mark.parametrize(
-    "change",
-    [
-        pytest.param("none", id="only-authenticated-witness"),
-        pytest.param("private-ref", id="unrelated-archive-ref"),
-        pytest.param("tag", id="unexpected-tag"),
-        pytest.param("config", id="shared-config-change"),
-        pytest.param("changed-witness", id="wrong-witness-value"),
-        pytest.param("wrong-token", id="different-parent-receipt"),
-        pytest.param("report", id="changed-review-evidence"),
-    ],
-)
-def test_retry_after_witness_publication_uses_original_integrity_anchor(
-    review,
-    change: str,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """Only the interrupted run's exact independently retained ref transition may differ from the original snapshot."""
+class _InterruptedCleanup(NamedTuple):
+    """A cleanup stopped after it published its witness ref and before it wrote its journal."""
+
+    review: _Review
+    witness_ref: str
+    witness: str
+
+
+@pytest.fixture
+def interrupted_cleanup(
+    review, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> _InterruptedCleanup:
+    """Seal the original integrity snapshot, then interrupt the cleanup between its witness and its journal."""
     helper, command, run, root, worktree = review
     snapshot = run / "integrity.json"
     checker = [sys.executable, str(SHARED / "contributor_run_integrity.py")]
-    captured = subprocess.run(
-        [
-            *checker,
-            "snapshot",
-            "--repo",
-            str(worktree),
-            "--main-checkout",
-            str(root),
-            "--watch-surface",
-            "--out",
-            str(snapshot),
-        ],
-        capture_output=True,
-        check=True,
-    )
+    scope = ["--repo", str(worktree), "--main-checkout", str(root), "--watch-surface"]
+    captured = subprocess.run([*checker, "snapshot", *scope, "--out", str(snapshot)], capture_output=True, check=True)
     anchor = json.loads(captured.stdout)["sha256"]
     command[-1:] = ["--integrity-sha256", anchor]
 
@@ -357,36 +427,89 @@ def test_retry_after_witness_publication_uses_original_integrity_anchor(
     output = capsys.readouterr()
     assert "interrupted before journaling" in output.out
     ref = helper.review_worktree_replay.witness_ref(run)
-    oid = git_text(root, "rev-parse", ref)
+    witness = git_text(root, "rev-parse", ref)
+    assert json.loads(output.err)["retry_witness"] == witness
     strict = subprocess.run(
         [*checker, "verify", "--snapshot", str(snapshot), "--expect", anchor], capture_output=True, check=False
     )
     assert strict.returncode == 3
     assert json.loads(strict.stdout)["changed"] == ["common:refs"]
+    return _InterruptedCleanup(_Review(*review), ref, witness)
+
+
+@pytest.mark.integration
+def test_retry_after_witness_publication_uses_original_integrity_anchor(
+    interrupted_cleanup: _InterruptedCleanup,
+) -> None:
+    """A retry needs the published witness, and with it the original snapshot still admits the removal."""
+    helper, command, run, _root, worktree = interrupted_cleanup.review
     assert helper.main(command) != 0
     assert worktree.is_dir()
     assert not (run / "review-worktree-cleanup.json").exists()
-    assert json.loads(output.err)["retry_witness"] == oid
-    if change == "private-ref":
-        git_text(root, "update-ref", "refs/codex-rig/review-archives/other", oid)
-    elif change == "tag":
-        git_text(root, "tag", "other")
-    elif change == "config":
-        git_text(root, "config", "fixture.flag", "changed")
-    elif change == "changed-witness":
-        git_text(root, "update-ref", ref, "HEAD")
-    elif change == "wrong-token":
-        oid = "0" * len(oid)
-    elif change == "report":
-        (run / "result.json").write_bytes((run / "result.json").read_bytes() + b"\n")
-    code = helper.main([*command, "--retry-witness", oid])
-    assert code == (0 if change == "none" else 1)
-    assert worktree.is_dir() == (change != "none")
-    assert (run / "review-worktree-cleanup.json").exists() == (change == "none")
-    if change != "none":
-        reason = json.loads(capsys.readouterr().out.splitlines()[-1])["reason"]
-        expected = {"config": "common:config", "report": "witness"}.get(change, "common:refs")
-        assert expected in reason
+    assert helper.main([*command, "--retry-witness", interrupted_cleanup.witness]) == 0
+    assert not worktree.is_dir()
+    assert (run / "review-worktree-cleanup.json").exists()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("change", "refusal"),
+    [
+        pytest.param(
+            lambda state: git_text(
+                state.review.root, "update-ref", "refs/codex-rig/review-archives/other", state.witness
+            ),
+            "common:refs",
+            id="unrelated-archive-ref",
+        ),
+        pytest.param(lambda state: git_text(state.review.root, "tag", "other"), "common:refs", id="unexpected-tag"),
+        pytest.param(
+            lambda state: git_text(state.review.root, "config", "fixture.flag", "changed"),
+            "common:config",
+            id="shared-config-change",
+        ),
+        pytest.param(
+            lambda state: git_text(state.review.root, "update-ref", state.witness_ref, "HEAD"),
+            "common:refs",
+            id="wrong-witness-value",
+        ),
+        pytest.param(
+            lambda state: (state.review.run / "result.json").write_bytes(
+                (state.review.run / "result.json").read_bytes() + b"\n"
+            ),
+            "witness",
+            id="changed-review-evidence",
+        ),
+    ],
+)
+def test_retry_after_witness_publication_refuses_any_other_change(
+    interrupted_cleanup: _InterruptedCleanup,
+    change: Callable[[_InterruptedCleanup], object],
+    refusal: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Only the interrupted run's exact independently retained ref transition may differ from the original snapshot."""
+    change(interrupted_cleanup)
+    _assert_retry_refused(interrupted_cleanup, interrupted_cleanup.witness, refusal, capsys)
+
+
+@pytest.mark.integration
+def test_retry_after_witness_publication_refuses_another_witness(
+    interrupted_cleanup: _InterruptedCleanup, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A witness value from a different parent receipt cannot explain the changed refs."""
+    other = "0" * len(interrupted_cleanup.witness)
+    _assert_retry_refused(interrupted_cleanup, other, "common:refs", capsys)
+
+
+def _assert_retry_refused(
+    state: _InterruptedCleanup, witness: str, refusal: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Retry the cleanup and require the named refusal, the kept worktree and no journal."""
+    assert state.review.helper.main([*state.review.command, "--retry-witness", witness]) == 1
+    assert refusal in json.loads(capsys.readouterr().out.splitlines()[-1])["reason"]
+    assert state.review.worktree.is_dir()
+    assert not (state.review.run / "review-worktree-cleanup.json").exists()
 
 
 def _inspected_cleanup_args(run: Path, root: Path, worktree: Path, ignored_file: Path) -> list[str]:

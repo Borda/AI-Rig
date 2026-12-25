@@ -56,13 +56,10 @@ from codemap_py.scanner import (
     scan_rst_xrefs,
 )
 from codemap_py.scanner.discovery import fingerprint_file_hashes
+from codemap_py.scanner.test_tooling import _conftest_depth
 from codemap_py.schema import SCAN_VERSION
 from codemap_py.telemetry import CliInvocation
 
-#: Number of attempts for an atomic file replace on Windows (defined here; the retry loop lives in rwgate).
-_WINDOWS_REPLACE_RETRIES = 8
-#: Base back-off in seconds between Windows replace attempts (defined here; the retry loop lives in rwgate).
-_WINDOWS_REPLACE_DELAY_SECONDS = 0.025
 #: Accepted labels for what triggered an index refresh; any other value is recorded as direct_cli.
 _REFRESH_TRIGGERS = {
     "missing_index_explicit",
@@ -72,25 +69,6 @@ _REFRESH_TRIGGERS = {
     "explicit_scan",
     "direct_cli",
 }
-
-
-def _conftest_depth(path: str) -> int:
-    """Return the directory depth of a conftest path; deeper conftests shadow shallower ones.
-
-    A bare ``conftest.py`` at the project root has depth 0; ``tests/conftest.py``
-    has depth 1, and so on. Used to sort the conftest list so deeper conftests
-    are processed last and win on collision via dict-update semantics.
-
-    Examples:
-        >>> _conftest_depth("conftest.py")
-        0
-        >>> _conftest_depth("tests/conftest.py")
-        1
-        >>> _conftest_depth("tests/unit/conftest.py")
-        2
-    """
-    parts = Path(path).parts
-    return max(len(parts) - 1, 0)
 
 
 def _collect_conftest_fixture_exports(modules: list[dict]) -> dict[str, dict]:
@@ -1773,21 +1751,6 @@ def _die_gate(code: str, detail: str) -> None:
     sys.exit(1)
 
 
-def _gate_timeout_kwargs() -> dict[str, float]:
-    """Return the optional bounded gate timeout.
-
-    Absent or non-positive leaves the gate's own default bound; a positive value lets callers (and tests) shorten the
-    wait before ``index_busy``. Mirrors the query engine's reader-side handling of the same variable, so one setting
-    bounds both halves of the gate.
-    """
-    raw = os.environ.get("CODEMAP_GATE_TIMEOUT", "").strip()
-    try:
-        value = float(raw)
-    except ValueError:
-        return {}
-    return {"timeout": value} if value > 0 else {}
-
-
 def _build_and_publish(args: argparse.Namespace, root: Path, out_path: Path) -> dict:
     """Scan *root* and publish the index to *out_path*; the writer's exclusive phase.
 
@@ -2051,7 +2014,7 @@ def _run_scan(invocation: CliInvocation, deadline_owned_by_parent: bool = False)
             out_path,
             lambda target: _build_and_publish(args, root, target),
             writer_version=SCAN_VERSION,
-            **_gate_timeout_kwargs(),
+            **rwgate.gate_timeout_kwargs(),
         )
 
         ok = sum(1 for m in index["modules"] if m.get("status") == "ok")

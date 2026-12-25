@@ -26,6 +26,25 @@ class TestParseArgs:  # subject stated once
     def test_defaults_to_install(self): ...  # not test_parse_args_defaults_to_install
 ```
 
+## Assertions That Can Fail
+
+- A refusal test names the reason: the error code or message, or `match=` on `pytest.raises(SystemExit)`. A nonzero exit alone also passes for the wrong refusal. The intact input passes the same call first.
+- A search in a test must find something: `(item,) = root.glob(...)`, never `next(root.glob(...))`, and never a loop that is silently empty.
+- Test the function that production calls. A helper that only tests call is deleted together with its test.
+- Break the code once on a copy when a test guards a rule (`python-testing.md` §Mutation Checks): a test that still passes checks nothing.
+
+## Determinism
+
+A test gives the same answer on any day, in any order and on a loaded machine. A test that fails once and passes when rerun is a defect: find the cause, never rerun it until it is green.
+
+- **Order**: never rely on the order of a directory listing or a set, or on files with equal modification times. Sort, and give "newest" a second key such as the path. The same holds in product code whose choice or message depends on the first hit.
+- **Waiting**: wait for an event (a marker file, an output line, a lock, a joined thread), never for a fixed sleep. To prove that a process ended, let it hold a file lock for life and take that lock.
+- **Hang limits**: a limit that only catches a hang is 60 s or more, from one named constant, and stays below the limit of whatever runs it. A short limit in a capability probe turns load into a silent skip.
+- **Limits under test**: the blocked child outlasts the limit by minutes, not by a second. Count the limit from the child's report that it runs, not from its launch.
+- **Clock**: use one fixed time for the code under test and for its files (`os.utime`). Patch the name in the module under test, not `time` for the whole process. Never compare two measured durations, and never assert a short elapsed time.
+- **Linear-time proof**: count the steps, or use an input so large that the slow version cannot finish within a generous limit.
+- **Isolation**: every test file passes alone and in any order, uses its own temporary directory and identifiers, never the developer's session, and never runs a tool on the working tree itself.
+
 ## Cross-OS Tests
 
 Companion to `python-code.md` §Multi-OS Executables, same scope: projects supporting more than one OS. Production portability is fixed there; these are the test-side rules.
@@ -77,6 +96,8 @@ def test_y(tmp_path):
   - Speed never justifies mocking the thing under test. Tests whose contract is the real interaction — integration, packaging, installed-package, live-service, and end-to-end hook runs — stay real; mock only the boundaries that test does not cover.
 - **Never add a mock to silence a newly failing test** — see §Test-Softening Anti-patterns; that hides the regression the test just caught.
 - Assert the interaction when it is the contract (`assert_called_once_with`), not merely that the function returned.
+- Leave `raising` at its default and never pass `create=True` for an attribute that exists: both hide a renamed name. They are for host-only names (§Cross-OS Tests).
+- A value read from a module that an autouse fixture patches is dynamic, even when it looks constant.
 
 ## Fixtures
 
@@ -192,6 +213,7 @@ Where a project's Ruff config selects these rules, they are enforced by code thr
 - `W505` — docstring line over `lint.pycodestyle.max-doc-length` (120) (§Docstrings)
 - `TID251` — `pytest.skip` banned through `lint.flake8-tidy-imports.banned-api`; skip/skipif marks are fine (§Cross-OS Tests, §Test-Softening Anti-patterns)
 - `PT` (flake8-pytest-style) — parametrize and fixture shape (§Test Structure)
+- `PLW1514` — text file opened, read or written without `encoding=`, in tests and product code (`python-code.md` §Code Quality Rules)
 - `F811` — a redefined `def test_*` silently drops the first one (§Uncollected Tests)
 
 Ruff cannot express the rest, so reviewers and `foundry:qa-specialist` check them by reading: `ids=` instead of `pytest.param(..., id=...)`, `pytestmark` assignment, `def test_*` nested in another function, `if`/`for`/`while` in a test body, filler tokens in a test name, and a `patch` without a replacement shape. Never add a custom checker script for a rule Ruff can enforce, and never keep a pytest test for a check that only guards bookkeeping (§Behaviour vs Bookkeeping Checks).

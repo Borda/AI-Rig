@@ -43,15 +43,23 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import io
 import json
 import math
 import os
 import sys
-import tempfile
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Any, Final
+
+# Isolated Python omits the script directory; restore it for the sibling import.
+_BIN_DIR = str(Path(__file__).resolve().parent)
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+
+from _allowed_roots import is_within_allowed_roots  # noqa: E402
+from _regular_file import open_regular  # noqa: E402
 
 #: Fewest samples required before a significance test is run; smaller samples are reported as insufficient data.
 MIN_SAMPLES_FOR_TEST: Final[int] = 6
@@ -105,12 +113,7 @@ class Direction(str, Enum):
 def _validate_jsonl_path(raw: str) -> Path | None:
     """Resolve and validate that ``raw`` stays within a safe base directory.
 
-    Permitted base directories (any one is sufficient):
-      * The current working directory (treated as the project root)
-      * The project's ``.experiments`` subdirectory
-      * ``~/.claude/projects`` (per-project session data; narrower than the
-        full ``~/.claude`` tree — )
-      * The OS temporary directory — needed for pytest ``tmp_path`` runs.
+    The permitted directories are those of :func:`_allowed_roots.is_within_allowed_roots`.
 
     Args:
         raw: Raw value from ``--jsonl``.
@@ -124,20 +127,7 @@ def _validate_jsonl_path(raw: str) -> Path | None:
     candidate = Path(raw).expanduser().resolve()
     if not candidate.is_file():
         return None
-    project_root = Path.cwd().resolve()
-    allowed_roots = [
-        project_root,
-        (project_root / ".experiments").resolve(),
-        (Path(os.path.expanduser("~")) / ".claude" / "projects").resolve(),
-        Path(tempfile.gettempdir()).resolve(),
-    ]
-    for root in allowed_roots:
-        try:
-            candidate.relative_to(root)
-        except ValueError:
-            continue
-        return candidate
-    return None
+    return candidate if is_within_allowed_roots(candidate) else None
 
 
 def run_wilcoxon(
@@ -246,16 +236,16 @@ def _load_jsonl(path: Path) -> list[dict[str, Any]]:
     ``ValueError`` on the first non-final malformed line, on a line holding valid JSON that is not an object (``null``,
     a number, a list), on a line nested deeper than the JSON parser's recursion limit (any line, the last included), and
     on a file larger than :data:`MAX_JSONL_BYTES` — a run ledger holds at most a few hundred records, so anything that
-    size is not one and would only exhaust memory.
+    size is not one and would only exhaust memory. Raises ``OSError`` for anything but a regular file.
 
     The file is streamed line by line rather than read whole. A malformed line is held back until the next line is
     seen: only when no line at all (blank lines included) follows it is it the tolerated trailing truncation.
     """
-    if path.stat().st_size > MAX_JSONL_BYTES:
-        raise ValueError(f"{path} exceeds {MAX_JSONL_BYTES} bytes — not a run ledger")
     records: list[dict[str, Any]] = []
     pending: tuple[int, json.JSONDecodeError] | None = None
-    with path.open("r", encoding="utf-8") as fh:
+    with io.TextIOWrapper(open_regular(path), encoding="utf-8") as fh:
+        if os.fstat(fh.fileno()).st_size > MAX_JSONL_BYTES:
+            raise ValueError(f"{path} exceeds {MAX_JSONL_BYTES} bytes — not a run ledger")
         for number, raw in enumerate(fh, start=1):
             if pending is not None:
                 raise ValueError(f"malformed JSON at line {pending[0]}: {pending[1].msg}") from pending[1]

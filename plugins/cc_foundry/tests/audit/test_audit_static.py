@@ -204,14 +204,14 @@ def test_layer1_catches_seeded_defect(
     assert expected_text in lines
 
 
-def test_clean_scope_passes_scope_aware_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(aud, "CHECKS", [check for check in aud.CHECKS if check["id"] in SCOPE_AWARE])
+def test_clean_scope_passes_scope_aware_checks(tmp_path: Path) -> None:
     """A defect-free plugin passes every scope-aware check (no false positives).
 
     Only the scope-aware checks are asserted, so only they run: the whole-repo checks ignore the clean scope and walk
     the real repository, which dominated this test's runtime (about 28 s per Windows CI leg) without informing it.
     ``seeded_jsonl`` still runs the full registry through the CLI, so every checker keeps a real subprocess run.
     """
-    monkeypatch.setattr(aud, "CHECKS", [check for check in aud.CHECKS if check["id"] in SCOPE_AWARE])
     plugin = tmp_path / "plugins" / "clean"
     _write(plugin / ".claude-plugin" / "plugin.json", '{"name": "clean", "version": "1.0.0"}')
     _write(plugin / "README.md", "Current version: `1.0.0`.\n")

@@ -5,17 +5,17 @@ from __future__ import annotations
 import contextlib
 import json
 import threading
-import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from unittest import mock
 
 import pytest
-from _jobs import campaign, cli, ledger, lifecycle, locks
+from _jobs import approval, campaign, cli, ledger, lifecycle, locks
 from _jobs.drivers.base import NoContainer
 from _jobs.drivers.vast import Vast
 from _jobs.model import JobsError, Resource, Spec, new_name
-from _jobs_fakes import NOW, STARTED_LINE, FakeClock, FakeDriver
+from _jobs_fakes import NOW, STARTED_LINE, FakeClock, FakeDriver, LockClock
 
 NAME, OTHER = f"airig-{NOW + 3600}-abcdef", f"airig-{NOW + 3600}-bbbbbb"
 LATE = f"airig-{NOW - 60}-abcdef"
@@ -67,6 +67,34 @@ class _Profiled(FakeDriver):
             raise JobsError("stop refused")
         self.stopped.append(resource_id)
         self.under[self._here()].pop(resource_id, None)
+
+
+@dataclass
+class _Switching(_Signed):
+    """A provider whose sign-in changes to another account while it creates a machine."""
+
+    signed: dict[str, str] = field(default_factory=lambda: {"in": "acc-A"})
+    under: dict[str, dict[str, Resource]] = field(default_factory=lambda: {"acc-A": {}, "acc-B": {}})
+
+    def account(self) -> str:
+        """Return the account signed in now."""
+        return self.signed["in"]
+
+    def resources(self) -> list[Resource]:
+        """List what the account signed in now holds."""
+        return list(self.under[self.signed["in"]].values())
+
+    def create(self, spec: Spec) -> str:
+        """Sign in elsewhere and create the machine there."""
+        self.signed["in"] = "acc-B"
+        self.under["acc-B"]["id-1"] = Resource("id-1", spec.name, True)
+        return "id-1"
+
+    def stop(self, resource_id: str) -> None:
+        """Remove a machine of the account signed in now, or fail and keep it."""
+        if self.stop_fails:
+            raise JobsError("stop refused")
+        self.under[self.signed["in"]].pop(resource_id, None)
 
 
 class _Absent(FakeDriver):
@@ -144,17 +172,23 @@ def _interrupted(*_args: object) -> None:
 class TestScope:
     """Where a job was rented decides which listing can say that it is gone."""
 
-    @pytest.mark.parametrize("fault", ["scope-unreadable", "profile-switched-after-listing"])
+    @pytest.mark.parametrize(
+        "fault",
+        [
+            pytest.param(lambda driver: driver.active.update(profile=""), id="scope-unreadable"),
+            pytest.param(
+                lambda driver: driver.after_listing.append(lambda: driver.active.update(profile="work")),
+                id="profile-switched-after-listing",
+            ),
+        ],
+    )
     def test_unrecorded_job_never_proven_gone_elsewhere(
-        self, fault: str, context: cli.Context, command: Callable, time_: FakeClock
+        self, fault: Callable[[_Profiled], None], context: cli.Context, command: Callable, time_: FakeClock
     ) -> None:
         """A job found by a listing is recorded under that listing's profile, or with its profile unknown."""
         driver = _Profiled(stop_fails=True)
         driver.under["home"]["ap-1"] = Resource("ap-1", LATE, True)
-        if fault == "scope-unreadable":
-            driver.active["profile"] = ""
-        else:
-            driver.after_listing.append(lambda: driver.active.update(profile="work"))
+        fault(driver)
         command(driver, "sweep", "--provider", "modal")
         driver.active["profile"] = "work"
         time_.at += 600
@@ -162,7 +196,7 @@ class TestScope:
         status, out = command(driver, "sweep", "--provider", "modal")
 
         assert status == 3
-        assert f"{LATE}" in out
+        assert LATE in out
         assert ledger.entry_path(context.base, LATE).exists()
 
     @pytest.mark.parametrize(
@@ -184,7 +218,10 @@ class TestScope:
 
         assert driver.under["home"] == {}
 
-    @pytest.mark.parametrize("argv", [["cleanup", "--all"], ["cleanup", "--only", NAME]], ids=["all", "only"])
+    @pytest.mark.parametrize(
+        "argv",
+        [pytest.param(["cleanup", "--all"], id="all"), pytest.param(["cleanup", "--only", NAME], id="only")],
+    )
     def test_failed_listing_leaves_other_profile_served(
         self, argv: list[str], context: cli.Context, command: Callable
     ) -> None:
@@ -216,42 +253,30 @@ class TestScope:
 class TestAccount:
     """The account that holds a machine is the one its record names."""
 
-    @pytest.mark.parametrize("stop_fails", [False, True], ids=["stopped", "stop-fails"])
-    def test_switch_during_create_is_recorded(
-        self, stop_fails: bool, context: cli.Context, command: Callable, time_: FakeClock
+    def test_switch_during_create_removes_machine_under_new_account(
+        self, context: cli.Context, time_: FakeClock
     ) -> None:
-        """A sign-in that changes during a create is noticed, and only the new account can prove the machine gone."""
-        now = {"account": "acc-A"}
-        under: dict[str, dict[str, Resource]] = {"acc-A": {}, "acc-B": {}}
+        """A sign-in that changes during a create is noticed, and the machine goes from the account that holds it."""
+        driver = _Switching()
 
-        class Two(_Signed):
-            def account(self) -> str:
-                return now["account"]
-
-            def resources(self) -> list[Resource]:
-                return list(under[now["account"]].values())
-
-            def create(self, spec: Spec) -> str:
-                now["account"] = "acc-B"
-                under["acc-B"]["id-1"] = Resource("id-1", spec.name, True)
-                return "id-1"
-
-            def stop(self, resource_id: str) -> None:
-                if stop_fails:
-                    raise JobsError("stop refused")
-                under[now["account"]].pop(resource_id, None)
-
-        job = _job()
         with pytest.raises(JobsError, match="account changed") as error:
-            lifecycle.launch(context.base, Two(), job, {}, time_.clock())
+            lifecycle.launch(context.base, driver, _job(), {}, time_.clock())
 
-        if not stop_fails:
-            assert "RELEASE=verified" in error.value.lines
-            return
-        assert ledger.load(context.base, job.name)["account"] == "acc-B"
-        now["account"] = "acc-A"
+        assert "RELEASE=verified" in error.value.lines
+        assert driver.under["acc-B"] == {}
+
+    def test_switch_during_create_is_recorded(self, context: cli.Context, command: Callable, time_: FakeClock) -> None:
+        """When the stop fails the record names the new account, and only that one can prove the machine gone."""
+        driver, job = _Switching(stop_fails=True), _job()
+        with pytest.raises(JobsError, match="account changed"):
+            lifecycle.launch(context.base, driver, job, {}, time_.clock())
+        recorded = ledger.load(context.base, job.name)
+        driver.signed["in"] = "acc-A"
         time_.at += 600
-        status, out = command(Two(), "sweep")
+
+        status, out = command(driver, "sweep")
+
+        assert recorded["account"] == "acc-B"
         assert status == 3
         assert "was rented under another account" in out
 
@@ -349,7 +374,13 @@ class TestRecord:
         assert ledger.load(tmp_path, NAME)["id"] == "id-1"
         assert ledger.load(tmp_path, NAME)["state"] == "unreleased"
 
-    @pytest.mark.parametrize("lost", [{"created_at": "now"}, {"running_at": "soon", "id": "id-1"}], ids=["made", "ran"])
+    @pytest.mark.parametrize(
+        "lost",
+        [
+            pytest.param({"created_at": "now"}, id="made"),
+            pytest.param({"running_at": "soon", "id": "id-1"}, id="ran"),
+        ],
+    )
     def test_damaged_time_proves_nothing_before_deadline(
         self, lost: dict[str, object], context: cli.Context, command: Callable, time_: FakeClock
     ) -> None:
@@ -384,14 +415,9 @@ class TestRecord:
         assert not outcome.released
         assert ledger.load(context.base, NAME)["state"] == "unreleased"
 
-    def test_record_nested_too_deeply_is_refused_value(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(ledger.json, "dumps", new=mock.Mock(side_effect=RecursionError))
+    def test_record_nested_too_deeply_is_refused_value(self, tmp_path: Path) -> None:
         """A field no writer can store is an ordinary refused value, which every removal already goes past."""
-
-        def deep(*_args: object, **_kwargs: object) -> str:
-            raise RecursionError
-
-        monkeypatch.setattr(ledger.json, "dumps", deep)
-
         with pytest.raises(ValueError, match="nested too deeply"):
             ledger.write_json(tmp_path / "a.json", {})
 
@@ -409,15 +435,17 @@ class TestRecord:
         assert entries[NAME]["unreadable"] is True
         assert entries[OTHER]["id"] == "id-2"
 
-    def test_writer_waits_for_record_lock(self, tmp_path: Path) -> None:
+    def test_writer_waits_for_record_lock(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """Two processes that add to one record take turns, so neither loses the other's field."""
         entry = {"name": NAME, "provider": "runpod", "id": "id-1", "state": "running"}
-        done = threading.Event()
+        clock, done = LockClock(), threading.Event()
+        monkeypatch.setattr(locks, "time", clock)
         with locks.locked(ledger._lock_path(tmp_path, NAME)):
             writer = threading.Thread(target=lambda: (ledger.save(tmp_path, entry), done.set()), daemon=True)
             writer.start()
-            assert not done.wait(0.3)
-        assert done.wait(10)
+            assert clock.refused.wait(60)
+            assert not done.is_set()
+        assert done.wait(60)
 
     def test_note_leaves_closed_job_closed(self, tmp_path: Path) -> None:
         """A fact learned late about a job that is gone opens no record."""
@@ -490,7 +518,14 @@ class TestReason:
         """A record whose file is gone still says why its job was ended."""
         assert lifecycle._first_reason(tmp_path, {"name": NAME, "end_reason": "abandoned"}) == "abandoned"
 
-    @pytest.mark.parametrize("text", ["running\n", "a word\n", "\n"], ids=["no-ending", "no-state", "empty"])
+    @pytest.mark.parametrize(
+        "text",
+        [
+            pytest.param("running\n", id="no-ending"),
+            pytest.param("a word\n", id="no-state"),
+            pytest.param("\n", id="empty"),
+        ],
+    )
     def test_odd_order_text_is_no_reason(self, text: str, tmp_path: Path) -> None:
         """An order file somebody edited is still an order, and its text is never shown as a state."""
         ledger.order_removal(tmp_path, NAME)
@@ -547,38 +582,68 @@ class TestOutput:
 
         assert "epoch 9" in (tmp_path / "logs" / f"{NAME}.log").read_text(encoding="utf-8")
 
+    @mock.patch.object(lifecycle, "KEEP_WAIT_S", new=0.05)
     def test_unfinished_write_is_waited_out_after_release(
         self, tmp_path: Path, time_: FakeClock, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A slow disk delays no stop, and once the machine is gone its output is still written to the end."""
-        monkeypatch.setattr(lifecycle, "KEEP_WAIT_S", 0.05)
-        real, stopped_first = lifecycle._keep_output, []
+        real, close, joins, released = lifecycle._keep_output, ledger.close, [], threading.Event()
         driver = FakeDriver(items={"id-1": Resource("id-1", LATE, True)})
         driver.output = f"{STARTED_LINE}AIRIG_EXIT=0 {LATE}\n"
 
+        class Noted(threading.Thread):
+            def join(self, timeout: float | None = None) -> None:
+                joins.append(timeout)
+                super().join(timeout)
+
         def slow(*args: object) -> list[str]:
-            time.sleep(0.6)
-            stopped_first.append(bool(driver.stopped))
+            # Nothing is written until the record is closed, and that needs the stop and the listing after it.
+            assert released.wait(60)
             return real(*args)
 
+        def closing(base: Path, entry: dict[str, object]) -> None:
+            close(base, entry)
+            released.set()
+
+        monkeypatch.setattr(threading, "Thread", Noted)
         monkeypatch.setattr(lifecycle, "_keep_output", slow)
+        monkeypatch.setattr(ledger, "close", closing)
         ledger.save(tmp_path, {"name": LATE, "provider": "fake", "id": "id-1", "state": "running"})
 
         lifecycle.expire(tmp_path, driver, LATE, time_.clock())
 
-        assert stopped_first == [True]
+        assert driver.stopped == ["id-1"]
+        # Bounded before the stop, without a limit once the machine is gone.
+        assert joins == [0.05, None]
         assert "RESULT=done" in _closed(tmp_path, LATE)["result_lines"]
 
-    def test_log_shows_current_host_reason(self, tmp_path: Path) -> None:
-        """A newer word of the provider replaces an older one, and never what the job itself printed."""
-        for text in ("toomanyrequests", "manifest unknown"):
-            log = lifecycle._save_logs(tmp_path, NAME, NoContainer(f"{text}\n"))
-        assert log.read_text(encoding="utf-8") == "manifest unknown\n"
+    @pytest.mark.parametrize(
+        ("first", "second", "kept"),
+        [
+            pytest.param(
+                NoContainer("toomanyrequests\n"),
+                NoContainer("manifest unknown\n"),
+                "manifest unknown\n",
+                id="newer-host-reason",
+            ),
+            pytest.param(NoContainer("no container\n"), "step 1\n", "step 1\n", id="output-after-host-reason"),
+            pytest.param(
+                f"{STARTED_LINE}epoch 1\n",
+                NoContainer("manifest unknown\n"),
+                f"{STARTED_LINE}epoch 1\n",
+                id="host-reason-after-output",
+            ),
+            pytest.param("first output\n", "", "first output\n", id="empty-reading"),
+        ],
+    )
+    def test_saved_log_keeps_what_job_printed(self, first: str, second: str, kept: str, tmp_path: Path) -> None:
+        """A newer word of the provider replaces its older one, and never what the job itself printed."""
+        log = lifecycle._save_logs(tmp_path, NAME, first)
+        saved = log.read_text(encoding="utf-8")
 
-        lifecycle._save_logs(tmp_path, NAME, f"{STARTED_LINE}epoch 1\n")
-        lifecycle._save_logs(tmp_path, NAME, NoContainer("manifest unknown\n"))
+        lifecycle._save_logs(tmp_path, NAME, second)
 
-        assert "epoch 1" in log.read_text(encoding="utf-8")
+        assert (saved, log.read_text(encoding="utf-8")) == (first, kept)
 
     def test_missing_log_is_not_named(self, context: cli.Context, command: Callable) -> None:
         """A wait on a job that has printed nothing names no log file."""
@@ -642,7 +707,9 @@ class TestWatchdog:
 
         assert (once(), once()) == (True, True)
 
-    @pytest.mark.parametrize("identified", [True, False], ids=["output-read", "nothing-to-read"])
+    @pytest.mark.parametrize(
+        "identified", [pytest.param(True, id="output-read"), pytest.param(False, id="nothing-to-read")]
+    )
     def test_spared_job_keeps_running_without_result(
         self, identified: bool, tmp_path: Path, time_: FakeClock, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -675,7 +742,7 @@ class TestWatchdog:
             if time_.at <= job.deadline - 640:
                 lifecycle.beat(tmp_path, job.name, time_.clock())
 
-        lifecycle.expire(tmp_path, driver, job.name, lifecycle.Clock(now=lambda: time_.at, sleep=sleep))
+        lifecycle.expire(tmp_path, driver, job.name, time_.clock(sleep))
 
         assert job.deadline <= stopped[0] <= job.deadline + 1
         assert _closed(tmp_path, job.name)["state"] == "expired"
@@ -695,7 +762,7 @@ class TestWatchdog:
 
         # No call has waited for long, whatever the clock says.
         lifecycle._beat_path(tmp_path, job.name).unlink()
-        lifecycle.expire(tmp_path, driver, job.name, lifecycle.Clock(now=lambda: time_.at, sleep=sleep))
+        lifecycle.expire(tmp_path, driver, job.name, time_.clock(sleep))
 
         assert _closed(tmp_path, job.name)["state"] == "done"
         assert awake[0] < 700
@@ -711,7 +778,7 @@ class TestWatchdog:
             if time_.at == NOW + 600:
                 ledger.note(tmp_path, job.name, started=True)
 
-        clock = lifecycle.Clock(now=lambda: time_.at, sleep=sleep)
+        clock = time_.clock(sleep)
         outcome = lifecycle.wait(tmp_path, driver, entry, 1500, clock)
 
         assert outcome.state == "running"
@@ -727,7 +794,7 @@ class TestWatchdog:
             time_.at += seconds
             driver.output = NoContainer("no container")
 
-        lifecycle.expire(tmp_path, driver, job.name, lifecycle.Clock(now=lambda: time_.at, sleep=sleep))
+        lifecycle.expire(tmp_path, driver, job.name, time_.clock(sleep))
 
         assert _closed(tmp_path, job.name)["state"] == "never-started"
         assert 900 <= time_.at - NOW <= 900 + lifecycle.WATCH_EVERY_S + lifecycle.TURN_S * 2
@@ -754,7 +821,7 @@ class TestWatchdog:
 
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(lifecycle, "_Abandoned", Judge)
-            lifecycle.expire(tmp_path, driver, NAME, lifecycle.Clock(now=lambda: time_.at, sleep=sleep))
+            lifecycle.expire(tmp_path, driver, NAME, time_.clock(sleep))
 
         assert naps.count(lifecycle.RETRY_S) >= 3
         assert judges[0].awake <= sum(naps)
@@ -842,19 +909,14 @@ class TestInterrupt:
             pytest.param(["wait", "--wait-seconds", OTHER, NAME], [], id="name-as-seconds"),
         ],
     )
+    @mock.patch.object(cli, "_dispatch", new=_interrupted)
     def test_interrupt_before_parsing_removes_named_job_only(
-        self,
-        argv: list[str],
-        removed: list[str],
-        context: cli.Context,
-        command: Callable,
-        monkeypatch: pytest.MonkeyPatch,
+        self, argv: list[str], removed: list[str], context: cli.Context, command: Callable
     ) -> None:
         """A line with two job names is refused by the parser, so an interrupt before that removes neither."""
         driver = _Signed(items={"id-1": Resource("id-1", NAME, True), "id-2": Resource("id-2", OTHER, True)})
         _record(context)
         _record(context, OTHER, id="id-2")
-        monkeypatch.setattr(cli, "_dispatch", _interrupted)
 
         command(driver, *argv)
 
@@ -879,13 +941,11 @@ class TestInterrupt:
 
         assert driver.stopped == ["id-1"]
 
-    def test_lines_of_interrupted_removal_reach_journal(
-        self, context: cli.Context, command: Callable, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @mock.patch.object(cli, "_dispatch", new=_interrupted)
+    def test_lines_of_interrupted_removal_reach_journal(self, context: cli.Context, command: Callable) -> None:
         """What the removal after an interrupt said is kept with the rest of the command."""
         driver = _Signed(items={"id-1": Resource("id-1", NAME, True)})
         _record(context)
-        monkeypatch.setattr(cli, "_dispatch", _interrupted)
 
         command(driver, "wait", NAME)
 
@@ -896,6 +956,7 @@ class TestInterrupt:
         ]
         assert "RELEASE=verified" in [item.get("text") for item in kept]
 
+    @mock.patch.object(cli, "_dispatch", new=_interrupted)
     def test_interrupt_with_unknown_provider_stays_interrupt(
         self, context: cli.Context, command: Callable, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -905,7 +966,6 @@ class TestInterrupt:
         def unknown(provider: str, _run: object) -> FakeDriver:
             raise KeyError(provider)
 
-        monkeypatch.setattr(cli, "_dispatch", _interrupted)
         status, _ = command(_Signed(), "wait", NAME)
         monkeypatch.setattr(cli, "make", unknown)
         with contextlib.suppress(KeyboardInterrupt):
@@ -913,8 +973,18 @@ class TestInterrupt:
 
         assert status == "interrupted"
 
+    @mock.patch.object(campaign, "question", autospec=True, return_value="")
+    @mock.patch.object(campaign, "spec", new=lambda _r, _a, _j, name: Spec(name, "T4", 60, "true\n"))
+    @mock.patch.object(approval, "check", autospec=True, return_value=False)
+    @mock.patch.object(_Signed, "launch_price", autospec=True, return_value=1.0)
     def test_interrupted_gate_names_own_release(
-        self, context: cli.Context, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+        self,
+        launch_price: mock.Mock,
+        check: mock.Mock,
+        question: mock.Mock,
+        context: cli.Context,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
     ) -> None:
         """A launch interrupted while it removes another job says, last, that it holds nothing itself."""
         request = {"id": "abc", "provider": "runpod", "timeout_s": 60, "gpu": "T4", "image": "", "price_hour": 1.0}
@@ -922,11 +992,7 @@ class TestInterrupt:
         (context.base / "requests").mkdir(parents=True)
         driver = _Signed()
         monkeypatch.setattr(cli, "make", lambda *_args: driver)
-        monkeypatch.setattr(cli.campaign, "load", lambda *_args: (request, b""))
-        monkeypatch.setattr(cli.campaign, "question", lambda _request: "")
-        monkeypatch.setattr(cli.campaign, "spec", lambda _r, _a, _j, name: Spec(name, "T4", 60, "true\n"))
-        monkeypatch.setattr(cli.approval, "check", lambda *_args, **_more: False)
-        monkeypatch.setattr(_Signed, "launch_price", lambda _self, _gpu: 1.0)
+        monkeypatch.setattr(campaign, "load", lambda *_args: (request, b""))
 
         def gate(*_args: object, **_kwargs: object) -> None:
             print("RELEASE=unverified")

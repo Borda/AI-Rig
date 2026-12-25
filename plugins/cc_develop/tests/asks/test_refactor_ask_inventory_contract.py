@@ -93,14 +93,3 @@ def test_shared_doc_ask_is_still_loaded(doc: str, marker: str) -> None:
     """
     assert any('bin/dev_load_shared.py"' in line and doc in line.split() for line in _read_skill().splitlines())
     assert marker in (_SHARED / doc).read_text(encoding="utf-8")
-
-
-def test_codemap_gate_prepares_by_default() -> None:
-    """Codemap's Gate A builds automatically unless the confirm-first preference is set.
-
-    Only the explicit ``LAZY_CODEMAP`` opt-in may turn the prepare step into a question; the default path must stay
-    silent and honour ``SCAN_NO_AUTOBUILD=1``.
-    """
-    gates = (_SHARED / "codemap-gates.md").read_text(encoding="utf-8")
-    assert "Gate A prepares automatically by default" in gates
-    assert "SCAN_NO_AUTOBUILD=1" in gates

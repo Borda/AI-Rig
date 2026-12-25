@@ -8,6 +8,7 @@ project root through git is the behaviour they cover.
 
 from __future__ import annotations
 
+import errno
 import shutil
 import subprocess
 from pathlib import Path
@@ -45,6 +46,15 @@ _UPGRADE_REF = 'UPGRADE_MD="$AUDIT_TPL/../modes/upgrade.md"\n'
 _LOCAL_UPGRADE = "plugins/cc_foundry/skills/audit/modes/upgrade.md"
 _CACHED_UPGRADE = "cache/foundry/0.17.0/skills/audit/modes/upgrade.md"
 _FOUNDRY_BIN = '"${CLAUDE_PLUGIN_ROOT:-plugins/cc_foundry}/bin/%s"\n'
+
+_READ_TEXT = Path.read_text
+
+
+def _refuse_skills(path: Path, *args: object, **kwargs: object) -> str:
+    """Refuse every ``SKILL.md`` the way a host refuses a file without read permission; read any other file."""
+    if path.name == "SKILL.md":
+        raise PermissionError(errno.EACCES, "denied", str(path))
+    return _READ_TEXT(path, *args, **kwargs)
 
 
 def _init_repo(path: Path) -> Path:
@@ -212,7 +222,7 @@ class TestExtractPathRefs:
         Covers variable-relative references, ``Read``-style absolute ones, a variable with no known root (skipped) and
         the same expression repeated (deduplicated).
         """
-        skill_md.write_text(text)
+        skill_md.write_text(text, encoding="utf-8")
         refs = extract_path_refs(skill_md, "foundry", plugin_tree[0])
         assert sorted((r.target_basename, r.ref_type) for r in refs) == expected
 
@@ -453,7 +463,7 @@ class TestRunR1:
         installed 0.17.0 cache, or both.
         """
         _touch(tmp_path, *files)
-        skill_md.write_text(_UPGRADE_REF)
+        skill_md.write_text(_UPGRADE_REF, encoding="utf-8")
         findings = run_computed_path_duality(plugin_tree[0], cache_dir)
         assert [f.severity for f in findings] == expected
         assert all("upgrade.md" in f.resolved_local for f in findings)
@@ -466,7 +476,7 @@ class TestRunR1:
         empty_cache = tmp_path / "empty_cache"
         empty_cache.mkdir()
         _touch(tmp_path, _LOCAL_UPGRADE)
-        skill_md.write_text(_UPGRADE_REF)
+        skill_md.write_text(_UPGRADE_REF, encoding="utf-8")
         findings = run_computed_path_duality(plugin_tree[0], empty_cache)
         assert [f.severity for f in findings] == [Severity.INFO]
 
@@ -531,7 +541,7 @@ class TestRunR2:
         """
         plugins_dir, plugin_dir = plugin_tree
         _touch(plugin_dir, relative_file)
-        skill_md.write_text(skill_text)
+        skill_md.write_text(skill_text, encoding="utf-8")
         assert [f.basename for f in run_orphan_risk_detection(plugins_dir)] == expected_orphans
 
 
@@ -596,7 +606,7 @@ class TestRunR3:
         A reference into a plugin that has no directory at all is a placeholder and is skipped rather than failed.
         """
         _touch(tmp_path, *files, content="# script")
-        skill_md.write_text(f"python {reference}")
+        skill_md.write_text(f"python {reference}", encoding="utf-8")
         findings = run_bin_ref_integrity(plugin_tree[0], cache_dir)
         assert [(f.severity, f.script_name) for f in findings] == expected
 
@@ -770,6 +780,53 @@ class TestMain:
         monkeypatch.chdir(project / "sub")
         assert main(["--plugins-dir", str(project / "plugins"), "--cache-dir", str(cache_dir)]) == 0
         assert "SECURITY" not in capsys.readouterr().err
+
+    @pytest.mark.parametrize(
+        ("check", "expected_code", "message"),
+        [
+            pytest.param("R1", 1, "R1-FAIL: {skill} — cannot read", id="r1-fails"),
+            pytest.param("R2", 0, "R2-ORPHAN-RISK", id="r2-still-warns"),
+            pytest.param("R3", 1, "R3-FAIL: {skill} — cannot read", id="r3-fails"),
+        ],
+    )
+    @mock.patch.object(Path, "read_text", autospec=True, side_effect=_refuse_skills)
+    def test_unreadable_skill_never_passes(
+        self,
+        mock_read: mock.MagicMock,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture,
+        check: str,
+        expected_code: int,
+        message: str,
+    ) -> None:
+        """A skill the host refuses to open leaves its references unchecked, so R1 and R3 fail and name it.
+
+        R2 looks for a mention of each mode file. The unreadable skill proves none, so the warning stands.
+        """
+        _, plugin_dir = _make_plugin_tree(tmp_path)
+        skill = plugin_dir / "skills" / "audit" / "SKILL.md"
+        skill.write_text("Read modes/upgrade.md\n", encoding="utf-8")
+        (plugin_dir / "skills" / "audit" / "modes" / "upgrade.md").write_text("# Upgrade\n", encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+
+        code = main(["--plugins-dir", "plugins", "--cache-dir", str(tmp_path / "cache"), "--check", check])
+
+        out = capsys.readouterr().out
+        assert code == expected_code
+        assert message.format(skill=skill.resolve()) in out
+        assert "✓" not in out
+
+    def test_directory_among_the_templates_is_no_unreadable_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        """R1 collects every entry below ``templates/``; a subdirectory there holds no text and must not fail."""
+        _, plugin_dir = _make_plugin_tree(tmp_path)
+        (plugin_dir / "skills" / "audit" / "templates" / "nested").mkdir()
+        monkeypatch.chdir(tmp_path)
+
+        assert main(["--plugins-dir", "plugins", "--cache-dir", str(tmp_path / "cache"), "--check", "R1"]) == 0
+        assert "cannot read" not in capsys.readouterr().out
 
     @mock.patch("check_routing_links.run_bounded", autospec=True, side_effect=FileNotFoundError("git"))
     def test_project_root_falls_back_to_cwd_when_git_is_missing(

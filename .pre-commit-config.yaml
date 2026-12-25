@@ -116,6 +116,11 @@ repos:
       - id: ruff-check
         name: "🦀 ruff-check"
         args: ["--fix"]
+      - id: ruff-check
+        alias: ruff-encoding
+        name: "🦀 ruff-check (explicit text encoding)"
+        # Preview rule, run on its own: preview mode also changes how the stable rules behave.
+        args: ["--preview", "--select=PLW1514"]
       - id: ruff-format
         name: "🦀 ruff-format"
 

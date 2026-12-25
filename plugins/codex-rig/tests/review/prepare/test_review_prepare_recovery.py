@@ -15,16 +15,18 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 from _artifact_files import read_jsonl
-from _review_recovery_support import _javascript_frames, _prepare_repair, _replay_scenarios
+from _review_recovery_support import _javascript_frames, _prepare_repair
 from test_review_prepare import (
     SKILL,
     _assembly_evidence,
     _finding_id_recovery_evidence,
     _inject_partial_dispatch_failure,
     _partial_dispatch_base,
+    _restore_tree,
     _tree_state,
     _write_jsonl,
 )
@@ -45,7 +47,6 @@ _CLOSURE_DAMAGES = [
     "missing-release",
     "child-created",
 ]
-_CLOSURE_SCENARIOS = [{"opaque": opaque, "damage": damage} for opaque in (False, True) for damage in _CLOSURE_DAMAGES]
 _NAMESPACE_RECOVERY_DAMAGES = [
     "none",
     "claim",
@@ -501,6 +502,57 @@ def _check_finding_id_namespace_recovery(
         assert json.loads((run / "inspection-summary.json").read_bytes())["actual_mode"] == "parallel"
 
 
+class _PreparedCorrection(NamedTuple):
+    """One prepared correction, with the recorded files that every damage case starts from.
+
+    Preparation runs several real commands, so each worker does it once. A case restores the recorded files before it
+    acts, which keeps it independent of the cases before it, and it holds only its own work against the time limit.
+    """
+
+    root: Path
+    state: dict[str, tuple[bytes, int] | None]
+    check: Callable[..., None]
+
+    def replay(self, **scenario: object) -> None:
+        """Restore the recorded files byte for byte, then run the check with one damage."""
+        _restore_tree(self.root, self.state)
+        self.check(**scenario)
+
+
+@pytest.fixture(scope="module")
+def closure_correction(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> _PreparedCorrection:
+    """Prepare the correction of one repair kind and check the generated message."""
+    root = tmp_path_factory.mktemp("closure")
+    run, home, children, record, original, arguments = _closure_correction_base(root, request.param)
+    assert "```json" in arguments["message"]
+    corrected = arguments["message"].split(_CORRECTION_MARKER, 1)[1]
+    correction = (record, original, arguments, corrected)
+
+    def check(**scenario: object) -> None:
+        _check_closure_correction_refusal(
+            root, run, home, children, copy.deepcopy(correction), repair_kind=request.param, **scenario
+        )
+
+    return _PreparedCorrection(root, _tree_state(root), check)
+
+
+@pytest.fixture(scope="module")
+def namespace_correction(tmp_path_factory: pytest.TempPathFactory) -> _PreparedCorrection:
+    """Prepare a wave refused for its qualified finding id, and the repair generated for it."""
+    import test_review_batches as batches  # Batch and native fixture modules share this established boundary.
+
+    root = tmp_path_factory.mktemp("namespace")
+    run, home, children, original, expected = _finding_id_recovery_evidence(root)
+    initial = batches._batch_command(run, "assemble-wave", home)
+    assert initial.returncode != 0
+    assert "review-batch-individual-findings-record:qa-specialist" in initial.stderr
+    prepared = _prepare_repair(run, home, "qa-specialist", "finding-id-namespace")
+    check = functools.partial(
+        _check_finding_id_namespace_recovery, root, run, home, children, original, expected, prepared
+    )
+    return _PreparedCorrection(root, _tree_state(root), check)
+
+
 class TestCompactDispatchRepair:
     """A replacement dispatch is prepared after real launch failures of a compact reader."""
 
@@ -609,29 +661,17 @@ class TestClosureCorrectionRefusal:
     """A proved no-child capacity refusal composes with an exact claim-preserving correction allocation."""
 
     @pytest.mark.integration
-    @pytest.mark.parametrize("repair_kind", ["closure-evidence-shape", "assessment-format"])
+    @pytest.mark.parametrize("opaque", [False, True])
+    @pytest.mark.parametrize("damage", _CLOSURE_DAMAGES)
+    @pytest.mark.parametrize("closure_correction", ["closure-evidence-shape", "assessment-format"], indirect=True)
     def test_uses_generated_recovery_arguments(
-        self, tmp_path: Path, subtests: pytest.Subtests, repair_kind: str
+        self, closure_correction: _PreparedCorrection, damage: str, opaque: bool
     ) -> None:
         """Compose a proved no-child refusal with an exact claim-preserving correction allocation.
 
-        Every delivery mode and damage replays a refusal against the same prepared correction, so the batch, its native
-        evidence, and the generated correction are built once per repair kind and each combination runs as an
-        independent subtest from a byte-exact restore of that build.
+        Every delivery mode and damage replays a refusal against the same prepared correction of its repair kind.
         """
-        run, home, children, record, original, arguments = _closure_correction_base(tmp_path, repair_kind)
-        corrected = arguments["message"].split(_CORRECTION_MARKER, 1)[1]
-        assert "```json" in arguments["message"]
-        check = functools.partial(
-            _check_closure_correction_refusal,
-            tmp_path,
-            run,
-            home,
-            children,
-            (record, original, dict(arguments), corrected),
-            repair_kind=repair_kind,
-        )
-        _replay_scenarios(subtests, tmp_path, _tree_state(tmp_path), _CLOSURE_SCENARIOS, check)
+        closure_correction.replay(opaque=opaque, damage=damage)
 
 
 class TestFindingIdNamespaceCorrection:
@@ -688,25 +728,16 @@ class TestFindingIdNamespaceCorrection:
             )
 
     @pytest.mark.integration
-    def test_public_recovery_preserves_original_provenance(self, tmp_path: Path, subtests: pytest.Subtests) -> None:
+    @pytest.mark.parametrize("damage", _NAMESPACE_RECOVERY_DAMAGES)
+    def test_public_recovery_preserves_original_provenance(
+        self, namespace_correction: _PreparedCorrection, damage: str
+    ) -> None:
         """Require generated tool-free a2 bytes, complete original reads and one native correction attempt.
 
         Every damage starts from the same refused interaction wave and real generated repair. Only the raw-provenance
-        damage precedes repair preparation, so it reruns that command; later damages reuse its unchanged output before
-        real assembly judges each independent subtest from a byte-exact restore.
+        damage precedes repair preparation, so it reruns that command; the other damages reuse its unchanged output.
         """
-        import test_review_batches as batches  # Batch and native fixture modules share this established boundary.
-
-        run, home, children, original, expected = _finding_id_recovery_evidence(tmp_path)
-        initial = batches._batch_command(run, "assemble-wave", home)
-        assert initial.returncode != 0
-        assert "review-batch-individual-findings-record:qa-specialist" in initial.stderr
-        prepared = _prepare_repair(run, home, "qa-specialist", "finding-id-namespace")
-        check = functools.partial(
-            _check_finding_id_namespace_recovery, tmp_path, run, home, children, original, expected, prepared
-        )
-        scenarios = [{"damage": damage} for damage in _NAMESPACE_RECOVERY_DAMAGES]
-        _replay_scenarios(subtests, tmp_path, _tree_state(tmp_path), scenarios, check)
+        namespace_correction.replay(damage=damage)
 
     @pytest.mark.parametrize(
         ("manifest", "directory"),

@@ -35,9 +35,10 @@ AGENTIC_ARMS = ("A_plain", "B_auto", "C_strict")
 AGENTIC_CELLS = len(AGENTIC_TASK_IDS) * len(AGENTIC_ARMS)
 
 
-def _run_builder(*args: str) -> subprocess.CompletedProcess[str]:
-    """Run the deterministic builder without model or credential inputs."""
-    return subprocess.run([sys.executable, str(BUILDER), *args], cwd=ROOT, check=False, capture_output=True, text=True)
+def _run_builder(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """Run the deterministic builder of the checkout at ``root`` without model or credential inputs."""
+    command = [sys.executable, str(root / BUILDER.relative_to(ROOT)), *args]
+    return subprocess.run(command, cwd=root, check=False, capture_output=True, text=True)
 
 
 @pytest.fixture(name="manifest")
@@ -55,18 +56,19 @@ def _builder() -> dict[str, Any]:
 class TestManifestReproducibility:
     """The checked-in manifest bytes come from the builder, deterministically."""
 
-    def test_is_current_and_regeneration_is_byte_stable(self, builder: dict[str, Any]) -> None:
+    def test_is_current_and_regeneration_is_byte_stable(self, built_checkout: Path) -> None:
         """Generation followed by check must reproduce identical machine and human bytes.
 
-        The builder is run in-process to compare bytes with the checked-in files, then once through its real ``--check``
-        command line, which is the gate contributors and CI actually run.
+        The builder of a private checkout is run in-process to compare bytes with the generated files, then once through
+        its real ``--check`` command line, which is the gate contributors and CI actually run.
         """
+        builder = runpy.run_path(str(built_checkout / BUILDER.relative_to(ROOT)))
         manifest = builder["_build_manifest"]()
         machine_before = builder["_json_bytes"](manifest)
         human_before = builder["_human_bytes"](manifest, hashlib.sha256(machine_before).hexdigest())
-        assert machine_before == MANIFEST.read_bytes()
-        assert human_before == HUMAN_MANIFEST.read_bytes()
-        assert _run_builder("--check").returncode == 0
+        assert machine_before == (built_checkout / MANIFEST.relative_to(ROOT)).read_bytes()
+        assert human_before == (built_checkout / HUMAN_MANIFEST.relative_to(ROOT)).read_bytes()
+        assert _run_builder(built_checkout, "--check").returncode == 0
 
     def test_stale_error_names_exact_rebuild_command(self, builder: dict[str, Any], tmp_path: Path) -> None:
         """Internal check mode must identify the command that repairs generated drift.

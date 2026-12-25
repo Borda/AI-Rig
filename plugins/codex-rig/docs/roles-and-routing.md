@@ -48,14 +48,14 @@ The package covers capabilities Codex can currently install and verify. It inclu
   - Unsafe or unavailable fan-out becomes `serial-fallback` with equal gates.
 - **Token admission:** each wave freezes a positive token ceiling and per-node reservations before dispatch.
   - Admission stops before the first node that would exceed the ceiling and unstarted nodes are re-planned serially.
-  - The host has no provider-enforced per-child usage cap, so actual context may exceed a reservation and telemetry reports any overrun.
+  - The host has no provider-enforced per-child usage cap, so actual context may exceed a reservation.
 - **Production write route:** only `code-remediate` has a parallel write lifecycle (isolated worktrees per bucket, parent-reconciled integration, rollback and non-force cleanup).
   - Generic portable writes stay disabled.
   - Independent buckets run in parallel by default; indivisible, dependent, or capacity-limited work continues parent-owned or sequentially with the reason recorded and no approval prompt.
 - **Commit grouping:** With an explicit topic-commit choice and disjoint work buckets, each worker prepares one local commit after targeted checks. The parent verifies the integrated commits with the configured full suite before advancing the local branch. All-at-once mode can use parallel patch workers and creates one final parent commit.
-- **Measured speedups:** two matched live pairs measured `1.6091x` and `1.0791x` with token multipliers `1.0024x` and `0.9976x`. These are workload-specific observations, not guarantee. `shared/parallel_telemetry.py` retains only privacy-minimized timing and token counters.
+- **Measured speedups:** two matched live pairs measured `1.6091x` and `1.0791x` with token multipliers `1.0024x` and `0.9976x`. These are workload-specific observations, not guarantee.
 
-The split schema, approval allowlist, synchronization gates, runtime evidence, telemetry, fallback, and promotion lifecycle are defined in the [parallel execution diagram](../assets/images/parallel-execution-architecture.svg). See the [canonical G0–G8 execution flow](../assets/images/parallel-execution-architecture.svg) for forked dispatch and synchronization chart.
+The split schema, approval allowlist, synchronization gates, runtime evidence, fallback, and promotion lifecycle are defined in the [parallel execution diagram](../assets/images/parallel-execution-architecture.svg). See the [canonical G0–G8 execution flow](../assets/images/parallel-execution-architecture.svg) for forked dispatch and synchronization chart.
 
 **Parallel execution architecture — animated G0–G8 flow with approvals, tiers and failure modes**
 

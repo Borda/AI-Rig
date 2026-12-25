@@ -3604,13 +3604,6 @@ def run_benchmark_pattern_checks(run: CalibrationRun) -> None:
                 run.append_check(f"advisory:benchmark-agent-miss:{agent}:{pattern}")
 
 
-def count_leak_prefix(path: Path, prefix: str) -> int:
-    """Count leak lines with a given prefix."""
-    if not path.exists():
-        return 0
-    return sum(1 for line in path.read_text(encoding="utf-8").splitlines() if line.startswith(prefix))
-
-
 def run_behavioral_scoring(run: CalibrationRun, require_live_routes: bool = False) -> None:
     """Run behavioral scoring and import failures into calibration status."""
     if not (

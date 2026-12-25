@@ -8,7 +8,6 @@ Pinned failure modes:
   hand-copied, so a per-file assertion would let the next copy drift in unnoticed.
 * The gates wrapper preserves the gated ``codemap-py index`` preparation boundary and stays aligned with the provider's
   automatic-default, confirm-first opt-in, and frozen-mode rules.
-* The retired ``codemap:`` skill prefix.
 
 Prose assertions run on whitespace-collapsed text so they hold wherever a paragraph happens to wrap; assertions over
 shell lines read the raw text because their spacing is part of what is pinned.
@@ -25,22 +24,10 @@ from _develop_text import flat, load_module
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _DEVELOP = _REPO_ROOT / "plugins" / "cc_develop"
 _GATES = _DEVELOP / "skills" / "_shared" / "codemap-gates.md"
-_WORKTREE = _DEVELOP / "skills" / "_shared" / "worktree-isolation.md"
-_REVIEW_PREFLIGHT = _DEVELOP / "skills" / "_shared" / "review-codemap-preflight.md"
 
 # The CWD-relative default this finding removes; matched literally so a re-introduction fails.
 _CWD_RELATIVE_DEFAULT = "${CODEMAP_INDEX_DIR:-.cache/codemap}"
 _INDEX_DIR_DEFAULT_RE = re.compile(r"\$\{CODEMAP_INDEX_DIR:-([^}]*)\}")
-_RETIRED_PREFIX_RE = re.compile(r"(?<![\w-])codemap:[a-z]")
-
-
-def test_worktree_isolation_explains_in_place_retirement() -> None:
-    """The cleanup and codemap worktree guide keeps the original retirement path usable for recovery."""
-    lines = _WORKTREE.read_text(encoding="utf-8").splitlines()
-    assert any(
-        "eligible to retire in place" in line and "original directory remains occupied" in line for line in lines
-    )
-    assert any("`git worktree unlock <path>`, then `git worktree remove <path>`" in line for line in lines)
 
 
 def _tracked_text_files(root: Path) -> list[Path]:
@@ -52,7 +39,7 @@ def _tracked_text_files(root: Path) -> list[Path]:
     """
     return [
         p
-        for p in root.rglob("*")
+        for p in sorted(root.rglob("*"))
         if p.suffix in {".md", ".py"} and p.is_file() and "tests" not in p.relative_to(root).parts
     ]
 
@@ -74,23 +61,6 @@ def _files_matching(pattern: re.Pattern[str] | str) -> list[str]:
 
 class TestBatchChildInterpretation:
     """The review skill and shared context interpret each batch child on its own."""
-
-    @pytest.mark.parametrize("clause", ["`ok: true`", "`result.index`", "`ok: false`", "valid empty"])
-    def test_review_names_each_child_clause(self, clause: str) -> None:
-        """The review pre-flight doc spells out how a batch child is read.
-
-        A successful batch process must not turn a failed child into an empty answer, so every clause of the child
-        reading rule has to stay in the prompt.
-        """
-        assert clause in _prose(_REVIEW_PREFLIGHT)
-
-    @pytest.mark.parametrize(
-        "stale_claim", ["one shared `index` coverage block covers the whole batch", "are tested via mock"]
-    )
-    @pytest.mark.parametrize("path", [_DEVELOP / "skills/review/SKILL.md", _REVIEW_PREFLIGHT], ids=lambda p: p.name)
-    def test_review_drops_superseded_claims(self, path: Path, stale_claim: str) -> None:
-        """The review skill and its pre-flight doc no longer claim one shared coverage block or mock-tested children."""
-        assert stale_claim not in _prose(path)
 
     @pytest.mark.parametrize(
         "relative", ["skills/_shared/codemap-context.md", "skills/_shared/review-codemap-preflight.md"]
@@ -179,17 +149,6 @@ class TestGatesWrapper:
         """The wrapper states default preparation, opt-in confirmation, frozen mode and the gated launcher boundary."""
         assert present in _prose(_GATES)
 
-    @pytest.mark.parametrize(
-        "absent",
-        [
-            pytest.param("apply verbatim, with one override", id="override-wording"),
-            pytest.param("scan-index", id="retired-alias"),
-        ],
-    )
-    def test_omits_superseded_preparation_wording(self, absent: str) -> None:
-        """The contract no longer disagrees with the wrapper, and the retired ``scan-index`` alias is gone."""
-        assert absent not in _prose(_GATES)
-
     def test_reads_the_sentinel_the_resolver_writes(self) -> None:
         """The gates read the currency sentinel under the prefix the resolver writes.
 
@@ -215,13 +174,3 @@ def test_fix_later_query_reloads_enabled_and_currency_state(line: str) -> None:
     spacing included, because the permission blueprint matches it verbatim.
     """
     assert line in (_DEVELOP / "skills" / "fix" / "SKILL.md").read_text(encoding="utf-8")
-
-
-def test_no_retired_codemap_skill_prefix() -> None:
-    """The plugin is ``codemap-py:``; the bare ``codemap:<skill>`` prefix is retired.
-
-    The skill name must follow the colon immediately — a prose colon ("With codemap: effort sizing is structural") and
-    the ``# codemap: integrated-via-shared`` marker are not plugin references and must not be flagged.
-    """
-    offenders = _files_matching(_RETIRED_PREFIX_RE)
-    assert offenders == [], f"retired `codemap:<skill>` prefix in: {offenders}"

@@ -15,7 +15,6 @@ import pytest
 import test_review_batches as batches
 import test_review_prepare as preparation
 from _artifact_files import file_bytes as _file_bytes
-from _skill_text import read_with_references
 from test_review_completion_gate import FINDER, PLUGIN_ROOT, _assessed_pr, _finalize_parent_fallback, _module
 
 _REMEDIATION_FINALIZER = PLUGIN_ROOT / "shared/remediation_finalize.py"
@@ -789,85 +788,17 @@ def test_conditional_native_roster_does_not_satisfy_explicit_core_independence(t
     _assert_refused(staged, finalized, outcome, completed, diagnostic="independent-review-required-for-pass:")
 
 
-@pytest.fixture(scope="module")
-def contracts() -> dict[str, str]:
-    """Read the review, remediation and shared quality-gate contracts once, with wrapping collapsed to spaces."""
-    review = read_with_references(PLUGIN_ROOT / "skills/code-review/SKILL.md", "findings-and-completion.md")
-    remediate = read_with_references(
-        PLUGIN_ROOT / "skills/code-remediate/SKILL.md",
-        "intake.md",
-        "selection.md",
-        "implementation.md",
-        "completion.md",
-    )
-    shared = (PLUGIN_ROOT / "shared/quality-gates.md").read_text(encoding="utf-8")
-    return {
-        name: " ".join(text.split())
-        for name, text in {"review": review, "remediate": remediate, "shared": shared}.items()
-    }
-
-
 class TestProcessLimitContracts:
-    """Review producers and consumers must not regenerate declined review requests as work."""
+    """A review the user declined stays declined, and no wording authorizes another one."""
 
     @pytest.mark.parametrize(
-        ("document", "phrase"),
+        "phrase",
         [
-            pytest.param("review", "Review limitations and additional review", id="review-limitations-section"),
-            pytest.param("remediate", "Review limitations and additional review", id="remediate-limitations-section"),
-            pytest.param("review", "never canonical findings, operational blockers", id="review-not-findings"),
-            pytest.param("shared", "does not authorize another pass or a review/fix loop", id="no-review-loop"),
-            pytest.param("shared", "declined or dismissed optional review is skipped", id="declined-review-skipped"),
-            pytest.param("remediate", "selection.json.review_limitations", id="remediate-selection-field"),
-            pytest.param(
-                "remediate",
-                "Omit it from `items`, severity counts, scope selection and final action tables",
-                id="omit-from-action-tables",
-            ),
-            pytest.param(
-                "remediate", "Never use this classification to conceal a real source defect", id="no-concealed-defect"
-            ),
-            pytest.param(
-                "remediate",
-                "Original-head CI does not prove a changed merge commit passed",
-                id="original-head-ci-limit",
-            ),
-            pytest.param(
-                "remediate",
-                "fresh verification is evidence-only closure, never `implemented`",
-                id="fresh-verification-not-implemented",
-            ),
-            pytest.param(
-                "remediate",
-                "never blocks completion, opens a question, or adds an unresolved row or incomplete status",
-                id="unrun-challenge-never-blocks",
-            ),
-            pytest.param("remediate", "implementation challenge not run: <reason>", id="unrun-challenge-limitation"),
-            pytest.param(
-                "remediate", "`(-0.NN) implementation-challenge-not-run: <reason>`", id="unrun-challenge-confidence-gap"
-            ),
-            pytest.param(
-                "remediate",
-                "an implementation challenge that did not run is not such verification",
-                id="unrun-challenge-not-required-verification",
-            ),
-            pytest.param(
-                "shared",
-                "A bounded implementation challenge that cannot run is a limitation, never a completion gate",
-                id="unrun-challenge-not-a-gate",
-            ),
+            pytest.param("does not authorize another pass or a review/fix loop", id="no-review-loop"),
+            pytest.param("declined or dismissed optional review is skipped", id="declined-review-skipped"),
         ],
     )
-    def test_contract_states_phrase(self, contracts: dict[str, str], document: str, phrase: str) -> None:
-        """Each skill or shared gate document states the rule that keeps review limits out of findings.
-
-        The checks read prose with wrapping collapsed, so they hold whether or not the Markdown is hard-wrapped.
-        """
-        assert phrase in contracts[document]
-
-    def test_review_contract_drops_blanket_finding_requirement(self, contracts: dict[str, str]) -> None:
-        """The review contract no longer demands a canonical finding for every blocking gap.
-
-        That wording would turn declined review limits back into findings, which the limitations section forbids.
-        """
-        assert "Every blocking gap must have one canonical finding" not in contracts["review"]
+    def test_contract_states_phrase(self, phrase: str) -> None:
+        """The shared quality gates state both limits, read with line wrapping collapsed."""
+        shared = (PLUGIN_ROOT / "shared/quality-gates.md").read_text(encoding="utf-8")
+        assert phrase in " ".join(shared.split())

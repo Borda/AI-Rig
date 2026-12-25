@@ -37,6 +37,9 @@ _TYPE = re.compile(r"^(\w+)(?:\([^)]*\))?!?:")
 #: Commit types counted as real categories; any other leading word is bucketed as ``other``.
 _KNOWN = {"fix", "feat", "refactor", "perf", "test", "docs", "ci", "chore", "refine", "compress", "revert", "style"}
 
+#: Seconds one ``git log`` may take. ``main`` runs two, so the calling skill block allows more than twice this.
+_GIT_TIMEOUT_S = 30
+
 
 def classify_commit(subject: str) -> str:
     """Return the conventional-commit type of a subject line, or ``other``.
@@ -115,7 +118,7 @@ def _git(args: list[str]) -> str:
     try:
         return run_bounded(
             program_command("git", args),
-            timeout=15,
+            timeout=_GIT_TIMEOUT_S,
         ).stdout.decode("utf-8", "replace")
     except (OSError, subprocess.SubprocessError):
         return ""

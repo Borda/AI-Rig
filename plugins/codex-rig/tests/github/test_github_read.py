@@ -219,7 +219,7 @@ class TestRunGhRead:
         monkeypatch.setattr(reader, "MAX_OUTPUT_BYTES", 8)
 
         with pytest.raises(reader.GitHubReadError, match="command-output-oversized"):
-            reader._run_default_gh_command([sys.executable, "-c", "import sys; sys.stdout.write('x' * 9)"], timeout=5)
+            reader._run_default_gh_command([sys.executable, "-c", "import sys; sys.stdout.write('x' * 9)"], timeout=60)
 
 
 @pytest.mark.parametrize("field", [b'"secret-tls-field"', b"secret-tls-field"])

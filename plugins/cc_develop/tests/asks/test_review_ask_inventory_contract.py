@@ -49,14 +49,11 @@ def test_baseline_tool_ask_still_happens(section_start: str, section_end: str, m
 
 
 def test_codemap_gate_asks_only_for_the_lazy_preference() -> None:
-    """Gate A prepares by default and retains a confirm-first question only when requested.
+    """The review skill loads the shared codemap gates, which keep a confirm-first question for those who request it.
 
-    The review skill loads the shared codemap gates, and those gates must keep the silent default, the explicit
-    ``LAZY_CODEMAP`` opt-in and the ``SCAN_NO_AUTOBUILD=1`` switch.
+    ``TestGatesWrapper`` covers the rest of the gate policy; without the load line review would never reach it.
     """
     skill = (_REVIEW / "SKILL.md").read_text(encoding="utf-8")
     gates = (_SHARED / "codemap-gates.md").read_text(encoding="utf-8")
     assert 'bin/dev_load_shared.py" codemap-gates.md' in skill
-    assert "Gate A prepares automatically by default" in gates
     assert "`LAZY_CODEMAP` is the explicit confirm-first preference" in gates
-    assert "SCAN_NO_AUTOBUILD=1" in gates

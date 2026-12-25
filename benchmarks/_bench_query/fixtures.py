@@ -458,7 +458,7 @@ def _check_src_roots(index_path: Path, cl: _Checklist) -> None:
         index_path: fixture index path.
         cl: checklist to record outcomes into.
     """
-    index = json.loads(index_path.read_text())
+    index = json.loads(index_path.read_text(encoding="utf-8"))
     names = {m.get("name") for m in index.get("modules", [])}
     cl.record("naming_from_first_root", {"pkg_a", "pkg_a.mod_a"}.issubset(names))
     cl.record("naming_from_second_root", {"pkg_b", "pkg_b.mod_b"}.issubset(names))
@@ -556,26 +556,28 @@ def _check_self_check(scan_query_bin: Path, root: Path, index_path: Path, cl: _C
         index_path: healthy fixture index path (mutated in place per check).
         cl: checklist to record outcomes into.
     """
-    healthy = index_path.read_text()
+    healthy = index_path.read_text(encoding="utf-8")
     ok = _fixture_query_raw(scan_query_bin, root, index_path, ["deps", "consumer"])
     cl.record("healthy_index_serves", ok.returncode == 0 and "error" not in json.loads(ok.stdout))
 
     for reason, _label in _SELF_CHECK_CORRUPTIONS:
-        index_path.write_text(json.dumps(_apply_self_check_corruption(json.loads(healthy), reason)))
+        index_path.write_text(json.dumps(_apply_self_check_corruption(json.loads(healthy), reason)), encoding="utf-8")
         proc = _fixture_query_raw(scan_query_bin, root, index_path, ["deps", "consumer"])
         payload = json.loads(proc.stdout) if proc.stdout.strip() else {}
         cl.record(f"corrupt_{reason}_exit_3", proc.returncode == 3)
         cl.record(f"corrupt_{reason}_reason_surfaced", payload.get("reason") == reason)
 
     # Truncated JSON (half-written file) → refused with the same rebuild path.
-    index_path.write_text(healthy[: len(healthy) // 2])
+    index_path.write_text(healthy[: len(healthy) // 2], encoding="utf-8")
     trunc = _fixture_query_raw(scan_query_bin, root, index_path, ["deps", "consumer"])
     trunc_payload = json.loads(trunc.stdout) if trunc.stdout.strip() else {}
     cl.record("truncated_json_exit_3", trunc.returncode == 3)
     cl.record("truncated_json_error", trunc_payload.get("error") == "index is not valid JSON")
 
     # Never partial-serve: the whole stdout is one JSON error object, not a query result.
-    index_path.write_text(json.dumps(_apply_self_check_corruption(json.loads(healthy), "missing_keys")))
+    index_path.write_text(
+        json.dumps(_apply_self_check_corruption(json.loads(healthy), "missing_keys")), encoding="utf-8"
+    )
     partial = _fixture_query_raw(scan_query_bin, root, index_path, ["central", "--top", "5"])
     partial_payload = json.loads(partial.stdout) if partial.stdout.strip() else {}
     cl.record("never_partial_serves", set(partial_payload) == {"error", "reason", "detail", "path", "fix"})

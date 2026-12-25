@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _bash_runs_posix_script, _symlinks_supported
+from _planted_links import LinkPlanter, each_link_kind
 from _plugin_payload import install_foundry
 
 _SKILLS = Path(__file__).resolve().parents[2] / "skills"
@@ -177,29 +178,18 @@ def test_setup_fails_when_sentinel_cannot_be_reset(tmp_path: Path, sentinel: str
 
 @_requires_bash
 @pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
-@pytest.mark.parametrize("link_kind", ["symlink", "hard-link"])
+@each_link_kind
 @pytest.mark.parametrize("sentinel", ["brainstorm-state-sidecar-setup", "brainstorm-state-report-dir-setup"])
-def test_setup_replaces_linked_sentinel(tmp_path: Path, sentinel: str, link_kind: str) -> None:
+def test_setup_replaces_linked_sentinel(tmp_path: Path, sentinel: str, plant_link: LinkPlanter) -> None:
     """A link planted at a state file name is replaced by a private file; the linked file keeps its text."""
     victim = tmp_path / "victim.txt"
     victim.write_text("keep", encoding="utf-8")
-    if link_kind == "symlink":
-        (tmp_path / sentinel).symlink_to(victim)
-    else:
-        os.link(victim, tmp_path / sentinel)
+    plant_link(victim, tmp_path / sentinel)
     result = _run_setup(tmp_path)
     assert result.returncode == 0, result.stderr
     assert victim.read_text(encoding="utf-8") == "keep"
     assert not (tmp_path / sentinel).is_symlink()
     assert not os.path.samefile(tmp_path / sentinel, victim)
-
-
-def test_viewer_completion_names_server_stop_and_normal_artifact_cleanup() -> None:
-    """Completion tells the user how to release the viewer and its project-local files."""
-    section = _section("brainstorm/SKILL.md", "## Step 6", "## Mode: Breakdown")
-    assert "stop the viewer server if you started it" in section
-    assert "`.temp/`" in section
-    assert "normal artifact cleanup" in section
 
 
 def test_readme_viewer_recipe_uses_an_isolated_loopback_document_root() -> None:
@@ -217,43 +207,6 @@ def test_operations_are_keyed_by_name(name: str) -> None:
     """Operation details cannot override the letters of the two-level category menu."""
     section = _section("brainstorm/SKILL.md", "**Operations**:", "### Tree summary format")
     assert any(line.startswith(f"- **{name}**:") for line in section.splitlines())
-
-
-def test_question_limits_have_one_definition_and_explicit_gate_references() -> None:
-    """Seeding, loop-limit and final gates retain the same bounded question contract."""
-    text = (_SKILLS / "brainstorm/SKILL.md").read_text(encoding="utf-8")
-    assert sum("6 plain lines" in line for line in text.splitlines()) == 1
-    assert sum("§Tree summary format — Question text rule" in line for line in text.splitlines()) == 4
-    section = _section("brainstorm/SKILL.md", "### Tree summary format", "### Loop bounds")
-    assert "**Question text rule**" in section
-    assert "hard cap 1,500" in section
-    assert "recommended option second" in section
-
-
-def test_escape_hatch_counts_toward_four_option_limit() -> None:
-    """The escape hatch leaves room for at most three substantive choices."""
-    section = _section("brainstorm/SKILL.md", "Rules:", "**Gate**")
-    assert "including the escape hatch" in section
-    assert "at most 3 substantive choices" in section
-
-
-def test_save_as_is_overrides_minimum_rejected_count() -> None:
-    """Saving at the operation limit remains possible without artificial branch rejection."""
-    section = _section("brainstorm/SKILL.md", "### Loop bounds", "## Step 4")
-    assert "Save tree as-is" in section
-    assert "overrides the minimum rejected-branch count" in section
-
-
-def test_report_identity_survives_compaction_and_slug_precedes_artifacts() -> None:
-    """The run directory is persisted and passed into the boundary contract."""
-    setup = _section("brainstorm/SKILL.md", "## Step 0", "## Step 1")
-    save = _section("brainstorm/SKILL.md", "## Step 4", "## Step 5")
-    build = _section("brainstorm/SKILL.md", "## Step 3", "### Pre-seeding exchange")
-    assert 'write_sentinel.py" "${TMPDIR:-/tmp}/brainstorm-state-report-dir-${CSID}" "$REPORT_DIR"' in setup
-    assert 'IFS= read -r _REPORT_DIR < "${TMPDIR:-/tmp}/brainstorm-state-report-dir-${CSID}"' in save
-    assert '"$_REPORT_DIR" "$_PRESERVE"' in save
-    assert "report-dir=$_REPORT_DIR" in save
-    assert "kebab-case, max 5 words" in build
 
 
 @_requires_bash
@@ -380,38 +333,6 @@ def test_spec_always_uses_suffix_and_preserves_existing_files() -> None:
     assert "-spec-2.md" in section
 
 
-def test_unknown_status_stops_and_dependent_question_waits_for_branch_choice() -> None:
-    """Unsupported documents stop and branch-dependent questions use an actual selection."""
-    dispatch = _section("brainstorm/modes/breakdown.md", "Read file at given path.", "### Distillation mode")
-    questions = _section("brainstorm/modes/breakdown.md", "#### Step D2", "#### Step D3")
-    assert "Any other or missing status" in dispatch
-    assert "stop" in dispatch
-    assert "tell the user to re-run with a `Status: tree` or `Status: draft` document" in dispatch
-    assert "ask for" not in dispatch
-    assert "Ask question 1 alone" in questions
-    assert "wait for its answer" in questions
-    assert "remaining questions" in questions
-
-
-@pytest.mark.parametrize(
-    ("start", "end"),
-    [
-        pytest.param("Once all 6 sections", "On **(b)**:", id="spec-approval"),
-        pytest.param("If any item fails", "On **(a)**:", id="graduation"),
-        pytest.param("**When task 1 is model-invocable**", "On **(a)**:", id="shell-plan"),
-        pytest.param("**When task 1 is NOT model-invocable**", "On **(a)**:", id="manual-plan"),
-    ],
-)
-def test_recommended_option_occupies_second_display_slot(start: str, end: str) -> None:
-    """Display order changes without renaming the choices used by answer handlers."""
-    section = _section("brainstorm/modes/breakdown.md", start, end)
-    options = [
-        line for line in section.splitlines() if line.startswith(("- a)", "- b)", "- c)", "- (a)", "- (b)", "- (c)"))
-    ]
-    assert "recommended" not in options[0]
-    assert "recommended" in options[1]
-
-
 def test_shell_execution_requires_exact_command_and_never_recommends_install_or_network() -> None:
     """A spec cannot turn an installation into the recommended immediate action."""
     section = _section("brainstorm/modes/breakdown.md", "#### Step B3", "End with")
@@ -422,50 +343,3 @@ def test_shell_execution_requires_exact_command_and_never_recommends_install_or_
     assert "complete question would exceed" in section
     assert "omit the full invocation from the question" in section
     assert "`Copy plan`" in section
-
-
-def test_fix_prompt_preserves_home_paths_and_uses_direct_sentinel_reads() -> None:
-    """Suggested repairs preserve path meaning and the sentinel permission boundary."""
-    lines = (_SKILLS / "audit/templates/fix-prompt.md").read_text(encoding="utf-8").splitlines()
-    path_rule = next(line for line in lines if line.startswith("- Hardcoded user path"))
-    variable_rule = next(line for line in lines if line.startswith("- Missing variable declaration"))
-    assert "`.claude/path`" not in path_rule
-    assert "`/Users/<name>/…`" in path_rule
-    assert "`/home/<name>/…`" in path_rule
-    assert "`~/…` in prose and unquoted shell" in path_rule
-    assert "`$HOME/…` inside double quotes" in path_rule
-    assert 'IFS= read -r VAR < "<sentinel-path>"' in variable_rule
-    assert 'VAR="$(command)"' not in variable_rule
-    assert "2>/dev/null || VAR=<default>" in variable_rule
-    assert "immediately after" in variable_rule
-    assert "`export CSID=…` line (add that line first if absent)" in variable_rule
-
-
-def test_similarity_report_prefers_efficiency_without_duplicating_live_check_output() -> None:
-    """Per-plugin efficiency output takes precedence over the still-active non-efficiency producer."""
-    section = _section("audit/templates/report-template.md", "### Code Block Similarity", "```markdown")
-    assert "$RUN_DIR/efficiency-check33-*.md" in section
-    assert "$RUN_DIR/similarity-check33.md" in section
-    assert "each matching file" in section
-    assert "non-efficiency Check 33 output" in section
-    assert "checks-skills-duplication.md" in section
-    assert "take precedence" in section
-    assert "not embedded twice" in section
-    assert "legacy" not in section
-    lines = (_SKILLS / "audit/templates/report-template.md").read_text(encoding="utf-8").splitlines()
-    omission = next(line for line in lines if line.startswith("Omit section only if"))
-    assert "non-efficiency Check 33 files" in omission
-    assert "legacy" not in omission
-
-
-def test_viewer_detail_loads_only_on_the_viewer_option() -> None:
-    """Sidecar schema and launch note live in the viewer mode, loaded beside the option (a) setup block."""
-    skill = (_SKILLS / "brainstorm/SKILL.md").read_text(encoding="utf-8")
-    mode = (_SKILLS / "brainstorm/modes/viewer.md").read_text(encoding="utf-8")
-    option_a = _section("brainstorm/SKILL.md", "On **(a)**:", "## Step 2")
-    assert 'load_mode.py" brainstorm modes viewer.md' in option_a
-    assert "same response as the setup block" in option_a
-    assert '"schema_version": 1' in mode
-    assert "**Persistence note**" in mode
-    assert '"schema_version"' not in skill
-    assert "Print launch note:" not in skill

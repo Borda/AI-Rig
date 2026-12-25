@@ -10,6 +10,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable, Iterable, Iterator
@@ -1773,27 +1774,39 @@ def test_aggregate_rejects_incomplete_source_or_interaction_evidence(tmp_path: P
     clean = b"The inspected scope is clean."
     assert clean in (run / "batches/interactions/specialists/challenger-context.md").read_bytes()
     damages = {
-        "missing-wave": (run / "batches/source-001/specialist-manifest.json", lambda path, data: path.unlink()),
+        "missing-wave": (
+            run / "batches/source-001/specialist-manifest.json",
+            lambda path, data: path.unlink(),
+            r"review-preparation-failed:.*source-001.*specialist-manifest\.json",
+        ),
         "segment-drift": (
             run / "batches/source-001/specialists/challenger-context.md",
             lambda path, data: path.write_bytes(data + b"forged"),
+            "review-batch-segment-hash:challenger",
         ),
-        "source-drift": (root / "widget.py", lambda path, data: path.write_bytes(b"value = 99\n")),
+        "source-drift": (
+            root / "widget.py",
+            lambda path, data: path.write_bytes(b"value = 99\n"),
+            "^review-preparation-failed:Review worktree source changed after collection$",
+        ),
         "missing-interactions": (
             run / "batches/interactions/specialist-manifest.json",
             lambda path, data: path.unlink(),
+            r"review-preparation-failed:.*interactions.*specialist-manifest\.json",
         ),
         "lost-output": (
             run / "batches/interactions/specialists/challenger-context.md",
             lambda path, data: path.write_bytes(data.replace(clean, b"Finding ignored.", 1)),
+            "review-batch-provenance-identity-invalid:challenger",
         ),
     }
 
     def check(problem: str) -> None:
-        path, damage = damages[problem]
+        path, damage, refusal = damages[problem]
         damage(path, path.read_bytes())
         result = _batch_command(run, "assemble-batches", home)
         assert result.returncode != 0
+        assert re.search(refusal, result.stderr, re.MULTILINE), result.stderr
         assert not (run / "specialist-manifest.json").exists()
 
     _each_case(subtests, damages, check, run, root)
@@ -1884,14 +1897,24 @@ def _duplicate_native_receipt(
     preparation._write_jsonl(path, rows)
 
 
-#: Forgeries keyed by problem; each receives the run, manifest, first pass and child sessions by role.
-_NATIVE_TAMPERS: dict[str, Callable[..., object]] = {
-    "raw-output": _forge_output("raw_output_path"),
-    "normalized-output": _forge_output("output_path"),
-    "input": lambda run, manifest, item, children: manifest.update(review_input_sha256="a" * 64),
-    "reader": lambda run, manifest, item, children: manifest.update(context_reader_sha256="a" * 64),
-    "role": lambda run, manifest, item, children: item.update(role="doc-scribe"),
-    "extra-read": _duplicate_native_receipt,
+#: Forgeries keyed by problem, each with its refusal code; a forgery receives the run, manifest, first pass and child
+#: sessions by role.
+_NATIVE_TAMPERS: dict[str, tuple[Callable[..., object], str]] = {
+    "raw-output": (_forge_output("raw_output_path"), "provenance-raw-output-mismatch:challenger"),
+    "normalized-output": (_forge_output("output_path"), "provenance-output-hash-mismatch:challenger"),
+    "input": (
+        lambda run, manifest, item, children: manifest.update(review_input_sha256="a" * 64),
+        "manifest-review-input-hash-mismatch",
+    ),
+    "reader": (
+        lambda run, manifest, item, children: manifest.update(context_reader_sha256="a" * 64),
+        "manifest-context-reader-identity-invalid",
+    ),
+    "role": (
+        lambda run, manifest, item, children: item.update(role="doc-scribe"),
+        "manifest-role-card-hash-mismatch:doc-scribe",
+    ),
+    "extra-read": (_duplicate_native_receipt, "review-inspection-context-read-count-mismatch:challenger"),
 }
 
 
@@ -1900,20 +1923,25 @@ def test_native_seven_rejects_tampering_despite_missing_final_header(tmp_path: P
 
     One assembled native wave serves every problem: each subtest forges one output file, manifest field, or child
     receipt and asks a freshly loaded validator to reject it. The run and Codex home are returned to their assembled
-    files when each subtest exits, so every forgery is judged against the same intact wave.
+    files when each subtest exits, so every forgery is judged against the same intact wave. The intact wave passes the
+    same call first, so a refusal can only come from the forgery.
     """
     run, home, children = preparation._assembly_evidence(tmp_path, final_header="missing")
     assert preparation._assemble(run, home).returncode == 0
 
-    def check(problem: str) -> None:
-        manifest = json.loads((run / "specialist-manifest.json").read_text(encoding="utf-8"))
-        _NATIVE_TAMPERS[problem](run, manifest, manifest["passes"][0], children)
+    def validate(manifest: dict[str, Any]) -> None:
         validator = _load_validator("native_tamper_validator")
-        with pytest.raises(SystemExit):
-            validator._validate_manifest_entries(
-                run, manifest, manifest["passes"], {"challenger", "qa-specialist"}, home, "parent", tmp_path
-            )
+        validator._validate_manifest_entries(run, manifest, manifest["passes"], set(children), home, "parent", tmp_path)
 
+    def check(problem: str) -> None:
+        forge, refusal = _NATIVE_TAMPERS[problem]
+        manifest = json.loads((run / "specialist-manifest.json").read_text(encoding="utf-8"))
+        forge(run, manifest, manifest["passes"][0], children)
+        with pytest.raises(SystemExit) as error:
+            validate(manifest)
+        assert error.value.code == refusal
+
+    validate(json.loads((run / "specialist-manifest.json").read_text(encoding="utf-8")))
     _each_case(subtests, _NATIVE_TAMPERS, check, run, home)
 
 

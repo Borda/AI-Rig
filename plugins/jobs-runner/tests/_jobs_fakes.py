@@ -4,13 +4,10 @@ from __future__ import annotations
 
 import base64
 import json
-import sys
-from dataclasses import dataclass, field
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
-
+import threading
+import time
 from collections.abc import Callable
+from dataclasses import dataclass, field
 
 from _jobs.drivers.base import Driver
 from _jobs.lifecycle import Clock
@@ -19,6 +16,30 @@ from _jobs.model import JobsError, Refused, Resource, Spec, experiment_name
 NOW = 1_800_000_000
 #: What the machine prints before a job runs, the proof that its container came up.
 STARTED_LINE = "AIRIG_STARTED airig-1800000660-abc123\n"
+
+
+def wait_until(condition: Callable[[], bool], limit_s: float = 60) -> bool:
+    """Wait for something a real process does, and say whether it came in time."""
+    until = time.monotonic() + limit_s
+    while not condition() and time.monotonic() < until:
+        time.sleep(0.05)
+    return condition()
+
+
+class LockClock:
+    """The clock of the file locks: it stands still, so no wait gives up, and it tells when a lock was found taken."""
+
+    def __init__(self) -> None:
+        self.refused = threading.Event()
+
+    def monotonic(self) -> float:
+        """Return the one time there is."""
+        return 0.0
+
+    def sleep(self, seconds: float) -> None:
+        """Pause between two tries for a lock another holder has."""
+        self.refused.set()
+        time.sleep(seconds)
 
 
 class Killed(BaseException):
@@ -102,15 +123,15 @@ class FakeClock:
 
     at: float = NOW
 
-    def clock(self) -> Clock:
-        """Return the lifecycle's clock over this time."""
-        return Clock(now=lambda: self.at, sleep=self._sleep)
+    def clock(self, sleep: Callable[[float], None] | None = None) -> Clock:
+        """Return the lifecycle's clock over this time; ``sleep`` stands in for the plain one that only moves it."""
+        return Clock(now=lambda: self.at, sleep=sleep or self._sleep)
 
     def _sleep(self, seconds: float) -> None:
         self.at += seconds
 
 
-_RATES = {"cpu_hour_cost": "0.05", "mem_gib_hour_cost": "0.01", "gpu_hour_cost_t4": "0.54"}
+RATES = {"cpu_hour_cost": "0.05", "mem_gib_hour_cost": "0.01", "gpu_hour_cost_t4": "0.54"}
 
 
 class Machine:
@@ -135,7 +156,7 @@ class Machine:
         words = list(argv[argv.index("modal") + 1 :])
         self.calls.append(words)
         if words[:2] == ["billing", "rates"]:
-            return 0, json.dumps(_RATES), ""
+            return 0, json.dumps(RATES), ""
         if words[0] == "run":
             self.apps = [{"app_id": "ap-1", "description": env["AIRIG_NAME"], "state": "ephemeral (detached)"}]
         if words[:2] == ["app", "stop"]:

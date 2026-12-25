@@ -41,6 +41,7 @@ import math
 import re
 import sys
 from collections import defaultdict
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 from xml.sax.saxutils import escape as _xml_escape
@@ -523,6 +524,92 @@ def _spread_labels(labels: list[tuple[float, str, str]], gap: float = 13.0) -> l
     return placed
 
 
+#: One burn-up line: label, CSS line class, line kind (``solid`` or ``dash``) and the value of each release it covers.
+_Series = tuple[str, str, str, dict[str, float]]
+
+
+@dataclass(frozen=True)
+class _BurnupPlot:
+    """Pixel geometry of the burn-up plot area and the scale that maps a release index and a count into it."""
+
+    releases: list[str]
+    top: float
+    left: int = 56
+    upper: int = 48
+    width: int = 900 - 56 - 220
+    height: int = 400 - 48 - 76
+
+    def x(self, index: int) -> float:
+        """Return the horizontal pixel position of a release; a single release sits in the middle."""
+        count = len(self.releases)
+        return self.left + (self.width / 2 if count == 1 else index * self.width / (count - 1))
+
+    def y(self, value: float) -> float:
+        """Return the vertical pixel position of a count."""
+        return self.upper + self.height - self.height * value / self.top
+
+
+def _burnup_series(points: list[dict[str, Any]], releases: list[str], bugs: Any) -> list[_Series]:
+    """Return the feature and fix lines, plus the approximate open-bug line when a drawn release has a bug count."""
+    series: list[_Series] = [
+        ("features", "ln1", "solid", {str(p.get("release")): _num(p.get("features")) for p in points}),
+        ("fixes", "ln2", "solid", {str(p.get("release")): _num(p.get("fixes")) for p in points}),
+    ]
+    bug_map = _bug_series(bugs)
+    if any(r in bug_map for r in releases):
+        series.append(("open bugs (approximate)", "ln3", "dash", {r: bug_map[r] for r in releases if r in bug_map}))
+    return series
+
+
+def _burnup_axes(plot: _BurnupPlot, step: float) -> list[str]:
+    """Return the horizontal grid lines with their counts and the rotated release labels."""
+    body: list[str] = []
+    right = plot.left + plot.width
+    tick = 0.0
+    while tick <= plot.top + 1e-9:
+        y = plot.y(tick)
+        body.append(f'<line class="grid" x1="{plot.left}" y1="{_f(y)}" x2="{right}" y2="{_f(y)}"/>')
+        body.append(_text(plot.left - 6, y + 4, f"{tick:g}", "tm", "end"))
+        tick += step
+    stride = max(1, math.ceil(len(plot.releases) / 24))
+    for i, rel in enumerate(plot.releases):
+        if i % stride == 0:
+            x, y = plot.x(i) + 4, plot.upper + plot.height + 14
+            body.append(_text(x, y, rel, "t2", "end", f' transform="rotate(-45 {_f(x)} {_f(y)})"', 14))
+    return body
+
+
+def _burnup_lines(plot: _BurnupPlot, series: list[_Series]) -> list[str]:
+    """Return each line with its markers (up to 30 releases) and the labels at the line ends."""
+    body: list[str] = []
+    ends: list[tuple[float, str, str]] = []
+    for label, cls, kind, data in series:
+        pts = [(plot.x(i), plot.y(data[r])) for i, r in enumerate(plot.releases) if r in data]
+        dash = " dash" if kind == "dash" else ""
+        body.append(f'<polyline class="line {cls}{dash}" points="{" ".join(f"{_f(x)},{_f(y)}" for x, y in pts)}"/>')
+        if len(plot.releases) <= 30:
+            body.extend(f'<circle class="dot b{cls[-1]}" cx="{_f(x)}" cy="{_f(y)}" r="4"/>' for x, y in pts)
+        last = [r for r in plot.releases if r in data][-1]
+        ends.append((plot.y(data[last]) + 4, f"{label} {data[last]:g}", "t1"))
+    edge = plot.left + plot.width + 8
+    body.extend(_text(edge, y, text, cls, limit=34) for y, text, cls in _spread_labels(ends))
+    return body
+
+
+def _burnup_tooltips(plot: _BurnupPlot, series: list[_Series]) -> list[str]:
+    """Return one invisible hit column per release that carries its hover tooltip."""
+    count = len(plot.releases)
+    column = plot.width / (count - 1) if count > 1 else plot.width
+    body: list[str] = []
+    for i, rel in enumerate(plot.releases):
+        tip = "; ".join([rel, *(f"{lab} {data[rel]:g}" for lab, _, _, data in series if rel in data)])
+        body.append(
+            f'<rect class="hit" x="{_f(plot.x(i) - column / 2)}" y="{plot.upper}" width="{_f(column)}" '
+            f'height="{plot.height}"><title>{esc_xml(tip)}</title></rect>'
+        )
+    return body
+
+
 def render_svg_burnup(aggregate: dict[str, Any], bugs: Any = None, *, standalone: bool = False) -> str:
     """Draw cumulative features and fixes per release, plus open bugs as a dashed approximate line when given.
 
@@ -533,56 +620,21 @@ def render_svg_burnup(aggregate: dict[str, Any], bugs: Any = None, *, standalone
     points = [p for p in aggregate.get("burnup") or [] if isinstance(p, dict)]
     if not points:
         return _empty_chart(title, "No release burn-up data.", standalone)
-    series = [
-        ("features", "ln1", "solid", {str(p.get("release")): _num(p.get("features")) for p in points}),
-        ("fixes", "ln2", "solid", {str(p.get("release")): _num(p.get("fixes")) for p in points}),
-    ]
-    bug_map = _bug_series(bugs)
-    rels = [str(p.get("release")) for p in points]
-    if any(r in bug_map for r in rels):
-        series.append(("open bugs (approximate)", "ln3", "dash", {r: bug_map[r] for r in rels if r in bug_map}))
+    releases = [str(p.get("release")) for p in points]
+    series = _burnup_series(points, releases, bugs)
     top, step = _nice_max(max(v for *_, data in series for v in data.values()))
-    width, height, ml, mr, mt, mb = 900, 400, 56, 220, 48, 76
-    pw, ph, n = width - ml - mr, height - mt - mb, len(rels)
-
-    def sx(i: int) -> float:
-        return ml + (pw / 2 if n == 1 else i * pw / (n - 1))
-
-    def sy(v: float) -> float:
-        return mt + ph - ph * v / top
-
-    body = _legend([(cls, label, kind if kind == "dash" else "line") for label, cls, kind, _ in series], ml, 22)
-    tick = 0.0
-    while tick <= top + 1e-9:
-        body.append(f'<line class="grid" x1="{ml}" y1="{_f(sy(tick))}" x2="{ml + pw}" y2="{_f(sy(tick))}"/>')
-        body.append(_text(ml - 6, sy(tick) + 4, f"{tick:g}", "tm", "end"))
-        tick += step
-    stride = max(1, math.ceil(n / 24))
-    for i, rel in enumerate(rels):
-        if i % stride == 0:
-            x, y = sx(i) + 4, mt + ph + 14
-            body.append(_text(x, y, rel, "t2", "end", f' transform="rotate(-45 {_f(x)} {_f(y)})"', 14))
-    ends: list[tuple[float, str, str]] = []
-    for label, cls, kind, data in series:
-        pts = [(sx(i), sy(data[r])) for i, r in enumerate(rels) if r in data]
-        dash = " dash" if kind == "dash" else ""
-        body.append(f'<polyline class="line {cls}{dash}" points="{" ".join(f"{_f(x)},{_f(y)}" for x, y in pts)}"/>')
-        if n <= 30:
-            body.extend(f'<circle class="dot b{cls[-1]}" cx="{_f(x)}" cy="{_f(y)}" r="4"/>' for x, y in pts)
-        last = rels[max(i for i, r in enumerate(rels) if r in data)]
-        ends.append((sy(data[last]) + 4, f"{label} {data[last]:g}", "t1"))
-    body.extend(_text(ml + pw + 8, y, text, cls, limit=34) for y, text, cls in _spread_labels(ends))
-    colw = pw / max(n - 1, 1) if n > 1 else pw
-    for i, rel in enumerate(rels):
-        tip = "; ".join([rel, *(f"{lab} {data[rel]:g}" for lab, _, _, data in series if rel in data)])
-        body.append(
-            f'<rect class="hit" x="{_f(sx(i) - colw / 2)}" y="{mt}" width="{_f(colw)}" height="{ph}">'
-            f"<title>{esc_xml(tip)}</title></rect>"
-        )
+    plot = _BurnupPlot(releases, top)
+    legend = [(cls, label, kind if kind == "dash" else "line") for label, cls, kind, _ in series]
+    body = [
+        *_legend(legend, plot.left, 22),
+        *_burnup_axes(plot, step),
+        *_burnup_lines(plot, series),
+        *_burnup_tooltips(plot, series),
+    ]
     desc = "Cumulative features and fixes per release" + (
         "; open bugs are an approximation." if len(series) > 2 else "."
     )
-    return _svg_wrap(body, width, height, title, desc, standalone)
+    return _svg_wrap(body, 900, 400, title, desc, standalone)
 
 
 # --------------------------------------------------------------------------------------------------------------------

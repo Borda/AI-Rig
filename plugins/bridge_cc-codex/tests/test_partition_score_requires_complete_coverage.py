@@ -93,7 +93,7 @@ def test_one_wave_score_requires_every_requested_file(
         env={**os.environ, "TMPDIR": str(tmp_path), "CLAUDE_CODE_SESSION_ID": "partition-score-test"},
         capture_output=True,
         check=False,
-        timeout=30,
+        timeout=60,
     )
 
     assert result.returncode == 0, f"{_SIGNATURE}: {result.stderr!r} {result.stdout!r}"
@@ -106,16 +106,3 @@ def test_one_wave_score_requires_every_requested_file(
         reason,
     ), _SIGNATURE
     assert sorted(gap for gap in output["confidence_gaps"] if gap.startswith("skipped ")) == skipped_gaps, _SIGNATURE
-
-
-def test_multi_wave_recipe_requires_every_group_and_no_skipped_files() -> None:
-    """Require the caller to withhold the aggregate score and report skipped paths as gaps."""
-    skill = _PLUGIN / "claude-skills" / "review" / "SKILL.md"
-    lines = skill.read_text(encoding="utf-8").splitlines()
-    score_rule = next((line for line in lines if "Derive the partition score" in line), "")
-    coverage_gate = "only when every group of every wave has one and every wave has an empty `skipped` list"
-    assert coverage_gate in score_rule, _SIGNATURE
-    assert any(
-        "withhold the partition score" in line and "report each skipped path and reason once as a gap" in line
-        for line in lines
-    ), _SIGNATURE

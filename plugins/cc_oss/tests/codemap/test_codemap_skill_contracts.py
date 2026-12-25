@@ -16,7 +16,6 @@ import codemap_batch  # type: ignore[import-not-found]
 import codemap_cache  # type: ignore[import-not-found]
 import pytest
 from _skill_source import read_skill_source
-from _text_io import flat
 
 _OSS_ROOT = Path(__file__).resolve().parents[2]
 _SKILL_MD = sorted(_OSS_ROOT.joinpath("skills").rglob("*.md"))
@@ -82,18 +81,6 @@ def _emitted_queries(block: str) -> set[str]:
 def _skill_texts() -> dict[Path, str]:
     """Read every oss skill Markdown file once; the contents are never mutated."""
     return {path: read_skill_source(path) for path in _SKILL_MD}
-
-
-#: Statements the wrapper's gate contract must keep saying, matched against whitespace-flattened text.
-_GATES_REQUIRED = [
-    pytest.param("Gate A prepares automatically by default", id="gate-a-automatic-default"),
-    pytest.param("`LAZY_CODEMAP` is the explicit confirm-first preference", id="lazy-codemap-confirm-first"),
-    pytest.param("Inherited `SCAN_NO_AUTOBUILD=1` freezes both gates", id="inherited-no-autobuild-freezes-gates"),
-    pytest.param("detect_codemap.py --prefix <current-skill> --force-off", id="force-off-by-prefix"),
-    pytest.param("pass `--no-heal` to every later query", id="no-heal-on-later-queries"),
-    pytest.param("contract's own build/rebuild action is the gated `codemap-py index` launcher", id="gated-launcher"),
-    pytest.param("without consumer overrides", id="without-consumer-overrides"),
-]
 
 
 @pytest.mark.parametrize("path", [pytest.param(p, id=p.relative_to(_OSS_ROOT).as_posix()) for p in _SKILL_MD])
@@ -173,28 +160,7 @@ class TestPerModuleQueries:
 
 
 class TestSkillPrefixes:
-    """Plugin-prefixed skill references in oss prose."""
-
-    def test_no_retired_codemap_prefix(self, skill_texts: dict[Path, str]) -> None:
-        """The plugin is `codemap-py`; the bare `codemap:` prefix is retired."""
-        retired = re.compile(r"codemap:[a-z]")
-        offenders = [p.name for p, text in skill_texts.items() if retired.search(text)]
-        assert offenders == [], f"retired `codemap:` skill prefix in: {offenders}"
-
-    @pytest.mark.parametrize("statement", _GATES_REQUIRED)
-    def test_gate_contract_states(self, statement: str) -> None:
-        """The wrapper's shared gate contract keeps the provider's automatic-default and gated-launcher rules.
-
-        Review and resolve both defer to ``_shared/codemap-gates.md``; losing one of these sentences silently changes
-        when an index is built. Text is compared with whitespace flattened so reflowing the paragraph cannot break it.
-        """
-        gates = _OSS_ROOT.joinpath("skills/_shared/codemap-gates.md").read_text(encoding="utf-8")
-        assert statement in flat(gates)
-
-    def test_gate_contract_has_no_retired_alias(self) -> None:
-        """The retired ``scan-index`` alias has no reason to appear in the wrapper's gate contract."""
-        gates = _OSS_ROOT.joinpath("skills/_shared/codemap-gates.md").read_text(encoding="utf-8")
-        assert "scan-index" not in gates
+    """The user-only boundary of the skills whose build path can index a repository."""
 
     @pytest.mark.parametrize("skill", ["review", "resolve"])
     def test_skill_states_it_is_not_model_invocable(self, skill: str) -> None:

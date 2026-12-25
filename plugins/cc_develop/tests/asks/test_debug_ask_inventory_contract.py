@@ -99,9 +99,3 @@ def test_shared_doc_ask_is_still_loaded(doc: str, marker: str) -> None:
     """The skill still loads each shared doc that carries a question, and the doc still carries it."""
     assert f'bin/dev_load_shared.py" {doc}' in _skill()
     assert marker in flat((_SHARED / doc).read_text(encoding="utf-8"))
-
-
-@pytest.mark.parametrize("wording", ["Gate A prepares automatically by default", "SCAN_NO_AUTOBUILD=1"])
-def test_codemap_gate_prompt_policy_is_documented(wording: str) -> None:
-    """The Codemap gates doc states the default preparation and frozen-mode wording behind its opt-in prompt."""
-    assert wording in flat((_SHARED / "codemap-gates.md").read_text(encoding="utf-8"))

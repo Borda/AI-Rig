@@ -774,28 +774,40 @@ def test_public_pr_metadata_normalizes_an_absent_optional_body() -> None:
 
 
 @pytest.mark.parametrize(
-    ("owner", "repository", "number", "accepted"),
-    [
-        pytest.param("borda", "ai-rig", 17, True, id="same-identity-lowercase"),
-        pytest.param("BORDA", "AI-RIG", 17, True, id="same-identity-uppercase"),
-        pytest.param("other", "ai-rig", 17, False, id="different-owner"),
-        pytest.param("borda", "other", 17, False, id="different-repository"),
-        pytest.param("borda", "ai-rig", 18, False, id="different-number"),
-    ],
+    ("owner", "repository"),
+    [pytest.param("borda", "ai-rig", id="lowercase"), pytest.param("BORDA", "AI-RIG", id="uppercase")],
 )
-def test_public_pr_identity_case_equivalence(owner: str, repository: str, number: int, accepted: bool) -> None:
-    """Public metadata must match the requested PR independent of repository capitalization."""
+def test_public_pr_identity_ignores_capitalization(owner: str, repository: str) -> None:
+    """Public metadata matches the requested PR independent of repository capitalization."""
     module = _load_collector()
     payload = _public_pr_payload()
     original = json.dumps(payload, sort_keys=True)
-    target = module.PRTarget(owner, repository, number)
-    if accepted:
-        normalized = module._normalized_public_pr(payload, target)
-        assert normalized["url"] == target.url
-        assert normalized["number"] == number
-    else:
-        with pytest.raises(module.CollectionError, match=r"public-pr-(base-repository|identity)-mismatch"):
-            module._normalized_public_pr(payload, target)
+    target = module.PRTarget(owner, repository, 17)
+
+    normalized = module._normalized_public_pr(payload, target)
+
+    assert normalized["url"] == target.url
+    assert normalized["number"] == 17
+    assert json.dumps(payload, sort_keys=True) == original
+
+
+@pytest.mark.parametrize(
+    ("owner", "repository", "number", "error"),
+    [
+        pytest.param("other", "ai-rig", 17, "public-pr-base-repository-mismatch", id="different-owner"),
+        pytest.param("borda", "other", 17, "public-pr-base-repository-mismatch", id="different-repository"),
+        pytest.param("borda", "ai-rig", 18, "public-pr-identity-mismatch", id="different-number"),
+    ],
+)
+def test_public_pr_identity_mismatch_is_rejected(owner: str, repository: str, number: int, error: str) -> None:
+    """Public metadata of another repository or pull request is refused and left unchanged."""
+    module = _load_collector()
+    payload = _public_pr_payload()
+    original = json.dumps(payload, sort_keys=True)
+
+    with pytest.raises(module.CollectionError, match=error):
+        module._normalized_public_pr(payload, module.PRTarget(owner, repository, number))
+
     assert json.dumps(payload, sort_keys=True) == original
 
 

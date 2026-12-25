@@ -47,8 +47,6 @@ LOG_SUBDIR = Path(".cache", "codemap", "logs")
 #: resolver instead of each repeating the literal beside its own default.
 LOG_DIR_ENV = "CODEMAP_LOG_DIR"
 
-#: Matches characters outside letters, digits, underscore and hyphen, replaced when building log file names.
-_SAFE = re.compile(r"[^A-Za-z0-9_-]")
 #: Cached (pid, id) pair giving this process one stable invocation id, regenerated after a pid change.
 _INVOCATION: tuple[int, str] | None = None
 #: Cached plugin version read from the manifest on first use; "?" when it cannot be read.
@@ -118,7 +116,7 @@ def log_root(*, root: Path | None = None, override: str | None = None) -> Path:
     """Return the project-anchored log root shared by every codemap logging layer.
 
     This is the single resolver behind the CLI (:mod:`codemap_py.telemetry`), the
-    query engine (:mod:`codemap_py.query`), and the runtime-scoped writer
+    query engine (:mod:`codemap_py.query`), and the per-runtime directories
     (:func:`log_dir_for`). Each of them previously spelled its own
     ``Path(os.environ.get("CODEMAP_LOG_DIR", ".cache/codemap/logs"))``, and a bare
     relative path resolves against the *process* CWD: a session started in a
@@ -180,81 +178,6 @@ def log_dir_for(runtime: object, *, root: Path | None = None, override: str | No
     """
     resolved, _ = resolve_runtime(runtime)
     return log_root(root=root, override=override) / resolved
-
-
-def log_path(
-    runtime: object,
-    session: str | None = None,
-    *,
-    root: Path | None = None,
-    override: str | None = None,
-) -> Path:
-    """Return the ``cli_<session-or-invocation>.jsonl`` path for *runtime*.
-
-    Args:
-        runtime: Requested runtime identity (normalized to the allowlist).
-        session: Opaque session id when the runtime exposes one; a missing
-            session falls back to a unique per-process invocation id so
-            concurrent writers never collapse into one unqualified file.
-        root: Canonical project root; resolved from the CWD when omitted.
-        override: Explicit log-root override; defaults to ``CODEMAP_LOG_DIR``.
-
-    Returns:
-        The resolved per-session log file path.
-
-    Examples:
-        >>> log_path("claude", "sess/1", root=Path("/proj")).name
-        'cli_sess-1.jsonl'
-    """
-    token = _SAFE.sub("-", session) if session else invocation_id()
-    return log_dir_for(runtime, root=root, override=override) / f"cli_{token}.jsonl"
-
-
-def write_log(
-    runtime: object,
-    record: dict,
-    *,
-    session: str | None = None,
-    root: Path | None = None,
-    override: str | None = None,
-) -> Diagnostic | None:
-    """Append one runtime-scoped log record; best-effort, never raises.
-
-    Honors ``CODEMAP_LOGGING=false``. The stored record is stamped with a UTC
-    timestamp and the resolved runtime; an invalid runtime is logged under
-    ``direct`` and the returned diagnostic reports the fallback.
-
-    Args:
-        runtime: Requested runtime identity (normalized to the allowlist).
-        record: JSON-serializable fields to merge into the stored record.
-        session: Opaque session id, or ``None`` to use the invocation id.
-        root: Canonical project root; resolved from the CWD when omitted.
-        override: Explicit log-root override; defaults to ``CODEMAP_LOG_DIR``.
-
-    Returns:
-        A :class:`Diagnostic` when *runtime* was invalid, else ``None``.
-    """
-    resolved, diag = resolve_runtime(runtime)
-    if os.environ.get("CODEMAP_LOGGING", "true").lower() == "false":
-        return diag
-    try:
-        path = log_path(resolved, session, root=root, override=override)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
-            "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            "runtime": resolved,
-            "v": plugin_version(),
-        }
-        if isinstance(record, dict):
-            payload.update(record)
-        # The caller may add event metadata but cannot forge the shard identity.
-        payload["runtime"] = resolved
-        payload["v"] = plugin_version()
-        with path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(payload, separators=(",", ":")) + "\n")
-    except Exception:  # noqa: S110 - best-effort diagnostics; failure ignored
-        pass
-    return diag
 
 
 #: Hooks whose health ``codemap-py doctor`` reports, in output order. Mirrors ``hooks/_hookutil.HOOK_NAMES``: the hooks

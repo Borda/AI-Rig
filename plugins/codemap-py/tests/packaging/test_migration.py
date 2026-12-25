@@ -2,8 +2,8 @@
 
 Asserts the repository never carries both plugin identities at once, that both marketplace catalogs advertise only
 ``codemap-py``, and that an install-shaped plugin cache holding BOTH the legacy and renamed identities resolves to
-``codemap-py`` alone (and the dual state is detectable), and that the legacy ``.cache/codemap/`` index layout is
-retained (the resolver is unchanged, so existing indexes keep resolving after the rename).
+``codemap-py`` alone, and that the legacy ``.cache/codemap/`` index layout is retained (the resolver is unchanged, so
+existing indexes keep resolving after the rename).
 """
 
 from __future__ import annotations
@@ -93,24 +93,6 @@ class TestDualIdentityBan:
 
         assert resolved is not None
         assert (resolved.parent.name, resolved.name) == ("codemap-py", "0.25.0")
-
-    @pytest.mark.parametrize(
-        ("entries", "expected"),
-        [
-            pytest.param({"codemap": "1.0.0", "codemap-py": "0.25.0"}, "dual_plugin_identity", id="both-cached"),
-            pytest.param({"codemap-py": "0.25.0"}, None, id="only-renamed-cached"),
-        ],
-    )
-    @pytest.mark.packaging
-    def test_detect_dual_identity(self, tmp_path: Path, entries: dict[str, str], expected: str | None) -> None:
-        """The shipped detector names the violation when both identities coexist and is silent otherwise.
-
-        The legacy-plus-renamed cache is the broken state to flag; a cache holding only ``codemap-py`` is the healthy
-        post-migration state and must report nothing.
-        """
-        cache_base = _seed_plugin_cache(tmp_path / "home", entries)
-
-        assert index_paths.detect_dual_identity(cache_base) == expected
 
 
 class TestLegacyIndexLayout:

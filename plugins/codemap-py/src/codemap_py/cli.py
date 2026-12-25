@@ -77,8 +77,6 @@ Full options come from the `scan-index` launcher, which is not installed here.
 """
 #: Python one-liner run with `-c` to print an interpreter's implementation name, major and minor version.
 _PROBE_SNIPPET = "import sys;v=sys.version_info;print(sys.implementation.name,v.major,v.minor)"
-#: Exit status 127 (shell "command not found" convention) intended for when no compatible interpreter is found.
-_NO_INTERPRETER_EXIT = 127
 #: Exit status returned for usage errors such as a missing or unknown subcommand.
 _USAGE_EXIT = 2
 #: Exit status returned for runtime failures and for SystemExit values that are not integers.

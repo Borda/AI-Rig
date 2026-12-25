@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
-import time
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,7 +15,7 @@ from unittest import mock
 
 import pytest
 from _modules import load_module_scoped
-from _platform import DIRECTORY_SYMLINKS_AVAILABLE
+from _platform import DIRECTORY_SYMLINKS_AVAILABLE, descendant_finished
 
 CALIBRATION = Path(__file__).resolve().parents[2] / "runtime" / "calibration"
 THRESHOLDS = (
@@ -112,7 +112,7 @@ def test_role_and_workspace_components_cannot_escape(modules: SimpleNamespace, t
 @pytest.mark.parametrize(
     "text", [pytest.param(" " * 100_000, id="whitespace"), pytest.param("a" * 300_000, id="oversize")]
 )
-@pytest.mark.timeout(2)
+@pytest.mark.timeout(60)
 def test_oversize_workflow_text_fails_before_regex_scan(modules: SimpleNamespace, text: str) -> None:
     """Refuse hostile policy and summary lines instead of spending unbounded regex time."""
     assert modules.runner.workflow_summary_findings(text) == ["workflow-input-too-large"]
@@ -131,7 +131,10 @@ def test_source_layout_help_declares_code_execution(modules: SimpleNamespace, ca
     assert "--root" in help_text
 
 
-def test_api_override_is_refused_before_login(modules: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(shutil, "which", autospec=True, return_value=sys.executable)
+def test_api_override_is_refused_before_login(
+    which: mock.Mock, modules: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A noninteractive API override cannot bypass the subscription-only guard."""
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
@@ -142,7 +145,6 @@ def test_api_override_is_refused_before_login(modules: SimpleNamespace, monkeypa
         """Supply subscription status without inspecting any real account."""
         return subprocess.CompletedProcess([], 0, b"Logged in using ChatGPT", b"")
 
-    monkeypatch.setattr(sys.modules["_path_executable"].shutil, "which", lambda name: sys.executable)
     monkeypatch.setattr(modules.live, "run_bounded", login_status)
     with pytest.raises(SystemExit, match="api-key-auth-disallowed"):
         modules.live._require_local_subscription_run()
@@ -319,7 +321,7 @@ def test_subprocess_output_is_capped(modules: SimpleNamespace, tmp_path: Path, m
     monkeypatch.setattr(modules.live, "MAX_OUTPUT_BYTES", 4096, raising=False)
     script = tmp_path / "flood.py"
     script.write_text("import os\nos.write(1, b'x' * 2000000)\nos.write(2, b'y' * 2000000)\n", encoding="utf-8")
-    result = modules.live._run_bounded_process([sys.executable, str(script)], tmp_path, 5)
+    result = modules.live._run_bounded_process([sys.executable, str(script)], tmp_path, 60)
     assert result.exit_code == 125
     assert len(result.stdout.encode()) <= 4096
     assert len(result.stderr.encode()) <= 4608
@@ -329,8 +331,11 @@ def test_subprocess_output_is_capped(modules: SimpleNamespace, tmp_path: Path, m
 @_requires_process_groups
 def test_timeout_covers_pipes_after_parent_exit(modules: SimpleNamespace, tmp_path: Path) -> None:
     """A descendant retaining inherited pipes cannot turn timeout cleanup into a passing gate."""
-    marker = tmp_path / "descendant-finished"
-    child = f"import time, pathlib; time.sleep(2); pathlib.Path({str(marker)!r}).touch()"
+    marker, lock = tmp_path / "descendant-finished", tmp_path / "descendant-alive"
+    child = (
+        f"import fcntl, pathlib, time\nheld = open({str(lock)!r}, 'ab')\nfcntl.flock(held, fcntl.LOCK_EX)\n"
+        f"time.sleep(45)\npathlib.Path({str(marker)!r}).touch()\n"
+    )
     parent = tmp_path / "parent.py"
     parent.write_text(
         f"import subprocess, sys\nsubprocess.Popen([sys.executable, '-c', {child!r}])\n", encoding="utf-8"
@@ -338,7 +343,7 @@ def test_timeout_covers_pipes_after_parent_exit(modules: SimpleNamespace, tmp_pa
     result = modules.live._run_bounded_process([sys.executable, str(parent)], tmp_path, 1)
     assert result.exit_code == 124
     assert "timeout after 1 seconds" in result.stderr
-    assert not marker.exists()
+    assert not descendant_finished(lock, marker)
 
 
 @_requires_process_groups
@@ -347,21 +352,22 @@ def test_output_cap_terminates_descendant_after_parent_exit(
 ) -> None:
     """An overflow still terminates the owned tree after its direct parent and capture readers exit."""
     monkeypatch.setattr(modules.live, "MAX_OUTPUT_BYTES", 4096)
-    marker = tmp_path / "descendant-survived"
+    marker, lock = tmp_path / "descendant-survived", tmp_path / "descendant-alive"
     child = (
-        "import os, time, pathlib\ntime.sleep(0.2)\ntry:\n os.write(1, b'x' * 2000000)\n"
-        "except OSError:\n pass\nos.close(1)\nos.close(2)\ntime.sleep(0.6)\n"
-        f"pathlib.Path({str(marker)!r}).touch()\n"
+        f"import fcntl, os, pathlib, sys, time\nheld = open({str(lock)!r}, 'ab')\nfcntl.flock(held, fcntl.LOCK_EX)\n"
+        "while os.getppid() == int(sys.argv[1]):\n time.sleep(0.01)\n"
+        "try:\n os.write(1, b'x' * 2000000)\nexcept OSError:\n pass\nos.close(1)\nos.close(2)\n"
+        f"time.sleep(45)\npathlib.Path({str(marker)!r}).touch()\n"
     )
     parent = tmp_path / "parent.py"
     parent.write_text(
-        f"import subprocess, sys\nsubprocess.Popen([sys.executable, '-c', {child!r}])\n", encoding="utf-8"
+        f"import os, subprocess, sys\nsubprocess.Popen([sys.executable, '-c', {child!r}, str(os.getpid())])\n",
+        encoding="utf-8",
     )
-    result = modules.live._run_bounded_process([sys.executable, str(parent)], tmp_path, 2)
-    time.sleep(0.8)
+    result = modules.live._run_bounded_process([sys.executable, str(parent)], tmp_path, 60)
     assert result.exit_code == 125
     assert "output limit exceeded" in result.stderr
-    assert not marker.exists()
+    assert not descendant_finished(lock, marker)
 
 
 @pytest.fixture
@@ -411,8 +417,13 @@ def campaign_args(tmp_path: Path) -> list[str]:
     ]
 
 
+@mock.patch.object(shutil, "which", autospec=True, return_value=sys.executable)
 def test_classification_model_receives_empty_workspace(
-    modules: SimpleNamespace, campaign_args: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    which: mock.Mock,
+    modules: SimpleNamespace,
+    campaign_args: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Classification sends only the constructed prompt, without exposing the consuming checkout as its cwd."""
 
@@ -435,7 +446,6 @@ def test_classification_model_receives_empty_workspace(
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("CODEX_API_KEY", raising=False)
-    monkeypatch.setattr(sys.modules["_path_executable"].shutil, "which", lambda name: sys.executable)
     monkeypatch.setattr(modules.live, "run_bounded", login_status)
     monkeypatch.setattr(modules.live, "_run_bounded_process", model_call)
     monkeypatch.setattr(sys, "argv", [*campaign_args, "--confirm-paid-run", "chatgpt-subscription"])

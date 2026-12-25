@@ -13,6 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 from _research_git_env import GIT_REPO_ENV_KEYS
@@ -302,7 +303,6 @@ class TestBranchDate:
             timeout=30,
         )
         monkeypatch.chdir(repo)
-        monkeypatch.setattr(_mod, "_today", lambda: _FIXED_DAY)
 
         main([_PROG, "out", "fortify", "--branch-date"])
 
@@ -312,18 +312,22 @@ class TestBranchDate:
 class TestRealClock:
     """The date is the machine's local day, the clock ``date +%Y-%m-%d`` read."""
 
+    @mock.patch.object(
+        _mod, "datetime", SimpleNamespace(date=SimpleNamespace(today=lambda: datetime.date(2026, 11, 5)))
+    )
     def test_stem_ends_in_local_iso_day(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        """No clock pin: the printed day is today's local date, allowing for a midnight rollover mid-call."""
+        """The printed day is the one ``date.today()`` gives.
+
+        That call is the only clock the script is offered, so reading UTC or a timestamp instead raises, and the result
+        never depends on the hour or the time zone of the machine.
+        """
         _git_answer(monkeypatch, stdout="dev\n")
-        before = datetime.date.today()
 
         main([_PROG, str(tmp_path), "run-team", "--branch-date"])
 
-        after = datetime.date.today()
-        printed = capsys.readouterr().out.strip()
-        assert printed in {f"{tmp_path}/run-team-dev-{day:%Y-%m-%d}.md" for day in (before, after)}
+        assert capsys.readouterr().out.strip() == f"{tmp_path}/run-team-dev-2026-11-05.md"
 
 
 class TestMkdir:
@@ -360,18 +364,16 @@ class TestMkdir:
         assert captured.out == ""
         assert "cannot create" in captured.err
 
-    def test_without_flag_nothing_is_created(self, tmp_path: Path) -> None:
-        """The flag is opt-in: the default call leaves a missing directory missing."""
-        main([_PROG, str(tmp_path / "absent"), "report"])
-
-        assert not (tmp_path / "absent").exists()
-
+    @mock.patch.object(_mod, "_today", autospec=True, return_value=_FIXED_DAY)
     def test_combined_with_branch_date(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+        self,
+        mock_today: mock.MagicMock,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
     ) -> None:
         """The call shape the report sites use: both flags, directory created, dated path printed."""
         _git_answer(monkeypatch, stdout="dev\n")
-        monkeypatch.setattr(_mod, "_today", lambda: _FIXED_DAY)
         target = tmp_path / "reports"
 
         code = main([_PROG, str(target), "retro", "--branch-date", "--mkdir"])

@@ -35,7 +35,6 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import shlex
 import sys
@@ -47,8 +46,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
-
-from dev_run_dir import sentinel_path, write_atomic  # noqa: E402
+from dev_run_dir import sentinel_path, session_id, write_atomic  # noqa: E402
 
 # A dotted Python-ish path, then `::`, then a bare function name. The module half allows
 # dots so `pkg.mod::fn` keeps `pkg.mod` together; the function half does not, so a trailing
@@ -135,9 +133,8 @@ def main(argv: list[str]) -> int:
         print(f"derive_codemap_target: {exc}", file=sys.stderr)
         return 1
     if args.keep_state is not None:
-        csid = os.environ.get("CSID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "shared"
         # sentinel_path strips unsupported session characters; reject them instead so the shell reads the same name.
-        if any(not re.fullmatch(r"[A-Za-z0-9_-]+", value) for value in (args.keep_state, csid)):
+        if any(not re.fullmatch(r"[A-Za-z0-9_-]+", value) for value in (args.keep_state, session_id())):
             print("derive_codemap_target: --keep-state prefix and CSID must match [A-Za-z0-9_-]+", file=sys.stderr)
             return 1
         try:

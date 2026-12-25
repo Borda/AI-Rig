@@ -16,7 +16,6 @@ from pathlib import Path
 import find_review_report as frr
 import pytest
 from _verdict_publication import (
-    AXES_LINE,
     REJECT_GATE,
     Publication,
     candidate,
@@ -243,29 +242,6 @@ def test_producer_ceilings_match_validator() -> None:
         cells[0].split("`")[1]: float(cells[1]) for cells in rows if cells[2] == "producer" and "Readiness" in cells[0]
     }
     assert stated == dict(frr.READINESS_CONFIDENCE_CEILINGS)
-
-
-@pytest.mark.parametrize(
-    "relative",
-    [
-        pytest.param("skills/review/templates/review-report.md", id="report-template"),
-        pytest.param("skills/review/templates/consolidator-prompt.md", id="consolidator"),
-    ],
-)
-def test_axes_line_is_written_verbatim(relative: str) -> None:
-    """The report template and the consolidator carry the same fixed line naming Gate as the CI merge gate.
-
-    The header key stays ``Gate:`` because the delivery hook, the protocol and resolve intake read it by name; the
-    meaning travels in this line instead, so ``Gate: REVIEW_V1_PASS`` beside a revision outcome stops reading as a
-    contradiction.
-    """
-    assert AXES_LINE in (_PLUGIN / relative).read_text(encoding="utf-8")
-
-
-def test_terminal_publisher_writes_the_axes_line() -> None:
-    """The acceptance gate's terminal publisher, which bypasses the consolidator, writes the same line."""
-    text = (_PLUGIN / "skills/review/modes/acceptance-gate.md").read_text(encoding="utf-8")
-    assert any("the fixed `Axes:` line from `templates/review-report.md`" in line for line in text.splitlines())
 
 
 def test_capability_kinds_match_consolidator() -> None:

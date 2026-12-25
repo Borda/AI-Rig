@@ -59,22 +59,21 @@ class Runpod(Driver):
             raise JobsError(f"no community price for {gpu!r}, nothing is launched", "CAUSE=price-unknown")
         return price
 
-    def balance(self) -> float | None:
-        """Return the prepaid balance, or None when the account reply lacks it."""
+    def _user(self) -> dict[str, Any]:
+        """Return the account reply, or nothing when it cannot be read; it is never quoted in an error."""
         try:
             reply = json.loads(self.call([CLI, "user"]))
         except (JobsError, ValueError):
-            # An account reply is never quoted in an error; without a balance the quote says so.
-            return None
-        return finite(reply.get("clientBalance")) if isinstance(reply, dict) else None
+            return {}
+        return reply if isinstance(reply, dict) else {}
+
+    def balance(self) -> float | None:
+        """Return the prepaid balance, or None when the account reply lacks it; the quote then says so."""
+        return finite(self._user().get("clientBalance"))
 
     def account(self) -> str:
         """Return the id of the signed-in account; the reply also holds an address, which is never kept or shown."""
-        try:
-            reply = json.loads(self.call([CLI, "user"]))
-        except (JobsError, ValueError):
-            return ""
-        value = reply.get("id") if isinstance(reply, dict) else None
+        value = self._user().get("id")
         return value if isinstance(value, str) else ""
 
     def validate(self, image: str, scripts: list[str]) -> None:

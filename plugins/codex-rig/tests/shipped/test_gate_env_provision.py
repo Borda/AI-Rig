@@ -20,6 +20,7 @@ from argparse import Namespace
 from functools import partial
 from pathlib import Path
 from types import ModuleType
+from unittest import mock
 
 import pytest
 from _fake_tools import fake_bin as _fake_bin
@@ -293,7 +294,9 @@ def test_windows_discovers_legacy_user_config_and_programdata(helper: ModuleType
     } <= set(files)  # fmt: skip
 
 
-def test_environment_root_inside_the_checkout_is_refused(helper: ModuleType, repository: Path) -> None:
+def test_environment_root_inside_the_checkout_is_refused(
+    helper: ModuleType, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     """The reviewer environment never lives among the reviewed inputs."""
     head = _commit(repository, {"pyproject.toml": _pyproject("numpy")}, "base")
     argv = ["plan", "--repo", str(repository), "--base", head, "--head", head, "--python", sys.executable]
@@ -302,6 +305,7 @@ def test_environment_root_inside_the_checkout_is_refused(helper: ModuleType, rep
         helper.main([*argv, "--env-root", str(repository / ".gate-env"), "--out", str(repository.parent / "p.json")])
 
     assert raised.value.code == 2
+    assert "invalid-env-root: " in capsys.readouterr().err
 
 
 def test_changed_hook_configuration_is_not_seeded(helper: ModuleType, repository: Path, tmp_path: Path) -> None:
@@ -978,6 +982,10 @@ def test_gate_pip_probe_refuses_checkout_site_packages(helper: ModuleType, tmp_p
     assert b"pip configuration discovery would load code from the reviewed tree" in raised.value.stderr
 
 
+# Check existence without invoking Windows-only executable permission APIs on other hosts.
+@mock.patch.object(shutil, "which", partial(shutil.which, mode=os.F_OK))
+@mock.patch.object(os, "pathsep", ";")
+@mock.patch.object(sys, "platform", "win32")
 @pytest.mark.parametrize("name", ["uv", "pre-commit"])
 def test_windows_fake_installer_excludes_native_tool(
     helper: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
@@ -993,12 +1001,8 @@ def test_windows_fake_installer_excludes_native_tool(
     git.touch()
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys.modules["_path_executable"], "_WINDOWS", True)
-    monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setattr(os, "pathsep", ";")
     monkeypatch.setenv("PATHEXT", ".exe;.cmd")
     monkeypatch.setenv("PATH", f"{fake.parent};{native.parent}")
-    # Check existence without invoking Windows-only executable permission APIs on other hosts.
-    monkeypatch.setattr(shutil, "which", partial(shutil.which, mode=os.F_OK))
     assert helper.find_on_path(name) == str(native)
 
     use_fake_installers(monkeypatch, fake.parent)
@@ -1359,7 +1363,12 @@ def test_hooks_are_seeded_from_the_compared_configuration(
 @pytest.mark.skipif(os.name == "nt", reason="POSIX ownership and permission bits")
 @pytest.mark.parametrize("unsafe", ["group-writable", "foreign-owner", "symlink"])
 def test_environment_root_not_private_to_the_caller_is_refused(
-    helper: ModuleType, repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unsafe: str
+    helper: ModuleType,
+    repository: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    unsafe: str,
 ) -> None:
     """An environment root another user owns, can write, or redirects through a link is never planned into."""
     head = _commit(repository, {"pyproject.toml": _pyproject("numpy")}, "base")
@@ -1380,6 +1389,7 @@ def test_environment_root_not_private_to_the_caller_is_refused(
         helper.main([*argv, "--env-root", str(env_root), "--out", str(tmp_path / "p.json")])
 
     assert raised.value.code == 2
+    assert "unsafe-env-root: " in capsys.readouterr().err
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX ownership and permission bits")

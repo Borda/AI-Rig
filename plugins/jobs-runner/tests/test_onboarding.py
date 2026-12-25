@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+from unittest import mock
 
 import pytest
-from _jobs import cli, onboarding
+from _jobs import cli, install_hint, onboarding
 from _jobs.model import JobsError
 from _jobs_fakes import FakeClock, FakeDriver
 
@@ -109,13 +110,16 @@ def test_without_terminal_every_pending_provider_explained(providers: set[str]) 
     assert "=== Vast.ai ===" in text
 
 
-def test_missing_node_says_guard_is_off(providers: set[str], monkeypatch: pytest.MonkeyPatch) -> None:
+def _no_node(program: str) -> str | None:
+    """Find every program on PATH but Node.js."""
+    return None if program == "node" else "/usr/bin/client"
+
+
+@mock.patch.object(install_hint, "find_on_path", new=_no_node)
+@mock.patch.object(onboarding, "NODE_PLACES", new=())
+def test_missing_node_says_guard_is_off(providers: set[str]) -> None:
     """Without Node.js the hooks cannot run, and setup says so even when every provider is ready."""
     providers.update(onboarding.CHOICES)
-    monkeypatch.setattr(
-        onboarding.install_hint, "find_on_path", lambda program: None if program == "node" else "/usr/bin/client"
-    )
-    monkeypatch.setattr(onboarding, "NODE_PLACES", ())
 
     text, asked = _walk("")
 
@@ -123,14 +127,12 @@ def test_missing_node_says_guard_is_off(providers: set[str], monkeypatch: pytest
     assert "secret guard and the session hooks are off" in text
 
 
+@mock.patch.object(install_hint, "find_on_path", new=_no_node)
 def test_node_outside_search_path_gives_no_warning(
     providers: set[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The hooks also look in fixed places, so a Node.js found only there leaves them on."""
     providers.update(onboarding.CHOICES)
-    monkeypatch.setattr(
-        onboarding.install_hint, "find_on_path", lambda program: None if program == "node" else "/usr/bin/client"
-    )
     node = tmp_path / "node"
     node.touch()
     monkeypatch.setattr(onboarding, "NODE_PLACES", (str(node),))
@@ -140,27 +142,27 @@ def test_node_outside_search_path_gives_no_warning(
     assert "hooks are off" not in text
 
 
-def test_missing_client_names_install_step(providers: set[str], monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(install_hint, "find_on_path", autospec=True, return_value=None)
+def test_missing_client_names_install_step(find_on_path: mock.Mock, providers: set[str]) -> None:
     """Without a client the walk says so and leads with the install step."""
-    monkeypatch.setattr(onboarding.install_hint, "find_on_path", lambda _program: None)
-
     text, _ = _walk("2")
 
     assert "PROVIDER=runpod STATE=client not installed" in text
     assert "First install the client" in text
 
 
+# Named by text, so the stream is looked up when the test runs: pytest puts its own one there after collection.
+@mock.patch("sys.stdin.isatty", autospec=True, return_value=False)
 def test_init_command_asks_nothing_without_terminal(
-    providers: set[str], tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    isatty: mock.Mock, providers: set[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """An agent's shell is no terminal: the command prints states and never waits for an answer."""
-    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: False, raising=False)
-
     context = cli.Context(
         cwd=tmp_path, environ={}, home=tmp_path, run=lambda *_a, **_k: None, clock=FakeClock().clock()
     )
 
     status = cli.run(["init", "--status"], context)
 
+    isatty.assert_called_once()
     assert status == 0
     assert capsys.readouterr().out.count("STATE=") == 3

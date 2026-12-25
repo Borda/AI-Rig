@@ -110,9 +110,38 @@ def _positive_units(value: object) -> bool:
     return math.isfinite(units) and 0 < units <= _MAX_UNITS
 
 
+def _colab_setting_problems(config: dict) -> list[str]:
+    """Return what is wrong with the ``colab_*`` switches, durations and spend ceiling, whatever route is chosen.
+
+    Examples:
+        >>> _colab_setting_problems({"colab_auto": "yes", "colab_wait_minutes": 0})
+        ['colab_auto: expected true or false', 'colab_wait_minutes: expected a positive integer']
+        >>> _colab_setting_problems({})
+        []
+    """
+    problems = []
+    for key in ("colab_auto", "colab_keep_runtime"):
+        if key in config and not isinstance(config[key], bool):
+            problems.append(f"{key}: expected true or false")
+    for key in ("colab_wait_minutes", "colab_max_runtime_minutes", "colab_setup_timeout_sec"):
+        if key not in config:
+            continue
+        value = _positive_integer(config[key])
+        if value is None:
+            problems.append(f"{key}: expected a positive integer")
+        elif key == "colab_setup_timeout_sec" and value > _STEP_CAP_S:
+            problems.append(f"{key}: exceeds {_STEP_CAP_S} seconds")
+        elif key != "colab_setup_timeout_sec" and value > _MAX_MINUTES:
+            problems.append(f"{key}: exceeds {_MAX_MINUTES} minutes")
+    units = config.get("colab_max_units")
+    if units is not None and not _positive_units(units):
+        problems.append(f"colab_max_units: expected a number above zero and at most {_MAX_UNITS}")
+    return problems
+
+
 def _config_problems(config: dict, flags: dict) -> tuple[list[str], list[str]]:
     """Return unconditional and Colab-only problems for the effective requested route."""
-    errors, colab = [], []
+    errors, colab = [], _colab_setting_problems(config)
     compute = config.get("compute")
     if compute is not None and compute not in _COMPUTE_ROUTES:
         errors.append(f"compute: expected {', '.join(_COMPUTE_ROUTES)}")
@@ -137,23 +166,6 @@ def _config_problems(config: dict, flags: dict) -> tuple[list[str], list[str]]:
         or (uses_preference and preferred and preferred.strip().casefold() not in _HARDWARE_KEYS)
     ):
         errors.append(f"colab_hw: expected {_ACCEPTED}")
-
-    for key in ("colab_auto", "colab_keep_runtime"):
-        if key in config and not isinstance(config[key], bool):
-            colab.append(f"{key}: expected true or false")
-    for key in ("colab_wait_minutes", "colab_max_runtime_minutes", "colab_setup_timeout_sec"):
-        if key not in config:
-            continue
-        value = _positive_integer(config[key])
-        if value is None:
-            colab.append(f"{key}: expected a positive integer")
-        elif key == "colab_setup_timeout_sec" and value > _STEP_CAP_S:
-            colab.append(f"{key}: exceeds {_STEP_CAP_S} seconds")
-        elif key != "colab_setup_timeout_sec" and value > _MAX_MINUTES:
-            colab.append(f"{key}: exceeds {_MAX_MINUTES} minutes")
-    units = config.get("colab_max_units")
-    if units is not None and not _positive_units(units):
-        colab.append(f"colab_max_units: expected a number above zero and at most {_MAX_UNITS}")
 
     timeout = os.environ.get("VERIFY_TIMEOUT_SEC") or config.get("metric_timeout_sec")
     seconds = _COLAB_METRIC_TIMEOUT_S if timeout is None else _positive_integer(timeout)

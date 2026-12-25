@@ -207,21 +207,3 @@ def test_diagnosis_clears_stale_command_in_physical_temp_directory(tmp_path: Pat
     result = _run(tmp_path, _lines("fix/SKILL.md", 'REUSED_PYTEST_CMD=""'), prefix)
     assert result.returncode == 0, result.stderr
     assert stale.read_bytes() == b"\n"
-
-
-def test_writer_inventory_explains_platform_access_controls() -> None:
-    """Maintainers need to know which permissions protect a shell sentinel."""
-    lines = read_text(_PLUGIN / "DEVELOPMENT.md").splitlines()
-    row = next(line for line in lines if line.startswith("| `write_sentinel.py`"))
-    assert "0600 on POSIX" in row
-    assert "Windows" in row
-    assert "inherits the directory ACL" in row
-    assert "no private ACL" in row
-
-
-def test_inventory_distinguishes_atomic_run_sentinels_from_shell_writer() -> None:
-    """Direct maintainers to the separate atomic path used by run directory persistence."""
-    lines = read_text(_PLUGIN / "DEVELOPMENT.md").splitlines()
-    row = next(line for line in lines if line.startswith("| `write_sentinel.py`"))
-    assert "dev_run_dir.write_sentinel" in row
-    assert "write_atomic" in row

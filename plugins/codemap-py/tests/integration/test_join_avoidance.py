@@ -362,16 +362,15 @@ class TestClassifyOverlap:
     def test_bash_recursive_search_is_linear(self) -> None:
         """Repeated ``grep`` words classify in milliseconds, not the quadratic seconds of the former regex.
 
-        The former pattern took about 2 s on 40 KB of ``grep `` repetitions and grows with the square of the length; 100
-        KB would have taken over ten seconds, so a one-second bound separates the two without a timing-sensitive
-        threshold.
+        The former pattern took about 2 s on 40 KB of ``grep `` repetitions and grows with the square of the length; 500
+        KB would have taken minutes, so a 30-second bound separates the two on a loaded machine as well.
         """
         started = time.perf_counter()
-        kind = ja.classify_overlap("pkg.mod", "Bash", "grep " * 20000)
+        kind = ja.classify_overlap("pkg.mod", "Bash", "grep " * 100_000)
         elapsed = time.perf_counter() - started
 
         assert kind == ja.OverlapKind.SOURCE_READ
-        assert elapsed < 1.0
+        assert elapsed < 30
 
 
 class TestModuleMatches:

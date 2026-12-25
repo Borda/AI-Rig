@@ -115,10 +115,26 @@ def test_uses_newest_rollout_in_custom_codex_home(tmp_path: Path) -> None:
     assert _APPROVAL.read_answer({**_ENV, "CODEX_HOME": str(custom)}, tmp_path, _QUESTION).state == "declined"
 
 
-def test_display_acknowledgment_leaves_question_unanswered(tmp_path: Path) -> None:
-    """A successful question tool output alone does not grant approval."""
-    acknowledged = _item("function_call_output", call_id="call-1", output='{"accepted":true}')
-    _write_rollout(tmp_path / ".codex", _call(), acknowledged)
+@pytest.mark.parametrize(
+    "rows",
+    [
+        pytest.param(
+            [_call(), _item("function_call_output", call_id="call-1", output='{"accepted":true}')],
+            id="display-acknowledgment",
+        ),
+        pytest.param([_message(_reply_text()), _call()], id="reply-before-call"),
+        pytest.param([_call(), _message(_reply_text()), _call(title="Different question")], id="reused-call-id"),
+        pytest.param(
+            [_call(), _message(_reply_text()), _call("call-2"), _call("call-2", title="Unrelated")],
+            id="reused-call-id-beside-newer-ask",
+        ),
+    ],
+)
+def test_evidence_not_bound_to_one_answered_ask_leaves_question_unanswered(
+    tmp_path: Path, rows: list[dict[str, Any]]
+) -> None:
+    """Only a reply after an ask with an unambiguous call ID counts, and it never hides a newer pending ask."""
+    _write_rollout(tmp_path / ".codex", *rows)
 
     assert _APPROVAL.read_answer(_ENV, tmp_path, _QUESTION).state == "missing"
 
@@ -138,13 +154,6 @@ def test_missing_answer_says_whether_user_was_asked(tmp_path: Path, rows: list[d
     answer = _APPROVAL.read_answer(_ENV, tmp_path, _QUESTION)
 
     assert (answer.state, answer.asked) == ("missing", asked)
-
-
-def test_newer_unanswered_ask_voids_approval(tmp_path: Path) -> None:
-    """An unanswered repeat of the exact question supersedes an earlier approval."""
-    _write_rollout(tmp_path / ".codex", _call(), _message(_reply_text()), _call("call-2"))
-
-    assert _APPROVAL.read_answer(_ENV, tmp_path, _QUESTION).state == "missing"
 
 
 def test_unanswered_twin_in_same_call_voids_approval(tmp_path: Path) -> None:
@@ -217,29 +226,6 @@ def test_reply_can_bind_to_noninitial_question_index(tmp_path: Path) -> None:
     _write_rollout(tmp_path / ".codex", call, _message(_reply_text(index=1)))
 
     assert _APPROVAL.read_answer(_ENV, tmp_path, _QUESTION).state == "approved"
-
-
-def test_reply_before_call_cannot_approve(tmp_path: Path) -> None:
-    """Ignore a reply that precedes the question it names."""
-    _write_rollout(tmp_path / ".codex", _message(_reply_text()), _call())
-
-    assert _APPROVAL.read_answer(_ENV, tmp_path, _QUESTION).state == "missing"
-
-
-def test_reused_call_id_cannot_approve(tmp_path: Path) -> None:
-    """Require a call ID that identifies one call unambiguously."""
-    _write_rollout(tmp_path / ".codex", _call(), _message(_reply_text()), _call(title="Different question"))
-
-    assert _APPROVAL.read_answer(_ENV, tmp_path, _QUESTION).state == "missing"
-
-
-def test_reused_call_id_cannot_hide_newer_unanswered_ask(tmp_path: Path) -> None:
-    """Keep the pending ask when an unrelated call reuses its ID."""
-    _write_rollout(
-        tmp_path / ".codex", _call(), _message(_reply_text()), _call("call-2"), _call("call-2", title="Unrelated")
-    )
-
-    assert _APPROVAL.read_answer(_ENV, tmp_path, _QUESTION).state == "missing"
 
 
 @pytest.mark.parametrize(

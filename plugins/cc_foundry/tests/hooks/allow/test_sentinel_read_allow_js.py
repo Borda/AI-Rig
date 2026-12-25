@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 from _blueprint_vectors import vector_params
 from _hook_io import is_allowed
+from _limits import HANG_LIMIT
 
 HOOK = Path(__file__).resolve().parents[3] / "hooks" / "sentinel-read-allow.js"
 
@@ -36,7 +37,7 @@ READ_FORM = f"IFS= read -r RUN_DIR < {SENTINEL}"
 
 def _run_stdin(stdin: str) -> str:
     """Pipe ``stdin`` to the hook, assert it exits 0, and return its stripped stdout."""
-    proc = subprocess.run(["node", str(HOOK)], input=stdin, capture_output=True, text=True, timeout=10)
+    proc = subprocess.run(["node", str(HOOK)], input=stdin, capture_output=True, text=True, timeout=HANG_LIMIT)
     assert proc.returncode == 0, f"hook exited {proc.returncode}: {proc.stderr}"
     return proc.stdout.strip()
 
@@ -836,7 +837,9 @@ class TestRuntimeInvariance:
 
 def _node_script(script: str) -> subprocess.CompletedProcess[str]:
     """Run ``script`` under ``node -e`` and return the finished process."""
-    return subprocess.run(["node", "-e", script], capture_output=True, encoding="utf-8", timeout=15, check=False)
+    return subprocess.run(
+        ["node", "-e", script], capture_output=True, encoding="utf-8", timeout=HANG_LIMIT, check=False
+    )
 
 
 def _node_eval_sentinel(expression: str) -> object:

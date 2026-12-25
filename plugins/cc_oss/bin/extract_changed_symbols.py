@@ -3,29 +3,33 @@
 
 Extracts ``class`` and ``def`` names changed in ``__init__.py`` files
 within a given git diff range. Output is newline-separated, sort-u'd
-symbol names. Prints nothing (exit 0) for empty/invalid ranges, absent
-``__init__.py`` files, or diffs with no class/def changes.
+symbol names. Prints nothing (exit 0) for absent ``__init__.py`` files or
+diffs with no class/def changes. A range git cannot read is an error, never
+"no changes".
 
 Usage:
     extract_changed_symbols.py [<git_diff_range>]
 
 Args:
     git_diff_range: any range git diff understands (e.g. HEAD~1..HEAD,
-                    origin/main..HEAD, a..b). Defaults to HEAD~1..HEAD.
+                    origin/main..HEAD, a...b). Defaults to HEAD~1..HEAD.
 
 Caller pattern (shepherd.md):
-    CHANGED_SYMBOLS=$(extract_changed_symbols.py "$RANGE")
+    CHANGED_SYMBOLS=$(extract_changed_symbols.py "$RANGE") || exit 1
     [ -z "$CHANGED_SYMBOLS" ] && echo "No changed symbols — skipping"
 
 Exit codes:
-    0 — always (empty output signals no changes or invalid range)
+    0 — symbols printed (empty output signals no changes)
+    1 — option-like range, a ref that does not resolve, or a git call that failed or timed out (reason on stderr)
     2 — bad/missing required argument (argparse default)
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -40,6 +44,8 @@ from _path_executable import find_on_path, program_command, run_bounded  # noqa:
 _SYMBOL_RE: re.Pattern[str] = re.compile(r"(?:class|def)\s+([A-Za-z_][A-Za-z0-9_]*)")
 #: Upper bound on ``__init__.py`` paths collected, guarding against pathological monorepos.
 _MAX_INIT_FILES = 50
+#: Seconds allowed for each of the two git calls.
+_GIT_TIMEOUT = 30
 
 
 def _resolve(cmd: str) -> str:
@@ -64,21 +70,28 @@ def _resolve(cmd: str) -> str:
     return p
 
 
-def _rev_parse_ok(git: str, ref: str) -> bool:
-    """Return True if git can resolve ``ref``.
+def _git_output(git: str, *args: str) -> str:
+    """Run one git command and return its output.
 
     Args:
         git: Absolute path to the git binary.
-        ref: Git ref to validate.
+        *args: Arguments after ``git``.
 
     Returns:
-        ``True`` if ``git rev-parse <ref>`` exits 0.
+        The command's stdout.
+
+    Raises:
+        ValueError: Git exited non-zero; the message carries git's own reason.
+        subprocess.TimeoutExpired: Git did not answer in time.
 
     Examples:
         No doctest — subprocess-dependent; covered by pytest.
     """
-    result = run_bounded(program_command(git, ["rev-parse", ref]), timeout=3)
-    return result.returncode == 0
+    result = run_bounded(program_command(git, args), timeout=_GIT_TIMEOUT)
+    if result.returncode != 0:
+        reason = result.stderr.decode("utf-8", errors="replace").strip() or f"exit code {result.returncode}"
+        raise ValueError(f"git {args[0]} failed: {reason}")
+    return result.stdout.decode("utf-8")
 
 
 def _find_init_files() -> list[Path]:
@@ -94,19 +107,18 @@ def _find_init_files() -> list[Path]:
         True
     """
     results: list[Path] = []
-    for p in Path(".").rglob("__init__.py"):
-        if any(part.startswith(".") for part in p.parts):
-            continue
-        if "node_modules" in p.parts:
-            continue
-        results.append(p)
+    for directory, folders, files in os.walk("."):
+        # A sorted walk keeps the same files under the cap on every machine.
+        folders[:] = sorted(name for name in folders if not name.startswith(".") and name != "node_modules")
+        if "__init__.py" in files:
+            results.append(Path(directory, "__init__.py"))
         if len(results) >= _MAX_INIT_FILES:
             break
     return results
 
 
 def _extract_from_diff(git: str, init_files: list[Path], range_arg: str) -> set[str]:
-    """Run ``git diff <range>`` on each file and extract class/def symbol names.
+    """Run ``git diff <range>`` on the files and extract class/def symbol names.
 
     Args:
         git: Absolute path to the git binary.
@@ -120,16 +132,14 @@ def _extract_from_diff(git: str, init_files: list[Path], range_arg: str) -> set[
         No doctest — subprocess-dependent; covered by pytest.
     """
     symbols: set[str] = set()
-    for path in init_files:
-        result = run_bounded(program_command(git, ["diff", range_arg, "--", str(path)]), timeout=10)
-        for line in result.stdout.decode("utf-8").splitlines():
-            if not line or line[0] not in ("+", "-"):
-                continue
-            if len(line) > 1 and line[1] in ("+", "-"):
-                continue
-            match = _SYMBOL_RE.search(line)
-            if match:
-                symbols.add(match.group(1))
+    for line in _git_output(git, "diff", range_arg, "--", *map(str, init_files)).splitlines():
+        if not line or line[0] not in ("+", "-"):
+            continue
+        if len(line) > 1 and line[1] in ("+", "-"):
+            continue
+        match = _SYMBOL_RE.search(line)
+        if match:
+            symbols.add(match.group(1))
     return symbols
 
 
@@ -140,8 +150,8 @@ def main(argv: list[str] | None = None) -> int:
         argv: Optional argument list (defaults to ``sys.argv[1:]``).
 
     Returns:
-        0 — symbols printed; empty output signals no changes or an unresolvable range. 1 — a range part starts
-        with ``-`` (git would read it as an option).
+        0 — symbols printed; empty output signals no changes. 1 — a range part starts with ``-`` (git would read it
+        as an option), a ref does not resolve, or git failed.
 
     Examples:
         No doctest — subprocess-dependent; covered by pytest.
@@ -157,7 +167,7 @@ def main(argv: list[str] | None = None) -> int:
         "range_tokens",
         nargs="*",
         metavar="git_diff_range",
-        help="Git diff range (e.g. HEAD~1..HEAD, a..b). Defaults to HEAD~1..HEAD.",
+        help="Git diff range (e.g. HEAD~1..HEAD, a...b). Defaults to HEAD~1..HEAD.",
     )
     args = parser.parse_args(argv)
 
@@ -166,23 +176,17 @@ def main(argv: list[str] | None = None) -> int:
     git = _resolve("git")
 
     # git reads a leading "-" as an option (e.g. --output=PATH truncates a file), never as a revision
-    if any(part.startswith("-") for part in (range_arg, *range_arg.split(".."))):
+    if any(part.startswith("-") for part in (range_arg, *re.split(r"\.{2,3}", range_arg))):
         print(f"extract_changed_symbols: refusing option-like range {range_arg!r}", file=sys.stderr)
         return 1
-    if ".." in range_arg:
-        left, _, right = range_arg.partition("..")
-        right = right or "HEAD"
-        if not _rev_parse_ok(git, left) or not _rev_parse_ok(git, right):
-            return 0
-    else:
-        if not _rev_parse_ok(git, range_arg):
-            return 0
-
-    init_files = _find_init_files()
-    if not init_files:
-        return 0
-
-    symbols = _extract_from_diff(git, init_files, range_arg)
+    try:
+        # `--` makes git read the text as a revision range, never as a file name
+        _git_output(git, "rev-parse", range_arg, "--")
+        init_files = _find_init_files()
+        symbols = _extract_from_diff(git, init_files, range_arg) if init_files else set()
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        print(f"extract_changed_symbols: cannot read range {range_arg!r}: {exc}", file=sys.stderr)
+        return 1
     for sym in sorted(symbols):
         print(sym)
     return 0

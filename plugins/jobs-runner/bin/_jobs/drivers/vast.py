@@ -10,19 +10,20 @@ import json
 import os
 import re
 from collections.abc import Sequence
-from typing import Any
 
 from ..masking import mask
 from ..model import PRICE_SLACK, JobsError, Listing, Refused, Spec
-from .base import CREATE_TIMEOUT_S, Driver, NoContainer, one_line, usable_rate
-from .remote import MAX_SCRIPT_BYTES, start_command, wrapped
+from .base import CALL_TIMEOUT_S, CREATE_TIMEOUT_S, Driver, NoContainer, one_line, usable_rate
+from .remote import MAX_SCRIPT_BYTES, piped, start_command
 
-CLI = ("uvx", "--exclude-newer", "2026-12-20T00:00:00Z", "--from", "vastai==1.15.1", "vastai")
+#: The pinned client, here and on the rented machine.
+PACKAGE = "vastai==1.15.1"
+CLI = ("uvx", "--exclude-newer", "2026-12-20T00:00:00Z", "--from", PACKAGE, "vastai")
 DEFAULT_IMAGE = "pytorch/pytorch:latest"
 SELF_DESTROY = 'vastai destroy instance "$CONTAINER_ID" --api-key "$CONTAINER_API_KEY" -y'
 #: What the client prints when the delete was accepted; it exits 0 whether or not it was.
 DESTROY_CONFIRMED = "destroying instance"
-PREPARE = "command -v vastai >/dev/null || pip install -q vastai==1.15.1"
+PREPARE = f"command -v vastai >/dev/null || pip install -q {PACKAGE}"
 #: A GPU name as the offer query spells it, such as ``RTX_4090``; nothing else may enter the query.
 _GPU = re.compile(r"[A-Za-z0-9_]{2,40}")
 #: A 4xx answer: the server turned the request down, so it created nothing. A request timeout (408) says nothing.
@@ -55,8 +56,8 @@ class Vast(Driver):
         "this machine"
     )
 
-    def _reply(self, argv: Sequence[str], judge_output: bool = True, **kwargs: Any) -> str:
-        status, out, err = self.run([*CLI, *argv], self.bounded(kwargs.get("timeout", 90)), {})
+    def _reply(self, argv: Sequence[str], judge_output: bool = True, timeout: float = CALL_TIMEOUT_S) -> str:
+        status, out, err = self.run([*CLI, *argv], self.bounded(timeout), {})
         failed = status != 0 or (judge_output and '"error": true' in out) or '"error": true' in err
         if failed:
             reply = err or out
@@ -134,7 +135,7 @@ class Vast(Driver):
                 "REFUSED=price",
             )
         command = start_command(spec, SELF_DESTROY, PREPARE, RESULT_LINE, RESULT_MAX_BYTES, DESTROY_CONFIRMED)
-        program = wrapped(command)[len('bash -c "') : -1]
+        program = piped(command)
         for offer in allowed:
             if self.too_late(spec):
                 raise Refused("too little time is left before the deadline, nothing is launched")

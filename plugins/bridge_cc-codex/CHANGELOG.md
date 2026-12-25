@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.20.3
+
+- **Finished answers survive a busy machine**: a finished peer answer is no longer reported as `blocked`, an accounting row is no longer lost to a slow second writer and a slow `git status` no longer empties `workspace_delta`. A slow file listing no longer refuses a partitioned review: past 15 seconds it shortens that wave's budget by at most a twelfth, and the envelope reports the budget used as `timeout_seconds`. The longest possible call did not get longer.
+- **Local records are read safely**: a split review no longer reads an incident record through a link, waits on a named pipe or loads an oversized file, setup refuses a state record that has a second name, and the one-time consent token is read from the very file that was checked.
+- **Doctor checks every runtime file**: an install with a missing or changed helper in `bin/` is no longer reported as complete.
+- **Results stay valid JSON**: token counts, costs and durations that are not finite numbers are dropped or refused, and an absurdly large count no longer ends the call with an error.
+
 ## 0.20.2
 
 - **Less slanted peer requests**: a `review` call now tells the peer that reporting no findings is a valid result, and the advise, review and implement skills tell the caller to state the question and evidence without its own verdict, expected answer or a claim that the work works, to mark unchecked assumptions as unverified, to write no prior confidence score into the brief, and to ask the peer for none.

@@ -11,7 +11,8 @@ Positional paths are optional for a host-sync-only run. Outputs: Print actionabl
 skipped or downgraded version, or unreadable selected file. Otherwise print success and exit 0. No writes. Failure: A
 missing Git HEAD, invalid selected file, or Git read failure fails closed. A file absent from HEAD starts each static
 integer version family at 1, unless it is a ``propagate_shared.py`` MANIFEST copy, which takes its canonical's HEAD text
-as baseline. Used by: The repository pre-commit ``check-plugin-version-sync`` hook and adjacent packaging tests.
+as baseline. Deleting the function that wrote a dictionary version ends that family, unless the file gains a new one.
+Used by: The repository pre-commit ``check-plugin-version-sync`` hook and adjacent packaging tests.
 """
 
 from __future__ import annotations
@@ -321,31 +322,39 @@ def _semver_finding(path: str, current: Any, baseline: Any) -> str | None:
     return f"{path}: plugin version {current} must equal HEAD {baseline} or be one patch/minor/major bump"
 
 
-def _python_discontinuities(
-    path: str, current: str, baseline: str | None, deleted_siblings: dict[str, frozenset[int]] | None = None
-) -> list[str]:
-    """Report discontinuities in static Python constants and dictionary versions."""
-    new_fields, augmented, nonliteral = _python_version_fields(current)
-    old_fields = _python_version_fields(baseline)[0] if baseline is not None else {}
-    deleted_siblings = deleted_siblings or {}
-    findings: list[str] = []
-    invalid = augmented | {name for name in nonliteral if name in old_fields or name in new_fields}
-    for name in sorted(augmented):
-        findings.append(f"{path}:{name}: augmented version mutation cannot be checked against HEAD")
-    for name in sorted(invalid - augmented):
-        findings.append(f"{path}:{name}: nonliteral version mutation cannot be checked against HEAD")
+def _dict_families(fields: dict[str, int]) -> dict[str, list[int]]:
+    """Group literal dictionary versions by field family, dropping each source occurrence number.
 
-    old_dict: dict[str, list[int]] = {}
-    new_dict: dict[str, list[int]] = {}
-    for source, grouped in ((old_fields, old_dict), (new_fields, new_dict)):
-        for name, value in source.items():
-            if name.startswith("dict."):
-                key = name.rsplit("[", 1)[0]
-                grouped.setdefault(key, []).append(value)
-    # Match field families, not source occurrence numbers: inserting an earlier
-    # dictionary must neither hide a jump nor turn an unchanged producer into a downgrade.
-    for key, old_values in old_dict.items():
-        current_values = new_dict.get(key, [])
+    Match field families, not source occurrence numbers: inserting an earlier dictionary must neither hide a jump nor
+    turn an unchanged producer into a downgrade.
+    """
+    families: dict[str, list[int]] = {}
+    for name, value in fields.items():
+        if name.startswith("dict."):
+            families.setdefault(name.rsplit("[", 1)[0], []).append(value)
+    return families
+
+
+def _retired_producers(current: str, old: dict[str, list[int]], new: dict[str, list[int]]) -> set[str]:
+    """Name the dictionary version families whose module-level writer function was deleted, not renamed.
+
+    A family that is new in the file may be the old one under another function name, so any such family keeps every
+    removal reported.
+    """
+    if new.keys() - old.keys():
+        return set()
+    functions = {
+        node.name for node in ast.parse(current).body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    writers = {key: re.match(r"dict\.<module>\.function:(\w+)\.", key) for key in old}
+    return {key for key, writer in writers.items() if writer and writer[1] not in functions}
+
+
+def _shipped_dict_findings(path: str, old: dict[str, list[int]], new: dict[str, list[int]]) -> list[str]:
+    """Report dictionary version families known to HEAD that were removed, jumped ahead or became ambiguous."""
+    findings: list[str] = []
+    for key, old_values in old.items():
+        current_values = new.get(key, [])
         if len(old_values) > 1 and current_values != old_values:
             findings.append(f"{path}:{key}: ambiguous changed inline version producers")
             continue
@@ -355,21 +364,35 @@ def _python_discontinuities(
             findings.append(f"{path}:{key}: literal version field removed from HEAD")
         if any(value > max(old_values) + 1 or value < 1 for value in current_values):
             findings.append(f"{path}:{key}: version exceeds the next HEAD value ({max(old_values) + 1})")
+    return findings
+
+
+def _new_dict_findings(path: str, old: dict[str, list[int]], new: dict[str, list[int]]) -> list[str]:
+    """Report dictionary version families absent from HEAD that neither start at 1 nor follow a shipped field name."""
+    findings: list[str] = []
     # A new scope can reference a shipped field name; an unseen name starts a new family.
-    old_dict_versions: dict[str, set[int]] = {}
-    for key, values in old_dict.items():
-        old_dict_versions.setdefault(key.rsplit(".", 1)[-1], set()).update(values)
-    for key, values in new_dict.items():
-        if key in old_dict:
+    shipped: dict[str, set[int]] = {}
+    for key, values in old.items():
+        shipped.setdefault(key.rsplit(".", 1)[-1], set()).update(values)
+    for key, values in new.items():
+        if key in old:
             continue
-        old_values = old_dict_versions.get(key.rsplit(".", 1)[-1], set())
+        old_values = shipped.get(key.rsplit(".", 1)[-1], set())
         for value in values:
-            if value == 1 or any(value in {old, old + 1} for old in old_values):
+            if value == 1 or any(value in {old_value, old_value + 1} for old_value in old_values):
                 continue
             if old_values:
                 findings.append(f"{path}:{key}: version {value} exceeds the matching HEAD dictionary version")
             else:
                 findings.append(f"{path}:{key}: new version family must start at 1, got {value}")
+    return findings
+
+
+def _constant_findings(
+    path: str, old_fields: dict[str, int], new_fields: dict[str, int], deleted_siblings: dict[str, frozenset[int]]
+) -> list[str]:
+    """Report module-level version constants that are neither unchanged, one step ahead, nor a new family at 1."""
+    findings: list[str] = []
     for name, value in new_fields.items():
         if name.startswith("dict."):
             continue
@@ -383,11 +406,33 @@ def _python_discontinuities(
             findings.append(
                 f"{path}:{name}: version {value} must equal HEAD {old_value} or be exactly next ({old_value + 1})"
             )
-    for name in old_fields.keys() - new_fields.keys() - invalid:
-        if name.startswith("dict."):
-            continue
-        findings.append(f"{path}:{name}: literal integer version removed from HEAD")
     return findings
+
+
+def _python_discontinuities(
+    path: str, current: str, baseline: str | None, deleted_siblings: dict[str, frozenset[int]] | None = None
+) -> list[str]:
+    """Report discontinuities in static Python constants and dictionary versions."""
+    new_fields, augmented, nonliteral = _python_version_fields(current)
+    old_fields = _python_version_fields(baseline)[0] if baseline is not None else {}
+    invalid = augmented | {name for name in nonliteral if name in old_fields or name in new_fields}
+    old_dict, new_dict = _dict_families(old_fields), _dict_families(new_fields)
+    retired = _retired_producers(current, old_dict, new_dict)
+    return [
+        *(f"{path}:{name}: augmented version mutation cannot be checked against HEAD" for name in sorted(augmented)),
+        *(
+            f"{path}:{name}: nonliteral version mutation cannot be checked against HEAD"
+            for name in sorted(invalid - augmented)
+        ),
+        *_shipped_dict_findings(path, {key: old_dict[key] for key in old_dict if key not in retired}, new_dict),
+        *_new_dict_findings(path, old_dict, new_dict),
+        *_constant_findings(path, old_fields, new_fields, deleted_siblings or {}),
+        *(
+            f"{path}:{name}: literal integer version removed from HEAD"
+            for name in old_fields.keys() - new_fields.keys() - invalid
+            if not name.startswith("dict.")
+        ),
+    ]
 
 
 #: Final two path parts that identify a Claude or Codex plugin manifest file.

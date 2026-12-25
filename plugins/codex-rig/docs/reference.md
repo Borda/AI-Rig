@@ -49,7 +49,7 @@ The README lists what Codex Rig adds in one line each. This section keeps the ex
 codex-rig/
 ├── .codex-plugin/plugin.json
 ├── assets/AGENTS.md        # inert global-instructions template
-├── assets/images/          # parallel split, approvals, gates, evidence, telemetry diagram
+├── assets/images/          # parallel split, approvals, gates, evidence diagram
 ├── skills/                 # 15 workflows + agent-shims lifecycle manager
 ├── roles/                  # 15 canonical role cards
 ├── shared/                 # gates, helpers, orchestration, artifact contracts

@@ -139,7 +139,7 @@ def test_standalone_dispatcher_records_two_lanes_without_allowing_api_write(tmp_
         cwd=tmp_path,
         check=True,
     )
-    logs = list((home / ".claude/logs/audit").glob("*.jsonl"))
+    logs = sorted((home / ".claude/logs/audit").glob("*.jsonl"))
     records = [json.loads(line) for line in logs[0].read_text(encoding="utf-8").splitlines()]
     detail = records[0]["action_detail"]
     verified = subprocess.run(

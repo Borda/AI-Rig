@@ -161,7 +161,7 @@ def _transcript(environ: Mapping[str, str], home: Path) -> Path:
     if not _SESSION.fullmatch(session):
         raise JobsError("no usable session id; a non-interactive run cannot be approved", "APPROVAL=no-session")
     config = Path(environ.get("CLAUDE_CONFIG_DIR") or home / ".claude")
-    found = sorted((config / "projects").glob(f"*/{session}.jsonl"), key=lambda path: path.stat().st_mtime)
+    found = sorted((config / "projects").glob(f"*/{session}.jsonl"), key=lambda path: (path.stat().st_mtime_ns, path))
     if not found:
         raise JobsError("this session's transcript was not found." + _host_note(environ), "APPROVAL=no-transcript")
     return found[-1]

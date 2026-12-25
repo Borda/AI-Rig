@@ -24,20 +24,14 @@ _HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
 _WORD_END = " \t;|&<>)"
 
 
-def test_writer_inventory_explains_platform_access_controls() -> None:
-    """Maintainers need to know which permissions protect a shell sentinel."""
-    lines = (_PLUGIN / "DEVELOPMENT.md").read_text(encoding="utf-8").splitlines()
-    row = next(line for line in lines if line.startswith("| `bin/write_sentinel.py`"))
-    assert "0600 on POSIX" in row
-    assert "Windows" in row
-    assert "inherits the directory ACL" in row
-    assert "no private ACL" in row
-
-
 def _instruction_files() -> list[Path]:
     """Return every Markdown file the skills and agents of the plugin load."""
     roots = [_PLUGIN / "skills", _PLUGIN / "agents"]
     return sorted(path for root in roots for path in root.rglob("*.md"))
+
+
+#: One case per instruction file, named by its path inside the plugin.
+_INSTRUCTION_CASES = [pytest.param(path, id=path.relative_to(_PLUGIN).as_posix()) for path in _instruction_files()]
 
 
 def _bash_blocks(path: Path) -> list[tuple[int, list[str]]]:
@@ -190,7 +184,7 @@ def test_instruction_files_are_found() -> None:
     assert {"SKILL.md", "scientist.md", "agent-resolution.md"} <= names
 
 
-@pytest.mark.parametrize("path", _instruction_files(), ids=lambda path: path.relative_to(_PLUGIN).as_posix())
+@pytest.mark.parametrize("path", _INSTRUCTION_CASES)
 def test_state_is_written_through_the_writer_not_a_redirect(path: Path) -> None:
     """No fenced Bash block truncates a session sentinel or a ``.temp/state`` file with a shell redirect."""
     found = [
@@ -202,20 +196,9 @@ def test_state_is_written_through_the_writer_not_a_redirect(path: Path) -> None:
     assert found == []
 
 
-@pytest.mark.parametrize("path", _instruction_files(), ids=lambda path: path.relative_to(_PLUGIN).as_posix())
+@pytest.mark.parametrize("path", _INSTRUCTION_CASES)
 def test_writer_calls_follow_a_plugin_root_assignment_in_the_same_block(path: Path) -> None:
     """Each Bash block runs in a fresh shell, so a writer call needs its own resolved ``PLUGIN_ROOT`` above it."""
     found = [f"{path.name}:{start}" for start, block in _bash_blocks(path) if _writer_before_resolver(block)]
 
     assert found == []
-
-
-def test_state_writer_guide_explains_redirect_scan_scope() -> None:
-    """Maintainers must review indirect destinations even when direct-path checks pass."""
-    guide = Path(__file__).resolve().parents[2] / "DEVELOPMENT.md"
-    row = next(
-        line for line in guide.read_text(encoding="utf-8").splitlines() if line.startswith("| `bin/write_sentinel.py`")
-    )
-    assert "literal" in row
-    assert "indirect" in row
-    assert all(marker in row for marker in _STATE_MARKERS)

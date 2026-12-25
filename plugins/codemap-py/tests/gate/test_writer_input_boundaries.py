@@ -6,6 +6,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from _host_skips import skip_file_symlink_unavailable
@@ -22,7 +23,7 @@ from codemap_py import graph, query, rwgate
 def test_incremental_schema_generation_boundary(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], version: int, rebuilt: bool, diagnostic: str
 ) -> None:
-    """Rebuild version fourteen even with matching sources, and load version fifteen unchanged."""
+    """Rebuild the previous generation even with matching sources, and load the current one unchanged."""
     (tmp_path / "module.py").write_text("def run():\n    return 1\n", encoding="utf-8")
     index_path = tmp_path / "index.json"
     previous = graph.scan(tmp_path)
@@ -74,11 +75,11 @@ def test_incremental_cli_reports_structured_error(
 
 
 @pytest.mark.parametrize("incremental", [False, True])
-def test_writer_caps_existing_index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, incremental: bool) -> None:
+@mock.patch.object(rwgate, "_MAX_INDEX_SIZE_BYTES", 64)
+def test_writer_caps_existing_index(tmp_path: Path, incremental: bool) -> None:
     """Writer reads refuse oversized data before passing it to the JSON parser."""
     index = tmp_path / "index.json"
     index.write_text(json.dumps({"scan_version": graph.SCAN_VERSION, "file_shas": {}, "padding": "x" * 100}))
-    monkeypatch.setattr(rwgate, "_MAX_INDEX_SIZE_BYTES", 64, raising=False)
     args = argparse.Namespace(incremental=incremental, with_coverage=None)
 
     with pytest.raises(rwgate.IndexUnreadable, match="too large"):

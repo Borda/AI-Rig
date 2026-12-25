@@ -25,10 +25,8 @@ Exit codes:
 
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 # Isolated Python omits the script directory; restore it for sibling imports.
@@ -37,7 +35,7 @@ if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
 from _path_executable import program_command, run_bounded  # noqa: E402
-from dev_run_dir import write_atomic  # noqa: E402  # sibling bin/ script; atomic, link-safe sentinel writes
+from dev_run_dir import sentinel_path, write_atomic  # noqa: E402  # sibling script; link-safe writes
 
 #: Per-skill run-dir sentinel basename that later team-mode blocks read back.
 _RUN_DIR_SENTINELS: dict[str, str] = {
@@ -48,17 +46,6 @@ _RUN_DIR_SENTINELS: dict[str, str] = {
 
 #: Seconds setup_worktree.py may run; it only creates a directory, so a longer wait means a hung child.
 _SETUP_TIMEOUT_S = 30
-
-
-def _tmp_dir() -> Path:
-    """Session temp dir; never a hardcoded /tmp, which is absent on native Windows Python."""
-    tmp_fallback = tempfile.gettempdir() if os.name == "nt" else "/tmp"  # noqa: S108 - shell default of ${TMPDIR:-/tmp}
-    return Path(os.environ.get("TMPDIR") or tmp_fallback)
-
-
-def _csid() -> str:
-    """Caller-exported session token, mirroring `${CSID:-${CLAUDE_CODE_SESSION_ID:-shared}}`."""
-    return os.environ.get("CSID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "shared"
 
 
 def _run_setup(bin_dir: Path) -> str:
@@ -109,15 +96,11 @@ def main(argv: list[str]) -> int:
         )
         return 1
 
-    tmp, csid = _tmp_dir(), _csid()
-    for path, value in (
-        (tmp / f"dev-{skill}-team-ts-{csid}", ts),
-        (tmp / f"{dir_file}-{csid}", run_dir),
-    ):
+    for name, value in ((f"dev-{skill}-team-ts", ts), (dir_file, run_dir)):
         try:
-            write_atomic(path, value)
+            write_atomic(sentinel_path(name), value)
         except OSError as exc:
-            print(f"dev_setup_worktree_wrap.py: cannot write {path}: {exc}", file=sys.stderr)
+            print(f"dev_setup_worktree_wrap.py: cannot write {name}: {exc}", file=sys.stderr)
 
     print(ts)
     print(run_dir)

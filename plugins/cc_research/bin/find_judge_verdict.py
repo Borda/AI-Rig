@@ -45,6 +45,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _regular_file import open_regular  # noqa: E402
 from _sentinel_io import write_private_text  # noqa: E402
 
 #: Matches a judge report line that starts with a Verdict label, allowing Markdown bold markers and any letter case.
@@ -68,8 +69,8 @@ MAX_JSONL_BYTES = 64 * 1024 * 1024
 
 
 def _read_limited_text(path: Path) -> str:
-    """Read UTF-8 metadata within the run-ledger byte ceiling."""
-    with path.open("rb") as stream:
+    """Read UTF-8 metadata from a regular file within the run-ledger byte ceiling."""
+    with open_regular(path) as stream:
         content = stream.read(MAX_JSONL_BYTES + 1)
     if len(content) > MAX_JSONL_BYTES:
         raise ValueError(f"{path} exceeds {MAX_JSONL_BYTES} bytes")
@@ -239,6 +240,35 @@ def _state_path(state_dir_base: str, run_id: str) -> Path:
     return state
 
 
+def _print_program_hash(program_file: str) -> int:
+    """Answer ``--hash-program``: print the digest and return 0, or report an unreadable file and return 1."""
+    try:
+        print(program_sha256(program_file))
+    except OSError as exc:
+        print(f"find_judge_verdict: cannot hash program: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _load_report(reports: Path, state_program: str) -> tuple[Path, list[str]] | None:
+    """Return the report to judge by and its lines, or ``None`` after printing why none can be used.
+
+    The newest report for the run's own program wins. Without one the newest report of any program is returned, so the
+    program check that follows can name the mismatch.
+    """
+    try:
+        verdict_file = newest_verdict_file(reports, state_program or None) or newest_verdict_file(reports)
+        lines = _read_limited_text(verdict_file).splitlines() if verdict_file else []
+    except (OSError, ValueError) as exc:
+        print(f"fortify: BLOCKED — cannot read judge report: {exc}")
+        return None
+    if verdict_file is None:
+        print("fortify: BLOCKED — no judge verdict found in .reports/research/.")
+        print("Ablation studies require an approved baseline. Run: /research:judge <program.md>")
+        return None
+    return verdict_file, lines
+
+
 def main(argv: list[str] | None = None) -> int:
     """Resolve the newest judge verdict and persist it for the approval gate.
 
@@ -258,12 +288,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--hash-program", metavar="PATH", help="Print program SHA256 without resolving a verdict.")
     args = parser.parse_args(argv)
     if args.hash_program is not None:
-        try:
-            print(program_sha256(args.hash_program))
-        except OSError as exc:
-            print(f"find_judge_verdict: cannot hash program: {exc}", file=sys.stderr)
-            return 1
-        return 0
+        return _print_program_hash(args.hash_program)
     csid = _session_token()
     if not re.fullmatch(r"[A-Za-z0-9._-]+", csid) or ".." in csid:
         print("find_judge_verdict: invalid sentinel session identity", file=sys.stderr)
@@ -275,17 +300,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"find_judge_verdict: {exc}", file=sys.stderr)
         return 2
     state_program = state_program_file(state_json)
-    try:
-        reports = Path(args.reports_dir)
-        verdict_file = newest_verdict_file(reports, state_program or None) or newest_verdict_file(reports)
-        lines = _read_limited_text(verdict_file).splitlines() if verdict_file else []
-    except (OSError, ValueError) as exc:
-        print(f"fortify: BLOCKED — cannot read judge report: {exc}")
+    report = _load_report(Path(args.reports_dir), state_program)
+    if report is None:
         return 1
-    if verdict_file is None:
-        print("fortify: BLOCKED — no judge verdict found in .reports/research/.")
-        print("Ablation studies require an approved baseline. Run: /research:judge <program.md>")
-        return 1
+    verdict_file, lines = report
 
     verdict = extract_field(lines, _VERDICT_LINE_RE, _VERDICT_STRIP_RE)
     program_file = extract_field(lines, _PROGRAM_LINE_RE, _PROGRAM_STRIP_RE)

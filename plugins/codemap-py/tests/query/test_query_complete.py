@@ -42,9 +42,9 @@ def _write_importers(root: Path, count: int) -> None:
 
 def _inject_collision(index_path: Path, name: str) -> None:
     """Write a `collisions` entry (as scan-index would on collision) into an existing index file."""
-    data = json.loads(index_path.read_text())
+    data = json.loads(index_path.read_text(encoding="utf-8"))
     data["collisions"] = [{"name": name, "kept": f"{name}.a", "dropped": f"{name}.b"}]
-    index_path.write_text(json.dumps(data))
+    index_path.write_text(json.dumps(data), encoding="utf-8")
 
 
 @pytest.fixture(name="degraded_project", scope="module")

@@ -5,12 +5,14 @@ import stat
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 from threading import Event
 
 import pytest
 import session_store
 from _hook_env import _symlinks_supported
+from _limits import HANG_LIMIT
 from project_state_dir import project_state_dir
 
 SCRIPT = Path(__file__).resolve().parents[3] / "bin" / "session_store.py"
@@ -33,7 +35,9 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def _run(project: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
     """Invoke the script with the same isolated interpreter option as the skills."""
-    return subprocess.run([sys.executable, "-I", str(SCRIPT), *args], cwd=project, capture_output=True, timeout=30)
+    return subprocess.run(
+        [sys.executable, "-I", str(SCRIPT), *args], cwd=project, capture_output=True, timeout=HANG_LIMIT
+    )
 
 
 def test_path_and_missing_reads_leave_home_unchanged(checkout: Path) -> None:
@@ -294,25 +298,41 @@ def test_replace_created_put_refuses_a_missing_handover(checkout: Path) -> None:
 
 
 def test_concurrent_replacements_consume_approval_once(tmp_path, monkeypatch):
-    """Hold the first writer after its stamp read while another writer attempts the same replacement."""
+    """Hold the first writer after its stamp read while another writer attempts the same replacement.
+
+    The first writer goes on only after the second has asked for the lock. The short wait after that can only run out
+    while the lock works; it gives a second writer that got past the lock the chance to publish and fail the test.
+    """
     path = tmp_path / "demo.md"
     path.write_bytes(b"created: old\n")
     read_stamp = session_store._created_stamp
+    lock = session_store._mutation_lock
     first_read = Event()
+    second_asks = Event()
     second_done = Event()
+
+    @contextmanager
+    def reported_lock(directory):
+        """Report the second writer's lock request, then take the real lock."""
+        if first_read.is_set():
+            second_asks.set()
+        with lock(directory):
+            yield
 
     def pause_first(target):
         """Let an unguarded competitor publish before the first writer resumes."""
         stamp = read_stamp(target)
         if not first_read.is_set():
             first_read.set()
+            assert second_asks.wait(timeout=HANG_LIMIT)
             second_done.wait(timeout=1)
         return stamp
 
+    monkeypatch.setattr(session_store, "_mutation_lock", reported_lock)
     monkeypatch.setattr(session_store, "_created_stamp", pause_first)
     with ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(session_store._put, path, b"created: first\n", replace_created="old")
-        assert first_read.wait(timeout=30)
+        assert first_read.wait(timeout=HANG_LIMIT)
         second = pool.submit(session_store._put, path, b"created: second\n", replace_created="old")
         second.add_done_callback(lambda future: second_done.set())
         first.result()

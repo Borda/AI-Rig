@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.76.6
+
+- **Fork pushes go only to the contributor's repository**: `/oss:resolve` checks where a remote pushes before it uses it. A remote that has the contributor's name but leads to another repository is refused with both repositories named, and a fork remote that Git could not add is no longer reported as added.
+- **Breaking-change check stops on an unreadable range**: `/oss:release` now ends with Git's reason instead of reporting no changed public symbols, and `a...b` ranges work.
+- **Comments with unusual line separators are read whole**: a review finding or action item that holds a Unicode line separator no longer stops the merge plan, the resolution record or a fill-gaps run.
+- **Steady file choice**: when two old review reports or two installed plugin versions rank equally, or a repository has more than 50 package files, the same ones are now chosen on every run and machine. Reading a GitHub discussion waits up to 30 seconds instead of 15.
+- **Vitality scores on Windows**: the axis reports and the scoring rubric are read as UTF-8 there, so an arrow, a dash or a non-English name in them no longer breaks or garbles the scores.
+- **Slow disks no longer end a run with a traceback**: local Git and path-conversion calls get 30 seconds and the skills wait long enough for a script to report a slow call itself. The stale-lock sweep of `/oss:resolve` and the symbol check of `/oss:release` can no longer hang without end.
+- **Bridge found beside a damaged install**: one cached bridge version that cannot be read no longer hides a usable one, so the Codex steps are not skipped.
+
 ## 0.76.5
 
 - **Collapsed notable changes**: a release draft now puts each Notable changes category in a collapsed block with a bold label instead of a heading, so readers open only the categories they care about.

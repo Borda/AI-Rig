@@ -22,6 +22,9 @@ CODEMAP_COPY = SERVER.parents[2] / "codemap-py/shared/user_questions_mcp.py"
 BRIDGE_COPY = SERVER.parents[2] / "bridge_cc-codex/bin/user_questions_mcp.py"
 ARGUMENTS = {"decision_id": "decision-1", "scope_digest": "a" * 64, "question": "Choose an answer."}
 
+#: Hang guard for every wait on the server process; no test expects it to expire.
+SERVER_TIMEOUT_SECONDS = 60
+
 
 class Client:
     """Exchange newline-delimited JSON with an actual server process with bounded waits."""
@@ -54,7 +57,7 @@ class Client:
 
     def receive(self) -> dict[str, Any]:
         """Read the next protocol message or fail with a bounded timeout."""
-        return json.loads(self.messages.get(timeout=5))
+        return json.loads(self.messages.get(timeout=SERVER_TIMEOUT_SECONDS))
 
     def request(self, request_id: str | int, method: str, params: dict[str, Any] | None = None) -> None:
         """Send a client JSON-RPC request with an explicit correlation identifier."""
@@ -101,11 +104,11 @@ class Client:
         if not self.process.stdin.closed:
             self.process.stdin.close()
         try:
-            self.process.wait(timeout=5)
+            self.process.wait(timeout=SERVER_TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired:
             self.process.kill()
-            self.process.wait(timeout=5)
-        self.reader.join(timeout=5)
+            self.process.wait(timeout=SERVER_TIMEOUT_SECONDS)
+        self.reader.join(timeout=SERVER_TIMEOUT_SECONDS)
         for stream in (self.process.stdout, self.process.stderr):
             if stream is not None:
                 stream.close()

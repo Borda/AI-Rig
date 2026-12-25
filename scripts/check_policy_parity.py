@@ -9,8 +9,8 @@ principles every host surface states. A change to one copy leaves the others sta
 notice.
 
 This is a hook and not a test because a failure only means a copy drifted: no behaviour a user or hook depends on is at
-risk, so a pytest failure would block fix rounds without protecting anything. Phrase pins that guard what an instruction
-actually says stay in pytest.
+risk, so a pytest failure would block fix rounds without protecting anything. Wording that no code reads gets no new
+pytest check either: the diff shows a change to it, and review settles it. Existing pins of safety sentences stay.
 
 The groups live in :data:`IDENTICAL` (every file yields the same text) plus two set-comparison checks. Usage:
 ``check_policy_parity.py [--root DIR]``. Output is one ``path[:line]: message`` line per violation; exit 1 on any.

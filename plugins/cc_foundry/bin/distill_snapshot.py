@@ -80,7 +80,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
-from _path_executable import program_command  # noqa: E402
+from _path_executable import program_command, run_bounded  # noqa: E402
 from _sentinel_io import physical_path, write_private_text  # noqa: E402
 from _sentinel_io import sentinel_dir as _tmp_dir  # noqa: E402
 from agent_watch import msys_to_native  # noqa: E402
@@ -103,6 +103,8 @@ _LINE = re.compile(r"[^\n]*\n|[^\n]+")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 #: Create-only flags for a backup: never open an entry that already exists, never translate bytes on native Windows.
 _CREATE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+#: Seconds one macOS ``cp`` of a single config file may take; only a stalled volume needs longer.
+_COPY_TIMEOUT_S = 30
 
 EXIT_OK = 0
 EXIT_BLOCKED = 1
@@ -426,7 +428,12 @@ def _copy_file(handle: int, source: str | Path, destination: str | Path, data: b
         os.close(handle)
         # Only native cp preserves macOS ACLs. It reopens the source, so verify the copy before publication.
         command = program_command("/bin/cp", ["-p", os.path.abspath(source), os.path.abspath(destination)])
-        if subprocess.run(command, check=False).returncode:  # noqa: S603 - fixed executable, absolute operands
+        try:
+            copied = run_bounded(command, timeout=_COPY_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            raise _Unusable(f"macOS copy did not finish within {_COPY_TIMEOUT_S} s") from None
+        if copied.returncode:
+            sys.stderr.write(copied.stderr.decode("utf-8", "replace"))
             raise _Unusable("cannot preserve macOS file metadata")
         if _read_regular(Path(destination)) != data:
             raise _Unusable("source changed during copy")
@@ -575,7 +582,7 @@ def run_snapshot(kind: str) -> list[str]:
     try:
         pre = _prepare_backup_dir(run)
         recorded = {entry.saved for entry in record.values() if entry.saved}
-        for path in pre.iterdir():
+        for path in sorted(pre.iterdir()):
             if path.name not in recorded:
                 raise _Unusable(f"{path.name} already exists without a record; inspect {pre} by hand")
         # A run with only new files leaves no backups, but its published list still proves a snapshot existed.

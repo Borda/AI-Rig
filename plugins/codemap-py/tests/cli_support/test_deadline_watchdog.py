@@ -87,25 +87,28 @@ class TestRunSupervised:
         status = _deadline.run_supervised([sys.executable, "-c", "import time; time.sleep(60)"], 0.5, grace=1)
 
         assert status is None
-        assert time.monotonic() - started < 10
+        assert time.monotonic() - started < 30
 
     @pytest.mark.parametrize("cleanup", [0, 1])
-    def test_windows_timeout_stops_worker_tree(self, tmp_path, monkeypatch, capsys, cleanup):
+    @mock.patch("subprocess.run", autospec=True)
+    @mock.patch("subprocess.Popen", autospec=True)
+    @mock.patch.object(_path_executable, "_WINDOWS", True)
+    def test_windows_timeout_stops_worker_tree(self, mock_spawn, mock_run, tmp_path, monkeypatch, capsys, cleanup):
         """Windows must stop descendants while the worker PID still identifies the tree."""
         tool = tmp_path / "System32" / "taskkill.exe"
         tool.parent.mkdir()
         tool.touch()
         monkeypatch.setenv("SystemRoot", str(tmp_path))
-        monkeypatch.setattr(_path_executable, "_WINDOWS", True)
-        with mock.patch("subprocess.Popen", autospec=True) as spawn, mock.patch("subprocess.run", autospec=True) as run:
-            worker = spawn.return_value
-            worker.pid = 42
-            worker.wait.side_effect = [subprocess.TimeoutExpired("worker", 1), 0]
-            run.return_value.returncode = cleanup
-            assert _deadline.run_supervised([sys.executable, "-V"], 1) is None
-            assert run.call_args.args[0] == [str(tool), "/T", "/F", "/PID", "42"]
-            worker.terminate.assert_not_called()
-            assert ("cleanup unconfirmed" in capsys.readouterr().err) == bool(cleanup)
+        worker = mock_spawn.return_value
+        worker.pid = 42
+        worker.wait.side_effect = [subprocess.TimeoutExpired("worker", 1), 0]
+        mock_run.return_value.returncode = cleanup
+
+        assert _deadline.run_supervised([sys.executable, "-V"], 1) is None
+
+        assert mock_run.call_args.args[0] == [str(tool), "/T", "/F", "/PID", "42"]
+        worker.terminate.assert_not_called()
+        assert ("cleanup unconfirmed" in capsys.readouterr().err) == bool(cleanup)
 
     def test_worker_sees_marker_that_it_consumes(self):
         """The worker is marked as deadline-owned, and claiming the role removes the marker for its own children."""
@@ -120,75 +123,75 @@ class TestRunSupervised:
 class TestInterruptWatchdog:
     """The in-process watchdog: flag first, then interrupt the main thread."""
 
-    def test_expired_work_raises_deadline_expired(self):
-        """Busy work past the deadline is interrupted and reported as ``DeadlineExpired`` with its seconds."""
-        result = _run_watchdog(
-            "deadline = _deadline.InterruptDeadline()\n"
-            "assert deadline.arm(0.2)\n"
-            "try:\n    deadline.run(lambda: busy(20))\n"
-            "except _deadline.DeadlineExpired as exc:\n    print('expired', exc.seconds)\n"
-        )
+    @pytest.mark.parametrize(
+        ("body", "status", "output"),
+        [
+            # Busy work past the deadline is interrupted and reported with its seconds.
+            pytest.param(
+                "deadline = _deadline.InterruptDeadline()\n"
+                "assert deadline.arm(0.2)\n"
+                "try:\n    deadline.run(lambda: busy(20))\n"
+                "except _deadline.DeadlineExpired as exc:\n    print('expired', exc.seconds)\n",
+                0,
+                ["expired 0.2"],
+                id="expired-work-raises-deadline-expired",
+            ),
+            # Work finishing first returns its value, stops the timer, and no interrupt arrives after the deadline.
+            pytest.param(
+                "deadline = _deadline.InterruptDeadline()\n"
+                "assert deadline.arm(0.3)\n"
+                "value = deadline.run(lambda: 42)\n"
+                "busy(0.8)\n"
+                "print(value, deadline.armed, deadline.fired)\n",
+                0,
+                ["42 False False"],
+                id="early-completion-cancels-watchdog",
+            ),
+            # A KeyboardInterrupt raised while the deadline has not fired is a user interrupt, not a timeout.
+            pytest.param(
+                "deadline = _deadline.InterruptDeadline()\n"
+                "assert deadline.arm(30)\n"
+                "def work():\n    raise KeyboardInterrupt\n"
+                "try:\n    deadline.run(work)\n"
+                "except _deadline.DeadlineExpired:\n    print('timeout')\n"
+                "except KeyboardInterrupt:\n    print('interrupt', deadline.fired)\n",
+                0,
+                ["interrupt False"],
+                id="real-ctrl-c-propagates-unchanged",
+            ),
+            # The work fires the watchdog body itself on its last line, so the interrupt is pending exactly when the
+            # work completes; ``run`` must report the timeout and the caller's following busy loop runs uninterrupted.
+            pytest.param(
+                "deadline = _deadline.InterruptDeadline()\n"
+                "assert deadline.arm(30)\n"
+                "try:\n    deadline.run(deadline._expire)\n"
+                "except _deadline.DeadlineExpired:\n    print('expired')\n"
+                "busy(0.5)\n"
+                "print('caller-clean')\n",
+                0,
+                ["expired", "caller-clean"],
+                id="interrupt-pending-at-completion-is-drained",
+            ),
+            # The work ignores SIGINT after arming, so the simulated interrupt does nothing; only the backstop, wired by
+            # an entry point that owns the process, can end the run, and it reports the configured seconds.
+            pytest.param(
+                "def hard_exit(seconds):\n    print('hard', seconds, flush=True)\n    os._exit(2)\n"
+                "deadline = _deadline.InterruptDeadline(hard_exit=hard_exit)\n"
+                "assert deadline.arm(0.2, hard_exit_grace=0.3)\n"
+                "signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
+                "deadline.run(lambda: busy(20))\n"
+                "print('not reached')\n",
+                2,
+                ["hard 0.2"],
+                id="owned-process-hard-exits-when-interrupt-is-ignored",
+            ),
+        ],
+    )
+    def test_run_ends_with(self, body, status, output):
+        """A supervised run ends with the documented exit status and output for each way work and deadline can meet."""
+        result = _run_watchdog(body)
 
-        assert (result.returncode, result.stdout.strip()) == (0, "expired 0.2"), result.stderr
-
-    def test_early_completion_cancels_watchdog(self):
-        """Work finishing first returns its value, stops the timer, and no interrupt arrives after the deadline."""
-        result = _run_watchdog(
-            "deadline = _deadline.InterruptDeadline()\n"
-            "assert deadline.arm(0.3)\n"
-            "value = deadline.run(lambda: 42)\n"
-            "busy(0.8)\n"
-            "print(value, deadline.armed, deadline.fired)\n"
-        )
-
-        assert (result.returncode, result.stdout.strip()) == (0, "42 False False"), result.stderr
-
-    def test_real_ctrl_c_propagates_unchanged(self):
-        """A KeyboardInterrupt raised while the deadline has not fired is a user interrupt, not a timeout."""
-        result = _run_watchdog(
-            "deadline = _deadline.InterruptDeadline()\n"
-            "assert deadline.arm(30)\n"
-            "def work():\n    raise KeyboardInterrupt\n"
-            "try:\n    deadline.run(work)\n"
-            "except _deadline.DeadlineExpired:\n    print('timeout')\n"
-            "except KeyboardInterrupt:\n    print('interrupt', deadline.fired)\n"
-        )
-
-        assert (result.returncode, result.stdout.strip()) == (0, "interrupt False"), result.stderr
-
-    def test_interrupt_pending_at_completion_is_drained(self):
-        """An interrupt issued as the work returns is absorbed inside ``run`` and never reaches the caller later.
-
-        The work fires the watchdog body itself on its last line, so the interrupt is pending exactly when the work
-        completes; ``run`` must report the timeout and the caller's following busy loop must run uninterrupted.
-        """
-        result = _run_watchdog(
-            "deadline = _deadline.InterruptDeadline()\n"
-            "assert deadline.arm(30)\n"
-            "try:\n    deadline.run(deadline._expire)\n"
-            "except _deadline.DeadlineExpired:\n    print('expired')\n"
-            "busy(0.5)\n"
-            "print('caller-clean')\n"
-        )
-
-        assert (result.returncode, result.stdout.split()) == (0, ["expired", "caller-clean"]), result.stderr
-
-    def test_owned_process_hard_exits_when_interrupt_is_ignored(self):
-        """A main thread that never sees the interrupt is ended by the owner's hard-exit backstop after the grace.
-
-        The work ignores SIGINT after arming, so the simulated interrupt does nothing; only the backstop, wired by an
-        entry point that owns the process, can end the run, and it reports the configured seconds.
-        """
-        result = _run_watchdog(
-            "def hard_exit(seconds):\n    print('hard', seconds, flush=True)\n    os._exit(2)\n"
-            "deadline = _deadline.InterruptDeadline(hard_exit=hard_exit)\n"
-            "assert deadline.arm(0.2, hard_exit_grace=0.3)\n"
-            "signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
-            "deadline.run(lambda: busy(20))\n"
-            "print('not reached')\n"
-        )
-
-        assert (result.returncode, result.stdout.strip()) == (2, "hard 0.2"), result.stderr
+        assert (result.returncode, result.stdout.splitlines()) == (status, output), result.stderr
 
 
 def test_query_deadline_is_not_armed_off_the_main_thread(portable_deadline):

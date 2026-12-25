@@ -47,6 +47,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from _limits import HANG_LIMIT
 
 PLUGINS_DIR = Path(__file__).resolve().parents[4]
 GUARD = PLUGINS_DIR / "cc_foundry" / "hooks" / "gh-write-guard.js"
@@ -92,7 +93,7 @@ def _alias_cases() -> list:
 def _run_node(hook: Path, stdin: str, **kwargs: object) -> subprocess.CompletedProcess:
     """Run one guard script file with `stdin` as the harness does: UTF-8 pipes and a bounded wait."""
     return subprocess.run(
-        ["node", str(hook)], input=stdin, capture_output=True, text=True, encoding="utf-8", timeout=15, **kwargs
+        ["node", str(hook)], input=stdin, capture_output=True, text=True, encoding="utf-8", timeout=HANG_LIMIT, **kwargs
     )
 
 
@@ -124,7 +125,7 @@ def _run_concurrently(hooks: list[Path], stdin: str, cwd: Path, env: dict[str, s
         proc.stdin = None
     results = []
     for proc in procs:
-        stdout, _ = proc.communicate(timeout=30)
+        stdout, _ = proc.communicate(timeout=HANG_LIMIT)
         results.append((proc.returncode, stdout))
     return results
 
@@ -1411,7 +1412,7 @@ def _checkout_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
         ["-c", "user.name=T", "-c", "user.email=t@t", "commit", "--allow-empty", "-m", "i"],
     ):
         command = ["git", "-c", "maintenance.auto=false", *args]
-        subprocess.run(command, cwd=template, check=True, capture_output=True, timeout=30, env=env)
+        subprocess.run(command, cwd=template, check=True, capture_output=True, timeout=HANG_LIMIT, env=env)
     return template
 
 

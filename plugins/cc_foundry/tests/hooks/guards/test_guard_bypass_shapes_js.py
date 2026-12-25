@@ -35,7 +35,7 @@ from _guard_corpus import (
     run_hook,
 )
 
-pytestmark = pytest.mark.skipif(
+_requires_node_and_git = pytest.mark.skipif(
     shutil.which("node") is None or shutil.which("git") is None, reason="node and git are required"
 )
 
@@ -51,6 +51,7 @@ def _checkout(tmp_path: Path) -> Path:
     return new_checkout(tmp_path)
 
 
+@_requires_node_and_git
 @pytest.mark.parametrize("option", EXCLUSION_OPTIONS)
 @pytest.mark.parametrize("shape", _params(REDIRECTION_SHAPES))
 @pytest.mark.parametrize("record", _params(REDIRECTION_RECORDS))
@@ -62,6 +63,7 @@ def test_redirection_onto_record_is_refused_past_exclusion_operands(
     assert proc.returncode == 2, proc.stderr
 
 
+@_requires_node_and_git
 @pytest.mark.parametrize("command", _params(RECORD_PATH_WRITES))
 def test_every_record_path_is_a_protected_write_target(checkout: Path, command: str) -> None:
     """A write naming any approval record path, primary, slot or spend lock, literal or glob, is refused."""
@@ -69,12 +71,14 @@ def test_every_record_path_is_a_protected_write_target(checkout: Path, command: 
     assert proc.returncode == 2, proc.stderr
 
 
+@_requires_node_and_git
 def test_reading_a_record_past_an_exclusion_operand_stays_allowed(checkout: Path) -> None:
     """A read of a record with an exclusion option and no redirection is not a write (control)."""
     proc = run_hook(APPROVAL_GUARD, f"grep --exclude x y {GRANT_RECORD}", checkout)
     assert proc.returncode == 0, proc.stderr
 
 
+@_requires_node_and_git
 @pytest.mark.parametrize("command", _params(QUOTED_HASH_PUSHES))
 def test_quoted_hash_word_does_not_hide_a_dry_run_undo(checkout: Path, command: str) -> None:
     """A quoted ``#`` word is an argument, so a later option that undoes the dry run keeps the push guarded."""
@@ -82,12 +86,14 @@ def test_quoted_hash_word_does_not_hide_a_dry_run_undo(checkout: Path, command: 
     assert proc.returncode == 2, proc.stderr
 
 
+@_requires_node_and_git
 def test_plain_dry_run_push_stays_exempt(checkout: Path) -> None:
     """A dry-run push with no undo option needs no approval (control)."""
     proc = run_hook(COMMIT_GUARD, "git push -n origin main", checkout)
     assert proc.returncode == 0, proc.stderr
 
 
+@_requires_node_and_git
 @pytest.mark.parametrize("argument", _params(GRAPHQL_FORCE_ARGUMENTS))
 def test_graphql_force_argument_is_banned(checkout: Path, argument: str) -> None:
     """A GraphQL force argument stays banned whatever ignored tokens stand between its name and colon."""
@@ -97,6 +103,7 @@ def test_graphql_force_argument_is_banned(checkout: Path, argument: str) -> None
     assert "force" in proc.stderr.lower(), proc.stderr
 
 
+@_requires_node_and_git
 def test_graphql_mutation_without_force_is_no_force_refusal(checkout: Path) -> None:
     """The same mutation without a force argument is refused for want of approval, never as a force update (control)."""
     query = 'mutation { updateRef(input: {refId: "R", oid: "O"}) { clientMutationId } }'
@@ -105,6 +112,7 @@ def test_graphql_mutation_without_force_is_no_force_refusal(checkout: Path) -> N
     assert "force" not in proc.stderr.lower(), proc.stderr
 
 
+@_requires_node_and_git
 @pytest.mark.parametrize("command", _params(RUNTIME_QUERIES))
 def test_runtime_graphql_query_is_never_a_read(checkout: Path, command: str) -> None:
     """A query holding a ``$NAME`` expansion is assembled at run time: the read lane never allows it."""
@@ -114,6 +122,7 @@ def test_runtime_graphql_query_is_never_a_read(checkout: Path, command: str) -> 
     assert guard.returncode == 2, guard.stderr
 
 
+@_requires_node_and_git
 def test_visible_graphql_read_stays_allowed(checkout: Path) -> None:
     """A single-quoted query the command text shows in full is a read for both hooks (control)."""
     command = "gh api graphql -f query='query { viewer { login } }'"

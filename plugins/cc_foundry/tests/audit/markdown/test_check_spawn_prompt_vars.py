@@ -7,7 +7,9 @@ classes, non-markdown $VAR not flagged, and CLI integration. Every test builds i
 
 from __future__ import annotations
 
+import errno
 from pathlib import Path
+from unittest import mock
 
 import check_spawn_prompt_vars as cspv
 import pytest
@@ -168,6 +170,16 @@ class TestCheckFile:
         """
         assert cspv.check_file(tmp_path / "missing.md") == []
 
+    def test_invalid_utf8_does_not_hide_an_unexpanded_variable(self, tmp_path: Path) -> None:
+        """A stray byte that is no UTF-8 is replaced, so the prompt block around it is still checked."""
+        f = _file(tmp_path, "")
+        f.write_bytes(b"a\xff\n```markdown\nRead $REAL_LIT\n```\n")
+
+        findings = cspv.check_file(f)
+
+        assert len(findings) == 1
+        assert "REAL_LIT" in findings[0]
+
 
 class TestContextHelpers:
     """Covers scan_file_context() and is_suppressed() directly."""
@@ -220,3 +232,34 @@ class TestMain:
         """
         _file(tmp_path, "no fences\n")
         assert cspv.main(["--scan-dir", str(tmp_path), "--timeout", "10"]) == 0
+
+    @mock.patch.object(Path, "read_text", autospec=True, side_effect=PermissionError(errno.EACCES, "denied"))
+    def test_unreadable_file_is_a_finding(
+        self, mock_read: mock.MagicMock, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A skill the host refuses to open is reported and fails the run instead of counting as clean."""
+        f = _file(tmp_path, "")
+
+        assert cspv.main(["--scan-dir", str(tmp_path)]) == 1
+        assert f"C42-CRITICAL: {f}: cannot read" in capsys.readouterr().out
+
+    @pytest.mark.parametrize(
+        ("scan_dir", "expected"),
+        [
+            pytest.param("empty", 0, id="no-match-stays-in-directory"),
+            pytest.param("myplugin", 1, id="single-plugin-is-scanned"),
+        ],
+    )
+    def test_scan_dir_never_falls_back_to_the_working_directory(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scan_dir: str, expected: int
+    ) -> None:
+        """Only files below ``--scan-dir`` count, also when its ``skills/`` sits directly in it.
+
+        The working directory holds one violation. An empty directory must not report it; the plugin that owns it must,
+        although the plugin used to be reached only through the fallback to the working directory.
+        """
+        _file(tmp_path, "```markdown\nRead $_FOUNDRY_SHARED/x.md\n```\n")
+        (tmp_path / "empty").mkdir()
+        monkeypatch.chdir(tmp_path)
+
+        assert cspv.main(["--scan-dir", str(tmp_path / scan_dir)]) == expected

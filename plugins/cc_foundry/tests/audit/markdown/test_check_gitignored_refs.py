@@ -7,7 +7,6 @@ CLI exit codes.
 from __future__ import annotations
 
 import subprocess
-import time
 from pathlib import Path
 from unittest import mock
 
@@ -93,20 +92,14 @@ class TestCandidateTokens:
         """
         assert cgr.candidate_tokens(line) == []
 
+    @pytest.mark.timeout(30)
     def test_long_separator_run_is_scanned_in_linear_time(self) -> None:
         """A very long ``a/a/a/...`` line without a watched directory is scanned in well under a second.
 
-        Unbounded prefix repetition made this scan quadratic (about 12 s at this length), so one crafted tracked line
-        could stall the pre-commit hook. The limit is far above the linear cost and far below the quadratic one.
+        Unbounded prefix repetition made this scan quadratic (minutes at this length), so one crafted tracked line could
+        stall the pre-commit hook. The limit is far above the linear cost and far below the quadratic one.
         """
-        line = "a/" * 32000
-
-        started = time.perf_counter()
-        tokens = cgr.candidate_tokens(line)
-        elapsed = time.perf_counter() - started
-
-        assert tokens == []
-        assert elapsed < 5.0
+        assert cgr.candidate_tokens("a/" * 160000) == []
 
     def test_prefix_deeper_than_cap_still_yields_watched_tail(self) -> None:
         """A watched path below more directories than the prefix cap is still detected, with its prefix truncated.

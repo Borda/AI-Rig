@@ -56,8 +56,7 @@ def _read(workspace: Path, reference: str, limit: int, *, inspect_only: bool = F
         raise ValueError("unsafe_reference")
     relative = PurePosixPath(reference)
     if (
-        not isinstance(reference, str)
-        or "\\" in reference
+        "\\" in reference
         or relative.is_absolute()
         or PureWindowsPath(reference).is_absolute()
         or relative.parts[:2] != (".temp", "bridge")
@@ -181,21 +180,15 @@ def _attempts(workspace: Path, row: dict, line: int, diagnostics: list[dict]) ->
             break
         incidents.append(incident)
         reference = incident.get("prior_incident")
-    if isinstance(telemetry, dict) and isinstance(telemetry.get("attempts"), list):
-        attempts = telemetry["attempts"]
-        if len(attempts) > MAX_CHAIN or any(not isinstance(attempt, dict) for attempt in attempts):
-            _diagnostic(diagnostics, workspace, line, "invalid_attempt_telemetry")
+    recorded = telemetry.get("attempts") if isinstance(telemetry, dict) else None
+    recorded = recorded if isinstance(recorded, list) else None
+    usable = (
+        recorded is not None and len(recorded) <= MAX_CHAIN and all(isinstance(attempt, dict) for attempt in recorded)
+    )
+    if recorded is not None and not usable:
+        _diagnostic(diagnostics, workspace, line, "invalid_attempt_telemetry")
     # Linked transcript validation checks evidence availability without returning prompt or response contents.
-    for evidence in [
-        row,
-        report or {},
-        *incidents,
-        *(
-            (telemetry or {}).get("attempts", [])[:MAX_CHAIN]
-            if isinstance(telemetry, dict) and isinstance(telemetry.get("attempts"), list)
-            else []
-        ),
-    ]:
+    for evidence in [row, report or {}, *incidents, *(recorded or [])[:MAX_CHAIN]]:
         if not isinstance(evidence, dict):
             continue
         reference = evidence.get("transcript_path")
@@ -206,17 +199,10 @@ def _attempts(workspace: Path, row: dict, line: int, diagnostics: list[dict]) ->
                 _diagnostic(diagnostics, workspace, line, "missing_transcript")
             except (OSError, ValueError, TypeError):
                 _diagnostic(diagnostics, workspace, line, "invalid_transcript")
-    if isinstance(telemetry, dict) and isinstance(telemetry.get("attempts"), list):
-        attempts = telemetry["attempts"]
-        if len(attempts) <= MAX_CHAIN and all(isinstance(attempt, dict) for attempt in attempts):
-            return (
-                [
-                    {**attempt, "usage_complete": False} if telemetry.get("usage_complete") is False else attempt
-                    for attempt in attempts
-                ],
-                telemetry,
-                report is not None,
-            )
+    if usable:
+        if telemetry.get("usage_complete") is False:
+            recorded = [{**attempt, "usage_complete": False} for attempt in recorded]
+        return recorded, telemetry, report is not None
     # Matching explicit transcript coordinates identify the terminal incident; timestamps never establish identity.
     transcript = row.get("transcript_path")
     attempts = [row]

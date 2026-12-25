@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import hashlib
 import io
 import json
 import os
@@ -432,6 +433,41 @@ class TestOperatorToken:
         assert result.returncode == 2
         assert "expired" in result.stderr
         assert (consent_home / "config.toml").read_bytes() == original
+
+    def test_record_swapped_after_check_is_refused(
+        self, consent_home: Path, consent_namespace: dict[str, object], operator_token: str
+    ) -> None:
+        """A record put in place between the check and the read cannot approve a token of its author's choice."""
+        verify = consent_namespace["_verify_token"]
+        inspect = verify.__globals__["_metadata"]
+        forged = consent_home / "forged"
+        digest = hashlib.sha256(b"forged-token").hexdigest()
+        forged.write_text(json.dumps({"sha256": digest, "expires_at": 2**40}), encoding="utf-8")
+
+        def inspect_then_swap(path: Path, **options: bool) -> os.stat_result:
+            """Check the real record, then replace it before anyone reads it."""
+            metadata = inspect(path, **options)
+            os.replace(forged, path)
+            return metadata
+
+        with (
+            mock.patch.dict(verify.__globals__, {"_metadata": inspect_then_swap}),
+            pytest.raises(ValueError, match="changed"),
+        ):
+            verify(consent_home, "forged-token")
+
+    def test_oversized_record_is_refused(
+        self, consent_home: Path, consent_namespace: dict[str, object], operator_token: str
+    ) -> None:
+        """A minted token verifies, and stops verifying once its record is padded past the size limit."""
+        verify = consent_namespace["_verify_token"]
+        record = consent_home / ".bridge-consent-operator-token"
+        verify(consent_home, operator_token)
+        with record.open("ab") as stream:
+            stream.write(b" " * consent_namespace["MAX_CONFIG_BYTES"])
+
+        with pytest.raises(ValueError, match="size limit"):
+            verify(consent_home, operator_token)
 
     @pytest.mark.integration
     def test_issue_refuses_piped_caller(self, consent_home: Path) -> None:

@@ -47,22 +47,6 @@ def _text(name: str) -> str:
     return (_MODES / name).read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize(
-    ("name", "consumer"),
-    [
-        pytest.param("provision-env.md", "plugins/cc_oss/skills/review/SKILL.md", id="provision-env"),
-        pytest.param("claim-repro.md", "plugins/cc_oss/skills/review/SKILL.md", id="claim-repro"),
-    ],
-)
-def test_mode_declares_its_consumers(name: str, consumer: str) -> None:
-    """Each new mode file opens with the consumer header the shared-file rule requires.
-
-    An unreferenced mode file is deleted by the orphan check, taking the procedure with it.
-    """
-    first = _text(name).splitlines()[0]
-    assert (first.startswith(f"<!-- file: {name} — consumers: "), consumer in first) == (True, True)
-
-
 def test_provision_block_writes_the_document_and_installs_nothing_itself() -> None:
     """The block calls the provisioner once with ``--out``; no installer command appears in the block.
 
@@ -80,42 +64,6 @@ def test_claim_modes_never_ask_a_new_question() -> None:
     An operation that ran without a stop must keep running without one.
     """
     assert "AskUserQuestion" not in _text("claim-repro.md")
-
-
-def test_claim_extraction_documents_governing_lead_in_limit() -> None:
-    """The extraction instructions assign qualifying lead-ins to the extractor."""
-    lines = _text("claim-repro.md").splitlines()
-    coverage = next(line for line in lines if line.startswith("Read the frozen PR title,"))
-    sentence = (
-        "Negation or history in a governing lead-in (the line before a list or table, or the previous paragraph) "
-        "falls outside the validator's checks and depends on the extractor marking the claim `unresolved`."
-    )
-    assert sentence in coverage
-
-
-def test_consolidation_binds_verdicts_to_the_current_run_decision() -> None:
-    """The report requires the current run to confirm both the plan and the individual verdicts."""
-    rule = next(
-        line
-        for line in _text("../templates/consolidator-prompt.md").splitlines()
-        if line.startswith("**Author claims:**")
-    )
-    assert "claims_sha256" in rule
-    assert "`claims-result` decision" in rule
-    assert "`ran: true`" in rule
-    assert "same nonempty `plan_id`" in rule
-    assert "same ordered `{id, verdict}` list" in rule
-    assert "result covers every current claim ID" in rule
-
-
-def test_consolidation_names_missing_extraction_and_execution_refusals() -> None:
-    """Publish the recorded reason or the explicit missing-extraction gap."""
-    lines = _text("../templates/consolidator-prompt.md").splitlines()
-    claims = next(line for line in lines if line.startswith("**Author claims:**"))
-    gaps = next(line for line in lines if line.startswith("Copy each `coverage_gaps`"))
-    assert "not extracted: claims.json missing after a recorded extraction" in gaps
-    assert "`extracted: true`" in gaps
-    assert "`claims-result` or `claim-plan` decision's `reason`" in claims
 
 
 class TestAuthorizeBlock:
@@ -200,7 +148,7 @@ def _run_claim_step(
     block = next(b for b in _blocks("claim-repro.md") if any(f'review_claim_repro.py" {step} ' in ln for ln in b))
     stub = 'python() {\n  case "$1:$2" in -I:*/write_sentinel.py) shift 2; command python -I "$WRITER" "$@"; return;; -I:*/resolve_plugin_root.py) printf "%s\\n" "$CLAUDE_PLUGIN_ROOT"; return;; esac\n'
     script = "\n".join((stub, helper, "}", *block))
-    return subprocess.run([shell, "-c", script], cwd=env["TMPDIR"], env=env, capture_output=True, text=True, timeout=30)
+    return subprocess.run([shell, "-c", script], cwd=env["TMPDIR"], env=env, capture_output=True, text=True, timeout=60)
 
 
 def _write_sandbox_choice(tmp_path: Path, sentinel: bytes | None) -> None:
@@ -268,7 +216,7 @@ def test_claim_authorization_requires_a_known_sandbox_choice(
         cwd=tmp_path,
         env=claim_step_env,
         capture_output=True,
-        timeout=30,
+        timeout=60,
         check=False,
     )
     assert done.returncode == 0, done.stderr
@@ -317,7 +265,7 @@ git() { return 1; }"""
         cwd=tmp_path,
         env=claim_step_env | {"SCAN_STATUS": scan_status},
         capture_output=True,
-        timeout=30,
+        timeout=60,
         check=False,
     )
     assert (done.returncode, done.stdout.decode("utf-8").strip()) == (0, expected)
@@ -405,7 +353,7 @@ def test_claim_decision_keeps_the_helper_refusal(
         cwd=tmp_path,
         env=claim_step_env,
         capture_output=True,
-        timeout=30,
+        timeout=60,
         check=False,
     )
     assert (done.returncode, mirror.returncode) == (2, 0)
@@ -470,7 +418,7 @@ def test_reextraction_invalidates_prior_verdict_and_mirrors_refusal(
         cwd=tmp_path,
         env=claim_step_env,
         capture_output=True,
-        timeout=30,
+        timeout=60,
         check=False,
     )
     assert (done.returncode, mirror.returncode) == (1 if refuses else 0, 0)

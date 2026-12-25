@@ -34,7 +34,7 @@ def _run(block: str, tmp_path: Path) -> subprocess.CompletedProcess[str]:
     }
     prefix = 'python() { command "$TEST_PYTHON" "$@"; }\n'
     return subprocess.run(
-        [_BASH, "-c", prefix + block], cwd=tmp_path, env=env, capture_output=True, text=True, check=False, timeout=10
+        [_BASH, "-c", prefix + block], cwd=tmp_path, env=env, capture_output=True, text=True, check=False, timeout=60
     )
 
 

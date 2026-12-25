@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import time
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -82,19 +83,23 @@ def test_sphinx_roles_cannot_span_lines(kind: str, tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("kind", ["sphinx-symbol", "sphinx-mod"])
 def test_unclosed_sphinx_role_scan_is_bounded(kind: str) -> None:
-    """A long unclosed role with repeated target names must not backtrack quadratically."""
-    text = ":mod:`" + "pkg.old old_name " * 16_000
+    """A long unclosed role with repeated target names must not backtrack quadratically.
+
+    The search takes milliseconds; a pattern that backtracks quadratically needs over a minute for this length, so the
+    bound separates the two on a loaded machine as well.
+    """
+    text = ":mod:`" + "pkg.old old_name " * 100_000
     pattern = find_module_refs._KINDS[kind].patterns("pkg.old", "old_name")[0]
     started = time.monotonic()
     assert pattern.search(text) is None
-    assert time.monotonic() - started < 3
+    assert time.monotonic() - started < 30
 
 
-def test_search_refuses_oversized_required_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(find_module_refs, "MAX_FILE_SIZE", 16)
+def test_search_refuses_oversized_required_file(tmp_path: Path) -> None:
     """A required file above the scan ceiling fails rather than claiming no references."""
     source = tmp_path / "large.py"
     source.write_text("old_name" * 4, encoding="utf-8")
-    monkeypatch.setattr(find_module_refs, "MAX_FILE_SIZE", 16, raising=False)
     pattern = find_module_refs._name("", "old_name")[0]
     with pytest.raises(OSError, match="too large"):
         list(find_module_refs.search_file(str(source), pattern, required=True))
@@ -143,12 +148,12 @@ def test_decorator_rejects_unpacking_and_non_ascii_identifiers(decorator: str) -
 
 
 @pytest.mark.parametrize("stdin", [False, True])
+@mock.patch.object(cm_json, "MAX_INPUT_SIZE", 16)
 def test_json_input_limit(stdin: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """File and standard-input JSON reads reject content beyond their ceiling."""
     raw = json.dumps({"x": "a" * 30})
     source = tmp_path / "answer.json"
     source.write_text(raw, encoding="utf-8")
-    monkeypatch.setattr(cm_json, "MAX_INPUT_SIZE", 16, raising=False)
     monkeypatch.setattr(cm_json.sys, "stdin", io.StringIO(raw))
     with pytest.raises(ValueError, match="too large"):
         cm_json._load_json("-" if stdin else str(source))
@@ -161,32 +166,35 @@ def test_join_replaces_invalid_utf8(tmp_path: Path) -> None:
     assert join_avoidance._read_jsonl(source) == [{"cmd": "rdeps", "note": "\ufffd"}]
 
 
-def test_join_caps_aggregate_shards(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(join_avoidance, "MAX_TOTAL_LOG_SIZE", 12)
+def test_join_caps_aggregate_shards(tmp_path: Path) -> None:
     """Individually small shards cannot bypass the aggregate input ceiling."""
     first, second = tmp_path / "cli_a.jsonl", tmp_path / "cli_b.jsonl"
     first.write_text('{"x":1}\n', encoding="utf-8")
     second.write_text('{"x":2}\n', encoding="utf-8")
-    monkeypatch.setattr(join_avoidance, "MAX_TOTAL_LOG_SIZE", 12, raising=False)
     with pytest.raises(ValueError, match="aggregate"):
         join_avoidance._collect([first, second])
 
 
-def test_join_many_modules_stays_within_helper_budget() -> None:
-    """Distinct modules in one session must not repeatedly compile per answer/event pair."""
-    now = datetime.now(timezone.utc)
+@mock.patch.object(join_avoidance.re, "compile", wraps=re.compile)
+def test_join_many_modules_compiles_once_per_module(mock_compile: mock.Mock) -> None:
+    """Distinct modules in one session must not repeatedly compile per answer/event pair.
+
+    A thousand answers and a thousand events form up to a million pairs; one pattern per module and one per reported
+    event is the allowed work.
+    """
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
     answers = [join_avoidance.CliAnswer("session", now, f"package.module_{i}") for i in range(1000)]
     events = [join_avoidance.ToolEvent("session", now, "Read", f"package/module_{i}.py") for i in range(1000)]
-    started = time.monotonic()
     result = join_avoidance.find_avoidance_events(answers, events)
-    elapsed = time.monotonic() - started
     assert len(result) == 1000
     assert {item.module for item in result} == {item.module for item in answers}
-    assert elapsed < 8, f"join took {elapsed:.2f}s"
+    assert mock_compile.call_count <= len(answers) + len(events)
 
 
 def test_join_ignores_empty_module() -> None:
     """An empty answer module cannot match arbitrary tool targets."""
-    now = datetime.now(timezone.utc)
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
     answer = join_avoidance.CliAnswer("session", now, "")
     event = join_avoidance.ToolEvent("session", now, "Read", "package//module.py")
     assert join_avoidance.find_avoidance_events([answer], [event]) == []
@@ -208,18 +216,18 @@ def test_report_path_cannot_escape_project(tmp_path: Path) -> None:
         debrief_stats.report_path(tmp_path, options, date(2026, 1, 1))
 
 
-def test_debrief_caps_loaded_records(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(debrief_stats, "MAX_RECORDS", 2)
+def test_debrief_caps_loaded_records(tmp_path: Path) -> None:
     """Aggregating many small records cannot exceed the in-memory record ceiling."""
     (tmp_path / "cli_a.jsonl").write_text('{"cmd":"rdeps"}\n' * 3, encoding="utf-8")
-    monkeypatch.setattr(debrief_stats, "MAX_RECORDS", 2, raising=False)
     with pytest.raises(debrief_stats.OptionsError, match="record limit"):
         debrief_stats.load_dataset(tmp_path)
 
 
-def test_debrief_staging_caps_records(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(debrief_stats, "MAX_RECORDS", 2)
+def test_debrief_staging_caps_records(tmp_path: Path) -> None:
     """Staging applies a record ceiling before building the filtered copy."""
     (tmp_path / "cli_a.jsonl").write_text('{"cmd":"rdeps"}\n' * 3, encoding="utf-8")
-    monkeypatch.setattr(debrief_stats, "MAX_RECORDS", 2, raising=False)
     with pytest.raises(debrief_stats.OptionsError, match="record limit"):
         debrief_stats.stage_filtered_copy(tmp_path, tmp_path / "staged", debrief_stats.DebriefOptions())
 

@@ -21,6 +21,7 @@ import subprocess
 from pathlib import Path
 
 from _hook_env import _clean_env
+from _limits import HANG_LIMIT
 
 HOOKS_DIR = Path(__file__).resolve().parents[1] / "hooks"
 APPROVAL_GUARD = HOOKS_DIR / "approval-guard.js"
@@ -109,7 +110,7 @@ def new_checkout(base: Path) -> Path:
     repo.mkdir(parents=True)
     env = _clean_env(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@e", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@e")
     for args in (["init", "-q", "-b", "main"], ["commit", "-q", "--allow-empty", "-m", "init"]):
-        subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True, timeout=30)
+        subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True, timeout=HANG_LIMIT)
     return repo
 
 
@@ -129,7 +130,7 @@ def run_hook(
         capture_output=True,
         encoding="utf-8",
         cwd=checkout,
-        timeout=30,
+        timeout=HANG_LIMIT,
         env=_clean_env(CLAUDE_PROJECT_DIR=str(checkout)),
     )
 
@@ -145,6 +146,6 @@ def classify(function: str, args: list[str], classifier: Path = CLASSIFIER) -> o
         capture_output=True,
         encoding="utf-8",
         check=True,
-        timeout=30,
+        timeout=HANG_LIMIT,
     )
     return json.loads(out.stdout)

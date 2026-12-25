@@ -13,12 +13,13 @@ import re
 import shutil
 import subprocess
 import sys
-import time
+from collections.abc import Callable
 from pathlib import Path
 from textwrap import indent
 
 import pytest
 from _bridge_fakes import fstat_reporting_one_byte
+from _bridge_link_probes import file_symlinks_supported, hardlinks_supported
 
 _BIN = Path(__file__).resolve().parents[1] / "bin"
 
@@ -48,11 +49,15 @@ try:
 finally:
     os.unlink(lock)
 if "HANG" in task:
-    (Path(args[args.index("--workspace") + 1]) / "hang.pid").write_text(str(os.getpid()))
     time.sleep(600)
-# Only the overlap check needs a child that stays alive; every other scenario answers at once.
-if task.startswith("SLOW "):
-    time.sleep(1.0)
+# Only the overlap check needs children that are alive together: each one waits until all three have started.
+if task.startswith("MEET "):
+    log.with_name(task.split()[1] + ".alive").touch()
+    deadline = time.monotonic() + 60
+    while len(list(log.parent.glob("*.alive"))) < 3:
+        if time.monotonic() >= deadline:
+            sys.exit("the scopes did not run side by side")
+        time.sleep(0.01)
 if "SILENT" in task:
     sys.exit(3)
 if task.startswith("RAW "):
@@ -99,23 +104,22 @@ def split(tmp_path: Path) -> Path:
     return bin_dir / "bridge_split.py"
 
 
-def _run(split: Path, workspace: Path, tasks: object, *extra: str) -> tuple[int, dict[str, object], float]:
-    """Run the helper on a plan file written into the workspace; return exit code, envelope and seconds taken."""
+def _run(split: Path, workspace: Path, tasks: object, *extra: str) -> tuple[int, dict[str, object]]:
+    """Run the helper on a plan file written into the workspace; return exit code and envelope."""
     plan = workspace / "plan.json"
     plan.write_text(json.dumps(tasks), encoding="utf-8")
     scratch = workspace / "tmp"
     scratch.mkdir(exist_ok=True)
     env = {**os.environ, "TMPDIR": str(scratch), "CLAUDE_CODE_SESSION_ID": "split-test"}
-    started = time.monotonic()
     done = subprocess.run(
         [sys.executable, str(split), "--plan-file", str(plan), "--workspace", str(workspace), *extra],
         capture_output=True,
         text=True,
         env=env,
-        timeout=60,
+        timeout=100,
         check=False,
     )
-    return done.returncode, json.loads(done.stdout), time.monotonic() - started
+    return done.returncode, json.loads(done.stdout)
 
 
 class TestPlan:
@@ -135,7 +139,7 @@ class TestPlan:
         self, split: Path, tmp_path: Path, tasks: object, message: str
     ) -> None:
         """A malformed plan exits 2 with an error envelope and starts no child."""
-        code, output, _ = _run(split, tmp_path, tasks)
+        code, output = _run(split, tmp_path, tasks)
         assert code == 2
         assert output["status"] == "error"
         assert message in str(output["error"])
@@ -155,7 +159,7 @@ class TestPlan:
             capture_output=True,
             text=True,
             env={**os.environ, "TMPDIR": str(tmp_path / "other-tmp")},
-            timeout=30,
+            timeout=60,
             check=False,
         )
         assert done.returncode == 2
@@ -174,7 +178,7 @@ class TestPlan:
             capture_output=True,
             text=True,
             env=env,
-            timeout=30,
+            timeout=60,
             check=False,
         )
         assert done.returncode == 2
@@ -182,10 +186,10 @@ class TestPlan:
 
     def test_the_soft_budget_cannot_exceed_a_synchronous_callers_limit(self, split: Path, tmp_path: Path) -> None:
         """A split is for a caller that must wait in turn, so a budget above 230 seconds is refused."""
-        code, output, _ = _run(split, tmp_path, ["a"], "--timeout-seconds", "230.0001")
+        code, output = _run(split, tmp_path, ["a"], "--timeout-seconds", "230.0001")
         assert code == 2
         assert "exceeds the split limit: 230.0001 seconds, limit 230" in str(output["error"])
-        code, output, _ = _run(split, tmp_path, ["a"], "--timeout-seconds", "230")
+        code, output = _run(split, tmp_path, ["a"], "--timeout-seconds", "230")
         assert code == 0, output
 
 
@@ -193,11 +197,10 @@ class TestRun:
     """Scopes run side by side as ordinary review children and fold into one envelope."""
 
     def test_scopes_run_in_parallel_and_all_complete(self, split: Path, tmp_path: Path) -> None:
-        """Three one-second children finish in about one second and merge to ``complete`` with tagged findings."""
-        code, output, seconds = _run(split, tmp_path, ["SLOW alpha", "SLOW beta", "SLOW gamma"], "--run-id", "unit")
+        """Three children that each wait for the other two all finish and merge to ``complete`` with tagged findings."""
+        code, output = _run(split, tmp_path, ["MEET alpha", "MEET beta", "MEET gamma"], "--run-id", "unit")
         assert code == 0
         assert output["status"] == "complete"
-        assert 1.0 <= seconds < 2.8  # the lower bound proves the children really stayed alive
         assert [row["run_id"] for row in output["splits"]] == ["unit-s1", "unit-s2", "unit-s3"]
         assert [item["split"] for item in output["findings"]] == [1, 2, 3]
         assert output["blockers"] == []
@@ -225,7 +228,7 @@ class TestRun:
     def test_harness_warnings_follow_every_scope_peer_findings(self, split: Path, tmp_path: Path, warning: str) -> None:
         """A warning from the first scope never takes the place of a later scope's finding."""
         first = "INVALID " + json.dumps({"findings": [warning]})
-        code, output, _ = _run(split, tmp_path, [first, "beta"])
+        code, output = _run(split, tmp_path, [first, "beta"])
         assert code == 0
         assert output["findings"] == [{"split": 2, "finding": "finding for beta"}, {"split": 1, "finding": warning}]
 
@@ -234,7 +237,7 @@ class TestRun:
         health = "Nonblocking health telemetry warning: health record could not be written safely."
         update = "Nonblocking result report warning: saved report could not be updated with telemetry warnings."
         first = "INVALID " + json.dumps({"findings": ["peer one", health, update]})
-        code, output, _ = _run(split, tmp_path, [first, "beta"])
+        code, output = _run(split, tmp_path, [first, "beta"])
         assert code == 0
         assert output["findings"] == [
             {"split": 1, "finding": "peer one"},
@@ -247,7 +250,7 @@ class TestRun:
         """Scopes that each return an answer and the same warning keep all answers first and both warnings."""
         warning = "Nonblocking health telemetry warning: health record could not be written safely."
         tasks = ["INVALID " + json.dumps({"findings": [f"peer {name}", warning]}) for name in ("one", "two")]
-        code, output, _ = _run(split, tmp_path, tasks)
+        code, output = _run(split, tmp_path, tasks)
         assert code == 0
         assert output["findings"] == [
             {"split": 1, "finding": "peer one"},
@@ -272,7 +275,7 @@ class TestRun:
     ) -> None:
         """Only a whole harness warning moves back, so a finding that starts with the same words does not."""
         first = "INVALID " + json.dumps({"findings": [peer]})
-        code, output, _ = _run(split, tmp_path, [first, "beta"])
+        code, output = _run(split, tmp_path, [first, "beta"])
         assert code == 0
         assert output["findings"] == [{"split": 1, "finding": peer}, {"split": 2, "finding": "finding for beta"}]
 
@@ -291,7 +294,7 @@ class TestRun:
 
     def test_a_timed_out_scope_is_a_visible_gap_not_a_pass(self, split: Path, tmp_path: Path) -> None:
         """One scope timing out makes the merge ``partial`` and names the gap in the merged blockers."""
-        code, output, _ = _run(split, tmp_path, ["alpha", "TIMEOUT beta"])
+        code, output = _run(split, tmp_path, ["alpha", "TIMEOUT beta"])
         assert code == 0
         assert output["status"] == "partial"
         assert output["blockers"] == ["split 2: hard cutoff reached"]
@@ -309,13 +312,13 @@ class TestRun:
         self, split: Path, tmp_path: Path, tasks: list[str], status: str
     ) -> None:
         """When nothing completes the merge carries the shared failure status, or ``blocked`` when they differ."""
-        _, output, _ = _run(split, tmp_path, tasks)
+        _, output = _run(split, tmp_path, tasks)
         assert output["status"] == status
         assert output["findings"] == []
 
     def test_a_child_without_an_envelope_is_an_error_row(self, split: Path, tmp_path: Path) -> None:
         """A child that prints nothing becomes an ``error`` row naming its exit code, and the others still count."""
-        _, output, _ = _run(split, tmp_path, ["alpha", "SILENT beta"])
+        _, output = _run(split, tmp_path, ["alpha", "SILENT beta"])
         assert output["status"] == "partial"
         rows = output["splits"]
         assert rows[1]["status"] == "error"
@@ -336,7 +339,7 @@ class TestRun:
     )
     def test_a_child_with_unusable_output_has_a_result_failure(self, split: Path, tmp_path: Path, stdout: str) -> None:
         """The merged result keeps successful siblings and explains why a completed child has no usable result."""
-        code, output, _ = _run(split, tmp_path, ["alpha", f"RAW {stdout}"])
+        code, output = _run(split, tmp_path, ["alpha", f"RAW {stdout}"])
         assert code == 0
         assert output["status"] == "partial"
         assert output["confidence_null_reason"] == "empty-result"
@@ -352,7 +355,7 @@ class TestRun:
 
         A top-level ``error`` is reserved for a plan refused before any child ran (exit 2).
         """
-        code, output, _ = _run(split, tmp_path, ["SILENT alpha", "SILENT beta"])
+        code, output = _run(split, tmp_path, ["SILENT alpha", "SILENT beta"])
         assert code == 0
         assert output["status"] == "blocked"
         assert [row["status"] for row in output["splits"]] == ["error", "error"]
@@ -399,12 +402,28 @@ class TestBackstop:
         module = _load(split)
         monkeypatch.setattr(module, "ATTEMPT_OVERHEAD_SECONDS", 0.0)
         monkeypatch.setattr(module, "SCOPE_BACKSTOP_SLACK_SECONDS", 0.0)
+        real_supervise, real_popen = module._supervise, subprocess.Popen
+        hung: list[subprocess.Popen[bytes]] = []
+
+        def supervise(command: list[str], budget: float) -> tuple[int, str]:
+            """Keep the short backstop for the hung scope only, so a slow start never stops the other one."""
+            return real_supervise(command, budget if "unit-s2" in command else 60.0)
+
+        def launch(command: list[str], **kwargs: object) -> subprocess.Popen[bytes]:
+            """Start the real child and keep the hung one for the exit check."""
+            process = real_popen(command, **kwargs)
+            hung.extend([process] if "unit-s2" in command else [])
+            return process
+
+        monkeypatch.setattr(module, "_supervise", supervise)
+        monkeypatch.setattr(module.subprocess, "Popen", launch)
         (tmp_path / "tmp").mkdir()
         monkeypatch.setenv("TMPDIR", str(tmp_path / "tmp"))
         monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "split-test")
         plan = tmp_path / "plan.json"
         plan.write_text(json.dumps(["fine scope", "HANG scope"]), encoding="utf-8")
-        code = module.main(["--plan-file", str(plan), "--workspace", str(tmp_path), "--timeout-seconds", "2"])
+        arguments = ["--plan-file", str(plan), "--workspace", str(tmp_path), "--run-id", "unit"]
+        code = module.main([*arguments, "--timeout-seconds", "0.5"])
         output = json.loads(capsys.readouterr().out)
         rows = {row["index"]: row for row in output["splits"]}
         assert code == 0
@@ -413,8 +432,8 @@ class TestBackstop:
         assert rows[2]["status"] == "timeout"
         assert any("backstop" in text for text in output["blockers"])
         assert not list((tmp_path / "tmp").glob("bridge-task-*"))
-        pid = int((tmp_path / "hang.pid").read_text())
-        assert not _process_exists(pid)  # the stopped child is gone, not left running
+        assert len(hung) == 1
+        assert not _process_exists(hung[0].pid)  # the stopped child is gone, not left running
 
     def test_the_scope_limit_stays_below_the_synchronous_bash_timeout(self, split: Path) -> None:
         """The review skill gives a split 595 seconds, so the per-scope limit at the largest budget must be lower."""
@@ -461,6 +480,45 @@ class TestIncident:
         quota = self._record(tmp_path, "2-quota.json", "quota-exhausted")
         rows = [{"index": 1, "status": "blocked", "incident": "elsewhere.json"}, {"index": 2, "incident": quota}]
         assert module.merge(rows, tmp_path)["incident"] == quota
+
+    @pytest.mark.parametrize(
+        "plant",
+        [
+            pytest.param(
+                lambda quota, planted: planted.symlink_to(quota),
+                marks=pytest.mark.skipif(not file_symlinks_supported(), reason="requires file symlinks"),
+                id="symlink",
+            ),
+            pytest.param(
+                lambda quota, planted: os.link(quota, planted),
+                marks=pytest.mark.skipif(not hardlinks_supported(), reason="requires hard links"),
+                id="hard-link",
+            ),
+            pytest.param(
+                lambda quota, planted: os.mkfifo(planted),
+                marks=pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFOs need POSIX"),
+                id="fifo",
+            ),
+            pytest.param(
+                lambda quota, planted: planted.write_bytes(quota.read_bytes() + b" " * (2 * 1024 * 1024)),
+                id="oversized",
+            ),
+        ],
+    )
+    def test_unsafe_record_in_store_is_never_promoted(
+        self, split: Path, tmp_path: Path, plant: Callable[[Path, Path], object]
+    ) -> None:
+        """A planted link, FIFO or huge file inside the store is skipped, never followed, waited on or read whole."""
+        module = _load(split)
+        timeout = self._record(tmp_path, "1-timeout.json", "timeout")
+        quota = tmp_path / self._record(tmp_path, "2-quota.json", "quota-exhausted")
+        planted = quota.with_name("3-planted.json")
+        plant(quota, planted)
+        rows = [
+            {"index": 1, "status": "timeout", "incident": timeout},
+            {"index": 2, "status": "blocked", "incident": planted.relative_to(tmp_path).as_posix()},
+        ]
+        assert module.merge(rows, tmp_path)["incident"] == timeout
 
 
 class TestAnchoredPlanRead:
@@ -553,7 +611,7 @@ class TestPartialScope:
 
     def test_a_partial_scope_beside_a_timeout_merges_as_partial(self, split: Path, tmp_path: Path) -> None:
         """Partial plus timeout is ``partial`` with the partial scope's findings and remaining text kept."""
-        code, output, _ = _run(split, tmp_path, ["PARTIAL scope", "TIMEOUT scope"])
+        code, output = _run(split, tmp_path, ["PARTIAL scope", "TIMEOUT scope"])
         assert code == 0
         assert output["status"] == "partial"
         assert [item["split"] for item in output["findings"]] == [1]
@@ -564,7 +622,7 @@ class TestPartialScope:
 
     def test_every_scope_partial_is_partial_not_blocked(self, split: Path, tmp_path: Path) -> None:
         """Two partial scopes never read as a shared failure."""
-        _, output, _ = _run(split, tmp_path, ["PARTIAL one", "PARTIAL two"])
+        _, output = _run(split, tmp_path, ["PARTIAL one", "PARTIAL two"])
         assert output["status"] == "partial"
         assert len(output["remaining"]) == 2
 
@@ -1215,7 +1273,7 @@ class TestPartition:
 
     def test_wave_options_apply_only_to_a_partition(self, split: Path, tmp_path: Path) -> None:
         """A caller-written plan has no waves, so ``--wave`` with it is refused."""
-        code, output, _ = _run(split, tmp_path, ["a"], "--wave", "2")
+        code, output = _run(split, tmp_path, ["a"], "--wave", "2")
         assert code == 2
         assert "apply only to --partition-file" in str(output["error"])
 
@@ -1236,7 +1294,7 @@ class TestPartition:
             ],
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=60,
             check=False,
         )
         assert done.returncode == 2
@@ -1258,7 +1316,7 @@ class TestPartition:
 )
 def test_invalid_scope_cannot_overwrite_valid_peer_or_claim_coverage(split: Path, tmp_path: Path, task: str) -> None:
     """A child with a conflicting exit or malformed output leaves a gap beside a valid unscored peer."""
-    code, output, _ = _run(split, tmp_path, ["LEGACY", task], "--run-id", "parent")
+    code, output = _run(split, tmp_path, ["LEGACY", task], "--run-id", "parent")
     assert code == 0
     assert output["status"] == "partial"
     assert output["confidence"] is None

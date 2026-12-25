@@ -7,20 +7,28 @@ import re
 from collections.abc import Sequence
 
 from .approval import covered_lines
-from .cli import Listing, _account_lines, _cli, _stop_line
-from .constants import SHORT_TIMEOUT_S, SIZE_CAP, Exit, Fail, Kind, Reason
+from .cli import Listing, _call_failure, _cli, _stop_line
+from .constants import SHORT_TIMEOUT_S, SIZE_CAP, Exit, Kind
 from .context import Ctx, _require_supported, _run_id, canonical_hw
-from .errors import InfraFailure, UsageError
-from .guidance import _auth_mode, _shown_auth, guidance
+from .errors import UsageError
+from .guidance import _shown_auth
 from .host import _emit
 from .limits import _question_block
 from .lock import run_call
 from .pack import Pack, PackInput, _export_ignored, _include_spec, _tracked_paths, build_pack
 from .records import StateFile, Usage
-from .registry import _entries, _live_or_unreadable, _report, _scan_kept, _uncounted_scan
+from .registry import (
+    _entries,
+    _live_or_unreadable,
+    _report,
+    _scan_kept,
+    _skipped_lines,
+    _switch_lines,
+    _uncounted_scan,
+)
 from .release import _listing
 from .scope import _NUMERIC_LIMITS, Scope, ScopeLimits, Shown, _figures, _request_lines, _write_request, env_keys
-from .text import _sha, classify, fenced, redact, visible_name
+from .text import _sha, redact, visible_name
 
 
 def _limits_from_args(args: argparse.Namespace) -> ScopeLimits:
@@ -41,13 +49,11 @@ def _preflight_listing(ctx: Ctx) -> tuple[Listing, list[str]]:
     """Prove sign-in, list assignments and bring the registry up to date."""
     usage = _cli(ctx.host, ["usage"], timeout=SHORT_TIMEOUT_S, retry=True)
     if usage.code != 0:
-        fail = classify(usage)
-        lines = guidance(Reason.AUTH, _auth_mode(ctx.host)) if fail is Fail.AUTH else []
-        raise InfraFailure(fail, "colab usage failed; sign-in is not proven", *lines, *fenced(usage, "colab usage"))
+        raise _call_failure(ctx.host, usage, "colab usage failed; sign-in is not proven", "colab usage")
     # Read before the listing: a listing only clears holdings recorded before it was taken.
     auth = _shown_auth(ctx.host)
     entries, skipped = _entries(ctx)
-    lines = [f"REGISTRY_SKIPPED={visible_name(name)}" for name in skipped]
+    lines = _skipped_lines(skipped)
     # A state file that cannot be read fails here, every recorded holding printed with its stop command.
     live = _live_or_unreadable(ctx, entries, lines)
     if skipped:
@@ -57,8 +63,7 @@ def _preflight_listing(ctx: Ctx) -> tuple[Listing, list[str]]:
         raise _uncounted_scan(ctx, listing, "preflight", [*_report(entries, live, auth), *lines])
     # Records that cannot be written never hide what the listing showed: the report comes from the scanned copies.
     unsaved = _scan_kept(ctx, entries, listing)
-    switched = _account_lines(ctx.host) if any(listing.shows_switch(entry.account) for entry in entries) else []
-    return listing, lines + _report(entries, live, auth) + unsaved + switched
+    return listing, lines + _report(entries, live, auth) + unsaved + _switch_lines(ctx, entries, listing)
 
 
 def _preflight_warnings(ctx: Ctx, listing: Listing, pack: Pack) -> list[str]:
@@ -238,10 +243,8 @@ def _write_requested(ctx: Ctx, args: argparse.Namespace, state: StateFile, run: 
         commands=_command_hashes(commands),
         limits=limits,
     )
-    files = len(pack.members) + (1 if pack.env else 0)
-    size = len(pack.archive) + (len(pack.env.data) if pack.env else 0)
     now = ctx.host.clock()
-    figures = _figures(_question_block(ctx, state, now), files, size, auto=args.auto, now=now)
+    figures = _figures(_question_block(ctx, state, now), pack.upload_files, pack.upload_bytes, auto=args.auto, now=now)
     shown = Shown(commands, pack_input.worktree)
     request = _write_request(ctx, state, scope, figures, shown)
     _emit(ctx.host, *_secret_warnings(commands), *_request_lines(ctx, request), *covered_lines(ctx, state, request))

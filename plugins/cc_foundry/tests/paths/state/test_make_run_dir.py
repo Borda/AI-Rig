@@ -30,6 +30,7 @@ main = _mod.main
 
 TIMESTAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z$")
 FROZEN_NAME = "2026-01-02T03-04-05Z"
+NEXT_FROZEN_NAME = "2026-01-02T03-04-06Z"
 
 _skip_symlinks_windows = pytest.mark.skipif(sys.platform == "win32", reason="creating symlinks needs POSIX permissions")
 
@@ -216,8 +217,8 @@ class TestInstructionSourceLinks:
         assert list(agents.iterdir()) == []
 
     @_skip_symlinks_windows
-    def test_planted_run_dir_link_is_refused(self, workdir: Path, rules_dir: Path, frozen_clock: str) -> None:
-        """A link already standing at the timestamped name is refused instead of reused as the run directory.
+    def test_planted_run_dir_link_is_never_used(self, workdir: Path, rules_dir: Path, frozen_clock: str) -> None:
+        """A link already standing at the timestamped name is passed over instead of reused as the run directory.
 
         With the clock frozen, the name is predictable; an attacker-planted link there would redirect later writes into
         the instruction sources.
@@ -225,18 +226,21 @@ class TestInstructionSourceLinks:
         (workdir / "runs").mkdir()
         (workdir / "runs" / frozen_clock).symlink_to(rules_dir)
 
-        with pytest.raises(ValueError, match="already exists"):
-            make_run_dir("runs")
+        result = make_run_dir("runs")
 
+        assert result.name == NEXT_FROZEN_NAME
+        assert not result.is_symlink()
         assert list(rules_dir.iterdir()) == []
 
     def test_existing_run_dir_is_never_reused(self, workdir: Path, frozen_clock: str) -> None:
-        """A directory already standing at the timestamped name is refused, so nothing planted inside it is inherited.
+        """A second run in the same second gets the next free name, so nothing inside the first directory is inherited.
 
         A pre-made run directory could hold a link such as ``consolidate/proposals`` that later steps would write
         through; a run directory is therefore always created fresh.
         """
-        (workdir / "runs" / frozen_clock).mkdir(parents=True)
+        (workdir / "runs" / frozen_clock / "consolidate").mkdir(parents=True)
 
-        with pytest.raises(ValueError, match="already exists"):
-            make_run_dir("runs")
+        result = make_run_dir("runs")
+
+        assert result.name == NEXT_FROZEN_NAME
+        assert list(result.iterdir()) == []

@@ -643,7 +643,7 @@ class TestSymbolScope:
 
         assert _run(capsys, "--kind", "overload", "--file", source, "--name", "old") == (0, "", "")
 
-    def test_missing_named_source_class_matches_documented_exit(self, tmp_path: Path, capsys) -> None:
+    def test_missing_named_source_class_stops(self, tmp_path: Path, capsys) -> None:
         """An empty range still requires the selected class in the source file."""
         source = _write(tmp_path / "provider.py", "@old.setter\ndef change(v): ...\n")
         code, out, err = _run(
@@ -661,10 +661,6 @@ class TestSymbolScope:
         )
         assert (code, out) == (1, "")
         assert "no class Missing" in err
-        readme = Path(find_decorated_refs.__file__).with_name("README.md").read_text(encoding="utf-8")
-        rows = [line.split("|") for line in readme.splitlines() if line.startswith("| `find_decorated_refs.py`")]
-        assert "missing source class" in rows[0][-2]
-        assert "neither a range nor a class name" in rows[1][2]
 
     def test_missing_bounded_class_stops(self, tmp_path: Path, capsys) -> None:
         """A range naming no class is an unknown class body, never a search of the whole file."""

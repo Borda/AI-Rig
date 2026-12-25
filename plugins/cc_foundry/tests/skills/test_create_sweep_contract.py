@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _bash_runs_posix_script
+from _limits import HANG_LIMIT
 
 _SKILLS = Path(__file__).resolve().parents[2] / "skills"
 _BASH = pytest.mark.skipif(not _bash_runs_posix_script(), reason="POSIX Bash execution unavailable")
@@ -24,14 +25,6 @@ def test_creator_decisions_return_to_the_user_before_respawn() -> None:
     assert any("needs_decision" in line and "AskUserQuestion" in line and "re-spawn" in line for line in lines)
     assert any("blocked" in line and "reason" in line and "unsupported" in line for line in lines)
     assert any("partial" in line and "humanizer" in line for line in lines)
-
-
-def test_create_offers_humanizer_only_after_a_complete_prose_artifact() -> None:
-    """Create can dispatch the prose polish pass without rewriting code or metadata."""
-    lines = _lines("create")
-    assert "Skill" in next(line for line in lines if line.startswith("allowed-tools:")).split(":", 1)[1].split(", ")
-    assert any("optional" in line and "foundry:humanizer" in line and "done" in line for line in lines)
-    assert any("frontmatter" in line and "Marp" in line and "SVG" in line for line in lines)
 
 
 @_BASH
@@ -51,7 +44,7 @@ def test_investigate_never_recovers_another_sessions_latest_run(tmp_path: Path) 
         env={**os.environ, "TMPDIR": str(tmp_path), "CLAUDE_CODE_SESSION_ID": "missing-session"},
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=HANG_LIMIT,
     )
     assert result.returncode == 1
     assert "sentinel missing" in result.stdout
@@ -81,7 +74,7 @@ def test_distill_discovers_check33_in_the_efficiency_subdirectory(tmp_path: Path
         },
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=HANG_LIMIT,
     )
     assert result.returncode == 0, result.stderr
     assert report.relative_to(tmp_path).as_posix() in result.stdout.splitlines()

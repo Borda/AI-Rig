@@ -2,11 +2,14 @@
 
 The user gives one by answering ``Approve agent session`` to a question that named a total. No approval is stored: every
 use looks up the session's newest question that offered one, reads its answer from the host's own transcript and adds up
-what was spent from the job records. Only an end is stored, as a time, so nothing on disk can bring an approval back.
+what was spent from the job records. Only ends are stored, and with each question the ends there were before it: any
+other one ends its approval. The clock decides neither, since it may have been wrong when one of them was written.
 """
 
 from __future__ import annotations
 
+import contextlib
+import math
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -30,26 +33,51 @@ def _revocation(session: str, provider: str) -> str:
     return f"revoked:{session}:{provider}"
 
 
+def marks(base: Path, session: str, provider: str) -> list[float | None]:
+    """Return the last end of a session, of its approvals on a provider and of every session's there.
+
+    A question that offers a session approval stores them, so that every later end can be told from these.
+    """
+    names = (session, _revocation(session, provider), _revocation("", provider))
+    return [ledger.ended_at(base, name) for name in names]
+
+
 def ended(base: Path, request: dict[str, Any], now: float) -> str:
     """Return why the session approval a request offers no longer stands, or "" while nothing ended it."""
-    quoted, session, provider = _quoted_at(request), request["session"], request["provider"]
     if now >= request["session_until"]:
         return "the session approval is older than 24 hours"
-    # A mark that is there and cannot be read may be the end of anything.
-    if ledger.session_ended(base, session, quoted, unreadable=True):
+    found, before = marks(base, request["session"], request["provider"]), request.get("session_marks")
+    if before is None:
+        # A request of version 0.2.0 has only its time to compare with.
+        over = [mark is not None and mark >= _quoted_at(request) for mark in found]
+    else:
+        over = [mark == math.inf or mark != earlier for mark, earlier in zip(found, before)]
+    if over[0]:
         return "the agent session ended since it was approved"
-    marks = (_revocation(session, provider), _revocation("", provider))
-    if any(ledger.session_ended(base, mark, quoted, unreadable=True) for mark in marks):
-        return "the session approval was revoked"
-    return ""
+    return "the session approval was revoked" if any(over) else ""
+
+
+def _latest(base: Path) -> float:
+    """Return the latest time any stored question holds; what cannot be read of one ends no approval and is passed."""
+    latest = 0.0
+    for path in (base / "requests").glob("*.json"):
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError, OverflowError):
+            request = ledger.read_json(path)
+            times = [float(item) for item in (_quoted_at(request), *(request.get("session_marks") or ())) if item]
+            latest = max([latest, *(item for item in times if math.isfinite(item))])
+    return latest
 
 
 def revoke(base: Path, now: float, providers: Iterable[str], session: str = "") -> None:
-    """End the approvals of a session, or of every session, for good; what was quoted before now stays ended.
+    """End the approvals of a session, or of every session, for good; none quoted before this counts again.
+
+    The end is stored as later than every quote, for a clock that is behind now and for version 0.2.0, which compares
+    the two times.
 
     Raises:
         OSError: The end could not be stored, so the approvals may still stand.
     """
+    now = max(now, math.nextafter(_latest(base), math.inf))
     for provider in providers:
         ledger.mark_ended(base, _revocation(session, provider), now)
 
@@ -86,24 +114,33 @@ def standing(
     """Return the request whose session approval holds for a provider now, or None when the user was never asked.
 
     The newest question that was put to the user decides. Any answer but the session approval ends an earlier one too:
-    a refusal must not bring older terms back.
+    a refusal must not bring older terms back. One that was ended is passed over: whatever ended it ended every earlier
+    one as well, and under a clock set back since then a later one shows an earlier time.
 
     Raises:
         Refused: The user was asked and no approval stands; the text says why.
     """
+    over = ""
     for request in _offers(base, session, provider) if session else ():
+        why = ended(base, request, now)
         try:
             whole = approval.check(environ, home, campaign.question(request), session=True)
-        except approval.NeverAsked:
+        except approval.NeverAsked as error:
+            if not why and campaign.reworded(request):
+                raise Refused("the newest question that offered a session approval is of another version") from error
             continue
         except (JobsError, KeyError, TypeError) as error:
-            raise Refused(f"the newest question that offered a session approval got none: {error}") from error
-        why = ended(base, request, now)
+            if not why:
+                raise Refused(f"the newest question that offered a session approval got none: {error}") from error
+            whole = False
         if why:
-            raise Refused(why)
+            over = over or why
+            continue
         if not whole:
             raise Refused("the newest question that offered a session approval was approved for its own jobs only")
         return request
+    if over:
+        raise Refused(over)
     return None
 
 

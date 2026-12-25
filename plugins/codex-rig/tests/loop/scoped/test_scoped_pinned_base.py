@@ -78,7 +78,7 @@ def _mirror(original: Path, receipt: Path) -> Path:
 def _write_assignments(path: Path, manifest: dict, interactions: list[dict] | None = None) -> Path:
     """Write an assignments file with one audit covering every chunk of ``manifest``."""
     audit = {"id": "audit", "chunk_ids": [chunk["id"] for chunk in manifest["chunks"]]}
-    path.write_text(json.dumps({"interactions": interactions or [], "audit_assignments": [audit]}))
+    path.write_text(json.dumps({"interactions": interactions or [], "audit_assignments": [audit]}), encoding="utf-8")
     return path
 
 

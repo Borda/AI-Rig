@@ -18,7 +18,7 @@ Usage:
 
 Exit codes:
     0 — pytest passed.
-    1 — target resolved outside the project directory (containment guard).
+    1 — target starts with ``-`` or ``@``, or resolved outside the project directory (containment guard).
     1-5 — pytest reported failure/collection error (propagated unchanged).
     2 — pytest_cmd not in the allowlist (before pytest runs); also argparse's bad-argument exit.
 """
@@ -38,33 +38,24 @@ if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
 import _path_executable  # noqa: E402
-
-#: The only pytest launch commands this gate will run, so an arbitrary command cannot be passed through it.
-_PYTEST_ALLOWLIST: frozenset[str] = frozenset(
-    {
-        "pytest",
-        "uv run pytest",
-        "python -m pytest",
-        "poetry run pytest",
-        "poetry run python -m pytest",
-    }
-)
+from run_pytest_short import _PYTEST_ALLOWLIST  # noqa: E402  # sibling bin/ script; one allowlist for every runner
 
 
 def _validate_target_in_cwd(target: str) -> None:
-    """Reject option-shaped targets and targets that resolve outside the current working directory.
+    """Reject option-shaped or response-file targets and paths outside the current working directory.
 
     A target starting with ``-`` is refused outright: ``Path("-p")`` resolves under the working directory, so
     containment alone lets an option-shaped token such as ``-p``, ``-c`` or ``--rootdir=...`` reach pytest's argv.
+    A leading ``@`` is also refused because pytest expands response files into unchecked command-line arguments.
 
     Args:
         target: Raw target string from argv (file/dir path or pytest node id).
 
     Raises:
-        SystemExit: With exit code 1 if the target starts with ``-`` or its resolved path escapes ``Path.cwd()``.
+        SystemExit: With exit code 1 if the target starts with ``-`` or ``@``, or resolves outside ``Path.cwd()``.
             Pytest node ids (``path::nodeid``) have the path portion validated.
     """
-    if target.startswith("-"):
+    if target.startswith(("-", "@")):
         print(f"pytest-gate: rejected option-shaped target: {target}", file=sys.stderr)
         sys.exit(1)
     # Strip pytest node-id suffix (e.g. "tests/foo.py::test_bar") — only the

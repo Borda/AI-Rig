@@ -54,7 +54,7 @@ skip_executable_mode_unavailable = pytest.mark.skipif(
 def bash_runs_posix_script() -> bool:
     """Reject launchers that exist on PATH but cannot execute a POSIX script, including WSL stubs."""
     try:
-        result = subprocess.run(["bash", "-c", "printf ok"], capture_output=True, timeout=15, check=False)
+        result = subprocess.run(["bash", "-c", "printf ok"], capture_output=True, timeout=60, check=False)
     except (OSError, subprocess.SubprocessError):
         return False
     return result.returncode == 0 and result.stdout == b"ok"

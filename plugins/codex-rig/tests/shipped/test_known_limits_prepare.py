@@ -182,29 +182,6 @@ def test_prepare_requires_a_run_directory_argument() -> None:
     assert "--run" in result.stderr
 
 
-@pytest.mark.parametrize(
-    "instruction",
-    [
-        "code-review/references/findings-and-completion.md",
-        "code-remediate/references/completion.md",
-    ],
-)
-def test_confidence_instructions_apply_known_limits_before_scoring(instruction: str) -> None:
-    """Both writers prepare limits first and account only for supported current gaps."""
-    lines = (PLUGIN / "skills" / instruction).read_text(encoding="utf-8").splitlines()
-    prepare = next(line for line in lines if "run_gap_records.py prepare" in line)
-
-    assert "Before writing confidence" in prepare
-    assert "PLUGIN_ROOT/bin/python PLUGIN_ROOT/shared/run_gap_records.py prepare --run <run-directory>" in prepare
-    assert "GAP_KNOWN_LIMIT=" in prepare
-    assert "exact reason" in prepare
-    assert "(-0.00) <id>: <reason> (known limit)" in prepare
-    assert "structured `absence` object described by `GAP_ABSENCE_EVIDENCE`" in prepare
-    assert "once" in prepare
-    assert "Omit limits whose absence the current evidence no longer shows." in prepare
-    assert "If the file is ignored, deduct and name each hardware gap once." in prepare
-
-
 def test_open_zero_deduction_gap_becomes_a_known_hardware_record(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

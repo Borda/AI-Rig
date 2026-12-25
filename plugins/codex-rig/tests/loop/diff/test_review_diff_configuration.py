@@ -73,11 +73,11 @@ def _set_environment(monkeypatch: pytest.MonkeyPatch, variables: Mapping[str, st
 
 def _legacy_receipt(path: Path, **overrides: str) -> None:
     """Rewrite a collected receipt into the historical schema that recorded no diff format."""
-    receipt = json.loads(path.read_text())
+    receipt = json.loads(path.read_text(encoding="utf-8"))
     receipt["schema_version"] = 1
     del receipt["diff_format"]
     receipt.update(overrides)
-    path.write_text(json.dumps(receipt))
+    path.write_text(json.dumps(receipt), encoding="utf-8")
 
 
 @pytest.fixture

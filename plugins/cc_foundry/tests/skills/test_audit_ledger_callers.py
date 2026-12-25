@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _bash_runs_posix_script
+from _limits import HANG_LIMIT
 
 _PLUGIN = Path(__file__).resolve().parents[2]
 
@@ -47,7 +48,7 @@ def test_audit_mode_append_authorizes_only_its_run(tmp_path: Path, relative: str
         env={**os.environ, "CLAUDE_PLUGIN_ROOT": str(_PLUGIN)},
         text=True,
         capture_output=True,
-        timeout=10,
+        timeout=HANG_LIMIT,
         check=False,
     )
     assert result.returncode == 0, result.stderr
@@ -74,7 +75,7 @@ def test_error_history_append_names_its_run_and_history_root(tmp_path: Path) -> 
         env={**os.environ, "CLAUDE_PLUGIN_ROOT": str(_PLUGIN)},
         text=True,
         capture_output=True,
-        timeout=10,
+        timeout=HANG_LIMIT,
         check=False,
     )
     assert result.returncode == 0, result.stderr

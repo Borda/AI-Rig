@@ -22,8 +22,10 @@ import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from unittest import mock
 
 import colab_run
+from _colab import remote as colab_remote
 
 #: Environment fingerprint a T4 runtime reports.
 T4_ENV = {
@@ -640,6 +642,10 @@ class Harness:
         """Return the sole runtime lease file of the demo run."""
         return self.repo / ".temp" / "colab" / "demo" / "runtime.lock"
 
+    def job_cells(self) -> int:
+        """Return how many job cells (not prepare, deploy or fetch cells) the fake ran."""
+        return sum(1 for call in self.fake.commands("exec") if Path(call[4]).name.startswith("job-"))
+
     def newest_question(self) -> str:
         """Return the text of the newest question file the helper wrote."""
         folder = self.repo / ".temp" / "colab" / "demo"
@@ -754,6 +760,59 @@ def own_sibling(harness: Harness, name: str = "airig-demo-2") -> str:
     record = entry_record(name, harness.state_path, harness.clock.now, state="active", endpoint=endpoint)
     write_entry(harness, {**record, "allocated": True})
     return endpoint
+
+
+def set_baseline(harness: Harness, **changes: str) -> None:
+    """Store the fake's T4 environment, with some fields changed, as the run's baseline fingerprint."""
+    result = harness.root / "baseline.json"
+    result.write_text(json.dumps({"schema": 1, "env": {**T4_ENV, **changes}}), encoding="utf-8")
+    stored = harness.call("state", "fingerprint", "set", "--from-result", str(result))
+    assert stored.code == 0, stored.text
+
+
+@contextlib.contextmanager
+def deploy_end_unseen(harness: Harness) -> Iterator[None]:
+    """Let every deploy cell replace the tree for real while its client times out before it sees the cell end."""
+    deploy = harness.fake._deploy
+
+    def deploy_then_time_out(args: dict) -> colab_run.CliResult:
+        """Deploy, then answer as a call killed at its time limit."""
+        deploy(args)
+        return colab_run.CliResult(-9, "", "", timed_out=True)
+
+    with mock.patch.object(harness.fake, "_deploy", deploy_then_time_out):
+        yield
+
+
+def busy_kernel(harness: Harness, monkeypatch: object) -> list[bool]:
+    """Make every barrier (prepare) cell time out, as while the kernel still runs an earlier cell; return the switch.
+
+    Set the returned list's only item to False to let the kernel go idle again.
+    """
+    busy = [True]
+    run_cell = harness.fake._cmd_exec
+
+    def run_unless_busy(args: list[str], timeout: float) -> colab_run.CliResult:
+        """Time out a prepare cell while the switch is on; run every other cell."""
+        if busy[0] and _cell_kind(Path(args[3]).read_text(encoding="utf-8")) == "prepare":
+            return colab_run.CliResult(-9, "", "", timed_out=True)
+        return run_cell(args, timeout)
+
+    monkeypatch.setattr(harness.fake, "_cmd_exec", run_unless_busy)  # type: ignore[attr-defined]
+    return busy
+
+
+def fail_local_file(monkeypatch: object, prefix: str) -> None:
+    """Make preparing any local CLI file whose name starts with ``prefix`` fail as a full disk does."""
+    cli_file = colab_remote._cli_file
+
+    def fail_matching(root: Path, name: str) -> contextlib.AbstractContextManager:
+        """Refuse a matching file; prepare every other one."""
+        if name.startswith(prefix):
+            raise OSError(28, "No space left on device")
+        return cli_file(root, name)
+
+    monkeypatch.setattr(colab_remote, "_cli_file", fail_matching)  # type: ignore[attr-defined]
 
 
 #: A signal handler as ``signal.signal`` takes and returns it.

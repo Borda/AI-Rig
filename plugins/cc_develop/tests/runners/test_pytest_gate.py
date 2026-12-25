@@ -100,6 +100,11 @@ class TestAllowlistedCommand:
                 id="python-m-pytest",
             ),
             pytest.param([], ["/fake/bin/pytest", "--tb=short", ".", "-v"], id="defaults-without-arguments"),
+            pytest.param(
+                ["pytest", "./@data/test_a.py"],
+                ["/fake/bin/pytest", "--tb=short", "./@data/test_a.py", "-v"],
+                id="at-sign-directory-spelled-as-path",
+            ),
         ],
     )
     def test_resolves_full_argv(self, pytest_run: mock.MagicMock, argv: list[str], expected: list[str]) -> None:
@@ -177,15 +182,17 @@ class TestRejection:
             pytest.param("-p", id="plugin-flag"),
             pytest.param("--rootdir=/etc", id="rootdir-option"),
             pytest.param("--basetemp=x::y", id="option-with-node-id"),
+            pytest.param("@args.txt", id="response-file"),
         ],
     )
     def test_option_shaped_target_exits_1(
         self, pytest_run: mock.MagicMock, capsys: pytest.CaptureFixture[str], target: str
     ) -> None:
-        """A target starting with ``-`` exits 1 before pytest starts, even though it resolves under the working
+        """A target starting with ``-`` or ``@`` exits 1 before pytest starts, even though it resolves under the working
         directory.
 
         ``Path("-p")`` resolves to ``<cwd>/-p``, so the containment check alone passed it straight into pytest's argv.
+        Pytest replaces ``@args.txt`` with the lines of that file, so a path outside the project passed unchecked.
         """
         with pytest.raises(SystemExit) as exc:
             pytest_gate.main(["pytest", target])

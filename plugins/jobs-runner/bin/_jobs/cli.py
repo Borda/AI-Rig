@@ -39,17 +39,17 @@ from .drivers import DRIVERS, Runner, make, run_cli
 from .model import PRICE_SLACK, JobsError, Refused, deadline_of, new_name, plain
 from .remote.supervisor import CREDENTIAL_NAME, URL_PASSWORD, value_parts
 
-#: Longest one call spends before it stops waiting. The host kills a foreground command at 600 s; the rest is
-#: left for the teardown.
 #: Largest script file read; the approval question holds far less, but a file is refused before it is read.
 MAX_SCRIPT_FILE = 64 * 1024
+#: Longest one call spends before it stops waiting. The host kills a foreground command at 600 s; the rest is
+#: left for the teardown.
 CALL_BUDGET_S = 360
 #: Every provider request of one launch or wait is over by then, teardown included: the research wrapper kills
 #: the call at 560 s and the host at 600 s.
 CALL_LIMIT_S = 520
-#: Longest a launch waits for the watchdog to say that it runs.
 #: Most lines of a saved log one command prints.
 LOG_TAIL = 200
+#: Longest a launch waits for the watchdog to say that it runs.
 WATCHDOG_READY_S = 15
 #: Seconds a starting watchdog waits for its lock, which a command may hold for an instant.
 WATCHDOG_LOCK_WAIT_S = 5.0
@@ -155,12 +155,6 @@ def _script(ctx: Context, path: str) -> tuple[str, str]:
     return found.relative_to(ctx.checkout).as_posix(), found.read_text(encoding="utf-8")
 
 
-def _emit_quietly(lines: Sequence[str]) -> None:
-    """Print what a teardown said, when the output itself may be what failed."""
-    with contextlib.suppress(OSError):
-        _emit(*lines)
-
-
 def _path_shaped(value: str, os_name: str) -> bool:
     r"""Say whether a value is written like an absolute, home or current-folder path of the given system.
 
@@ -263,16 +257,16 @@ def _quote(args: argparse.Namespace, ctx: Context) -> None:
         keep_warm_s=args.keep_warm,
         session_usd=args.session_usd,
         session=_session(ctx),
+        session_marks=grants.marks(ctx.base, _session(ctx), args.provider),
     )
     request = campaign.build(scope, driver, ctx.base, ctx.checkout, ctx.clock.now())
     if request["balance_unknown"]:
         _emit("BALANCE=unknown")
-    question = ctx.base / "requests" / f"{request['id']}.question.txt"
     _emit(
         f"REQUEST={request['id']}",
         f"WORST_USD={campaign.rounded_up(request['runs'] * request['worst_usd'])}",
         f"RUNS={request['runs']}",
-        f"QUESTION={question}",
+        f"QUESTION={campaign.question_path(ctx.base, request['id'])}",
         # A new total is always the user's to give.
         *(["NEXT=ask"] if args.session_usd else _asks_or_not(ctx, args.provider, _within(ctx, request))),
     )
@@ -332,7 +326,7 @@ def _next(args: argparse.Namespace, ctx: Context) -> None:
         command=args.command, script=args.script, fetch=args.fetch, image="", gpu="", secret=None, upload=None
     )
     request = warm.build(ctx.base, ctx.checkout, entry, _commands(given, ctx), args.fetch or [], ctx.clock.now())
-    question = ctx.base / "requests" / f"{request['id']}.question.txt"
+    question = campaign.question_path(ctx.base, request["id"])
     then = _asks_or_not(ctx, entry["provider"], _on_machine(ctx, entry, request))
     _emit(f"REQUEST={request['id']}", f"JOB={request['on']}", f"QUESTION={question}", *then)
 
@@ -424,11 +418,6 @@ def _watchdog(provider: str, name: str) -> list[str]:
     return [sys.executable, "-I", script, "expire", name, "--provider", provider]
 
 
-def _ready(ctx: Context, name: str) -> Path:
-    """Return the file a job's watchdog writes once it runs."""
-    return lifecycle.heartbeat_path(ctx.base, name)
-
-
 def _spawn_watchdog(ctx: Context, provider: str, name: str) -> None:
     """Start one job's watchdog as a process that outlives this one."""
     argv = _watchdog(provider, name)
@@ -499,7 +488,7 @@ def _watch(ctx: Context, provider: str, name: str) -> None:
         # It is the only bound on a machine that never starts, so without it nothing is rented.
         raise Refused(f"the local watchdog cannot start, nothing was launched: {error}") from error
     until = ctx.clock.now() + WATCHDOG_READY_S
-    while not _ready(ctx, name).is_file():
+    while not lifecycle.heartbeat_path(ctx.base, name).is_file():
         if ctx.clock.now() >= until:
             log = ctx.base / "watchdog.log"
             raise Refused(f"the local watchdog did not start, nothing was launched; see {log}")
@@ -528,22 +517,13 @@ def _before_create(
     _watch(ctx, provider, name)
 
 
-def _launch(args: argparse.Namespace, ctx: Context) -> int:
-    further = warm.load(ctx.base, args.request, ctx.checkout)
-    if further is not None:
-        return _continue(args, ctx, further)
-    # Counted from the start: packing and pricing use this call's time too.
-    started = ctx.clock.now()
-    request, archive = campaign.load(ctx.base, args.request, ctx.checkout)
-    offers = bool(request.get("session_usd"))
-    whole, grant = _approved(
-        ctx, request["provider"], campaign.question(request), _one_launch(ctx, request), offers=offers
-    )
-    # The jobs of the question itself count toward the total it named, also once the approval of later ones has ended.
-    counted = request if whole else grant
-    own = whole and request["session"] == _session(ctx)
-    later = bool(grant) or (own and not grants.ended(ctx.base, request, started))
-    driver = replace(make(request["provider"], ctx.run), now=ctx.clock.now, until=started + CALL_LIMIT_S)
+def _as_quoted(ctx: Context, request: dict[str, Any], until: float) -> Any:
+    """Return the driver a launch uses, pinned to one profile, once price, scope, terms and account are still as quoted.
+
+    Raises:
+        JobsError: One of them differs from what the user approved, or cannot be read now.
+    """
+    driver = _budgeted(ctx, request["provider"], until)
     # The question names the default image by the stored text, so that text must still be the driver's.
     if not request["image"] and request.get("default_image") != driver.default_image:
         raise JobsError("the default image differs from the one quoted; run quote again", "APPROVAL=changed")
@@ -574,10 +554,29 @@ def _launch(args: argparse.Namespace, ctx: Context) -> int:
         raise JobsError(
             "the account this provider is signed in to differs from the quoted one; run quote again", "REFUSED=account"
         )
+    return driver
+
+
+def _launch(args: argparse.Namespace, ctx: Context) -> int:
+    further = warm.load(ctx.base, args.request, ctx.checkout)
+    if further is not None:
+        return _continue(args, ctx, further)
+    # Counted from the start: packing and pricing use this call's time too.
+    started = ctx.clock.now()
+    request, archive = campaign.load(ctx.base, args.request, ctx.checkout)
+    offers = bool(request.get("session_usd"))
+    whole, grant = _approved(
+        ctx, request["provider"], campaign.question(request), _one_launch(ctx, request), offers=offers
+    )
+    # The jobs of the question itself count toward the total it named, also once the approval of later ones has ended.
+    counted = request if whole else grant
+    own = whole and request["session"] == _session(ctx)
+    later = bool(grant) or (own and not grants.ended(ctx.base, request, started))
+    driver = _as_quoted(ctx, request, started + CALL_LIMIT_S)
     if args.job is not None and args.job < 1:
         raise JobsError("--job counts the commands of the request from 1")
     job = args.job or 0
-    if job and not 1 <= job <= len(request["jobs"]):
+    if job > len(request["jobs"]):
         raise JobsError(f"this request has commands 1 to {len(request['jobs'])}")
     number, spec = None, None
     try:
@@ -630,7 +629,7 @@ def _launch(args: argparse.Namespace, ctx: Context) -> int:
                 # A release line here would be about some other job.
                 raise Refused(str(error), *error.lines, *kept) from error
             # The gate may have printed the release of another job; this launch itself holds nothing.
-            _emit_quietly(["RELEASE=none-held", *kept])
+            _emit("RELEASE=none-held", *kept)
             raise
         # The lines of the failure, the stop command among them, matter more than this marker.
         with contextlib.suppress(OSError):
@@ -652,7 +651,7 @@ def _launch(args: argparse.Namespace, ctx: Context) -> int:
         )
     except BaseException:
         outcome = lifecycle.teardown(ctx.base, driver, entry, "interrupted", ctx.clock)
-        _emit_quietly([f"JOB={entry['name']}", *outcome.lines])
+        _emit(f"JOB={entry['name']}", *outcome.lines)
         raise
     # The create already used part of this call's time.
     left = max(0.0, CALL_BUDGET_S - (ctx.clock.now() - started))
@@ -680,7 +679,7 @@ def _expire(args: argparse.Namespace, ctx: Context) -> int:
         # A home folder that takes no locks still needs the bound; only its early death then goes unnoticed.
         pass
     try:
-        ready = _ready(ctx, args.job)
+        ready = lifecycle.heartbeat_path(ctx.base, args.job)
         ready.parent.mkdir(parents=True, exist_ok=True)
         ready.touch()
         return _watched(args, ctx)
@@ -751,10 +750,9 @@ def _ended_result(ctx: Context, job: str) -> int | None:
     lines = record.get("result_lines") if record else None
     if not lines:
         return None
-    shown = [line if line.isprintable() else plain(line) for line in lines[:40]]
     # The lines of a machine kept warm name the request of its last experiment themselves.
     asked = [f"REQUEST={record['request']}"] if record.get("request") and not record.get("warm_s") else []
-    _emit(*asked, f"JOB={job}", *shown, "RELEASE=verified")
+    _emit(*asked, f"JOB={job}", *lifecycle.stored_lines(lines), "RELEASE=verified")
     return 0 if lifecycle.stored_code(lines) == 0 else 1
 
 
@@ -771,8 +769,7 @@ def _wait(args: argparse.Namespace, ctx: Context) -> int:
         if reported is None:
             raise
         return reported
-    until = ctx.clock.now() + CALL_LIMIT_S
-    driver = replace(make(entry["provider"], ctx.run), now=ctx.clock.now, until=until)
+    driver = _budgeted(ctx, entry["provider"], ctx.clock.now() + CALL_LIMIT_S)
     wait_s = min(args.wait_seconds, CALL_BUDGET_S)
     ctx.owned[:] = [(driver, entry)]
     if entry.get("request") and not entry.get("warm_s"):
@@ -1015,7 +1012,7 @@ def _revoke(args: argparse.Namespace, ctx: Context) -> int:
 
 def _question(args: argparse.Namespace, ctx: Context) -> int:
     """Print a request's approval question byte for byte: it is kept outside the checkout."""
-    path = ctx.base / "requests" / f"{args.request}.question.txt"
+    path = campaign.question_path(ctx.base, args.request)
     if not args.request.isalnum() or not path.is_file():
         raise JobsError("no such request; run quote again", "APPROVAL=missing")
     # The stored bytes as they are: text mode would change line ends and fail on a narrow console code page.
@@ -1031,7 +1028,7 @@ def _log(args: argparse.Namespace, ctx: Context) -> int:
     # One experiment of a machine kept warm has a file of its own, named by the job and its number.
     if not ledger.valid_name(name) or (args.job != name and not re.fullmatch(r"[1-9][0-9]{0,5}", number)):
         raise JobsError("not a job of this plugin")
-    path = ctx.base / "logs" / f"{args.job}.log"
+    path = lifecycle.log_path(ctx.base, args.job)
     if not path.is_file():
         raise JobsError(f"no saved output for {args.job}")
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -1291,7 +1288,7 @@ def _stop_owned(ctx: Context) -> None:
                 continue
             driver = _budgeted(ctx, current["provider"], ctx.clock.now() + CALL_LIMIT_S)
         outcome = lifecycle.teardown(ctx.base, driver, {**entry, **current}, "interrupted", ctx.clock)
-        _emit_quietly([f"JOB={entry['name']}", *outcome.lines])
+        _emit(f"JOB={entry['name']}", *outcome.lines)
 
 
 def _dispatch(argv: Sequence[str], ctx: Context, log: journal.Journal) -> int:

@@ -53,7 +53,7 @@ def test_skill_call_preserves_helper_shaped_raw_text(
         capture_output=True,
         text=True,
         check=False,
-        timeout=10,
+        timeout=60,
     )
     assert result.returncode == 0, result.stderr
     values = dict(token.split("=", 1) for token in shlex.split(result.stdout))

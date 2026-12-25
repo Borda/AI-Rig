@@ -23,6 +23,8 @@ from .registry import (
     _report,
     _save_if_current,
     _scan_kept,
+    _skipped_lines,
+    _switch_lines,
     _uncounted_scan,
     _write_failure,
 )
@@ -34,7 +36,7 @@ from .release import (
     _release_recorded_under,
     release_state,
 )
-from .text import _field_text, visible_name
+from .text import _field_text
 
 
 def _cleanup_failure(ctx: Ctx) -> tuple[Fail, list[str]]:
@@ -193,7 +195,7 @@ def cmd_orphans(ctx: Ctx, args: argparse.Namespace) -> Exit:
     auth = _shown_auth(ctx.host)
     entries, skipped = _entries(ctx)
     warnings = _dismiss(ctx, entries, args.dismiss)
-    skipped_named = [f"REGISTRY_SKIPPED={visible_name(name)}" for name in skipped]
+    skipped_named = _skipped_lines(skipped)
     live = _live_or_unreadable(ctx, entries, skipped_named)
     # The registry names only what this helper recorded; the check line lists every assignment of the account.
     skipped_lines = [*skipped_named, _stop_line(None, auth)]
@@ -210,6 +212,6 @@ def cmd_orphans(ctx: Ctx, args: argparse.Namespace) -> Exit:
     count = len(skipped) + _held_count(entries, live)
     if not listing.counted:
         raise _uncounted_scan(ctx, listing, f"orphans ({count} records kept)", [*report, *skipped_lines, *warnings])
-    switched = _account_lines(ctx.host) if any(listing.shows_switch(entry.account) for entry in entries) else []
+    switched = _switch_lines(ctx, entries, listing)
     _emit(ctx.host, f"ORPHANS={count}", *report, *skipped_lines, *warnings, *unsaved, *switched)
     return Exit.OK

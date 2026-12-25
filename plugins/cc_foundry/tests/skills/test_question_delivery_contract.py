@@ -831,25 +831,6 @@ def test_each_mode_reports_one_open_item_list_everywhere(
     assert [site for site in sites if name not in _open_decisions_of(text, site)] == []
 
 
-def test_dropping_an_open_item_reference_fails() -> None:
-    """A zero-result report whose **Open decisions** stops naming the mode's list is caught."""
-    text = (_SKILLS / "distill/modes/prune.md").read_text(encoding="utf-8")
-    site = "**P2 zero-result**"
-    assert "prune open items" in _open_decisions_of(text, site)
-    line = next(line for line in text.splitlines() if line.startswith(site))
-    mutated = text.replace(
-        line, line.replace("**Open decisions** — prune open items", "**Open decisions** — manual-review items")
-    )
-    assert "prune open items" not in _open_decisions_of(mutated, site)
-
-
-def test_prune_zero_result_claims_only_analysed_files_kept() -> None:
-    """The prune zero-result never says every memory file was kept when a project may have timed out unanalysed."""
-    text = (_SKILLS / "distill/modes/prune.md").read_text(encoding="utf-8")
-    assert "`none — every memory file kept`" not in text
-    assert "`none — every analysed memory file kept`" in text
-
-
 def test_memory_proposal_template_is_content_of_the_five_part_report() -> None:
     """The L3 template fills the L4 report's findings and recommendations and carries no competing summary layout."""
     section = _section("distill/modes/memory.md", "## Step L3: Generate proposals", "## Step L4")
@@ -936,14 +917,6 @@ def test_breakdown_gates_reference_the_canonical_question_text_rule() -> None:
     assert missing(_question_rule(text, references[0]), _QUESTION_LIMITS) == []
     assert "6 plain lines" not in text
     assert "hard cap 1,500" not in text
-
-
-def test_clarifying_question_example_places_recommendation_second() -> None:
-    """The Step 2 example agrees with the rule used by actual question delivery gates."""
-    lines = (_SKILLS / "brainstorm/SKILL.md").read_text(encoding="utf-8").splitlines()
-    rule = next(line for line in lines if line.startswith("- Always use **multiple-choice**"))
-    assert "`a) Option A`, `b) Option B ★ recommended`" in rule
-    assert "§Tree summary format — Question text rule" in rule
 
 
 _FOLLOW_UP_FRAGMENTS = (

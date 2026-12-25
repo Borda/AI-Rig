@@ -320,15 +320,8 @@ def _save_scope(output: Path, target: str, diff_files: list[str], base: str | No
         temporary.unlink()
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Print the review target, the diff context, and any non-Python warnings.
-
-    Args:
-        argv: Optional argv override (defaults to ``sys.argv[1:]``).
-
-    Returns:
-        ``0`` for a reviewable Python target, ``1`` when the path is missing or holds no Python file.
-    """
+def _parse_args(argv: list[str] | None) -> argparse.Namespace:
+    """Parse the command line, exiting 2 on a ``--head`` that is not a full Git object ID."""
     parser = argparse.ArgumentParser(
         prog="resolve_review_target.py",
         description="Resolve a review target and its changed Python files.",
@@ -343,10 +336,41 @@ def main(argv: list[str] | None = None) -> int:
         help="Diff mode reads committed state only (branch commits since the default branch) — for a fresh worktree.",
     )
     args = parser.parse_args(argv)
-
-    review_args = args.review_args.strip()
     if args.head != "HEAD" and not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", args.head):
         parser.error("--head must be a full Git object ID")
+    return args
+
+
+def _describe_range(head: str, base: str | None, ref: str, committed: bool) -> str:
+    """Name what a diff review covers, for the ``Reviewing:`` line; no ``base`` means the plain working-tree diff.
+
+    Examples:
+        >>> _describe_range("HEAD", None, "", False)
+        'working-tree diff'
+        >>> _describe_range("HEAD", "0123456789abcdef", "refs/heads/main", False)
+        'branch commits since refs/heads/main (0123456789ab..HEAD) + uncommitted changes'
+        >>> _describe_range("HEAD", "HEAD~1", "", True)
+        'last commit (HEAD~1..HEAD)'
+    """
+    if not base:
+        return "working-tree diff"
+    if committed and base == f"{head}~1":
+        return "last commit (HEAD~1..HEAD)"
+    span = f"branch commits since {ref} ({base[:12]}..{head if head == 'HEAD' else head[:12]})"
+    return span if committed else f"{span} + uncommitted changes"
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Print the review target, the diff context, and any non-Python warnings.
+
+    Args:
+        argv: Optional argv override (defaults to ``sys.argv[1:]``).
+
+    Returns:
+        ``0`` for a reviewable Python target, ``1`` when the path is missing or holds no Python file.
+    """
+    args = _parse_args(argv)
+    review_args = args.review_args.strip()
     # Only the implicit diff needs a branch baseline; a named path is reviewed whatever the history looks like.
     # An all-zero head is the caller's marker for no Git history at all.
     branch = None
@@ -368,13 +392,7 @@ def main(argv: list[str] | None = None) -> int:
     if diff_mode:
         print("\n".join(diff_files))
         py_count = sum(1 for f in diff_files if f.endswith(".py"))
-        source = "working-tree diff"
-        if base:
-            end = args.head if args.head == "HEAD" else args.head[:12]
-            span = f"branch commits since {branch.ref} ({base[:12]}..{end})"
-            source = f"{span} + uncommitted changes"
-            if args.committed:
-                source = "last commit (HEAD~1..HEAD)" if base == f"{args.head}~1" else span
+        source = _describe_range(args.head, base, branch.ref if branch else "", args.committed)
         print(f"Reviewing: {source} ({py_count} Python files)")
         has_python = py_count > 0
     elif not Path(review_args).exists():

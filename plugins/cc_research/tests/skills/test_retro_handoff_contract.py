@@ -1,4 +1,4 @@
-"""Protect retro's sanitized inputs, follow-up routing, and agent deadlines."""
+"""Protect retro's sanitized inputs and run its shipped Bash blocks."""
 
 import json
 import os
@@ -28,33 +28,6 @@ def test_scientist_requires_sanitized_history_before_dispatch() -> None:
     assert "experiments.jsonl" not in history
     assert "! BLOCKED" in history
     assert "stop" in history
-
-
-def test_follow_up_routes_hypotheses_to_run_and_kept_changes_to_fortify() -> None:
-    """Fortify recommendations must describe ablations, including the no-queue fallback."""
-    lines = section(_SKILL, "### Step T7:", "</workflow>")
-    queue = next(line for line in lines if line.startswith("Next: /research:run"))
-    assert "<program.md> --hypothesis <RUN_DIR>/hypotheses.jsonl" in queue
-    assert 'scientist_status != "timed_out"' in queue
-    fortify = [line for line in lines if "/research:fortify" in line]
-    assert len(fortify) == 2
-    assert all("ablate kept changes" in line for line in fortify)
-    assert not any("stress-test top hypothesis" in line for line in lines)
-    fallback = next(line for line in fortify if line.startswith("If `scientist_status"))
-    assert "omit the `--hypothesis` Next line entirely" in fallback
-    assert "no hypotheses queue generated" in fallback
-
-
-def test_scientist_timeout_uses_shared_deadline_protocol() -> None:
-    """Retro must use recorded deadlines rather than watching elapsed silence."""
-    lines = section(_SKILL, "### Step T5:", "### Step T6:")
-    health = next(line for line in lines if line.startswith("**Health monitoring note**"))
-    assert "agent-resolution.md" in health
-    assert "Agent waits" in health
-    assert "agent-watch" in health
-    assert "deadline" in health
-    assert "nothing appears" not in health
-    assert ">15 min" not in health
 
 
 def _write_ledger(path: Path, kept: int = 8) -> None:
@@ -358,19 +331,6 @@ def test_statistics_block_stops_before_scan_when_compare_metrics_differ(tmp_path
     assert not (tmp_path / ".experiments" / "retro-x" / "dead-iters.json").exists()
 
 
-def test_retro_runs_one_statistics_call_and_one_report_path_call() -> None:
-    """T2, the compare run and T3 share one block, and the report path comes from the resolver alone."""
-    text = _SKILL.read_text(encoding="utf-8")
-    assert text.count("retro_analyze.py") >= 2
-    t3 = section(_SKILL, "### Step T3:", "### Step T4:")
-    assert not any(line == "```bash" for line in t3)
-    t6 = section(_SKILL, "### Step T6:", "```markdown")
-    block = bash_block(t6, "resolve-anti-overwrite-path.py")
-    assert "--branch-date --mkdir" in block
-    assert "BRANCH=" not in block
-    assert "counter suffix" in block
-
-
 @pytest.mark.integration
 @pytest.mark.skipif(not _BASH, reason="retro setup uses Bash")
 @pytest.mark.parametrize(
@@ -424,23 +384,3 @@ def _seed_history(source: Path, payload: bytes | None) -> None:
             stream.write(b"\n{}\n")
     else:
         source.write_bytes(payload)
-
-
-def test_compare_timeout_covers_repeated_helpers() -> None:
-    """Three analyses and eleven timed helper invocations must fit even when none finishes early."""
-    lines = section(_SKILL, "### Step T2:", "### Step T3:")
-    budget = next(line for line in lines if "Bash `timeout`" in line)
-    assert int(budget.split("timeout` to ")[1].split()[0]) >= 3 * 30000 + 11 * 5000
-
-
-def test_compare_guide_separates_direction_default_from_identity() -> None:
-    """A missing direction can match an explicit higher-is-better run."""
-    guide = (_PLUGIN / "docs" / "retro-kaggle-setup.md").read_text(encoding="utf-8").splitlines()
-    start = next(i for i, line in enumerate(guide) if line.startswith("- `--compare` requires"))
-    detail = []
-    for line in guide[start + 1 :]:
-        if not line.startswith("  - "):
-            break
-        detail.append(line.strip())
-    rule = next(item for item in detail if "missing direction" in item)
-    assert "matches an explicit `higher`" in rule

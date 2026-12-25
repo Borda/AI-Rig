@@ -90,9 +90,8 @@ _FRAGMENT_BUCKET: Final = {
     "breaking": "changed",
     "change": "changed",
 }
-#: Changelog bucket of each entry kind, and the reverse.
+#: Changelog buckets an entry can fall into.
 _BUCKETS: Final = ("added", "changed", "fixed")
-_KIND_OF_BUCKET: Final = {"added": "feature", "changed": "change", "fixed": "fix"}
 #: Name of the pseudo-release holding entries not yet tagged.
 UNRELEASED: Final = "unreleased"
 #: Link confidence per ladder rung; text and heuristic values are caps.

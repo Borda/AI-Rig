@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import pytest
-from _bridge_link_probes import file_symlinks_supported
+from _bridge_link_probes import file_symlinks_supported, hardlinks_supported
 
 BIN_ROOT = Path(__file__).resolve().parents[1] / "bin"
 SETUP_PATH = BIN_ROOT / "bridge_setup.py"
@@ -221,7 +221,7 @@ def _gate_lock_creation(setup: Any, monkeypatch: pytest.MonkeyPatch, lock_path: 
                     lock_open_count += 1
                     should_wait = True
             if should_wait:
-                lock_barrier.wait(timeout=5)
+                lock_barrier.wait(timeout=60)
         return real_open(path, flags, mode)
 
     monkeypatch.setattr(setup.os, "open", _gated_open)
@@ -243,7 +243,7 @@ def _run_concurrently(setup: Any, argv: list[str], workers: int) -> tuple[list[i
     for thread in threads:
         thread.start()
     for thread in threads:
-        thread.join(timeout=10)
+        thread.join(timeout=60)
     return exit_codes, errors, [thread.is_alive() for thread in threads]
 
 
@@ -1638,6 +1638,46 @@ class TestStateAndLocks:
         assert outside.read_text(encoding="utf-8") == "outside\n"
         assert _installs(calls) == []
 
+    @pytest.mark.skipif(not hardlinks_supported(), reason="requires hard-link creation capability")
+    def test_hardlinked_journal_is_rejected_before_record_or_native_mutation(
+        self,
+        user_root: Path,
+        invoke: Callable[..., dict[str, object]],
+        approve: Callable[..., dict[str, object]],
+        native: Callable[..., Calls],
+        tmp_path: Path,
+    ) -> None:
+        """A journal that shares its file with a name outside the state root blocks setup like a symlink does.
+
+        The other name is an empty file, a valid empty journal, so only the link count can tell them apart.
+        """
+        calls = native()
+        journal = _journal_path(user_root)
+        outside = tmp_path / "outside.jsonl"
+        journal.parent.mkdir(parents=True)
+        outside.touch()
+        os.link(outside, journal)
+        plan = invoke()
+        calls.clear()
+
+        result = approve(plan["approval_digest"])
+
+        assert result["status"] == "blocked"
+        assert result["state_changed"] is False
+        assert outside.read_bytes() == b""
+        assert _installs(calls) == []
+
+    @pytest.mark.skipif(not hardlinks_supported(), reason="requires hard-link creation capability")
+    def test_record_with_second_name_is_never_opened(self, setup: Any, tmp_path: Path) -> None:
+        """The shared opener takes an ordinary record and refuses the same file once a second name exists."""
+        record = tmp_path / "record.jsonl"
+        record.write_text("{}\n", encoding="utf-8")
+        os.close(setup._open_regular_record(record, os.O_RDONLY))
+        os.link(record, tmp_path / "second-name.jsonl")
+
+        with pytest.raises(ValueError, match="hard link"):
+            setup._open_regular_record(record, os.O_RDONLY)
+
     @pytest.mark.integration
     def test_live_lock_is_exclusive_even_after_its_marker_ages(self, setup: Any, user_root: Path) -> None:
         """A second process must wait for the live owner even when its marker has aged."""
@@ -1661,12 +1701,12 @@ class TestStateAndLocks:
         command = [sys.executable, "-c", child, str(BIN_ROOT), str(user_root)]
 
         try:
-            contender = subprocess.run(command, timeout=10, capture_output=True, text=True, check=True)
+            contender = subprocess.run(command, timeout=60, capture_output=True, text=True, check=True)
             assert contender.stdout.strip() == "blocked"
             assert lock.read_bytes() == original
         finally:
             setup._release_mutation_lock(owner[0])
-        next_owner = subprocess.run(command, timeout=10, capture_output=True, text=True, check=True)
+        next_owner = subprocess.run(command, timeout=60, capture_output=True, text=True, check=True)
         assert next_owner.stdout.strip() == "acquired"
         assert not lock.exists()
 

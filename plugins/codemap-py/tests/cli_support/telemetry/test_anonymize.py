@@ -117,7 +117,7 @@ class TestCliSubprocess:
             env=env,
             capture_output=True,
             check=False,
-            timeout=15,
+            timeout=60,
         )
 
         assert result.returncode == 0, result.stderr

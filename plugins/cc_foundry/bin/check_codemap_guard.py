@@ -239,11 +239,14 @@ def guard_lines(path: Path) -> list[tuple[int, str]]:
         path: File to inspect.
 
     Returns:
-        One entry per matching line; empty when the file uses the provider CLI instead.
+        One entry per matching line; empty when the file uses the provider CLI instead or was deleted since listing.
+
+    Raises:
+        OSError: The file exists but cannot be read.
     """
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
+    except FileNotFoundError:
         return []
     return [(n, line) for n, line in enumerate(text.splitlines(), 1) if SIGNATURE.search(line)]
 
@@ -282,7 +285,7 @@ def invariant_findings(rel: str, guard: Guard, hits: list[tuple[int, str]]) -> l
 
 
 def check(root: Path) -> list[str]:
-    """Return every finding: unregistered copies, stale entries, invariant violations.
+    """Return every finding: unregistered copies, stale entries, invariant violations, unreadable files.
 
     Args:
         root: Repository root.
@@ -295,10 +298,15 @@ def check(root: Path) -> list[str]:
     seen: set[str] = set()
 
     for path in scan_files(root):
-        hits = guard_lines(path)
+        rel = path.relative_to(root).as_posix()
+        try:
+            hits = guard_lines(path)
+        except OSError as error:
+            findings.append(f"{rel}: cannot read — {error}")
+            seen.add(rel)  # nobody can tell whether its registry entry is stale
+            continue
         if not hits:
             continue
-        rel = path.relative_to(root).as_posix()
         if rel in manifested:
             continue
         guard = REGISTRY.get(rel)

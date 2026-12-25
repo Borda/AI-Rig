@@ -1,17 +1,11 @@
-"""Hold the always-loaded foundry rule set to a byte budget and keep every moved obligation reachable.
+"""Keep each foundry rule in the load scope it was given, and every moved detail file reachable.
 
 Claude Code loads a rule file at session start when its ``paths`` frontmatter is absent or matches everything (``**`` or
 ``**/*``); any narrower glob loads on the first Read, Edit or Write of a matching file. Every always-loaded byte is re-
-read on every turn, so the eager set is the cost line, and a section added to it silently taxes every session. The
-budget below pins that set. A rule that only matters while touching one kind of file belongs behind a narrower ``paths``
-glob (``rules/markdown.md``, the repository's own ``.claude/rules/foundry-config.md``) or in ``rules/_full/`` behind a
-trigger line. A rule that only matters during one activity is injected by ``hooks/rule-inject.js`` after the first call
-of that activity runs (``rules/agent-spawn.md`` on ``Agent()``, ``rules/git-commit.md`` on a commit-creating git call)
-and must stay out of the eager set, or it would load twice.
-
-Raise ``EAGER_BUDGET_BYTES`` only deliberately: the new always-on text must justify per-turn cost across every session,
-and the same change should say why a lazy home does not fit. Lower it when a section moves out, so the pin keeps
-tracking reality and the next addition is judged against the real total rather than slack.
+read on every turn, so a rule joins that eager set by decision, never by a missing key. A rule that only matters during
+one activity is injected by ``hooks/rule-inject.js`` after the first call of that activity runs (``rules/agent-
+spawn.md`` on ``Agent()``, ``rules/git-commit.md`` on a commit-creating git call) and must stay out of the eager set, or
+it would load twice. The byte budget of the eager set is the ``check-instruction-byte-budget`` pre-commit hook.
 """
 
 from __future__ import annotations

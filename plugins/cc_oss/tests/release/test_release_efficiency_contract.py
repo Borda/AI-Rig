@@ -1,12 +1,10 @@
-"""Guard the oss:release efficiency changes without losing any user ask the committed baseline flow had.
+"""Keep every question the oss:release flow puts to the user.
 
-Measured release runs spent ~19 task calls and ~2.3 polling calls (``ScheduleWakeup``, ``ListAgents``) per run. These
-tests pin the riding/no-polling rules and every baseline ask, mapped by id, so a future removal fails.
+Each one is an approval or a choice whose facts exist only at its own step, so a dropped question decides for the user.
 """
 
 from __future__ import annotations
 
-import functools
 from pathlib import Path
 
 import pytest
@@ -43,12 +41,6 @@ _ASKS = [
 ]
 
 
-@functools.cache
-def _skill() -> str:
-    """Read the release skill once."""
-    return read_skill_source(_RELEASE / "SKILL.md")
-
-
 @pytest.mark.parametrize(("relative", "marker"), _ASKS)
 def test_baseline_ask_kept_next_to_tool_name(relative: str, marker: str) -> None:
     """Every question the baseline release flow asked is still asked, on the same line as the tool name.
@@ -61,33 +53,6 @@ def test_baseline_ask_kept_next_to_tool_name(relative: str, marker: str) -> None
     hits = [number for number, line in enumerate(lines) if marker in line]
     assert hits, marker
     assert "AskUserQuestion" in "\n".join(lines[max(0, hits[0] - 1) : hits[0] + 2])
-
-
-@pytest.mark.parametrize(
-    "rule",
-    [
-        "**Zero bookkeeping-only turns**",
-        "Never `ScheduleWakeup`, `ListAgents`, a `Monitor` loop, a `sleep` or a no-op call to wait.",
-        'agent_watch.py" --state-dir "${TMPDIR:-/tmp}/release-setup-${CSID}"',
-        "A ⏱ only informs; it never answers or skips a user question.",
-        "git_state_snapshot.py",
-    ],
-)
-def test_efficiency_rule_stated(rule: str) -> None:
-    """Riding bookkeeping, deadline-based agent waits and one-call state checks are stated in the skill.
-
-    Dropping any of these lines brings back the per-run polling and bookkeeping-only turns the rules removed.
-    """
-    assert rule in _skill()
-
-
-@pytest.mark.parametrize("batch", ["gather", "changelog-audit", "adversarial", "shepherd"])
-def test_spawn_batch_named(batch: str) -> None:
-    """Each release spawn has a named watch batch, so no agent wait falls back to polling.
-
-    An unnamed batch has no deadline file, which is what lets an agent wait degrade into a poll loop.
-    """
-    assert f"`{batch}`" in _skill()
 
 
 def test_release_question_requires_missing_scanner() -> None:

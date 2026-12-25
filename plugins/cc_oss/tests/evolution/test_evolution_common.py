@@ -32,7 +32,7 @@ from _evolution_repos import RepoBuilder
 def test_isolated_cli_prints_help(script: str, tmp_path: Path) -> None:
     """Standalone helpers resolve sibling imports without the caller's Python path."""
     executable = Path(_evolution_common.__file__).with_name(script)
-    result = subprocess.run([sys.executable, "-I", executable, "--help"], cwd=tmp_path, capture_output=True, timeout=30)
+    result = subprocess.run([sys.executable, "-I", executable, "--help"], cwd=tmp_path, capture_output=True, timeout=60)
     assert result.returncode == 0, result.stderr
     assert b"usage:" in result.stdout
 

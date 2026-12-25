@@ -575,7 +575,7 @@ def _warn_fold_orphans(orphans: list[dict]) -> None:
 def _git_head(cwd: Path) -> str:
     """Return the checkout's current commit, or ``""`` when git cannot tell."""
     try:
-        out = run_bounded(program_command("git", ["rev-parse", "HEAD"]), cwd=cwd, timeout=10)
+        out = run_bounded(program_command("git", ["rev-parse", "HEAD"]), cwd=cwd, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return ""
     return out.stdout.decode("utf-8").strip() if out.returncode == 0 else ""
@@ -607,7 +607,7 @@ def recheck_verdicts(items: list[dict], review_head: str, current_head: str) -> 
                 and PurePosixPath(verify_file).is_absolute()
                 and not PureWindowsPath(verify_file).is_absolute()
             ):
-                converted = run_bounded(program_command("cygpath", ["-w", verify_file]), timeout=5)
+                converted = run_bounded(program_command("cygpath", ["-w", verify_file]), timeout=30)
                 converted.check_returncode()
                 verify_path = Path(converted.stdout.decode("utf-8").strip())
             if verify_path.is_file():

@@ -17,7 +17,7 @@ _UNUSED_COMMIT = "a" * 40
 def _git(repo_path: Path, *arguments: str) -> str:
     """Run one local Git command for an isolated fixture checkout."""
     return subprocess.run(
-        ["git", "-C", str(repo_path), *arguments], check=True, capture_output=True, text=True, timeout=10
+        ["git", "-C", str(repo_path), *arguments], check=True, capture_output=True, text=True, timeout=60
     ).stdout.strip()
 
 

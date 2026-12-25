@@ -155,16 +155,6 @@ _ENV_REFERENCE = re.compile(r"\$\{[A-Z0-9_]+\}")
 _OPTION_CAUSES = {"route": "index-routing", "include": "requirement-include", "editable": "direct-reference"}
 
 
-def _logical_lines(text: str) -> list[str]:
-    r"""Return a requirements file's logical lines as pip reads them: continuations joined, comments dropped.
-
-    Examples:
-        >>> _logical_lines("requests==2.32.3 \\\n    --hash=sha256:aa\n# note\nidna==3.7  # pinned\n")
-        ['requests==2.32.3     --hash=sha256:aa', 'idna==3.7']
-    """
-    return env_plan.logical_lines(text)
-
-
 def _line_options(line: str) -> list[tuple[str, str, str]]:
     """Read canonical pip option names, classes and values from one option line.
 
@@ -190,7 +180,7 @@ def _requirement_lines(text: str | None, receipt: dict) -> tuple[list[str], set[
     if text is None:  # the shared decoder refused the file's encoding
         receipt["skipped"].append({"requirement": "unmodeled requirements input", "cause": "index-routing"})
         return requirements, sources, True
-    for line in _logical_lines(text):
+    for line in env_plan.logical_lines(text):
         if _ENV_REFERENCE.search(line):
             receipt["skipped"].append({"requirement": "unresolved requirements variable", "cause": "index-routing"})
             routed = True
@@ -386,8 +376,8 @@ def _unmodeled_project_config(repo: Path) -> bool:
     if any((repo / name).exists() or (repo / name).is_symlink() for name in _UNMODELED_INSTALLER_FILES):
         return True
     automation = (repo / name for name in (".github", ".circleci", ".buildkite", "ci", "scripts"))
-    scripts = (path for directory in automation for path in directory.rglob("*"))
-    for path in chain(repo.iterdir(), scripts):
+    scripts = (path for directory in automation for path in sorted(directory.rglob("*")))
+    for path in chain(sorted(repo.iterdir()), scripts):
         root_entrypoint = path.parent == repo and path.name.lower() in _ROOT_INSTALLER_SCRIPTS
         if not root_entrypoint and path.suffix.lower() not in _INSTALLER_SCRIPT_SUFFIXES:
             continue
@@ -450,11 +440,6 @@ def _interpreter_identity(python: str, timeout: float) -> list[object]:
     return list(astuple(env_plan.InterpreterIdentity.from_stat(probed[0], executable, executable.stat())))
 
 
-def _host_config_files(prefix: Path) -> list[Path]:
-    """List the site, user and system uv and pip configuration paths for this host, by the shared table."""
-    return env_plan.host_config_files(os.environ, Path.home(), platform.system(), prefix)
-
-
 def _pip_config_files(python: str, prefix: Path, timeout: float, checkout: Path) -> list[Path]:
     """Ask the selected interpreter's pip where it loads config, with site startup disabled and no checkout code."""
     base = _interpreter_path(python)
@@ -503,7 +488,7 @@ def _host_routing(python: str, timeout: float, checkout: Path) -> bool:
         return True
     deadline = time.monotonic() + timeout
     prefix = _python_prefix(python, timeout)
-    files = _host_config_files(prefix)
+    files = env_plan.host_config_files(os.environ, Path.home(), platform.system(), prefix)
     if any(map(_host_config_routing, files)):
         return True
     pip_files = _pip_config_files(python, prefix, deadline - time.monotonic(), checkout)

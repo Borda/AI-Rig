@@ -188,7 +188,7 @@ RESOLVE_LOCK="$_GITDIR/oss-resolve-${_BRANCH_KEY}.lock"  # shared across worktre
 _CLAIM=$(mktemp "$_GITDIR/oss-resolve-claim-XXXXXX") || exit $?
 trap 'python -I -c "from pathlib import Path; import sys; Path(sys.argv[1]).unlink(missing_ok=True)" "$_CLAIM"' EXIT
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_CLAIM" -- "$PPID $(date -u +%FT%TZ) $CSID" || exit $?;  # PPID not $$ — $$ is a fresh shell per Bash call, dead before the next one reads it; CSID is the session stamp the re-acquire check above compares; the healer reads only the first token  # timeout: 3000
-python -I "$PLUGIN_ROOT/bin/resolve_branch_mutex.py" -- "$RESOLVE_LOCK" "$_CLAIM" "$_BRANCH" || exit $?  # timeout: 30000
+python -I "$PLUGIN_ROOT/bin/resolve_branch_mutex.py" -- "$RESOLVE_LOCK" "$_CLAIM" "$_BRANCH" || exit $?  # timeout: 120000
 IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || IMPL_DIR=""
 [ -n "$IMPL_DIR" ] || { echo "! BLOCKED — IMPL_DIR sentinel missing; cannot record the QA base"; exit 1; }
 _HEAD=$(git rev-parse HEAD) || exit $?  # timeout: 3000
@@ -339,7 +339,7 @@ IFS= read -r REPORT_FILE < "${TMPDIR:-/tmp}/resolve-report-file-${CSID}" 2>/dev/
 # late wave re-runs this block: a C1 quota stop turns off each challenger's own Codex cross-check
 [ ! -e "$IMPL_DIR/c1-quota-blocked.txt" ] || echo "CHALLENGER_CODEX=off — codex-blocked:quota this run: end every foundry:challenger prompt with --no-codex"
 if [ -f "$REPORT_FILE" ]; then
-    python -I "$PLUGIN_ROOT/bin/merge_action_items.py" --items "$IMPL_DIR/action-items.jsonl" --recheck-verdicts --review-dir "$(dirname "$REPORT_FILE")" --current-head "" || exit 1  # timeout: 15000
+    python -I "$PLUGIN_ROOT/bin/merge_action_items.py" --items "$IMPL_DIR/action-items.jsonl" --recheck-verdicts --review-dir "$(dirname "$REPORT_FILE")" --current-head "" || exit 1  # timeout: 600000
 else
     echo "→ no review report consumed — no C1 proof shortcuts"
 fi
@@ -472,7 +472,7 @@ case "$_QUOTA_TAG" in ''|*[!0-9]*) echo "! BLOCKED — no C1 item briefed (c1-it
 _C1_REPLY="$IMPL_DIR/c1-reply-${_QUOTA_TAG}.json"
 [ -s "$_C1_REPLY" ] || { echo "! BLOCKED — $_C1_REPLY missing/empty; persist the bridge reply via the Write tool first"; exit 1; }
 # harness incident fault only; a peer-authored blocked reply carries incident null
-_FAULT=$(python -I "$PLUGIN_ROOT/bin/bridge_quota_check.py" "$_C1_REPLY") || _FAULT=none  # timeout: 15000
+_FAULT=$(python -I "$PLUGIN_ROOT/bin/bridge_quota_check.py" "$_C1_REPLY") || _FAULT=none  # timeout: 45000
 [ "$_FAULT" != unresolved ] || { echo "C1_QUOTA=unresolved — recheck the original reply and incident from the launch directory before any paid retry"; exit 0; }
 [ "$_FAULT" = quota-exhausted ] || { echo "C1_QUOTA=none (item $_QUOTA_TAG) — parse the reply as usual"; exit 0; }
 # marker before the Git checks: a stop below must still keep every later C1 call off

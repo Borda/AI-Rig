@@ -39,6 +39,7 @@ _DEV_RESOLVER = _DEV_BIN / "codemap_resolve.py"
 resolver = load_module(_DEV_RESOLVER, "dev_codemap_resolve_under_test")
 
 
+@mock.patch.object(_path_executable, "_WINDOWS", True)
 @mock.patch.object(subprocess, "Popen", autospec=True, side_effect=OSError)
 def test_codemap_ignores_checkout_git(run: mock.Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Resolve both root probes and the diff through PATH even when Windows finds a local git.exe first."""
@@ -48,7 +49,6 @@ def test_codemap_ignores_checkout_git(run: mock.Mock, tmp_path: Path, monkeypatc
     git = tmp_path / "tools" / "git.exe"
     git.parent.mkdir()
     git.touch()
-    monkeypatch.setattr(_path_executable, "_WINDOWS", True)
     monkeypatch.setattr(shutil, "which", lambda name: str(planted))
     monkeypatch.setenv("PATHEXT", ".exe")
     monkeypatch.setenv("PATH", str(git.parent))
@@ -93,7 +93,8 @@ def _write_index(root: Path, project: str) -> Path:
 def _write_fake_check_currency(path: Path, status: str, reason: str, exit_code: int) -> Path:
     """Write a stand-in ``check-index-currency`` that prints one JSON verdict and exits with *exit_code*."""
     path.write_text(
-        f"import json, sys\nprint(json.dumps({{'status': '{status}', 'reason': '{reason}'}}))\nsys.exit({exit_code})\n"
+        f"import json, sys\nprint(json.dumps({{'status': '{status}', 'reason': '{reason}'}}))\nsys.exit({exit_code})\n",
+        encoding="utf-8",
     )
     return path
 
@@ -232,18 +233,9 @@ class TestCurrency:
 class TestCanonicalResolver:
     """One canonical file, one label, no baked-in sentinel name."""
 
-    @pytest.mark.parametrize("sentinel_name", ["dev-codemap-currency", "research-codemap-currency"])
-    def test_hardcodes_no_plugin_sentinel_name(self, sentinel_name):
-        """The per-plugin delta arrives as an argument, never as an edit to the shared file."""
-        assert sentinel_name not in _DEV_RESOLVER.read_text(encoding="utf-8")
-
     def test_tool_label_is_current_plugin_name(self):
         """``TOOL_LABEL`` names ``codemap-py``; it had drifted to the retired name."""
         assert resolver.TOOL_LABEL == "codemap-py"
-
-    def test_has_no_unused_query_label(self):
-        """The dead ``QUERY_LABEL`` constant is gone from this copy."""
-        assert not hasattr(resolver, "QUERY_LABEL")
 
     @mock.patch.object(resolver, "find_on_path", autospec=True, return_value=None)
     def test_strict_mode_names_the_current_plugin(self, mock_which, capsys):

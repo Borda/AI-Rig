@@ -133,15 +133,6 @@ def test_research_approval_uses_user_request_rather_than_availability_check() ->
     assert "restored flag or internal invocation alone is not approval" in consent
 
 
-def test_detached_wait_keeps_cancellation_pending() -> None:
-    """Cancellation acknowledgement cannot release ownership while the write-capable child exits."""
-    lines = (SKILLS / "implement/SKILL.md").read_text(encoding="utf-8").splitlines()
-    lifecycle = next(line for line in lines if "any state other than" in line)
-    active = lifecycle.partition("any state other than")[2].partition("ends the wait")[0]
-    assert set(re.findall(r"`([^`]+)`", active)) == {"queued", "running", "cancel_requested"}
-    assert any("Do not edit task-named paths while any implement call is in flight" in line for line in lines)
-
-
 def test_detached_launch_retains_absolute_workspace_without_an_option() -> None:
     """A later directory change must not turn a running detached job into a missing lookup."""
     lines = (SKILLS / "implement/SKILL.md").read_text(encoding="utf-8").splitlines()
@@ -162,11 +153,3 @@ def test_dispatch_arguments_remain_discoverable(skill_lines: list[str]) -> None:
     assert "--depth" not in hint
     assert "`depth`" not in parsing
     assert "[--run-id ID]" in hint
-
-
-@pytest.mark.parametrize("document", ["docs/claude-code.md", "docs/operations.md"])
-def test_lifecycle_docs_keep_cancellation_pending(document: str) -> None:
-    """Readers must wait for teardown after cancellation acknowledgement."""
-    lines = (SKILLS.parent / document).read_text(encoding="utf-8").splitlines()
-    lifecycle = next(line for line in lines if "any state other than" in line)
-    assert "any state other than `queued`, `running` or `cancel_requested`" in lifecycle

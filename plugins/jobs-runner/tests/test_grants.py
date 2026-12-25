@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from _jobs import approval, campaign, cli, grants, ledger, lifecycle
@@ -18,6 +20,8 @@ _LONG = ("--provider", "modal", "--gpu", "T4", "--timeout", "3000", "--cap-usd",
 _WARM = (*_ARGV, "--keep-warm", "60", "--command", "a")
 #: What one of these jobs can cost at most, as the quote works it out.
 _WORST = 0.269
+#: One file time for several transcripts.
+_SAME_NS = 1_700_000_000_000_000_000
 
 
 @pytest.fixture
@@ -47,6 +51,21 @@ def say(context: cli.Context, capsys: pytest.CaptureFixture[str]) -> Callable[..
         return capsys.readouterr().out.splitlines()
 
     return run
+
+
+@pytest.mark.parametrize("listing", [pytest.param(("a", "b"), id="a-first"), pytest.param(("b", "a"), id="b-first")])
+def test_equally_old_transcripts_are_judged_in_one_order(tmp_path: Path, listing: tuple[str, str]) -> None:
+    """Two project folders can hold one session id; folder order must not decide which approval record is read."""
+    found = {name: tmp_path / ".claude" / "projects" / name / "s1.jsonl" for name in listing}
+    for path in found.values():
+        path.parent.mkdir(parents=True)
+        path.write_text("", encoding="utf-8")
+        os.utime(path, ns=(_SAME_NS, _SAME_NS))
+
+    with mock.patch.object(Path, "glob", autospec=True, return_value=iter(found.values())):
+        judged = approval._transcript({"CLAUDE_CODE_SESSION_ID": "s1"}, tmp_path)
+
+    assert judged == found["b"]
 
 
 def _value(lines: list[str], key: str) -> str:
@@ -96,7 +115,7 @@ def _record(context: cli.Context, folder: str = "closed", number: int = 5000, **
 
 def _git(context: cli.Context, *argv: str) -> None:
     """Run git in the checkout."""
-    subprocess.run(["git", "-C", str(context.checkout), *argv], check=True, capture_output=True, timeout=30)
+    subprocess.run(["git", "-C", str(context.checkout), *argv], check=True, capture_output=True, timeout=60)
 
 
 def _launch(context: cli.Context, say: Callable, request: str) -> list[str]:
@@ -105,9 +124,35 @@ def _launch(context: cli.Context, say: Callable, request: str) -> list[str]:
     return say("launch", request, "--wait-seconds", "0")
 
 
+def _run_for(context: cli.Context, say: Callable, time_: FakeClock, request: str, seconds: float) -> list[str]:
+    """Launch a request, let its job run that long, stop it and return what the launch said."""
+    launched = _launch(context, say, request)
+    time_.at += seconds
+    _end(context, say, _value(launched, "JOB"))
+    return launched
+
+
 def _end(context: cli.Context, say: Callable, name: str) -> None:
     """Stop a job, so that its real length counts from now on."""
     assert "RELEASE=verified" in say("stop", name)
+
+
+def _approve(context: cli.Context, say: Callable, *more: str) -> str:
+    """Quote a job that offers a session approval, answer with it, launch nothing and return the request."""
+    request = _value(say("quote", *_ARGV, "--session-usd", "1", "--command", "a", *more), "REQUEST")
+    _answer(context, request, "Approve agent session")
+    return request
+
+
+def _as_before(context: cli.Context, request: str, answer: str, offers: bool) -> None:
+    """Turn a stored request into one of version 0.2.0, whose question showed 12 digits of the digest, and answer it."""
+    path = context.base / "requests" / f"{request}.json"
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    digest = stored["upload"]["sha256"]
+    stored["question"] = stored["question"].replace(digest[:32], digest[:12])
+    path.write_text(json.dumps(stored), encoding="utf-8")
+    campaign.question_path(context.base, request).write_text(stored["question"], encoding="utf-8")
+    _answer(context, request, answer, offers=offers)
 
 
 @pytest.fixture
@@ -149,11 +194,22 @@ class TestQuestion:
             line.startswith("REQUEST=") for line in say("quote", *_ARGV, "--session-usd", total, "--command", "true")
         )
 
-    @pytest.mark.parametrize("change", [{"session_usd": 900.0}, {"session_until": NOW * 2}, {"session_usd": "1"}])
+    @pytest.mark.parametrize(
+        ("change", "named"),
+        [
+            pytest.param({"session_usd": 900.0}, False, id="other-total"),
+            pytest.param({"session_until": NOW * 2}, False, id="later-end"),
+            pytest.param({"session": 7}, False, id="no-session"),
+            pytest.param({"session_usd": "1"}, True, id="total-as-text"),
+            pytest.param({"session_usd": 0.2}, True, id="total-below-own-jobs"),
+            pytest.param({"session_until": 5}, True, id="end-before-any-quote"),
+            pytest.param({"id": "other"}, True, id="other-request"),
+        ],
+    )
     def test_changed_terms_approve_nothing(
-        self, change: dict, context: cli.Context, say: Callable, granted: str
+        self, change: dict, named: bool, context: cli.Context, say: Callable, granted: str
     ) -> None:
-        """The answer was given to other words, so the stored request no longer matches it."""
+        """The answer was given to other words; a request that no longer fits itself is named as changed as well."""
         path = context.base / "requests" / f"{granted}.json"
         path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), **change}), encoding="utf-8")
 
@@ -161,6 +217,7 @@ class TestQuestion:
 
         assert "NEXT=ask" in lines
         assert "APPROVAL=session" not in lines
+        assert ("cannot be read or was changed" in _reason(lines)) is named
 
     @pytest.mark.parametrize("change", [{"session_usd": "1"}, {"session_until": "soon"}, {"session_until": None}])
     def test_terms_of_another_type_refuse_launch(self, change: dict, context: cli.Context, say: Callable) -> None:
@@ -170,18 +227,6 @@ class TestQuestion:
         path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), **change}), encoding="utf-8")
 
         assert "APPROVAL=changed" in say("launch", request)
-
-    @pytest.mark.parametrize("change", [{"session_usd": 0.2}, {"session_until": 5}, {"session": 7}, {"id": "other"}])
-    def test_request_that_no_longer_fits_itself_ends_approval(
-        self, change: dict, context: cli.Context, say: Callable, granted: str
-    ) -> None:
-        """A total below its own jobs, an end before any quote, no session or another name: nobody approved that."""
-        path = context.base / "requests" / f"{granted}.json"
-        path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), **change}), encoding="utf-8")
-        if "session" not in change:
-            assert "cannot be read or was changed" in _reason(say("quote", *_ARGV, "--command", "true"))
-
-        assert "APPROVAL=session" not in say("quote", *_ARGV, "--command", "true")
 
     def test_session_needed_to_offer_its_approval(self, context: cli.Context, say: Callable) -> None:
         """Without a session id nothing could ever tell whose approval it is."""
@@ -258,7 +303,9 @@ class TestCovered:
 
         assert "APPROVAL=declined" in say("launch", request)
 
-    @pytest.mark.parametrize("words", ["No, wait until tomorrow", None], ids=["own-words", "dismissed"])
+    @pytest.mark.parametrize(
+        "words", [pytest.param("No, wait until tomorrow", id="own-words"), pytest.param(None, id="dismissed")]
+    )
     def test_job_user_did_not_approve_is_not_started(
         self, words: str | None, context: cli.Context, say: Callable, granted: str
     ) -> None:
@@ -437,7 +484,14 @@ class TestNotCovered:
 
         assert "NEXT=ask" in say("quote", *_ARGV, "--command", "c")
 
-    @pytest.mark.parametrize("how", [("revoke",), ("revoke", "--all"), ("cleanup", "--all")], ids=" ".join)
+    @pytest.mark.parametrize(
+        "how",
+        [
+            pytest.param(("revoke",), id="revoke"),
+            pytest.param(("revoke", "--all"), id="revoke --all"),
+            pytest.param(("cleanup", "--all"), id="cleanup --all"),
+        ],
+    )
     def test_revocation_before_first_launch_stands(
         self, how: tuple[str, ...], context: cli.Context, say: Callable, time_: FakeClock
     ) -> None:
@@ -454,16 +508,39 @@ class TestNotCovered:
         assert "APPROVAL=session" not in launched
         assert "revoked" in _reason(say("quote", *_ARGV, "--command", "b"))
 
+    @pytest.mark.parametrize(
+        "damage",
+        [
+            pytest.param("", id="empty"),
+            pytest.param("x", id="text"),
+            pytest.param("nan", id="nan"),
+            pytest.param("inf", id="infinity"),
+        ],
+    )
     @pytest.mark.parametrize("mark", ["s1", "revoked:s1:modal", "revoked::modal"])
     def test_end_that_cannot_be_read_ends_approval(
-        self, mark: str, context: cli.Context, say: Callable, granted: str
+        self, mark: str, damage: str, context: cli.Context, say: Callable
     ) -> None:
-        """A damaged mark may be the end of this approval, so the user is asked."""
+        """A damaged mark may be the end of this approval, so the user is asked; an older, whole one ends nothing."""
         ledger.mark_ended(context.base, mark, 0)
+        _approve(context, say)
         assert "APPROVAL=session" in say("quote", *_ARGV, "--command", "b")
-        ledger._ended_path(context.base, mark).write_text("", encoding="utf-8")
+        ledger._ended_path(context.base, mark).write_text(damage, encoding="utf-8")
 
         assert "NEXT=ask" in say("quote", *_ARGV, "--command", "b")
+
+    def test_damaged_end_is_mended_by_next_revocation(self, context: cli.Context, say: Callable) -> None:
+        """The approval from before the damage stays ended, and one given after the new revocation holds."""
+        mark = ledger._ended_path(context.base, "revoked:s1:modal")
+        say("revoke")
+        _approve(context, say)
+        mark.write_text("", encoding="utf-8")
+
+        say("revoke")
+
+        assert "revoked" in _reason(say("quote", *_ARGV, "--command", "b"))
+        _approve(context, say)
+        assert "APPROVAL=session" in say("quote", *_ARGV, "--command", "b")
 
     def test_approval_ended_during_launch_rents_nothing(
         self, context: cli.Context, say: Callable, granted: str, monkeypatch: pytest.MonkeyPatch
@@ -543,6 +620,199 @@ class TestNotCovered:
         assert float(_value(say("quote", *_ARGV, "--command", "c"), "SESSION_LEFT_USD")) > 4
 
 
+class TestQuestionOfEarlierVersion:
+    """An answer to the shorter words is never taken for no answer at all."""
+
+    @pytest.fixture
+    def pinned(self, context: cli.Context) -> tuple[str, ...]:
+        """Give a quote that uploads one file, which its question names by digest."""
+        (context.checkout / "a.py").write_text("print()\n", encoding="utf-8")
+        _git(context, "init", "-q")
+        _git(context, "add", "a.py")
+        return (*_ARGV, "--upload", "a.py", "--command", "b")
+
+    def test_refusal_does_not_bring_older_approval_back(
+        self, context: cli.Context, say: Callable, granted: str, pinned: tuple[str, ...], time_: FakeClock
+    ) -> None:
+        """The newest question that was asked still decides after an update changed how it reads."""
+        assert "APPROVAL=session" in say("quote", *_ARGV, "--command", "c")
+        newer = _value(say("quote", *pinned, "--session-usd", "1"), "REQUEST")
+        _as_before(context, newer, "Decline", offers=True)
+
+        quoted = say("quote", *_ARGV, "--command", "c")
+
+        assert "NEXT=ask" in quoted
+        assert "another version" in _reason(quoted)
+        time_.at += 1
+        _approve(context, say)
+        assert "APPROVAL=session" in say("quote", *_ARGV, "--command", "c")
+
+    @pytest.mark.parametrize("answer", ["Decline", "Approve"])
+    def test_job_asks_again_under_new_words(
+        self, answer: str, context: cli.Context, say: Callable, granted: str, pinned: tuple[str, ...]
+    ) -> None:
+        """Neither the session approval nor the answer to the shorter words starts it; a new quote does."""
+        _approve(context, say, "--upload", "a.py")
+        request = _value(say("quote", *pinned), "REQUEST")
+        _as_before(context, request, answer, offers=False)
+        before = _rented(context)
+
+        assert "APPROVAL=changed" in _launch(context, say, request)
+        assert _rented(context) == before
+        assert _value(_launch(context, say, _value(say("quote", *pinned), "REQUEST")), "JOB")
+
+
+_REVOKE = pytest.param(("revoke",), id="revoke")
+_REVOKE_ALL = pytest.param(("revoke", "--all"), id="revoke-all")
+_CLEANUP_ALL = pytest.param(("cleanup", "--all"), id="cleanup-all")
+#: Every command that ends the approvals of this session.
+_EACH_END = pytest.mark.parametrize(
+    "how", [_REVOKE, _REVOKE_ALL, _CLEANUP_ALL, pytest.param(("cleanup", "--session", "s1"), id="session-end")]
+)
+#: How far the clock was off when an approval was ended.
+_EACH_OFFSET = pytest.mark.parametrize(
+    "offset",
+    [
+        pytest.param(-NOW, id="at-zero"),
+        pytest.param(-100, id="behind"),
+        pytest.param(0, id="right"),
+        pytest.param(9000, id="ahead"),
+    ],
+)
+
+
+class TestEndUnderClockChange:
+    """An end holds and a new approval counts, whatever this computer's clock showed at either."""
+
+    @_EACH_END
+    @_EACH_OFFSET
+    def test_ended_approval_never_counts_again(
+        self, offset: int, how: tuple[str, ...], context: cli.Context, say: Callable, time_: FakeClock
+    ) -> None:
+        """The clock was wrong when the user took the approval back and is right again afterwards."""
+        _approve(context, say)
+        later = _value(say("quote", *_ARGV, "--command", "b"), "REQUEST")
+        time_.at = NOW + offset
+        say(*how)
+        time_.at = NOW + 600
+
+        quoted, launched = say("quote", *_ARGV, "--command", "b"), _launch(context, say, later)
+
+        assert "NEXT=ask" in quoted
+        assert _reason(quoted)
+        assert "APPROVAL=missing" in launched
+        assert _rented(context) == 0
+
+    @pytest.mark.parametrize("how", [_REVOKE, _REVOKE_ALL, _CLEANUP_ALL])
+    @_EACH_OFFSET
+    def test_approval_of_earlier_version_never_counts_again(
+        self, offset: int, how: tuple[str, ...], context: cli.Context, say: Callable, time_: FakeClock
+    ) -> None:
+        """A request of version 0.2.0 holds nothing but its time to tell which ends came after it."""
+        path = context.base / "requests" / f"{_approve(context, say)}.json"
+        stored = json.loads(path.read_text(encoding="utf-8"))
+        stored.pop("session_marks", None)
+        path.write_text(json.dumps(stored), encoding="utf-8")
+        assert "APPROVAL=session" in say("quote", *_ARGV, "--command", "b")
+        time_.at = NOW + offset
+        say(*how)
+        time_.at = NOW + 600
+
+        assert "revoked" in _reason(say("quote", *_ARGV, "--command", "b"))
+
+    @_EACH_END
+    @pytest.mark.parametrize(
+        ("ended_at", "asked_at"),
+        [
+            pytest.param(-100, -100, id="behind-and-not-moved"),
+            pytest.param(-100, -90, id="still-behind"),
+            pytest.param(-100, 600, id="behind-then-right"),
+            pytest.param(0, 0, id="same-moment"),
+            pytest.param(60, 600, id="right"),
+            pytest.param(10**8, 600, id="ahead-then-right"),
+        ],
+    )
+    def test_approval_given_after_end_holds(
+        self,
+        ended_at: int,
+        asked_at: int,
+        how: tuple[str, ...],
+        context: cli.Context,
+        say: Callable,
+        time_: FakeClock,
+    ) -> None:
+        """The user approves again and later jobs start under the new question, until that is ended as well."""
+        _approve(context, say)
+        time_.at = NOW + ended_at
+        say(*how)
+        time_.at = NOW + asked_at
+        assert "NEXT=ask" in say("quote", *_ARGV, "--command", "b")
+
+        newer = _approve(context, say)
+
+        assert "APPROVAL=session" in say("quote", *_ARGV, "--command", "b")
+        assert json.loads(_value(say("status"), "SESSION_APPROVAL"))["request"] == newer
+        say(*how)
+        assert "NEXT=ask" in say("quote", *_ARGV, "--command", "b")
+
+    def test_later_job_is_launched_after_new_approval(
+        self, context: cli.Context, say: Callable, time_: FakeClock
+    ) -> None:
+        """A revocation under a clock that was behind stops no job of the approval given after it."""
+        _approve(context, say)
+        time_.at = NOW - 100
+        say("revoke")
+        newer = _approve(context, say)
+
+        launched = _launch(context, say, _value(say("quote", *_ARGV, "--command", "b"), "REQUEST"))
+
+        assert "APPROVAL=session" in launched
+        assert ledger.load(context.base, _value(launched, "JOB"))["grant"] == newer
+
+    @pytest.mark.parametrize(
+        "damage",
+        [
+            pytest.param("{", id="half-written"),
+            pytest.param("[]", id="no-object"),
+            pytest.param('{"session_usd": 1, "session_until": 1e999}', id="endless"),
+            pytest.param('{"session_usd": 1}', id="without-end"),
+        ],
+    )
+    def test_damaged_request_does_not_stop_revocation(
+        self, damage: str, context: cli.Context, say: Callable, time_: FakeClock
+    ) -> None:
+        """What one stored request holds never keeps the others from being ended."""
+        _approve(context, say)
+        broken = context.base / "requests" / "ab12.json"
+        broken.write_text(damage, encoding="utf-8")
+        time_.at = NOW - 100
+
+        assert say("revoke") == ["SESSION_APPROVALS=ended providers=modal,runpod,vast sessions=s1"]
+        broken.unlink()
+        time_.at = NOW + 600
+        assert "revoked" in _reason(say("quote", *_ARGV, "--command", "b"))
+
+    @pytest.mark.parametrize(
+        "marks",
+        [
+            pytest.param(7, id="number"),
+            pytest.param([], id="none-of-three"),
+            pytest.param([None], id="one-of-three"),
+            pytest.param({"s1": None}, id="by-name"),
+        ],
+    )
+    def test_changed_note_of_earlier_ends_approves_nothing(
+        self, marks: object, context: cli.Context, say: Callable
+    ) -> None:
+        """What a request stored about the ends before it is of one form, or the request was changed."""
+        path = context.base / "requests" / f"{_approve(context, say)}.json"
+        path.write_text(
+            json.dumps({**json.loads(path.read_text(encoding="utf-8")), "session_marks": marks}), encoding="utf-8"
+        )
+
+        assert "was changed" in _reason(say("quote", *_ARGV, "--command", "b"))
+
+
 class TestTotal:
     """The total holds whatever runs at once and however jobs end."""
 
@@ -583,11 +853,8 @@ class TestTotal:
         two = say("quote", *_LONG, "--session-usd", "1.6", "--runs", "2", "--command", "a")
         request = _value(two, "REQUEST")
         _answer(context, request, "Approve agent session")
-        for number in range(2):
-            wanted = request if not number else _value(say("quote", *_LONG, "--command", "b"), "REQUEST")
-            name = _value(_launch(context, say, wanted), "JOB")
-            time_.at += 3500
-            _end(context, say, name)
+        _run_for(context, say, time_, request, 3500)
+        _run_for(context, say, time_, _value(say("quote", *_LONG, "--command", "b"), "REQUEST"), 3500)
         if end == "late":
             time_.at = NOW + 24 * 3600 + 5
         elif end != "none":
@@ -686,10 +953,9 @@ class TestTotal:
         """Three runs were quoted within the total; the last one counts itself, not all three again."""
         request = _value(say("quote", *_ARGV, "--runs", "3", "--command", "b"), "REQUEST")
 
-        for _ in range(3):
-            name = _value(_launch(context, say, request), "JOB")
-            time_.at += 1000
-            _end(context, say, name)
+        launches = [_run_for(context, say, time_, request, 1000) for _ in range(3)]
+
+        assert ["APPROVAL=session" in lines for lines in launches] == [True] * 3
 
     def test_machine_billed_above_approved_price_counts_at_its_own_rate(
         self, tmp_path: Path, time_: FakeClock, driver: FakeDriver, spec: object, monkeypatch: pytest.MonkeyPatch
@@ -812,15 +1078,20 @@ class TestSeen:
 
         assert not any(line.startswith("SESSION_APPROVAL=") for line in say("status"))
 
+    @mock.patch.object(cli, "_sweep_targets", autospec=True, return_value=[])
     def test_revocation_that_cannot_be_stored_is_named(
-        self, context: cli.Context, say: Callable, granted: str, monkeypatch: pytest.MonkeyPatch
+        self,
+        sweep_targets: mock.Mock,
+        context: cli.Context,
+        say: Callable,
+        granted: str,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """The user must not take a full disk for the end of the approval."""
 
         def full(*_args: object) -> None:
             raise OSError("disk full")
 
-        monkeypatch.setattr(cli, "_sweep_targets", lambda *_args: [])
         assert cli.run(["cleanup", "--all"], context) == 0
         monkeypatch.setattr(ledger, "mark_ended", full)
 

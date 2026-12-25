@@ -86,7 +86,6 @@ import hashlib
 import html
 import json
 import math
-import os
 import posixpath
 import re
 import sys
@@ -102,6 +101,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _report_io import replace_private_file as _write_artifact  # noqa: E402
 from propagate_shared import MANIFEST  # noqa: E402
 
 #: Inventory schema version written to the output; ``select`` and ``validate`` refuse any other.
@@ -2985,20 +2985,6 @@ def _allowed_output(path: Path, root: Path, run: Path | None = None) -> bool:
     if any(_under(path, root / top) for top in (".temp", ".reports")):
         return True
     return _under(path, Path(tempfile.gettempdir())) and not _under(path, root)
-
-
-def _write_artifact(path: Path, text: str) -> None:
-    """Write ``text`` to ``path`` by replacing the name, never writing through a symlink or hard link standing there.
-
-    The text goes to a fresh staging file next to ``path`` (created exclusively, links not followed) and replaces the
-    name atomically, so another file sharing the old inode or reached by a link keeps its content.
-    """
-    staging = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    staging.unlink(missing_ok=True)
-    fd = os.open(staging, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(text)
-    os.replace(staging, path)
 
 
 def _emit(document: object, out: str, root: Path, run: Path | None = None) -> None:

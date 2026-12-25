@@ -14,6 +14,7 @@ import colab_run
 import pytest
 from _colab import guidance
 from _colab_env import _clean_env, _symlinks_supported
+from _colab_fakes import entry_record
 
 _PLUGIN = Path(__file__).resolve().parents[1]
 _HOOK = _PLUGIN / "hooks" / "colab-orphans.js"
@@ -28,7 +29,7 @@ _READ_BUDGET = 1000
 #: Scan budget of the Codex invocation in milliseconds; must match ``MAX_SCAN_MS`` for ``codex`` in the hook.
 _CODEX_BUDGET_MS = 1500
 #: A state-file path absolute on this system, as the helper records one (``/checkout/...``, or with a drive).
-_STATE_FILE = os.path.abspath(os.path.join(os.sep, "checkout", ".temp", "colab", "run", "state.json"))
+_STATE_FILE = Path(os.path.abspath(os.path.join(os.sep, "checkout", ".temp", "colab", "run", "state.json")))
 
 
 def _hook_env(**overrides: str) -> dict[str, str]:
@@ -55,30 +56,24 @@ def _payload(project: Path | None, session: str | None = "s1", event: str = "Ses
     return payload
 
 
-def _start(payload: dict, cwd: Path, *args: str) -> subprocess.Popen:
-    """Start one hook process on `payload` with the working directory the host would give it."""
-    return subprocess.Popen(
-        ["node", str(_HOOK), *args],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        cwd=cwd,
-        env=_hook_env(),
+def _run(payload: dict, cwd: Path, *args: str, hook: Path = _HOOK, preload: Path | None = None, **env: str) -> str:
+    """Run the hook once and return its stdout; it must always exit 0 without stderr.
+
+    ``args`` follow the script, as ``codex`` does for Codex; ``preload`` is a module Node loads before the hook.
+    """
+    required = ["--require", str(preload)] if preload is not None else []
+    done = subprocess.run(
+        ["node", *required, str(hook), *args],
+        input=json.dumps(payload),
+        capture_output=True,
         encoding="utf-8",
+        cwd=cwd,
+        env=_hook_env(**env),
+        timeout=60,
+        check=False,
     )
-
-
-def _finish(process: subprocess.Popen, payload: dict) -> str:
-    """Feed the payload, wait for exit and return stdout; the hook must always exit 0 without stderr."""
-    out, err = process.communicate(json.dumps(payload), timeout=10)
-    assert process.returncode == 0, err
-    assert err == ""
-    return out
-
-
-def _run(payload: dict, cwd: Path, *args: str) -> str:
-    """Run the hook once and return its stdout; ``args`` follow the script, as ``codex`` does for Codex."""
-    return _finish(_start(payload, cwd, *args), payload)
+    assert (done.returncode, done.stderr) == (0, "")
+    return done.stdout
 
 
 def _run_together(payload: dict, cwd: Path) -> list[str]:
@@ -86,19 +81,30 @@ def _run_together(payload: dict, cwd: Path) -> list[str]:
 
     The hook scans only once its input ends, so closing both first is what lets the two scans overlap.
     """
-    processes = [_start(payload, cwd), _start(payload, cwd)]
+    processes = [
+        subprocess.Popen(
+            ["node", str(_HOOK)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            cwd=cwd,
+            env=_hook_env(),
+            encoding="utf-8",
+        )
+        for _ in range(2)
+    ]
     for process in processes:
         process.stdin.write(json.dumps(payload))
         process.stdin.close()
         process.stdin = None
-    results = [(process.communicate(timeout=10), process.returncode) for process in processes]
+    results = [(process.communicate(timeout=60), process.returncode) for process in processes]
     assert [(err, code) for (_, err), code in results] == [("", 0), ("", 0)]
     return [out for (out, _), _ in results]
 
 
-def _warning(payload: dict, cwd: Path, *args: str) -> str:
+def _warning(payload: dict, cwd: Path, *args: str, hook: Path = _HOOK, preload: Path | None = None, **env: str) -> str:
     """Run the hook and return the ``systemMessage`` it printed, or an empty string when it stayed silent."""
-    out = _run(payload, cwd, *args)
+    out = _run(payload, cwd, *args, hook=hook, preload=preload, **env)
     return json.loads(out)["systemMessage"] if out else ""
 
 
@@ -109,26 +115,6 @@ def _registry(project: Path) -> Path:
     return registry
 
 
-def _record(name: str, **fields: object) -> dict:
-    """Return a registry record shaped exactly as the helper writes one, with `fields` changed."""
-    return {
-        "schema": 1,
-        "name": name,
-        "state": "open",
-        "baseline": [],
-        "state_file": _STATE_FILE,
-        "created_at": 1_800_000_000.0,
-        "hw": "T4",
-        "endpoint": None,
-        "released_endpoint": None,
-        "candidates": [],
-        "refused": False,
-        "allocated": False,
-        "ended_at": None,
-        **fields,
-    }
-
-
 def _candidate(endpoint: str, state: str = "open") -> dict:
     """Return one candidate shaped as the helper writes it."""
     return {"endpoint": endpoint, "state": state, "seen_at": 1_800_000_001.0}
@@ -137,7 +123,7 @@ def _candidate(endpoint: str, state: str = "open") -> dict:
 def _entry(project: Path, name: str, **fields: object) -> Path:
     """Write one registry entry shaped as the helper writes it, holding `fields`, and return its path."""
     path = _registry(project) / f"{name}.json"
-    path.write_text(json.dumps(_record(name, **fields)), encoding="utf-8")
+    path.write_text(json.dumps(entry_record(name, _STATE_FILE, 1_800_000_000.0, **fields)), encoding="utf-8")
     return path
 
 
@@ -152,6 +138,18 @@ def _age(path: Path, seconds: float) -> None:
     """Set the file's modification time `seconds` into the past; files written in one burst share an mtime."""
     stamp = time.time() - seconds
     os.utime(path, (stamp, stamp))
+
+
+@pytest.fixture(autouse=True)
+def _frozen_hook_clock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Freeze the hook's clock at its start, so its scan budget never depends on how loaded the machine is.
+
+    The budget counts from process start: 1.5 s on Codex, which a slow Node start alone can use up. A test about the
+    budget itself moves the clock on from there (``_clock_preload``).
+    """
+    preload = tmp_path / "frozen-clock.cjs"
+    preload.write_text("Date.now = () => 1800000000000;\nprocess.uptime = () => 0;\n", encoding="utf-8")
+    monkeypatch.setenv("NODE_OPTIONS", f'--require "{preload.as_posix()}"')
 
 
 @pytest.fixture(name="project")
@@ -346,7 +344,7 @@ def test_endpoint_outside_narrower_pin_is_counted_not_printed(project: Path, tmp
     hook = _plugin_copy(tmp_path, {**pin, "endpoint": "gpu-[a-z0-9-]+"})
     _entry(project, "airig-run1-1", state="active", endpoint="ep-live", candidates=[_candidate("gpu-t4-s-1")])
 
-    message = json.loads(_run_hook(hook, _payload(project), project))["systemMessage"]
+    message = _warning(_payload(project), project, hook=hook)
 
     assert f"{_STOP} gpu-t4-s-1" in message
     assert "ep-live" not in message
@@ -424,19 +422,8 @@ def test_registry_discovery_failure_warns(project: Path, operation: str, name: s
         "};\n",
         encoding="utf-8",
     )
-    result = subprocess.run(
-        ["node", "--require", str(preload), str(_HOOK)],
-        input=json.dumps(_payload(project)),
-        capture_output=True,
-        encoding="utf-8",
-        cwd=project,
-        env=_hook_env(),
-        check=True,
-        timeout=30,
-    )
-    assert result.stderr == ""
-    assert result.stdout, "discovery failure yielded no warning"
-    assert f"Registry check incomplete: {reason} .temp/colab/registry" in json.loads(result.stdout)["systemMessage"]
+    message = _warning(_payload(project), project, preload=preload)
+    assert f"Registry check incomplete: {reason} .temp/colab/registry" in message
     assert f"{_STOP} ep-live" in _warning(_payload(project), project)
 
 
@@ -555,56 +542,30 @@ def test_hook_is_registered_on_session_end_only_with_its_own_timeout() -> None:
     assert registered == [("SessionEnd", 10)]
 
 
-def test_codex_argument_prints_same_stop_command(project: Path) -> None:
-    """Codex runs the hook with ``codex``; the shorter scan budget still reports the held runtime."""
-    _entry(project, "airig-r-1", state="active", endpoint="ep-codex")
-    done = subprocess.run(
-        ["node", str(_HOOK), "codex"],
-        input=json.dumps(_payload(project)),
-        capture_output=True,
-        encoding="utf-8",
-        cwd=project,
-        env=_hook_env(),
-        timeout=10,
-        check=True,
-    )
-    assert f"{_STOP} ep-codex" in json.loads(done.stdout)["systemMessage"]
-
-
 @pytest.mark.parametrize(
-    ("mode", "option"),
+    ("mode", "auth", "option"),
     [
-        pytest.param(" ADC ", " --auth adc", id="adc-any-case-and-space"),
-        pytest.param("adc", " --auth adc", id="adc"),
-        pytest.param("oauth2", "", id="oauth2"),
-        pytest.param("", "", id="unset"),
-        pytest.param("bogus", "", id="unknown-mode"),
+        pytest.param(" ADC ", "adc", " --auth adc", id="adc-any-case-and-space"),
+        pytest.param("adc", "adc", " --auth adc", id="adc"),
+        pytest.param("oauth2", "oauth2", "", id="oauth2"),
+        pytest.param("", "oauth2", "", id="unset"),
+        pytest.param("bogus", "oauth2", "", id="unknown-mode"),
     ],
 )
-def test_auth_mode_puts_auth_option_after_colab_in_every_command(project: Path, mode: str, option: str) -> None:
+def test_auth_mode_puts_auth_option_after_colab_in_every_command(
+    project: Path, mode: str, auth: str, option: str
+) -> None:
     """With ``COLAB_AUTH=adc`` every printed command carries ``--auth adc`` right after ``colab``.
 
     That is where the helper puts it in its own CLI calls, so a pasted command runs with the user's credentials; the
     default mode, set or unset, leaves every command unchanged, and so does a mode the CLI does not know, as in the
     helper's own printed commands.
     """
-    shown = "adc" if option else "oauth2"
-    assert guidance._cli_command(shown) == f"{_CLI}{option}"
+    assert guidance._cli_command(auth) == f"{_CLI}{option}"
     _entry(project, "airig-run1-1", state="active", endpoint="ep-live", candidates=[_candidate("ep-maybe")])
     _entry(project, "airig-run1-2", state="open", endpoint=None)
-    done = subprocess.run(
-        ["node", str(_HOOK)],
-        input=json.dumps(_payload(project)),
-        capture_output=True,
-        encoding="utf-8",
-        cwd=project,
-        env=_hook_env(COLAB_AUTH=mode),
-        timeout=30,
-        check=False,
-    )
-    assert (done.returncode, done.stderr) == (0, "")
 
-    message = json.loads(done.stdout)["systemMessage"]
+    message = _warning(_payload(project), project, COLAB_AUTH=mode)
 
     commands = sorted(line.strip() for line in message.splitlines() if _CLI in line)
     assert commands == sorted(f"{_CLI}{option} {rest}" for rest in ("stop -s ep-live", "stop -s ep-maybe", "sessions"))
@@ -622,22 +583,6 @@ def _plugin_copy(tmp_path: Path, pin: dict | None) -> Path:
     return hook
 
 
-def _run_hook(hook: Path, payload: dict, cwd: Path, *args: str) -> str:
-    """Run one copy of the hook and return its stdout; it must exit 0 without stderr."""
-    done = subprocess.run(
-        ["node", str(hook), *args],
-        input=json.dumps(payload),
-        capture_output=True,
-        encoding="utf-8",
-        cwd=cwd,
-        env=_hook_env(),
-        timeout=30,
-        check=False,
-    )
-    assert (done.returncode, done.stderr) == (0, "")
-    return done.stdout
-
-
 def test_stop_command_follows_shared_cli_pin(project: Path, tmp_path: Path) -> None:
     """The hook prints the CLI from the shipped pin file the helper also reads, so a pin bump reaches both."""
     pin = json.loads(_PIN_FILE.read_text(encoding="utf-8"))
@@ -645,7 +590,7 @@ def test_stop_command_follows_shared_cli_pin(project: Path, tmp_path: Path) -> N
     hook = _plugin_copy(tmp_path, {**pin, "cli": bumped})
     _entry(project, "airig-run1-1", state="active", endpoint="ep-live")
 
-    message = json.loads(_run_hook(hook, _payload(project), project))["systemMessage"]
+    message = _warning(_payload(project), project, hook=hook)
 
     assert f"{' '.join(bumped)} stop -s ep-live" in [line.strip() for line in message.splitlines()]
     assert "0.8.1" not in message
@@ -668,7 +613,7 @@ def test_unusable_cli_pin_still_names_runtime_without_commands(project: Path, tm
     hook = _plugin_copy(tmp_path, pin)
     _entry(project, "airig-run1-1", state="active", endpoint="ep-live")
 
-    message = json.loads(_run_hook(hook, _payload(project), project))["systemMessage"]
+    message = _warning(_payload(project), project, hook=hook)
 
     assert "airig-run1-1" in message
     assert "Registry check incomplete" in message
@@ -685,10 +630,10 @@ def _clock_preload(tmp_path: Path, step_ms: int) -> tuple[Path, Path]:
     preload = tmp_path / "slow-clock.cjs"
     preload.write_text(
         'const fs = require("fs");\n'
-        "const realNow = Date.now;\n"
+        "const start = Date.now();\n"
         "let offset = 0;\n"
         "let calls = 0;\n"
-        "Date.now = () => realNow() + offset;\n"
+        "Date.now = () => start + offset;\n"
         "const lstat = fs.lstatSync;\n"
         "fs.lstatSync = (...args) => {\n"
         "  calls += 1;\n"
@@ -720,19 +665,9 @@ def test_slow_filesystem_ends_scan_at_time_budget_with_incomplete_notice(
         _entry(project, f"airig-run1-{number:03d}", state="closed", endpoint=None, candidates=[])
     preload, count = _clock_preload(tmp_path, step_ms)
 
-    done = subprocess.run(
-        ["node", "--require", str(preload), str(_HOOK), "codex"],
-        input=json.dumps(_payload(project)),
-        capture_output=True,
-        encoding="utf-8",
-        cwd=project,
-        env=_hook_env(),
-        timeout=30,
-        check=False,
-    )
+    message = _warning(_payload(project), project, "codex", preload=preload)
 
-    assert (done.returncode, done.stderr) == (0, "")
-    assert "Registry check incomplete" in json.loads(done.stdout)["systemMessage"]
+    assert "Registry check incomplete" in message
     assert int(count.read_text(encoding="utf-8")) <= _CODEX_BUDGET_MS // step_ms + 6
 
 
@@ -793,64 +728,54 @@ def _system_temp(tmp_path: Path) -> Path:
 
 def _turn_end_warning(project: Path, system_temp: Path, preload: Path | None = None) -> str:
     """Run the Codex turn-end hook with `system_temp` as its temp directory; return its ``systemMessage`` or ``""``."""
-    node = ["node", *(["--require", str(preload)] if preload is not None else []), str(_HOOK), "codex"]
-    done = subprocess.run(
-        node,
-        input=json.dumps(_turn_end(project)),
-        capture_output=True,
-        encoding="utf-8",
-        cwd=project,
-        env=_hook_env(TMPDIR=str(system_temp), TEMP=str(system_temp), TMP=str(system_temp)),
-        timeout=30,
-        check=False,
-    )
-    assert (done.returncode, done.stderr) == (0, "")
-    return json.loads(done.stdout)["systemMessage"] if done.stdout else ""
+    temp = str(system_temp)
+    return _warning(_turn_end(project), project, "codex", preload=preload, TMPDIR=temp, TEMP=temp, TMP=temp)
 
 
-def _unreadable_entry(project: Path) -> Path | None:
+def _unreadable_entry(project: Path) -> None:
     """Leave an active entry with unreadable content."""
     (_registry(project) / "airig-run1-1.json").write_text('{"schema": 1, "state": "act', encoding="utf-8")
-    return None
 
 
-def _symlinked_temp(project: Path) -> Path | None:
-    """Hold a live entry behind a symlinked ``.temp``, which the hook never follows; return the real directory."""
+def _symlinked_temp(project: Path) -> None:
+    """Hold a live entry behind a symlinked ``.temp``, which the hook never follows; the target is ``moved``."""
     _entry(project, "airig-run1-1", state="active", endpoint="ep-live")
     target = (project / ".temp").rename(project / "moved")
     (project / ".temp").symlink_to(target, target_is_directory=True)
-    return target
 
 
 @pytest.mark.parametrize(
-    ("layout", "notice"),
+    ("layout", "notice", "in_checkout", "in_temp"),
     [
-        pytest.param(_unreadable_entry, "Could not read registry entry: airig-run1-1.json.", id="unreadable-entry"),
+        pytest.param(
+            _unreadable_entry, "Could not read registry entry: airig-run1-1.json.", 1, 0, id="unreadable-entry"
+        ),
         pytest.param(
             _symlinked_temp,
             "Registry check incomplete: could not locate .temp/colab/registry",
+            0,
+            1,
             id="symlinked-temp",
             marks=pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks"),
         ),
     ],
 )
 def test_codex_turn_end_reports_scan_gap_once(
-    project: Path, system_temp: Path, layout: Callable[[Path], Path | None], notice: str
+    project: Path, system_temp: Path, layout: Callable[[Path], None], notice: str, in_checkout: int, in_temp: int
 ) -> None:
     """A registry the hook cannot fully check is reported at a Codex turn end, once, since Codex shows no SessionEnd.
 
     A registry reached through a symlink is never written to: its marker goes to the system temp directory instead.
     """
-    moved = layout(project)
+    layout(project)
 
     first = _turn_end_warning(project, system_temp)
     second = _turn_end_warning(project, system_temp)
 
     assert notice in first
     assert second == ""
-    if moved is not None:
-        assert not list(moved.rglob("orphans-warned-*"))
-        assert len(list(system_temp.glob("colab-session-*-orphans-warned-s1.stop-*"))) == 1
+    assert len(list(project.rglob("orphans-warned-*"))) == in_checkout
+    assert len(list(system_temp.glob("colab-session-*-orphans-warned-s1.stop-*"))) == in_temp
 
 
 def test_codex_turn_end_warns_again_only_when_holdings_change(project: Path, system_temp: Path) -> None:

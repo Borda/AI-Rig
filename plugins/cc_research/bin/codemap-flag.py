@@ -29,12 +29,15 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _path_executable import run_bounded  # noqa: E402
 from _sentinel_io import write_private_text  # noqa: E402
 
 # Currency sentinel basename read back by skills/_shared/codemap-gates.md. Owned here
 # because codemap_resolve.py is byte-identical across plugins and cannot name one.
 #: Basename prefix of the codemap currency sentinel file that the shared codemap gate documentation reads back.
 CURRENCY_PREFIX = "research-codemap-currency"
+#: Seconds the resolver may take; it bounds its own child processes far below this, so only a hang reaches the limit.
+_RESOLVER_TIMEOUT_SEC = 60
 
 
 def _resolve_mode(args: str) -> str:
@@ -58,6 +61,9 @@ def _run_resolver(raw: str, csid: str) -> tuple[str, bool]:
     ``--currency-prefix`` is supplied here because ``codemap_resolve.py`` is byte-identical across consuming plugins
     (propagate_shared.py MANIFEST); research's sentinel name is research's own concern and must never be hard-coded in
     that shared file.
+
+    What the resolver prints on stderr is passed on. One that exceeds its time limit is reported like one that cannot be
+    started.
     """
     resolver = Path(__file__).resolve().parent / "codemap_resolve.py"
     # Invoked through sys.executable, not the shebang: a bare `#!` is not honoured
@@ -65,17 +71,14 @@ def _run_resolver(raw: str, csid: str) -> tuple[str, bool]:
     command = [sys.executable, str(resolver)]
     env = dict(os.environ, CSID=csid)
     try:
-        proc = subprocess.run(  # noqa: S603 - argv list, no shell; command is a fixed resolved script
-            [*command, raw, "--currency-prefix", CURRENCY_PREFIX],
-            stdout=subprocess.PIPE,
-            text=True,
-            env=env,
-            check=False,
+        proc = run_bounded(
+            [*command, raw, "--currency-prefix", CURRENCY_PREFIX], timeout=_RESOLVER_TIMEOUT_SEC, env=env
         )
-    except OSError as exc:
+    except (OSError, subprocess.SubprocessError) as exc:
         print(f"codemap-flag: cannot run codemap_resolve.py: {exc}", file=sys.stderr)
         return "", False
-    return proc.stdout.rstrip("\n"), proc.returncode == 0
+    sys.stderr.write(proc.stderr.decode("utf-8", errors="replace"))
+    return proc.stdout.decode("utf-8", errors="replace").rstrip("\r\n"), proc.returncode == 0
 
 
 def main(argv: list[str]) -> int:

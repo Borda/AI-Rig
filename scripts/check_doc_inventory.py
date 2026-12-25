@@ -4,7 +4,7 @@
 These three files restate the package list by hand, and they drifted within a week of the last manual fix: a package
 missing from one file, a skill count out of date, a skill missing from a roster. The facts are derived from files that
 cannot drift: the two marketplaces and the OpenCode ``package.json`` give the packages, and the skill directories each
-plugin manifest selects give the skills. Three things are checked:
+plugin manifest selects, or the npm package ships, give the skills. Three things are checked:
 
 * every package is linked from ``README.md`` (its plugin README), ``docs/index.md`` (its site page) and
   ``docs/llms.txt`` (its published URL);
@@ -49,7 +49,11 @@ ROSTER_LABELS = {
     "bridge_cc-codex": "bridge_cc-codex",
     "colab-session": "colab-session",
     "codex-rig": "codex rig",
+    "opencode-rig": "opencode rig",
+    "jobs-runner": "jobs-runner",
 }
+#: Skill directory of an npm package, which has no Claude or Codex manifest to name one.
+_NPM_SKILLS = Path("src", "resources", "skills")
 _SENTENCE = re.compile(
     r"(?P<total>\w+) packages serve three runtimes: (?P<claude>\w+) marketplace plugins for Claude Code, "
     r"(?P<codex>\w+) for Codex, and (?P<npm>\w+) npm plugin"
@@ -78,9 +82,9 @@ def packages(root: Path) -> tuple[set[str], set[str], set[str]]:
 
 
 def skill_names(root: Path, directory: str) -> set[str]:
-    """Return the skill names a plugin ships, from the directories its Claude and Codex manifests select."""
-    names: set[str] = set()
+    """Return the skill names a package ships, from its npm skill directory and the ones its manifests select."""
     plugin = root / "plugins" / directory
+    names = {path.parent.name for path in (plugin / _NPM_SKILLS).glob("*/SKILL.md")}
     for host in (".claude-plugin", ".codex-plugin"):
         manifest = plugin / host / "plugin.json"
         if not manifest.is_file():

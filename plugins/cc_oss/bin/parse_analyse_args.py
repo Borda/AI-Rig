@@ -56,8 +56,6 @@ _REPO_SLUG_RE: Final = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _URL_SCHEME_RE: Final = re.compile(r"^https?://")
 #: Matches the ``https://github.com/`` URL prefix, stripped to leave ``owner/repo``.
 _GITHUB_PREFIX_RE: Final = re.compile(r"https?://github\.com/")
-#: Greedy leading ``.*`` mirrors ``sed 's|.*github\.com[:/]||'`` — the last host occurrence wins.
-_REMOTE_HOST_RE: Final = re.compile(r"^.*github\.com[:/]")
 #: Leading keyword that switches the analyse arguments into vitality mode.
 _VITALITY_KEYWORD: Final = "vitality"
 
@@ -371,7 +369,7 @@ def main(argv: list[str] | None = None) -> int:
         default=Mode.VITALITY.value,
         help="Parsing stage to run (default: vitality).",
     )
-    parser.add_argument("--timeout", type=int, default=15, help="Max subprocess wait in seconds (default: 15).")
+    parser.add_argument("--timeout", type=int, default=30, help="Max subprocess wait in seconds (default: 30).")
     parser.add_argument(
         "--dry-run",
         action="store_true",

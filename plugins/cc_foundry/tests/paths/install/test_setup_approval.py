@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from _limits import HANG_LIMIT
 
 _PLUGIN = Path(__file__).resolve().parents[3]
 _BASH = shutil.which("bash")
@@ -57,7 +58,7 @@ def test_setup_reads_parser_approval_sentinel(tmp_path: Path, arguments: str, ex
         capture_output=True,
         text=True,
         check=False,
-        timeout=10,
+        timeout=HANG_LIMIT,
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout == f"APPROVE_ALL={expected}\n"

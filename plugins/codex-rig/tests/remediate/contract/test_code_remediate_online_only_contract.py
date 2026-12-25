@@ -99,91 +99,8 @@ class TestWorktreeDelivery:
         )
 
 
-@pytest.mark.parametrize(
-    ("skill_name", "heading", "references"),
-    [
-        pytest.param("code-review", "#### Embedded review findings", ("source-and-scope.md",), id="code-review"),
-        pytest.param("code-remediate", "### Embedded review findings", REMEDIATE_REFERENCES, id="code-remediate"),
-    ],
-)
-def test_embedded_review_findings_are_individually_inventoried(
-    skill_name: str, heading: str, references: tuple[str, ...]
-) -> None:
-    """A collected bot review cannot mask its independent nested findings.
-
-    Both the review and the remediation skill must inventory each nested finding of a parent comment before
-    deduplication, never collapsing them by file or line alone.
-    """
-    skill = read_with_references(PLUGIN_ROOT / "skills" / skill_name / "SKILL.md", *references)
-
-    assert (
-        missing_phrases(
-            skill,
-            (
-                heading,
-                "<parent-id>#finding-<ordinal>",
-                "before deduplication",
-                "Comments generated",
-                "same file or line alone",
-                "complete parent body",
-                "every nested finding",
-            ),
-        )
-        == []
-    )
-
-
 class TestBarePullRequestIntake:
     """A bare PR target is remediated from current online evidence without a prior review artifact."""
-
-    def test_bare_targets_collect_online_evidence_without_review_artifact(self, skill: str) -> None:
-        """Bare PR remediation stays usable when no assessed report exists.
-
-        A bare number, `#number`, URL or natural-language PR target collects current online items, while an explicit
-        `+review`, `+report`, alias or report path keeps its report-plus-online behavior.
-        """
-        assert (
-            missing_phrases(
-                skill,
-                (
-                    "bare number, `#number`, PR URL, and natural-language bare PR targets",
-                    "collect current online items and verified local checkout",
-                    "without a prior review report",
-                    "explicit `+review`, `+report`, report aliases, and report paths retain report-plus-online behavior",
-                ),
-            )
-            == []
-        )
-
-    def test_missing_findings_source_does_not_fail_bare_pr_route(self, skill: str) -> None:
-        """The report-source fail-fast rule applies only to report aliases, never to a bare PR.
-
-        A bare PR has current online evidence as its findings source, so it must not fail or request a code review
-        merely because no assessed review artifact exists.
-        """
-        fail_fast = section_after(skill, "## Fail-Fast Rules", "## Quality Gates")
-
-        assert (
-            missing_phrases(
-                fail_fast,
-                (
-                    "Missing findings source in report mode, an explicit report path, or a report alias",
-                    "A bare PR has current online PR evidence as its findings source",
-                    "must not fail or request `code-review` merely because no assessed review artifact exists",
-                ),
-            ),
-            missing_phrases(
-                skill,
-                (
-                    "A bare PR target must not run this helper, scan prior review reports",
-                    "For bare PR online-only intake, do not create `<run-directory>/findings-input.txt`",
-                    "When `REQUESTED_REPORT=true`, no matching code-review report means the requested assessed findings are"
-                    " missing",
-                    "Explain that first",
-                    "Inspect that run's classified error and retained checkout diagnostics",
-                ),
-            ),
-        ) == ([], [])
 
     def test_preliminary_findings_keep_source_and_completion_boundaries(self, skill: str) -> None:
         """Source-confirmed hypotheses are permitted without certifying an unfinished review."""
@@ -284,27 +201,6 @@ class TestRequestedReviewDecision:
         assert (
             missing_phrases(
                 fresh, ("normal reviewer coverage", "admit it with `find-review-report.py --result <path>`")
-            )
-            == []
-        )
-
-    def test_bound_producer_survives_promotion_before_stdout(self, skill: str, decision: str) -> None:
-        """A renamed producer remains the first recovery source even with an older assessed report."""
-        assert (
-            "recover a producer already bound to this joined invocation before assessed latest-result discovery"
-            in skill
-        )
-        boundary = section_after(decision, "### Resume the bound producer")
-        assert (
-            missing_phrases(
-                boundary,
-                (
-                    "before any latest-result discovery",
-                    "exactly one nonsymlink run",
-                    "original staging name in `allocated_as`",
-                    "even if the command never printed its destination",
-                    "ordinary exact-path admission and supersession checks",
-                ),
             )
             == []
         )

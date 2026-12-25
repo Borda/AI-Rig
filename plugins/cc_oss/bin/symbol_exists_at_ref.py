@@ -40,7 +40,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
-from _path_executable import program_command  # noqa: E402
+from _path_executable import program_command, run_bounded  # noqa: E402
 
 #: Exit status when a candidate binding is present.
 EXIT_FOUND: Final = 0
@@ -128,12 +128,8 @@ def probe(ref: str, symbol: str, path: str) -> int:
         return EXIT_INCONCLUSIVE
     try:
         # argv list, no shell; git found on PATH alone, never in the checkout; ref/path are data after `show`
-        source = subprocess.run(  # noqa: S603
-            program_command("git", ["show", "--end-of-options", f"{ref}:{path}"]),
-            capture_output=True,
-            check=False,
-        )
-    except OSError as error:
+        source = run_bounded(program_command("git", ["show", "--end-of-options", f"{ref}:{path}"]), timeout=30)
+    except (OSError, subprocess.SubprocessError) as error:
         print(f"Cannot run git: {error}", file=sys.stderr)
         return EXIT_INCONCLUSIVE
     if source.returncode:

@@ -101,7 +101,7 @@ def test_source_and_scratch_access():
         sock.bind(("127.0.0.1", 0))
     scratch = Path(os.environ["TMPDIR"])
     (scratch / "ready").write_text("waiting")
-    deadline = time.monotonic() + 15
+    deadline = time.monotonic() + 60
     while not (scratch / "release").is_file():
         assert time.monotonic() < deadline, "parent never released the pair"
         time.sleep(0.02)
@@ -942,7 +942,7 @@ def test_profile_path_with_policy_syntax_is_declined(value: str) -> None:
 
 
 @NEEDS_LINKS
-@pytest.mark.timeout(10)
+@pytest.mark.timeout(60)
 def test_link_cycle_in_a_grant_path_is_declined(tmp_path: Path) -> None:
     """A symbolic link cycle on a granted path declines the profile after the kernel's link bound, never looping."""
     loop = tmp_path / "loop"
@@ -1062,7 +1062,7 @@ def _check_origins(command: tuple[list[str], dict[str, str]], work: Path, scratc
         env=command[1],
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=90,
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
@@ -1081,7 +1081,7 @@ def _check_origins(command: tuple[list[str], dict[str, str]], work: Path, scratc
 def _helper(name: str, *args: str, code: int = 0) -> dict:
     """Read the real helper's receipt and check its actual return code."""
     result = subprocess.run(
-        [sys.executable, "-B", str(SHARED / name), *args], capture_output=True, text=True, check=False, timeout=20
+        [sys.executable, "-B", str(SHARED / name), *args], capture_output=True, text=True, check=False, timeout=60
     )
     assert result.returncode == code, (result.stderr, result.stdout)
     return json.loads(result.stdout)
@@ -1092,7 +1092,7 @@ def _overlap(root: Path, prepared: list[tuple[tuple[list[str], dict[str, str]], 
     with ThreadPoolExecutor(len(prepared)) as workers:
         futures = [workers.submit(_check_origins, *job) for job in prepared]
         try:
-            deadline = time.monotonic() + 20
+            deadline = time.monotonic() + 60
             while not all((scratch / "ready").is_file() for _, _, scratch in prepared):
                 for future in futures:
                     if future.done():

@@ -35,6 +35,7 @@ from pathlib import Path
 
 import pytest
 from _grant_repo import git_env, make_repo
+from _limits import HANG_LIMIT
 
 HOOKS_DIR = Path(__file__).resolve().parents[3] / "hooks"
 MODULE = HOOKS_DIR / "github-read-allow.js"
@@ -207,7 +208,7 @@ def _call(function: str, stdin: str, cwd: Path, env: dict[str, str], module: Pat
         capture_output=True,
         cwd=str(cwd),
         env=env,
-        timeout=30,
+        timeout=HANG_LIMIT,
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
@@ -237,7 +238,7 @@ def _run_hook(script: Path, stdin: str, cwd: Path, env: dict[str, str]) -> subpr
         encoding="utf-8",
         cwd=str(cwd),
         env=env,
-        timeout=30,
+        timeout=HANG_LIMIT,
         check=False,
     )
 

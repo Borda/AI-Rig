@@ -47,7 +47,7 @@ def _git(*args: str, input_data: bytes | None = None, check: bool = True) -> byt
     env = {**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "", "GIT_OPTIONAL_LOCKS": "0"}
     # GIT_DIFF_OPTS can replace the explicit zero-context setting used for line evidence.
     env.pop("GIT_DIFF_OPTS", None)
-    proc = run_bounded(program_command("git", ["--no-replace-objects", *args]), env=env, input=input_data, timeout=5)
+    proc = run_bounded(program_command("git", ["--no-replace-objects", *args]), env=env, input=input_data, timeout=30)
     if check:
         proc.check_returncode()
     return proc.stdout

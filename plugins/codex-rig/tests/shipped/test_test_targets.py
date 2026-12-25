@@ -211,10 +211,42 @@ def test_choose_refreshes_test_text_after_file_changes(project: Path) -> None:
     assert cleared["sandbox_safe"] is True
 
 
+@pytest.mark.parametrize(
+    ("variable", "value"),
+    [
+        pytest.param("GIT_DIR", ".git", id="git-dir"),
+        pytest.param("GIT_WORK_TREE", ".", id="work-tree"),
+    ],
+)
+def test_changed_files_ignore_an_inherited_repository_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str, value: str
+) -> None:
+    """An exported Git variable that names another repository does not change which files are reported.
+
+    Both repositories are real. The answer for the selected root is the same with and without the variable, and the
+    plain answer proves that ordinary use still lists a tracked change and a new file.
+    """
+    roots = {}
+    for name in ("selected", "other"):
+        root = roots[name] = tmp_path / name
+        root.mkdir()
+        (root / f"{name}.py").write_text("value = 1\n", encoding="utf-8", newline="\n")
+        identity = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid"]
+        for command in (["init", "-q"], ["add", "."], [*identity, "commit", "-q", "-m", "fixture"]):
+            subprocess.run(["git", "-C", str(root), *command], check=True, capture_output=True)
+    (roots["selected"] / "selected.py").write_text("value = 2\n", encoding="utf-8", newline="\n")
+    (roots["selected"] / "added.py").touch()
+    plain = HELPER.changed_files(roots["selected"], "HEAD")
+    monkeypatch.setenv(variable, str(roots["other"] / value))
+
+    assert plain == ["added.py", "selected.py"]
+    assert HELPER.changed_files(roots["selected"], "HEAD") == plain
+
+
 @mock.patch.object(Path, "read_text", autospec=True, side_effect=Path.read_text)
 @mock.patch.object(HELPER.codemap_adapter, "_run_json", autospec=True)
 @mock.patch.object(HELPER.codemap_adapter, "_resolve_codemap_executable", autospec=True)
-@mock.patch.object(HELPER.subprocess, "run", autospec=True)
+@mock.patch.object(HELPER, "run_bounded", autospec=True)
 def test_complete_codemap_reads_only_selected_tests(
     git: mock.MagicMock,
     resolve: mock.MagicMock,
@@ -234,7 +266,7 @@ def test_complete_codemap_reads_only_selected_tests(
         },
         None,
     )
-    git.return_value = subprocess.CompletedProcess([], 0, "a" * 40, "")
+    git.return_value = subprocess.CompletedProcess([], 0, b"a" * 40, b"")
 
     report = HELPER.choose(project, ["src/pkg/mod.py"], "HEAD", True, None)
 
@@ -413,7 +445,7 @@ def test_missing_codemap_falls_back_to_heuristics(project: Path, monkeypatch: py
 )
 @mock.patch.object(HELPER.codemap_adapter, "_run_json", autospec=True)
 @mock.patch.object(HELPER.codemap_adapter, "_resolve_codemap_executable", autospec=True)
-@mock.patch.object(HELPER.subprocess, "run", autospec=True)
+@mock.patch.object(HELPER, "run_bounded", autospec=True)
 def test_codemap_completeness_is_read_from_the_nested_index_block(
     git: mock.MagicMock,
     resolve: mock.MagicMock,
@@ -430,15 +462,18 @@ def test_codemap_completeness_is_read_from_the_nested_index_block(
     """
     resolve.return_value = HELPER.codemap_adapter.LauncherResolution("codemap-py", "available", "test launcher")
     run_json.return_value = (0, payload, None)
-    git.return_value = subprocess.CompletedProcess([], 0, "a" * 40, "")
+    git.return_value = subprocess.CompletedProcess([], 0, b"a" * 40, b"")
 
     report = HELPER.choose(project, ["src/pkg/mod.py"], "HEAD", True, None)
 
     assert (report["codemap"], report["targets"]) == (status, targets)
 
 
+@mock.patch.object(
+    HELPER, "codemap_targets", autospec=True, return_value=(["tests/test_unrelated.py"], "available", set())
+)
 def test_explicit_change_ignores_foreign_diff_and_ignored_tests(
-    project: Path, capsys: pytest.CaptureFixture[str]
+    codemap_targets: mock.Mock, project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """An unrelated complete provider answer and ignored build copies cannot displace explicit targets."""
     subprocess.run(["git", "init", "-q", str(project)], check=True)
@@ -446,10 +481,8 @@ def test_explicit_change_ignores_foreign_diff_and_ignored_tests(
     (project / "built").mkdir()
     (project / "built/test_mod.py").touch()
     (project / "built/conftest.py").write_text("def pytest_configure_node(node): pass\n", encoding="utf-8")
-    with mock.patch.object(
-        HELPER, "codemap_targets", autospec=True, return_value=(["tests/test_unrelated.py"], "available", set())
-    ):
-        assert HELPER.main(["--root", str(project), "--changed", "src/pkg/mod.py", "--changed", "src/deleted.py"]) == 0
+    assert HELPER.main(["--root", str(project), "--changed", "src/pkg/mod.py", "--changed", "src/deleted.py"]) == 0
+    codemap_targets.assert_not_called()
     report = json.loads(capsys.readouterr().out)
     assert report["targets"] == ["tests/test_mod.py", "tests/test_usage.py"]
     assert report["unmapped"] == ["src/deleted.py"]
@@ -530,7 +563,7 @@ def test_missing_toml_reader_keeps_explicit_tests_and_plain_projects(
 )
 @mock.patch.object(HELPER.codemap_adapter, "_run_json", autospec=True)
 @mock.patch.object(HELPER.codemap_adapter, "_resolve_codemap_executable", autospec=True)
-@mock.patch.object(HELPER.subprocess, "run", autospec=True)
+@mock.patch.object(HELPER, "run_bounded", autospec=True)
 def test_fresh_union_does_not_hide_uncovered_sources(
     git: mock.MagicMock,
     resolve: mock.MagicMock,
@@ -541,7 +574,7 @@ def test_fresh_union_does_not_hide_uncovered_sources(
 ) -> None:
     """Retain provider targets and expose individual gaps even when the index itself is fresh."""
     resolve.return_value = HELPER.codemap_adapter.LauncherResolution("codemap-py", "available", "test launcher")
-    git.return_value = subprocess.CompletedProcess([], 0, "a" * 40, "")
+    git.return_value = subprocess.CompletedProcess([], 0, b"a" * 40, b"")
     run_json.return_value = (
         0,
         {
@@ -565,13 +598,13 @@ def test_fresh_union_does_not_hide_uncovered_sources(
 @pytest.mark.parametrize("reason", ["deleted", "empty-impact", "missing-metadata", "module-error"])
 @mock.patch.object(HELPER.codemap_adapter, "_run_json", autospec=True)
 @mock.patch.object(HELPER.codemap_adapter, "_resolve_codemap_executable", autospec=True)
-@mock.patch.object(HELPER.subprocess, "run", autospec=True)
+@mock.patch.object(HELPER, "run_bounded", autospec=True)
 def test_missing_provider_evidence_recovers_importers(
     git: mock.MagicMock, resolve: mock.MagicMock, run_json: mock.MagicMock, project: Path, reason: str
 ) -> None:
     """Rediscover importing tests if one mapped source lacks usable impact evidence."""
     resolve.return_value = HELPER.codemap_adapter.LauncherResolution("codemap-py", "available", "test launcher")
-    git.return_value = subprocess.CompletedProcess([], 0, "a" * 40, "")
+    git.return_value = subprocess.CompletedProcess([], 0, b"a" * 40, b"")
     source = "src/pkg/deleted.py" if reason == "deleted" else "src/pkg/mod.py"
     (project / "tests/test_reader.py").write_text(f"import pkg.{Path(source).stem}\n", encoding="utf-8")
     record = {"path": source, "errors": ["failed"] if reason == "module-error" else []}
@@ -635,15 +668,16 @@ def _write_excluded_copies(project: Path, folders: list[str], *, tracked: bool) 
         subprocess.run(["git", "-C", str(project), "add", "."], check=True)
 
 
-def test_default_build_exclusions_filter_provider_and_heuristics(project: Path) -> None:
+@mock.patch.object(
+    HELPER, "codemap_targets", autospec=True, return_value=(["build/test_mod.py"], "available", {"src/pkg/mod.py"})
+)
+def test_default_build_exclusions_filter_provider_and_heuristics(codemap_targets: mock.Mock, project: Path) -> None:
     """Reject generated provider targets and ignore unrelated sibling conftests."""
     _write_excluded_copies(project, ["build", "dist"], tracked=True)
     (project / "tests/sibling").mkdir()
     (project / "tests/sibling/conftest.py").write_text("def f(worker_id): pass\n", encoding="utf-8")
-    with mock.patch.object(
-        HELPER, "codemap_targets", autospec=True, return_value=(["build/test_mod.py"], "available", {"src/pkg/mod.py"})
-    ):
-        report = HELPER.choose(project, ["src/pkg/mod.py"], "HEAD", True, None)
+    report = HELPER.choose(project, ["src/pkg/mod.py"], "HEAD", True, None)
+    codemap_targets.assert_called_once()
     assert report["codemap"] == "incomplete"
     assert report["targets"] == ["tests/test_mod.py", "tests/test_usage.py"]
     assert report["sandbox_safe"]

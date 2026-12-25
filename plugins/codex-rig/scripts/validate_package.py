@@ -55,6 +55,8 @@ verify_package = _identity["verify_package"]
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 #: Path of build_package.py, which is run with --check to confirm generated files are current.
 BUILD_SCRIPT = PACKAGE_ROOT / "scripts" / "build_package.py"
+#: Seconds the manifest check may run; it hashes every shipped file.
+BUILD_CHECK_TIMEOUT_SECONDS = 300
 #: Exact set of skill identifiers the package manifest must list.
 EXPECTED_SKILLS = {
     "agent-shims",
@@ -184,7 +186,14 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     """Run deterministic and semantic package validation."""
     parse_args()
-    generated = subprocess.run([sys.executable, str(BUILD_SCRIPT), "--check"], check=False)  # noqa: S603 - argv list, no shell
+    try:
+        # launch-ok: the manifest check starts no program of its own, so stopping it leaves nothing behind.
+        generated = subprocess.run(  # noqa: S603 - argv list, no shell
+            [sys.executable, str(BUILD_SCRIPT), "--check"], check=False, timeout=BUILD_CHECK_TIMEOUT_SECONDS
+        )
+    except subprocess.TimeoutExpired as error:
+        print("package-validation-error: build_package.py --check timed out", file=sys.stderr)
+        raise SystemExit(2) from error
     if generated.returncode != 0:
         raise SystemExit(generated.returncode)
     try:

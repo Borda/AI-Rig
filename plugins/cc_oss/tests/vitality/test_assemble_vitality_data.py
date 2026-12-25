@@ -99,7 +99,9 @@ def _records(data_file: Path) -> dict[str, dict]:
 
 def _write_group2(data_file: Path, records: dict[str, object]) -> None:
     """Write one Group 2 record per ``type → data`` entry into DATA_FILE, one JSON object per line."""
-    data_file.write_text("".join(json.dumps({"type": rtype, "data": data}) + "\n" for rtype, data in records.items()))
+    data_file.write_text(
+        "".join(json.dumps({"type": rtype, "data": data}) + "\n" for rtype, data in records.items()), encoding="utf-8"
+    )
 
 
 class TestAssembly:

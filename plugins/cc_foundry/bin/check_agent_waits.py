@@ -32,6 +32,8 @@ Findings, one per offending line:
     A skill directory spawns agents (``Agent(subagent_type=…)``) yet none of its Markdown ever surfaces a timed-out
     agent (``⏱`` / ``timed_out``). Replacing polling with notifications must not make a stalled agent invisible: the
     user has to see every agent that never delivered. Reported once per skill directory, line ``0``.
+``unreadable``
+    A file exists but cannot be read, so nothing above was checked in it. Reported once per file, line ``0``.
 
 A line that negates the pattern ("never", "no", "not", "forbid", "ban", "instead of", "retired"…) is a prohibition,
 not an instruction, and is skipped. Detector source that merely contains the patterns (a ``grep`` or ``re.compile``
@@ -51,6 +53,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -162,12 +165,14 @@ def scan_file(path: Path) -> list[Finding]:
         path: Skill, mode, template or agent Markdown file.
 
     Returns:
-        One finding per offending line; an unreadable file yields none.
+        One finding per offending line, or one ``unreadable`` finding; a file deleted since it was listed yields none.
     """
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
+    except FileNotFoundError:
         return []
+    except OSError as error:
+        return [Finding("unreadable", path.as_posix(), 0, f"cannot read — {error}")]
     return [
         Finding(kind, path.as_posix(), number, text.strip()[:160])
         for number, text in enumerate(lines, start=1)
@@ -218,7 +223,8 @@ def task_block_findings(path: Path) -> list[Finding]:
         path: Skill, mode or template Markdown file.
 
     Returns:
-        ``standalone-in-progress`` and ``unexplained-task-block`` findings; an unreadable file yields none.
+        ``standalone-in-progress`` and ``unexplained-task-block`` findings; an unreadable file yields none here, because
+        :func:`scan_file` reports it.
     """
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -234,6 +240,31 @@ def task_block_findings(path: Path) -> list[Finding]:
     return findings
 
 
+def _skills_lacking(
+    paths: list[Path], trigger: re.Pattern[str], satisfies: Callable[[str], re.Match[str] | None]
+) -> list[Path]:
+    """Return, sorted, each skill directory with a file matching ``trigger`` and no file that ``satisfies`` accepts.
+
+    The evidence is per skill, not per file: any file of the skill may satisfy what another one triggers. ``_shared``
+    directories, files outside a skill and unreadable files, which :func:`scan_file` reports, count for neither side.
+    """
+    triggered: set[Path] = set()
+    satisfied: set[Path] = set()
+    for path in paths:
+        skill = _skill_dir(path)
+        if skill is None or skill.name == "_shared":
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if trigger.search(text):
+            triggered.add(skill)
+        if satisfies(text):
+            satisfied.add(skill)
+    return sorted(triggered - satisfied)
+
+
 def missing_ride_rules(paths: list[Path]) -> list[Finding]:
     """Report each skill directory that drives tasks but never states that task calls ride with real work.
 
@@ -243,22 +274,9 @@ def missing_ride_rules(paths: list[Path]) -> list[Finding]:
     Returns:
         One ``missing-ride-rule`` finding per offending skill directory.
     """
-    uses: dict[Path, bool] = {}
-    states: dict[Path, bool] = {}
-    for path in paths:
-        skill = _skill_dir(path)
-        if skill is None or skill.name == "_shared":
-            continue
-        try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        uses[skill] = uses.get(skill, False) or bool(_USES_TASKS.search(text))
-        states[skill] = states.get(skill, False) or bool(_RIDE_RULE.search(" ".join(text.split())))
     return [
         Finding("missing-ride-rule", skill.as_posix(), 0, "drives tasks but never says task calls ride with real work")
-        for skill in sorted(uses)
-        if uses[skill] and not states[skill]
+        for skill in _skills_lacking(paths, _USES_TASKS, lambda text: _RIDE_RULE.search(" ".join(text.split())))
     ]
 
 
@@ -287,24 +305,11 @@ def silent_timeouts(paths: list[Path]) -> list[Finding]:
     Returns:
         One ``silent-timeout`` finding per offending skill directory.
     """
-    spawns: dict[Path, bool] = {}
-    visible: dict[Path, bool] = {}
-    for path in paths:
-        skill = _skill_dir(path)
-        if skill is None or skill.name == "_shared":
-            continue
-        try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        spawns[skill] = spawns.get(skill, False) or bool(_SPAWN.search(text))
-        visible[skill] = visible.get(skill, False) or bool(_TIMEOUT_VISIBLE.search(text))
     return [
         Finding(
             "silent-timeout", skill.as_posix(), 0, "spawns agents but never surfaces a timed-out agent (⏱ / timed_out)"
         )
-        for skill in sorted(spawns)
-        if spawns[skill] and not visible[skill]
+        for skill in _skills_lacking(paths, _SPAWN, _TIMEOUT_VISIBLE.search)
     ]
 
 

@@ -58,27 +58,6 @@ def cold_greps(repo_path: Path, *cmds: list[str]) -> int:
     return counter.count
 
 
-def count_cold_calls_centrality(repo_path: Path) -> int:
-    """Return the number of grep/find calls needed to compute centrality without the index.
-
-    Simulates the three-step cold grep pipeline: (1) enumerate all ``.py`` files,
-    (2) extract import lines, (3) extract module names from import statements.
-
-    Args:
-        repo_path: Root of the repository to search.
-
-    Returns:
-        Number of subprocess invocations executed (always 3 for this query type).
-    """
-    repo = str(repo_path)
-    return cold_greps(
-        repo_path,
-        ["find", repo, "-name", "*.py", "-not", "-path", "*/.git/*", "-not", "-path", "*/__pycache__/*"],
-        ["grep", "-rn", r"^from \|^import ", repo, "--include=*.py", "-l"],
-        ["grep", "-roh", r"from \([a-z_][a-z_.]*\) import\|^import \([a-z_][a-z_.]*\)", repo, "--include=*.py"],
-    )
-
-
 def count_cold_calls_rdeps(repo_path: Path, module: str) -> int:
     """Return the number of grep calls needed to find reverse-dependencies without the index.
 
@@ -128,30 +107,6 @@ def count_cold_calls_deps(repo_path: Path, module: str) -> int:
     if target is None:
         return 1  # would still attempt one grep
     return cold_greps(repo_path, ["grep", "-n", r"^from \|^import ", str(target)])
-
-
-def count_cold_calls_path(repo_path: Path, frm: str, to: str) -> int:
-    """Return the number of grep calls needed to discover a 2-hop import path without the index.
-
-    Assumes a 2-hop path (A → intermediate → B) requiring three grep passes:
-    grep for ``frm``, grep for ``frm``'s parent package, and grep for ``to``.
-
-    Args:
-        repo_path: Root of the repository to search.
-        frm: Dotted module name of the path source.
-        to: Dotted module name of the path destination.
-
-    Returns:
-        Number of subprocess invocations executed (always 3 for this query type).
-    """
-    # BFS via grep: N+1 calls for N-hop path; use 2-hop assumption = 3 calls
-    repo = str(repo_path)
-    return cold_greps(
-        repo_path,
-        ["grep", "-rn", f"import {frm}", repo, "--include=*.py"],
-        ["grep", "-rn", f"import {frm.rsplit('.', 1)[0]}", repo, "--include=*.py"],
-        ["grep", "-rn", f"import {to}", repo, "--include=*.py"],
-    )
 
 
 # ---- LATENCY ----

@@ -1300,12 +1300,6 @@ def _review_source(run: Path, root: Path) -> _ReviewSource | None:
     return None
 
 
-def verified_review_head(run: Path, root: Path) -> str | None:
-    """Return the receipt's Git anchor, which is the base revision for a local mirror."""
-    source = _review_source(run, root)
-    return source.head if source else None
-
-
 def _mirror_identity(mirror: Path, head: str, diff: Path) -> tuple[str, str]:
     """Verify retained overlay bytes with the collector and bind both the snapshot and the requested diff."""
     snapshot = mirror / "source-snapshot.json"

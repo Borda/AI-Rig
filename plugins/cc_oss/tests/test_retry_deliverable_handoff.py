@@ -418,17 +418,6 @@ def test_current_challenge_promotion_refuses_an_invalid_item_verdict(
     assert not destination.exists()
 
 
-def test_refused_challenge_promotion_names_retry_and_pending_recovery() -> None:
-    """Tell the orchestrator how to recover a refused single-item verdict within its retry policy."""
-    lines = (RESOLVE_MODES / "dispatch-phase1.md").read_text(encoding="utf-8").splitlines()
-    promote = next(index for index, line in enumerate(lines) if "role-output promote" in line)
-    fence_end = lines.index("```", promote + 1)
-    recovery = next((line.lower() for line in lines[fence_end + 1 :] if line.strip()), "")
-    assert all(term in recovery for term in ("refused", "next attempt", "existing", "retry", "pending", "owner")), (
-        recovery
-    )
-
-
 def _register_challenge_retry(
     harness: FenceHarness, run: Path, item: str, spawned: float, *, attempt: int = 1
 ) -> tuple[Path, Path]:

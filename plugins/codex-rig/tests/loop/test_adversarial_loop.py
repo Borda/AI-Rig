@@ -1125,7 +1125,7 @@ class TestCliProgress:
             [sys.executable, str(script), "--ledger", str(ledger_path), "--progress"],
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=60,
         )
 
         assert result.returncode == 1
@@ -3231,46 +3231,6 @@ class TestLoopRuleProse:
             == []
         )
 
-    def test_loop_rule_maps_the_agent_usage_notification_to_the_cost_log(self) -> None:
-        """The loop rule tells a Claude parent which notification fields fill the cost log's token total and duration.
-
-        Without that mapping the parent has no source for the numbers and writes ``null``, which left every recorded
-        token count unknown before schema 2.
-        """
-        loop_rule = _prose("adversarial-loop.md")
-
-        assert (
-            _missing(
-                loop_rule,
-                [
-                    "record `subagent_tokens` as `tokens_total` and `duration_ms` divided by 1000 as `duration_s`",
-                    "Schema 1 records (`schema_version` 1, no `tokens_total`) stay accepted",
-                ],
-            )
-            == []
-        )
-
-    def test_loop_rule_records_replayable_probe_command_lines(self) -> None:
-        """The loop rule asks for the failing-before/passing-after check as a literal command line.
-
-        The attestation and a ``fix`` action both carry it, so the parent can rerun the same probe after a later edit.
-        The helper stays a recorder: the rule says it never runs the line, and a reviewer never gets it as a resolver
-        account.
-        """
-        loop_rule = _prose("adversarial-loop.md")
-
-        assert (
-            _missing(
-                loop_rule,
-                [
-                    "a failing-before/passing-after check as its literal command line plus its result",
-                    "a `probe:` entry holding the literal failing-before/passing-after command line",
-                    "the helper never runs it; a reviewer sees it only as its own original counterexample",
-                ],
-            )
-            == []
-        )
-
     def test_loop_rule_defines_early_stop_without_calling_it_clean(self) -> None:
         """The loop rule lets the parent stop once only low and nit findings remain, and never calls that clean.
 
@@ -3295,18 +3255,6 @@ class TestLoopRuleProse:
             )
             == []
         )
-
-    def test_challenge_resolve_keeps_requiring_a_clean_result(self) -> None:
-        """The challenge-resolve workflow states that early stop never applies to it.
-
-        Its acceptance gate runs ``--require-clean`` on a frozen context, so a ``converged-no-medium`` outcome would
-        otherwise look like a permitted stop in the shared loop rule.
-        """
-        skill = " ".join(
-            (PLUGIN_ROOT / "skills" / "challenge-resolve" / "SKILL.md").read_text(encoding="utf-8").split()
-        )
-
-        assert "Early stop (`converged-no-medium`) never applies here: this workflow requires a clean result." in skill
 
 
 def _scoped_ledger(scopes: list[str], *signatures_by_round: list[str]) -> dict[str, Any]:

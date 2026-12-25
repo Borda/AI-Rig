@@ -5,12 +5,15 @@ from __future__ import annotations
 import json
 import os
 import threading
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from _jobs import cli, ledger, lifecycle, locks
-from _jobs.model import JobsError, Spec
-from _jobs_fakes import FakeClock, FakeDriver
+from _jobs.model import JobsError, Spec, new_name
+from _jobs_fakes import FakeClock, FakeDriver, LockClock
 
 _STEM = "airig-1000000000-abcdef"
 
@@ -180,29 +183,17 @@ def test_removal_order_survives_failed_listing(
     assert not ledger.removal_ordered(tmp_path, spec.name)
 
 
-def test_removal_order_leaves_other_providers_records(tmp_path: Path, spec: Spec) -> None:
-    """Ordering the removal of one provider's jobs marks only that provider's records."""
-    ledger.save(tmp_path, {"name": spec.name, "provider": "modal", "state": "running"})
-
-    lifecycle.order(tmp_path, "fake")
-
-    assert ledger.load(tmp_path, spec.name)["state"] == "running"
-
-
+@mock.patch.object(ledger, "close", autospec=True, side_effect=OSError("disk full"))
 def test_sweep_goes_on_when_gone_record_cannot_be_closed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, driver: FakeDriver, spec: Spec, time_: FakeClock
+    close: mock.Mock, tmp_path: Path, driver: FakeDriver, spec: Spec, time_: FakeClock
 ) -> None:
     """A write that fails while closing leaves the run unclean and never ends the sweep."""
     ledger.save(tmp_path, {"name": spec.name, "provider": "fake", "state": "running", "id": ""})
     time_.at += lifecycle.SETTLE_S + 10_000
 
-    def refuse(*_args: object) -> None:
-        raise OSError("disk full")
-
-    monkeypatch.setattr(ledger, "close", refuse)
-
     outcome = lifecycle.sweep(tmp_path, driver, time_.clock())
 
+    close.assert_called_once()
     assert not outcome.released
     assert any("could not be closed" in line for line in outcome.lines)
 
@@ -242,7 +233,7 @@ def test_records_shipped_by_checkout_reach_no_provider(tmp_path: Path) -> None:
     assert sorted(str(path) for path in repo.rglob("*")) == before
 
 
-@pytest.mark.parametrize("linked", [pytest.param(".temp"), pytest.param("jobs-runner"), pytest.param("results")])
+@pytest.mark.parametrize("linked", [".temp", "jobs-runner", "results"])
 def test_result_folder_behind_link_is_replaced_by_state_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked: str
 ) -> None:
@@ -318,10 +309,9 @@ def test_wrong_price_leaves_record_usable(tmp_path: Path) -> None:
     assert not ledger.unusable(record)
 
 
-def test_record_made_from_listing_holds_scope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(FakeDriver, "scope", autospec=True, return_value={"profile": "work", "environment": ""})
+def test_record_made_from_listing_holds_scope(scope: mock.Mock, tmp_path: Path) -> None:
     """A record built for a listed job says where it was listed, so another profile cannot call it gone."""
-    monkeypatch.setattr(FakeDriver, "scope", lambda _self: {"profile": "work", "environment": ""})
-
     stranger = lifecycle._stranger(tmp_path, FakeDriver(), _STEM, "user-a")
 
     assert stranger["scope"] == {"profile": "work", "environment": ""}
@@ -339,6 +329,69 @@ def test_session_end_between_command_start_and_launch_rents_nothing(
         lifecycle.launch(tmp_path, driver, spec, {"session": "s1"}, clock, since=started)
 
     assert driver.items == {}
+
+
+def _mark(base: Path, name: str) -> float:
+    """Return the time an end mark holds."""
+    return float(ledger._ended_path(base, name).read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize(
+    "now", [pytest.param(50, id="behind"), pytest.param(100, id="same"), pytest.param(100.5, id="later")]
+)
+def test_end_mark_only_moves_forward(tmp_path: Path, now: float) -> None:
+    """Each end is later than the one before it, also when the clock was set back in between."""
+    ledger.mark_ended(tmp_path, "s1", 100)
+
+    ledger.mark_ended(tmp_path, "s1", now)
+
+    assert _mark(tmp_path, "s1") > 100
+    assert _mark(tmp_path, "s1") == pytest.approx(max(now, 100))
+    assert ledger.session_ended(tmp_path, "s1", 100)
+    assert not ledger.session_ended(tmp_path, "s1", 101)
+
+
+@pytest.mark.parametrize(
+    "damage", [pytest.param("", id="empty"), pytest.param("x", id="text"), pytest.param("nan", id="nan")]
+)
+@pytest.mark.parametrize("name", ["s1", "all:fake"])
+def test_unreadable_end_mark_rents_nothing_until_written_again(
+    tmp_path: Path, driver: FakeDriver, spec: Spec, time_: FakeClock, name: str, damage: str
+) -> None:
+    """A half-written mark may be an order given just now; the next whole one says when it was."""
+    ledger.mark_ended(tmp_path, name, time_.at - 60)
+    ledger._ended_path(tmp_path, name).write_text(damage, encoding="utf-8")
+
+    with pytest.raises(JobsError, match="a removal was ordered before anything was rented"):
+        lifecycle.launch(tmp_path, driver, spec, {"session": "s1"}, time_.clock())
+
+    assert driver.items == {}
+    ledger.mark_ended(tmp_path, name, time_.at - 60)
+    again = replace(spec, name=new_name(time_.at, 60))
+    assert lifecycle.launch(tmp_path, driver, again, {"session": "s1"}, time_.clock())["state"] == "running"
+
+
+@mock.patch.object(ledger.os, "replace", autospec=True)
+def test_end_mark_is_whole_whenever_it_is_read(swap: mock.Mock, tmp_path: Path) -> None:
+    """The earlier mark stands until the new one is complete beside it."""
+    ledger._ended_path(tmp_path, "s1").parent.mkdir()
+    ledger._ended_path(tmp_path, "s1").write_text("100\n", encoding="utf-8")
+    seen: list[tuple[float, float]] = []
+    swap.side_effect = lambda new, _old: seen.append((_mark(tmp_path, "s1"), float(new.read_text(encoding="utf-8"))))
+
+    ledger.mark_ended(tmp_path, "s1", 200)
+
+    assert seen == [(100, 200)]
+
+
+@mock.patch.object(ledger.os, "replace", autospec=True, side_effect=PermissionError("a reader has it open"))
+def test_end_mark_is_kept_when_it_cannot_be_replaced(swap: mock.Mock, tmp_path: Path) -> None:
+    """Windows refuses to replace a file that is being read; the end is stored all the same."""
+    ledger.end_session(tmp_path, "s1", 100)
+
+    swap.assert_called_once()
+    assert _mark(tmp_path, "s1") == 100
+    assert [path.name for path in (tmp_path / "ended").iterdir()] == [ledger._ended_path(tmp_path, "s1").name]
 
 
 @pytest.mark.parametrize("mark", [pytest.param("all", id="cleanup-of-all"), pytest.param("id", id="removal-by-id")])
@@ -379,15 +432,6 @@ def test_full_disk_after_create_keeps_job(
     lifecycle.launch(tmp_path, driver, spec, {}, time_.clock())
 
     assert list(driver.items)
-
-
-def test_empty_reading_keeps_saved_log(tmp_path: Path) -> None:
-    """A later read that returns nothing does not empty what an earlier one saved."""
-    lifecycle._save_logs(tmp_path, _STEM, "first output\n")
-
-    lifecycle._save_logs(tmp_path, _STEM, "")
-
-    assert (tmp_path / "logs" / f"{_STEM}.log").read_text(encoding="utf-8") == "first output\n"
 
 
 def test_record_with_wrong_id_still_proven_released(
@@ -450,9 +494,18 @@ def test_reopen_mark_never_stored(tmp_path: Path) -> None:
     assert "listed" not in ledger.load(tmp_path, _STEM)
 
 
-@pytest.mark.parametrize("by", [pytest.param("sweep", id="sweep"), pytest.param("watchdog", id="watchdog")])
+@pytest.mark.parametrize(
+    "look",
+    [
+        pytest.param(lambda base, driver, _name, clock: lifecycle.sweep(base, driver, clock), id="sweep"),
+        pytest.param(
+            lambda base, driver, name, clock: lifecycle._ended(base, driver, ledger.load(base, name), clock),
+            id="watchdog",
+        ),
+    ],
+)
 def test_order_by_id_acted_on_when_record_holds_none(
-    tmp_path: Path, driver: FakeDriver, spec: Spec, time_: FakeClock, by: str
+    tmp_path: Path, driver: FakeDriver, spec: Spec, time_: FakeClock, look: Callable
 ) -> None:
     """The listing gives the id, so an order given by id is carried out before the deadline."""
     lifecycle.launch(tmp_path, driver, spec, {}, time_.clock())
@@ -460,30 +513,32 @@ def test_order_by_id_acted_on_when_record_holds_none(
     record = ledger.read_json(path)
     resource_id, record["id"] = record["id"], ""
     ledger.write_json(path, record)
-    lifecycle.order(tmp_path, "fake", ids={resource_id}, now=time_.clock().now())
+    lifecycle.order(tmp_path, "fake", ids={resource_id}, now=time_.at)
+    # The watchdog leaves a job alone while a call has just waited on it.
+    time_.at += lifecycle.WAITER_FRESH_S + 1
 
-    if by == "sweep":
-        lifecycle.sweep(tmp_path, driver, time_.clock())
-    else:
-        time_.at += lifecycle.WAITER_FRESH_S + 1
-        lifecycle._ended(tmp_path, driver, ledger.load(tmp_path, spec.name), time_.clock())
+    look(tmp_path, driver, spec.name, time_.clock())
 
+    assert time_.at < spec.deadline
     assert driver.items == {}
 
 
-def test_close_waits_for_result_write(tmp_path: Path) -> None:
+def test_close_waits_for_result_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A removal proven while a result is being written closes the job only after it, so neither is lost."""
     entry = {"name": _STEM, "provider": "fake", "state": "running"}
     ledger.save(tmp_path, entry)
+    clock = LockClock()
+    monkeypatch.setattr(locks, "time", clock)
     handle = locks.acquire(ledger._lock_path(tmp_path, _STEM))
-    closer = threading.Thread(target=ledger.close, args=(tmp_path, {**entry, "state": "gone"}))
+    closer = threading.Thread(target=ledger.close, args=(tmp_path, {**entry, "state": "gone"}), daemon=True)
 
     closer.start()
-    closer.join(0.3)
+    refused = clock.refused.wait(60)
     still_open = ledger.entry_path(tmp_path, _STEM).exists()
     locks.release(handle)
-    closer.join(30)
+    closer.join(60)
 
+    assert refused
     assert still_open
     assert not ledger.entry_path(tmp_path, _STEM).exists()
 

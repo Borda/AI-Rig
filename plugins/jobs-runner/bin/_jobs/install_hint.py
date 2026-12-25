@@ -9,12 +9,13 @@ from __future__ import annotations
 import sys
 
 from ._path_executable import find_on_path
+from .drivers import modal, runpod, vast
 
-#: The command the user runs to sign in, spelled with the same pins the drivers use.
+#: The command the user runs to sign in, with the client and the pins the drivers use.
 SIGNIN = {
-    "modal": "uvx --exclude-newer 2026-12-20T00:00:00Z --from modal==1.7.1 modal setup",
-    "runpod": "runpodctl doctor",
-    "vast": "uvx --exclude-newer 2026-12-20T00:00:00Z --from vastai==1.15.1 vastai set api-key",
+    "modal": f"{' '.join(modal.CLI)} setup",
+    "runpod": f"{runpod.CLI} doctor",
+    "vast": f"{' '.join(vast.CLI)} set api-key",
 }
 UV_DOCS = "https://docs.astral.sh/uv/getting-started/installation/"
 DOCS = {

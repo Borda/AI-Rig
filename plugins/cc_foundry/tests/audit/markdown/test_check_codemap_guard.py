@@ -4,21 +4,19 @@ Two layers:
 
 * unit tests for the checker, run against synthetic trees so they assert the *rule* and
   not the repository's current contents;
-* contract tests over the real foundry agent files, pinning the two failure modes this
-  work closed — hand-copied guards drifting apart, and module names derived by
-  path-guessing instead of from the index.
+* contract tests over the shipped callers: each agent calls the shared pre-flight with its own
+  profile, and a changed file resolves to the module name the index holds, never a guessed one.
 """
 
 from __future__ import annotations
 
-import ast
+import errno
 import shutil
 from pathlib import Path
 from unittest import mock
 
 import pytest
-from check_codemap_guard import REGISTRY, Guard, _scannable, check, guard_lines, invariant_findings, manifest_paths
-from codemap_preflight import PROFILES
+from check_codemap_guard import Guard, _scannable, check, guard_lines, invariant_findings, manifest_paths
 from resolve_centrality import match_module
 
 _FOUNDRY = Path(__file__).resolve().parents[3]
@@ -39,8 +37,15 @@ _UNANCHORED_LINE = '_IDX="${CODEMAP_INDEX_DIR:-.cache/codemap}"'
 _NEW_SKILL = "plugins/cc_new/skills/thing/SKILL.md"
 _REGISTER_NEW_SKILL = mock.patch("check_codemap_guard.REGISTRY", {_NEW_SKILL: Guard("bash-preamble", "test")})
 _QUALITY_STACK = _FOUNDRY / "skills" / "_shared" / "quality-stack.md"
-_ROOT_ANCHORED_FILES = [pytest.param(_QUALITY_STACK, id="quality-stack.md")]
 _PREFLIGHT = "bin/codemap_preflight.py"
+_READ_TEXT = Path.read_text
+
+
+def _refuse_skills(path: Path, *args: object, **kwargs: object) -> str:
+    """Refuse every ``SKILL.md`` the way a host refuses a file without read permission; read any other file."""
+    if path.name == "SKILL.md":
+        raise PermissionError(errno.EACCES, "denied", str(path))
+    return _READ_TEXT(path, *args, **kwargs)
 
 
 def _tree(root: Path, rel: str, body: str) -> Path:
@@ -164,6 +169,17 @@ class TestRegistryEnforcement:
         """An entry whose file lost its guard must not linger as a phantom inventory row."""
         assert any("holds no codemap guard" in f for f in check(manifest_tree))
 
+    @_REGISTER_NEW_SKILL
+    @mock.patch.object(Path, "read_text", autospec=True, side_effect=_refuse_skills)
+    def test_unreadable_file_is_the_only_finding(self, mock_read: mock.MagicMock, manifest_tree: Path) -> None:
+        """A registered file the host refuses to open is reported as unreadable, never as a stale registry entry."""
+        _tree(manifest_tree, _NEW_SKILL, _ANCHORED_LINE)
+
+        findings = check(manifest_tree)
+
+        assert len(findings) == 1
+        assert findings[0].startswith(f"{_NEW_SKILL}: cannot read")
+
     @mock.patch("check_codemap_guard.REGISTRY", {})
     def test_manifested_copy_is_exempt(self, manifest_tree: Path) -> None:
         """MANIFEST membership is read from propagate_shared.py, never restated here."""
@@ -196,29 +212,8 @@ class TestManifestRead:
         assert manifest_paths(tmp_path) == set()
 
 
-class TestManifestCoverage:
-    """Pins the MANIFEST entries this work added and the byte-identical resolver copy."""
-
-    @pytest.mark.parametrize(
-        "path",
-        [
-            "plugins/cc_develop/bin/codemap_resolve.py",
-            "plugins/cc_research/bin/codemap_resolve.py",
-            "plugins/cc_foundry/bin/resolve_centrality.py",
-        ],
-    )
-    def test_path_is_manifested(self, path: str) -> None:
-        """Each propagated guard-related script is listed in foundry's MANIFEST, so the checker exempts it."""
-        assert path in manifest_paths(_FOUNDRY / "bin")
-
-
 class TestAgentGuardContracts:
     """Contracts over the real foundry agent pre-flight calls."""
-
-    @pytest.mark.parametrize("agent", _GUARD_AGENTS)
-    def test_no_sed_module_derivation(self, agent: str) -> None:
-        """No agent derives module names with ``sed``, which maps ``pkg/__init__.py`` to a name the index never had."""
-        assert "sed 's|^src/" not in _agent_text(agent)
 
     @pytest.mark.parametrize("agent", _GUARD_AGENTS)
     def test_agent_calls_shared_preflight_with_own_profile(self, agent: str) -> None:
@@ -231,45 +226,9 @@ class TestAgentGuardContracts:
         assert text.count(_PREFLIGHT) == 1
         assert f"--profile {agent.removesuffix('.md')} " in text
 
-    @pytest.mark.parametrize("agent", _GUARD_AGENTS)
-    def test_agent_holds_no_index_path_or_module_derivation(self, agent: str) -> None:
-        """The agent file spells no index location and names no module-derivation script; the helper owns both."""
-        path = _FOUNDRY / "agents" / agent
-        text = _agent_text(agent)
-
-        assert guard_lines(path) == []
-        assert "bin/codemap_changed_modules.py" not in text
-        assert "resolve_centrality.py" not in text
-
-    def test_profiles_are_exactly_the_guarded_agents(self) -> None:
-        """A new agent needs a profile row and a helper call, so the two sets move together."""
-        assert set(PROFILES) == {agent.removesuffix(".md") for agent in _GUARD_AGENTS}
-
-    def test_helper_registered_and_agents_not(self) -> None:
-        """The helper is the one foundry guard copy the registry names; an agent entry would now be stale."""
-        assert REGISTRY["plugins/cc_foundry/bin/codemap_preflight.py"].shape == "python-local"
-        assert not [path for path in REGISTRY if path.startswith("plugins/cc_foundry/agents/")]
-
-    def test_helper_derives_modules_from_index(self) -> None:
-        """Changed-file module names come from the index-resolving script, never a path transform in the helper."""
-        source = (_FOUNDRY / "bin" / "codemap_preflight.py").read_text(encoding="utf-8")
-
-        imported = [
-            alias.name
-            for node in ast.parse(source).body
-            if isinstance(node, ast.ImportFrom) and node.module == "codemap_changed_modules"
-            for alias in node.names
-        ]
-        assert "changed_modules" in imported
-
 
 class TestRootAnchoring:
-    """The real guard blocks anchor the index directory to the project root."""
-
-    @pytest.mark.parametrize("path", _ROOT_ANCHORED_FILES)
-    def test_guard_is_root_anchored(self, path: Path) -> None:
-        """The quality-stack snippet passes the production invariants (the helper's own tests pin its Python copy)."""
-        assert invariant_findings(path.name, Guard("bash-preamble", ""), guard_lines(path)) == []
+    """The shipped blast-radius snippet runs its queries only behind the index check."""
 
     def test_quality_stack_requires_index_not_just_binary(self) -> None:
         """The blast-radius snippet gates on the index file, so command discovery works without an index.

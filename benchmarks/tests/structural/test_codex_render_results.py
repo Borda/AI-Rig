@@ -96,27 +96,20 @@ class TestRenderResultsCommand:
         assert row.rstrip("\n") in completed.stdout
         assert completed.stdout.endswith("\x1b[0m\n")
 
+    @mock.patch.object(sys, "argv", ["runner", "--render-results", "--force-color"])
+    @mock.patch.object(codex_runtime, "render_result_rows", autospec=True, return_value=None)
     def test_bare_force_color_flag_survives_the_cli_boundary(
-        self, script_run_codex: Any, monkeypatch: pytest.MonkeyPatch
+        self, mock_render_result_rows, script_run_codex: Any
     ) -> None:
         """The test-only bare flag is recovered as ``force_color=True`` after a Windows Fire subprocess boundary.
 
         Fire can deliver a bare ``--force-color`` as a separate token; the renderer entry point is stubbed to record the
         flags it receives, so no stream is read or written.
         """
-        received: list[bool] = []
-
-        def _render_rows(_rows: object, _output: object, *, force_color: bool, hide_plan: bool) -> None:
-            """Record renderer flags without consuming pytest's standard streams."""
-            assert hide_plan is False
-            received.append(force_color)
-
-        monkeypatch.setattr(codex_runtime, "render_result_rows", _render_rows)
-        monkeypatch.setattr(script_run_codex.sys, "argv", ["runner", "--render-results", "--force-color"])
-
         script_run_codex.cli(render_results=True)
 
-        assert received == [True]
+        mock_render_result_rows.assert_called_once()
+        assert mock_render_result_rows.call_args.kwargs == {"force_color": True, "hide_plan": False}
 
     def test_hide_plan_omits_only_human_plan_rows(self) -> None:
         """The optional renderer filter removes PLAN rows without changing other output.
@@ -314,6 +307,26 @@ class TestStructuralOutput:
         assert "codemap=true   use=required" in required
 
 
+#: What the unified runner resolves for the launcher's one-task environment probe.
+_ONE_TASK_SELECTION = {
+    "selection_mode": "explicit",
+    "selectors": ["FN-02"],
+    "task_ids": ["FN-02"],
+    "total_tasks": 1,
+    "total_cells": 3,
+    "stages": [
+        {
+            "stage_id": "structural",
+            "task_ids": ["FN-02"],
+            "total_cells": 3,
+            "repetitions": 1,
+            "scope_sha256": "1" * 64,
+        }
+    ],
+}
+_ONE_TASK_SCOPE = {**_ONE_TASK_SELECTION, "scope_sha256": "1234567890123456" + "a" * 48}
+
+
 @pytest.mark.parametrize(
     ("show_paid_command", "paid_block_expected"),
     [
@@ -330,13 +343,16 @@ class TestStructuralOutput:
 @mock.patch.object(readcrop_stage, "run_stage", autospec=True, return_value=None)
 @mock.patch.object(fix_stage, "run_fix_stage", autospec=True, return_value=None)
 @mock.patch.object(codex_cli, "write_checksums", autospec=True, return_value=None)
+@mock.patch.object(codex_manifest, "resolve_task_selection", autospec=True, return_value=_ONE_TASK_SELECTION)
+@mock.patch.object(codex_cli, "_resolve_execution_scope", autospec=True, return_value=_ONE_TASK_SCOPE)
 def test_paid_command_suppression_leaves_scope_and_probes_intact(
+    mock_resolve_execution_scope,
+    mock_resolve_task_selection,
     mock_write_checksums,
     mock_run_fix_stage,
     mock_run_stage,
     mock_main,
     script_run_codex: Any,
-    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     show_paid_command: bool,
@@ -349,20 +365,6 @@ def test_paid_command_suppression_leaves_scope_and_probes_intact(
     the same dry run, so suppression must not touch it. Every stage runner and the manifest are stubbed, so the dry
     run only exercises the printing decisions.
     """
-    stages = [{"stage_id": "structural", "task_ids": ["FN-02"], "total_cells": 3, "repetitions": 1}]
-    stages[0]["scope_sha256"] = "1" * 64
-    selection = {
-        "selection_mode": "explicit",
-        "selectors": ["FN-02"],
-        "task_ids": ["FN-02"],
-        "total_tasks": 1,
-        "total_cells": 3,
-        "stages": stages,
-    }
-    scope = {**selection, "scope_sha256": "1234567890123456" + "a" * 48}
-    monkeypatch.setattr(codex_manifest, "resolve_task_selection", lambda *_args: selection)
-    monkeypatch.setattr(codex_cli, "_resolve_execution_scope", lambda **_kwargs: scope)
-
     script_run_codex._run_unified_execution(
         repo_path=tmp_path,
         model=script_run_codex.PARITY_CODEX_MODEL,
@@ -383,6 +385,6 @@ def test_paid_command_suppression_leaves_scope_and_probes_intact(
 
     output = capsys.readouterr().out
     assert ("PAID_COMMAND:" in output) is paid_block_expected
-    assert f"SCOPE   {scope['scope_sha256']}" in output
+    assert f"SCOPE   {_ONE_TASK_SCOPE['scope_sha256']}" in output
     assert "DESIGN   1 tasks × A/B/C = 3 cells" in output
     assert "PROBE   A_plain   codemap=false  use=forbidden" in output

@@ -23,7 +23,7 @@ def test_passed_challenge_reuses_exact_plan(plan: Path, capsys: pytest.CaptureFi
     assert plan_hash.main(["challenge-digest", str(plan)]) == 0
     assert capsys.readouterr().out == digest + "\n"
     assert plan_hash.main(["challenge-record", str(plan), "--status", "passed", "--sha256", digest]) == 0
-    assert plan.read_text().startswith(f"Challenge: passed sha256={digest}\n")
+    assert plan.read_text(encoding="utf-8").startswith(f"Challenge: passed sha256={digest}\n")
     assert plan_hash.main(["challenge-check", str(plan)]) == 0
 
 

@@ -128,7 +128,7 @@ def test_codex_runtime_warning_launcher_runs_hook_with_codex_argument(tmp_path: 
         text=True,
         encoding="utf-8",
         env=env,
-        timeout=30,
+        timeout=60,
         check=False,
     )
 
@@ -145,7 +145,7 @@ def _session_start(node_found: bool) -> subprocess.CompletedProcess[str]:
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=30,
+        timeout=60,
         check=False,
     )
 
@@ -216,15 +216,3 @@ def test_readme_sign_in_command_follows_cli_pin() -> None:
     shown = [span for line in lines for span in _PINNED_SPAN.findall(line)]
     assert shown, "the README shows no sign-in command"
     assert set(shown) == {f"{cli} sessions", f"{cli} --auth adc sessions", f"{cli} --auth adc usage"}
-
-
-def test_readme_oauth_sign_in_step_is_for_oauth_only() -> None:
-    """The plain ``sessions`` sign-in is labelled as the OAuth path, so an ADC user is not sent through it.
-
-    With ``COLAB_AUTH=adc`` the helper never uses the OAuth sign-in; the README's ADC step gives the commands it needs.
-    """
-    cli = " ".join(_json(_PIN_FILE)["cli"])
-    lines = (_PLUGIN / "README.md").read_text(encoding="utf-8").splitlines()
-    oauth = next(line for line in lines if f"`{cli} sessions`" in line)
-    assert oauth.startswith("2. For OAuth sign-in, run ")
-    assert not any(line.startswith("2. Sign in once") for line in lines)

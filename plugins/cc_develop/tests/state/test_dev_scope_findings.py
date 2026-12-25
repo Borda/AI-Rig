@@ -25,23 +25,27 @@ def _write_findings(tmp_path: Path, text: str) -> None:
 @pytest.mark.parametrize(
     ("content", "reason"),
     [
-        pytest.param(None, "missing or unreadable", id="missing-file"),
         pytest.param("", "is empty", id="empty-file"),
         pytest.param("F1 special-case a.py::f retry\n", "malformed finding line", id="malformed-line"),
         pytest.param("F1 · smell · a.py · x\nF1 · smell · b.py · y\n", "duplicate label F1", id="duplicate-label"),
         pytest.param("F1 · special-case · a.py:12 · retry\n", "path::symbol anchor", id="special-case-line-anchor"),
     ],
 )
-def test_check_fails_closed(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str | None, reason: str
-) -> None:
-    """A missing, empty or malformed findings file blocks instead of reading as "no special cases"."""
-    if content is not None:
-        _write_findings(tmp_path, content)
+def test_check_fails_closed(tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str, reason: str) -> None:
+    """An empty or malformed findings file blocks instead of reading as "no special cases"."""
+    _write_findings(tmp_path, content)
     code, out = _run(tmp_path, "check", capsys)
     assert code == 1
     assert "! BLOCKED" in out
     assert reason in out
+
+
+def test_check_blocks_without_findings_file(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A run directory without a findings file blocks instead of reading as "no special cases"."""
+    code, out = _run(tmp_path, "check", capsys)
+    assert code == 1
+    assert "! BLOCKED" in out
+    assert "missing or unreadable" in out
 
 
 def test_check_accepts_explicit_zero_findings(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -469,6 +473,53 @@ class TestVerdictAndAcceptance:
         assert code == 0
         assert out.startswith("SCOPE_FINDINGS=")
         assert not any((run_dir / name).exists() for name in (sf.MAP_NAME, sf.ACCEPTED_NAME, sf.VERDICT_NAME))
+
+
+class TestRunnerLaunch:
+    """The sibling runner is a bounded child process whose result reaches the gates unchanged."""
+
+    @staticmethod
+    def _install_runner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str) -> None:
+        """Put a stand-in ``dev_run_tests.py`` where the script looks for its sibling."""
+        (tmp_path / "bin").mkdir()
+        (tmp_path / "bin" / "dev_run_tests.py").write_text(source, encoding="utf-8")
+        monkeypatch.setattr(sf, "__file__", str(tmp_path / "bin" / "dev_scope_findings.py"))
+
+    @pytest.mark.integration
+    @mock.patch.object(sf, "_RUN_TIMEOUT_S", 0.5)
+    def test_hung_runner_is_a_gate_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A runner that outlives its limit ends as a gate error with exit 124 and leaves no verdict behind."""
+        self._install_runner(tmp_path, monkeypatch, "import time; time.sleep(600)\n")
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "test_char.py").write_text("def test_a():\n    pass\n", encoding="utf-8")
+        _write_findings(tmp_path, "F1 · special-case · a.py::f · x\n")
+        (tmp_path / sf.MAP_NAME).write_text("F1 · test_char.py::test_a\n", encoding="utf-8")
+
+        code, out = _run(tmp_path, "pin", capsys)
+
+        assert code == 124
+        assert "test runner exceeded 0.5 s" in out
+        assert "! GATE ERROR: test runner did not run the special-case tests (exit 124)" in out
+        assert not (tmp_path / sf.VERDICT_NAME).exists()
+
+    @pytest.mark.integration
+    def test_finished_runner_keeps_its_exit_code_and_output(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Both streams are printed, only stdout is returned, line ends are LF and undecodable bytes are replaced."""
+        self._install_runner(
+            tmp_path,
+            monkeypatch,
+            "import sys\n"
+            "sys.stdout.buffer.write(b'one \\xc2\\xb7 two\\r\\nbad \\xff\\n')\n"
+            "sys.stderr.write('note')\n"
+            "raise SystemExit(5)\n",
+        )
+
+        assert sf._run(["t.py::test_a"], []) == (5, "one · two\nbad \ufffd\n")
+        assert capsys.readouterr().out == "one · two\nbad \ufffd\nnote"
 
 
 @mock.patch.object(sf, "_run", autospec=True, return_value=(2, "ERROR collecting tests/test_red.py"))

@@ -47,7 +47,7 @@ import sys
 from datetime import datetime, timezone
 from glob import escape
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
@@ -246,7 +246,7 @@ def _find_rollout(codex_home: Path, thread_id: str) -> Path:
 def _session_metadata(codex_home: Path) -> list[dict[str, Any]]:
     """Index session lineage and retain unknown files so absence proofs fail closed."""
     sessions = []
-    for path in (codex_home / "sessions").rglob("*.jsonl"):
+    for path in sorted((codex_home / "sessions").rglob("*.jsonl")):
         try:
             with path.open("rb") as stream:
                 line = stream.readline(8 * 1024 * 1024)
@@ -264,6 +264,16 @@ def _session_metadata(codex_home: Path) -> list[dict[str, Any]]:
                 }
             )
     return sessions
+
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Reject duplicate JSON keys, so a repeated claim never silently replaces the first one."""
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate key")
+        result[key] = value
+    return result
 
 
 def _event_payloads(rows: list[dict[str, Any]], event_type: str) -> list[dict[str, Any]]:
@@ -1977,179 +1987,253 @@ def _related_capacity_release(
     return eligible[0] if eligible else None
 
 
-def _validate_native_schedule(
-    out_dir: Path,
-    manifest: dict[str, Any],
-    passes: list[dict[str, Any]],
-    parent_rows: list[dict[str, Any]],
-    frozen_contexts: dict[str, Path],
-    codex_home: Path,
-    parent_thread_id: str,
-    roles_dir: Path,
-    session_index: list[dict[str, Any]] | None = None,
-) -> bool:
-    """Bind native dispatch order, original and correction allocations, refusals, and waits to parent evidence."""
-    session_index = _session_metadata(codex_home) if session_index is None else session_index
-    plan_path = _resolve_path(out_dir, manifest["inspection_execution"]["plan_path"])
-    plan = _load_json(plan_path)
-    ordered_roles = sorted(frozen_contexts, key=lambda role: (-len(frozen_contexts[role].read_bytes()), role))
-    role_attempts: dict[str, list[dict[str, Any]]] = {}
-    for item in passes:
-        role_attempts[item["role"]] = item["attempts"]
+class _ScheduleEvidence(NamedTuple):
+    """Retained plan, parent and session records that every native schedule check reads."""
 
+    out_dir: Path
+    manifest: dict[str, Any]
+    plan_path: Path
+    plan: dict[str, Any]
+    passes: list[dict[str, Any]]
+    parent_rows: list[dict[str, Any]]
+    codex_home: Path
+    parent_thread_id: str
+    session_index: list[dict[str, Any]]
+
+
+def _call_outputs(parent_rows: list[dict[str, Any]], call_id: object) -> list[dict[str, Any]]:
+    """Select the parent's output rows for one function call."""
+    return [
+        candidate
+        for candidate in parent_rows
+        if candidate.get("type") == "response_item"
+        and isinstance(candidate.get("payload"), dict)
+        and candidate["payload"].get("type") == "function_call_output"
+        and candidate["payload"].get("call_id") == call_id
+    ]
+
+
+def _launch_receipt(
+    parent_rows: list[dict[str, Any]], role: str, number: int, call_id: object
+) -> tuple[dict[str, Any], dict[str, Any], Any, Any]:
+    """Return one spawn's call row, output row, decoded arguments and decoded receipt."""
+    records = [
+        row
+        for row in parent_rows
+        if row.get("type") == "response_item"
+        and isinstance(row.get("payload"), dict)
+        and row["payload"].get("call_id") == call_id
+    ]
+    calls = [row for row in records if row["payload"].get("type") == "function_call"]
+    outputs = [row for row in records if row["payload"].get("type") == "function_call_output"]
+    if (
+        len(calls) != 1
+        or len(outputs) != 1
+        or calls[0]["payload"].get("name") not in {"spawn_agent", "collaboration.spawn_agent"}
+    ):
+        raise SystemExit(f"review-inspection-launch-receipt-invalid:{role}:{number}")
+    try:
+        arguments = json.loads(calls[0]["payload"].get("arguments", ""))
+        receipt = json.loads(outputs[0]["payload"].get("output", ""))
+    except (TypeError, json.JSONDecodeError) as error:
+        raise SystemExit(f"review-inspection-launch-receipt-invalid:{role}:{number}") from error
+    return calls[0], outputs[0], arguments, receipt
+
+
+def _expected_launch(
+    evidence: _ScheduleEvidence, role: str, card: dict[str, Any], attempt: dict[str, Any], recovered: dict[str, Any]
+) -> dict[str, Any]:
+    """Rebuild the exact spawn arguments the plan and any proved recovery allow for one attempt."""
+    number = attempt["attempt"]
+    expected = {
+        "task_name": f"review_{role.replace('-', '_')}_{attempt['context_sha256'][:12]}_a{number}",
+        "agent_type": "default",
+        "fork_turns": "none",
+        **(
+            {"model": card["model"]}
+            if "model_selection" not in evidence.plan
+            else (
+                {"model": evidence.plan["model_selection"]["model"]}
+                if evidence.plan["model_selection"]["mode"] == "explicit"
+                else {}
+            )
+        ),
+        "reasoning_effort": card["model_reasoning_effort"],
+        "message": _native_dispatch_message(evidence.manifest, evidence.plan_path, role, number),
+    }
+    if recovered.get("recovery") is not None and number == 2:
+        expected = _recovery_arguments(
+            evidence.out_dir,
+            evidence.manifest,
+            recovered,
+            evidence.parent_rows,
+            evidence.codex_home,
+            evidence.session_index,
+        )
+        expected["agent_type"] = "default"
+    elif recovered.get("recovery") in ({"kind": "incomplete-dispatch"}, {"kind": "interrupted-dispatch"}):
+        expected["message"] = _original_dispatch_message(
+            evidence.manifest, evidence.plan_path, role, attempt, evidence.parent_rows
+        )
+    return expected
+
+
+def _launch_arguments_match(
+    evidence: _ScheduleEvidence, card: dict[str, Any], attempt: dict[str, Any], arguments: Any, expected: dict[str, Any]
+) -> bool:
+    """Compare recorded spawn arguments with the expected ones, admitting an audited opaque message."""
+    arguments_match = arguments == expected
+    if not arguments_match and _paged_native_manifest(evidence.manifest) and isinstance(arguments, dict):
+        # Opaque host transport preserves exact child delivery; audited page reads bind the source separately.
+        arguments_match = (
+            set(arguments) == set(expected)
+            and {key: value for key, value in arguments.items() if key != "message"}
+            == {key: value for key, value in expected.items() if key != "message"}
+            and _receipt_binds_child(
+                evidence.parent_rows,
+                evidence.codex_home,
+                evidence.parent_thread_id,
+                attempt,
+                expected["message"],
+                schema_version=6,
+                model=expected.get("model"),
+                effort=card["model_reasoning_effort"],
+                session_index=evidence.session_index,
+            )
+        )
+    return arguments_match
+
+
+def _interrupted_attempt_end(
+    evidence: _ScheduleEvidence,
+    role: str,
+    attempt: dict[str, Any],
+    child_rows: list[dict[str, Any]],
+    launched_at: datetime,
+    received_at: datetime,
+) -> tuple[datetime, str]:
+    """Return when the parent joined a proved interrupted dispatch, and the interrupting call."""
+    joined_at, interrupt_id = _interrupted_dispatch_receipt(
+        evidence.out_dir, evidence.manifest, role, attempt, evidence.parent_rows, child_rows
+    )
+    terminal_start = _event_payloads(child_rows, "turn_aborted")[0]["started_at"]
+    if terminal_start + (1 if type(terminal_start) is int else 0) < launched_at.timestamp() or received_at > joined_at:
+        raise SystemExit(f"review-inspection-parent-join-missing:{role}")
+    return joined_at, interrupt_id
+
+
+def _completed_attempt_end(
+    evidence: _ScheduleEvidence,
+    role: str,
+    attempt: dict[str, Any],
+    child_rows: list[dict[str, Any]],
+    launched_at: datetime,
+    received_at: datetime,
+) -> datetime:
+    """Return when a finished attempt stopped occupying capacity: its completion or its join, whichever is later."""
+    number = attempt["attempt"]
+    terminals = [
+        event
+        for event in _event_payloads(child_rows, "task_complete")
+        if event.get("turn_id") == attempt.get("turn_id")
+    ]
+    if len(terminals) != 1:
+        raise SystemExit(f"review-inspection-attempt-timing-missing:{role}:{number}")
+    terminal = terminals[0]
+    terminal_start = terminal.get("started_at")
+    terminal_end = terminal.get("completed_at")
+    if (
+        isinstance(terminal_start, bool)
+        or isinstance(terminal_end, bool)
+        or not isinstance(terminal_start, int | float)
+        or not isinstance(terminal_end, int | float)
+        or not math.isfinite(terminal_start)
+        or not math.isfinite(terminal_end)
+        or terminal_start >= terminal_end
+    ):
+        raise SystemExit(f"review-inspection-attempt-timing-invalid:{role}:{number}")
+    terminal_at = datetime.fromtimestamp(terminal_end, timezone.utc)
+    if attempt.get("status") == "completed":
+        message = _resolve_path(evidence.out_dir, attempt["output_path"]).read_text(encoding="utf-8").strip()
+    else:
+        message = terminal.get("last_agent_message")
+    if not isinstance(message, str):
+        raise SystemExit(f"review-inspection-parent-join-missing:{role}")
+    joined_at = _joined_terminal_timestamp(evidence.parent_rows, attempt["agent_path"], message.strip())
+    # Integer host starts identify a whole-second bucket; precise child creation remains receipt-bound.
+    start_predates_launch = (
+        terminal_start + 1 <= launched_at.timestamp()
+        if type(terminal_start) is int
+        else terminal_start < launched_at.timestamp()
+    )
+    if start_predates_launch or joined_at is None or received_at > joined_at:
+        raise SystemExit(f"review-inspection-parent-join-missing:{role}")
+    return max(terminal_at, joined_at)
+
+
+def _native_allocation(
+    evidence: _ScheduleEvidence, role: str, card: dict[str, Any], attempt: dict[str, Any]
+) -> dict[str, Any]:
+    """Bind one recorded attempt to its spawn receipt and child timing, and return the interval it held."""
+    number = attempt["attempt"]
+    call_id = attempt.get("spawn_call_id")
+    call, output, arguments, receipt = _launch_receipt(evidence.parent_rows, role, number, call_id)
+    recovered = next(item for item in evidence.passes if item["role"] == role)
+    expected = _expected_launch(evidence, role, card, attempt, recovered)
+    # Refusals allocate the same task as successful spawns, including any proved recovery instruction.
+    # Retain canonical controls before the host's optional agent selector normalization.
+    canonical_arguments = dict(expected)
+    # Some native hosts omit the unsupported selector; explicit nondefault values remain invalid.
+    if isinstance(arguments, dict) and "agent_type" not in arguments:
+        expected.pop("agent_type", None)
+    if not _launch_arguments_match(evidence, card, attempt, arguments, expected) or receipt != {
+        "task_name": attempt["agent_path"]
+    }:
+        raise SystemExit(f"review-inspection-launch-arguments-invalid:{role}:{number}")
+    launched_at = _parent_timestamp(call)
+    received_at = _parent_timestamp(output)
+    if launched_at >= received_at:
+        raise SystemExit(f"review-inspection-launch-receipt-invalid:{role}:{number}")
+    child_rows = _read_jsonl(_find_rollout(evidence.codex_home, attempt["agent_thread_id"]))
+    interrupt_id = None
+    if recovered.get("recovery") == {"kind": "interrupted-dispatch"} and number == 1:
+        ended_at, interrupt_id = _interrupted_attempt_end(evidence, role, attempt, child_rows, launched_at, received_at)
+    else:
+        ended_at = _completed_attempt_end(evidence, role, attempt, child_rows, launched_at, received_at)
+    return {
+        "role": role,
+        "attempt": number,
+        "task_name": expected["task_name"],
+        "start": launched_at,
+        "launch_index": evidence.parent_rows.index(call),
+        "end": ended_at,
+        "call_id": call_id,
+        "arguments": canonical_arguments,
+        "interrupt_id": interrupt_id,
+    }
+
+
+def _native_allocations(evidence: _ScheduleEvidence, ordered_roles: list[str], roles_dir: Path) -> list[dict[str, Any]]:
+    """Bind every recorded attempt in dispatch order and require each repair to follow its joined original."""
+    role_attempts: dict[str, list[dict[str, Any]]] = {}
+    for item in evidence.passes:
+        role_attempts[item["role"]] = item["attempts"]
     allocations: list[dict[str, Any]] = []
-    successful_call_ids: set[str] = set()
-    interruption_call_ids: set[str] = set()
-    expected_task_names: dict[str, tuple[str, int]] = {}
-    expected_task_arguments: dict[str, dict[str, Any]] = {}
     for role in ordered_roles:
         card = _load_role_card(roles_dir, role)
         for attempt in role_attempts[role]:
-            number = attempt["attempt"]
-            call_id = attempt.get("spawn_call_id")
-            records = [
-                row
-                for row in parent_rows
-                if row.get("type") == "response_item"
-                and isinstance(row.get("payload"), dict)
-                and row["payload"].get("call_id") == call_id
-            ]
-            calls = [row for row in records if row["payload"].get("type") == "function_call"]
-            outputs = [row for row in records if row["payload"].get("type") == "function_call_output"]
-            if (
-                len(calls) != 1
-                or len(outputs) != 1
-                or calls[0]["payload"].get("name") not in {"spawn_agent", "collaboration.spawn_agent"}
-            ):
-                raise SystemExit(f"review-inspection-launch-receipt-invalid:{role}:{number}")
-            try:
-                arguments = json.loads(calls[0]["payload"].get("arguments", ""))
-                receipt = json.loads(outputs[0]["payload"].get("output", ""))
-            except (TypeError, json.JSONDecodeError) as error:
-                raise SystemExit(f"review-inspection-launch-receipt-invalid:{role}:{number}") from error
-            expected = {
-                "task_name": f"review_{role.replace('-', '_')}_{attempt['context_sha256'][:12]}_a{number}",
-                "agent_type": "default",
-                "fork_turns": "none",
-                **(
-                    {"model": card["model"]}
-                    if "model_selection" not in plan
-                    else (
-                        {"model": plan["model_selection"]["model"]}
-                        if plan["model_selection"]["mode"] == "explicit"
-                        else {}
-                    )
-                ),
-                "reasoning_effort": card["model_reasoning_effort"],
-                "message": _native_dispatch_message(manifest, plan_path, role, number),
-            }
-            recovered = next(item for item in passes if item["role"] == role)
-            if recovered.get("recovery") is not None and number == 2:
-                expected = _recovery_arguments(out_dir, manifest, recovered, parent_rows, codex_home, session_index)
-                expected["agent_type"] = "default"
-            elif recovered.get("recovery") in ({"kind": "incomplete-dispatch"}, {"kind": "interrupted-dispatch"}):
-                expected["message"] = _original_dispatch_message(manifest, plan_path, role, attempt, parent_rows)
-            # Refusals allocate the same task as successful spawns, including any proved recovery instruction.
-            # Retain canonical controls before the host's optional agent selector normalization.
-            expected_task_arguments[expected["task_name"]] = dict(expected)
-            # Some native hosts omit the unsupported selector; explicit nondefault values remain invalid.
-            if isinstance(arguments, dict) and "agent_type" not in arguments:
-                expected.pop("agent_type", None)
-            arguments_match = arguments == expected
-            if not arguments_match and _paged_native_manifest(manifest) and isinstance(arguments, dict):
-                # Opaque host transport preserves exact child delivery; audited page reads bind the source separately.
-                arguments_match = (
-                    set(arguments) == set(expected)
-                    and {key: value for key, value in arguments.items() if key != "message"}
-                    == {key: value for key, value in expected.items() if key != "message"}
-                    and _receipt_binds_child(
-                        parent_rows,
-                        codex_home,
-                        parent_thread_id,
-                        attempt,
-                        expected["message"],
-                        schema_version=6,
-                        model=expected.get("model"),
-                        effort=card["model_reasoning_effort"],
-                        session_index=session_index,
-                    )
-                )
-            if not arguments_match or receipt != {"task_name": attempt["agent_path"]}:
-                raise SystemExit(f"review-inspection-launch-arguments-invalid:{role}:{number}")
-            launched_at = _parent_timestamp(calls[0])
-            received_at = _parent_timestamp(outputs[0])
-            if launched_at >= received_at:
-                raise SystemExit(f"review-inspection-launch-receipt-invalid:{role}:{number}")
-            child_rows = _read_jsonl(_find_rollout(codex_home, attempt["agent_thread_id"]))
-            if recovered.get("recovery") == {"kind": "interrupted-dispatch"} and number == 1:
-                joined_at, interrupt_id = _interrupted_dispatch_receipt(
-                    out_dir, manifest, role, attempt, parent_rows, child_rows
-                )
-                interruption_call_ids.add(interrupt_id)
-                terminal_at = joined_at
-                terminal_start = _event_payloads(child_rows, "turn_aborted")[0]["started_at"]
-                if (
-                    terminal_start + (1 if type(terminal_start) is int else 0) < launched_at.timestamp()
-                    or received_at > joined_at
-                ):
-                    raise SystemExit(f"review-inspection-parent-join-missing:{role}")
-            else:
-                terminals = [
-                    event
-                    for event in _event_payloads(child_rows, "task_complete")
-                    if event.get("turn_id") == attempt.get("turn_id")
-                ]
-                if len(terminals) != 1:
-                    raise SystemExit(f"review-inspection-attempt-timing-missing:{role}:{number}")
-                terminal = terminals[0]
-                terminal_start = terminal.get("started_at")
-                terminal_end = terminal.get("completed_at")
-                if (
-                    isinstance(terminal_start, bool)
-                    or isinstance(terminal_end, bool)
-                    or not isinstance(terminal_start, int | float)
-                    or not isinstance(terminal_end, int | float)
-                    or not math.isfinite(terminal_start)
-                    or not math.isfinite(terminal_end)
-                    or terminal_start >= terminal_end
-                ):
-                    raise SystemExit(f"review-inspection-attempt-timing-invalid:{role}:{number}")
-                terminal_at = datetime.fromtimestamp(terminal_end, timezone.utc)
-                if attempt.get("status") == "completed":
-                    message = _resolve_path(out_dir, attempt["output_path"]).read_text(encoding="utf-8").strip()
-                else:
-                    message = terminal.get("last_agent_message")
-                if not isinstance(message, str):
-                    raise SystemExit(f"review-inspection-parent-join-missing:{role}")
-                joined_at = _joined_terminal_timestamp(parent_rows, attempt["agent_path"], message.strip())
-                # Integer host starts identify a whole-second bucket; precise child creation remains receipt-bound.
-                start_predates_launch = (
-                    terminal_start + 1 <= launched_at.timestamp()
-                    if type(terminal_start) is int
-                    else terminal_start < launched_at.timestamp()
-                )
-                if start_predates_launch or joined_at is None or received_at > joined_at:
-                    raise SystemExit(f"review-inspection-parent-join-missing:{role}")
-            successful_call_ids.add(call_id)
-            expected_task_names[expected["task_name"]] = (role, number)
-            allocations.append(
-                {
-                    "role": role,
-                    "attempt": number,
-                    "task_name": expected["task_name"],
-                    "start": launched_at,
-                    "launch_index": parent_rows.index(calls[0]),
-                    "end": max(terminal_at, joined_at),
-                }
-            )
-
-    for item in passes:
+            allocations.append(_native_allocation(evidence, role, card, attempt))
+    for item in evidence.passes:
         if item.get("recovery") is None:
             continue
         retained = [allocation for allocation in allocations if allocation["role"] == item["role"]]
         if len(retained) != 2 or retained[1]["start"] <= retained[0]["end"]:
             raise SystemExit(f"review-repair-before-original-join:{item['role']}")
+    return allocations
 
+
+def _first_launches(allocations: list[dict[str, Any]], ordered_roles: list[str]) -> dict[str, tuple[datetime, int]]:
+    """Return each role's first launch after requiring all roles, launched in the planned order."""
     first_launches: dict[str, tuple[datetime, int]] = {}
     for allocation in allocations:
         if allocation["attempt"] == 1:
@@ -2159,9 +2243,62 @@ def _validate_native_schedule(
         raise SystemExit("review-inspection-context-role-set-mismatch")
     if [role for role, _ in sorted(first_launches.items(), key=lambda pair: pair[1][1])] != ordered_roles:
         raise SystemExit("review-inspection-dispatch-order-mismatch")
+    return first_launches
 
+
+def _refused_arguments_match(
+    manifest: dict[str, Any], arguments: dict[str, Any], expected_arguments: dict[str, Any]
+) -> bool:
+    """Compare a refused spawn's arguments with the allocation it was refused for."""
+    if arguments == expected_arguments:
+        return True
+    if (
+        manifest.get("schema_version") == 8
+        and _paged_native_manifest(manifest)
+        and manifest.get("context_reader_sha256") == _sha256(SKILL_DIRECTORY / "review_context.py")
+        and isinstance(arguments.get("message"), str)
+        and arguments["message"]
+        and "```" not in arguments["message"]
+    ):
+        # A refused opaque message reaches no child. Keep exact controls, then prove refusal/no child
+        # and a joined capacity release; the successful allocation separately binds delivery and source.
+        return set(arguments) == set(expected_arguments) and {
+            key: value for key, value in arguments.items() if key != "message"
+        } == {key: value for key, value in expected_arguments.items() if key != "message"}
+    return False
+
+
+def _require_no_refused_child(
+    evidence: _ScheduleEvidence, name: str, role: str, called_at: datetime, returned_at: datetime
+) -> None:
+    """Reject a claimed refusal when a child session of that task started while the call was open."""
+    for session in evidence.session_index:
+        if session.get("error") == "provenance-session-unreadable":
+            raise SystemExit("provenance-session-unreadable")
+        try:
+            spawn = session.get("source", {}).get("subagent", {}).get("thread_spawn", {})
+            session_path = session.get("agent_path") or spawn.get("agent_path", "")
+        except (OSError, AttributeError, TypeError, ValueError, json.JSONDecodeError):
+            continue
+        session_name = str(session_path).replace("\\", "/").rsplit("/", 1)[-1]
+        if spawn.get("parent_thread_id") != evidence.parent_thread_id or session_name != name:
+            continue
+        try:
+            created_at = datetime.fromisoformat(session["timestamp"].replace("Z", "+00:00"))
+        except (KeyError, TypeError, ValueError, AttributeError) as error:
+            raise SystemExit(f"review-inspection-capacity-refusal-invalid:{role}") from error
+        if created_at.tzinfo is None:
+            raise SystemExit(f"review-inspection-capacity-refusal-invalid:{role}")
+        if called_at <= created_at <= returned_at:
+            raise SystemExit(f"review-inspection-capacity-refusal-invalid:{role}")
+
+
+def _capacity_refusals(evidence: _ScheduleEvidence, allocations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Collect the parent's thread-limit refusals for planned tasks, rejecting unrecorded or altered attempts."""
+    successful_call_ids = {allocation["call_id"] for allocation in allocations}
+    planned = {allocation["task_name"]: allocation for allocation in allocations}
     capacity_refusals: list[dict[str, Any]] = []
-    for row in parent_rows:
+    for row in evidence.parent_rows:
         payload = row.get("payload")
         if (
             row.get("type") != "response_item"
@@ -2176,85 +2313,49 @@ def _validate_native_schedule(
         except (TypeError, json.JSONDecodeError):
             continue
         name = arguments.get("task_name") if isinstance(arguments, dict) else None
-        if name not in expected_task_names:
+        if name not in planned:
             if isinstance(name, str) and any(
-                re.fullmatch(re.escape(task.rsplit("_a", 1)[0]) + r"_a[1-9][0-9]*", name)
-                for task in expected_task_names
+                re.fullmatch(re.escape(task.rsplit("_a", 1)[0]) + r"_a[1-9][0-9]*", name) for task in planned
             ):
                 raise SystemExit("review-inspection-unrecorded-attempt")
             continue
-        call_id = payload.get("call_id")
-        matching = [
-            candidate
-            for candidate in parent_rows
-            if candidate.get("type") == "response_item"
-            and isinstance(candidate.get("payload"), dict)
-            and candidate["payload"].get("type") == "function_call_output"
-            and candidate["payload"].get("call_id") == call_id
-        ]
+        role = planned[name]["role"]
+        matching = _call_outputs(evidence.parent_rows, payload.get("call_id"))
         if (
             len(matching) != 1
             or matching[0]["payload"].get("output") != "collab spawn failed: agent thread limit reached"
         ):
-            raise SystemExit(f"review-inspection-capacity-refusal-invalid:{expected_task_names[name][0]}")
-        role = expected_task_names[name][0]
-        expected_arguments = dict(expected_task_arguments[name])
+            raise SystemExit(f"review-inspection-capacity-refusal-invalid:{role}")
+        expected_arguments = dict(planned[name]["arguments"])
         if "agent_type" not in arguments:
             expected_arguments.pop("agent_type")
-        arguments_match = arguments == expected_arguments
-        if (
-            not arguments_match
-            and manifest.get("schema_version") == 8
-            and _paged_native_manifest(manifest)
-            and manifest.get("context_reader_sha256") == _sha256(SKILL_DIRECTORY / "review_context.py")
-            and isinstance(arguments.get("message"), str)
-            and arguments["message"]
-            and "```" not in arguments["message"]
-        ):
-            # A refused opaque message reaches no child. Keep exact controls, then prove refusal/no child
-            # and a joined capacity release; the successful allocation separately binds delivery and source.
-            arguments_match = set(arguments) == set(expected_arguments) and {
-                key: value for key, value in arguments.items() if key != "message"
-            } == {key: value for key, value in expected_arguments.items() if key != "message"}
-        if not arguments_match:
+        if not _refused_arguments_match(evidence.manifest, arguments, expected_arguments):
             raise SystemExit(f"review-inspection-capacity-refusal-invalid:{role}")
         called_at = _parent_timestamp(row)
         returned_at = _parent_timestamp(matching[0])
         if called_at >= returned_at:
             raise SystemExit(f"review-inspection-capacity-refusal-invalid:{role}")
-        for session in session_index:
-            if session.get("error") == "provenance-session-unreadable":
-                raise SystemExit("provenance-session-unreadable")
-            try:
-                spawn = session.get("source", {}).get("subagent", {}).get("thread_spawn", {})
-                session_path = session.get("agent_path") or spawn.get("agent_path", "")
-            except (OSError, AttributeError, TypeError, ValueError, json.JSONDecodeError):
-                continue
-            session_name = str(session_path).replace("\\", "/").rsplit("/", 1)[-1]
-            if spawn.get("parent_thread_id") != parent_thread_id or session_name != name:
-                continue
-            try:
-                created_at = datetime.fromisoformat(session["timestamp"].replace("Z", "+00:00"))
-            except (KeyError, TypeError, ValueError, AttributeError) as error:
-                raise SystemExit(f"review-inspection-capacity-refusal-invalid:{role}") from error
-            if created_at.tzinfo is None:
-                raise SystemExit(f"review-inspection-capacity-refusal-invalid:{role}")
-            if called_at <= created_at <= returned_at:
-                raise SystemExit(f"review-inspection-capacity-refusal-invalid:{role}")
+        _require_no_refused_child(evidence, name, role, called_at, returned_at)
         active = sum(allocation["start"] <= called_at < allocation["end"] for allocation in allocations)
         capacity_refusals.append(
             {
                 "called_at": called_at,
                 "role": role,
-                "attempt": expected_task_names[name][1],
+                "attempt": planned[name]["attempt"],
                 "active": active,
                 "returned_at": returned_at,
-                "call_index": parent_rows.index(row),
-                "output_index": parent_rows.index(matching[0]),
+                "call_index": evidence.parent_rows.index(row),
+                "output_index": evidence.parent_rows.index(matching[0]),
                 "task_name": name,
             }
         )
+    return capacity_refusals
 
+
+def _bind_capacity_releases(
+    evidence: _ScheduleEvidence, allocations: list[dict[str, Any]], capacity_refusals: list[dict[str, Any]]
+) -> None:
+    """Require a proved capacity release before each refused task's next attempt, and record the pool it proves."""
     used_related_releases: set[tuple[str, str]] = set()
     for refusal in capacity_refusals:
         next_attempts = [
@@ -2280,7 +2381,13 @@ def _validate_native_schedule(
         refusal["related_release"] = False
         if not local_release:
             release = _related_capacity_release(
-                codex_home, parent_thread_id, parent_rows, refusal, next_call_at, used_related_releases, session_index
+                evidence.codex_home,
+                evidence.parent_thread_id,
+                evidence.parent_rows,
+                refusal,
+                next_call_at,
+                used_related_releases,
+                evidence.session_index,
             )
             if release is None:
                 raise SystemExit(f"review-inspection-capacity-refusal-no-state-change:{refusal['role']}")
@@ -2289,6 +2396,14 @@ def _validate_native_schedule(
         # A shared-pool release proves one refill opportunity, never a count of global active children.
         refusal["pool_floor"] = max(1, refusal["active"]) if refusal["related_release"] else refusal["active"]
 
+
+def _capacity_limited(
+    allocations: list[dict[str, Any]],
+    capacity_refusals: list[dict[str, Any]],
+    ordered_roles: list[str],
+    first_launches: dict[str, tuple[datetime, int]],
+) -> bool:
+    """Check each refusal against the dispatch order and report whether one hit a pool below four children."""
     capacity_limited = False
     for refusal in sorted(capacity_refusals, key=lambda entry: (entry["called_at"], entry["call_index"])):
         refused_at = refusal["called_at"]
@@ -2328,7 +2443,57 @@ def _validate_native_schedule(
         ):
             raise SystemExit(f"review-inspection-capacity-refusal-invalid:{role}")
         capacity_limited = capacity_limited or active < 4
+    return capacity_limited
 
+
+def _wait_rejection_corrected(
+    parent_rows: list[dict[str, Any]], row: dict[str, Any], output: dict[str, Any], wait_arguments: Any, timeout: Any
+) -> bool:
+    """Tell whether the host rejected a wait's schema and the next call is its exact correction.
+
+    A host schema rejection executes no wait. Preserve its receipt, but only an immediate exact correction can proceed;
+    it supplies neither source coverage nor a scheduling/refill opportunity.
+    """
+    call_index = parent_rows.index(row)
+    output_index = parent_rows.index(output)
+    next_call = next(
+        (
+            candidate
+            for candidate in parent_rows[output_index + 1 :]
+            if candidate.get("type") == "response_item"
+            and candidate.get("payload", {}).get("type") in {"function_call", "custom_tool_call"}
+        ),
+        None,
+    )
+    corrected = next_call.get("payload", {}) if next_call is not None else {}
+    if (
+        isinstance(wait_arguments, dict)
+        and set(wait_arguments) == {"target", "timeout_ms"}
+        and isinstance(wait_arguments["target"], str)
+        and type(timeout) is int
+        and 10000 <= timeout <= 3600000
+        and re.fullmatch(
+            r"failed to parse function arguments: unknown field `target`, expected `timeout_ms` "
+            r"at line [1-9][0-9]* column [1-9][0-9]*",
+            str(output["payload"]["output"]),
+        )
+        and call_index < output_index
+        and corrected.get("type") == "function_call"
+        and corrected.get("name") == "wait_agent"
+        and corrected.get("arguments") is not None
+        and _parent_timestamp(row) < _parent_timestamp(output) < _parent_timestamp(next_call)
+    ):
+        try:
+            return json.loads(corrected["arguments"]) == {"timeout_ms": timeout}
+        except (TypeError, json.JSONDecodeError):
+            return False
+    return False
+
+
+def _schedule_waits(
+    parent_rows: list[dict[str, Any]], allocations: list[dict[str, Any]]
+) -> list[tuple[datetime, datetime, int]]:
+    """Return each executed parent wait as its start, return and row index, rejecting malformed ones."""
     wait_events: list[tuple[datetime, datetime, int]] = []
     for row in parent_rows:
         payload = row.get("payload")
@@ -2339,14 +2504,7 @@ def _validate_native_schedule(
             or payload.get("name") != "wait_agent"
         ):
             continue
-        matching = [
-            candidate
-            for candidate in parent_rows
-            if candidate.get("type") == "response_item"
-            and isinstance(candidate.get("payload"), dict)
-            and candidate["payload"].get("type") == "function_call_output"
-            and candidate["payload"].get("call_id") == payload.get("call_id")
-        ]
+        matching = _call_outputs(parent_rows, payload.get("call_id"))
         if len(matching) != 1 or "output" not in matching[0]["payload"]:
             raise SystemExit("review-inspection-schedule-wait-invalid")
         try:
@@ -2357,42 +2515,8 @@ def _validate_native_schedule(
         if wait_arguments not in ({}, {"timeout_ms": timeout}) or (
             "timeout_ms" in wait_arguments and (type(timeout) is not int or not 10000 <= timeout <= 3600000)
         ):
-            # A host schema rejection executes no wait. Preserve its receipt, but only an immediate exact correction
-            # can proceed; it supplies neither source coverage nor a scheduling/refill opportunity.
-            call_index = parent_rows.index(row)
-            output_index = parent_rows.index(matching[0])
-            next_call = next(
-                (
-                    candidate
-                    for candidate in parent_rows[output_index + 1 :]
-                    if candidate.get("type") == "response_item"
-                    and candidate.get("payload", {}).get("type") in {"function_call", "custom_tool_call"}
-                ),
-                None,
-            )
-            corrected = next_call.get("payload", {}) if next_call is not None else {}
-            if (
-                isinstance(wait_arguments, dict)
-                and set(wait_arguments) == {"target", "timeout_ms"}
-                and isinstance(wait_arguments["target"], str)
-                and type(timeout) is int
-                and 10000 <= timeout <= 3600000
-                and re.fullmatch(
-                    r"failed to parse function arguments: unknown field `target`, expected `timeout_ms` "
-                    r"at line [1-9][0-9]* column [1-9][0-9]*",
-                    str(matching[0]["payload"]["output"]),
-                )
-                and call_index < output_index
-                and corrected.get("type") == "function_call"
-                and corrected.get("name") == "wait_agent"
-                and corrected.get("arguments") is not None
-                and _parent_timestamp(row) < _parent_timestamp(matching[0]) < _parent_timestamp(next_call)
-            ):
-                try:
-                    if json.loads(corrected["arguments"]) == {"timeout_ms": timeout}:
-                        continue
-                except (TypeError, json.JSONDecodeError):
-                    pass
+            if _wait_rejection_corrected(parent_rows, row, matching[0], wait_arguments, timeout):
+                continue
             raise SystemExit("review-inspection-schedule-wait-invalid")
         started, returned = _parent_timestamp(row), _parent_timestamp(matching[0])
         if started >= returned:
@@ -2402,10 +2526,23 @@ def _validate_native_schedule(
         output_index = parent_rows.index(matching[0])
         if any(call_index < allocation["launch_index"] < output_index for allocation in allocations):
             raise SystemExit("review-inspection-schedule-wait-invalid")
+    return wait_events
 
+
+def _require_refills(
+    evidence: _ScheduleEvidence,
+    allocations: list[dict[str, Any]],
+    capacity_refusals: list[dict[str, Any]],
+    ordered_roles: list[str],
+    first_launches: dict[str, tuple[datetime, int]],
+) -> None:
+    """Reject a parent wait that left known free capacity unused while planned work was still pending."""
+    wait_events = _schedule_waits(evidence.parent_rows, allocations)
     first_roles = set(first_launches)
-    repaired_roles = {item["role"] for item in passes if item.get("recovery") is not None}
-    first_current_launch = min((allocation["launch_index"] for allocation in allocations), default=len(parent_rows))
+    repaired_roles = {item["role"] for item in evidence.passes if item.get("recovery") is not None}
+    first_current_launch = min(
+        (allocation["launch_index"] for allocation in allocations), default=len(evidence.parent_rows)
+    )
     for started, _returned, call_index in wait_events:
         pending = any(
             (allocation["attempt"] == 1 or allocation["role"] not in repaired_roles) and allocation["start"] > started
@@ -2420,6 +2557,15 @@ def _validate_native_schedule(
         if any(started <= allocation["start"] < _returned for allocation in allocations):
             raise SystemExit("review-inspection-schedule-wait-invalid")
 
+
+def _require_uninterrupted_dispatch(
+    evidence: _ScheduleEvidence,
+    allocations: list[dict[str, Any]],
+    capacity_refusals: list[dict[str, Any]],
+    first_launches: dict[str, tuple[datetime, int]],
+) -> None:
+    """Reject unrelated parent calls made between first launches while the pool still had room."""
+    interruption_call_ids = {allocation["interrupt_id"] for allocation in allocations} - {None}
     # A fast child may finish before the next spawn. Functional parent work, rather than elapsed host time,
     # distinguishes an interrupted free-capacity queue from consecutive generated launches.
     first_index = min(index for _started, index in first_launches.values())
@@ -2427,7 +2573,7 @@ def _validate_native_schedule(
     launch_indices = {allocation["launch_index"] for allocation in allocations if allocation["attempt"] == 1}
     refusal_indices = {entry["call_index"] for entry in capacity_refusals if entry["attempt"] == 1}
     for index in range(first_index + 1, last_index):
-        row = parent_rows[index]
+        row = evidence.parent_rows[index]
         payload = row.get("payload")
         if (
             row.get("type") != "response_item"
@@ -2444,6 +2590,9 @@ def _validate_native_schedule(
         if active < full_pool:
             raise SystemExit("review-inspection-dispatch-interrupted")
 
+
+def _require_capacity_ceiling(allocations: list[dict[str, Any]]) -> None:
+    """Reject a schedule that held more than four children at once."""
     events = sorted(
         (event for item in allocations for event in ((item["start"], 1), (item["end"], -1))),
         key=lambda event: (event[0], event[1]),
@@ -2454,6 +2603,42 @@ def _validate_native_schedule(
         peak = max(peak, active)
     if peak > 4:
         raise SystemExit("review-inspection-active-capacity-exceeded")
+
+
+def _validate_native_schedule(
+    out_dir: Path,
+    manifest: dict[str, Any],
+    passes: list[dict[str, Any]],
+    parent_rows: list[dict[str, Any]],
+    frozen_contexts: dict[str, Path],
+    codex_home: Path,
+    parent_thread_id: str,
+    roles_dir: Path,
+    session_index: list[dict[str, Any]] | None = None,
+) -> bool:
+    """Bind native dispatch order, original and correction allocations, refusals, and waits to parent evidence."""
+    session_index = _session_metadata(codex_home) if session_index is None else session_index
+    plan_path = _resolve_path(out_dir, manifest["inspection_execution"]["plan_path"])
+    evidence = _ScheduleEvidence(
+        out_dir,
+        manifest,
+        plan_path,
+        _load_json(plan_path),
+        passes,
+        parent_rows,
+        codex_home,
+        parent_thread_id,
+        session_index,
+    )
+    ordered_roles = sorted(frozen_contexts, key=lambda role: (-len(frozen_contexts[role].read_bytes()), role))
+    allocations = _native_allocations(evidence, ordered_roles, roles_dir)
+    first_launches = _first_launches(allocations, ordered_roles)
+    capacity_refusals = _capacity_refusals(evidence, allocations)
+    _bind_capacity_releases(evidence, allocations, capacity_refusals)
+    capacity_limited = _capacity_limited(allocations, capacity_refusals, ordered_roles, first_launches)
+    _require_refills(evidence, allocations, capacity_refusals, ordered_roles, first_launches)
+    _require_uninterrupted_dispatch(evidence, allocations, capacity_refusals, first_launches)
+    _require_capacity_ceiling(allocations)
     return capacity_limited
 
 
@@ -2825,17 +3010,8 @@ def _strict_challenge_json(content: str, role: str) -> dict[str, Any]:
     """Read one original response without silently replacing duplicate claims."""
     block = re.fullmatch(r"```adversarial-loop\n(.*?)\n```", content.strip(), re.DOTALL)
 
-    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-        """Reject duplicate keys anywhere in the response."""
-        result: dict[str, Any] = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("duplicate key")
-            result[key] = value
-        return result
-
     try:
-        value = json.loads(block[1] if block else content, object_pairs_hook=unique)
+        value = json.loads(block[1] if block else content, object_pairs_hook=_unique_object)
     except (ValueError, RecursionError) as error:
         raise SystemExit(f"review-assessment-content-invalid:{role}") from error
     if not isinstance(value, dict):
@@ -3311,17 +3487,8 @@ def _closure_shape_repair(content: str, snapshot: dict[str, Any], role: str) -> 
     except SystemExit as error:
         raise SystemExit(f"review-repair-ineligible-format:{role}") from error
 
-    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-        """Reject duplicate keys rather than changing which claim survives."""
-        result: dict[str, Any] = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("duplicate key")
-            result[key] = value
-        return result
-
     try:
-        records = json.loads(content[start:end], object_pairs_hook=unique)
+        records = json.loads(content[start:end], object_pairs_hook=_unique_object)
     except (ValueError, RecursionError) as error:
         raise SystemExit(f"review-repair-ineligible-json:{role}") from error
     changed = False

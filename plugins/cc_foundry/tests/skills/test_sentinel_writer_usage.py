@@ -219,14 +219,17 @@ def _relative(path: Path) -> str:
     return (path.relative_to(_PLUGIN) if path.is_relative_to(_PLUGIN) else path).as_posix()
 
 
-@pytest.mark.parametrize("path", _markdown_files(), ids=_relative)
+_MARKDOWN_CASES = [pytest.param(path, id=_relative(path)) for path in _markdown_files()]
+
+
+@pytest.mark.parametrize("path", _MARKDOWN_CASES)
 def test_no_redirect_writes_session_state(path: Path) -> None:
     """A fenced Bash block never truncates a session-state path with ``>``: the writer replaces it."""
     redirects = _state_redirects(path)
     assert not redirects, [f"{_relative(r.path)}:{r.line_number} writes {r.target}" for r in redirects]
 
 
-@pytest.mark.parametrize("path", _markdown_files(), ids=_relative)
+@pytest.mark.parametrize("path", _MARKDOWN_CASES)
 def test_writer_blocks_resolve_plugin_root_first(path: Path) -> None:
     """A fenced Bash block that calls ``write_sentinel.py`` resolves ``PLUGIN_ROOT`` on an earlier line."""
     blocks = _unresolved_writer_blocks(path)

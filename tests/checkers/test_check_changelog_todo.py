@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+from _repo_checker_run import run_checker
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "check_changelog_todo.py"
 RELEASED = "# Changelog\n\n## Unreleased\n\n- Open work.\n\n## 1.2.0\n\n- Shipped change.\n"
@@ -16,7 +16,7 @@ def _run(tmp_path: Path, text: str) -> subprocess.CompletedProcess[str]:
     """Run the checker on a changelog holding ``text``."""
     changelog = tmp_path / "CHANGELOG.md"
     changelog.write_text(text, encoding="utf-8", newline="\n")
-    return subprocess.run([sys.executable, str(SCRIPT), str(changelog)], capture_output=True, text=True, check=False)
+    return run_checker(SCRIPT, str(changelog))
 
 
 @pytest.mark.parametrize(

@@ -14,6 +14,8 @@ import pytest
 from _hook_env import _bash_runs_posix_script
 
 _RULES = Path(__file__).resolve().parents[2] / "rules"
+#: Seconds before a child process counts as hung; no snippet here needs more than a moment, even on a loaded machine.
+_HANG_GUARD_S = 60
 #: The maintainer-only rule lives in the repository's own project rules, never in the shipped ``rules/`` folder.
 _REPO_RULES = Path(__file__).resolve().parents[4] / ".claude" / "rules"
 _BASH = pytest.mark.skipif(not _bash_runs_posix_script(), reason="requires Bash executing POSIX scripts")
@@ -60,22 +62,26 @@ def _paginate(
         cwd=cwd,
         capture_output=True,
         encoding="utf-8",
-        timeout=15,
+        timeout=_HANG_GUARD_S,
     )
 
 
-def test_pickle_is_prohibited_for_untrusted_data() -> None:
-    """Require the trust boundary for all documented pickle deserialization entry points."""
-    lines = _section("python-code.md", "## Security")
-    for api in ("pickle.load", "pickle.loads", "pickle.Unpickler"):
-        assert any(f"`{api}`" in line and "Never" in line and "untrusted" in line for line in lines)
-    assert all("weights_only" not in line for line in lines if "pickle" in line)
-
-
-def test_torch_uses_the_checkpoint_safeguard() -> None:
-    """Require PyTorch's supported weights-only option for external checkpoints."""
-    lines = _section("python-code.md", "## Security")
-    assert any("`torch.load`" in line and "`weights_only=True`" in line and "external" in line for line in lines)
+@pytest.mark.parametrize(
+    ("api", "terms", "offers_weights_only"),
+    [
+        pytest.param("pickle.load", ("Never", "untrusted"), False, id="pickle-load"),
+        pytest.param("pickle.loads", ("Never", "untrusted"), False, id="pickle-loads"),
+        pytest.param("pickle.Unpickler", ("Never", "untrusted"), False, id="pickle-unpickler"),
+        pytest.param("torch.load", ("external",), True, id="torch-load"),
+    ],
+)
+def test_untrusted_deserialization_states_its_safeguard(
+    api: str, terms: tuple[str, ...], offers_weights_only: bool
+) -> None:
+    """Pickle entry points are prohibited outright; only ``torch.load`` has the weights-only option as a remedy."""
+    lines = [line for line in _section("python-code.md", "## Security") if f"`{api}`" in line]
+    assert any(all(term in line for term in terms) for line in lines)
+    assert any("`weights_only=True`" in line for line in lines) is offers_weights_only
 
 
 @_BASH
@@ -190,7 +196,7 @@ def test_cleanup_preserves_path_boundaries(cleanup_tree: Path, root: str, prefix
             os.utime(target / marker if marker else target, (old, old))
     example = _bash_example("foundry-config.md", "## Cleanup Hook (SessionEnd)")
     result = subprocess.run(
-        ["bash", "-c", example], cwd=cleanup_tree, capture_output=True, encoding="utf-8", timeout=15
+        ["bash", "-c", example], cwd=cleanup_tree, capture_output=True, encoding="utf-8", timeout=_HANG_GUARD_S
     )
 
     assert result.returncode == 0, result.stderr
@@ -219,7 +225,7 @@ def test_cleanup_preserves_paths_outside_selected_layouts(cleanup_tree: Path, re
     os.utime(target, (old, old))
     example = _bash_example("foundry-config.md", "## Cleanup Hook (SessionEnd)")
     result = subprocess.run(
-        ["bash", "-c", example], cwd=cleanup_tree, capture_output=True, encoding="utf-8", timeout=15
+        ["bash", "-c", example], cwd=cleanup_tree, capture_output=True, encoding="utf-8", timeout=_HANG_GUARD_S
     )
 
     assert result.returncode == 0, result.stderr

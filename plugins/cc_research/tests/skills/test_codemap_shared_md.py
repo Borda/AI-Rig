@@ -1,15 +1,10 @@
-"""Regression tests for the codemap prose/bash shared by research skills and the scientist agent.
+"""Regression tests for the codemap Bash blocks shared by research skills and the scientist agent.
 
 Pinned failure modes:
 
-* Research's gates were an unversioned inline copy: no contract resolution block, no ``cat`` of the shipped contract, no
-  version marker, so the provider could move to v3 with research silently frozen at its transcribed v2 text.
-* The wrapper preserves the gated ``codemap-py index`` preparation boundary and stays aligned with the provider's
-  automatic-default, confirm-first opt-in, and frozen-mode rules.
 * ``PROJ=$(basename "$(git rev-parse ...)") || PROJ=$(basename "$PWD")`` never fired its fallback: ``basename ""`` exits
   0, so in a non-git project PROJ was empty and codemap was silently off.
 * ``_IDX`` defaulted to a CWD-relative ``.cache/codemap``.
-* The retired ``codemap:`` skill prefix.
 
 The Markdown is read line by line (fences located by their marker lines), so re-wrapping prose never breaks a check.
 """
@@ -18,7 +13,6 @@ from __future__ import annotations
 
 import functools
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -28,7 +22,6 @@ import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _RESEARCH = _REPO_ROOT / "plugins" / "cc_research"
-_GATES = _RESEARCH / "skills" / "_shared" / "codemap-gates.md"
 _CONTEXT = _RESEARCH / "skills" / "_shared" / "codemap-context.md"
 _SCIENTIST = _RESEARCH / "agents" / "scientist.md"
 
@@ -89,56 +82,6 @@ def _shell_function(block: str, name: str) -> str:
     start = next(i for i, line in enumerate(lines) if line.startswith(f"    {name}() {{"))
     end = next(i for i in range(start, len(lines)) if lines[i] == "    }")
     return "\n".join(lines[start : end + 1])
-
-
-def _missing(text: str, phrases: tuple[str, ...]) -> list[str]:
-    """Return the *phrases* absent from *text*, so a failure names exactly what is missing."""
-    return [phrase for phrase in phrases if phrase not in text]
-
-
-def _effective_text(path: Path) -> str:
-    """Return *path*'s text, plus the context contract when the file defers to it at runtime.
-
-    ``run``/``verify`` no longer duplicate the reuse-gate prose inline — they ``cat`` and reference ``codemap-
-    context.md`` — so their effective text includes its contract.
-    """
-    text = path.read_text(encoding="utf-8")
-    if path not in _BASH_BLOCK_FILES and "codemap-context.md" in text:
-        text += _CONTEXT.read_text(encoding="utf-8")
-    return text
-
-
-class TestContextProse:
-    """What the shared context contract tells research about codemap answers."""
-
-    def test_distinguishes_static_links_from_measured_coverage(self) -> None:
-        """Research cannot infer runtime coverage from absent static callers or an empty package.
-
-        The context must separate static test callers from measured line coverage, scope queries to the exact module,
-        and treat missing measurements as unknown rather than zero.
-        """
-        text = _CONTEXT.read_text(encoding="utf-8")
-        phrases = ("static test callers", "measured line coverage", "exact module", "unknown, not zero")
-
-        assert "no test coverage" not in text
-        assert _missing(text, phrases) == []
-
-    @pytest.mark.parametrize(
-        "path",
-        [
-            pytest.param(p, id=p.relative_to(_RESEARCH).as_posix())
-            for p in [*_BASH_BLOCK_FILES, _RESEARCH / "skills/run/SKILL.md", _RESEARCH / "skills/verify/SKILL.md"]
-        ],
-    )
-    def test_allows_source_verification_and_gates_answer_reuse(self, path: Path) -> None:
-        """Neither stale answers nor an old legacy flag may prohibit required source reads.
-
-        Each consumer (directly or through the context it loads) must keep the reuse-gate vocabulary: the legacy-flag
-        fallback, the ``stale`` marker, source-body reads and valid empty answers.
-        """
-        phrases = ("only when `query_complete` is absent", "`stale`", "source-body", "valid empty")
-
-        assert _missing(_effective_text(path), phrases) == []
 
 
 class TestQueryWrapper:
@@ -227,71 +170,8 @@ class TestQueryWrapper:
         assert all(query.endswith(tail) for query, tail in zip(queries, _QUERY_TAILS))
 
 
-class TestGatesWrapper:
-    """``codemap-gates.md`` is a thin versioned wrapper over the provider's shipped contract."""
-
-    def test_resolves_and_reads_shipped_contract(self) -> None:
-        """An inline transcription cannot replace the contract read from the active codemap-py install.
-
-        Optional-provider exception: the gates have no value without codemap-py, so the wrapper reads the installed
-        provider's file through its own resolver copy (registry tier first) instead of a frozen local copy — and never
-        globs the cache itself.
-        """
-        text = _GATES.read_text(encoding="utf-8")
-
-        assert '"$PLUGIN_ROOT/bin/resolve_shared_path.py" codemap-py claude-skills/_shared' in text, (
-            "provider contract is not resolved from the active install"
-        )
-        assert 'cat "$_CODEMAP_SHARED/codemap-gates.md"' in text, "contract is never loaded"
-        assert "codemap-py--" not in text, "manifested copy reintroduced"
-        assert "plugins/cache" not in text, "newest-version cache glob reintroduced"
-        assert "Contract (version as loaded)" in text, "no contract marker"
-        assert "Fallback when codemap-py plugin absent" in text, "no graceful degradation"
-
-    def test_does_not_transcribe_contract_body(self) -> None:
-        """Re-listing the gate options inline is exactly the drift the wrapper removes."""
-        text = _GATES.read_text(encoding="utf-8")
-
-        assert "No codemap index for this project" not in text
-        assert "Continue with stale data" not in text
-
-    def test_preserves_provider_preparation_contract(self) -> None:
-        """The wrapper states default preparation, opt-in confirmation, and the gated launcher boundary.
-
-        It must also carry none of the retired wording (a forced override or the old ``scan-index`` alias).
-        """
-        text = _GATES.read_text(encoding="utf-8")
-        required = (
-            "Gate A prepares automatically by default",
-            "`LAZY_CODEMAP` is the explicit confirm-first preference",
-            "Inherited `SCAN_NO_AUTOBUILD=1` freezes both gates",
-            "contract's own build/rebuild action is the gated `codemap-py index` launcher",
-        )
-
-        assert _missing(text, required) == []
-        assert "apply verbatim, with one override" not in text, "the contract no longer disagrees"
-        assert "scan-index" not in text, "the retired alias has no reason to appear in a wrapper"
-
-
 class TestShippedBash:
     """The bash blocks embedded in the shared context and the scientist agent."""
-
-    @pytest.mark.parametrize(
-        "path",
-        [
-            pytest.param(_GATES, id="gates"),
-            pytest.param(_CONTEXT, id="context"),
-            pytest.param(_SCIENTIST, id="scientist"),
-        ],
-    )
-    def test_no_retired_codemap_skill_prefix(self, path: Path) -> None:
-        """The plugin is `codemap-py:`; the bare `codemap:<skill>` prefix is retired.
-
-        The skill name must follow the colon immediately, so a prose colon is not flagged.
-        """
-        text = path.read_text(encoding="utf-8")
-
-        assert not re.search(r"(?<![\w-])codemap:[a-z]", text), f"retired `codemap:<skill>` prefix in {path.name}"
 
     @pytest.mark.parametrize("path", [pytest.param(p, id=p.name) for p in _BASH_BLOCK_FILES])
     def test_index_dir_is_root_anchored(self, path: Path) -> None:

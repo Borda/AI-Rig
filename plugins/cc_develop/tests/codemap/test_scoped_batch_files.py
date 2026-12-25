@@ -32,7 +32,7 @@ def output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_scoped_package_initializer_queries_package(mock_diff, output: Path, file_name: str) -> None:
     """Every supported separator spelling maps an initializer to its package without reading the diff."""
     assert build_codemap_batch.main([str(output), "--files", file_name, "--queries", "rdeps"]) == 0
-    assert json.loads(output.read_text()) == [{"cmd": "rdeps", "args": ["pkg"]}]
+    assert json.loads(output.read_text(encoding="utf-8")) == [{"cmd": "rdeps", "args": ["pkg"]}]
     mock_diff.assert_not_called()
 
 
@@ -46,14 +46,14 @@ def test_absolute_scope_is_relative_to_repository(output: Path) -> None:
         )
         == 0
     )
-    assert json.loads(output.read_text()) == [{"cmd": "rdeps", "args": ["pkg.mod"]}]
+    assert json.loads(output.read_text(encoding="utf-8")) == [{"cmd": "rdeps", "args": ["pkg.mod"]}]
 
 
 def test_scope_drops_invalid_paths_with_warning(output: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """Outside paths and unrepresentable module names cannot silently erase caller coverage."""
     files = "src/pkg/mod.py\n../outside.py\nnot-python.txt\nsrc/bad-name.py\nsrc/pkg/mod.py"
     assert build_codemap_batch.main([str(output), "--files", files, "--queries", "rdeps"]) == 0
-    assert json.loads(output.read_text()) == [{"cmd": "rdeps", "args": ["pkg.mod"]}]
+    assert json.loads(output.read_text(encoding="utf-8")) == [{"cmd": "rdeps", "args": ["pkg.mod"]}]
     captured = capsys.readouterr()
     assert captured.out == "pkg.mod\n"
     assert "../outside.py" in captured.err
@@ -64,7 +64,7 @@ def test_scope_drops_invalid_paths_with_warning(output: Path, capsys: pytest.Cap
 def test_empty_explicit_scope_does_not_fall_back_to_diff(output: Path) -> None:
     """An empty requested scope produces no caller requests instead of querying unrelated changes."""
     assert build_codemap_batch.main([str(output), "--files", "", "--queries", "rdeps"]) == 0
-    assert json.loads(output.read_text()) == []
+    assert json.loads(output.read_text(encoding="utf-8")) == []
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash unavailable")

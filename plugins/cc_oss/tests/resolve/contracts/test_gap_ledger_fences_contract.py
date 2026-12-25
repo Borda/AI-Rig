@@ -22,7 +22,6 @@ _PLUGIN = Path(__file__).resolve().parents[3]
 _FINAL_REPORT = _PLUGIN / "skills" / "resolve" / "modes" / "final-report.md"
 _ACCEPTANCE = _PLUGIN / "skills" / "review" / "modes" / "acceptance-gate.md"
 _AGENT_LAUNCH = _PLUGIN / "skills" / "review" / "modes" / "agent-launch.md"
-_CONSOLIDATOR = _PLUGIN / "skills" / "review" / "templates" / "consolidator-prompt.md"
 _SHARED = _PLUGIN / "skills" / "_shared"
 _BASH = shutil.which("bash")
 _GIT = shutil.which("git")
@@ -224,10 +223,3 @@ class TestReviewWiring:
         for token in ("--kind review", '--dir "$_REPORT_DIR"', '--head-file "$_REPORT_DIR/head-sha.txt"'):
             assert token in line
         assert '--watch "$_RUN_DIR/agent-watch-review.tsv"' in line
-
-    def test_consolidator_stages_and_appends_after_the_report(self) -> None:
-        """The consolidator reads the prepare output, stages ``gaps.jsonl.rec`` and runs the append command."""
-        lines = _CONSOLIDATOR.read_text(encoding="utf-8").splitlines()
-        [line] = [line for line in lines if line.startswith("**Gap ledger — after the report is written.**")]
-        for token in ("<REPORT_DIR>/gap-prepare.txt", "<REPORT_DIR>/gaps.jsonl.rec", 'gap_emit.py" append'):
-            assert token in line

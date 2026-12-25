@@ -11,6 +11,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
+from unittest import mock
 
 import pytest
 from _git_fixtures import git_text
@@ -474,10 +475,14 @@ def _write_worktree_delivery(run: Path, *, recovery: bool = False) -> dict[str, 
 
 
 @pytest.mark.integration
+@mock.patch.object(HELPER, "_validate_promoted_merge_result", autospec=True, return_value=None)
 def test_merge_only_disposition_requires_the_exact_clean_integration(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    validate_result: mock.Mock, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A failed worktree report may describe a target merge without claiming a finding snapshot."""
+    """A failed worktree report may describe a target merge without claiming a finding snapshot.
+
+    Full artifact validation is replaced to isolate merge verification; the retained-run tests exercise the real one.
+    """
     repo, checkout, run = (tmp_path / name for name in ("repo", "linked", "run"))
     repo.mkdir()
     pr = run / "pr"
@@ -603,10 +608,9 @@ def test_merge_only_disposition_requires_the_exact_clean_integration(
         "baseRefOid": target,
     }
     (pr / "pr.json").write_text(json.dumps(pr_record), encoding="utf-8")
-    # This fixture isolates merge verification; the representative retained run exercises full artifact validation.
-    monkeypatch.setattr(HELPER, "_validate_promoted_merge_result", lambda _run: None)
     monkeypatch.setitem(sys.modules, "remediation_finalize", HELPER)
     proof = HELPER.recorded_merge_recovery_proof(run)
+    validate_result.assert_called_once_with(run)
     assert HELPER.main(["publication-merge-proof", "--run", str(run)]) == 0
     assert json.loads(capsys.readouterr().out) == proof
     assert proof["delivery"]["head"] == head
@@ -1266,7 +1270,7 @@ class TestAllErrors:
         assert "code-remediate-work-bucket-plan-content-mismatch" in codes
         assert any(code.startswith("missing-artifact:") and code.endswith("unresolved.txt") for code in codes)
         assert all(error["hint"] for error in report["errors"])
-        with pytest.raises(SystemExit):
+        with pytest.raises(SystemExit, match=r"^missing-artifact:.*unresolved\.txt$"):
             VALIDATOR.validate("code-remediate", run, result_path)
 
     def test_missing_resolution_summary_has_actionable_hint(self, valid_run: tuple[Path, dict[str, object]]) -> None:

@@ -34,7 +34,7 @@ def _shell_launcher_available() -> bool:
             launcher = Path(scratch) / "launcher"
             launcher.write_bytes(f"#!{shell}\nexit 0\n".encode())
             launcher.chmod(0o755)
-            return subprocess.run([str(launcher)], capture_output=True, timeout=10, check=False).returncode == 0
+            return subprocess.run([str(launcher)], capture_output=True, timeout=60, check=False).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
 

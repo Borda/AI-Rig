@@ -16,9 +16,11 @@ import site
 import subprocess
 import sys
 import tempfile
+import time
 import venv
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -1210,7 +1212,8 @@ class TestProvisioning:
         The caller's own time cap would otherwise kill the run mid-install and leave no document at all.
         """
         clock = iter([0.0, 0.0, 0.0])  # budget start, lock wait start, environment creation; then time has run out
-        monkeypatch.setattr(rep.time, "monotonic", lambda: next(clock, 100.0))
+        fake_time = SimpleNamespace(**{**vars(time), "monotonic": lambda: next(clock, 100.0)})
+        monkeypatch.setattr(rep, "time", fake_time)
         request = rep.ProvisionRequest(tmp_path / "root" / "k" / "h", "python3", 60, 5, (), 50)
         outcome = rep.provision(_install_plan(("numpy", "numpy"), ("scipy", "scipy")), _UV, request)
         assert ({f["name"]: f["cause"] for f in outcome.failed}, fake.installs()) == (

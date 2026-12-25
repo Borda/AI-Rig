@@ -79,22 +79,6 @@ def head_subject(git: str) -> str | None:
     return result.stdout.decode("utf-8", "replace")
 
 
-def head_is_iteration_commit(git: str, iteration: str) -> bool:
-    """Return whether the subject of ``HEAD`` starts with this iteration's experiment-commit prefix.
-
-    An unreadable history counts as "not this commit" (see :func:`head_subject`).
-
-    Args:
-        git: Absolute path of the ``git`` executable.
-        iteration: Iteration number as the loop spells it.
-
-    Returns:
-        ``True`` only when ``HEAD``'s subject starts with ``experiment(optimize/i<iteration>):``.
-    """
-    subject = head_subject(git)
-    return subject is not None and subject.startswith(_SUBJECT_PREFIX.format(iteration=iteration))
-
-
 def other_iteration(subject: str | None, iteration: str) -> str | None:
     """Return the iteration number of an experiment commit subject that belongs to a different iteration.
 

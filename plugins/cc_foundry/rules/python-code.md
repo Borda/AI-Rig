@@ -64,6 +64,11 @@ For multi-OS projects, scripts/hooks/entry points/CI run on every supported OS (
 - `__all__` in `__init__.py` to define public API surface
 - Never `__all__` in private module (`_foo.py`) — filename already marks whole module internal; `__all__` there fakes a public surface on something that has none
 - Prefer composition over deep inheritance
+- Every `subprocess` call has a `timeout`, turned into the function's own error; it stays below the limit of whatever runs the script, so the script can still report
+- `encoding="utf-8"` on every text read and write (Ruff `PLW1514`); split JSONL with `.split("\n")`, never `str.splitlines()`, which also splits on characters inside a record
+- Input that cannot be read is a finding or an error, never an empty or clean result
+- A choice or message that depends on the first hit of a directory listing or set sorts it first; a tie on modification time gets the path as second key
+- A helper that a second module of the same package needs moves to one shared `_module.py`, never a private copy
 
 ## Public API — what compatibility covers
 

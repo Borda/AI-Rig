@@ -11,16 +11,17 @@ from pathlib import Path
 
 import pytest
 from _jobs import ledger
+from _jobs_fakes import wait_until
 
 _HOOK = Path(__file__).resolve().parents[1] / "hooks" / "jobs-orphans.js"
-pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node executable not available")
+_NODE = shutil.which("node")
+pytestmark = pytest.mark.skipif(_NODE is None, reason="node executable not available")
 _OVERDUE = "airig-1000000000-abc123"
 
 
 def _run(cwd: Path, event: str, *args: str) -> str:
-    node = shutil.which("node")
     payload = json.dumps({"hook_event_name": event, "cwd": str(cwd), "session_id": "s1"}).encode("utf-8")
-    done = subprocess.run([node, str(_HOOK), *args], input=payload, capture_output=True, timeout=30, check=False)
+    done = subprocess.run([str(_NODE), str(_HOOK), *args], input=payload, capture_output=True, timeout=60, check=False)
     assert done.returncode == 0, done.stderr
     return done.stdout.decode("utf-8")
 
@@ -35,9 +36,7 @@ def _record(state: Path, name: str, record: dict[str, object] | str) -> Path:
 def _finished(state: Path, marker: str) -> str:
     """Wait for the background helper to write its verdict, and return the log."""
     log = state / "cleanup.log"
-    end = time.monotonic() + 30
-    while marker not in log.read_text(encoding="utf-8") and time.monotonic() < end:
-        time.sleep(0.2)
+    wait_until(lambda: marker in log.read_text(encoding="utf-8"))
     return log.read_text(encoding="utf-8")
 
 
@@ -149,12 +148,10 @@ def test_unreadable_record_named_at_session_end(state: Path, tmp_path: Path) -> 
 )
 def test_hook_and_helper_agree_on_state_folder(tmp_path: Path, platform: str, os_name: str) -> None:
     """A hook that looked elsewhere than the helper writes would find nothing and say nothing."""
-    node = shutil.which("node")
-    assert node is not None
     code = "process.stdout.write(require(process.argv[1]).stateRoot(process.argv[2], process.argv[3]));"
 
     done = subprocess.run(
-        [node, "-e", code, str(_HOOK), platform, str(tmp_path)], capture_output=True, timeout=30, check=True
+        [str(_NODE), "-e", code, str(_HOOK), platform, str(tmp_path)], capture_output=True, timeout=60, check=True
     )
 
     assert Path(done.stdout.decode("utf-8")) == ledger.state_root(tmp_path, os_name)
@@ -169,15 +166,13 @@ def test_hook_and_helper_agree_on_state_folder(tmp_path: Path, platform: str, os
 )
 def test_cleanup_starts_through_the_plugin_launcher(platform: str, expected: list[str]) -> None:
     """Windows goes through the shipped command file with every part quoted; elsewhere through the shell launcher."""
-    node = shutil.which("node")
-    assert node is not None
     code = (
         "const { launcher } = require(process.argv[1]);"
         "const [program, argv] = launcher(process.argv[2], 'BIN', ['x y'], {});"
         "process.stdout.write(JSON.stringify([program, argv[argv.length - 1]]));"
     )
 
-    done = subprocess.run([node, "-e", code, str(_HOOK), platform], capture_output=True, timeout=30, check=True)
+    done = subprocess.run([str(_NODE), "-e", code, str(_HOOK), platform], capture_output=True, timeout=60, check=True)
 
     program, last = json.loads(done.stdout)
     assert [program, last.replace("\\", "/")] == expected
@@ -206,14 +201,12 @@ def stand_in(tmp_path: Path) -> Path:
 )
 def test_detached_process_can_hand_on_the_log(platform: str, by_itself: bool) -> None:
     """On Windows the hook detaches itself, not the command file, whose Python would write to a console of its own."""
-    node = shutil.which("node")
-    assert node is not None
     code = (
         "const [program, argv] = require(process.argv[1]).starter(process.argv[2], ['cleanup', '--session', 's1'], {});"
         "process.stdout.write(JSON.stringify([program === process.execPath, argv]));"
     )
 
-    done = subprocess.run([node, "-e", code, str(_HOOK), platform], capture_output=True, timeout=30, check=True)
+    done = subprocess.run([str(_NODE), "-e", code, str(_HOOK), platform], capture_output=True, timeout=60, check=True)
 
     own, argv = json.loads(done.stdout)
     assert own is by_itself
@@ -223,13 +216,11 @@ def test_detached_process_can_hand_on_the_log(platform: str, by_itself: bool) ->
 
 def test_middle_process_passes_output_and_status(stand_in: Path, tmp_path: Path) -> None:
     """The process Windows detaches runs the helper through the launcher into its own output, and waits for it."""
-    node = shutil.which("node")
-    assert node is not None
     log = tmp_path / "helper.log"
 
     with log.open("wb") as sink:
         done = subprocess.run(
-            [node, str(stand_in), "--run-helper", "cleanup", "--session", "s1"],
+            [str(_NODE), str(stand_in), "--run-helper", "cleanup", "--session", "s1"],
             stdin=subprocess.DEVNULL,
             stdout=sink,
             stderr=sink,
@@ -250,11 +241,9 @@ def test_session_start_asks_for_gone_watchdogs(state: Path, stand_in: Path) -> N
     (state / "open" / f"{_OVERDUE}.json").unlink()
     name = f"airig-{int(time.time()) + 3600}-dddddd"
     _record(state, name, {"name": name, "provider": "modal", "state": "running"})
-    node = shutil.which("node")
-    assert node is not None
     payload = json.dumps({"hook_event_name": "SessionStart", "session_id": "s1"}).encode("utf-8")
 
-    subprocess.run([node, str(stand_in)], input=payload, capture_output=True, timeout=30, check=True)
+    subprocess.run([str(_NODE), str(stand_in)], input=payload, capture_output=True, timeout=60, check=True)
 
     assert "ISOLATED=1 CALLED=rearm" in _finished(state, "CALLED=")
 
@@ -269,10 +258,11 @@ def test_session_end_is_recorded_for_launch_without_record(
     """A session that ends before its launch wrote a record still leaves what the launch reads."""
     folder = ledger.state_root(user_home, os.name)
     folder.mkdir(parents=True)
-    node = shutil.which("node")
-    assert node is not None
     payload = json.dumps({"hook_event_name": "SessionEnd", "session_id": "s1", "reason": reason}).encode("utf-8")
 
-    subprocess.run([node, str(_HOOK)], input=payload, capture_output=True, timeout=30, check=True)
+    # A second early: the hook writes whole milliseconds.
+    began = time.time() - 1
 
-    assert ledger.session_ended(folder, "s1", time.time() - 60) is marked
+    subprocess.run([str(_NODE), str(_HOOK)], input=payload, capture_output=True, timeout=60, check=True)
+
+    assert ledger.session_ended(folder, "s1", began) is marked

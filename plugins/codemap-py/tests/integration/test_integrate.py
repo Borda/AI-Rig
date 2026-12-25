@@ -32,6 +32,7 @@ import pytest
 from _host_skips import skip_file_symlink_unavailable
 from _scan_helpers import tree_snapshot
 from codemap_py import integration
+from codemap_py.integration import audit
 
 _PATH_CLASSES = {"normal": "repo", "spaces_nonascii": "a repo café"}
 _SOURCE_CHECKOUT = (Path(__file__).resolve().parents[4] / integration.PROVIDER_DIR).is_dir()
@@ -41,7 +42,7 @@ _GUIDANCE_PATH = "skills/inspect/SKILL.md"
 
 def _seed(path: Path, text: str) -> None:
     """Write *text* verbatim (LF-only, no OS newline translation) so fixtures are byte-exact cross-platform."""
-    path.write_text(text, newline="\n")
+    path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def _write_manifest(plugin_dir: Path, runtime: integration.Runtime, name: str, version: str) -> None:
@@ -78,7 +79,7 @@ def _write_provider_manifest(repo: Path) -> None:
 
 def _git(root: Path, *args: str) -> None:
     """Run a successful git command in an integration fixture repository."""
-    result = subprocess.run(["git", *args], cwd=str(root), capture_output=True, text=True, timeout=15, check=False)
+    result = subprocess.run(["git", *args], cwd=str(root), capture_output=True, text=True, timeout=60, check=False)
     assert result.returncode == 0, result.stderr
 
 
@@ -459,6 +460,22 @@ class TestAuditRuntimeLogs:
         assert code == integration._EXIT_OK
         assert payload["status"] == "warn"
         assert _finding_codes(payload) >= {"runtime_logs_not_observed"}
+
+    @pytest.mark.parametrize("listing_reversed", [False, True])
+    @mock.patch.object(audit, "_MAX_AUDIT_LOG_FILES", 2)
+    def test_file_limit_keeps_same_logs_in_any_listing_order(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, listing_reversed: bool
+    ) -> None:
+        """Past the file limit the audit reads the first logs by name, whatever order the directory lists them in."""
+        for name in "abc":
+            (tmp_path / f"{name}.jsonl").write_text(json.dumps({"log": name}) + "\n", encoding="utf-8")
+        listing = sorted(tmp_path.iterdir(), reverse=listing_reversed)
+        monkeypatch.setattr(Path, "glob", lambda _self, _pattern: iter(listing))
+
+        records, truncated = audit._read_audit_records(tmp_path, recursive=False, since=None)
+
+        assert [entry["record"]["log"] for entry in records] == ["a", "b"]
+        assert truncated is True
 
     @pytest.mark.parametrize(
         ("since", "expected_records"),

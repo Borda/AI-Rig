@@ -277,7 +277,7 @@ def _clean_registration(allocation: Allocation, delivery: dict, run: Path) -> No
     ):
         raise ValueError("worktree branch or commit changed")
     files = {"HEAD", "ORIG_HEAD", "commondir", "gitdir", "index", "logs/HEAD", MARKER, "COMMIT_EDITMSG", "FETCH_HEAD"}
-    for entry in allocation.admin.rglob("*"):
+    for entry in sorted(allocation.admin.rglob("*")):
         name = entry.relative_to(allocation.admin).as_posix()
         mode = slots._mode_without_links(entry)
         if (name not in files or not stat.S_ISREG(mode)) and (name not in {"logs", "refs"} or not stat.S_ISDIR(mode)):

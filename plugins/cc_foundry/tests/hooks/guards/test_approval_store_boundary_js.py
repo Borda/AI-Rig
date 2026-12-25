@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _clean_env
+from _limits import HANG_LIMIT
 
 PLUGINS_DIR = Path(__file__).resolve().parents[4]
 HOOKS_DIR = PLUGINS_DIR / "cc_foundry" / "hooks"
@@ -63,7 +64,7 @@ for (const name of Object.keys(fs)) {
 }
 """
 
-pytestmark = pytest.mark.skipif(
+_requires_node_and_git = pytest.mark.skipif(
     shutil.which("node") is None or shutil.which("git") is None, reason="node and git are required"
 )
 
@@ -95,7 +96,7 @@ def record_access_callers(hooks_dir: Path, checkout: Path, tmp_path: Path) -> li
             input=json.dumps(payload).encode(),
             capture_output=True,
             cwd=checkout,
-            timeout=30,
+            timeout=HANG_LIMIT,
             env=env,
         )
         assert result.returncode == status, (hook, command, result.stderr)
@@ -114,10 +115,11 @@ def _record_checkout(tmp_path: Path) -> Path:
         ["commit", "-q", "--allow-empty", "-m", "init"],
         ["remote", "add", "origin", str(tmp_path / "remote.git")],
     ):
-        subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True, timeout=30)
+        subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True, timeout=HANG_LIMIT)
     return repo
 
 
+@_requires_node_and_git
 def test_guards_open_approval_records_only_through_the_store(record_checkout: Path, tmp_path: Path) -> None:
     """Only the store loads the backend, and only the two modules access record paths."""
     traces = record_access_callers(HOOKS_DIR, record_checkout, tmp_path)

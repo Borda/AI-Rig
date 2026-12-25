@@ -431,7 +431,7 @@ def _windows_inventory(codex_home: Path) -> tuple[CheckResult, tuple[str, ...]]:
     if agents.is_symlink() or attributes & reparse_flag or not agents.is_dir():
         return CheckResult("blocked", f"agents path is linked or not a directory: {agents}"), ()
     candidates: list[str] = []
-    for entry in agents.iterdir():
+    for entry in sorted(agents.iterdir()):
         if not entry.name.startswith("codex-rig-") or entry.suffix != ".toml":
             continue
         entry_metadata = entry.lstat()

@@ -87,11 +87,11 @@ def project(tmp_path: Path) -> _Project:
 
 
 @skip_file_symlink_unavailable
+@mock.patch.object(_sentinel_io, "_COLLAPSES_PARENT_SEGMENTS", True)
 def test_linked_session_preserves_existing_caller_ranges(
     project: _Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Reject the original session entry before walking its path or clearing previous ranges."""
-    monkeypatch.setattr(_sentinel_io, "_COLLAPSES_PARENT_SEGMENTS", True)
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     link = tmp_path / "rename-state-shared"
     link.symlink_to(project.sentinels, target_is_directory=True)
@@ -498,16 +498,24 @@ def test_stale_consent_rejects_conditional_target_import(project, guard) -> None
     assert project.stop(query, source=source) == "! caller preflight source mismatch: consumer::use"
 
 
-def test_import_verifies_call_inside_same_branch(project) -> None:
-    """An import dominates a later call in the same suite even when the branch is optional."""
-    source = "def use(flag):\n    if flag:\n        from provider import old\n        old()\n"
-    assert project.run(_symbols_answer(start=1, end=4), source=source) == 0
-
-
-def test_try_import_verifies_call_in_else(project: _Project) -> None:
-    """Entering else proves that the try body completed its import."""
-    source = f"def use():\n    try:\n        {_IMPORT}    except ImportError: return\n    else: old()\n"
-    assert project.run(_symbols_answer(start=1, end=5), source=source) == 0
+@pytest.mark.parametrize(
+    ("source", "end"),
+    [
+        # An import dominates a later call in the same suite even when the branch is optional.
+        pytest.param(
+            "def use(flag):\n    if flag:\n        from provider import old\n        old()\n", 4, id="same-branch"
+        ),
+        # Entering else proves that the try body completed its import.
+        pytest.param(
+            f"def use():\n    try:\n        {_IMPORT}    except ImportError: return\n    else: old()\n",
+            5,
+            id="else-after-try-import",
+        ),
+    ],
+)
+def test_local_import_verifies_dominated_call(project: _Project, source: str, end: int) -> None:
+    """A function-local import proves a call that only runs after the import succeeded."""
+    assert project.run(_symbols_answer(start=1, end=end), source=source) == 0
 
 
 @pytest.mark.parametrize(
@@ -750,7 +758,8 @@ def test_launcher_skips_untraversable_path_entries(tmp_path, monkeypatch, compon
     assert Path(rename_caller_preflight._launcher()).samefile(trusted / name)
 
 
-def test_relative_path_launcher_survives_query_directory_change(project, tmp_path, monkeypatch) -> None:
+@mock.patch("rename_caller_preflight.run_text", side_effect=_symbols_answer(), autospec=True)
+def test_relative_path_launcher_survives_query_directory_change(mock_query, project, tmp_path, monkeypatch) -> None:
     """Relative PATH entries are resolved before starting queries in the repository root."""
     monkeypatch.chdir(tmp_path)
     tools = tmp_path / "tools"
@@ -759,9 +768,16 @@ def test_relative_path_launcher_survives_query_directory_change(project, tmp_pat
     launcher.touch(mode=0o755)
     monkeypatch.setenv("PATH", "tools")
     (project.root / "consumer.py").write_bytes(_USE.encode())
-    with mock.patch("rename_caller_preflight.run_text", side_effect=_symbols_answer(), autospec=True) as query:
-        assert rename_caller_preflight.main([project.prefix, _SESSION, str(project.root)]) == 0
-    assert Path(query.call_args.args[0][0]) == launcher.resolve()
+
+    assert rename_caller_preflight.main([project.prefix, _SESSION, str(project.root)]) == 0
+    assert Path(mock_query.call_args.args[0][0]) == launcher.resolve()
+
+
+def _select_inferred_caller(project: _Project) -> mock.Mock:
+    """Select ``provider::C.old`` with one inferred caller; return the symbol query answering for its module."""
+    project.select("provider::C.old")
+    project.save("rdeps-json", _rdeps({**_CALLER, "inferred": True}, target="provider::C.old"))
+    return mock.Mock(side_effect=_index({"consumer": _symbols_answer().return_value}))
 
 
 class TestSourceVerification:
@@ -839,26 +855,33 @@ class TestSourceVerification:
         assert project.run(_symbols_answer(), source="from provider import Meter\ndef use():\n    Meter()\n") == 0
 
     @pytest.mark.parametrize(
-        ("header", "body", "accepted"),
+        "body",
         [
-            pytest.param("from provider import C\n", "    C().old(); x = C(); x.old()\n", True, id="typed-receiver"),
-            pytest.param("from provider import C\n", "    C.old(None)\n", True, id="class-receiver"),
-            pytest.param("import unrelated\n", "    unrelated.old()\n", False, id="module-receiver"),
-            pytest.param("from provider import C\n", "    C().other()\n", False, id="other-method"),
+            pytest.param("    C().old(); x = C(); x.old()\n", id="typed-receiver"),
+            pytest.param("    C.old(None)\n", id="class-receiver"),
         ],
     )
-    def test_inferred_caller_needs_method_call(self, project: _Project, header: str, body: str, accepted: bool) -> None:
-        """An ``inferred`` row has no recorded callee: a method call of the name passes, a module function does not."""
-        project.select("provider::C.old")
-        project.save("rdeps-json", _rdeps({**_CALLER, "inferred": True}, target="provider::C.old"))
-        query = mock.Mock(side_effect=_index({"consumer": _symbols_answer().return_value}))
-        source = f"{header}def use():\n{body}"
+    def test_inferred_caller_accepts_method_call(self, project: _Project, body: str) -> None:
+        """An ``inferred`` row has no recorded callee, so a method call of the name on the class verifies it."""
+        query = _select_inferred_caller(project)
 
-        if accepted:
-            assert project.run(query, source=source) == 0
-            assert json.loads(project.output.read_text(encoding="utf-8"))[0]["inferred"] is True
-        else:
-            assert project.stop(query, source=source) == "! caller preflight source mismatch: consumer::use"
+        assert project.run(query, source=f"from provider import C\ndef use():\n{body}") == 0
+        assert json.loads(project.output.read_text(encoding="utf-8"))[0]["inferred"] is True
+
+    @pytest.mark.parametrize(
+        ("header", "body"),
+        [
+            pytest.param("import unrelated\n", "    unrelated.old()\n", id="module-receiver"),
+            pytest.param("from provider import C\n", "    C().other()\n", id="other-method"),
+        ],
+    )
+    def test_inferred_caller_rejects_other_call(self, project: _Project, header: str, body: str) -> None:
+        """A module function of the same name, or another method of the class, does not verify an ``inferred`` row."""
+        query = _select_inferred_caller(project)
+
+        message = project.stop(query, source=f"{header}def use():\n{body}")
+
+        assert message == "! caller preflight source mismatch: consumer::use"
 
 
 class TestSavedRange:

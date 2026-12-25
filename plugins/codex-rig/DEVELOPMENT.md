@@ -525,23 +525,15 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 - Unbound generic runtime evidence is promotion-ineligible.
 - On this portable route, mutations and canonical gates remain parent-serial and generic portable writes remain disabled.
 - Only Implement may select native bounded writes after its accepted plan.
-- `shared/parallel_telemetry.py` provides privacy-minimized timing and token accounting for rollout analysis.
-- It retains HMAC identifiers, counters, declared outcomes, child timing, workload-key digests, and explicit dispatch-to-final-join duration; it does not retain raw prompts or responses, reasoning, tool data, paths, environments, credentials, or raw runtime IDs.
-- Child-duration maxima are diagnostic proxies only and never support savings claim.
 - Completed and active reservations must form stable prefix and remain charged; admission stops before first node that would exceed ceiling, active children finish to terminal evidence, and all unstarted nodes are serially re-planned with same gates.
 - Schema-v3 runtime acceptance binds each wave and spawned node to `token_budgets` in exact hashed plan.
 - Earlier schema-v2 evidence without token budgets can be read only with `historical_unbudgeted=True`; that result is acceptance-blocked and promotion-ineligible, while default path remains budget-required.
-- This bounds admitted reservations, not actual provider usage: no provider-enforced child token cap exists on current host, so actual context may exceed reservation and compact telemetry reports any overrun.
-- Retained wave proof uses HMAC identity, proof digest, and bounded status/counters.
-- `enforce_diagnostic_expiry` appends path-free JSONL evidence to fixed `expiry-audit.jsonl` before eligible deletion and after each outcome; it deletes only exact HMAC diagnostic and retains unresolved diagnostics until resolution.
-- Unknown or raw fields fail closed.
-- `shared/parallel_worktrees.py` is bounded generated-fixture scaffold, not production write route.
-- The active parent freezes exactly two disjoint work packages at one clean `HEAD`, creates separate detached worktrees, dispatches both subagents, and joins exactly two child reports containing node ID, completed status, concise summary, exact changed paths, and canonical Git patch SHA-256.
-- A completed child obtains that fixed-shape report through `create_completed_child_handover`, which hashes raw Git subprocess bytes through lifecycle module rather than shell- or RTK-rendered diff output.
-- The parent verifies both reports against actual worktrees before deriving patches, integrates them in stable order, and cleans successful worktrees without force only after durable evidence.
+- This bounds admitted reservations, not actual provider usage: no provider-enforced child token cap exists on current host, so actual context may exceed reservation.
+- `shared/parallel_worktrees.py` owns the code-remediate-local lifecycle described below and is not a generic write route. It still checks, joins, collects and integrates a schema-1 generated-fixture state, but it no longer prepares or cleans up one.
+- A completed child obtains its fixed-shape report (node ID, completed status, concise summary, exact changed paths and canonical Git patch SHA-256) through `create_completed_child_handover`, which hashes raw Git subprocess bytes through lifecycle module rather than shell- or RTK-rendered diff output.
+- The parent verifies every report against its actual worktree before deriving patches and integrates them in stable order.
+- A Git query may run for 30 seconds and a Git command that writes a checkout for 10 minutes. A stopped command ends in `git-command-timed-out` and is handled like any other failed Git command.
 - It strips inherited `GIT_*` redirection overrides, rederives managed authority before every transition, fingerprints declared retained attempts, and rejects source drift, commits, staged/untracked/undeclared/delete/rename/mode/type changes, aliases, ownership ancestry, symlinks, partial joins, report mismatches, conflicts, and cleanup uncertainty.
-- The retained generated-fixture record is operational audit trail under parent authority, not cryptographic host attestation.
-- It does not claim particular child tool, child authorship, edit-time overlap, native-Windows Git lifecycle coverage, or production eligibility.
 - It keeps `write_parallel_eligible=false` and `write_parallel_promoted=false`; every generic production route remains disabled.
 - Local reviewer wave readers, brokers, sidecars, signed receipts, and full-thread filtering are intentionally unnecessary.
 - Code-remediate-local has a separate production lifecycle, not generic resolver promotion.

@@ -42,6 +42,10 @@ from bridge_call import (  # noqa: E402
     DEFAULT_EFFORT,
     DEFAULT_MODEL,
     DEFAULT_TIMEOUTS,
+    GIT_AFTER_SECONDS,
+    GIT_BEFORE_SECONDS,
+    HEALTH_LOCK_TIMEOUT_SECONDS,
+    TERMINATION_DRAIN_SECONDS,
     TRANSPORT_REFUSAL,
     Request,
     require_within,
@@ -56,10 +60,6 @@ from user_questions_mcp import Server as QuestionServer  # noqa: E402
 MCP_HOST_DEADLINE_SECONDS = 900.0
 #: Seconds reserved inside the host deadline for building and returning the tool response.
 MCP_RESPONSE_MARGIN_SECONDS = 30.0
-# Worst-case per-attempt supervision overhead beyond the hard cutoff: the 2 s
-# SIGTERM grace in _terminate_process_group plus the 5 s + 2 s bounded drain.
-#: Worst-case seconds per attempt spent stopping the child and draining its output after the hard cutoff.
-TERMINATION_DRAIN_SECONDS = 9.0
 #: Largest timeout in seconds a tool call may request per verb, sized to fit the host deadline with retries.
 MAX_MCP_TIMEOUT_SECONDS_BY_VERB = {
     "implement": 700.0,
@@ -72,7 +72,9 @@ MAX_MCP_TASK_UTF8_BYTES = 16 * 1024
 _MAX_ATTEMPTS_BY_VERB = {"implement": 1, "advise": 2, "review": 2}
 for _verb, _cap in MAX_MCP_TIMEOUT_SECONDS_BY_VERB.items():
     _attempts = _MAX_ATTEMPTS_BY_VERB[_verb]
-    _worst_case = _attempts * (_cap * CHILD_TIMEOUT_MULTIPLIER + TERMINATION_DRAIN_SECONDS)
+    # The bridge's own steps at the seconds they always get: the ledger lock, and both Git snapshots of a write call.
+    _own_steps = HEALTH_LOCK_TIMEOUT_SECONDS + (GIT_BEFORE_SECONDS + GIT_AFTER_SECONDS if _verb == "implement" else 0.0)
+    _worst_case = _attempts * (_cap * CHILD_TIMEOUT_MULTIPLIER + TERMINATION_DRAIN_SECONDS) + _own_steps
     if _worst_case + MCP_RESPONSE_MARGIN_SECONDS > MCP_HOST_DEADLINE_SECONDS:
         raise ValueError(f"MCP timeout cap for {_verb} cannot fit inside the host deadline")
 #: Maps each verb-running MCP tool name to the bridge verb it executes.
@@ -565,42 +567,7 @@ class BridgeServer(QuestionServer):
             return
         name = params.get("name")
         if name == BIND_TOOL_NAME:
-            self.workspace = None
-            self.binding_id = None
-            arguments = params.get("arguments", {})
-            if not isinstance(arguments, dict) or set(arguments) - {"proposed_workspace"}:
-                self.error(request_id, -32602, "bridge_bind_workspace accepts only optional proposed_workspace")
-                return
-            if self.binding_phase is not None:
-                self.error(request_id, -32001, "workspace binding already pending")
-                return
-            if self.protocol is None or not self.elicitation:
-                self.error(request_id, -32002, "workspace binding requires native form elicitation")
-                return
-            if len(self.decisions) + 2 > MAX_DECISIONS:
-                self.error(request_id, -32003, "binding capacity exhausted; start a new session")
-                return
-            if "proposed_workspace" in arguments:
-                proposal = arguments["proposed_workspace"]
-                try:
-                    if not isinstance(proposal, str) or not proposal.strip() or len(proposal) > 4096:
-                        raise ValueError("proposed_workspace must be nonempty text of at most 4096 characters")
-                    candidate = _workspace_binding(proposal)
-                except (OSError, RuntimeError, ValueError):
-                    self.error(
-                        request_id, -32602, "proposed_workspace must name an allowed absolute existing project folder"
-                    )
-                    return
-                self.candidate = candidate
-                self.binding_phase = "confirm"
-                self._ask_binding(
-                    request_id,
-                    PROPOSED_CONFIRMATION_PROMPT.format(target=PurePath(candidate.canonical).as_posix()),
-                    ["Bind this folder", "Cancel"],
-                )
-                return
-            self.binding_phase = "select"
-            self._ask_binding(request_id, "Enter the absolute existing project folder to use for Bridge calls.")
+            self._begin_binding(request_id, params.get("arguments", {}))
             return
         workspace = self._current_workspace()
         if isinstance(name, str) and name in TOOL_NAMES:
@@ -618,6 +585,44 @@ class BridgeServer(QuestionServer):
             request_id, params, workspace, binding_id=self.binding_id, protocol=self.protocol or MCP_PROTOCOL_VERSION
         )
         self.emit(response)
+
+    def _begin_binding(self, request_id: str | int, arguments: Any) -> None:
+        """Clear any current authority, then open the selection form or confirm one proposed folder."""
+        self.workspace = None
+        self.binding_id = None
+        if not isinstance(arguments, dict) or set(arguments) - {"proposed_workspace"}:
+            self.error(request_id, -32602, "bridge_bind_workspace accepts only optional proposed_workspace")
+            return
+        if self.binding_phase is not None:
+            self.error(request_id, -32001, "workspace binding already pending")
+            return
+        if self.protocol is None or not self.elicitation:
+            self.error(request_id, -32002, "workspace binding requires native form elicitation")
+            return
+        if len(self.decisions) + 2 > MAX_DECISIONS:
+            self.error(request_id, -32003, "binding capacity exhausted; start a new session")
+            return
+        if "proposed_workspace" in arguments:
+            proposal = arguments["proposed_workspace"]
+            try:
+                if not isinstance(proposal, str) or not proposal.strip() or len(proposal) > 4096:
+                    raise ValueError("proposed_workspace must be nonempty text of at most 4096 characters")
+                candidate = _workspace_binding(proposal)
+            except (OSError, RuntimeError, ValueError):
+                self.error(
+                    request_id, -32602, "proposed_workspace must name an allowed absolute existing project folder"
+                )
+                return
+            self.candidate = candidate
+            self.binding_phase = "confirm"
+            self._ask_binding(
+                request_id,
+                PROPOSED_CONFIRMATION_PROMPT.format(target=PurePath(candidate.canonical).as_posix()),
+                ["Bind this folder", "Cancel"],
+            )
+            return
+        self.binding_phase = "select"
+        self._ask_binding(request_id, "Enter the absolute existing project folder to use for Bridge calls.")
 
     def _ask_binding(self, request_id: str | int, question: str, options: list[str] | None = None) -> None:
         """Generate internal correlation and scope identities for one binding form."""

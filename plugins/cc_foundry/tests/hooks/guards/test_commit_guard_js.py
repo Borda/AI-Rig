@@ -61,8 +61,9 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _hook_tmp_base, _symlinks_supported
+from _limits import HANG_LIMIT
 
-GIT_UNAVAILABLE = subprocess.run(["git", "--version"], capture_output=True, timeout=5).returncode != 0
+GIT_UNAVAILABLE = subprocess.run(["git", "--version"], capture_output=True, timeout=HANG_LIMIT).returncode != 0
 #: The push token's file name in the git common dir.
 PUSH_RECORD = "claude-push-approval.json"
 APPROVED = "git push origin main"
@@ -84,7 +85,7 @@ def _git(repo: Path, *args: str) -> str:
         capture_output=True,
         encoding="utf-8",
         check=True,
-        timeout=30,
+        timeout=HANG_LIMIT,
         env=env,
     )
     return proc.stdout.strip()
@@ -379,7 +380,7 @@ class TestGitDiagnostics:
             ],
             capture_output=True,
             encoding="utf-8",
-            timeout=15,
+            timeout=HANG_LIMIT,
             env={key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")},
         )
 
@@ -415,7 +416,7 @@ class TestGitDiagnostics:
             ],
             capture_output=True,
             encoding="utf-8",
-            timeout=15,
+            timeout=HANG_LIMIT,
         )
 
         assert result.returncode == 2, result.stderr
@@ -1104,7 +1105,7 @@ class TestDryRun:
 
 def _finish_guard(proc: subprocess.Popen) -> tuple[int, str, str]:
     """Wait for one spawned commit-guard run and return its exit code, stdout and stderr."""
-    proc.wait(timeout=30)
+    proc.wait(timeout=HANG_LIMIT)
     assert proc.stdout is not None
     assert proc.stderr is not None
     return proc.returncode, proc.stdout.read().decode("utf-8"), proc.stderr.read().decode("utf-8")
@@ -1245,7 +1246,7 @@ def _run_copied_hook(
         cwd=repo,
         capture_output=True,
         encoding="utf-8",
-        timeout=15,
+        timeout=HANG_LIMIT,
         env={**os.environ, "CLAUDE_PROJECT_DIR": str(repo)} if bind_project else None,
         check=False,
     )

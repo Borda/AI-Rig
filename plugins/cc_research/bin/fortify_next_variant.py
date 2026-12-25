@@ -50,6 +50,7 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _allowed_roots import is_within_allowed_roots  # noqa: E402
 from _sentinel_io import physical_path, sentinel_dir, write_private_text  # noqa: E402
 
 #: Terminal non-timeout statuses — a timed-out variant is deliberately retried.
@@ -256,9 +257,8 @@ def _cursor_paths() -> tuple[str, Path, Path]:
 def _validate_fortify_dir(raw: str, *, cursor_session: str | None = None) -> Path | None:
     """Resolve ``raw`` and confirm it stays within an allowed root.
 
-    Mirrors the containment check in read_state_field.py / retro_analyze.py /
-    verify_patient_split.py. An empty value is a legitimate "no run directory yet" case
-    (the CLI arg is optional) and is returned unchanged rather than rejected.
+    The permitted roots are those of :func:`_allowed_roots.is_within_allowed_roots`. An empty value is a legitimate
+    "no run directory yet" case (the CLI arg is optional) and is returned unchanged rather than rejected.
 
     Args:
         raw: Raw ``fortify_dir`` positional argument.
@@ -282,19 +282,7 @@ def _validate_fortify_dir(raw: str, *, cursor_session: str | None = None) -> Pat
         if resolved == worktrees.parent and Path(origin) == resolved.parent.parent and variant == project_root.name:
             return resolved
         return None
-    allowed_roots = [
-        project_root,
-        (project_root / ".experiments").resolve(),
-        (Path(os.path.expanduser("~")) / ".claude" / "projects").resolve(),
-        Path(tempfile.gettempdir()).resolve(),
-    ]
-    for root in allowed_roots:
-        try:
-            resolved.relative_to(root)
-        except ValueError:
-            continue
-        return resolved
-    return None
+    return resolved if is_within_allowed_roots(resolved) else None
 
 
 def _read_sentinel(path: Path) -> str:

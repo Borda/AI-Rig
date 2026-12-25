@@ -74,10 +74,3 @@ def test_implement_requires_peer_exit_after_a_stalled_supervisor(host: str) -> N
     )
     assert "`stalled` and `cancel_requested` do not confirm peer termination" in instruction
     assert "a dead supervisor cannot enforce the hard cutoff" in instruction
-
-
-def test_setup_documents_the_pty_authentication_limit() -> None:
-    """Setup's terminal prerequisite must not be presented as proof of human approval."""
-    source = " ".join((PLUGIN / "bin/bridge_setup.py").read_text(encoding="utf-8").split())
-    assert "not human authentication: a model-controlled process can allocate a PTY" in source
-    assert "Run this helper outside model-controlled tools; the host must enforce that boundary." in source

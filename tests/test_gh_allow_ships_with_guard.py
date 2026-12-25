@@ -33,9 +33,10 @@ _FILE_READ_COMMANDS = [
 ]
 
 
-def _allow_files() -> list[Path]:
-    """Return every plugin's shipped allow list."""
-    return sorted(_PLUGINS.glob("*/.claude-plugin/permissions-allow.json"))
+def _allow_files() -> list:
+    """Return every plugin's shipped allow list as one case named after the plugin."""
+    files = sorted(_PLUGINS.glob("*/.claude-plugin/permissions-allow.json"))
+    return [pytest.param(path, id=path.parents[1].name) for path in files]
 
 
 def _gh_entries(allow_file: Path) -> list[str]:
@@ -74,13 +75,13 @@ def test_matcher_reads_prefix_and_glob_entries() -> None:
     assert not _matches("Bash(gh pr view:*)", "gh pr create --title x")
 
 
-@pytest.mark.parametrize("allow_file", _allow_files(), ids=lambda path: path.parents[1].name)
+@pytest.mark.parametrize("allow_file", _allow_files())
 def test_no_gh_api_allow_entry_ships(allow_file: Path) -> None:
     """No plugin pre-approves a ``gh api`` call: every glob over the endpoint also reaches a write, host or file."""
     assert [entry for entry in _gh_entries(allow_file) if entry.startswith("Bash(gh api")] == []
 
 
-@pytest.mark.parametrize("allow_file", _allow_files(), ids=lambda path: path.parents[1].name)
+@pytest.mark.parametrize("allow_file", _allow_files())
 def test_no_gh_allow_entry_matches_a_write_or_file_read(allow_file: Path) -> None:
     """No allow entry pre-approves a command the write guard blocks or one that sends a local file out."""
     writes = _write_commands()

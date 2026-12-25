@@ -24,7 +24,7 @@ def _agent(root: Path, relative: str, body: str) -> Path:
 
 
 class TestFrontmatterValue:
-    """frontmatter_value: the first ``<field>:`` line between the first two exact ``---`` lines."""
+    """read_value: the ``<field>:`` lines between the first two exact ``---`` lines of one file."""
 
     @pytest.mark.parametrize(
         ("text", "field", "expected"),
@@ -41,9 +41,9 @@ class TestFrontmatterValue:
             pytest.param("---\nmodel: sonnet", "model", "sonnet", id="unclosed-frontmatter-still-read"),
         ],
     )
-    def test_reads_raw_value(self, text: str, field: str, expected: str) -> None:
+    def test_reads_raw_value(self, tmp_path: Path, text: str, field: str, expected: str) -> None:
         """The ``<field>: `` prefix is removed and everything after it stays as written."""
-        assert af.frontmatter_value(text, field) == expected
+        assert af.read_value(_agent(tmp_path, "agent.md", text), field) == expected
 
     @pytest.mark.parametrize(
         ("text", "field"),
@@ -57,9 +57,9 @@ class TestFrontmatterValue:
             pytest.param(" ---\nmodel: x\n---\n", "model", id="indented-delimiter-is-not-one"),
         ],
     )
-    def test_absent_value_is_none(self, text: str, field: str) -> None:
+    def test_absent_value_is_none(self, tmp_path: Path, text: str, field: str) -> None:
         """A field outside the exact-delimiter frontmatter, or not present at all, reads as ``None``."""
-        assert af.frontmatter_value(text, field) is None
+        assert af.read_value(_agent(tmp_path, "agent.md", text), field) is None
 
 
 class TestAgentFiles:

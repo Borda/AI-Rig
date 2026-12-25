@@ -18,6 +18,7 @@ import sys
 import tempfile
 import types
 from pathlib import Path
+from unittest import mock
 
 import dev_invocation_input
 import dev_run_dir
@@ -215,13 +216,13 @@ class TestTempDirRule:
         expected = Path(os.path.abspath(tempfile.gettempdir())) / "dev-fix-arguments-abc.txt"
         assert dev_invocation_input.invocation_input_path("fix", "abc") == expected
 
+    @mock.patch.object(dev_run_dir, "os", types.SimpleNamespace(name="nt", environ={}))
     def test_windows_fallback_rule_applies_on_every_host(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         """With ``os.name == "nt"`` and ``TMPDIR`` unset the shared rule picks ``tempfile.gettempdir()``.
 
         The OS check is faked inside ``dev_run_dir`` only, because a global ``os.name`` change breaks ``pathlib``; this
         keeps the Windows branch covered on POSIX hosts too.
         """
-        monkeypatch.setattr(dev_run_dir, "os", types.SimpleNamespace(name="nt", environ={}))
         monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
         assert dev_invocation_input.invocation_input_path("fix", "abc") == tmp_path / "dev-fix-arguments-abc.txt"
 

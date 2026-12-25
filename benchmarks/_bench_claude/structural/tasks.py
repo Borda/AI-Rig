@@ -111,7 +111,7 @@ def _load_tasks_file(path: Path) -> list[dict]:
     if not path.is_file():
         raise FileNotFoundError(f"--tasks-file not found: {path}")
     try:
-        raw = json.loads(path.read_text())
+        raw = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise ValueError(f"--tasks-file {path} is not valid JSON: {exc}") from exc
     if isinstance(raw, dict):
@@ -183,7 +183,7 @@ def _index_sha(index_path: Path) -> str:
         'unknown'
     """
     try:
-        raw = json.loads(index_path.read_text())
+        raw = json.loads(index_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return "unknown"
     meta = {k: raw.get(k) for k in _INDEX_META_KEYS}

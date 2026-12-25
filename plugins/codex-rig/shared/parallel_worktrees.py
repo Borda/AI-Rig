@@ -1,9 +1,8 @@
-"""Manage approval-bound generated-fixture and remediation worktree lifecycles.
+"""Manage the approval-bound remediation worktree lifecycle.
 
 ## Purpose
 
-Preserve the narrow generated-fixture lifecycle and enforce the frozen code-remediate-local production-write boundary
-without promoting generic parallel writes.
+Enforce the frozen code-remediate-local production-write boundary without promoting generic parallel writes.
 
 ## Scope
 
@@ -11,12 +10,12 @@ Validate exact frozen plan and approval bytes, create detached managed child wor
 against observed Git changes, derive hash-bound patches, integrate them deterministically, apply one checked source
 bundle or fast-forward verified topic commits, and remove only successful worktrees after durable evidence exists. The
 module rejects edits to approved source paths, plan drift, unauthorized child commits, untracked or undeclared paths,
-symlink traversal, mutable integration drift, partial joins, and ambiguous rollback.
+symlink traversal, mutable integration drift, partial joins, and ambiguous rollback. Schema-1 generated-fixture states
+are still checked, joined, collected and integrated, but nothing here prepares or cleans up one.
 
 ## Usage
 
-Generated-fixture callers use the existing Python functions. Code-remediate invokes explicit lifecycle subcommands after
-a consumer-specific plan digest is approved.
+Code-remediate invokes explicit lifecycle subcommands after a consumer-specific plan digest is approved.
 
 ## Outputs
 
@@ -29,12 +28,14 @@ inspection.
 ``PilotError`` stops dispatch, integration, source application, cleanup, or promotion. Failed, conflicted, cancelled,
 drifted, or cleanup-uncertain worktrees remain for explicit resolution. Operational path and postcondition containment
 does not claim per-child capability isolation or global atomicity. Source application holds an exclusive per-run apply
-lock across its write, rollback and record, so a second apply of the same run stops with ``lifecycle-apply-locked``.
+lock across its write, rollback and record, so a second apply of the same run stops with ``lifecycle-apply-locked``. A
+Git query may run for 30 seconds and a Git command that writes a checkout for 10 minutes; then it is stopped with ``git-
+command-timed-out`` and handled like any other failed Git command.
 
 ## Used by
 
-Codex Rig's generated-fixture acceptance proof, code-remediate production boundary, artifact validation, and focused
-installed-package tests. This module is not a scheduler, general worktree manager, or independent authority source.
+The code-remediate production boundary, artifact validation, and focused installed-package tests. This module is not a
+scheduler, general worktree manager, or independent authority source.
 """
 
 from __future__ import annotations
@@ -70,7 +71,7 @@ sys.pycache_prefix = (not sys.flags.ignore_environment and os.environ.get("CODEX
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _path_executable import program_command  # noqa: E402
+from _path_executable import program_command, run_bounded  # noqa: E402
 
 _DIFF_SPEC = importlib.util.spec_from_file_location(
     "codex_rig_worktree_diff", Path(__file__).with_name("collect_diff.py")
@@ -82,6 +83,12 @@ _DIFF_SPEC.loader.exec_module(_DIFF_MODULE)
 
 #: Module logger for worktree pilot lifecycle events.
 LOGGER = logging.getLogger(__name__)
+#: Seconds a Git query may run.
+_GIT_TIMEOUT_SECONDS = 30
+#: Seconds a Git command that writes a checkout may run: ``worktree add`` checks out the whole tree.
+_GIT_WRITE_TIMEOUT_SECONDS = 600
+#: Git subcommands that write a checkout.
+_GIT_WRITES = frozenset({"apply", "cherry-pick", "merge", "restore", "worktree"})
 #: Path components every generated develop pilot path must begin with.
 _GENERATED_PREFIX = (".reports", "codex", "develop")
 #: Path components every code-remediate pilot path must begin with.
@@ -104,6 +111,10 @@ _EXPECTED_APPROVAL_SCOPE = {**_EXPECTED_AUTHORITY, "network": False}
 
 class PilotError(RuntimeError):
     """Report one fail-closed generated worktree lifecycle violation."""
+
+
+class GitTimeoutError(PilotError):
+    """Report a Git command that was stopped at its time limit, so its result is unknown."""
 
 
 def _sha256(path: Path) -> str:
@@ -500,8 +511,29 @@ def _git_environment() -> dict[str, str]:
     return {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
 
 
+def _run_git(repository: Path, arguments: tuple[str, ...]) -> bytes:
+    """Return the exact output of one Git command, run without a shell or inherited Git redirection overrides.
+
+    Raises:
+        GitTimeoutError: ``git-command-timed-out`` when the command was stopped at its time limit.
+        PilotError: ``git-command-failed`` when Git reports a failure.
+    """
+    command = arguments[0] if arguments else "unknown"
+    try:
+        completed = run_bounded(
+            program_command("git", ["-C", str(repository), *_safe_git_arguments(arguments)]),
+            timeout=_GIT_WRITE_TIMEOUT_SECONDS if command in _GIT_WRITES else _GIT_TIMEOUT_SECONDS,
+            env=_git_environment(),
+        )
+    except subprocess.TimeoutExpired as error:
+        raise GitTimeoutError(f"git-command-timed-out:{command}") from error
+    if completed.returncode != 0:
+        raise PilotError(f"git-command-failed:{command}")
+    return completed.stdout
+
+
 def _git(repository: Path, *arguments: str) -> str:
-    """Run Git without a shell or inherited Git redirection overrides."""
+    """Run Git and return its trimmed UTF-8 output."""
     if arguments and arguments[0] in {
         "status",
         "diff",
@@ -516,18 +548,10 @@ def _git(repository: Path, *arguments: str) -> str:
             _DIFF_MODULE.reject_executable_filters(repository, environment=_git_environment())
         except RuntimeError as error:
             raise PilotError(str(error)) from error
-    completed = subprocess.run(  # noqa: S603 - argv list, no shell
-        program_command("git", ["-C", str(repository), *_safe_git_arguments(arguments)]),
-        check=False,
-        text=True,
-        shell=False,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        env=_git_environment(),
-    )
-    if completed.returncode != 0:
-        raise PilotError(f"git-command-failed:{arguments[0] if arguments else 'unknown'}")
-    return completed.stdout.strip()
+    try:
+        return _run_git(repository, arguments).decode("utf-8").strip()
+    except UnicodeDecodeError as error:
+        raise PilotError(f"git-output-not-utf8:{arguments[0]}") from error
 
 
 def _git_bytes(repository: Path, *arguments: str) -> bytes:
@@ -537,18 +561,7 @@ def _git_bytes(repository: Path, *arguments: str) -> bytes:
             _DIFF_MODULE.reject_executable_filters(repository, environment=_git_environment())
         except RuntimeError as error:
             raise PilotError(str(error)) from error
-    completed = subprocess.run(  # noqa: S603 - argv list, no shell
-        program_command("git", ["-C", str(repository), *_safe_git_arguments(arguments)]),
-        check=False,
-        text=False,
-        shell=False,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        env=_git_environment(),
-    )
-    if completed.returncode != 0:
-        raise PilotError(f"git-command-failed:{arguments[0] if arguments else 'unknown'}")
-    return completed.stdout
+    return _run_git(repository, arguments)
 
 
 def _safe_git_arguments(arguments: tuple[str, ...]) -> tuple[str, ...]:
@@ -911,18 +924,6 @@ def _require_tracked_paths(repository: Path, nodes: list[dict[str, Any]]) -> Non
                 raise PilotError(f"owned-path-not-tracked:{node['node_id']}") from error
 
 
-def _validated_nodes(stage: dict[str, Any], repository: Path) -> list[dict[str, Any]]:
-    """Require every frozen bucket to remain tracked regular repository content."""
-    nodes = _planned_nodes(stage)
-    for node in nodes:
-        for path in node["owned_paths"]:
-            target = repository.joinpath(*PurePosixPath(path).parts)
-            if target.is_symlink():
-                raise PilotError(f"owned-path-symlink-forbidden:{node['node_id']}")
-    _require_tracked_paths(repository, nodes)
-    return nodes
-
-
 def _validate_approval(plan_path: Path, approval_path: Path) -> tuple[dict[str, Any], str, str]:
     """Bind exact plan bytes to one explicit generated-fixture approval record."""
     plan = _load_json(plan_path, "plan")
@@ -994,90 +995,6 @@ def _prior_attempt_fingerprint(
         "retained_worktree_root": root_relative,
         "worktrees": worktrees,
     }
-
-
-def prepare_write_pilot(
-    *,
-    plan_path: Path,
-    approval_path: Path,
-    workspace_root: Path,
-    state_path: Path,
-) -> dict[str, object]:
-    """Validate authority and create two detached generated child worktrees.
-
-    Args:
-        plan_path: Frozen generated-fixture plan inside the workspace.
-        approval_path: Explicit approval record bound to the plan bytes.
-        workspace_root: Authorized workspace containing the generated evidence root.
-        state_path: Private lifecycle JSON artifact written before dispatch.
-
-    Returns:
-        Persisted lifecycle state with frozen hashes, baseline, and child paths.
-
-    Raises:
-        PilotError: If authority, paths, baseline, or worktree creation is unsafe.
-    """
-    workspace_root = workspace_root.resolve(strict=True)
-    plan, plan_sha256, approval_sha256 = _validate_approval(plan_path, approval_path)
-    stage = _stage_three(plan)
-    repository_relative, repository = _workspace_path(
-        workspace_root, stage.get("fixture_repository"), "fixture-repository"
-    )
-    worktree_root_relative, worktree_root = _workspace_path(workspace_root, stage.get("worktree_root"), "worktree-root")
-    state_relative = _relative_evidence_path(workspace_root, state_path, "state-path")
-    if not repository.is_dir() or not (repository / ".git").exists():
-        raise PilotError("fixture-repository-invalid")
-    if _git(repository, "status", "--porcelain=v1", "--untracked-files=all"):
-        raise PilotError("fixture-repository-dirty")
-    baseline_head, baseline_tree = _git_head_and_tree(repository)
-    nodes = _validated_nodes(stage, repository)
-    prior_fingerprint = _prior_attempt_fingerprint(plan, stage, workspace_root)
-    if worktree_root.exists():
-        raise PilotError("worktree-root-exists")
-    worktree_root.mkdir(parents=True)
-    state: dict[str, Any] = {
-        "schema_version": 1,
-        "status": "preparing",
-        "workspace_root": str(workspace_root),
-        "plan_path": _relative_workspace_path(workspace_root, plan_path, "plan-path"),
-        "plan_sha256": plan_sha256,
-        "approval_path": _relative_workspace_path(workspace_root, approval_path, "approval-path"),
-        "approval_sha256": approval_sha256,
-        "state_path": state_relative,
-        "repository": repository_relative,
-        "worktree_root": worktree_root_relative,
-        "baseline_head": baseline_head,
-        "baseline_tree": baseline_tree,
-        "retry_count": 0,
-        "nodes": [],
-        "integration_status": "not-started",
-        "cleanup_status": "not-started",
-    }
-    if prior_fingerprint is not None:
-        state["prior_attempt_fingerprint"] = prior_fingerprint
-    try:
-        for node in nodes:
-            worktree_relative = f"{worktree_root_relative}/{node['node_id']}"
-            worktree = workspace_root.joinpath(*PurePosixPath(worktree_relative).parts)
-            _git(repository, "worktree", "add", "--detach", str(worktree), baseline_head)
-            state["nodes"].append(
-                {
-                    **node,
-                    "worktree_path": worktree_relative,
-                    "created": True,
-                    "terminal_status": "pending",
-                    "joined": False,
-                    "patch_status": "not-collected",
-                }
-            )
-        state["status"] = "prepared"
-        _persist(state_path, state)
-    except PilotError:
-        state["status"] = "prepare-failed"
-        _persist(state_path, state)
-        raise
-    LOGGER.info("Prepared generated worktree pilot with %d nodes", len(nodes))
-    return state
 
 
 def _read_state(state_path: Path) -> tuple[dict[str, Any], Path]:
@@ -1538,72 +1455,6 @@ def integrate_write_pilot(*, state_path: Path) -> dict[str, object]:
             _persist(state_path, state)
         raise
     LOGGER.info("Integrated generated patches in order %s", applied)
-    return state
-
-
-def cleanup_write_pilot(*, state_path: Path) -> dict[str, object]:
-    """Remove successful generated worktrees after preserving patch and integration evidence.
-
-    Args:
-        state_path: Persisted successful lifecycle state.
-
-    Returns:
-        Updated state with per-worktree cleanup commands and postconditions.
-
-    Raises:
-        PilotError: If integration did not pass or any non-force cleanup is uncertain.
-    """
-    state, workspace = _read_state(state_path)
-    repository, _, _ = _require_authority_unchanged(state, workspace, state_path)
-    if state.get("integration_status") != "passed" or not state.get("integration_order"):
-        raise PilotError("cleanup-before-integration-forbidden")
-    integration_relative = f"{state['worktree_root']}/integration"
-    if state.get("integration_worktree") != integration_relative:
-        raise PilotError("lifecycle-state-integration-path-drift")
-    _workspace_path(workspace, integration_relative, "integration-worktree")
-    records: list[dict[str, str]] = []
-    cleanup_targets = [(node["node_id"], node["worktree_path"], list(node["owned_paths"])) for node in state["nodes"]]
-    cleanup_targets.append(
-        (
-            "integration",
-            state["integration_worktree"],
-            sorted({path for node in state["nodes"] for path in node["owned_paths"]}),
-        )
-    )
-    state["cleanup_status"] = "in-progress"
-    state["cleanup"] = records
-    _persist(state_path, state)
-    for label, relative, owned_paths in cleanup_targets:
-        _, worktree = _workspace_path(workspace, relative, "cleanup-worktree")
-        record = {
-            "worktree": relative,
-            "command": "git worktree remove",
-            "result": "pending",
-            "postcondition": "present",
-        }
-        records.append(record)
-        _persist(state_path, state)
-        try:
-            # Patches are durable; restore only the generated bucket paths so non-force removal can succeed.
-            _require_authority_unchanged(state, workspace, state_path)
-            _git(worktree, "restore", "--staged", "--worktree", "--source=HEAD", "--", *owned_paths)
-            _git(repository, "worktree", "remove", str(worktree))
-        except PilotError as error:
-            record["result"] = "failed"
-            state["cleanup_status"] = "failed"
-            _persist(state_path, state)
-            raise PilotError(f"cleanup-failed:{label}") from error
-        record["result"] = "removed"
-        record["postcondition"] = "absent" if not worktree.exists() else "present"
-        if worktree.exists():
-            state["cleanup_status"] = "failed"
-            _persist(state_path, state)
-            raise PilotError(f"cleanup-postcondition-failed:{label}")
-        _persist(state_path, state)
-    state["status"] = "complete"
-    state["cleanup_status"] = "removed"
-    _persist(state_path, state)
-    LOGGER.info("Removed %d successful generated worktrees", len(records))
     return state
 
 
@@ -2514,7 +2365,8 @@ def _integrate_code_remediate_pilot(state_path: Path, state: dict[str, Any], wor
                 _git(integration, "apply", str(patch_path))
             except PilotError as error:
                 conflict_paths = sorted(applied_paths.intersection(node["owned_paths"]))
-                if not conflict_paths:
+                # A command stopped at its limit proves no conflict, so there is nothing to reconcile.
+                if not conflict_paths or isinstance(error, GitTimeoutError):
                     raise
                 state.update(
                     {

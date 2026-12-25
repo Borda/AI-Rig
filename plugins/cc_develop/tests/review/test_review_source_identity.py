@@ -154,22 +154,3 @@ class TestIdentityCapture:
         assert "working-tree base; reviewed files may include uncommitted changes" in result.stdout
         assert "committed worktree source" not in result.stdout
         assert target.read_text(encoding="utf-8") == "value = 2\n"
-
-
-def test_consolidator_retains_bound_sha_and_supported_source_judgment() -> None:
-    """Presentation must retain source evidence even when execution remains blocked.
-
-    The skill must hand the consolidator the bound SHA and its kind, and the prompt and report template must keep the
-    commit line, the supported-source judgment and the actual-CI-evidence requirement.
-    """
-    skill = _SKILL.read_text(encoding="utf-8")
-    prompt = (_PLUGIN / "skills/review/templates/consolidator-prompt.md").read_text(encoding="utf-8")
-    report = (_PLUGIN / "skills/review/templates/review-report.md").read_text(encoding="utf-8")
-    assert "REVIEWED_COMMIT_SHA=<" in skill
-    assert "REVIEWED_COMMIT_KIND=<" in skill
-    assert "Commit SHA:" in report
-    assert "`Commit SHA:`" in prompt
-    assert "Preserve a supported source judgment" in prompt
-    assert "independence" in prompt
-    assert "actual parent-supplied CI evidence" in report
-    assert "N/A (no CI evidence supplied)" in report

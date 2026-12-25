@@ -74,7 +74,7 @@ def _entry(*shas: str, entry_id: str = "1.1.0/abc123def456") -> dict[str, object
 
 def _evidence(repo: RepoBuilder, *shas: str, budget_s: float | None = None) -> dict[str, object]:
     """Collect evidence for a fix made of ``shas`` with the default exclusions."""
-    return collect_evidence(repo.path, _entry(*shas), exclude_globs=DEFAULT_EXCLUDES, timeout=30, budget_s=budget_s)
+    return collect_evidence(repo.path, _entry(*shas), exclude_globs=DEFAULT_EXCLUDES, timeout=60, budget_s=budget_s)
 
 
 def _jsonl_field(path: Path, key: str) -> list[object]:

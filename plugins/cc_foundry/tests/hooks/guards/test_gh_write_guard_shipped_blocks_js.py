@@ -21,6 +21,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from _limits import HANG_LIMIT
 
 PLUGINS_DIR = Path(__file__).resolve().parents[4]
 GUARD = PLUGINS_DIR / "cc_foundry" / "hooks" / "gh-write-guard.js"
@@ -85,7 +86,7 @@ def _guard_names_gh(bodies: list[str]) -> list[bool]:
         input=json.dumps(bodies),
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=HANG_LIMIT,
         check=False,
     )
     return json.loads(done.stdout) if done.returncode == 0 else [True] * len(bodies)
@@ -122,7 +123,7 @@ def _guard_output(command: str, cwd: Path) -> tuple[int, str]:
         input=json.dumps(payload),
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=HANG_LIMIT,
         env=env,
         cwd=cwd,
         check=False,

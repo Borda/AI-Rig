@@ -412,7 +412,7 @@ update-ext-plugins:
 register-marketplace:
 	@$(call stage,Register marketplace - GitHub source to versioned cache); \
 	LOCAL_SHA=$$(git -C "$(PROJECT_DIR)" rev-parse HEAD 2>/dev/null); \
-	REMOTE_SHA=$$(git ls-remote "$(MARKETPLACE_REMOTE)" HEAD 2>/dev/null | awk '{print $$1}'); \
+	REMOTE_SHA=$$(git ls-remote -- "$(MARKETPLACE_REMOTE)" HEAD 2>/dev/null | awk '{print $$1}'); \
 	if [ -z "$$REMOTE_SHA" ]; then \
 		echo "  ⚠ cannot reach $(MARKETPLACE_REMOTE) — skipping SHA check (offline or auth?)"; \
 	elif [ "$$LOCAL_SHA" != "$$REMOTE_SHA" ]; then \

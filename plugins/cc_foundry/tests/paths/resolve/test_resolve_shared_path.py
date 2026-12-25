@@ -471,6 +471,30 @@ class TestVersionKey:
         assert resolve_shared_path._version_key("0.9.9") < resolve_shared_path._version_key("0.20.0")
 
 
+@pytest.mark.usefixtures("no_registry")
+@pytest.mark.parametrize(
+    "listed",
+    [
+        pytest.param(["1.2.3+a", "1.2.3+b"], id="winner-listed-last"),
+        pytest.param(["1.2.3+b", "1.2.3+a"], id="winner-listed-first"),
+    ],
+)
+def test_builds_of_one_version_are_chosen_by_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, listed: list[str]
+) -> None:
+    """Two cached builds of one version give the same install whatever order the file system lists them in.
+
+    Build metadata has no precedence, so without the name as a tie-break the directory order chose the copy that runs.
+    """
+    monkeypatch.setattr(resolve_shared_path, "__file__", str(tmp_path / "source/cc_foundry/bin/resolve_shared_path.py"))
+    cache = _foundry_cache(tmp_path)
+    for name in listed:
+        _write_files(cache / name, {"bin/get_plugin_install_path.py": "", "skills/_shared/doc.md": ""})
+    monkeypatch.setattr(resolve_shared_path.Path, "iterdir", lambda self: iter([self / name for name in listed]))
+    assert resolve_shared_path._locate_helper(tmp_path, "") == cache / "1.2.3+b/bin/get_plugin_install_path.py"
+    assert resolve_shared_path._tier2_cache(tmp_path, "foundry", "skills/_shared") == cache / "1.2.3+b/skills/_shared"
+
+
 @pytest.mark.parametrize("other", ["1.0.0-rc.9", "garbage999", "99.0", "99.0.0-01"])
 def test_helper_cache_selection_uses_valid_semver(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, other: str) -> None:
     """The executable helper search rejects invalid versions and prefers final releases."""

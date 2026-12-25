@@ -331,7 +331,7 @@
     },
     "083c49414bef6e69c458a07e459270bbb23b3cfe29d6382a8398bee205845db0": {
       "kind": "block",
-      "src": "skills/resolve/modes/push.md:236",
+      "src": "skills/resolve/modes/push.md:238",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/resolve-push-status-${CSID}\" rejected-remote || exit $?;"
     },
     "085adcfaa7923334628880320b5fd810889dd35f68602a4f8300376efc922a37": {
@@ -461,7 +461,7 @@
     },
     "0bd8d31e290035a620276ab3a5b78145280aa34b0c4f02080844c380f664578c": {
       "kind": "block",
-      "src": "skills/resolve/modes/push.md:128"
+      "src": "skills/resolve/modes/push.md:130"
     },
     "0be15e75d98210467f8b828f56a191db5b3e48fb365a27d36067e0d577fda6d1": {
       "kind": "command",
@@ -525,7 +525,7 @@
     },
     "0cfd4266894ad8111e406d798c37f8c38cfae935610689bcc76f90b90f9128f4": {
       "kind": "command",
-      "src": "skills/resolve/modes/push.md:270"
+      "src": "skills/resolve/modes/push.md:272"
     },
     "0d793eaa82264564d074fc8243eda7b676b345c45d89ee7ce23209ba0edccde9": {
       "kind": "command",
@@ -1341,7 +1341,7 @@
     },
     "2513283f10788605538aa62857f939cb870e543a63224dafa8de3864ea18f57f": {
       "kind": "block",
-      "src": "skills/resolve/modes/push.md:69",
+      "src": "skills/resolve/modes/push.md:71",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r IMPL_DIR < \"${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}\" 2>/dev/null || IMPL_DIR=\"\"\npython -I \"$PLUGIN_ROOT/bin/run_record.py\" suite-tree --run-dir \"$IMPL_DIR\" --phase push >/dev/null || { echo \"! BLOCKED \u2014 candidate changed after push scope was computed\"; exit 1; }"
     },
     "2569f91474bd608733c6b448c9867512f68a6cd297005d6f6f5a9d344e976290": {
@@ -2222,7 +2222,7 @@
     },
     "3f79398e25ede6498798387814612c2a1489450b00d7e0219bcbe7664fb1ec04": {
       "kind": "block",
-      "src": "skills/resolve/modes/push.md:220",
+      "src": "skills/resolve/modes/push.md:222",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/resolve-push-status-${CSID}\" blocked-needs-manual-push || exit $?;"
     },
     "3f904c32ef0de2daf61a40c2445b6230f1760c88368056409482ce7562de1d9b": {
@@ -2745,7 +2745,7 @@
     },
     "4e3f9cc1f6387ac3cdf0a803d1696e1280d19e009ccaf351c78fb101422d6a41": {
       "kind": "block",
-      "src": "skills/resolve/modes/push.md:171",
+      "src": "skills/resolve/modes/push.md:173",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r PR_NUMBER < \"${TMPDIR:-/tmp}/resolve-pr-number-${CSID}\" 2>/dev/null || PR_NUMBER=\"\"\ncase \"$PR_NUMBER\" in ''|n/a|*[!0-9]*) echo \"! BLOCKED \u2014 Step 10 PR number sentinel missing or invalid; cannot verify push\"; exit 1 ;; esac\nIFS= read -r PR_HTML_URL < \"${TMPDIR:-/tmp}/resolve-pr-html-url-${CSID}\" 2>/dev/null || PR_HTML_URL=\"\"\n_PR_HEAD_FILE=\"${TMPDIR:-/tmp}/resolve-pr-head-${CSID}\"\n_LOCAL_HEAD_FILE=\"${TMPDIR:-/tmp}/resolve-local-head-${CSID}\"\n_PR_HEAD_OUT=$(gh pr view \"${PR_HTML_URL:-$PR_NUMBER}\" --json headRefOid,commits --jq '.headRefOid, (.commits[-3:] | .[].messageHeadline)') || _PR_HEAD_OUT=\"\";\n_NL=$'\\n'; printf '%s' \"${_PR_HEAD_OUT:+$_PR_HEAD_OUT$_NL}\" | python -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"$_PR_HEAD_FILE\" - || exit $?\n_LOCAL_HEAD_OUT=$(git rev-parse HEAD) || _LOCAL_HEAD_OUT=\"\";\n_NL=$'\\n'; printf '%s' \"${_LOCAL_HEAD_OUT:+$_LOCAL_HEAD_OUT$_NL}\" | python -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"$_LOCAL_HEAD_FILE\" - || exit $?\nIFS= read -r _LOCAL_HEAD < \"$_LOCAL_HEAD_FILE\" || _LOCAL_HEAD=\"\"\nIFS= read -r _PR_HEAD < \"$_PR_HEAD_FILE\" || _PR_HEAD=\"\"\n_OID_RE='^([0-9a-f]{40}|[0-9a-f]{64})$'\n[[ \"$_LOCAL_HEAD\" =~ $_OID_RE ]] && [ \"$_PR_HEAD\" = \"$_LOCAL_HEAD\" ] && echo \"\u2192 push verified: PR head equals local HEAD\" || echo \"\u26a0 push unverified: PR head differs or a head read was unavailable\"\ntail -n +2 \"$_PR_HEAD_FILE\""
     },
     "4e4846bf67360cfcd75b07b43a363fa614b0f6c3198a9468447379c914c5baa4": {
@@ -3202,7 +3202,7 @@
     },
     "5a1e4079ae68062899a3bb4e1832fb23bff53fcbda1a10a617ec3f138d6c38fd": {
       "kind": "command",
-      "src": "skills/resolve/modes/push.md:171"
+      "src": "skills/resolve/modes/push.md:173"
     },
     "5a29c77a5782a24c4524c2c4d226ceb37b5ad56df0a26d8bca8720170a5e6779": {
       "kind": "command",
@@ -3218,7 +3218,7 @@
     },
     "5a3b377ed51fbdb40ca5cdb734b9ea36293c21d83156429abb58085adc485de8": {
       "kind": "block",
-      "src": "skills/resolve/modes/push.md:204",
+      "src": "skills/resolve/modes/push.md:206",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/resolve-push-status-${CSID}\" blocked-guard || exit $?;"
     },
     "5a416653792ede696b07584be77b6e2523a5a94fe4d78468a27b7e5f178911de": {
@@ -3388,7 +3388,7 @@
     },
     "5ee0a68c9de69020a9627ae6b50a3ba989c0b81540c19200384d281b53d58a56": {
       "kind": "block",
-      "src": "skills/resolve/modes/push.md:244",
+      "src": "skills/resolve/modes/push.md:246",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/resolve-push-status-${CSID}\" skipped-by-user || exit $?;"
     },
     "5eff47c36a246b5195750b0f953b667e811da1af253d3cec4c8f7565213272ca": {
@@ -3600,7 +3600,7 @@
     },
     "6473cf1540bf648333c78c5b197e5e92843dfd24a631fe498ec4f660992fad14": {
       "kind": "command",
-      "src": "skills/resolve/modes/push.md:171"
+      "src": "skills/resolve/modes/push.md:173"
     },
     "64ad0dfb7ed693293c6a9c77bf8c43c51114e293804fca9293980cb096d1f268": {
       "kind": "command",
@@ -3732,7 +3732,7 @@
     },
     "69146515ef4360177ddde3d2629e57e21288b3f1c0cd7029554a17eba64d9839": {
       "kind": "command",
-      "src": "skills/resolve/modes/push.md:171"
+      "src": "skills/resolve/modes/push.md:173"
     },
     "6917bc4e636ba006bf0c746da1af7154c70db79654506ef809d8e5c49fd82f66": {
       "kind": "command",
@@ -4246,7 +4246,7 @@
     },
     "73b5e2477ab180e00e201dd73810d97f0d1dada7e42d4fa182e7b29550e0bddd": {
       "kind": "block",
-      "src": "skills/resolve/modes/push.md:158"
+      "src": "skills/resolve/modes/push.md:160"
     },
     "73bdf65bb6d05e3c2249a3d999a93c8f210aeeafee8c245945020d10cd004361": {
       "kind": "command",
@@ -4573,7 +4573,7 @@
     },
     "7c60e7479ffb9f738bd7d1d8daa4b598985123df39a6f41baaab5695cf249fe7": {
       "kind": "command",
-      "src": "skills/resolve/modes/push.md:260"
+      "src": "skills/resolve/modes/push.md:262"
     },
     "7c74256be4ab97f7c2f6673a3515e98e053f02fc2a7a7de93949b9e8893307b1": {
       "kind": "command",
@@ -4691,7 +4691,7 @@
     },
     "7f56ed49b365520fa164b11df09e96a066fed3e3ca4216175391888a03517f40": {
       "kind": "command",
-      "src": "skills/resolve/modes/push.md:171"
+      "src": "skills/resolve/modes/push.md:173"
     },
     "7f6471cc9c28d93d32e4abf304fe7ebe82e4585e033715ea94542bddb6374b19": {
       "kind": "command",
@@ -5022,7 +5022,7 @@
     },
     "886440f455ed35d5cc763c059ccd481219d8f3c025036fd68f10fffaf3a2047d": {
       "kind": "command",
-      "src": "skills/resolve/modes/push.md:171"
+      "src": "skills/resolve/modes/push.md:173"
     },
     "8865a1fd8b0e2fa67216547f0d34ebac85ddc9fed118261cae9a91a9e22f1eb4": {
       "kind": "command",
@@ -5141,7 +5141,7 @@
     },
     "8a851e0b5c99e45151d2d5573ff2a0cd7acd96e3b4de46fbe5b5fa6071e7167b": {
       "kind": "command",
-      "src": "skills/resolve/modes/push.md:158"
+      "src": "skills/resolve/modes/push.md:160"
     },
     "8a89c8121d4b42aa5f792609a6aa4931fbc00f1cb4bf97ced6752113ecbdcf6d": {
       "kind": "command",
@@ -5153,7 +5153,7 @@
     },
     "8aa601b137e63ff88c5e4fbdf4e52b6ec1ccbb3a89306d76511e61a0309fe3e8": {
       "kind": "command",
-      "src": "skills/resolve/modes/push.md:171"
+      "src": "skills/resolve/modes/push.md:173"
     },
     "8ad05366879983d104df1a5ffe0ad7fce552a8ea0abc85662112ed8a2555ee21": {
       "kind": "command",
@@ -5161,12 +5161,12 @@
     },
     "8ad8ed425d0b63499ee129a1017d77b02230afb432edf5f55bd9b568da04e403": {
       "kind": "block",
-      "src": "skills/resolve/modes/push.md:212",
+      "src": "skills/resolve/modes/push.md:214",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/resolve-push-status-${CSID}\" blocked-permission || exit $?;"
     },
     "8af50ef1283814985a0b3b7f7bc9cd74b5496540331494b31868b5b0688acf07": {
       "kind": "command",
-      "src": "skills/resolve/modes/push.md:260"
+      "src": "skills/resolve/modes/push.md:262"
     },
     "8b18c20aea958512748602cef3345ac48f94b8a2ba16dd421ca0c6538ea0889f": {
       "kind": "command",
@@ -5257,7 +5257,7 @@
     },
     "8d11b3cfe73337639a05c81dbf4c32305f10948c60fdc78542d3a051eabce7fd": {
       "kind": "command",
-      "src": "skills/resolve/modes/push.md:171"
+      "src": "skills/resolve/modes/push.md:173"
     },
     "8d19b31337df275df4cf882272e831de14146ff1f670c99f3c8a1908c5397e2f": {
       "kind": "command",
@@ -5773,7 +5773,7 @@
     },
     "9ec246ac3f334c330ddf75b3994f3e173d0898204d109096c3075c8db2ff1b6f": {
       "kind": "block",
-      "src": "skills/resolve/modes/push.md:252",
+      "src": "skills/resolve/modes/push.md:254",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/resolve-push-status-${CSID}\" not-attempted || exit $?;"
     },
     "9ec55cd2d81cbc282fa279f65e525f16f414893622d97d4acc395038f9e15cd2": {
@@ -6381,7 +6381,7 @@
     },
     "ad8eb1a0331fe449777b8db475c7dd447c3f0e09bf78fb677b72e5b716887f92": {
       "kind": "block",
-      "src": "skills/resolve/modes/push.md:228",
+      "src": "skills/resolve/modes/push.md:230",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/resolve-push-status-${CSID}\" rejected-non-ff || exit $?;"
     },
     "ada30a59bbbe1f763274ae47801296aff601a271578b7167b4b897d3343983d0": {
@@ -6962,7 +6962,7 @@
     },
     "bda41d5e2f6abd8f5b8fb488d3a3dad3d5b2b16f48aeeb215033484bc7698315": {
       "kind": "command",
-      "src": "skills/resolve/modes/push.md:171"
+      "src": "skills/resolve/modes/push.md:173"
     },
     "bdfabdfd8a07af71f24606bd6008db69f9764d0df3a86a4402422f06e7107c53": {
       "kind": "block",
@@ -7339,7 +7339,7 @@
     },
     "c6949f6f88b6ee7f433f175b883b2dab4f3ac42053c97eadb3249cda0cf227d8": {
       "kind": "command",
-      "src": "skills/resolve/modes/push.md:171"
+      "src": "skills/resolve/modes/push.md:173"
     },
     "c69bbbf90a7b907259102f527ad7113be9aaacc943e214687f36d0b7fbcb9376": {
       "kind": "command",
@@ -7703,7 +7703,7 @@
     },
     "d0cdb3ca02b2a82099f74d4a956eb73f869aa7343d3c84df3649c2ecea8899d2": {
       "kind": "command",
-      "src": "skills/resolve/modes/push.md:171"
+      "src": "skills/resolve/modes/push.md:173"
     },
     "d0f20ec046673ae7e676afb19a2de8f283eef79e8aaf3ae48f0414b0ab218b92": {
       "kind": "block",
@@ -7910,7 +7910,7 @@
     },
     "d66150d514bb0a6b86a306e77eea73a17c1e1b72343839adb44c1d452a113933": {
       "kind": "block",
-      "src": "skills/resolve/modes/push.md:270",
+      "src": "skills/resolve/modes/push.md:272",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r IMPL_DIR < \"${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}\" 2>/dev/null || IMPL_DIR=\"\"\n[ -n \"$IMPL_DIR\" ] || { echo \"! BLOCKED \u2014 IMPL_DIR sentinel missing\"; exit 1; }\nIFS= read -r _PS < \"${TMPDIR:-/tmp}/resolve-push-status-${CSID}\" 2>/dev/null || _PS=\"\"\ncase \"$_PS\" in\n    pushed|blocked-guard|blocked-permission|blocked-needs-manual-push|rejected-non-ff|rejected-remote|skipped-by-user|not-attempted) ;;\n    \"\"|none) echo \"\u2192 no push outcome recorded this run \u2014 nothing to mirror\"; exit 0 ;;\n    *) echo \"! BLOCKED \u2014 push status '$_PS' is not a recorded outcome; run the matching block above first\"; exit 1 ;;\nesac\njq -bcn --arg v \"$_PS\" '$v' | python -I \"$PLUGIN_ROOT/bin/run_record.py\" set --run-dir \"$IMPL_DIR\" --decision push-status --step push --value-stdin || { echo \"! BLOCKED \u2014 run record not updated (reason above); the push status stays in the sentinel only\"; exit 1; }"
     },
     "d69b1586f7db9f3d9fea630cfadb9be647af5ddea25451606b2d0d3ae69dff7f": {
@@ -8300,7 +8300,7 @@
     },
     "df55354dbe8fb1f32712d4f9ff86a2be474b2225ca48c0bd50a3dfac6b2fe3f8": {
       "kind": "block",
-      "src": "skills/resolve/modes/push.md:196",
+      "src": "skills/resolve/modes/push.md:198",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/resolve-push-status-${CSID}\" pushed || exit $?;"
     },
     "df57e332296a72b755b621012a43151d2c855c76b63b2a20d842f2a81b21c23d": {
@@ -8933,7 +8933,7 @@
     },
     "f330a531b652b754de19e16ac1d2f2708ea8ceba2d05b68bc5510ef4cb61e517": {
       "kind": "command",
-      "src": "skills/resolve/modes/push.md:158"
+      "src": "skills/resolve/modes/push.md:160"
     },
     "f33917a11556c38a79bc541f0adc056f0b0951d940732633d592ad14ae863649": {
       "kind": "command",
@@ -9382,6 +9382,6 @@
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\n_OSS_RELEASE=\"$PLUGIN_ROOT/skills/release\"\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$_OSS_RELEASE/modes/changelog-contributors.md\""
     }
   },
-  "plugin": "cc_oss@0.76.5",
+  "plugin": "cc_oss@0.76.6",
   "schema": 2
 }

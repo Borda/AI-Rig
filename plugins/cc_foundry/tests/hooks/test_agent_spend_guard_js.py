@@ -17,9 +17,9 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import subprocess
+import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -36,10 +36,9 @@ GRACE = 20
 
 
 @pytest.fixture(name="session_id")
-def _session_id(request: pytest.FixtureRequest) -> Iterator[str]:
-    """Provide an isolated session identifier and clean its state around each test."""
-    sid = re.sub(r"[^a-zA-Z0-9_-]", "_", f"test-spend-guard-{request.node.name}")
-    shutil.rmtree(_hook_state_base() / f"claude-state-{sid}", ignore_errors=True)
+def _session_id() -> Iterator[str]:
+    """Provide a random session id: the hook's state base is shared, so another run of this test must not count in."""
+    sid = f"test-spend-guard-{uuid.uuid4().hex}"
     yield sid
     shutil.rmtree(_hook_state_base() / f"claude-state-{sid}", ignore_errors=True)
 
@@ -71,7 +70,12 @@ def _fire(run_hook: Callable, cwd: Path, sid: str, n: int, agent_id: str | None,
 
 
 @pytest.mark.parametrize(
-    "tool_input", [{}, {"subagent_type": ""}, {"subagent_type": "  "}], ids=["absent", "empty", "blank"]
+    "tool_input",
+    [
+        pytest.param({}, id="absent"),
+        pytest.param({"subagent_type": ""}, id="empty"),
+        pytest.param({"subagent_type": "  "}, id="blank"),
+    ],
 )
 def test_untyped_spawn_is_denied(run_hook: Callable, tmp_path: Path, session_id: str, tool_input: dict) -> None:
     """A spawn without a usable ``subagent_type`` is denied and the reason names the field."""
@@ -106,7 +110,9 @@ def test_agent_is_warned_then_denied_at_cap(run_hook: Callable, tmp_path: Path, 
 
 
 @pytest.mark.parametrize("tool", ["Write", "SendMessage"])
-@pytest.mark.parametrize("past_cap", [1, GRACE], ids=["first-call-past-cap", "last-call-of-grace"])
+@pytest.mark.parametrize(
+    "past_cap", [pytest.param(1, id="first-call-past-cap"), pytest.param(GRACE, id="last-call-of-grace")]
+)
 def test_reporting_tools_pass_through_grace(
     run_hook: Callable, tmp_path: Path, session_id: str, tool: str, past_cap: int
 ) -> None:

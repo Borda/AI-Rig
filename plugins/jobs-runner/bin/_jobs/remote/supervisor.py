@@ -73,7 +73,7 @@ def value_parts(value: str) -> list:
 
 
 def secret_values(environ) -> list:
-    """Return the values that must not leave this machine, longest first.
+    """Return the values that must not leave this machine, longest first and equally long ones in byte order.
 
     Examples:
         >>> secret_values({"HF_TOKEN": "abcdefgh", "GIT_AUTHOR_NAME": "somebody", "PIN_KEY": "123"})
@@ -82,7 +82,7 @@ def secret_values(environ) -> list:
     found = [value for name, value in environ.items() if CREDENTIAL_NAME.search(name) and name not in OWN_VARIABLES]
     found += [match.group(1) for value in environ.values() for match in URL_PASSWORD.finditer(value)]
     parts = {part.encode("utf-8", "surrogateescape") for value in found for part in value_parts(value)}
-    return sorted(parts, key=len, reverse=True)
+    return sorted(parts, key=lambda part: (-len(part), part))
 
 
 class Log:

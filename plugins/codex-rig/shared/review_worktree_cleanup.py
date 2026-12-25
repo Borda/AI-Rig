@@ -94,7 +94,7 @@ def _absent(path: Path) -> bool:
 def _admin_state(admin: Path) -> dict[str, str]:
     """Bind the detached HEAD, reflog and registration; Git may legitimately refresh index cache metadata."""
     records = {}
-    for path in admin.rglob("*"):
+    for path in sorted(admin.rglob("*")):
         name = path.relative_to(admin).as_posix()
         if name in {"logs", "refs"} and path.resolve() == path and path.is_dir():
             continue

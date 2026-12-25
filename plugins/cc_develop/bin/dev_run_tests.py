@@ -49,7 +49,7 @@ if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
 from _path_executable import find_on_path  # noqa: E402
-from dev_run_dir import read_sentinel, write_sentinel  # noqa: E402
+from dev_run_dir import read_sentinel, session_id, write_sentinel  # noqa: E402
 from dev_run_repro import failure_reported, run_tail  # noqa: E402
 from run_pytest_short import _PYTEST_ALLOWLIST, _validate_target_in_cwd, within_run_directory  # noqa: E402
 
@@ -71,8 +71,7 @@ def _record_verdict(value: str) -> None:
     When the two differ no verdict is written, so the gate fails closed instead of reading a file that belongs to a
     session whose id strips to the same text.
     """
-    raw = os.environ.get("CSID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "shared"
-    if re.fullmatch(r"[A-Za-z0-9_-]+", raw):
+    if re.fullmatch(r"[A-Za-z0-9_-]+", session_id()):
         write_sentinel(VERDICT_SENTINEL, value)
 
 
@@ -238,6 +237,48 @@ def _launch(child_argv: list[str], tail: int | None, *, provisioned: bool) -> tu
     return code, recent
 
 
+def _resolve_command(options: argparse.Namespace) -> tuple[str, list[str]] | None:
+    """Return the runner's name for messages and its argv, or ``None`` after saying why no command may run.
+
+    Only an allowlisted session command is accepted; ``--env`` swaps its interpreter for the provisioned one.
+    """
+    name = "dev-pytest-cmd" if options.mode == "pytest" else "dev-test-cmd"
+    command = read_sentinel(name)
+    if not command:
+        _emit(f"! {name} unresolved — re-run Project Detection (runner-detection.md)")
+        return None
+    allowed = _PYTEST_ALLOWLIST if options.mode == "pytest" else _PYTEST_ALLOWLIST | _SUITE_COMMANDS
+    if command not in allowed:
+        print(f"dev_run_tests: rejected unsafe {name}: {command}", file=sys.stderr)
+        return None
+    if options.env is not None:
+        return "python", [_provisioned_python(options.mode, command, options.env), "-m", "pytest"]
+    runner, *arguments = shlex.split(command)
+    resolved = find_on_path(runner)
+    if resolved is None:
+        print(f"dev_run_tests: executable not found on PATH: {runner}", file=sys.stderr)
+        return None
+    return runner, [resolved, *arguments]
+
+
+def _report_status(runner: str, mode: str, code: int, recent: list[str]) -> int:
+    """Map a finished child's status to the documented one, recording the verdict of a confirmed test failure."""
+    if code == EXIT_NO_RUN:
+        # a test command that itself exits 64 must stay distinguishable from "no test command ran"
+        print(
+            f"dev_run_tests: {runner} exited {code}; reporting {EXIT_CHILD_RESERVED} so {EXIT_NO_RUN} keeps "
+            "meaning no test ran",
+            file=sys.stderr,
+        )
+        return EXIT_CHILD_RESERVED
+    if code == 1 and mode == "pytest":
+        if not failure_reported(recent):
+            print(f"dev_run_tests: {runner} exited 1 without a pytest failure summary; no test ran", file=sys.stderr)
+            return EXIT_NO_RUN
+        _record_verdict(f"failed {os.environ.get(VERDICT_NONCE_ENV, '')}".strip())
+    return code
+
+
 def _run(argv: list[str]) -> int:
     """Resolve the allowlisted command, run it, and map the outcome to the documented status."""
     for stream in (sys.stdout, sys.stderr):
@@ -247,43 +288,16 @@ def _run(argv: list[str]) -> int:
         options, extra = _parse_args(argv)
     except _UsageError:
         return EXIT_NO_RUN
-    name = "dev-pytest-cmd" if options.mode == "pytest" else "dev-test-cmd"
-    command = read_sentinel(name)
-    if not command:
-        _emit(f"! {name} unresolved — re-run Project Detection (runner-detection.md)")
+    selected = _resolve_command(options)
+    if selected is None:
         return EXIT_NO_RUN
-    allowed = _PYTEST_ALLOWLIST if options.mode == "pytest" else _PYTEST_ALLOWLIST | _SUITE_COMMANDS
-    if command not in allowed:
-        print(f"dev_run_tests: rejected unsafe {name}: {command}", file=sys.stderr)
-        return EXIT_NO_RUN
-    parts = shlex.split(command)
-    if options.env is None:
-        resolved = find_on_path(parts[0])
-    else:
-        resolved = _provisioned_python(options.mode, command, options.env)
-        parts = ["python", "-m", "pytest"]
-    if resolved is None:
-        print(f"dev_run_tests: executable not found on PATH: {parts[0]}", file=sys.stderr)
-        return EXIT_NO_RUN
+    runner, command = selected
     try:
-        code, recent = _launch([resolved, *parts[1:], *extra], options.tail, provisioned=options.env is not None)
+        code, recent = _launch([*command, *extra], options.tail, provisioned=options.env is not None)
     except OSError as exc:
-        print(f"dev_run_tests: could not launch {parts[0]}: {exc}", file=sys.stderr)
+        print(f"dev_run_tests: could not launch {runner}: {exc}", file=sys.stderr)
         return EXIT_NO_RUN
-    if code == 1 and options.mode == "pytest" and not failure_reported(recent):
-        print(f"dev_run_tests: {parts[0]} exited 1 without a pytest failure summary; no test ran", file=sys.stderr)
-        return EXIT_NO_RUN
-    if code == EXIT_NO_RUN:
-        # a test command that itself exits 64 must stay distinguishable from "no test command ran"
-        print(
-            f"dev_run_tests: {parts[0]} exited {code}; reporting {EXIT_CHILD_RESERVED} so {EXIT_NO_RUN} keeps "
-            "meaning no test ran",
-            file=sys.stderr,
-        )
-        return EXIT_CHILD_RESERVED
-    if code == 1 and options.mode == "pytest":
-        _record_verdict(f"failed {os.environ.get(VERDICT_NONCE_ENV, '')}".strip())
-    return code
+    return _report_status(runner, options.mode, code, recent)
 
 
 if __name__ == "__main__":

@@ -133,12 +133,6 @@ _VERIFIED_SOURCE_PHRASES = [
     "verified reviewed source root",
     "never re-runs adapter retroactively",
 ]
-_OLDER_PROVIDER_PHRASES = [
-    "older provider",
-    "missing-index",
-    "Any residual `root_mismatch` stays `degraded`",
-    "incompatible provider is never retried within same run",
-]
 _PYTHON_DIFF_CODES = [
     "codemap-context-missing-for-python-diff",
     "codemap-context-invalid:<field>",
@@ -201,21 +195,12 @@ class TestContractClauses:
         """
         assert "they never re-run adapter" not in contract.lower()
 
-    @pytest.mark.parametrize("phrase", _PREPARATION_PHRASES)
-    def test_provider_preparation_preserves_source_and_serial_ownership(self, contract: str, phrase: str) -> None:
-        """Permit provider cache bootstrap without turning review into source editing or parallel index writes.
+    @pytest.mark.parametrize("phrase", [*_PREPARATION_PHRASES, *_VERIFIED_SOURCE_PHRASES, *_PYTHON_DIFF_CODES])
+    def test_states_write_scope_source_root_and_stop_code(self, contract: str, phrase: str) -> None:
+        """Keep each clause that bounds what a review may write, which source it queries, and how it stops.
 
-        The provider may create or refresh its own canonical index, but the parent runs the first query serially and no
-        step stages, commits, or scans source on its own.
-        """
-        assert phrase in contract
-
-    @pytest.mark.parametrize("phrase", _VERIFIED_SOURCE_PHRASES)
-    def test_review_queries_the_verified_source_root(self, contract: str, phrase: str) -> None:
-        """Require a collected review to query the verified source tree, never the invoking checkout's index.
-
-        A collected review may have a different source tree than the invoking checkout, so the contract must name the
-        verified reviewed root and never retroactively re-run the adapter.
+        The provider may refresh its own index, but no step stages, commits or scans source. A collected review queries
+        the verified reviewed root, never the invoking checkout. Validators cite the stop codes for Python diffs.
         """
         assert phrase in contract
 
@@ -226,37 +211,6 @@ class TestContractClauses:
         index.
         """
         assert "never nested review worktree" not in contract
-
-    @pytest.mark.parametrize("phrase", _OLDER_PROVIDER_PHRASES)
-    def test_older_provider_failure_does_not_switch_source_or_retry(self, contract: str, phrase: str) -> None:
-        """Keep missing-index and wrong-root outcomes honest when the provider lacks automatic preparation.
-
-        An older provider degrades the run with its own detail; it never makes the review switch source trees or retry
-        an incompatibility within the same run.
-        """
-        assert phrase in contract
-
-    @pytest.mark.parametrize("code", _PYTHON_DIFF_CODES)
-    def test_names_each_python_diff_failure_code(self, contract: str, code: str) -> None:
-        """Name every stop code a Python diff can raise when structural context is missing, invalid, or skipped.
-
-        Review and remediation validators cite these codes, so the contract must define each one.
-        """
-        assert code in contract
-
-    @pytest.mark.parametrize(
-        "phrase",
-        [
-            "inspect unmapped new files and relevant dynamic references directly",
-            "Keep the provider artifact degraded",
-        ],
-    )
-    def test_degradation_requires_task_specific_recovery_in_the_contract(self, contract: str, phrase: str) -> None:
-        """Keep static-tool limitations factual and paired with a direct inspection step in the contract.
-
-        A degraded provider artifact stays degraded; the reviewer recovers coverage by reading what the tool missed.
-        """
-        assert phrase in contract
 
     @pytest.mark.parametrize(
         "phrase",

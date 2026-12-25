@@ -93,6 +93,7 @@ __all__ = [
     "IndexUnreadable",
     "VersionSkewRefused",
     "atomic_publish",
+    "gate_timeout_kwargs",
     "publish_stream",
     "read_index",
     "read_lease",
@@ -108,8 +109,6 @@ _POLL = 0.01  # seconds between contention retries
 _RELEASE_TIMEOUT = 10.0  # bounded mutex reacquire for orderly intent release
 _PROBE_TIMEOUT = 0.5  # bounded mutex acquisition for the advisory writer_active probe
 
-#: Name of the coordination directory (defined here but not referenced elsewhere in this module).
-_COORD_NAME = ".index-rw"
 #: Name of the subdirectory holding one token file per active reader.
 _READERS_NAME = "readers"
 #: Name of the lock file that serves as the registry mutex.
@@ -122,6 +121,21 @@ _O_BINARY = getattr(os, "O_BINARY", 0)
 
 #: Largest existing index accepted by a writer or leased reader, matching the query engine's 512 MiB limit.
 _MAX_INDEX_SIZE_BYTES = 512 * 1024 * 1024
+
+
+def gate_timeout_kwargs() -> dict[str, float]:
+    """Return the optional gate timeout set by ``CODEMAP_GATE_TIMEOUT``, as keyword arguments for a lease.
+
+    Absent, unparsable or non-positive leaves the gate's own default bound; a positive value lets callers (and tests)
+    shorten the wait before ``index_busy``. The writer and the reader both read it here, so one setting bounds both
+    halves of the gate.
+    """
+    raw = os.environ.get("CODEMAP_GATE_TIMEOUT", "").strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        return {}
+    return {"timeout": value} if value > 0 else {}
 
 
 class IndexBusy(RuntimeError):
@@ -997,6 +1011,31 @@ def _temp_beside(target: Path) -> Path:
 
 
 @contextlib.contextmanager
+def _publishing_handle(index_path: os.PathLike[str] | str, mode: str, encoding: str | None = None) -> Iterator[IO[Any]]:
+    """Yield an exclusively created temp handle, then flush, ``fsync`` and rename it over *index_path*.
+
+    The one durable-publish sequence behind :func:`publish_stream` and :func:`atomic_publish`. Any exception, from the
+    caller's writes or from the publication itself, removes the temp file and propagates.
+
+    Args:
+        index_path: destination index path.
+        mode: exclusive-creation mode, ``"x"`` for text or ``"xb"`` for bytes.
+        encoding: text encoding; ``None`` for a binary handle.
+    """
+    target = Path(index_path)
+    tmp = _temp_beside(target)
+    try:
+        with open(tmp, mode, encoding=encoding) as fh:
+            yield fh
+            fh.flush()
+            os.fsync(fh.fileno())
+        _replace_with_windows_retry(tmp, target)
+    except BaseException:
+        _safe_unlink(tmp)
+        raise
+
+
+@contextlib.contextmanager
 def publish_stream(index_path: os.PathLike[str] | str) -> Iterator[IO[str]]:
     """Yield a text handle to write the index into, then publish it atomically.
 
@@ -1025,17 +1064,8 @@ def publish_stream(index_path: os.PathLike[str] | str) -> Iterator[IO[str]]:
         ...     json.load(fh)["schema"]
         3
     """
-    target = Path(index_path)
-    tmp = _temp_beside(target)
-    try:
-        with open(tmp, "x", encoding="utf-8") as fh:
-            yield fh
-            fh.flush()
-            os.fsync(fh.fileno())
-        _replace_with_windows_retry(tmp, target)
-    except BaseException:
-        _safe_unlink(tmp)
-        raise
+    with _publishing_handle(index_path, "x", encoding="utf-8") as fh:
+        yield fh
 
 
 def atomic_publish(index_path: os.PathLike[str] | str, data: bytes) -> None:
@@ -1062,14 +1092,5 @@ def atomic_publish(index_path: os.PathLike[str] | str, data: bytes) -> None:
         ...     fh.read()
         b'{"schema": 1}'
     """
-    target = Path(index_path)
-    tmp = _temp_beside(target)
-    try:
-        with open(tmp, "xb") as fh:
-            fh.write(data)
-            fh.flush()
-            os.fsync(fh.fileno())
-        _replace_with_windows_retry(tmp, target)
-    except BaseException:
-        _safe_unlink(tmp)
-        raise
+    with _publishing_handle(index_path, "xb") as fh:
+        fh.write(data)

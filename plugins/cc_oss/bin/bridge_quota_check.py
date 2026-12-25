@@ -122,7 +122,7 @@ def incident_path(reply: dict) -> PurePosixPath | None:
 def _git_root() -> Path | None:
     """Return the resolved Git repository root of the current directory, or None outside a repository."""
     try:
-        result = run_bounded(program_command("git", ["rev-parse", "--show-toplevel"]), timeout=10)
+        result = run_bounded(program_command("git", ["rev-parse", "--show-toplevel"]), timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None
     top = result.stdout.decode("utf-8").strip()

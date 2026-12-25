@@ -53,9 +53,9 @@ from _sentinel_io import sentinel_dir  # noqa: E402
 from resolve_commit_hooks import CallBudget  # noqa: E402
 
 #: Seconds allowed for each local git call.
-_GIT_TIMEOUT = 5
+_GIT_TIMEOUT = 30
 #: Total seconds shared by branch, worktree and stash checks. The final-report fence must allow more time.
-BUDGET_SECONDS = 12
+BUDGET_SECONDS = 60
 #: Record of branches the merge-back kept, one ``<branch>\t<reason>`` row each.
 RECOVERY_BRANCHES = "recovery-branches.txt"
 #: Record of worktrees created during the run that no implementation group reported.

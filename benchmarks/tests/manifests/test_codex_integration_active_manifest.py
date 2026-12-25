@@ -16,9 +16,11 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import pytest
 from _manifest_helpers import load_manifest, sha256_file
+from _slow_child import slow_child
 
 ROOT = Path(__file__).resolve().parents[3]
 BENCHMARKS = ROOT / "benchmarks"
@@ -41,11 +43,10 @@ COMPACT_QUERY_FORM = '"$CODEMAP_BIN" query --compact <subcommand> [arguments]'
 NON_STRUCTURAL_STAGES = ("readcrop", "fix-single", "fix-multi", "patch")
 
 
-def _run_generator(*args: str) -> subprocess.CompletedProcess[str]:
-    """Execute the relock utility without invoking a model or authentication."""
-    return subprocess.run(
-        [sys.executable, str(GENERATOR), *args], cwd=ROOT, check=False, capture_output=True, text=True
-    )
+def _run_generator(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """Execute the relock utility of the checkout at ``root`` without invoking a model or authentication."""
+    command = [sys.executable, str(root / GENERATOR.relative_to(ROOT)), *args]
+    return subprocess.run(command, cwd=root, check=False, capture_output=True, text=True)
 
 
 @pytest.fixture(name="manifest")
@@ -124,18 +125,19 @@ class TestGenerator:
         assert selection["aggregate_execution_scope"]["approval_option"] == "--paid-approval"
         assert selection["aggregate_execution_scope"]["dry_run_marker"] == "SCOPE"
 
-    def test_check_is_current_and_never_rewrites_methodology_source(self) -> None:
+    def test_check_is_current_and_never_rewrites_methodology_source(self, built_checkout: Path) -> None:
         """The integration relock is deterministic and leaves the methodology source byte-identical.
 
         ``--check`` is run through the real command line, since that is the gate contributors use, and the source
         manifest digest is compared before and after to prove the generator only reads it.
         """
-        before = sha256_file(SOURCE_MANIFEST)
+        source_manifest = built_checkout / SOURCE_MANIFEST.relative_to(ROOT)
+        before = sha256_file(source_manifest)
 
-        result = _run_generator("--check")
+        result = _run_generator(built_checkout, "--check")
 
         assert result.returncode == 0, result.stderr
-        assert sha256_file(SOURCE_MANIFEST) == before
+        assert sha256_file(source_manifest) == before
 
     def test_stale_error_names_exact_rebuild_command(self, builder: dict[str, Any], tmp_path: Path) -> None:
         """Internal check mode must identify the command that repairs generated drift.
@@ -161,28 +163,36 @@ class TestGenerator:
         }
 
     def test_package_freeze_reuses_live_mode_map_inside_gitless_snapshot(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, source_checkout: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Paid source snapshots preserve the live package payload and executable modes.
 
         A snapshot has no git history, so the freeze must read the executable-mode map copied next to it and still hash
-        the same package as the live checkout. The real plugin tree is copied because the package payload is the
+        the same package as the live checkout. The real plugin sources are used because the package payload is the
         contract under test.
         """
-        generator = runpy.run_path(str(GENERATOR))
+        generator = runpy.run_path(str(source_checkout / GENERATOR.relative_to(ROOT)))
         freeze_package = generator["_codemap_package_manifest_sha256"]
         live_sha256 = freeze_package()
         snapshot_root = tmp_path / "source"
-        shutil.copytree(ROOT / "plugins" / "codemap-py", snapshot_root / "plugins" / "codemap-py")
+        shutil.copytree(source_checkout / "plugins" / "codemap-py", snapshot_root / "plugins" / "codemap-py")
         mode_map_path = snapshot_root / "benchmarks" / "manifests" / "codemap-package-mode-map.json"
         mode_map_path.parent.mkdir(parents=True)
-        package_builder = runpy.run_path(str(ROOT / "plugins" / "codemap-py" / "scripts" / "build_package.py"))
-        live_mode_map = package_builder["_git_exec_modes"](ROOT / "plugins" / "codemap-py")
+        package_builder = runpy.run_path(
+            str(source_checkout / "plugins" / "codemap-py" / "scripts" / "build_package.py")
+        )
+        live_mode_map = package_builder["_git_exec_modes"](source_checkout / "plugins" / "codemap-py")
         mode_map_path.write_text(json.dumps(live_mode_map, sort_keys=True), encoding="utf-8")
         monkeypatch.setitem(freeze_package.__globals__, "ROOT", snapshot_root)
         monkeypatch.setenv("CODEX_LAUNCHER_SNAPSHOT_ACTIVE", "1")
 
         assert freeze_package() == live_sha256
+
+    @mock.patch("subprocess.run", autospec=True, side_effect=slow_child())
+    def test_slow_package_build_raises_freeze_error(self, mock_run: mock.Mock, builder: dict[str, Any]) -> None:
+        """A package builder that never finishes fails the freeze by name instead of holding the relock."""
+        with pytest.raises(ValueError, match=r"Codemap package freeze failed: .*build_package.* 600 s"):
+            builder["_codemap_package_manifest_sha256"]()
 
 
 class TestManifestIdentity:

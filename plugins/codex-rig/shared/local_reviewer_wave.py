@@ -98,8 +98,6 @@ HISTORY_REVIEW_PROMPT = (
 MAX_EVENT_ENVELOPE_BYTES = 16 * 1024
 #: Largest single event frame, in bytes, accepted from the reviewer process before the stream is rejected.
 MAX_EVENT_BYTES = MAX_CONTEXT_BYTES * 6 + MAX_EVENT_ENVELOPE_BYTES
-#: Event count used to size the total byte budget for buffered reviewer events.
-MAX_EVENTS = 512
 #: Bound each frame buffer to two maximum-size contexts, with backpressure while the parent consumes events.
 MAX_BUFFERED_EVENT_BYTES = 2 * MAX_EVENT_BYTES
 #: Capacity of the in-memory event queue, derived from the byte budget and the largest event size.

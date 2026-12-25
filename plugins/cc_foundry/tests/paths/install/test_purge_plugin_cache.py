@@ -44,7 +44,7 @@ def _write_registry(path: Path, entries: dict[str, str]) -> Path:
             for name, install_path in entries.items()
         }
     }
-    path.write_text(json.dumps(payload))
+    path.write_text(json.dumps(payload), encoding="utf-8")
     return path
 
 

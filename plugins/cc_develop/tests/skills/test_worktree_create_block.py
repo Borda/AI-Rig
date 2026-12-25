@@ -14,7 +14,7 @@ from dev_parse_args import write_skill_files
 
 _DOC = Path(__file__).resolve().parents[2] / "skills/_shared/worktree-isolation.md"
 _MARKER = "ai-rig-managed"
-pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="The creation block requires Bash.")
+_requires_bash = pytest.mark.skipif(shutil.which("bash") is None, reason="The creation block requires Bash.")
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -81,6 +81,7 @@ def _guard(cwd: Path, state: Path) -> subprocess.CompletedProcess[str]:
     return _run_block("already in worktree", cwd, state)
 
 
+@_requires_bash
 def test_guard_allows_creation_from_primary_subdirectory(tmp_path: Path) -> None:
     """A subdirectory of the primary checkout is not a linked worktree, so the guard lets the creation run."""
     repo = _repo(tmp_path)
@@ -108,6 +109,7 @@ def _can_create_directory_symlink() -> bool:
 
 
 @pytest.mark.skipif(not _can_create_directory_symlink(), reason="directory symlinks are unavailable")
+@_requires_bash
 def test_creation_reports_and_follows_symlinked_placement_root(tmp_path: Path) -> None:
     """The placement warning accompanies a successful checkout in the linked destination."""
     repo = _repo(tmp_path)
@@ -123,6 +125,7 @@ def test_creation_reports_and_follows_symlinked_placement_root(tmp_path: Path) -
     assert "following symlinked worktree placement root" in result.stdout
 
 
+@_requires_bash
 def test_linked_checkout_creation_uses_primary_checkout(tmp_path: Path) -> None:
     """Run directly inside a linked checkout, the block still places the tree under the primary checkout.
 
@@ -139,6 +142,7 @@ def test_linked_checkout_creation_uses_primary_checkout(tmp_path: Path) -> None:
     assert not (linked / ".claude/worktrees").exists()
 
 
+@_requires_bash
 def test_primary_checkout_with_separate_git_dir_keeps_tree_out_of_git_data(tmp_path: Path) -> None:
     """From the primary checkout of a separate-git-dir repository the tree lands in the checkout, not the git data."""
     repo = _repo(tmp_path)
@@ -175,6 +179,7 @@ def _bare_layout(repo: Path) -> None:
         pytest.param(_bare_layout, id="bare-repository"),
     ],
 )
+@_requires_bash
 def test_linked_checkout_without_verifiable_primary_blocks_creation(
     tmp_path: Path, layout: Callable[[Path], None]
 ) -> None:
@@ -191,6 +196,7 @@ def test_linked_checkout_without_verifiable_primary_blocks_creation(
     assert list(tmp_path.rglob(".claude/worktrees")) == []
 
 
+@_requires_bash
 def test_guard_disables_creation_from_linked_checkout(tmp_path: Path) -> None:
     """Launched inside a linked worktree, the guard warns and closes the gate, so no nested tree is made."""
     repo = _repo(tmp_path)
@@ -205,6 +211,7 @@ def test_guard_disables_creation_from_linked_checkout(tmp_path: Path) -> None:
     assert (state / "dev-feature-worktree-create").read_text(encoding="utf-8").strip() == "false"
 
 
+@_requires_bash
 def test_subdirectory_creation_builds_unmarked_ignored_tree_at_root(tmp_path: Path) -> None:
     """A run launched below the root creates its deliverable tree under the root, unmarked so no sweep takes it."""
     repo = _repo(tmp_path)
@@ -228,6 +235,7 @@ def test_subdirectory_creation_builds_unmarked_ignored_tree_at_root(tmp_path: Pa
 @pytest.mark.parametrize(
     "slug", [pytest.param(None, id="missing"), pytest.param("", id="empty"), pytest.param("bad..ref", id="invalid-ref")]
 )
+@_requires_bash
 def test_invalid_goal_sentinel_blocks_creation(tmp_path: Path, slug: str | None) -> None:
     """Missing, empty and invalid slugs block before creating any worktree or branch."""
     repo = _repo(tmp_path)
@@ -242,6 +250,7 @@ def test_invalid_goal_sentinel_blocks_creation(tmp_path: Path, slug: str | None)
     assert _git(repo, "branch", "--list", "dev-feature-*").strip() == ""
 
 
+@_requires_bash
 def test_repeat_goal_creates_distinct_branches_and_paths(tmp_path: Path) -> None:
     """A second independent run uses the same base commit without disturbing the first worktree."""
     repo = _repo(tmp_path)
@@ -261,6 +270,7 @@ def test_repeat_goal_creates_distinct_branches_and_paths(tmp_path: Path) -> None
     assert _git(first_tree, "rev-parse", "HEAD") == _git(second_tree, "rev-parse", "HEAD") == base
 
 
+@_requires_bash
 def test_creation_warns_when_existing_ignore_file_misses_worktree(tmp_path: Path) -> None:
     """A foreign ``.claude/worktrees/.gitignore`` is kept as it was and reported."""
     repo = _repo(tmp_path)
@@ -287,6 +297,7 @@ def test_creation_warns_when_existing_ignore_file_misses_worktree(tmp_path: Path
         pytest.param("feature", "New goal", "", id="disabled"),
     ],
 )
+@_requires_bash
 def test_callers_persist_worktree_slug(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, skill: str, args: str, slug: str
 ) -> None:
@@ -315,6 +326,7 @@ _SECOND_ID = f"{'c' * 64}:{'d' * 64}"
         ),
     ],
 )
+@_requires_bash
 def test_cleanup_forwards_only_approved_candidate_ids(tmp_path: Path, approved: str, expected: list[str]) -> None:
     """The shipped apply block forwards the reported IDs verbatim and consumes the approval."""
     repo = _repo(tmp_path)

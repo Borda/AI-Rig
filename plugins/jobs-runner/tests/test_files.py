@@ -15,6 +15,7 @@ from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 import pytest
 from _jobs import files
@@ -24,10 +25,14 @@ from _jobs.remote import supervisor as remote
 JOB = "airig-1800000000-abc123"
 
 
+def _git(root: Path, *argv: str) -> str:
+    """Run git in a folder and return what it printed."""
+    done = subprocess.run(["git", "-C", str(root), *argv], check=True, timeout=60, capture_output=True)
+    return done.stdout.decode("ascii").strip()
+
+
 def _repo(root: Path, members: dict[str, str], ignored: str = "") -> Path:
-    git = shutil.which("git")
-    assert git is not None
-    subprocess.run([git, "init", "-q", str(root)], check=True, timeout=30)
+    _git(root, "init", "-q")
     for name, text in {**members, ".gitignore": ignored}.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -105,9 +110,7 @@ def test_pack_refuses_paths_outside_checkout(tmp_path: Path, path: str) -> None:
 def test_pack_leaves_untracked_files_and_names_them(tmp_path: Path) -> None:
     """A file never added to git stays here unless asked for, and is named either way."""
     root = _repo(tmp_path, {"src/a.py": "x = 1\n", "src/notes.txt": "n\n"})
-    git = shutil.which("git")
-    assert git is not None
-    subprocess.run([git, "-C", str(root), "add", "src/a.py"], check=True, timeout=30)
+    _git(root, "add", "src/a.py")
 
     left = files.pack(root, ["src"])
     sent = files.pack(root, ["src"], include_untracked=True)
@@ -156,6 +159,11 @@ def test_unpack_writes_result_files(tmp_path: Path) -> None:
             f"{remote.RESULT_BEGIN} {JOB}\nQUJD\n{remote.RESULT_END} {'0' * 64} {JOB}\n",
             "FETCH=damaged",
             id="digest",
+        ),
+        pytest.param(
+            f"{remote.RESULT_BEGIN} {JOB}\nQUJD \u00e9\n{remote.RESULT_END} {'0' * 64} {JOB}\n",
+            "FETCH=damaged",
+            id="undecodable-text",
         ),
     ],
 )
@@ -279,21 +287,21 @@ class _NotingPattern:
         return noted
 
 
-def test_repeated_result_starts_are_each_read_once(monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(_NotingPattern, "given", new_callable=list, create=True)
+@mock.patch.object(files, "re", new=SimpleNamespace(**{**vars(re), "compile": _NotingPattern}))
+def test_repeated_result_starts_are_each_read_once(given: list[str]) -> None:
     """A job that prints the start of a result over and over cannot stall the reader that comes before its removal.
 
     The work is counted, not timed: no pattern sees more than one line, and all of them together see the output once.
     """
     start = f"{remote.RESULT_BEGIN} {JOB}\n"
     logs = "ran\n" + start * 300
-    monkeypatch.setattr(_NotingPattern, "given", [], raising=False)
-    monkeypatch.setattr(files, "re", SimpleNamespace(**{**vars(re), "compile": _NotingPattern}))
 
     shown = files.strip_result(logs, JOB)
 
     assert shown == "ran\n[result files]\n"
-    assert max(len(text) for text in _NotingPattern.given) <= len(start)
-    assert sum(len(text) for text in _NotingPattern.given) <= len(logs)
+    assert max(len(text) for text in given) <= len(start)
+    assert sum(len(text) for text in given) <= len(logs)
 
 
 def test_unpack_takes_last_of_several_results(tmp_path: Path) -> None:
@@ -307,22 +315,15 @@ def test_unpack_takes_last_of_several_results(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("os_name", "written"),
-    [
-        pytest.param("posix", ["run-10:00.log"], id="posix-keeps-colon"),
-        pytest.param("nt", [], id="windows-refuses-colon"),
-    ],
+    "os_name", [pytest.param("posix", id="posix-keeps-colon"), pytest.param("nt", id="windows-refuses-colon")]
 )
-def test_unpack_refuses_colon_only_where_it_names_a_drive(tmp_path: Path, os_name: str, written: list[str]) -> None:
-    """A timestamp in a result name is ordinary on Linux."""
-    logs = _block({"run-10:00.log": b"1"})
+def test_unpack_refuses_colon_only_where_it_names_a_drive(tmp_path: Path, os_name: str) -> None:
+    """A timestamp in a result name is ordinary on Linux; where Windows writes the file it stays in the archive."""
+    written, left = files.unpack(_block({"run-10:00.log": b"1"}), tmp_path / "job", JOB, os_name=os_name)
 
-    with_colon, _ = files.unpack(logs, tmp_path / "job", JOB, os_name="posix" if os.name != "nt" else os_name)
-
-    if os.name != "nt":
-        assert files._member_path("run-10:00.log", os_name) == (written[0] if written else None)
-    else:
-        assert with_colon == []
+    # A Windows host cannot write such a name whichever system's rules are asked for.
+    kept_out = "nt" in (os_name, os.name)
+    assert (written, left) == (([], ["run-10:00.log"]) if kept_out else (["run-10:00.log"], []))
 
 
 def test_whole_checkout_upload_leaves_out_what_cannot_be_sent(tmp_path: Path) -> None:
@@ -359,9 +360,7 @@ def test_upload_path_names_only_itself(tmp_path: Path) -> None:
 def test_upload_never_follows_linked_folder(tmp_path: Path) -> None:
     """A tracked path whose folder became a link does not send the other folder's bytes."""
     root = _repo(tmp_path, {"src/data.txt": "public\n"})
-    git = shutil.which("git")
-    assert git is not None
-    subprocess.run([git, "-C", str(root), "add", "src/data.txt"], check=True, timeout=30)
+    _git(root, "add", "src/data.txt")
     (root / "private").mkdir()
     (root / "private" / "data.txt").write_text("private\n", encoding="utf-8")
     shutil.rmtree(root / "src")
@@ -375,12 +374,9 @@ def test_upload_never_follows_linked_folder(tmp_path: Path) -> None:
 def linked_repo(tmp_path: Path) -> Path:
     """Build a checkout whose tracked link is a plain file holding the target's path, as Git for Windows writes it."""
     root = _repo(tmp_path, {"a.py": "x\n", "link": "../private/data.txt"})
-    git = [str(shutil.which("git")), "-C", str(root)]
-    subprocess.run([*git, "config", "core.symlinks", "false"], check=True, timeout=30)
-    stored = subprocess.run([*git, "hash-object", "-w", "link"], check=True, timeout=30, stdout=subprocess.PIPE)
-    entry = f"120000,{stored.stdout.decode('ascii').strip()},link"
-    subprocess.run([*git, "update-index", "--add", "--cacheinfo", entry], check=True, timeout=30)
-    subprocess.run([*git, "add", "a.py"], check=True, timeout=30)
+    _git(root, "config", "core.symlinks", "false")
+    _git(root, "update-index", "--add", "--cacheinfo", f"120000,{_git(root, 'hash-object', '-w', 'link')},link")
+    _git(root, "add", "a.py")
     return root
 
 
@@ -414,13 +410,13 @@ def test_upload_size_checked_before_read(tmp_path: Path, monkeypatch: pytest.Mon
     """A file above the total limit is refused from its size, never loaded into memory first."""
     root = _repo(tmp_path, {"big.bin": ""})
     (root / "big.bin").write_bytes(b"0" * (files.MAX_UPLOAD_BYTES + 1))
-    real = Path.read_bytes
+    real = Path.open
 
-    def guarded(self: Path) -> bytes:
-        assert self.name != "big.bin", "the file was read before its size was checked"
-        return real(self)
+    def guarded(self: Path, *args: Any, **kwargs: Any) -> Any:
+        assert self.name != "big.bin", "the file was opened before its size was checked"
+        return real(self, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "read_bytes", guarded)
+    monkeypatch.setattr(Path, "open", guarded)
 
     with pytest.raises(JobsError) as error:
         files.pack(root, ["big.bin"], include_untracked=True)
@@ -432,10 +428,8 @@ def test_upload_size_checked_before_read(tmp_path: Path, monkeypatch: pytest.Mon
 def test_upload_executable_bit_comes_from_git(tmp_path: Path) -> None:
     """A script git records as executable stays executable whatever this host's file system says."""
     root = _repo(tmp_path, {"run.sh": "echo hi\n"})
-    git = shutil.which("git")
-    assert git is not None
-    subprocess.run([git, "-C", str(root), "add", "run.sh"], check=True, timeout=30)
-    subprocess.run([git, "-C", str(root), "update-index", "--chmod=+x", "run.sh"], check=True, timeout=30)
+    _git(root, "add", "run.sh")
+    _git(root, "update-index", "--chmod=+x", "run.sh")
     (root / "run.sh").chmod(0o644)
 
     upload = files.pack(root, ["run.sh"])
@@ -516,16 +510,6 @@ def test_missing_result_paths_are_named_as_data() -> None:
     assert '"out/metrics.json", "out/a\\x1b[8m"' in found[0]
 
 
-def test_non_ascii_result_is_damaged_not_crash(tmp_path: Path) -> None:
-    """Text a machine puts inside a result frame that cannot be decoded reads as a damaged result, not a crash."""
-    logs = f"{remote.RESULT_BEGIN} {JOB}\nQUJD \u00e9\n{remote.RESULT_END} {'0' * 64} {JOB}\n"
-
-    with pytest.raises(JobsError) as error:
-        files.unpack(logs, tmp_path / "back", JOB)
-
-    assert "FETCH=damaged" in error.value.lines
-
-
 def test_withheld_name_of_any_length_reported() -> None:
     """A long file name that was held back is still named in the warning."""
     name = "out/" + "n" * 300
@@ -581,16 +565,13 @@ def test_named_path_of_untracked_files_is_refused_without_flag(tmp_path: Path) -
     assert _names(files.pack(root, ["main.py", "extra"], include_untracked=True).data) == ["extra/data.txt", "main.py"]
 
 
-def test_git_that_does_not_answer_is_a_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@mock.patch.object(files, "run_bounded", autospec=True, side_effect=subprocess.TimeoutExpired("git", 60))
+def test_git_that_does_not_answer_is_a_refusal(run_bounded: mock.Mock, tmp_path: Path) -> None:
     """A git listing that times out ends the quote with a refusal line, never a traceback."""
     root = _repo(tmp_path, {"main.py": "x = 1\n"})
-
-    def hung(*_args: object, **_kwargs: object) -> None:
-        raise subprocess.TimeoutExpired("git", 60)
-
-    monkeypatch.setattr(files, "run_bounded", hung)
 
     with pytest.raises(JobsError) as error:
         files.pack(root, ["main.py"])
 
+    run_bounded.assert_called_once()
     assert "REFUSED=git" in error.value.lines

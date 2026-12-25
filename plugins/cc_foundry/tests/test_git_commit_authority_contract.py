@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _bash_runs_posix_script, _clean_env
+from _limits import HANG_LIMIT
 from _markdown_text import flat_text
 
 _PLUGIN = Path(__file__).resolve().parents[1]
@@ -52,7 +53,7 @@ def _scope_table() -> dict:
         "process.stdout.write(JSON.stringify({version: g.RECORD_VERSION, scope: row.id, header: row.header, "
         "options: row.options, file: row.file}));"
     )
-    proc = subprocess.run(["node", "-e", script], capture_output=True, encoding="utf-8", check=True, timeout=15)
+    proc = subprocess.run(["node", "-e", script], capture_output=True, encoding="utf-8", check=True, timeout=HANG_LIMIT)
     return json.loads(proc.stdout)
 
 
@@ -400,7 +401,7 @@ def test_rule_commands_pass_the_self_grant_guard(command: str) -> None:
         "process.stdout.write(JSON.stringify(g.bashRecordProblem(process.argv[1])));"
     )
     proc = subprocess.run(
-        ["node", "-e", script, command], capture_output=True, encoding="utf-8", check=True, timeout=15
+        ["node", "-e", script, command], capture_output=True, encoding="utf-8", check=True, timeout=HANG_LIMIT
     )
     assert json.loads(proc.stdout) is None
 
@@ -420,7 +421,12 @@ def _project(tmp_path: Path) -> Path:
     repo = tmp_path / "project"
     repo.mkdir()
     subprocess.run(
-        ["git", "init", "-q", "-b", "main"], cwd=repo, check=True, capture_output=True, timeout=30, env=_clean_env()
+        ["git", "init", "-q", "-b", "main"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        timeout=HANG_LIMIT,
+        env=_clean_env(),
     )
     return repo
 
@@ -434,7 +440,7 @@ def _run_check_block(shell: str, cwd: Path, home: Path) -> subprocess.CompletedP
         stdin=subprocess.DEVNULL,
         capture_output=True,
         encoding="utf-8",
-        timeout=30,
+        timeout=HANG_LIMIT,
     )
 
 

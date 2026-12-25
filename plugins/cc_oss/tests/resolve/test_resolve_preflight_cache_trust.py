@@ -49,13 +49,13 @@ class TestPreflightOk:
         _write_marker(tmp_path, "gh", int(time.time()) - rp._PREFLIGHT_TTL - 10)
         assert rp._preflight_ok("gh", tmp_path) is False
 
-    def test_marker_owned_by_another_user_is_rejected(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(rp.os, "getuid", create=True, new_callable=mock.Mock, return_value=-1)
+    def test_marker_owned_by_another_user_is_rejected(self, getuid: mock.Mock, tmp_path: Path) -> None:
         """A marker whose owner differs from the current uid is ignored, even when fresh.
 
         A repository checked out by another account can carry its own marker; trusting it would skip the auth check.
         """
         _write_marker(tmp_path, "gh", int(time.time()) - 60)
-        monkeypatch.setattr(rp.os, "getuid", lambda: -1, raising=False)
         assert rp._preflight_ok("gh", tmp_path) is False
 
 

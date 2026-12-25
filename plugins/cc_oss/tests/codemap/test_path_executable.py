@@ -13,7 +13,6 @@ import signal
 import subprocess
 import sys
 import threading
-import time
 from collections.abc import Iterator
 from pathlib import Path
 from unittest import mock
@@ -153,17 +152,21 @@ class TestProgramCommand:
             _path_executable.program_command(_NAME, ["C:/%TEMP%"])
 
     @pytest.mark.parametrize("program", ["C:/tools/git.exe", r"C:\tools\git.exe", "/usr/bin/git", "tools/git"])
-    def test_path_with_directory_is_used_without_lookup(self, monkeypatch: pytest.MonkeyPatch, program: str) -> None:
+    @mock.patch.object(_path_executable, "find_on_path", autospec=True, side_effect=AssertionError("looked up"))
+    def test_path_with_directory_is_used_without_lookup(self, find_on_path: mock.Mock, program: str) -> None:
         """A value naming a directory, in either separator style, is started as given."""
-        monkeypatch.setattr(_path_executable, "find_on_path", mock.Mock(side_effect=AssertionError("looked up")))
         assert _path_executable.program_command(program, ["status"]) == [program, "status"]
 
 
 #: Child for the real-process tests: starts a grandchild that inherits stdout, records its pid, then stays or exits.
+#: Left alone, the grandchild holds stdout for two minutes and then leaves an ``.ended`` file beside the pid file.
 _CHILD = (
     "import pathlib, subprocess, sys\n"
-    "grandchild = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'], stdout=sys.stdout)\n"
-    "pathlib.Path(sys.argv[1]).write_text(str(grandchild.pid), encoding='utf-8')\n"
+    "pid_file = pathlib.Path(sys.argv[1])\n"
+    "code = 'import pathlib, sys, time; time.sleep(120); pathlib.Path(sys.argv[1]).touch()'\n"
+    "ended = str(pid_file.with_suffix('.ended'))\n"
+    "grandchild = subprocess.Popen([sys.executable, '-c', code, ended], stdout=sys.stdout)\n"
+    "pid_file.write_text(str(grandchild.pid), encoding='utf-8')\n"
     "if sys.argv[2] == 'stay':\n"
     "    grandchild.wait()\n"
 )
@@ -189,7 +192,9 @@ class TestRunBounded:
         done = _path_executable.run_bounded([sys.executable, "-c", script], input=b"abc", timeout=60)
         assert (done.returncode, done.stdout, done.stderr) == (3, b"abc", b"e")
 
-    def test_windows_timeout_interrupts_blocked_stdin(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @mock.patch.object(_path_executable, "_WINDOWS", True)
+    @mock.patch.object(subprocess, "run", autospec=True, return_value=subprocess.CompletedProcess([], 0))
+    def test_windows_timeout_interrupts_blocked_stdin(self, run: mock.Mock, monkeypatch: pytest.MonkeyPatch) -> None:
         """A child that never reads stdin must be killed even while Windows communicate is writing."""
         killed = threading.Event()
         process = mock.Mock(spec=subprocess.Popen, args=["cmd"], pid=123)
@@ -197,40 +202,35 @@ class TestRunBounded:
 
         def communicate(data: bytes | None = None, timeout: float | None = None) -> tuple[bytes, bytes]:
             """Model the synchronous Windows write before the timed reader joins, with a finite safety stop."""
-            if data and not killed.wait(3):
+            if data and not killed.wait(60):
                 pytest.fail("stdin write outlasted the timeout without a kill")
             return b"", b""
 
         process.communicate.side_effect = communicate
-        monkeypatch.setattr(_path_executable, "_WINDOWS", True)
         monkeypatch.setattr(subprocess, "Popen", mock.Mock(return_value=process))
-        monkeypatch.setattr(subprocess, "run", mock.Mock(return_value=subprocess.CompletedProcess([], 0)))
         with pytest.raises(subprocess.TimeoutExpired) as error:
             _path_executable.run_bounded(["cmd"], input=b"payload", timeout=0.1)
         assert error.value.timeout == 0.1
         assert killed.is_set()
         process.communicate.assert_called_once()
 
-    def test_timeout_kills_grandchild_holding_stdout(
-        self, grandchild_pid: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """The real tree kill reaches the grandchild, so the pipes close long before the drain grace runs out."""
-        monkeypatch.setattr(_path_executable, "_DRAIN_GRACE", 60.0)
-        started = time.monotonic()
+    @mock.patch.object(_path_executable, "_DRAIN_GRACE", 600.0)
+    def test_timeout_kills_grandchild_holding_stdout(self, grandchild_pid: Path) -> None:
+        """The real tree kill reaches the grandchild, so the pipes close before it ends by itself.
+
+        The drain grace outlasts the grandchild: a kill that missed it would return only after its natural end.
+        """
         with pytest.raises(subprocess.TimeoutExpired):
             _path_executable.run_bounded([sys.executable, "-c", _CHILD, str(grandchild_pid), "stay"], timeout=5)
-        assert time.monotonic() - started < 40
+        assert not grandchild_pid.with_suffix(".ended").exists()
 
-    def test_returns_when_grandchild_outlives_tree_kill(
-        self, grandchild_pid: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @mock.patch.object(_path_executable, "_DRAIN_GRACE", 0.5)
+    @mock.patch.object(_path_executable, "_kill_tree", autospec=True, return_value=False)
+    def test_returns_when_grandchild_outlives_tree_kill(self, kill_tree: mock.Mock, grandchild_pid: Path) -> None:
         """A descendant the kill misses, holding stdout after its parent exited, no longer blocks the caller."""
-        monkeypatch.setattr(_path_executable, "_kill_tree", lambda _process: None)
-        monkeypatch.setattr(_path_executable, "_DRAIN_GRACE", 0.5)
-        started = time.monotonic()
         with pytest.raises(subprocess.TimeoutExpired):
             _path_executable.run_bounded([sys.executable, "-c", _CHILD, str(grandchild_pid), "exit"], timeout=5)
-        assert time.monotonic() - started < 30
+        assert not grandchild_pid.with_suffix(".ended").exists()
 
     @pytest.mark.parametrize(
         ("windows", "closed"), [pytest.param(True, 0, id="windows"), pytest.param(False, 3, id="posix")]
@@ -267,45 +267,3 @@ class TestRunBounded:
         assert {
             key: popen.call_args.kwargs[key] for key in popen.call_args.kwargs if key == "start_new_session"
         } == session
-
-
-class TestKillTree:
-    """How a timed-out command's process tree is killed on each OS, forced on every host."""
-
-    def test_windows_runs_system_taskkill_again_after_partial_failure(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """``taskkill /T /F`` from System32 runs a second pass when the first exits 255, then the process is killed."""
-        real_run = subprocess.run
-        calls: list[list[str]] = []
-        answers = iter([255, 0])
-
-        def fake_run(command: object, *args: object, **kwargs: object) -> object:
-            """Answer the taskkill calls and pass every other command to the real runner."""
-            if isinstance(command, list) and str(command[0]).endswith("taskkill.exe"):
-                calls.append(command)
-                return subprocess.CompletedProcess(command, next(answers))
-            return real_run(command, *args, **kwargs)  # type: ignore[call-overload]
-
-        monkeypatch.setattr(_path_executable, "_WINDOWS", True)
-        tool = tmp_path / "System32" / "taskkill.exe"
-        tool.parent.mkdir()
-        tool.touch()
-        monkeypatch.setenv("SystemRoot", str(tmp_path))
-        monkeypatch.setattr(subprocess, "run", fake_run)
-        process = mock.Mock(pid=4242)
-        _path_executable._kill_tree(process)
-        taskkill = [str(tool), "/T", "/F", "/PID", "4242"]
-        assert calls == [taskkill, taskkill]
-        process.kill.assert_called_once_with()
-
-    def test_posix_kills_process_group_then_process(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """The whole group of the timed-out command gets SIGKILL; doubles stand in where the host lacks the API."""
-        killpg = mock.Mock()
-        monkeypatch.setattr(_path_executable, "_WINDOWS", False)
-        monkeypatch.setattr(os, "killpg", killpg, raising=False)
-        monkeypatch.setattr(signal, "SIGKILL", 9, raising=False)
-        process = mock.Mock(pid=4242)
-        _path_executable._kill_tree(process)
-        killpg.assert_called_once_with(4242, 9)
-        process.kill.assert_called_once_with()

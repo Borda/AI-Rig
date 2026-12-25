@@ -68,7 +68,7 @@ For each in-scope change, check the final name at HEAD for 🚀 Added/🌱 Chang
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
-python -I "$PLUGIN_ROOT/bin/symbol_exists_at_ref.py" "$REF" "$SYMBOL" "$PUBLIC_PATH"  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/symbol_exists_at_ref.py" "$REF" "$SYMBOL" "$PUBLIC_PATH"  # timeout: 45000
 ```
 
 If the baseline is unresolved, keep the claim qualified as not baseline-verified. For TypeScript/JavaScript/Go/Rust, inspect a declaration at each ref in `git show <ref>:<path>`. A raw `git grep -w` hit only locates a candidate. For a manifest/config claim, use `git grep -nF '<name>' <ref> -- 'pyproject.toml' 'setup.cfg' '*.toml'` to locate candidates at both refs, then confirm the exact key/extra declaration and relevant section. A command or parse failure leaves presence inconclusive.
@@ -125,7 +125,7 @@ When `CODEMAP_OK` non-zero:
    [ -n "$RANGE" ] || { echo "! BLOCKED — release-range sentinel missing; Breaking classification not run (human Classify labels stand, report as unverified)"; exit 1; }
    IFS= read -r BASELINE_REF 2>/dev/null < "${BASELINE_FILE:-}" || BASELINE_REF=""
    [ -n "$BASELINE_REF" ] || { echo "Published baseline unresolved; skipping Breaking promotion (keep qualified classifications)"; exit 0; }
-   CHANGED_SYMBOLS=$(python -I "$PLUGIN_ROOT/bin/extract_changed_symbols.py" "$BASELINE_REF..${RANGE##*..}") || exit $?  # timeout: 15000
+   CHANGED_SYMBOLS=$(python -I "$PLUGIN_ROOT/bin/extract_changed_symbols.py" "$BASELINE_REF..${RANGE##*..}") || exit $?  # timeout: 75000
    [ -n "$CHANGED_SYMBOLS" ] || { echo "No changed public symbols — skipping Breaking classification"; exit 0; }
    printf '%s\n' "$CHANGED_SYMBOLS"
    ```

@@ -5,24 +5,23 @@ from __future__ import annotations
 import json
 import signal
 from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
 
 import colab_run
 import pytest
-from _colab_fakes import GUARD_CMD, PROFILE_CMD, SETUP_CMD, Harness, Outcome, deliver, record_handlers
+from _colab_fakes import (
+    GUARD_CMD,
+    PROFILE_CMD,
+    SETUP_CMD,
+    Harness,
+    Outcome,
+    deliver,
+    deploy_end_unseen,
+    record_handlers,
+    set_baseline,
+)
 
 _PROFILE = ("batch", "--command", PROFILE_CMD)
-
-
-def _call_watching(harness: Harness, args: tuple[str, ...], watch: Callable[[str], None]) -> Outcome:
-    """Run one helper call whose every printed line is first shown to ``watch``, which may act or raise."""
-    return harness.call_watching(watch, *args)
-
-
-def _job_cells(harness: Harness) -> int:
-    """Return how many job cells (as opposed to prepare, deploy or fetch cells) the fake ran."""
-    return sum(1 for call in harness.fake.commands("exec") if Path(call[4]).name.startswith("job-"))
 
 
 def test_batch_runs_setup_profile_and_multiple_fetches_then_verifies_release(harness: Harness) -> None:
@@ -54,7 +53,7 @@ def test_batch_release_verdict_checks_registry_after_stop_output(harness: Harnes
         if line.startswith("RELEASED=1"):
             path.write_text("unreadable", encoding="utf-8")
 
-    outcome = _call_watching(harness, _PROFILE, leave_record)
+    outcome = harness.call_watching(leave_record, *_PROFILE)
     assert (outcome.code, outcome.value("RELEASE")) == (colab_run.Exit.INFRA, "unverified"), outcome.text
 
 
@@ -169,18 +168,14 @@ def test_batch_resume_refuses_fetch_after_standalone_redeploy(harness: Harness) 
 def _batch_delivered_near_deadline(harness: Harness, args: tuple[str, ...]) -> Outcome:
     """Deliver the profile result just after the work budget expires."""
     harness.approve()
-    lines: list[str] = []
     expires = harness.clock() + colab_run.CALL_BUDGET_S
 
     def finish_near_deadline(line: str) -> None:
         """Advance the clock when the profile's last result line is delivered."""
-        lines.append(line)
         if line.startswith("FINGERPRINT="):
             harness.clock.sleep(expires - harness.clock() - colab_run.LISTING_FLOOR_S - 1)
 
-    argv = ["--repo", str(harness.repo), "--state-file", str(harness.state_path), *args]
-    code = colab_run.main(argv, replace(harness.host(lines), write=finish_near_deadline))
-    return Outcome(code, lines)
+    return harness.call_watching(finish_near_deadline, *args)
 
 
 def test_batch_work_budget_reserves_time_to_release(harness: Harness) -> None:
@@ -381,17 +376,23 @@ def test_overlapping_batch_leaves_active_cursor_with_owner(harness: Harness) -> 
     assert done.lines[-1] == "RELEASE=verified"
 
 
-@pytest.mark.parametrize("stop_noop", [False, True])
-def test_batch_release_verdict_controls_next_action(harness: Harness, stop_noop: bool) -> None:
+@pytest.mark.parametrize(
+    ("stop_noop", "code", "action", "release"),
+    [
+        pytest.param(False, 0, None, "RELEASE=verified", id="verified"),
+        pytest.param(True, 4, "down", "RELEASE=unverified", id="unverified"),
+    ],
+)
+def test_batch_release_verdict_controls_next_action(
+    harness: Harness, stop_noop: bool, code: int, action: str | None, release: str
+) -> None:
     """An unverified terminal release turns success into a request to run down."""
     harness.approve()
     harness.fake.stop_noop = stop_noop
 
     done = harness.call(*_PROFILE)
 
-    assert (done.code, done.value("NEXT"), done.lines[-1]) == (
-        (4, "down", "RELEASE=unverified") if stop_noop else (0, None, "RELEASE=verified")
-    ), done.text
+    assert (done.code, done.value("NEXT"), done.lines[-1]) == (code, action, release), done.text
     assert harness.block().get("batch") is None
 
 
@@ -499,12 +500,12 @@ class TestCursorClaims:
             if line == "STEP=job" and not other:
                 other.append(harness.call("job", "--kind", "profile", "--command", PROFILE_CMD))
 
-        done = _call_watching(harness, _PROFILE, harvest_at_job_step)
+        done = harness.call_watching(harvest_at_job_step, *_PROFILE)
 
         assert (other[0].code, other[0].value("HOLDER")) == (3, "call:batch"), other[0].text
         assert (done.code, done.value("JOB"), done.lines[-1]) == (0, waiting.value("JOB"), "RELEASE=verified")
         assert harness.block()["consumed"] == [waiting.value("JOB")]
-        assert _job_cells(harness) == 1
+        assert harness.job_cells() == 1
 
     def test_sync_by_another_call_during_batch_held_back(self, harness: Harness) -> None:
         """A sync another call starts while a batch runs is held back, so the batch's job runs on its own deployment."""
@@ -517,33 +518,49 @@ class TestCursorClaims:
                 (harness.repo / "train.py").write_text("print('other tree')\n", encoding="utf-8", newline="\n")
                 other.append(harness.call("sync", "--worktree"))
 
-        done = _call_watching(harness, _PROFILE, redeploy_after_sync)
+        done = harness.call_watching(redeploy_after_sync, *_PROFILE)
 
         assert (other[0].code, other[0].value("HOLDER")) == (3, "call:batch"), other[0].text
         assert (done.code, done.lines[-1]) == (0, "RELEASE=verified"), done.text
-        assert _job_cells(harness) == 1
+        assert harness.job_cells() == 1
+
+
+def _end_runner_without_result(harness: Harness) -> tuple[str, ...]:
+    """Approve a profile whose runner ends without a result; return the batch call."""
+    harness.approve()
+    harness.fake.job_mode = "runner-failed"
+    return _PROFILE
+
+
+def _fail_setup(harness: Harness) -> tuple[str, ...]:
+    """Approve a profile whose setup command fails; return the batch call."""
+    harness.approve("--setup-cmd", SETUP_CMD)
+    harness.fake.run_exits = [7]
+    return (*_PROFILE, "--setup-cmd", SETUP_CMD)
 
 
 class TestTerminalOutcome:
     """Once a batch reaches its final outcome, a resumed call completes only the release and reports that outcome."""
 
     @pytest.mark.parametrize(
-        ("approve", "fail", "marker"),
+        ("arrange", "fail", "marker"),
         [
-            pytest.param((), "transport", "the VM runner ended without a result", id="runner-ended"),
-            pytest.param(("--setup-cmd", SETUP_CMD), "setup", "SETUP=failed", id="setup-failed"),
+            pytest.param(
+                _end_runner_without_result, "transport", "the VM runner ended without a result", id="runner-ended"
+            ),
+            pytest.param(_fail_setup, "setup", "SETUP=failed", id="setup-failed"),
         ],
     )
     def test_resume_after_interrupted_release_reports_same_failure(
-        self, harness: Harness, monkeypatch: pytest.MonkeyPatch, approve: tuple[str, ...], fail: str, marker: str
+        self,
+        harness: Harness,
+        monkeypatch: pytest.MonkeyPatch,
+        arrange: Callable[[Harness], tuple[str, ...]],
+        fail: str,
+        marker: str,
     ) -> None:
         """An interrupt during the terminal stop leaves the outcome for the rerun to report; nothing runs again."""
-        harness.approve(*approve)
-        args = (*_PROFILE, *approve)
-        if approve:
-            harness.fake.run_exits = [7]
-        else:
-            harness.fake.job_mode = "runner-failed"
+        args = arrange(harness)
         stop = harness.fake._cmd_stop
 
         def interrupt_stop(stop_args: list[str], timeout: float) -> colab_run.CliResult:
@@ -567,11 +584,11 @@ class TestTerminalOutcome:
         assert harness.block().get("batch") is None
 
     @pytest.mark.parametrize(
-        "approve",
-        [pytest.param((), id="runner-ended"), pytest.param(("--setup-cmd", SETUP_CMD), id="setup-failed")],
+        "arrange",
+        [pytest.param(_end_runner_without_result, id="runner-ended"), pytest.param(_fail_setup, id="setup-failed")],
     )
     def test_signal_pending_after_settled_release_keeps_verified_verdict(
-        self, harness: Harness, monkeypatch: pytest.MonkeyPatch, approve: tuple[str, ...]
+        self, harness: Harness, monkeypatch: pytest.MonkeyPatch, arrange: Callable[[Harness], tuple[str, ...]]
     ) -> None:
         """A signal arriving while a settled batch prints its failure leaves the verified release it already proved.
 
@@ -579,11 +596,7 @@ class TestTerminalOutcome:
         ``RELEASE=unverified`` and ``NEXT=down`` for a runtime it had released.
         """
         handlers = record_handlers(monkeypatch)
-        harness.approve(*approve)
-        if approve:
-            harness.fake.run_exits = [7]
-        else:
-            harness.fake.job_mode = "runner-failed"
+        args = arrange(harness)
         delivered: list[str] = []
 
         def signal_on_failure_class(line: str) -> None:
@@ -592,7 +605,7 @@ class TestTerminalOutcome:
                 delivered.append(line)
                 deliver(handlers)
 
-        done = _call_watching(harness, (*_PROFILE, *approve), signal_on_failure_class)
+        done = harness.call_watching(signal_on_failure_class, *args)
 
         assert delivered, done.text
         assert (done.code, done.value("NEXT"), done.lines[-1]) == (4, "report-and-stop", "RELEASE=verified"), done.text
@@ -613,7 +626,7 @@ class TestTerminalOutcome:
                 interrupted.append(line)
                 raise KeyboardInterrupt
 
-        done = _call_watching(harness, _PROFILE, interrupt_on_release)
+        done = harness.call_watching(interrupt_on_release, *_PROFILE)
 
         assert interrupted, done.text
         assert (done.code, done.value("NEXT"), done.lines[-1]) == (0, None, "RELEASE=verified"), done.text
@@ -664,7 +677,7 @@ class TestTerminalReleaseOwnership:
                 other.append(harness.call("down"))
                 other.append(harness.call("up"))
 
-        done = _call_watching(harness, _PROFILE, replace_runtime)
+        done = harness.call_watching(replace_runtime, *_PROFILE)
 
         assert (other[0].code, other[0].value("RELEASE")) == (4, "unverified"), other[0].text
         assert (other[1].code, other[1].value("HOLDER")) == (3, "call:batch"), other[1].text
@@ -701,7 +714,7 @@ class TestRetentionPolicy:
         assert harness.block().get("batch") is None
 
 
-def test_resume_refuses_fetch_after_unrecorded_redeploy(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_resume_refuses_fetch_after_unrecorded_redeploy(harness: Harness) -> None:
     """A redeploy whose client timed out voids the batch's snapshot claim, as a recorded one does.
 
     Before, the resumed batch fetched from the replaced tree and reported outputs it wiped as missing.
@@ -709,17 +722,9 @@ def test_resume_refuses_fetch_after_unrecorded_redeploy(harness: Harness, monkey
     harness.approve()
     args = (*_PROFILE, "--fetch", "train.py")
     harness.call_dying_at("STEP=fetch", *args)
-    deploy = harness.fake._deploy
-
-    def deploy_then_time_out(cell_args: dict) -> colab_run.CliResult:
-        """Deploy for real, then lose the client before it sees the cell end."""
-        deploy(cell_args)
-        return colab_run.CliResult(-9, "", "", timed_out=True)
-
-    monkeypatch.setattr(harness.fake, "_deploy", deploy_then_time_out)
-    lost = harness.call("sync")
+    with deploy_end_unseen(harness):
+        lost = harness.call("sync")
     assert (lost.code, lost.value("COLAB_FAIL")) == (colab_run.Exit.INFRA, "transport"), lost.text
-    monkeypatch.setattr(harness.fake, "_deploy", deploy)
 
     done = harness.call(*args)
 
@@ -728,9 +733,12 @@ def test_resume_refuses_fetch_after_unrecorded_redeploy(harness: Harness, monkey
     assert done.values("STEP") == ["release"]
 
 
-@pytest.mark.parametrize("stop_noop", [pytest.param(False, id="verified"), pytest.param(True, id="unverified")])
+@pytest.mark.parametrize(
+    ("stop_noop", "release"),
+    [pytest.param(False, "verified", id="verified"), pytest.param(True, "unverified", id="unverified")],
+)
 def test_unsaved_terminal_cursor_reports_outcome_after_stop(
-    harness: Harness, monkeypatch: pytest.MonkeyPatch, stop_noop: bool
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, stop_noop: bool, release: str
 ) -> None:
     """Even if the terminal cursor cannot be written, send the stop and report the actual outcome now."""
     harness.approve("--max-runtime-minutes", "5")
@@ -753,7 +761,7 @@ def test_unsaved_terminal_cursor_reports_outcome_after_stop(
     assert harness.fake.commands("stop"), done.text
     assert (done.code, done.value("COLAB_FAIL"), done.value("NEXT")) == (4, "limit", "report-and-stop"), done.text
     assert "cursor" in (done.value("WARN") or ""), done.text
-    assert done.value("RELEASE") == ("unverified" if stop_noop else "verified"), done.text
+    assert done.value("RELEASE") == release, done.text
 
 
 def test_failed_batch_job_bind_does_not_skip_limit_stop(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -786,9 +794,7 @@ def test_failed_batch_job_bind_does_not_skip_limit_stop(harness: Harness, monkey
 def test_unsaved_environment_change_releases_batch(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
     """An environment mismatch still sends the batch's stop when its terminal cursor write raises."""
     harness.approve()
-    result = harness.root / "baseline.json"
-    result.write_text(json.dumps({"schema": 1, "env": {**harness.fake.env, "accelerator": "L4"}}), encoding="utf-8")
-    assert harness.call("state", "fingerprint", "set", "--from-result", str(result)).code == 0
+    set_baseline(harness, accelerator="L4")
     save = colab_run.StateFile.save
 
     def fail_terminal(state: colab_run.StateFile, **kwargs: object) -> None:

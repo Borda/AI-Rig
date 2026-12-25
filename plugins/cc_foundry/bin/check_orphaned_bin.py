@@ -13,7 +13,9 @@ Options:
     --plugins-dir DIR   Root dir containing plugin subdirs (default: plugins/)
 
 Output (stdout):
-    One finding line per orphan + hint line, or a single pass line.
+    One finding line per orphan + hint line, or a single pass line. Beside orphans, one line per .md file
+    that cannot be read, because it may hold the missing reference. Without orphans every reference is proven,
+    so an unreadable file changes nothing and is not reported.
 
 Exit codes:
     0   all bin/ scripts are referenced
@@ -27,6 +29,7 @@ import argparse
 import os
 import re
 import sys
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -87,6 +90,45 @@ def iter_bin_scripts(plugins_dir: Path) -> list[tuple[str, str, str]]:
     return results
 
 
+def _markdown_texts(search_dir: Path, unreadable: list[str] | None = None) -> Iterator[str]:
+    """Yield the text of each readable .md file of ordinary size under search_dir, at most 10 directories deep.
+
+    A file that exists but cannot be read adds one ``<path> - cannot read: <reason>`` entry to ``unreadable``.
+    """
+    for dirpath, dirs, filenames in os.walk(search_dir):
+        depth = len(Path(dirpath).relative_to(search_dir).parts)
+        if depth >= 10:
+            dirs.clear()  # don't recurse deeper
+        for fn in filenames:
+            if not fn.endswith(".md"):
+                continue
+            md_path = Path(dirpath) / fn
+            try:
+                if md_path.stat().st_size > _MAX_FILE_SIZE:
+                    continue
+                yield md_path.read_text(encoding="utf-8", errors="replace")
+            except FileNotFoundError:
+                continue
+            except OSError as error:
+                if unreadable is not None:
+                    unreadable.append(f"{md_path.as_posix()} - cannot read: {error}")
+
+
+def _unreferenced(script_names: Iterable[str], search_dir: Path, unreadable: list[str] | None = None) -> set[str]:
+    """Return the script names no .md file under search_dir mentions, reading each file at most once."""
+    missing = {
+        name: re.compile(rf"(?<![{_SCRIPT_BOUNDARY_CHARS}]){re.escape(name)}(?![{_SCRIPT_BOUNDARY_CHARS}])")
+        for name in script_names
+    }
+    for text in _markdown_texts(search_dir, unreadable) if missing else ():
+        # the plain substring test rejects most files far faster than the boundary-aware pattern
+        for name in [name for name, pattern in missing.items() if name in text and pattern.search(text)]:
+            del missing[name]
+        if not missing:
+            break
+    return set(missing)
+
+
 def is_referenced(script_name: str, search_dir: Path) -> bool:
     """Return True if script_name appears in any .md file under search_dir.
 
@@ -117,29 +159,10 @@ def is_referenced(script_name: str, search_dir: Path) -> bool:
         ...     is_referenced("foo.py", p)
         False
     """
-    script_ref_re = re.compile(
-        rf"(?<![{_SCRIPT_BOUNDARY_CHARS}]){re.escape(script_name)}(?![{_SCRIPT_BOUNDARY_CHARS}])"
-    )
-    for dirpath, dirs, filenames in os.walk(search_dir):
-        depth = len(Path(dirpath).relative_to(search_dir).parts)
-        if depth >= 10:
-            dirs.clear()  # don't recurse deeper
-        for fn in filenames:
-            if not fn.endswith(".md"):
-                continue
-            md_path = Path(dirpath) / fn
-            try:
-                if md_path.stat().st_size > _MAX_FILE_SIZE:
-                    continue
-                text = md_path.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            if script_ref_re.search(text):
-                return True
-    return False
+    return not _unreferenced([script_name], search_dir)
 
 
-def find_orphans(plugins_dir: Path) -> list[OrphanFinding]:
+def find_orphans(plugins_dir: Path, unreadable: list[str] | None = None) -> list[OrphanFinding]:
     """Return all bin/ scripts not referenced in any plugin's .md files.
 
     Searches the entire plugins tree (not just the owning plugin) so that
@@ -147,15 +170,18 @@ def find_orphans(plugins_dir: Path) -> list[OrphanFinding]:
 
     Args:
         plugins_dir: Root directory containing plugin subdirectories.
+        unreadable: Receives one entry per .md file that cannot be read; complete whenever an orphan is returned.
 
     Returns:
         List of OrphanFinding objects (empty when all scripts are referenced).
     """
-    orphans: list[OrphanFinding] = []
-    for plugin, script, full_path in iter_bin_scripts(plugins_dir):
-        if not is_referenced(script, plugins_dir):
-            orphans.append(OrphanFinding(script_path=full_path, plugin=plugin, script=script))
-    return orphans
+    scripts = iter_bin_scripts(plugins_dir)
+    missing = _unreferenced((script for _, script, _ in scripts), plugins_dir, unreadable)
+    return [
+        OrphanFinding(script_path=full_path, plugin=plugin, script=script)
+        for plugin, script, full_path in scripts
+        if script in missing
+    ]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -187,8 +213,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {args.plugins_dir!r} is not a directory", file=sys.stderr)
         return 2
 
-    orphans = find_orphans(plugins_dir)
+    unreadable: list[str] = []
+    orphans = find_orphans(plugins_dir, unreadable)
     if orphans:
+        for entry in unreadable:
+            print(f"WARN 32d: {entry}\n  hint: make it readable first; it may reference a script listed below")
         for o in orphans:
             print(
                 f"WARN 32d: {o.script_path}"

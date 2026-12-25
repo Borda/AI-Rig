@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 import pytest
 from _codex_stream import completed_stream
@@ -591,19 +592,17 @@ class TestDiffImpact:
         assert script_run_codex._git_porcelain_status(tmp_path) == {}
         assert commands == [["git", "-C", str(tmp_path), "status", "--porcelain=v1", "-z", "--untracked-files=all"]]
 
-    def test_git_status_failure_rejects_admission(
-        self, script_run_codex: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
+    @mock.patch.object(
+        subprocess,
+        "run",
+        autospec=True,
+        return_value=subprocess.CompletedProcess([], 1, stdout="", stderr="fixture failure"),
+    )
+    def test_git_status_failure_rejects_admission(self, mock_run, script_run_codex: Any, tmp_path: Path) -> None:
         """Git-status failures cannot be treated as a clean worktree.
 
         A faked git exits non-zero. The failure must raise instead of reading as a clean tree.
         """
-        monkeypatch.setattr(
-            script_run_codex.subprocess,
-            "run",
-            lambda *_args, **_kwargs: SimpleNamespace(returncode=1, stdout="", stderr="fixture failure"),
-        )
-
         with pytest.raises(ValueError, match="could not verify worktree cleanliness"):
             script_run_codex._git_porcelain_status(tmp_path)
 

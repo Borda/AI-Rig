@@ -24,6 +24,7 @@ import build_blueprint_manifest as bbm
 import pytest
 from _audit_harness import AuditEnv, install
 from _grant_repo import make_repo
+from _limits import HANG_LIMIT
 
 DISPATCH_HOOK = "allow-dispatch.js"
 SENTINEL_HOOK = "sentinel-read-allow.js"
@@ -139,7 +140,7 @@ class TestAuditRoundTrip:
             capture_output=True,
             text=True,
             env=env.env(),
-            timeout=30,
+            timeout=HANG_LIMIT,
             check=False,
         )
         assert verified.returncode == 0, verified.stderr
@@ -218,7 +219,12 @@ class TestEffectiveVerdict:
             f"process.stdout.write(JSON.stringify(m.evaluate({json.dumps(payload)})));"
         )
         result = subprocess.run(
-            ["node", "-e", script], capture_output=True, encoding="utf-8", timeout=30, check=False, env=env.env()
+            ["node", "-e", script],
+            capture_output=True,
+            encoding="utf-8",
+            timeout=HANG_LIMIT,
+            check=False,
+            env=env.env(),
         )
         assert result.returncode == 0, result.stderr
         verdict = json.loads(result.stdout)
@@ -388,7 +394,7 @@ class TestLaneIsolation:
             first_byte = proc.stdout.read(1)
             shape_finished_at_first_byte = finished.exists()
             release.write_text("go", encoding="utf-8")
-            proc.wait(timeout=30)
+            proc.wait(timeout=HANG_LIMIT)
         assert first_byte == b"{"
         assert not shape_finished_at_first_byte, "the allow must be written while the shape lane is still running"
         assert finished.exists(), "the shape lane must still have been evaluated after the allow"

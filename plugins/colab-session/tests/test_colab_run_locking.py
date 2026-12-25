@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import subprocess
 import sys
 import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import colab_run
@@ -27,10 +28,12 @@ from _colab_fakes import (
     METRIC_CMD,
     PROFILE_CMD,
     SETUP_CMD,
-    T4_ENV,
     Harness,
     Killed,
     Outcome,
+    deploy_end_unseen,
+    fail_local_file,
+    set_baseline,
 )
 
 _METRIC = ("job", "--kind", "metric", "--command", METRIC_CMD)
@@ -62,67 +65,74 @@ class _Busy(colab_run.ColabError):
     """The run lock a test tries is held by another process."""
 
 
+def _wait_for_run_lock(folder: Path) -> None:
+    """Take the run lock a killed process held; its release can lag on some systems, so the wait is bounded."""
+    give_up = time.monotonic() + 60
+    while True:
+        try:
+            with colab_run._run_lock(folder, "job", _Busy):
+                return
+        except _Busy:
+            assert time.monotonic() < give_up, "the killed process's run lock was never released"
+            time.sleep(0.1)
+
+
+@pytest.fixture
+def lock_holder(ready: Harness) -> Iterator[subprocess.Popen[bytes]]:
+    """Return another process that holds the demo run's lock until it is killed, at the latest at teardown."""
+    with subprocess.Popen(
+        [sys.executable, "-I", "-c", _HOLD_RUN_LOCK, str(Path(colab_run.__file__).parent), str(_run_dir(ready))],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    ) as child:
+        try:
+            assert child.stdout is not None
+            assert child.stdout.readline().strip() == b"held"
+            yield child
+        finally:
+            child.kill()
+            child.wait(timeout=60)
+
+
 class TestOneLiveCall:
     """Only the live call holding the run's OS lock works on the run; a second call is held back at once."""
 
-    def test_orphan_scan_leaves_record_while_other_process_holds_lock(self, ready: Harness) -> None:
+    def test_orphan_scan_leaves_record_while_other_process_holds_lock(
+        self, ready: Harness, lock_holder: subprocess.Popen[bytes]
+    ) -> None:
         """A counting scan reports the holding until it can lock the run and archive the record."""
         ready.fake.assignments.clear()
         path = _run_dir(ready).parent / "registry" / "airig-demo-1.json"
         before = path.read_bytes()
-        with subprocess.Popen(
-            [sys.executable, "-I", "-c", _HOLD_RUN_LOCK, str(Path(colab_run.__file__).parent), str(_run_dir(ready))],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-        ) as child:
-            try:
-                assert child.stdout is not None
-                assert child.stdout.readline().strip() == b"held"
-                outcome = ready.call("orphans")
-                assert path.read_bytes() == before
-                assert any(line.startswith(("LIVE=", "ORPHAN=", "PENDING=")) for line in outcome.lines), outcome.text
-            finally:
-                child.kill()
-                child.wait(timeout=60)
+        outcome = ready.call("orphans")
+        assert path.read_bytes() == before
+        assert any(line.startswith(("LIVE=", "ORPHAN=", "PENDING=")) for line in outcome.lines), outcome.text
+        lock_holder.kill()
+        lock_holder.wait(timeout=60)
+        _wait_for_run_lock(_run_dir(ready))
         outcome = ready.call("orphans")
         assert outcome.value("ORPHANS") == "0", outcome.text
         assert not path.exists()
         assert (path.parent / "closed" / path.name).is_file()
 
-    def test_second_process_held_back_until_first_killed(self, ready: Harness) -> None:
+    def test_second_process_held_back_until_first_killed(
+        self, ready: Harness, lock_holder: subprocess.Popen[bytes]
+    ) -> None:
         """A call is held back while another process holds the run, and goes ahead once that process is killed.
 
         The child is killed outright, so it runs no cleanup: only the operating system's release of its lock lets the
         next call in. No process ID, host name or age is consulted. The lock function is checked directly too, since
         that is the part that differs on native Windows (``msvcrt``).
         """
-        child = subprocess.Popen(
-            [sys.executable, "-I", "-c", _HOLD_RUN_LOCK, str(Path(colab_run.__file__).parent), str(_run_dir(ready))],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            text=True,
-        )
-        try:
-            assert child.stdout is not None
-            assert child.stdout.readline().strip() == "held"
-            with pytest.raises(_Busy) as busy, colab_run._run_lock(_run_dir(ready), "job", _Busy):
-                pass
-            held_back = ready.call(*_METRIC)
-        finally:
-            child.kill()
-            child.wait(timeout=60)
+        with pytest.raises(_Busy) as busy, colab_run._run_lock(_run_dir(ready), "job", _Busy):
+            pass
+        held_back = ready.call(*_METRIC)
+        lock_holder.kill()
+        lock_holder.wait(timeout=60)
         assert str(busy.value) == "call:batch"
         assert (held_back.code, held_back.value("HOLDER")) == (3, "call:batch"), held_back.text
         assert ready.fake.commands("stop") == []
-        # A killed process's lock can take a moment to be released on some systems; the wait is bounded.
-        give_up = time.monotonic() + 10
-        while True:
-            try:
-                with colab_run._run_lock(_run_dir(ready), "job", _Busy):
-                    break
-            except _Busy:
-                assert time.monotonic() < give_up, "the killed process's run lock was never released"
-                time.sleep(0.1)
+        _wait_for_run_lock(_run_dir(ready))
         done = ready.call(*_METRIC)
         assert done.code == 0, done.text
 
@@ -251,11 +261,14 @@ class TestRemoteWorkLease:
         assert _lease(ready) is None
 
     @pytest.mark.parametrize(
-        ("mode", "seam"),
-        [pytest.param("ok", "consume", id="delivered"), pytest.param("runner-failed", "abandon", id="abandoned")],
+        ("mode", "module", "removal"),
+        [
+            pytest.param("ok", colab_job, "_drop_lease", id="delivered"),
+            pytest.param("runner-failed", colab_harvest, "_drop_job_lease", id="abandoned"),
+        ],
     )
     def test_outcome_written_before_lease_removed(
-        self, ready: Harness, monkeypatch: pytest.MonkeyPatch, mode: str, seam: str
+        self, ready: Harness, monkeypatch: pytest.MonkeyPatch, mode: str, module: ModuleType, removal: str
     ) -> None:
         """A call killed while it removes a job's lease has already written the job's outcome.
 
@@ -268,13 +281,10 @@ class TestRemoteWorkLease:
             """Die at the lease removal."""
             raise Killed("killed while removing the lease")
 
-        if seam == "consume":
-            monkeypatch.setattr(colab_job, "_drop_lease", die)
-        else:
-            monkeypatch.setattr(colab_harvest, "_drop_job_lease", die)
-        with pytest.raises(Killed):
-            ready.call(*_METRIC)
-        monkeypatch.undo()
+        with monkeypatch.context() as patched:
+            patched.setattr(module, removal, die)
+            with pytest.raises(Killed):
+                ready.call(*_METRIC)
         assert ready.block()["outstanding"] is None
         assert _lease(ready) is not None
         ready.fake.job_mode = "ok"
@@ -326,17 +336,9 @@ class TestRemoteWorkLease:
 
     def test_cell_never_started_abandons_job(self, ready: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
         """A job whose cell could not even be staged is abandoned with its lease, so the next call submits it."""
-        cli_file = colab_remote._cli_file
-
-        def fail_job_cell(root: Path, name: str) -> contextlib.AbstractContextManager[Any]:
-            """Fail staging the job cell; stage everything else."""
-            if name.startswith("job-"):
-                raise OSError(28, "No space left on device")
-            return cli_file(root, name)
-
-        monkeypatch.setattr(colab_remote, "_cli_file", fail_job_cell)
-        failed = ready.call(*_METRIC)
-        monkeypatch.undo()
+        with monkeypatch.context() as patched:
+            fail_local_file(patched, "job-")
+            failed = ready.call(*_METRIC)
         assert (failed.code, failed.value("ERROR")) == (1, "os"), failed.text
         assert (ready.block()["outstanding"], _lease(ready)) == (None, None)
         assert ready.call(*_METRIC).code == 0
@@ -394,9 +396,7 @@ class TestApprovalUnderLock:
 class TestTreeClaimsAcrossDeploy:
     """A deploy that may have replaced the tree voids what was claimed about it, recorded or not."""
 
-    def test_unrecorded_deploy_voids_finished_setup_job(
-        self, harness: Harness, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_unrecorded_deploy_voids_finished_setup_job(self, harness: Harness) -> None:
         """A setup that finished before a deploy whose end was not seen never marks the replaced tree.
 
         Before, the outstanding setup job survived the unrecorded deploy, and the setup retry harvested it and marked
@@ -408,16 +408,8 @@ class TestTreeClaimsAcrossDeploy:
         assert first.code == 3, first.text
         harness.fake.finish_pending()
         harness.fake.job_mode = "ok"
-        deploy = harness.fake._deploy
-
-        def deploy_then_time_out(args: dict) -> colab_run.CliResult:
-            """Deploy for real, then lose the client before it sees the cell end."""
-            deploy(args)
-            return colab_run.CliResult(-9, "", "", timed_out=True)
-
-        monkeypatch.setattr(harness.fake, "_deploy", deploy_then_time_out)
-        lost = harness.call("sync")
-        monkeypatch.setattr(harness.fake, "_deploy", deploy)
+        with deploy_end_unseen(harness):
+            lost = harness.call("sync")
         assert (lost.code, lost.value("COLAB_FAIL")) == (4, "transport"), lost.text
         assert (harness.block()["outstanding"], harness.block()["setup_snapshot"]) == (None, None)
         again = harness.call("setup", "--command", SETUP_CMD)
@@ -451,33 +443,45 @@ class TestTreeClaimsAcrossDeploy:
         assert harness.block()["setup_snapshot"] is None
 
 
+def _owe_limit_stop(harness: Harness) -> None:
+    """Leave a batch whose job is still running when the approved minutes are used up."""
+    harness.approve("--max-runtime-minutes", "5")
+    harness.fake.job_mode = "pending"
+    assert harness.call(*_PROFILE).code == 3
+    harness.clock.now += 301
+
+
+def _owe_environment_stop(harness: Harness) -> None:
+    """Approve a batch whose allocated hardware will differ from the baseline."""
+    set_baseline(harness, accelerator="L4")
+    harness.approve()
+
+
 class TestOwedStop:
     """A stop the helper owes is recorded before it is sent and never waits on a result that cannot be saved."""
 
     @pytest.mark.parametrize(
-        ("approve", "fail", "marker"),
+        ("owe_stop", "fail", "marker", "action"),
         [
-            pytest.param(("--max-runtime-minutes", "5"), "limit", "QUESTION", id="limit"),
-            pytest.param((), None, "ENV_CHANGED", id="environment-changed"),
+            pytest.param(_owe_limit_stop, "limit", "QUESTION", "ask", id="limit"),
+            pytest.param(_owe_environment_stop, None, "ENV_CHANGED", "report-and-stop", id="environment-changed"),
         ],
     )
     def test_batch_stop_killed_after_release_resumes_same_outcome(
-        self, harness: Harness, monkeypatch: pytest.MonkeyPatch, approve: tuple[str, ...], fail: str | None, marker: str
+        self,
+        harness: Harness,
+        monkeypatch: pytest.MonkeyPatch,
+        owe_stop: Callable[[Harness], None],
+        fail: str | None,
+        marker: str,
+        action: str,
     ) -> None:
         """A batch killed right after a limit or environment stop released its runtime reports that same outcome.
 
         Before, the step stopped the runtime before the batch recorded its outcome, so the resumed call found the
         runtime gone and reported ``runtime-lost`` instead.
         """
-        if fail is None:
-            result = harness.root / "baseline.json"
-            result.write_text(json.dumps({"schema": 1, "env": {**T4_ENV, "accelerator": "L4"}}), encoding="utf-8")
-            harness.call("state", "fingerprint", "set", "--from-result", str(result))
-        harness.approve(*approve)
-        if fail == "limit":
-            harness.fake.job_mode = "pending"
-            assert harness.call(*_PROFILE).code == 3
-            harness.clock.now += 301
+        owe_stop(harness)
         forget = colab_release._forget_runtime
 
         def forget_then_die(*args: object, **kwargs: object) -> None:
@@ -494,26 +498,9 @@ class TestOwedStop:
         assert resumed.values("STEP") == ["release"], resumed.text
         assert resumed.value("COLAB_FAIL") == fail
         assert resumed.value(marker) is not None, resumed.text
-        assert resumed.value("NEXT") == ("ask" if fail == "limit" else "report-and-stop")
+        assert resumed.value("NEXT") == action
         # The killed call's stop took effect; the resumed call's counting listing proves nothing is held any more.
         assert resumed.lines[-1] == "RELEASE=none-held"
-
-    @pytest.mark.parametrize("step", [pytest.param(_GUARD, id="other-job"), pytest.param(("sync",), id="sync")])
-    def test_limit_stop_sent_when_result_cannot_be_saved(self, ready: Harness, step: tuple[str, ...]) -> None:
-        """A limit stop goes ahead when another job's finished result cannot be downloaded, naming it ``UNSAVED=``.
-
-        Before, the download error escaped the stop: every retry failed before stopping and the runtime billed on.
-        """
-        ready.fake.job_mode = "pending"
-        metric = ready.call(*_METRIC)
-        ready.fake.finish_pending()
-        ready.fake.failing_downloads = {"run1.err"}
-        ready.clock.now += 121 * 60
-        outcome = ready.call(*step)
-        assert (outcome.code, outcome.value("COLAB_FAIL")) == (4, "limit"), outcome.text
-        assert outcome.value("UNSAVED") == f"job:{metric.value('JOB')}"
-        assert outcome.lines[-1] == "RELEASE=verified"
-        assert ready.fake.assignments == {}
 
     def test_save_waits_for_another_jobs_logs_then_stops_naming_job(
         self, harness: Harness, monkeypatch: pytest.MonkeyPatch
@@ -612,6 +599,22 @@ class TestHolderName:
         assert (outcome.code, outcome.value("HOLDER")) == (3, shown), outcome.text
 
 
+def _leave_registry_entry(harness: Harness) -> Path:
+    """Leave an unreadable registry entry of the run; return its path."""
+    path = _run_dir(harness).parent / "registry" / "airig-demo-1.json"
+    path.parent.mkdir()
+    path.write_text("broken record", encoding="utf-8")
+    return path
+
+
+def _leave_lease(harness: Harness) -> Path:
+    """Leave an expired deploy lease of the run; return its path."""
+    path = _run_dir(harness) / "runtime.lock"
+    lease = {"holder": "sync", "deadline": harness.clock.now - 1, "token": "test", "schema": 1}
+    path.write_text(json.dumps(lease), encoding="utf-8")
+    return path
+
+
 class TestRunBinding:
     """Gated calls bind one state file and use one lease for its run."""
 
@@ -665,17 +668,21 @@ class TestRunBinding:
         assert harness.block()["run"] == "demo"
         assert len(harness.fake.commands("new")) == 1
 
-    @pytest.mark.parametrize("step", [pytest.param(("down",), id="down"), pytest.param(("orphans",), id="orphans")])
-    def test_unbound_cleanup_reports_bound_runtime(self, ready: Harness, step: tuple[str, ...]) -> None:
+    @pytest.mark.parametrize(
+        ("step", "code", "release"),
+        [pytest.param("down", 4, "unverified", id="down"), pytest.param("orphans", 0, None, id="orphans")],
+    )
+    def test_unbound_cleanup_reports_bound_runtime(
+        self, ready: Harness, step: str, code: int, release: str | None
+    ) -> None:
         """An unbound file can inspect a holding and receives a manual stop command."""
         other = ready.state_path.with_name("unbound.json")
         other.write_text("{}", encoding="utf-8")
-        scanned = ready.call(*step, "--state-file", str(other))
+        scanned = ready.call(step, "--state-file", str(other))
         assert scanned.value("ORPHAN") == (
             f"airig-demo-1 endpoint=gpu-t4-s-ep1 stop={colab_run.CLI_COMMAND} stop -s gpu-t4-s-ep1"
         ), scanned.text
-        expected = (4, "unverified") if step == ("down",) else (0, None)
-        assert (scanned.code, scanned.value("RELEASE")) == expected, scanned.text
+        assert (scanned.code, scanned.value("RELEASE")) == (code, release), scanned.text
         assert scanned.value("REFUSED") is None
         assert ready.fake.commands("stop") == []
         assert other.read_text(encoding="utf-8") == "{}"
@@ -738,19 +745,16 @@ class TestRunBinding:
         assert harness.lock_path.exists()
         assert harness.fake.commands("stop") == []
 
-    @pytest.mark.parametrize("holding", ["entry", "lease"])
-    def test_missing_owner_file_cannot_rebind_while_held(self, harness: Harness, holding: str) -> None:
+    @pytest.mark.parametrize(
+        "leave_holding", [pytest.param(_leave_registry_entry, id="entry"), pytest.param(_leave_lease, id="lease")]
+    )
+    def test_missing_owner_file_cannot_rebind_while_held(
+        self, harness: Harness, leave_holding: Callable[[Harness], Path]
+    ) -> None:
         """A remaining entry or lease keeps ownership pinned even if the state file is gone."""
         harness.approve()
         harness.state_path.unlink()
-        if holding == "entry":
-            path = _run_dir(harness).parent / "registry" / "airig-demo-1.json"
-            path.parent.mkdir()
-            path.write_text("broken record", encoding="utf-8")
-        else:
-            path = _run_dir(harness) / "runtime.lock"
-            lease = {"holder": "sync", "deadline": harness.clock.now - 1, "token": "test", "schema": 1}
-            path.write_text(json.dumps(lease), encoding="utf-8")
+        path = leave_holding(harness)
         original = path.read_bytes()
         other = harness.state_path.with_name("new.json")
         outcome = harness.call(*_REQUEST, "--state-file", str(other))
@@ -761,45 +765,57 @@ class TestRunBinding:
         assert harness.fake.calls == []
 
 
-@pytest.mark.parametrize("step", [pytest.param(_METRIC, id="own"), pytest.param(_GUARD, id="other")])
+def _fail_log_write(_ready: Harness, _job: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail while preparing the local error log download."""
+    fail_local_file(monkeypatch, "run1.err")
+
+
+def _nest_result_too_deep(ready: Harness, job: str, _monkeypatch: pytest.MonkeyPatch) -> None:
+    """Leave a result file nested deeper than the parser can read."""
+    ready.fake.remote[f"/content/airig/demo/jobs/{job}/result.json"] = b"[" * 5000
+
+
+def _fail_log_download(ready: Harness, _job: str, _monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let Colab refuse the error log download."""
+    ready.fake.failing_downloads = {"run1.err"}
+
+
+def _remove_remote_log(ready: Harness, job: str, _monkeypatch: pytest.MonkeyPatch) -> None:
+    """Leave a finished result whose output log never reached the VM folder."""
+    del ready.fake.remote[f"/content/airig/demo/jobs/{job}/logs/run1.out"]
+
+
 @pytest.mark.parametrize(
-    "failure",
+    "step", [pytest.param(_METRIC, id="own"), pytest.param(_GUARD, id="other"), pytest.param(("sync",), id="sync")]
+)
+@pytest.mark.parametrize(
+    "fail",
     [
-        pytest.param("disk", id="os-error"),
-        pytest.param("deep", id="recursion"),
-        pytest.param("transport", id="transport"),
-        pytest.param("missing", id="missing-log"),
+        pytest.param(_fail_log_write, id="os-error"),
+        pytest.param(_nest_result_too_deep, id="recursion"),
+        pytest.param(_fail_log_download, id="transport"),
+        pytest.param(_remove_remote_log, id="missing-log"),
     ],
 )
 def test_result_failure_does_not_skip_limit_stop(
-    ready: Harness, monkeypatch: pytest.MonkeyPatch, step: tuple[str, ...], failure: str
+    ready: Harness,
+    monkeypatch: pytest.MonkeyPatch,
+    step: tuple[str, ...],
+    fail: Callable[[Harness, str, pytest.MonkeyPatch], None],
 ) -> None:
-    """A result which cannot be saved is named, and the stop still reaches Colab."""
+    """A result which cannot be saved is named, and the stop still reaches Colab.
+
+    Before, the download error escaped the stop: every retry failed before stopping and the runtime billed on.
+    """
     ready.fake.job_mode = "pending"
     waiting = ready.call(*_METRIC)
     ready.fake.finish_pending()
     ready.clock.now += 121 * 60
-    if failure == "disk":
-        cli_file = colab_remote._cli_file
-
-        def fail_log(root: Path, label: str) -> Any:
-            """Fail while preparing the local error log download."""
-            if label == "run1.err":
-                raise OSError("disk full")
-            return cli_file(root, label)
-
-        monkeypatch.setattr(colab_remote, "_cli_file", fail_log)
-    elif failure == "deep":
-        job = waiting.value("JOB")
-        ready.fake.remote[f"/content/airig/demo/jobs/{job}/result.json"] = b"[" * 5000
-    elif failure == "transport":
-        ready.fake.failing_downloads = {"run1.err"}
-    else:
-        job = waiting.value("JOB")
-        del ready.fake.remote[f"/content/airig/demo/jobs/{job}/logs/run1.out"]
+    fail(ready, waiting.value("JOB") or "", monkeypatch)
     done = ready.call(*step)
     assert ready.fake.commands("stop") == [["stop", "-s", "gpu-t4-s-ep1"]], done.text
-    assert (done.code, done.value("COLAB_FAIL"), done.value("RELEASE")) == (4, "limit", "verified"), done.text
+    assert ready.fake.assignments == {}
+    assert (done.code, done.value("COLAB_FAIL"), done.lines[-1]) == (4, "limit", "RELEASE=verified"), done.text
     assert done.value("UNSAVED") == f"job:{waiting.value('JOB')}", done.text
 
 

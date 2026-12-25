@@ -13,8 +13,8 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 EXEC_ARGS='<EXEC_PATH>'
 case "$EXEC_ARGS" in *'<'*'>'*) echo "! BLOCKED — <EXEC_PATH> not substituted (empty = auto-detect)"; exit 1;; esac
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-RUN_DIR=$(python -I "$PLUGIN_ROOT/bin/make_run_dir.py" .reports/distill 2>/dev/null || echo ".reports/distill/$(date -u +%Y-%m-%dT%H-%M-%SZ)")  # timeout: 5000
-mkdir -p "$RUN_DIR"  # timeout: 5000
+RUN_DIR=$(python -I "$PLUGIN_ROOT/bin/make_run_dir.py" .reports/distill)  # timeout: 5000
+[ -n "$RUN_DIR" ] || { echo "! BLOCKED — make_run_dir.py returned no run dir"; exit 1; }
 [ -d "plugins/" ] && _SCAN_DIR="plugins/" || _SCAN_DIR=".claude/"
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/distill-exec-run-dir-${CSID}" "$RUN_DIR" || exit $?
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/distill-exec-scan-dir-${CSID}" "$_SCAN_DIR" || exit $?

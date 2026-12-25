@@ -12,6 +12,7 @@ import functools
 import json
 import subprocess
 import sys
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -1035,6 +1036,59 @@ class TestFastNativeAssembly:
         result = _assemble(run, home)
         assert result.returncode != 0
         assert "review-inspection-dispatch-interrupted" in result.stderr
+
+
+@pytest.fixture(scope="module")
+def replay_with_spawn(tmp_path_factory: pytest.TempPathFactory) -> Callable[[str, Callable[[str], str]], bool]:
+    """Assemble one valid wave and return a replay of its schedule with one extra spawn at the end of the history.
+
+    The replay takes the host's tool name and a function that turns the first planned task name into the extra one. It
+    changes only a copy of the parent rows, so every case sees the same assembled wave.
+    """
+    run, home, _ = _five_role_wave(tmp_path_factory.mktemp("recorded-wave"), active_limit=4)
+    assembled = _assemble(run, home)
+    assert assembled.returncode == 0, assembled.stderr
+    validator = load_module_registered("unrecorded_attempt_prepare", HELPER).validator
+    manifest = json.loads((run / "specialist-manifest.json").read_bytes())
+    plan = json.loads((run / "inspection-plan.json").read_bytes())
+    contexts = {entry["role_id"]: run / entry["context_path"] for entry in plan["contexts"]}
+    recorded = read_jsonl(home / "sessions/rollout-parent.jsonl")
+
+    def replay(tool: str, rename: Callable[[str], str]) -> bool:
+        launch = next(row for row in recorded if row.get("payload", {}).get("name") == "spawn_agent")
+        extra = copy.deepcopy(launch)
+        arguments = json.loads(extra["payload"]["arguments"])
+        arguments["task_name"] = rename(arguments["task_name"])
+        extra["payload"].update(name=tool, call_id="extra-spawn", arguments=json.dumps(arguments))
+        rows = [*copy.deepcopy(recorded), extra]
+        return validator._validate_native_schedule(
+            run, manifest, manifest["passes"], rows, contexts, home, "parent", PLUGIN_ROOT / "roles"
+        )
+
+    return replay
+
+
+class TestUnrecordedAttempt:
+    """The manifest must record every spawn of a planned role, because a hidden attempt escapes capacity and review."""
+
+    @pytest.mark.parametrize("tool", ["spawn_agent", "collaboration.spawn_agent"])
+    @pytest.mark.parametrize("attempt", ["_a2", "_a10"])
+    def test_rejects_spawn_of_planned_role_missing_from_manifest(
+        self, replay_with_spawn: Callable[[str, Callable[[str], str]], bool], tool: str, attempt: str
+    ) -> None:
+        """A later attempt number for a planned role is refused when the manifest holds only the first attempt.
+
+        The parent history shows one more spawn of the same role and context than the manifest admits to. Skipping that
+        row would let a run drop an unwanted reviewer answer and present the remaining one as the only attempt.
+        """
+        with pytest.raises(SystemExit, match=r"^review-inspection-unrecorded-attempt$"):
+            replay_with_spawn(tool, lambda name: name.rsplit("_a", 1)[0] + attempt)
+
+    def test_ignores_spawn_of_an_unrelated_task(
+        self, replay_with_spawn: Callable[[str, Callable[[str], str]], bool]
+    ) -> None:
+        """A spawn whose task name belongs to no planned role is other parent work and leaves the schedule valid."""
+        assert replay_with_spawn("spawn_agent", lambda name: "summarize_a2") is False
 
 
 class TestCapacityRefusal:

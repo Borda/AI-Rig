@@ -49,13 +49,13 @@ _BIN_DIR = str(Path(__file__).resolve().parent)
 if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
+from _sentinel_io import physical_path  # noqa: E402  # sibling bin/ module; the shell's reading of ``link/..``
 from codemap_scan import (  # noqa: E402
     _git_diff_files,
     derive_module_from_path,
     derive_modules_from_diff,
     is_valid_module,
 )
-from dev_invocation_input import resolve_shell_directory  # noqa: E402
 from dev_run_dir import _refuse_foreign_destination  # noqa: E402
 from run_pytest_short import within_run_directory  # noqa: E402  # same output-path fence as --log/--record-dir
 
@@ -237,7 +237,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         # tempfile normalizes its directory lexically. Resolve links before any parent segments, keeping the leaf.
         output = Path(args.out_json)
-        output = resolve_shell_directory(output.parent) / output.name
+        output = physical_path(output.parent) / output.name
         if not within_run_directory(str(output)):
             print(f"build_codemap_batch: output path outside the run directory: {args.out_json}", file=sys.stderr)
             return 1

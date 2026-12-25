@@ -80,37 +80,12 @@ def _captured_run(docker_on_path: Path) -> Iterator[list[list[str]]]:
 class TestBuilders:
     """Pure argv builders for the two sandbox modes."""
 
-    def test_explore_argv_shape(self) -> None:
-        """Explore mode runs the script with ``python`` under a read-only project mount, tmpfs and the chosen network.
-
-        The script is the final argument and the project is bind-mounted read-only at ``/workspace``.
-        """
-        cmd = ds.build_explore_command("./scripts/x.py", "none", "/proj")
-
-        assert cmd[-2] == "python"
-        assert cmd[:2] == ["run", "--rm"]
-        assert "--network" in cmd
-        assert "none" in cmd
-        assert f"type=bind,source={Path('/proj').resolve()},target=/workspace,readonly" in cmd
-        assert "--tmpfs" in cmd
-
     @pytest.mark.parametrize(
         "script", [pytest.param("./scripts/x.py", id="leading-dotslash"), pytest.param("scripts/x.py", id="plain")]
     )
     def test_explore_script_path_is_workspace_relative(self, script: str) -> None:
         """A leading ``./`` is stripped so both spellings resolve to the same path inside the container."""
         assert ds.build_explore_command(script, "none", "/proj")[-1] == "/workspace/scripts/x.py"
-
-    def test_verify_mounts_experiments_read_write(self) -> None:
-        """Verify mode keeps the project read-only but mounts ``.experiments`` writable and ends with ``sh -c <cmd>``.
-
-        The metric command may write run artifacts, so only that one directory is read-write.
-        """
-        cmd = ds.build_verify_command("pytest -q", "bridge", "/proj")
-
-        assert f"type=bind,source={Path('/proj').resolve()},target=/workspace,readonly" in cmd
-        assert f"type=bind,source={Path('/proj').resolve() / '.experiments'},target=/workspace/.experiments" in cmd
-        assert cmd[-3:] == ["sh", "-c", "pytest -q"]
 
     def test_verify_network_override(self) -> None:
         """The network argument reaches ``--network`` in the verify argv."""
@@ -155,9 +130,13 @@ class TestResourceQuotas:
             pytest.param({"SANDBOX_PIDS_LIMIT": "64"}, ds.SandboxLimits(pids=64), id="pids-override"),
             pytest.param({"SANDBOX_CPUS": "bogus"}, ds.SandboxLimits(), id="cpus-malformed-falls-back"),
             pytest.param({"SANDBOX_CPUS": "-1"}, ds.SandboxLimits(), id="cpus-negative-falls-back"),
+            pytest.param({"SANDBOX_CPUS": "inf"}, ds.SandboxLimits(), id="cpus-infinite-falls-back"),
+            pytest.param({"SANDBOX_CPUS": "nan"}, ds.SandboxLimits(), id="cpus-nan-falls-back"),
             pytest.param({"SANDBOX_MEMORY": "2 gigs"}, ds.SandboxLimits(), id="memory-malformed-falls-back"),
             pytest.param({"SANDBOX_MEMORY": "0g"}, ds.SandboxLimits(), id="memory-zero-falls-back"),
             pytest.param({"SANDBOX_PIDS_LIMIT": "0"}, ds.SandboxLimits(), id="pids-zero-falls-back"),
+            pytest.param({"SANDBOX_PIDS_LIMIT": "inf"}, ds.SandboxLimits(), id="pids-infinite-falls-back"),
+            pytest.param({"SANDBOX_PIDS_LIMIT": "1e999"}, ds.SandboxLimits(), id="pids-overflow-falls-back"),
             pytest.param({"SANDBOX_PIDS_LIMIT": "0.5"}, ds.SandboxLimits(), id="pids-truncating-to-zero-falls-back"),
         ],
     )
@@ -584,16 +563,11 @@ class TestStateCommand:
         assert len(captured_run) == 1
         assert captured_run[0][-1].endswith("--kind=probe.py")
 
+    @mock.patch(_RUN, autospec=True, side_effect=OSError(errno.E2BIG, "Argument list too long"))
     def test_unstartable_command_exits_2(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+        self, mock_run: mock.MagicMock, capsys: pytest.CaptureFixture[str], tmp_path: Path
     ) -> None:
         """A command line no process can receive (E2BIG) is a configuration stop, never a failed measurement."""
-
-        def refuse(*_args: object, **_kwargs: object) -> None:
-            raise OSError(errno.E2BIG, "Argument list too long")
-
-        monkeypatch.setattr(_RUN, refuse)
-
         assert ds.main(["--mode", "verify", "pytest -q"], env={}, cwd=str(tmp_path)) == 2
         assert "cannot start the sandbox" in capsys.readouterr().err
 

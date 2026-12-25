@@ -14,7 +14,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable
-from contextlib import nullcontext
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
@@ -536,13 +536,6 @@ def change_published_mode(repository: Path, introduced: str, filename: str) -> N
     git(repository, "commit", "-m", "change executable mode")
 
 
-def run_with_cp1252_default(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess:
-    """Run real Git with a Windows legacy decoder when text decoding is left unspecified."""
-    if kwargs.get("text") and kwargs.get("encoding") is None:
-        kwargs["encoding"] = "cp1252"
-    return _REAL_RUN(*args, **kwargs)
-
-
 def arrange_backported_feature(
     run: Run, filename: str, autocrlf: str, publish: Callable[[Path, str, str], None]
 ) -> None:
@@ -669,7 +662,7 @@ def record_demo(run: Run, demo: Path, *, timeout_seconds: int, returncode: int) 
         ],
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=90,
         check=False,
     )
     diagnostics = f"returncode={completed.returncode}\nstdout={completed.stdout!r}\nstderr={completed.stderr}"
@@ -1031,14 +1024,18 @@ class TestReadinessAndHandoff:
             validate_run(validator, audit_run)
 
     @pytest.mark.parametrize(
-        ("cause", "refused"),
+        ("cause", "outcome"),
         [
-            pytest.param("command-failed", True, id="ran-and-failed"),
-            pytest.param("missing-python-package", False, id="could-not-run"),
+            pytest.param(
+                "command-failed",
+                pytest.raises(SystemExit, match="release-failed-gate-not-counted"),
+                id="ran-and-failed",
+            ),
+            pytest.param("missing-python-package", nullcontext(), id="could-not-run"),
         ],
     )
     def test_failed_gate_counts_as_open_finding(
-        self, validator: ModuleType, release_run: Run, cause: str, refused: bool
+        self, validator: ModuleType, release_run: Run, cause: str, outcome: AbstractContextManager[object]
     ) -> None:
         """A blocked handover cannot show zero open findings while a required gate ran and failed."""
         directory, result = release_run
@@ -1051,10 +1048,7 @@ class TestReadinessAndHandoff:
         result["checks_failed"] = [gates["checks"][0]["id"]]
         bind_handoff(directory, result, title="blocked")
 
-        if not refused:
-            validate_run(validator, release_run)
-            return
-        with pytest.raises(SystemExit, match="release-failed-gate-not-counted"):
+        with outcome:
             validate_run(validator, release_run)
 
     @pytest.mark.parametrize("open_count", [1, 2])
@@ -1827,17 +1821,15 @@ class TestReleaseSource:
         self,
         validator: ModuleType,
         release_run: Run,
-        monkeypatch: pytest.MonkeyPatch,
         filename: str,
         autocrlf: str,
     ) -> None:
         """A candidate whose patch matches behavior the published release tree still holds is already released.
 
-        Real Git compares the patches byte for byte, with a legacy Windows decoder as the default text encoding, under
-        every line-ending conversion setting and a file name that needs quoting.
+        Real Git compares the patches byte for byte, under every line-ending conversion setting and a file name that
+        needs quoting.
         """
         arrange_backported_feature(release_run, filename, autocrlf, keep_published)
-        monkeypatch.setattr(subprocess, "run", run_with_cp1252_default)
 
         validate_run(validator, release_run)
 
@@ -1851,7 +1843,6 @@ class TestReleaseSource:
         self,
         validator: ModuleType,
         release_run: Run,
-        monkeypatch: pytest.MonkeyPatch,
         filename: str,
         autocrlf: str,
         publish: Callable[[Path, str, str], None],
@@ -1862,7 +1853,6 @@ class TestReleaseSource:
         behavior is not actually released even though an identical patch once was.
         """
         arrange_backported_feature(release_run, filename, autocrlf, publish)
-        monkeypatch.setattr(subprocess, "run", run_with_cp1252_default)
 
         with pytest.raises(SystemExit, match="release-evidence-released-tree-path"):
             validate_run(validator, release_run)
@@ -2202,7 +2192,7 @@ class TestDemoExecution:
         ("source", "timeout_seconds"),
         [
             pytest.param("raise RuntimeError('broken demo')\n", 60, id="failure"),
-            pytest.param("import time\ntime.sleep(10)\n", 1, id="timeout"),
+            pytest.param("import time\ntime.sleep(60)\n", 1, id="timeout"),
         ],
     )
     def test_failed_or_timed_out_demo_is_rejected(

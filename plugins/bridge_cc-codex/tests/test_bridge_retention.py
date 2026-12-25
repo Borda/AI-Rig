@@ -249,8 +249,10 @@ def test_windows_inventory_rejects_hardlinked_evidence(store: bridge_call.Bridge
     assert member.is_file()
 
 
-def _completed(paths: bridge_call.BridgePaths, index: int, *, age: float = 0, detached: bool = True) -> dict[str, Path]:
-    """Persist one completion's linked evidence with deterministic file times."""
+def _completed(
+    paths: bridge_call.BridgePaths, index: int, *, age: float = 0, detached: bool = True, now: float | None = None
+) -> dict[str, Path]:
+    """Persist one completion's linked evidence with deterministic file times, aged from ``now`` when given."""
     stamp = index + 1
     members = {
         "transcript": paths.root / f"raw-{stamp}-1234abcd.txt",
@@ -274,7 +276,7 @@ def _completed(paths: bridge_call.BridgePaths, index: int, *, age: float = 0, de
             json.dumps({"job_id": job_id, "status": "finished", "result": result}), encoding="utf-8"
         )
         members["cancel"].write_text(json.dumps({"job_id": job_id}), encoding="utf-8")
-    modified = time.time() - age
+    modified = (time.time() if now is None else now) - age
     for member in members.values():
         os.utime(member, (modified, modified))
     return members
@@ -282,7 +284,8 @@ def _completed(paths: bridge_call.BridgePaths, index: int, *, age: float = 0, de
 
 def _seed_completions(paths: bridge_call.BridgePaths, *, detached: bool) -> list[dict[str, Path]]:
     """Order 201 completed calls by their actual completion times."""
-    return [_completed(paths, index, age=201 - index, detached=detached) for index in range(201)]
+    now = time.time()
+    return [_completed(paths, index, age=201 - index, detached=detached, now=now) for index in range(201)]
 
 
 def _remove_transcripts(completions: list[dict[str, Path]]) -> None:
@@ -368,6 +371,17 @@ def test_keeps_the_newest_200_completed_calls(store: bridge_call.BridgePaths, de
     assert not any(path.exists() for path in completions[0].values())
     assert all(path.exists() for members in completions[1:] for path in members.values())
     assert len(list(store.root.glob("result-*.json"))) == 200
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_equal_completion_times_are_ranked_by_name_in_any_order(tmp_path: Path, reverse: bool) -> None:
+    """Files written within one clock tick are ranked by name, so directory order never picks what is deleted."""
+    names = sorted((tmp_path / f"raw-{stamp}-1234abcd.txt" for stamp in range(1000, 1201)), reverse=reverse)
+    inventory = dict.fromkeys(names, SimpleNamespace(st_mtime=time.time()))
+
+    expired = bridge_call._expired_artifacts(inventory, {name: {name} for name in names}, set())
+
+    assert expired == {tmp_path / "raw-1000-1234abcd.txt"}
 
 
 @pytest.mark.parametrize("status", ["queued", "running", "stalled", "cancel_requested"])
@@ -591,8 +605,10 @@ import bridge_call
 import bridge_usage
 
 workspace, role = Path(sys.argv[2]), sys.argv[3]
+# The second writer waits until the test releases the first one, which takes as long as the machine needs.
+bridge_call.HEALTH_LOCK_TIMEOUT_SECONDS = 60.0
 def wait(name):
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 60
     while not (workspace / name).exists():
         if time.monotonic() >= deadline:
             raise RuntimeError("writer coordination timed out")
@@ -631,7 +647,7 @@ bridge_call._append_health(bridge_call.BridgePaths(workspace), {
 """
 
 
-def _wait_for_health_marker(path: Path, timeout: float = 10) -> bool:
+def _wait_for_health_marker(path: Path, timeout: float = 60) -> bool:
     """Wait for a real worker's coordination event under a bounded deadline."""
     deadline = time.monotonic() + timeout
     while not path.exists():
@@ -654,8 +670,8 @@ def _race_health_writers(workspace: Path) -> None:
         (workspace / "second-go").touch()
         _wait_for_second_health_attempt(workspace)
         (workspace / "release").touch()
-        first_output = first.communicate(timeout=10)
-        second_output = second.communicate(timeout=10)
+        first_output = first.communicate(timeout=60)
+        second_output = second.communicate(timeout=60)
         assert first.returncode == 0, first_output
         assert second.returncode == 0, second_output
     finally:
@@ -670,7 +686,7 @@ def _race_health_writers(workspace: Path) -> None:
 
 def _wait_for_second_health_attempt(workspace: Path) -> None:
     """Require completion or observed native lock contention before releasing the first rotation."""
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 60
     while not (workspace / "second-done").exists() and not (workspace / "second-contended").exists():
         if time.monotonic() >= deadline:
             raise AssertionError("second writer never completed or encountered native lock contention")

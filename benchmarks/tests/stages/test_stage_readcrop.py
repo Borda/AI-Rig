@@ -217,16 +217,13 @@ class TestReadcropPrompt:
 
         assert "each exact required source parameter name" in prompt
 
-    def test_rejects_an_arm_without_an_availability_supplement(
-        self, runner: Any, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @mock.patch("_bench_codex.stage_readcrop.ARMS", ("A_plain", "B_auto", "C_strict", "D_phantom"))
+    def test_rejects_an_arm_without_an_availability_supplement(self, runner: Any) -> None:
         """An arm with no availability supplement is refused with ``ValueError`` and not a bare assert.
 
         The guard must survive ``python -O``, which strips an ``assert``; an arm added to the tuple without a supplement
         would otherwise be asked a prompt that never states whether Codemap exists.
         """
-        monkeypatch.setattr(runner, "ARMS", (*runner.ARMS, "D_phantom"))
-
         with pytest.raises(ValueError, match="no availability supplement"):
             runner.readcrop_prompt("D_phantom", {"prompt": "Describe Example.method.", "symbol": "Example.method"})
 

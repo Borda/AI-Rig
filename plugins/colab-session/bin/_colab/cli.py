@@ -269,12 +269,16 @@ def _listing_once(host: Host) -> Listing:
     )
 
 
-def _uncounted(host: Host, listing: Listing, what: str) -> InfraFailure:
-    """Build the failure raised when a listing that must count did not; a sign-in refusal names the mode's steps."""
-    failure = listing.failure or CliResult(1)
-    fail = classify(failure)
+def _call_failure(host: Host, result: CliResult, message: str, label: str = "colab") -> InfraFailure:
+    """Build the failure of one CLI call with its fenced output; a sign-in refusal names the mode's steps first."""
+    fail = classify(result)
     lines = guidance(Reason.AUTH, _auth_mode(host)) if fail is Fail.AUTH else []
-    return InfraFailure(fail, f"{what}: the assignment listing did not count", *lines, *fenced(failure, "colab"))
+    return InfraFailure(fail, message, *lines, *fenced(result, label))
+
+
+def _uncounted(host: Host, listing: Listing, what: str) -> InfraFailure:
+    """Build the failure raised when a listing that must count did not."""
+    return _call_failure(host, listing.failure or CliResult(1), f"{what}: the assignment listing did not count")
 
 
 def _stop_command(endpoint: str | None, auth: str) -> str | None:

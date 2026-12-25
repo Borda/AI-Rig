@@ -1,6 +1,7 @@
 """Exercise the canonical contributor guard even when Foundry has loaded its own copy."""
 
 import ntpath
+import os
 import shutil
 import subprocess
 import sys
@@ -130,8 +131,12 @@ def test_relative_path_keeps_sandbox_tier(
     assert launch.call_args.args[0][0] == prefix[0] == str(lookup_root / "bin" / "bwrap")
 
 
+@mock.patch.object(os, "killpg", mock.Mock(), create=True)
+@mock.patch.object(subprocess, "run", autospec=True)
 @mock.patch.object(subprocess, "Popen", autospec=True)
-def test_guard_timeout_kills_tree(launch: mock.MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_guard_timeout_kills_tree(
+    launch: mock.MagicMock, kill: mock.MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Windows cleanup invokes the system tree killer before reaping the leader with a deadline."""
     shared = Path(__file__).resolve().parents[2] / "shared"
     monkeypatch.syspath_prepend(str(shared))
@@ -143,10 +148,8 @@ def test_guard_timeout_kills_tree(launch: mock.MagicMock, tmp_path: Path, monkey
     monkeypatch.setattr(sys.modules["_path_executable"], "_WINDOWS", True)
     process = launch.return_value
     process.pid = 42
-    monkeypatch.setattr(guard.os, "killpg", mock.Mock(), raising=False)
     process.wait.side_effect = [subprocess.TimeoutExpired("command", 30), 0]
-    with mock.patch.object(subprocess, "run", autospec=True) as kill:
-        kill.return_value.returncode = 0
-        assert guard.execute([sys.executable], {}, str(tmp_path), 30) == 124
+    kill.return_value.returncode = 0
+    assert guard.execute([sys.executable], {}, str(tmp_path), 30) == 124
     assert kill.call_args.args[0] == [str(killer), "/T", "/F", "/PID", "42"]
     assert process.wait.call_args.kwargs["timeout"] > 0

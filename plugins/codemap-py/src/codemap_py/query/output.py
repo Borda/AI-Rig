@@ -7,21 +7,10 @@ import io
 import json
 import shlex
 import sys
-from pathlib import Path
 
 from codemap_py import query_state as state
 
-# Transitional seam: exclusion rules live in codemap_py.scanner, but this
-# module still reaches them through the old bare-name ``_exclusions`` import
-# (bin/_exclusions.py, itself a shim onto codemap_py.scanner) via a
-# bin/-relative sys.path insert, the same route bin/scan-index used to take.
-# Every other import below is a direct package-internal import.
-# parents[3] not [2]: this file sits one level deeper than the pre-split query.py
-#: Plugin bin/ directory, added to sys.path so the _exclusions shim can be imported.
-_BIN = Path(__file__).resolve().parents[3] / "bin"
-if str(_BIN) not in sys.path:
-    sys.path.insert(0, str(_BIN))
-from .errors import _builtin_print, _die_json  # noqa: E402
+from .errors import _builtin_print, _die_json
 
 
 def _collectible_test(path: str) -> bool:

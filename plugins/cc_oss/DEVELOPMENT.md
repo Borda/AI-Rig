@@ -342,7 +342,7 @@ These helpers are installed workflow support and maintainer surfaces, not additi
 | `codemap_cache.py` | Materialize review-to-resolve codemap pre-flight cache artifacts. |
 | `detect_codemap.py` | Detect codemap availability, index presence, and currency. |
 | `detect_thread_type.py` | Detect GitHub thread type and report drift. |
-| `extract_changed_symbols.py` | Extract changed public Python symbols from a diff. |
+| `extract_changed_symbols.py` | Extract changed public Python symbols from a diff range (`a..b`, `a...b` or one revision); a range Git cannot read exits 1 with the reason. |
 | `extract_diff_impact_qnames.py` | Extract qualified names from codemap diff-impact JSON. |
 | `extract_vitality_vars.py` | Emit shell assignments from vitality-score JSON; `--keep-state <prefix>` writes each value to a per-session sentinel instead, so the skill needs no `eval`. |
 | `fetch_gh_data_group1.py` | Fetch independent GitHub datasets for vitality scoring. |
@@ -365,7 +365,7 @@ These helpers are installed workflow support and maintainer surfaces, not additi
 | `commit_action_item.py` | Stage and commit one resolve action item or group with its built or supplied message. |
 | `commit_all_items.py` | Create a bulk commit summarizing resolved review items. |
 | `commit_lint_fixes.py` | Stage tracked lint changes and create the lint-fix commit. |
-| `derive_fork_remote.py` | Ensure the contributor's fork remote exists, then report the pending push scope. Remote and ref names are validated; `--fork-repo` names a fork whose repository name differs from origin's. |
+| `derive_fork_remote.py` | Ensure the contributor's fork remote exists, then report the pending push scope. A remote is accepted only when every address it pushes to is the PR head's repository; HTTPS and SSH forms are equal, and a refusal names both repositories. Remote and ref names are validated; `--fork-repo` names a fork whose repository name differs from origin's, and `--cross-repo true` marks a PR from a fork. |
 | `fetch_alert_context.py` | Write a review item and its linked CodeQL alert, fenced as untrusted data, into a no-network Codex brief. |
 | `fill_gaps_scope.py` | Check a `/oss:review --fill-gaps` selection (its carried records and rows must pass the publication gate, producer row rules included), plan the run, verify the carried records survived, and tell `/oss:resolve` triage which targeted rerun is admissible. |
 | `find_review_report.py` | Enforce the `/oss:review` reject gate before `/oss:resolve` starts fixing a PR; `/oss:review` also runs it on its own publication. Rejections name the broken rule; `--assess` grades every gap as critical or degraded and reports whether the PR head moved, for resolve's intake triage. |

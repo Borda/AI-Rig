@@ -45,6 +45,7 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _symlinks_supported
+from _limits import HANG_LIMIT
 
 HOOK = Path(__file__).resolve().parents[3] / "hooks" / "write-guard.js"
 
@@ -76,7 +77,7 @@ def _run_guard(tmp_path: Path) -> Callable[..., dict]:
             input=payload,
             capture_output=True,
             encoding="utf-8",
-            timeout=10,
+            timeout=HANG_LIMIT,
             cwd=cwd,
             env=env,
         )
@@ -259,7 +260,7 @@ class TestPassthrough:
             input="{not json",
             capture_output=True,
             encoding="utf-8",
-            timeout=10,
+            timeout=HANG_LIMIT,
         )
         assert proc.returncode == 0
         assert (proc.stdout or "").strip() == ""
@@ -276,14 +277,14 @@ def _git_repo(tmp_path: Path) -> Path:
     ``docs/AGENTS.md`` exists but is untracked, and ``.claude/settings.local.json`` is gitignored.
     """
     git = ["git", "-C", str(tmp_path)]
-    subprocess.run([*git, "init", "-q"], check=True, timeout=30)
+    subprocess.run([*git, "init", "-q"], check=True, timeout=HANG_LIMIT)
     (tmp_path / "docs").mkdir()
     (tmp_path / ".claude").mkdir()
     tracked = ("CLAUDE.md", "pyproject.toml", ".claude/settings.json", ".pre-commit-config.yaml")
     for rel in (*tracked, "docs/AGENTS.md", ".claude/settings.local.json"):
         (tmp_path / rel).write_text("x\n", encoding="utf-8")
     (tmp_path / ".gitignore").write_text(".claude/settings.local.json\n", encoding="utf-8")
-    subprocess.run([*git, "add", *tracked, ".gitignore"], check=True, timeout=30)
+    subprocess.run([*git, "add", *tracked, ".gitignore"], check=True, timeout=HANG_LIMIT)
     return tmp_path
 
 

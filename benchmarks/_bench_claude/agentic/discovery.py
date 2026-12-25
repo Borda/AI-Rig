@@ -82,6 +82,9 @@ from _bench_common.python_source import (
     resolve_relative_base,  # noqa: F401
 )
 
+#: Seconds the Claude CLI may take to look up the semble server. The limit only ends a hang.
+_MCP_CHECK_TIMEOUT_S = 60
+
 
 def count_tokens(text: str) -> int:
     """Approximate token count using tiktoken o200k_base (matches caveman evals)."""
@@ -123,7 +126,7 @@ def check_semble_mcp() -> None:
       1. The semble Python package is importable (the MCP server ships with it).
       2. `claude mcp get semble` exits 0 — works for all scopes (user / project / local).
 
-    Raises RuntimeError with actionable instructions when either check fails.
+    Raises RuntimeError with actionable instructions when either check fails, or when the second gives no answer.
     """
     try:
         import semble as _semble  # noqa: F401
@@ -131,15 +134,21 @@ def check_semble_mcp() -> None:
         raise RuntimeError(
             "semble package not installed — required for the semble arm.\n"
             "Install it:\n"
-            "  pip install semble>=0.1.0\n"
+            '  pip install "semble>=0.1.0"\n'
             "  # or: uv add semble"
         )
 
-    r = subprocess.run(
-        ["claude", "mcp", "get", "semble"],  # noqa: S607 - git/tool resolved via PATH on purpose
-        capture_output=True,
-        text=True,
-    )
+    try:
+        r = subprocess.run(
+            ["claude", "mcp", "get", "semble"],  # noqa: S607 - git/tool resolved via PATH on purpose
+            capture_output=True,
+            text=True,
+            timeout=_MCP_CHECK_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            f"semble MCP server not checked: `claude mcp get semble` gave no answer within {_MCP_CHECK_TIMEOUT_S} s"
+        ) from exc
     if r.returncode != 0:
         raise RuntimeError(
             "semble MCP server not configured — run once to register it:\n"

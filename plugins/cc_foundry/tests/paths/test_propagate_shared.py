@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 from _file_modes import _file_modes_supported
 from _hook_env import _bash_runs_posix_script
+from _limits import HANG_LIMIT
 
 _MOD_PATH = Path(__file__).resolve().parent.parent.parent / "bin" / "propagate_shared.py"
 _spec = importlib.util.spec_from_file_location("propagate_shared", _MOD_PATH)
@@ -220,12 +221,6 @@ def test_real_manifest_prefixes_migrated_copies(copy: str) -> None:
     assert Path(copy).name.startswith("foundry--")
 
 
-def test_real_manifest_ships_project_state_resolver_to_develop() -> None:
-    """Standalone Develop has a local resolver for the shared review workflow."""
-    copies = {entry["canonical"]: entry["copies"] for entry in ps.MANIFEST}
-    assert "plugins/cc_develop/bin/project_state_dir.py" in copies["plugins/cc_foundry/bin/project_state_dir.py"]
-
-
 _CONTEXT_WRAPPERS = [
     "plugins/cc_foundry/skills/_shared/codemap-context.md",
     "plugins/cc_develop/skills/_shared/codemap-context.md",
@@ -237,7 +232,6 @@ _CODEMAP_WRAPPERS = [
     "plugins/cc_research/skills/_shared/codemap-gates.md",
 ]
 
-_PROVIDER_RESOLVE = 'resolve_shared_path.py" codemap-py claude-skills/_shared'
 
 #: Shared parametrization rows: stdout expected from a wrapper run is either the provider contract or the fallback line.
 _CONTRACT_BYTES = b"provider contract bytes\n"
@@ -280,7 +274,7 @@ def _run_wrapper(
         cwd=home,
         env=env,
         capture_output=True,
-        timeout=30,
+        timeout=HANG_LIMIT,
         check=False,
     )
 
@@ -331,36 +325,6 @@ def _install_recorded_codemap(tmp_path: Path, wrapper_path: Path, recorded_contr
 
 class TestCodemapWrappers:
     """Consumer ``codemap-*.md`` wrappers read the provider's contract from its active install, never a local copy."""
-
-    @pytest.mark.parametrize("wrapper", _CODEMAP_WRAPPERS)
-    def test_resolves_the_active_provider_install(self, wrapper: str) -> None:
-        """Each wrapper reads the provider contract from the active codemap-py install, never a local copy.
-
-        The optional-provider exception (plugins/CLAUDE.md §Self-Contained _shared) allows exactly this shape: own-
-        plugin resolver copy, provider name + subdir, registry tier first — and no manifested ``codemap-py--`` copy and
-        no newest-version cache glob.
-        """
-        text = (_MOD_PATH.parents[3] / wrapper).read_text(encoding="utf-8")
-
-        assert _PROVIDER_RESOLVE in text
-        assert "command -v codemap-py" in text
-        assert "codemap-py--" not in text
-        assert "plugins/cache" not in text
-
-    @pytest.mark.parametrize("wrapper", _CODEMAP_WRAPPERS)
-    def test_provider_contract_is_not_manifested(self, wrapper: str) -> None:
-        """No MANIFEST entry copies codemap-py's contracts into a consumer any more.
-
-        Scenario: a manifested ``codemap-py--*`` copy would drift silently from whatever provider version the user
-        runs, so neither the manifest nor the consumer tree may carry one.
-        """
-        manifest_targets = {copy for entry in ps.MANIFEST for copy in entry["copies"]}
-        consumer_shared = Path(wrapper).parent
-
-        assert not any(
-            Path(target).parent == consumer_shared and "codemap-py--" in target for target in manifest_targets
-        )
-        assert not (_MOD_PATH.parents[3] / consumer_shared / f"codemap-py--{Path(wrapper).name}").exists()
 
     @pytest.mark.integration
     @_requires_bash

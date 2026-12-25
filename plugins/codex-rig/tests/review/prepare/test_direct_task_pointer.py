@@ -207,6 +207,7 @@ def test_opaque_dispatch_accepts_audited_first_task_read(direct_run: tuple[Path,
         "different-output",
         "duplicate-receipt",
         "foreign-token",
+        "replayed-token",
     ],
 )
 def test_opaque_dispatch_requires_complete_read_proof(direct_run: tuple[Path, Path], damage: str) -> None:
@@ -221,12 +222,24 @@ def test_opaque_dispatch_requires_complete_read_proof(direct_run: tuple[Path, Pa
     assert not (run / "specialist-manifest.json").exists()
 
 
+@pytest.mark.integration
+def test_opaque_dispatch_accepts_a_later_reminder(direct_run: tuple[Path, Path]) -> None:
+    """A second delivery with a token of its own is a reminder, unlike a replay of the first token."""
+    run, home = direct_run
+    _opaque_task_read(run, home, "relative", damage="later-reminder")
+
+    result = _assemble_direct(run, home)
+
+    assert result.returncode == 0, result.stderr
+
+
 def _opaque_task_read(run: Path, home: Path, coordinate: str, *, damage: str = "") -> None:
     """Attach a native command event and its paired tool output to the original child's first tool call."""
     context = read_json(run / "direct-plan.json")["contexts"][0]
     task = run.resolve() / context["context_path"]
     token = "opaque-host-task-delivery"  # noqa: S105 - host record, not a credential
-    _deliver_opaque(home, token, "different-delivery" if damage == "foreign-token" else token, None)
+    followups = {"replayed-token": token, "later-reminder": "opaque-host-reminder"}
+    _deliver_opaque(home, token, "different-delivery" if damage == "foreign-token" else token, followups.get(damage))
     cwd = reported = run.resolve()
     if coordinate == "symlinked-cwd":
         reported = run.parent / "linked-run"

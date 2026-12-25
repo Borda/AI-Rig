@@ -159,25 +159,25 @@ def test_downstream_search_uses_get(run: mock.Mock, which: mock.Mock) -> None:
     assert "q=from pkg import Legacy language:python" in args
 
 
-@mock.patch.object(sear.subprocess, "run", autospec=True)
+@mock.patch.object(sear, "run_bounded", autospec=True)
 def test_option_shaped_ref_is_rejected(run: mock.Mock) -> None:
     """An output-option-shaped ref must be refused before invoking git."""
     assert sear.probe("--output=sink", "Legacy", "api.py") == sear.EXIT_INCONCLUSIVE
     run.assert_not_called()
 
 
-@mock.patch.object(sear.subprocess, "run", autospec=True)
+# the PATH lookup keeps the bare name here, so the assertion holds on a host without git
+@mock.patch.object(sear, "program_command", lambda program, arguments: [program, *arguments])
+@mock.patch.object(sear, "run_bounded", autospec=True)
 def test_symbol_probe_ends_options_before_ref(run: mock.Mock) -> None:
     """Valid revision expressions are sent to git after its option delimiter."""
     run.return_value = subprocess.CompletedProcess([], 0, b"Legacy = 1", b"")
-    # the PATH lookup keeps the bare name here, so the assertion holds on a host without git
-    with mock.patch.object(sear, "program_command", lambda program, arguments: [program, *arguments]):
-        assert sear.probe("HEAD~1", "Legacy", "api.py") == sear.EXIT_FOUND
+    assert sear.probe("HEAD~1", "Legacy", "api.py") == sear.EXIT_FOUND
     assert run.call_args.args[0] == ["git", "show", "--end-of-options", "HEAD~1:api.py"]
 
 
 @pytest.mark.parametrize("error", [RecursionError, MemoryError])
-@mock.patch.object(sear.subprocess, "run", autospec=True)
+@mock.patch.object(sear, "run_bounded", autospec=True)
 def test_parser_resource_errors_are_inconclusive(run: mock.Mock, error: type[Exception]) -> None:
     """Parser resource failures keep the documented inconclusive exit status."""
     run.return_value = subprocess.CompletedProcess([], 0, b"Legacy = 1", b"")

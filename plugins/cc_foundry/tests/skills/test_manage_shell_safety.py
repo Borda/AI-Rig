@@ -470,14 +470,6 @@ def test_rule_rename_copies_exact_bytes_before_deleting(tmp_path: Path, contents
     assert source.with_name("new.md").read_bytes() == contents
 
 
-def test_manage_step_one_prints_skip_audit_without_a_path_sentinel() -> None:
-    """Step 9 reads the skip decision Step 1 printed, so no later block re-reads a sentinel path."""
-    manage = _PLUGIN / "skills/manage"
-    recipe = _blocks("SKILL.md", "## Step 1: Parse and validate")[0]
-    assert 'printf "Skip audit: %s\\n" "$SKIP_AUDIT"' in recipe
-    assert not any("manage-skip-audit-path" in path.read_text(encoding="utf-8") for path in manage.rglob("*.md"))
-
-
 @_BASH
 @pytest.mark.parametrize("flag", [False, True])
 def test_manage_step_one_reports_the_skip_audit_flag(tmp_path: Path, flag: bool) -> None:

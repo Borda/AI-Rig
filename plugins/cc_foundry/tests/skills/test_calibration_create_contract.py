@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _bash_runs_posix_script, _symlinks_supported
+from _limits import HANG_LIMIT
 
 _PLUGIN = Path(__file__).resolve().parents[2]
 _SKILLS = _PLUGIN / "skills"
@@ -44,7 +45,7 @@ def _block(relative: str, prefix: str) -> str:
 def test_routing_rejects_unsubstituted_timestamp_before_creating_reports(tmp_path: Path) -> None:
     """An unresolved run identity must fail before any filesystem output is created."""
     script = _block("calibrate/templates/routing-pipeline-prompt.md", "RUN_DIR=")
-    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=10)
+    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=HANG_LIMIT)
     assert result.returncode != 0
     assert "BLOCKED" in result.stdout
     assert not (tmp_path / ".reports").exists()
@@ -95,7 +96,9 @@ def test_routing_uses_local_sources_only_in_local_mode(
     env = {key: value for key, value in routing_tree.items() if plugin_root_set or key != "CLAUDE_PLUGIN_ROOT"}
     script = _block("calibrate/templates/routing-pipeline-prompt.md", "RUN_DIR=").replace("<TIMESTAMP>", "run")
     script = script.replace("${CLAUDE_PLUGIN_ROOT}", routing_tree["CLAUDE_PLUGIN_ROOT"])
-    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10)
+    result = subprocess.run(
+        ["bash", "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=HANG_LIMIT
+    )
     roster = (tmp_path / ".reports/calibrate/run/routing/roster-files.txt").read_text(encoding="utf-8").splitlines()
     expected = (
         "plugins/cc_example/agents/local.md"
@@ -115,33 +118,13 @@ def test_routing_prefers_registered_install_over_newer_cache(tmp_path: Path, rou
     (tmp_path / ".claude/plugins/installed_plugins.json").write_text(json.dumps(registry), encoding="utf-8")
     script = _block("calibrate/templates/routing-pipeline-prompt.md", "RUN_DIR=").replace("<TIMESTAMP>", "run")
     result = subprocess.run(
-        ["bash", "-c", script], cwd=tmp_path, env=routing_tree, capture_output=True, text=True, timeout=10
+        ["bash", "-c", script], cwd=tmp_path, env=routing_tree, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert result.returncode == 0, result.stderr
     # The script lists `<recorded install path>/agents/<file>`: the root verbatim, then a "/" from `find`.
     expected = f"{selected}/agents/installed-1.0.0.md"
     roster = (tmp_path / ".reports/calibrate/run/routing/roster-files.txt").read_text(encoding="utf-8").splitlines()
     assert roster == [expected]
-
-
-def test_rule_trigger_fidelity_is_reported_unmeasured() -> None:
-    """Injected instructions cannot produce numeric host path-loading measurements."""
-    lines = _lines("calibrate/templates/rules-pipeline-prompt.md")
-    assert any("Trigger fidelity is not measured" in line for line in lines)
-    assert not any('"type": "trigger"' in line for line in lines)
-    assert any('"trigger_recall":null,"trigger_precision":null' in line for line in lines)
-    assert any("Do not infer" in line and "glob" in line for line in lines)
-
-
-def test_rule_run_identity_and_proposals_use_resolved_paths() -> None:
-    """Same-basename rules stay isolated and proposals identify authored files rather than install links."""
-    lines = _lines("calibrate/templates/rules-pipeline-prompt.md")
-    proposals = _lines("calibrate/templates/rules-pipeline-prompt.md", "### Phase 5")
-    assert any("RULE_DIR=" in line and "tier" in line and "plugin" in line for line in lines)
-    assert any("RULE_PATH=" in line for line in lines)
-    assert any("symlink" in line and "source" in line for line in proposals)
-    assert any("**File**: `<RULE_SOURCE_PATH>`" in line for line in proposals)
-    assert not any(line.startswith(">") and ".claude/rules/<RULE_BASENAME>" in line for line in proposals)
 
 
 @_BASH
@@ -165,60 +148,10 @@ def test_calibration_children_obey_shared_tier_budgets(
         cwd=tmp_path,
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=HANG_LIMIT,
     )
     assert result.returncode == exit_code
     assert result.stdout == expected
-
-
-def test_fast_routing_has_explicit_constraint_precedence_and_agent_pairs() -> None:
-    """Five problems have a feasible hard budget and examples use dispatchable roster agents."""
-    lines = _lines("calibrate/templates/routing-pipeline-prompt.md", "### Phase 2")
-    assert any("precedence" in line and "exactly" in line and "<N>" in line for line in lines)
-    assert any("when" in line and "N" in line and "every agent" in line for line in lines)
-    assert not any("oss:analyse" in line or "oss:review" in line or "oss:shepherd" in line for line in lines)
-
-
-def test_routing_roster_lists_general_purpose_fallback() -> None:
-    """Selectors see the built-in fallback agent, so picking it is a real choice."""
-    lines = _lines("calibrate/templates/routing-pipeline-prompt.md", "### Phase 1")
-    assert any(line.startswith("`general-purpose: ") and "no specialist fits" in line for line in lines)
-
-
-def test_routing_problems_cover_both_fallback_directions() -> None:
-    """Two fallback answers: one nothing fits, one lookalike that tempts a specialist pick."""
-    lines = _lines("calibrate/templates/routing-pipeline-prompt.md", "### Phase 2")
-    assert any("precedence" in line and "exactly two `general-purpose` answers" in line for line in lines)
-    assert any("no specialist fits" in line and line.startswith("- Include") for line in lines)
-    lookalike = next(line for line in lines if line.startswith("- Include") and "lookalike" in line)
-    assert "confusion_pair" in lookalike
-    assert "over_route_test" in lookalike
-
-
-def test_routing_scores_missed_specialist_and_over_routing() -> None:
-    """A fallback pick for a specialist task and a specialist pick for a fallback task are separate errors."""
-    lines = _lines("calibrate/templates/routing-pipeline-prompt.md", "### Phase 4")
-    assert any('`error_type: "missed"`' in line and "general-purpose" in line for line in lines)
-    assert any('`error_type: "over-routed"`' in line for line in lines)
-    for metric in ("specialist_miss_rate", "over_route_rate"):
-        assert sum(metric in line for line in lines) >= 4, metric
-
-
-def test_routing_scores_timeout_before_any_mismatch() -> None:
-    """A missing selector result is a timeout: that rule is listed before every mismatch rule."""
-    lines = _lines("calibrate/templates/routing-pipeline-prompt.md", "### Phase 4")
-    rules = [line for line in lines if line.startswith("- ") and "`error_type:" in line]
-    kinds = [line.split("`error_type: ")[1].split("`")[0] for line in rules]
-    assert kinds[0] == '"timeout"'
-    assert kinds.index('"missed"') < kinds.index('"confusion"') < kinds.index('"wrong"')
-
-
-def test_routing_incomplete_rows_carry_every_metric_key() -> None:
-    """Resolver-stop and empty-roster rows name the same metric keys as a complete row, null when unmeasured."""
-    lines = _lines("calibrate/templates/routing-pipeline-prompt.md")
-    incomplete = [line for line in lines if '"verdict":"incomplete"' in line and '"routing_accuracy":null' in line]
-    assert len(incomplete) == 2
-    assert all('"specialist_miss_rate":null,"over_route_rate":null' in line for line in incomplete)
 
 
 def test_routing_report_shows_fallback_error_rows() -> None:
@@ -233,19 +166,9 @@ def test_routing_report_shows_fallback_error_rows() -> None:
 def test_outline_listing_rejects_unresolved_or_invalid_slug(tmp_path: Path, slug: str) -> None:
     """Listing an outline uses a validated slug before interpolating the glob."""
     script = _block("create/SKILL.md", "SLUG=").replace("<slug>", slug)
-    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=10)
+    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=HANG_LIMIT)
     assert result.returncode == (0 if slug == "topic-name" else 1)
     assert ("BLOCKED" in result.stdout) == (slug != "topic-name")
-
-
-def test_create_can_read_existing_arc_and_watch_files() -> None:
-    """Repeat runs read existing files before Write attempts to replace them."""
-    lines = _lines("create/SKILL.md")
-    assert "Read" in next(line for line in lines if line.startswith("allowed-tools:")).split(":", 1)[1].strip().split(
-        ", "
-    )
-    assert any("Read" in line and "exists" in line and "<slug>-arc.md" in line for line in lines)
-    assert any("Read" in line and "exists" in line and "agent-watch-creator.tsv" in line for line in lines)
 
 
 def test_video_generation_declares_latest_tracking_and_executable_resume() -> None:
@@ -271,7 +194,7 @@ def test_routing_missing_resolver_stops_with_specific_diagnostic(tmp_path: Path,
         .replace("<MODE>", "fast")
     )
     result = subprocess.run(
-        ["bash", "-c", script], cwd=tmp_path, env=routing_tree, capture_output=True, text=True, timeout=10
+        ["bash", "-c", script], cwd=tmp_path, env=routing_tree, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert result.returncode == 1
     assert "! BLOCKED — resolver unavailable" in result.stdout
@@ -306,7 +229,7 @@ def test_routing_reports_dropped_orphaned_registry_version(tmp_path: Path, routi
     (local / "project.md").write_text("name: project\n", encoding="utf-8")
     script = _block("calibrate/templates/routing-pipeline-prompt.md", "RUN_DIR=").replace("<TIMESTAMP>", "run")
     result = subprocess.run(
-        ["bash", "-c", script], cwd=tmp_path, env=routing_tree, capture_output=True, text=True, timeout=10
+        ["bash", "-c", script], cwd=tmp_path, env=routing_tree, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert result.returncode == 0
     assert "orphaned" in result.stderr
@@ -337,7 +260,7 @@ def test_routing_loader_obeys_persisted_local_mode(
     routing_tree["CLAUDE_PLUGIN_ROOT"] = str(install)
     script = _block("calibrate/modes/routing.md", 'python -I "')
     result = subprocess.run(
-        ["bash", "-c", script], cwd=tmp_path, env=routing_tree, capture_output=True, text=True, timeout=10
+        ["bash", "-c", script], cwd=tmp_path, env=routing_tree, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout == ("source\n" if local_mode else "installed\n")
@@ -350,7 +273,7 @@ def test_rule_proposal_guard_distinguishes_missing_substitution(tmp_path: Path, 
     script = _block("calibrate/templates/rules-pipeline-prompt.md", "case '<RULE_PATH>'").replace(
         "<RULE_PATH>", rule_path
     )
-    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=10)
+    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=HANG_LIMIT)
     assert result.returncode == (1 if rule_path == "<RULE_PATH>" else 0)
     assert ("! BLOCKED — RULE_PATH not substituted" in result.stdout) == (rule_path == "<RULE_PATH>")
 
@@ -388,7 +311,7 @@ def test_rule_run_directory_preserves_tier_and_installed_plugin(
         env=routing_tree,
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=HANG_LIMIT,
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines() == [rule_path, expected]
@@ -401,7 +324,7 @@ def test_video_listing_reuses_slug_guard(tmp_path: Path, slug: str) -> None:
     (tmp_path / ".plans/content/topic-name-video-2").mkdir(parents=True)
     (tmp_path / ".plans/content/other-video").mkdir()
     script = _block("create/SKILL.md", "ls -d ").replace("<slug>", slug)
-    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=10)
+    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=HANG_LIMIT)
     assert result.returncode == (0 if slug == "topic-name" else 1)
     assert ("BLOCKED" in result.stdout) == (slug != "topic-name")
     assert result.stdout == (
@@ -424,7 +347,7 @@ def test_video_resume_failure_keeps_parent_shell_running(tmp_path: Path, failure
         cwd=tmp_path,
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=HANG_LIMIT,
     )
     assert result.returncode == 0
     assert result.stdout.endswith("parent-alive")

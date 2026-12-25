@@ -28,7 +28,7 @@ IFS= read -r RUN_DIR < "${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}" 2>/dev/null 
 _FAULT=none
 if [ -s "$RUN_DIR/codex-review-reply.json" ]; then
     # persisted reply decides alone: harness incident fault, never verdict text
-    _FAULT=$(python -I "$PLUGIN_ROOT/bin/bridge_quota_check.py" "$RUN_DIR/codex-review-reply.json" 2>/dev/null) || _FAULT=unresolved  # timeout: 15000
+    _FAULT=$(python -I "$PLUGIN_ROOT/bin/bridge_quota_check.py" "$RUN_DIR/codex-review-reply.json" 2>/dev/null) || _FAULT=unresolved  # timeout: 45000
 else
     # no reply: only the launch's one-line gate stop record counts
     _CODEX_LINE=""; [ -f "$RUN_DIR/foundry--codex.md" ] && IFS= read -r _CODEX_LINE < "$RUN_DIR/foundry--codex.md"

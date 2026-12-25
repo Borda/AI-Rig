@@ -123,6 +123,13 @@ from review_evidence_validation import (  # noqa: E402,F401 (the moved validator
     _validate_chunked_coordinator,
     _validate_code_review_final_handoff,
     _validate_scoped_coverage_limit,
+    run_checker,
+    validate_confidence_gaps,
+    validate_confidence_recovery,
+    validate_pr_fallback_confidence,
+)
+from review_evidence_validation import (  # noqa: E402,F401 (tests load the closure contract from here)
+    validate_confidence_gap_closures as _validate_confidence_gap_closures,
 )
 
 #: Fields every result.json must contain regardless of skill.
@@ -275,8 +282,6 @@ CODE_REMEDIATE_WORK_BUCKET_VERIFIERS = {
 }
 #: Exact confidence-gap text a result must list when pull-request review-thread status was unavailable.
 PR_THREAD_CONFIDENCE_GAP = "PR review-thread resolution status was unavailable; online review triage may be incomplete."
-#: Highest confidence a result may report when pull-request data came from the limited public fallback.
-PR_PUBLIC_FALLBACK_MAX_CONFIDENCE = 0.89
 
 #: Per-skill artifact contract: required files and the section headings each must contain.
 SKILL_REQUIREMENTS: dict[str, dict[str, object]] = {
@@ -728,7 +733,7 @@ def _validate_final_handoff(
         raise SystemExit("invalid-final-handoff-metadata")
     paths = {key: _resolve_final_handoff_path(out_dir, binding.get(key), key) for key in FINAL_HANDOFF_FILENAMES}
     helper = Path(__file__).with_name("final_handoff.py")
-    completed = subprocess.run(  # noqa: S603 - argv list, no shell
+    completed = run_checker(
         [
             sys.executable,
             str(helper),
@@ -740,9 +745,8 @@ def _validate_final_handoff(
             "--validation",
             str(paths["validation_path"]),
         ],
-        capture_output=True,
-        text=True,
-        check=False,
+        timeout=60,
+        code="final-handoff-validation-failed",
     )
     if completed.returncode != 0:
         detail = completed.stderr.strip().splitlines()[-1] if completed.stderr.strip() else "unknown"
@@ -959,144 +963,25 @@ def _validate_confidence_gaps(result: dict[str, Any], skill: str) -> None:
     metadata = result.get("metadata")
     if not isinstance(metadata, dict):
         raise SystemExit(f"{skill}-missing-metadata")
-    confidence_gaps = metadata.get("confidence_gaps")
-    if not isinstance(confidence_gaps, list) or not all(isinstance(item, str) for item in confidence_gaps):
-        raise SystemExit(f"{skill}-invalid-confidence-gaps")
-    if float(result["confidence"]) < 1.0 and not any(item.strip() for item in confidence_gaps):
-        raise SystemExit(f"{skill}-confidence-gaps-required")
-    _validate_confidence_gap_closures(metadata, confidence_gaps, skill)
+    validate_confidence_gaps(result, metadata, skill)
 
 
 def _validate_pr_fallback_confidence(
     online_summary: dict[str, Any], result: dict[str, Any], metadata: dict[str, Any]
 ) -> None:
     """Require explicit evidence limits and cautious confidence after public PR fallback."""
-    if online_summary.get("pr_metadata_transport") != "public-https-fallback":
-        return
-    unavailable = online_summary.get("unavailable_evidence")
-    if online_summary.get("limited_data") is not True or not isinstance(unavailable, list) or not unavailable:
-        raise SystemExit("code-remediate-pr-public-fallback-limitation-missing")
-    if not all(isinstance(item, str) and item for item in unavailable):
-        raise SystemExit("code-remediate-pr-public-fallback-limitation-missing")
-    if unavailable != sorted(unavailable):
-        raise SystemExit("code-remediate-pr-public-fallback-evidence-not-sorted")
-    confidence_gap = f"Public HTTPS PR metadata fallback omitted evidence: {', '.join(unavailable)}."
-    confidence_gaps = metadata.get("confidence_gaps")
-    if not isinstance(confidence_gaps, list) or confidence_gap not in confidence_gaps:
-        raise SystemExit("code-remediate-pr-public-fallback-confidence-gap-missing")
-    if float(result["confidence"]) > PR_PUBLIC_FALLBACK_MAX_CONFIDENCE:
-        raise SystemExit("code-remediate-pr-public-fallback-confidence-cap-exceeded")
-
-
-def _validate_confidence_gap_closures(metadata: dict[str, Any], confidence_gaps: list[str], skill: str) -> None:
-    """Validate that every confidence gap is closed or explicitly carried forward."""
-    active_gaps = [gap.strip() for gap in confidence_gaps]
-    if any(not gap for gap in active_gaps):
-        raise SystemExit(f"{skill}-invalid-confidence-gap")
-    if len(active_gaps) != len(set(active_gaps)):
-        raise SystemExit(f"{skill}-duplicate-confidence-gap")
-    closures = metadata.get("confidence_gap_closures")
-    if not active_gaps:
-        if closures not in (None, []):
-            raise SystemExit(f"{skill}-confidence-gap-closure-undeclared")
-        return
-
-    if not isinstance(closures, list):
-        raise SystemExit(f"{skill}-missing-confidence-gap-closures")
-
-    closed_gaps: set[str] = set()
-    for index, closure in enumerate(closures):
-        if not isinstance(closure, dict):
-            raise SystemExit(f"{skill}-confidence-gap-closure-not-object:{index}")
-        gap = closure.get("gap")
-        if not isinstance(gap, str) or not gap.strip():
-            raise SystemExit(f"{skill}-confidence-gap-closure-missing-gap:{index}")
-        status = closure.get("status")
-        if status not in {"closed", "unresolved", "deferred"}:
-            raise SystemExit(f"{skill}-confidence-gap-closure-invalid-status:{index}")
-        evidence = closure.get("evidence") or closure.get("evidence_path")
-        rationale = closure.get("rationale")
-        if status == "closed" and not (isinstance(evidence, str) and evidence.strip()):
-            raise SystemExit(f"{skill}-confidence-gap-closure-missing-evidence:{index}")
-        if status in {"unresolved", "deferred"} and not (isinstance(rationale, str) and rationale.strip()):
-            raise SystemExit(f"{skill}-confidence-gap-closure-missing-rationale:{index}")
-        normalized_gap = gap.strip()
-        if normalized_gap not in active_gaps:
-            raise SystemExit(f"{skill}-confidence-gap-closure-undeclared:{index}")
-        if normalized_gap in closed_gaps:
-            raise SystemExit(f"{skill}-confidence-gap-closure-duplicate:{normalized_gap}")
-        closed_gaps.add(normalized_gap)
-
-    missing = sorted(set(active_gaps) - closed_gaps)
-    if missing:
-        raise SystemExit(f"{skill}-confidence-gap-closure-missing:{','.join(missing)}")
-
-
-def _require_non_empty_string_list(payload: dict[str, Any], key: str, context: str) -> list[str]:
-    """Return a required non-empty list of non-blank strings from a metadata object."""
-    value = payload.get(key)
-    if not isinstance(value, list) or not value or not all(isinstance(item, str) and item.strip() for item in value):
-        raise SystemExit(f"{context}-invalid-{key}")
-    return value
+    validate_pr_fallback_confidence(online_summary, result, metadata, "code-remediate")
 
 
 def _validate_confidence_recovery(result: dict[str, Any], skill: str) -> None:
     """Validate evidence-backed confidence recovery metadata for a skill result."""
-    confidence = float(result["confidence"])
+    float(result["confidence"])  # A malformed score is reported ahead of missing metadata.
     metadata = result.get("metadata")
     if not isinstance(metadata, dict):
         raise SystemExit(f"{skill}-missing-confidence-recovery-metadata")
-    recovery = metadata.get("confidence_recovery")
-    if not isinstance(recovery, dict):
-        raise SystemExit(f"{skill}-missing-confidence-recovery-metadata")
-
-    initial = recovery.get("initial_confidence")
-    final = recovery.get("final_confidence")
-    if not isinstance(initial, int | float) or not 0.0 <= float(initial) <= 1.0:
-        raise SystemExit(f"{skill}-invalid-initial-confidence")
-    if not isinstance(final, int | float) or not 0.0 <= float(final) <= 1.0:
-        raise SystemExit(f"{skill}-invalid-final-confidence")
-    if abs(float(final) - confidence) > 0.001:
-        raise SystemExit(f"{skill}-confidence-recovery-final-mismatch")
-
-    status = recovery.get("status")
-    if status not in {"fair", "cautious-low", "very-questionable", "not-acceptable-failed"}:
-        raise SystemExit(f"{skill}-invalid-confidence-recovery-status")
-
-    _require_non_empty_string_list(recovery, "evidence", skill)
-    recovery_actions = _require_non_empty_string_list(recovery, "recovery_actions", skill)
-    remaining_limits = recovery.get("remaining_limits")
-    if not isinstance(remaining_limits, list) or not all(isinstance(item, str) for item in remaining_limits):
-        raise SystemExit(f"{skill}-invalid-remaining-limits")
-
     # A Code Review result carrying status axes names every failure cause; confidence never fails it by itself.
-    metadata = result.get("metadata")
-    gating = not (skill == "code-review" and isinstance(metadata, dict) and "status_axes" in metadata)
-    if confidence <= 0.8:
-        if gating and result["status"] == "pass":
-            raise SystemExit(f"{skill}-pass-confidence-not-acceptable")
-        if gating and "confidence-not-acceptable" not in result["checks_failed"]:
-            raise SystemExit(f"{skill}-missing-confidence-not-acceptable-check")
-        if status != "not-acceptable-failed":
-            raise SystemExit(f"{skill}-confidence-status-should-fail")
-        if not recovery_actions or not remaining_limits:
-            raise SystemExit(f"{skill}-low-confidence-recovery-missing")
-    elif confidence < 0.85:
-        if gating and result["status"] == "pass":
-            raise SystemExit(f"{skill}-pass-confidence-very-questionable")
-        if gating and "confidence-very-questionable" not in result["checks_failed"]:
-            raise SystemExit(f"{skill}-missing-confidence-very-questionable-check")
-        if status != "very-questionable":
-            raise SystemExit(f"{skill}-confidence-status-should-be-very-questionable")
-        if not recovery_actions or not remaining_limits:
-            raise SystemExit(f"{skill}-very-questionable-confidence-evidence-missing")
-    elif confidence < 0.9:
-        if status != "cautious-low":
-            raise SystemExit(f"{skill}-confidence-status-should-be-cautious-low")
-        if not recovery_actions or not remaining_limits:
-            raise SystemExit(f"{skill}-cautious-low-confidence-evidence-missing")
-    elif status != "fair":
-        raise SystemExit(f"{skill}-confidence-status-should-be-fair")
+    gating = not (skill == "code-review" and "status_axes" in metadata)
+    validate_confidence_recovery(result, metadata, owner=skill, list_owner=skill, gating=gating)
 
 
 def _code_remediate_joined_review_target(out_dir: Path) -> str | None:
@@ -1863,7 +1748,7 @@ def _validate_grouped_selection(metadata: dict[str, Any], out_dir: Path) -> None
     inventory_path = out_dir / "selection.json"
     if inventory_path.is_symlink() or not inventory_path.is_file():
         raise SystemExit("code-remediate-selection-inventory-missing")
-    completed = subprocess.run(  # noqa: S603 - argv list, no shell
+    completed = run_checker(
         [
             sys.executable,
             str(Path(__file__).with_name("final_handoff.py")),
@@ -1874,9 +1759,8 @@ def _validate_grouped_selection(metadata: dict[str, Any], out_dir: Path) -> None
             str(out_dir / "resolution-scope.md"),
             "--check",
         ],
-        capture_output=True,
-        text=True,
-        check=False,
+        timeout=60,
+        code="code-remediate-selection-invalid",
     )
     if completed.returncode:
         raise SystemExit("code-remediate-selection-invalid:" + completed.stderr.strip())
@@ -1966,10 +1850,20 @@ def _expected_grouped_commit_disposition(metadata: dict[str, Any], out_dir: Path
     }
 
 
-def _validate_code_remediate_production_lifecycle(
-    workplan: dict[str, Any], bucket_plan: dict[str, Any], out_dir: Path, bucket_plan_sha256: str
-) -> dict[str, Any]:
-    """Validate and return the completed parallel remediation lifecycle."""
+class _LifecycleContract(NamedTuple):
+    """Buckets, owned paths and commit identity that a completed production lifecycle must reproduce."""
+
+    grouped: bool
+    buckets: list[Any]
+    node_ids: list[Any]
+    bucket_paths: list[list[str]]
+    paths: list[str]
+    baseline_head: Any
+    oid_pattern: str
+
+
+def _load_production_lifecycle(workplan: dict[str, Any], out_dir: Path, bucket_plan_sha256: str) -> dict[str, Any]:
+    """Load the completed lifecycle a workplan references, bound to its digest and to the bucket plan."""
     reference = workplan.get("production_lifecycle")
     if not isinstance(reference, dict):
         raise SystemExit("code-remediate-production-lifecycle-required")
@@ -1988,6 +1882,12 @@ def _validate_code_remediate_production_lifecycle(
         raise SystemExit("code-remediate-production-lifecycle-schema-invalid")
     if lifecycle.get("status") != "completed" or lifecycle.get("plan_sha256") != bucket_plan_sha256:
         raise SystemExit("code-remediate-production-lifecycle-plan-mismatch")
+    return lifecycle
+
+
+def _production_lifecycle_contract(lifecycle: dict[str, Any], bucket_plan: dict[str, Any]) -> _LifecycleContract:
+    """Derive what the lifecycle must reproduce from a bucket plan of the same schema."""
+    schema_version = lifecycle.get("schema_version")
     grouped = schema_version == 3
     if (
         bucket_plan.get("schema_version") != schema_version
@@ -2014,6 +1914,15 @@ def _validate_code_remediate_production_lifecycle(
     except PilotError as error:
         raise SystemExit("code-remediate-production-lifecycle-owned-path-invalid") from error
     expected_paths = sorted({path for paths in expected_bucket_paths for path in paths})
+    baseline_head = bucket_plan.get("baseline_head")
+    oid_pattern = r"[0-9a-f]{64}" if isinstance(baseline_head, str) and len(baseline_head) == 64 else r"[0-9a-f]{40}"
+    return _LifecycleContract(
+        grouped, buckets, expected_nodes, expected_bucket_paths, expected_paths, baseline_head, oid_pattern
+    )
+
+
+def _require_production_location(lifecycle: dict[str, Any], bucket_plan: dict[str, Any], out_dir: Path) -> str:
+    """Bind the lifecycle to this run's evidence root, state file and verification gate, and return that root."""
     evidence_root = lifecycle.get("evidence_root")
     evidence_parts = PurePosixPath(evidence_root).parts if isinstance(evidence_root, str) else ()
     # PR promotion adds one component; admit its bounded identity without admitting arbitrary nesting or another run.
@@ -2050,6 +1959,11 @@ def _validate_code_remediate_production_lifecycle(
         or lifecycle.get("verification_gate") != "code-remediate-shared-quality-gates"
     ):
         raise SystemExit("code-remediate-production-lifecycle-verification-gate-mismatch")
+    return evidence_root
+
+
+def _require_production_contexts(buckets: list[Any], out_dir: Path) -> None:
+    """Require every bucket's context pack to match the digest its plan recorded."""
     for bucket in buckets:
         context_path = _code_remediate_run_path(
             out_dir,
@@ -2063,13 +1977,19 @@ def _validate_code_remediate_production_lifecycle(
             or context_digest != hashlib.sha256(context_path.read_bytes()).hexdigest()
         ):
             raise SystemExit("code-remediate-production-lifecycle-context-mismatch")
+
+
+def _production_child_nodes(
+    lifecycle: dict[str, Any], contract: _LifecycleContract, evidence_root: str, out_dir: Path
+) -> list[Any]:
+    """Return the recorded child nodes once each one names its planned patch and that patch is unchanged."""
     recorded_nodes = lifecycle.get("nodes")
     if (
         not isinstance(recorded_nodes, list)
-        or [node.get("node_id") for node in recorded_nodes if isinstance(node, dict)] != expected_nodes
+        or [node.get("node_id") for node in recorded_nodes if isinstance(node, dict)] != contract.node_ids
     ):
         raise SystemExit("code-remediate-production-lifecycle-node-mismatch")
-    for node, bucket, owned_paths in zip(recorded_nodes, buckets, expected_bucket_paths, strict=True):
+    for node, bucket, owned_paths in zip(recorded_nodes, contract.buckets, contract.bucket_paths, strict=True):
         output = bucket.get("output")
         if (
             not isinstance(node, dict)
@@ -2090,16 +2010,23 @@ def _validate_code_remediate_production_lifecycle(
             or node.get("patch_sha256") != hashlib.sha256(patch_path.read_bytes()).hexdigest()
         ):
             raise SystemExit("code-remediate-production-lifecycle-child-patch-mismatch")
+    return recorded_nodes
+
+
+def _require_production_joined_nodes(
+    lifecycle: dict[str, Any], contract: _LifecycleContract, recorded_nodes: list[Any], out_dir: Path
+) -> None:
+    """Require the joined nodes to repeat the recorded patches and, for grouped plans, distinct verified commits."""
     nodes = lifecycle.get("joined_nodes")
     if (
         not isinstance(nodes, list)
-        or [node.get("node_id") for node in nodes if isinstance(node, dict)] != expected_nodes
+        or [node.get("node_id") for node in nodes if isinstance(node, dict)] != contract.node_ids
     ):
         raise SystemExit("code-remediate-production-lifecycle-node-mismatch")
-    baseline_head = bucket_plan.get("baseline_head")
-    oid_pattern = r"[0-9a-f]{64}" if isinstance(baseline_head, str) and len(baseline_head) == 64 else r"[0-9a-f]{40}"
     worker_oids = set()
-    for node, recorded, owned_paths, bucket in zip(nodes, recorded_nodes, expected_bucket_paths, buckets, strict=True):
+    for node, recorded, owned_paths, bucket in zip(
+        nodes, recorded_nodes, contract.bucket_paths, contract.buckets, strict=True
+    ):
         if (
             not isinstance(node, dict)
             or node.get("owned_paths") != owned_paths
@@ -2108,46 +2035,64 @@ def _validate_code_remediate_production_lifecycle(
             or node["patch_sha256"] != recorded["patch_sha256"]
         ):
             raise SystemExit("code-remediate-production-lifecycle-node-mismatch")
-        if grouped:
-            commit_oid = node.get("commit_oid")
-            handover = recorded.get("handover")
-            if (
-                not isinstance(commit_oid, str)
-                or re.fullmatch(oid_pattern, commit_oid) is None
-                or commit_oid == baseline_head
-                or commit_oid in worker_oids
-                or recorded.get("commit_oid") != commit_oid
-                or not isinstance(handover, dict)
-                or handover.get("commit_oid") != commit_oid
-            ):
-                raise SystemExit("code-remediate-production-lifecycle-node-mismatch")
-            try:
-                commands = bucket.get("verification_commands")
-                if recorded.get("verification_commands") != commands:
-                    raise PilotError("child-verification-commands-drift")
-                _require_grouped_worker_verification(
-                    out_dir, handover.get("verification"), node["node_id"], commit_oid, commands
-                )
-            except PilotError as error:
-                raise SystemExit("code-remediate-production-lifecycle-child-verification-mismatch") from error
-            worker_oids.add(commit_oid)
+        if contract.grouped:
+            worker_oids.add(_production_worker_commit(node, recorded, bucket, contract, worker_oids, out_dir))
+
+
+def _production_worker_commit(
+    node: dict[str, Any],
+    recorded: dict[str, Any],
+    bucket: dict[str, Any],
+    contract: _LifecycleContract,
+    worker_oids: set[str],
+    out_dir: Path,
+) -> str:
+    """Return one worker's commit after binding it to its handover and its planned verification commands."""
+    commit_oid = node.get("commit_oid")
+    handover = recorded.get("handover")
+    if (
+        not isinstance(commit_oid, str)
+        or re.fullmatch(contract.oid_pattern, commit_oid) is None
+        or commit_oid == contract.baseline_head
+        or commit_oid in worker_oids
+        or recorded.get("commit_oid") != commit_oid
+        or not isinstance(handover, dict)
+        or handover.get("commit_oid") != commit_oid
+    ):
+        raise SystemExit("code-remediate-production-lifecycle-node-mismatch")
+    try:
+        commands = bucket.get("verification_commands")
+        if recorded.get("verification_commands") != commands:
+            raise PilotError("child-verification-commands-drift")
+        _require_grouped_worker_verification(
+            out_dir, handover.get("verification"), node["node_id"], commit_oid, commands
+        )
+    except PilotError as error:
+        raise SystemExit("code-remediate-production-lifecycle-child-verification-mismatch") from error
+    return commit_oid
+
+
+def _production_applied_head(lifecycle: dict[str, Any], contract: _LifecycleContract) -> Any:
+    """Verify the integration order and return the head that the source checkout must have received."""
     integration = lifecycle.get("integration")
     if not isinstance(integration, dict) or integration != {
         "status": "structurally-verified",
-        "order": expected_nodes,
-        "paths": expected_paths,
+        "order": contract.node_ids,
+        "paths": contract.paths,
     }:
         raise SystemExit("code-remediate-production-lifecycle-integration-mismatch")
-    applied_head = baseline_head
-    if grouped:
+    applied_head = contract.baseline_head
+    if contract.grouped:
         integrated_commits = lifecycle.get("integrated_commits")
         if (
-            not isinstance(baseline_head, str)
-            or re.fullmatch(oid_pattern, baseline_head) is None
+            not isinstance(contract.baseline_head, str)
+            or re.fullmatch(contract.oid_pattern, contract.baseline_head) is None
             or not isinstance(integrated_commits, list)
-            or len(integrated_commits) != len(expected_nodes)
+            or len(integrated_commits) != len(contract.node_ids)
             or any(
-                not isinstance(oid, str) or re.fullmatch(oid_pattern, oid) is None or oid == baseline_head
+                not isinstance(oid, str)
+                or re.fullmatch(contract.oid_pattern, oid) is None
+                or oid == contract.baseline_head
                 for oid in integrated_commits
             )
             or len(set(integrated_commits)) != len(integrated_commits)
@@ -2155,94 +2100,117 @@ def _validate_code_remediate_production_lifecycle(
         ):
             raise SystemExit("code-remediate-production-lifecycle-integration-mismatch")
         try:
-            _require_grouped_commit_chain(baseline_head, integrated_commits, lifecycle.get("integrated_commit_objects"))
+            _require_grouped_commit_chain(
+                contract.baseline_head, integrated_commits, lifecycle.get("integrated_commit_objects")
+            )
         except PilotError as error:
             raise SystemExit("code-remediate-production-lifecycle-integration-mismatch") from error
         applied_head = integrated_commits[-1]
+    return applied_head
+
+
+def _require_production_reconciliation(
+    lifecycle: dict[str, Any],
+    bucket_plan: dict[str, Any],
+    contract: _LifecycleContract,
+    recorded_nodes: list[Any],
+    out_dir: Path,
+) -> None:
+    """Require a retained, digest-bound record when integration hit a conflict, and none when it did not."""
     reconciliation = lifecycle.get("reconciliation")
     failed_node = lifecycle.get("integration_failed_node")
     conflict_paths = lifecycle.get("integration_conflict_paths")
     if reconciliation is None:
         if failed_node is not None or conflict_paths is not None:
             raise SystemExit("code-remediate-production-lifecycle-reconciliation-required")
-    else:
-        error = "code-remediate-production-lifecycle-reconciliation-mismatch"
-        final_hashes = lifecycle.get("integration_final_sha256")
-        if (
-            grouped
-            or not isinstance(reconciliation, dict)
-            or set(reconciliation)
-            != {"status", "record_path", "record_sha256", "changed_paths", "failed_node", "postimage_sha256"}
-            or reconciliation.get("status") != "verified"
-            or failed_node not in expected_nodes
-            or not isinstance(conflict_paths, list)
-            or not conflict_paths
-            or any(path not in expected_paths for path in conflict_paths)
-            or reconciliation.get("failed_node") != failed_node
-            or reconciliation.get("changed_paths") != expected_paths
-            or not isinstance(final_hashes, dict)
-            or sorted(final_hashes) != expected_paths
-            or any(
-                not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None
-                for value in final_hashes.values()
-            )
-            or reconciliation.get("postimage_sha256") != final_hashes
-        ):
-            raise SystemExit(error)
-        record_path = _code_remediate_run_path(out_dir, reconciliation.get("record_path"), error)
-        if (
-            record_path.is_symlink()
-            or not record_path.is_file()
-            or reconciliation.get("record_sha256") != hashlib.sha256(record_path.read_bytes()).hexdigest()
-        ):
-            raise SystemExit(error)
-        record = _load_json(record_path)
-        if (
-            set(record)
-            != {
-                "baseline_head",
-                "failed_node",
-                "integration_order",
-                "paths",
-                "patch_sha256",
-                "postimage_sha256",
-                "summary",
-            }
-            or record.get("baseline_head") != bucket_plan.get("baseline_head")
-            or record.get("failed_node") != failed_node
-            or record.get("integration_order") != expected_nodes
-            or record.get("paths") != expected_paths
-            or record.get("patch_sha256") != {node["node_id"]: node["patch_sha256"] for node in recorded_nodes}
-            or record.get("postimage_sha256") != final_hashes
-            or not isinstance(record.get("summary"), str)
-            or not record["summary"].strip()
-            or len(record["summary"]) > 2_000
-        ):
-            raise SystemExit(error)
+        return
+    error = "code-remediate-production-lifecycle-reconciliation-mismatch"
+    final_hashes = lifecycle.get("integration_final_sha256")
+    if (
+        contract.grouped
+        or not isinstance(reconciliation, dict)
+        or set(reconciliation)
+        != {"status", "record_path", "record_sha256", "changed_paths", "failed_node", "postimage_sha256"}
+        or reconciliation.get("status") != "verified"
+        or failed_node not in contract.node_ids
+        or not isinstance(conflict_paths, list)
+        or not conflict_paths
+        or any(path not in contract.paths for path in conflict_paths)
+        or reconciliation.get("failed_node") != failed_node
+        or reconciliation.get("changed_paths") != contract.paths
+        or not isinstance(final_hashes, dict)
+        or sorted(final_hashes) != contract.paths
+        or any(
+            not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None
+            for value in final_hashes.values()
+        )
+        or reconciliation.get("postimage_sha256") != final_hashes
+    ):
+        raise SystemExit(error)
+    record_path = _code_remediate_run_path(out_dir, reconciliation.get("record_path"), error)
+    if (
+        record_path.is_symlink()
+        or not record_path.is_file()
+        or reconciliation.get("record_sha256") != hashlib.sha256(record_path.read_bytes()).hexdigest()
+    ):
+        raise SystemExit(error)
+    record = _load_json(record_path)
+    if (
+        set(record)
+        != {
+            "baseline_head",
+            "failed_node",
+            "integration_order",
+            "paths",
+            "patch_sha256",
+            "postimage_sha256",
+            "summary",
+        }
+        or record.get("baseline_head") != bucket_plan.get("baseline_head")
+        or record.get("failed_node") != failed_node
+        or record.get("integration_order") != contract.node_ids
+        or record.get("paths") != contract.paths
+        or record.get("patch_sha256") != {node["node_id"]: node["patch_sha256"] for node in recorded_nodes}
+        or record.get("postimage_sha256") != final_hashes
+        or not isinstance(record.get("summary"), str)
+        or not record["summary"].strip()
+        or len(record["summary"]) > 2_000
+    ):
+        raise SystemExit(error)
+
+
+def _require_production_source(
+    lifecycle: dict[str, Any], bucket_plan: dict[str, Any], contract: _LifecycleContract, applied_head: Any
+) -> None:
+    """Require the source checkout to move from the planned baseline to the applied head on the owned paths only."""
     source = lifecycle.get("source")
     if (
         not isinstance(source, dict)
-        or source.get("baseline_head") != baseline_head
+        or source.get("baseline_head") != contract.baseline_head
         or source.get("baseline_tree") != bucket_plan.get("baseline_tree")
         or source.get("applied_head") != applied_head
-        or (grouped and lifecycle.get("source_branch") != bucket_plan.get("source_branch"))
+        or (contract.grouped and lifecycle.get("source_branch") != bucket_plan.get("source_branch"))
     ):
         raise SystemExit("code-remediate-production-lifecycle-source-mismatch")
     for key in ("preimage_sha256", "postimage_sha256"):
         hashes = source.get(key)
         if (
             not isinstance(hashes, dict)
-            or sorted(hashes) != expected_paths
+            or sorted(hashes) != contract.paths
             or any(
                 not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None for value in hashes.values()
             )
         ):
             raise SystemExit("code-remediate-production-lifecycle-source-hash-mismatch")
+
+
+def _production_source_application(lifecycle: dict[str, Any], paths: list[str], out_dir: Path) -> dict[str, Any]:
+    """Return the applied source record after verifying its forward and rollback patches."""
     application = lifecycle.get("source_application")
     if (
         not isinstance(application, dict)
         or application.get("status") != "applied"
-        or application.get("applied_paths") != expected_paths
+        or application.get("applied_paths") != paths
     ):
         raise SystemExit("code-remediate-production-lifecycle-source-application-mismatch")
     for path_key, digest_key, path_error, mismatch_error in (
@@ -2266,7 +2234,24 @@ def _validate_code_remediate_production_lifecycle(
             or application.get(digest_key) != hashlib.sha256(patch_path.read_bytes()).hexdigest()
         ):
             raise SystemExit(mismatch_error)
-    if grouped:
+    return application
+
+
+def _validate_code_remediate_production_lifecycle(
+    workplan: dict[str, Any], bucket_plan: dict[str, Any], out_dir: Path, bucket_plan_sha256: str
+) -> dict[str, Any]:
+    """Validate and return the completed parallel remediation lifecycle."""
+    lifecycle = _load_production_lifecycle(workplan, out_dir, bucket_plan_sha256)
+    contract = _production_lifecycle_contract(lifecycle, bucket_plan)
+    evidence_root = _require_production_location(lifecycle, bucket_plan, out_dir)
+    _require_production_contexts(contract.buckets, out_dir)
+    recorded_nodes = _production_child_nodes(lifecycle, contract, evidence_root, out_dir)
+    _require_production_joined_nodes(lifecycle, contract, recorded_nodes, out_dir)
+    applied_head = _production_applied_head(lifecycle, contract)
+    _require_production_reconciliation(lifecycle, bucket_plan, contract, recorded_nodes, out_dir)
+    _require_production_source(lifecycle, bucket_plan, contract, applied_head)
+    application = _production_source_application(lifecycle, contract.paths, out_dir)
+    if contract.grouped:
         try:
             _require_grouped_commit_choice(bucket_plan.get("commit_choice"), out_dir, bucket_plan.get("tests_command"))
         except PilotError as error:
@@ -4242,8 +4227,9 @@ def _validate_profile_evidence(out_dir: Path, result_path: Path) -> None:
     if expected != hashlib.sha256(profile.read_bytes()).hexdigest():
         raise SystemExit("profile-evidence-digest-mismatch")
     helper = SHARED_DIRECTORY.parent / "skills" / "profile" / "profile.py"
-    completed = subprocess.run(  # noqa: S603 - fixed packaged reader, argv only; never executes report-supplied commands
-        [sys.executable, str(helper), "--check-report", str(profile)], capture_output=True, text=True, check=False
+    # A fixed packaged reader; it never executes report-supplied commands.
+    completed = run_checker(
+        [sys.executable, str(helper), "--check-report", str(profile)], timeout=60, code="profile-evidence-invalid"
     )
     if completed.returncode:
         raise SystemExit(f"profile-evidence-invalid:{completed.stderr.strip()}")
@@ -4269,11 +4255,11 @@ def _validate_optimize_lifecycle(out_dir: Path, result_path: Path) -> None:
     if not markers and "optimize_lifecycle" not in metadata:
         return
     helper = SHARED_DIRECTORY.parent / "skills" / "optimize" / "campaign.py"
-    completed = subprocess.run(  # noqa: S603 - fixed packaged validator, no shell or user command execution
+    # Admission replays the campaign's Git evidence, one 30-second query at a time.
+    completed = run_checker(
         [sys.executable, str(helper), "admit", "--run-dir", str(out_dir), "--input", str(result_path)],
-        capture_output=True,
-        text=True,
-        check=False,
+        timeout=300,
+        code="optimize-lifecycle-invalid",
     )
     if completed.returncode:
         raise SystemExit(f"optimize-lifecycle-invalid:{completed.stderr.strip()}")
@@ -4399,12 +4385,6 @@ def _code_remediate_steps(
             shape,
         ),
     ]
-
-
-def _validate_code_remediate_skill(result: dict[str, Any], out_dir: Path, *, current_contract: bool = True) -> None:
-    """Run the code-remediate contract checks over scope, workplan, tables, and PR evidence."""
-    for step in _code_remediate_steps(result, out_dir, current_contract=current_contract):
-        step.check()
 
 
 def _validate_code_remediate_scope_text(out_dir: Path) -> None:

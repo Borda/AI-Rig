@@ -12,7 +12,7 @@
 - Codemap auto-detects here too (auto-on if installed; `--no-codemap` off; `--codemap` strict — stop if missing); merged into this same call since nothing between agent resolution, preflight, and codemap detection depends on a decision made in between.
 
 ```bash
-# timeout: 45000
+# timeout: 210000
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # loads: oss-shared-resolver.md
@@ -30,7 +30,7 @@ printf '%s\n' "$SAVED_BRANCH" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "
 SAVED_SHA=$(git rev-parse HEAD 2>/dev/null || echo "")
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-saved-sha-${CSID}" -- "$SAVED_SHA" || exit $?
 [ -n "$SAVED_BRANCH" ] || echo "⚠ Caller has detached HEAD at $SAVED_SHA — saved for recovery; Step 11 will report it instead of switching to an unnamed branch"
-python -I "$PLUGIN_ROOT/bin/resolve_preflight.py"
+python -I "$PLUGIN_ROOT/bin/resolve_preflight.py"  # timeout: 90000
 _PREFLIGHT_RC=$?
 [ "$_PREFLIGHT_RC" -ne 0 ] && { echo "! BLOCKED — resolve_preflight.py failed (gh missing/unauthenticated or git fetch failure); cannot proceed"; exit 1; }
 IFS= read -r CODEX_AVAILABLE < "${TMPDIR:-/tmp}/resolve-preflight-CODEX_AVAILABLE-${CSID}" 2>/dev/null || CODEX_AVAILABLE="false"
@@ -45,7 +45,7 @@ python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-resolve-work
 # loads: detect_codemap.py — consumers: resolve/SKILL.md, review/SKILL.md
 _DETECT_CODEMAP="$PLUGIN_ROOT/bin/detect_codemap.py"
 # codemap flags parsed inside the script, before parse-resolve-args: one argv slot, shlex-tokenised
-python -I "$_DETECT_CODEMAP" --prefix resolve --arguments "$ARGUMENTS" 2>&1;  # timeout: 5000
+python -I "$_DETECT_CODEMAP" --prefix resolve --arguments "$ARGUMENTS" 2>&1;  # timeout: 60000
 [ $? -ne 0 ] && { echo "! BLOCKED — codemap strict mode requested but codemap not installed or index missing"; exit 1; }
 IFS= read -r CODEMAP_ENABLED < "${TMPDIR:-/tmp}/resolve-codemap-enabled-${CSID}" 2>/dev/null || CODEMAP_ENABLED="false"
 IFS= read -r CODEMAP_CURRENCY < "${TMPDIR:-/tmp}/resolve-codemap-currency-${CSID}" 2>/dev/null || CODEMAP_CURRENCY="off"

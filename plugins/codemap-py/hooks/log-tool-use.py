@@ -32,9 +32,7 @@ import os
 import re
 import shlex
 import sys
-import tempfile
 from collections.abc import Iterator
-from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
 from typing import NamedTuple
 
@@ -117,11 +115,6 @@ class BashSearch(NamedTuple):
     walks_directories: bool
 
 
-def iso_now() -> str:
-    """Return the compact UTC timestamp format used by codemap telemetry."""
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-
-
 # Re-exported from the shared helper so this hook and ``seed-session.py`` — the marker's
 # reader and its writer — cannot key on different names.
 project_name = _hookutil.project_name
@@ -132,7 +125,7 @@ def session_id(payload: dict | None = None) -> str:
     session = _hookutil.runtime_session(payload, telemetry=True)
     if session or _hookutil.runtime() == "codex":
         return session
-    marker = Path(os.environ.get("TMPDIR") or tempfile.gettempdir()) / f"codemap-{project_name()}-session"
+    marker = _hookutil.tmp_dir() / f"codemap-{project_name()}-session"
     try:
         return marker.read_text(encoding="utf-8").strip()
     except OSError:
@@ -438,7 +431,7 @@ def main() -> int:
         session = session_id(payload)
         safe_session = _UNSAFE_KEY.sub("-", session)
         record = {
-            "ts": iso_now(),
+            "ts": _hookutil.iso_now(),
             "layer": "tool",
             "runtime": _hookutil.runtime(),
             "v": _hookutil.plugin_version(),

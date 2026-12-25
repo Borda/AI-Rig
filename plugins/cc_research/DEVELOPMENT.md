@@ -239,7 +239,7 @@ Full packaged inventory, grouped by initial letter:
 - `verify_patient_split.py`
 - `write_skill_contract.py`
 
-The private module `_sentinel_io.py` is imported by the sentinel writers to create each `${TMPDIR}` sentinel fresh with mode 0600 instead of writing through a planted symlink.
+The private module `_sentinel_io.py` is imported by the sentinel writers to create each `${TMPDIR}` sentinel fresh with mode 0600 instead of writing through a planted symlink. The private module `_regular_file.py` opens run files without waiting and refuses anything but a regular file, so a named pipe left by a sandboxed metric command cannot stall a reader.
 
 ## Kaggle notebook style
 

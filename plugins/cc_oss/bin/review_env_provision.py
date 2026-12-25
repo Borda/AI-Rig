@@ -1939,9 +1939,9 @@ def prune_envs(
     try:
         if root.is_symlink() or not root.is_dir():
             return result
-        repos = [Path(e.path) for e in os.scandir(root) if e.is_dir(follow_symlinks=False)]
+        repos = sorted(Path(e.path) for e in os.scandir(root) if e.is_dir(follow_symlinks=False))
         for repo_dir in repos:
-            envs = [Path(e.path) for e in os.scandir(repo_dir) if e.is_dir(follow_symlinks=False)]
+            envs = sorted(Path(e.path) for e in os.scandir(repo_dir) if e.is_dir(follow_symlinks=False))
             for env_dir in (e for e in envs if os.path.abspath(e) != keep_abs):
                 _prune_one(env_dir, cutoff, result)
     except OSError as exc:

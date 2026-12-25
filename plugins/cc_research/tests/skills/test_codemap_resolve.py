@@ -84,21 +84,68 @@ class TestShippedResolver:
 class TestResearchWrapper:
     """Research's own ``codemap-flag.py`` wrapper around the shared resolver."""
 
-    @mock.patch("subprocess.run", autospec=True)
-    def test_supplies_research_currency_prefix(self, mock_run: mock.MagicMock, flag: ModuleType) -> None:
+    @mock.patch("subprocess.Popen", autospec=True)
+    def test_supplies_research_currency_prefix(self, popen: mock.MagicMock, flag: ModuleType) -> None:
         """The wrapper passes research's currency-sentinel prefix to the resolver.
 
         The sentinel name is research's concern and lives in research's own wrapper. The resolver subprocess is mocked
         to a successful boolean answer; only the argv the wrapper builds is under test.
         """
-        mock_run.side_effect = lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0, stdout="true\n")
+        popen.return_value.returncode = 0
+        popen.return_value.communicate.return_value = (b"true\r\n", b"")
 
-        flag._run_resolver("auto", "sess")
+        assert flag._run_resolver("auto", "sess") == ("true", True)
 
-        argv = mock_run.call_args.args[0]
+        argv = popen.call_args.args[0]
         assert flag.CURRENCY_PREFIX == "research-codemap-currency"
         assert argv[argv.index("--currency-prefix") + 1] == "research-codemap-currency"
         assert argv[0] == sys.executable
+
+    @pytest.mark.parametrize(
+        ("arguments", "code", "stored"),
+        [
+            pytest.param("--codemap", 1, None, id="strict-blocks"),
+            pytest.param("", 0, "false\n", id="auto-continues-without-codemap"),
+        ],
+    )
+    def test_resolver_timeout_counts_as_unavailable(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        flag: ModuleType,
+        arguments: str,
+        code: int,
+        stored: str | None,
+    ) -> None:
+        """A resolver that outlives its limit is reported and handled like one that cannot run.
+
+        A sleeping stand-in replaces the sibling resolver, so the real launch and the real limit are exercised.
+        """
+        (tmp_path / "codemap_resolve.py").write_text("import time\ntime.sleep(120)\n", encoding="utf-8")
+        monkeypatch.setattr(flag, "__file__", str(tmp_path / "codemap-flag.py"))
+        monkeypatch.setattr(flag, "_RESOLVER_TIMEOUT_SEC", 1)
+        monkeypatch.setenv("TMPDIR", str(tmp_path))
+        monkeypatch.setenv("CSID", "slow")
+
+        assert flag.main(["codemap-flag.py", "research-run", arguments]) == code
+
+        errors = capsys.readouterr().err
+        assert "codemap-flag: cannot run codemap_resolve.py: " in errors
+        assert "timed out after 1 seconds" in errors
+        sentinel = tmp_path / "research-run-codemap-enabled-slow"
+        assert (sentinel.read_text(encoding="utf-8") if sentinel.exists() else None) == stored
+
+    def test_forwards_resolver_messages(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], flag: ModuleType
+    ) -> None:
+        """What the resolver tells the user on stderr still reaches the user."""
+        script = "import sys\nsys.stderr.buffer.write('⚠ no index\\n'.encode('utf-8'))\nprint('false')\n"
+        (tmp_path / "codemap_resolve.py").write_text(script, encoding="utf-8")
+        monkeypatch.setattr(flag, "__file__", str(tmp_path / "codemap-flag.py"))
+
+        assert flag._run_resolver("auto", "sess") == ("false", True)
+        assert capsys.readouterr().err == "⚠ no index\n"
 
     def test_prefix_matches_sentinel_gates_read_back(self, flag: ModuleType) -> None:
         """The resolver writes and ``codemap-gates.md`` reads the same sentinel name.

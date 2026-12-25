@@ -12,6 +12,8 @@ from _hook_env import _bash_runs_posix_script
 
 _PLUGIN = Path(__file__).resolve().parents[2]
 _TEMPLATES = _PLUGIN / "skills/audit/templates"
+#: Seconds before a child process counts as hung; no snippet here needs more than a moment, even on a loaded machine.
+_HANG_GUARD_S = 60
 _SHELLS = [name for name in ("bash", "zsh") if shutil.which(name)]
 _REQUIRES_SHELL = pytest.mark.skipif(
     not _bash_runs_posix_script() or shutil.which("jq") is None,
@@ -79,7 +81,7 @@ def test_permissions_guide_reports_missing_and_orphaned_entries(tmp_path: Path, 
         capture_output=True,
         text=True,
         check=False,
-        timeout=10,
+        timeout=_HANG_GUARD_S,
     )
     assert result.returncode == 0, result.stderr
     assert result.stderr == ""
@@ -124,7 +126,7 @@ def test_version_freeze_counts_product_changes_only(
         capture_output=True,
         text=True,
         check=False,
-        timeout=10,
+        timeout=_HANG_GUARD_S,
     )
     assert result.returncode == 0, result.stderr
     assert result.stderr == ""
@@ -174,7 +176,7 @@ def test_pipeline_status_check_requires_status_consumption(tmp_path: Path, body:
         capture_output=True,
         text=True,
         check=False,
-        timeout=10,
+        timeout=_HANG_GUARD_S,
     )
     assert result.returncode == 0, result.stderr
     assert result.stderr == ""
@@ -202,7 +204,7 @@ def test_pipeline_review_hint_requires_candidate(tmp_path: Path, body: str, hint
         capture_output=True,
         text=True,
         check=False,
-        timeout=10,
+        timeout=_HANG_GUARD_S,
     )
     assert ("hint:" in result.stdout) is hint
     assert result.stderr == ""
@@ -231,7 +233,7 @@ def test_python_check_collects_captures_in_child_markdown(
         capture_output=True,
         text=True,
         check=False,
-        timeout=10,
+        timeout=_HANG_GUARD_S,
     )
     assert result.returncode == 0, result.stderr
     assert result.stderr == ""
@@ -264,7 +266,7 @@ def test_heredoc_python_is_reported_only_by_sub_check_30e(tmp_path: Path, heredo
             capture_output=True,
             text=True,
             check=False,
-            timeout=10,
+            timeout=_HANG_GUARD_S,
         )
         assert result.returncode == 0, result.stderr
         assert result.stderr == ""
@@ -295,7 +297,7 @@ def test_agent_colors_use_selected_root_with_nested_agents(tmp_path: Path, shell
         capture_output=True,
         text=True,
         check=False,
-        timeout=10,
+        timeout=_HANG_GUARD_S,
     )
     assert result.returncode == 0, result.stderr
     assert result.stderr == ""
@@ -320,7 +322,7 @@ def test_all_plugin_agent_colors_use_foundry_statusline(tmp_path: Path, color: s
         capture_output=True,
         text=True,
         check=False,
-        timeout=10,
+        timeout=_HANG_GUARD_S,
     )
     assert ("C9-MEDIUM:" in result.stdout) is (color == "unsupported")
     assert result.stderr == ""
@@ -350,7 +352,7 @@ def test_native_tool_candidates_use_selected_root(tmp_path: Path, local: bool) -
         capture_output=True,
         text=True,
         check=False,
-        timeout=10,
+        timeout=_HANG_GUARD_S,
     )
     assert result.returncode == 0, result.stderr
     assert result.stderr == ""
@@ -376,7 +378,7 @@ def test_bash_status_and_capture_checks_exclude_worktree_copies(tmp_path: Path, 
         capture_output=True,
         text=True,
         check=False,
-        timeout=10,
+        timeout=_HANG_GUARD_S,
     )
     assert "worktrees/" not in result.stdout
     assert result.stderr == ""
@@ -410,7 +412,7 @@ def test_security_example_reads_parser_sentinel_without_argument_environment(tmp
         capture_output=True,
         text=True,
         check=False,
-        timeout=10,
+        timeout=_HANG_GUARD_S,
     )
     result = subprocess.run(
         ["bash", "-c", assignment + '\nprintf "%s" "${CLEAN_ARGS:-${EXEC_ARGS:-}}"'],
@@ -419,7 +421,7 @@ def test_security_example_reads_parser_sentinel_without_argument_environment(tmp
         capture_output=True,
         text=True,
         check=False,
-        timeout=10,
+        timeout=_HANG_GUARD_S,
     )
     assert parser.returncode == 0, parser.stderr
     assert result.returncode == 0, result.stderr
@@ -442,7 +444,7 @@ def test_inventory_is_returned_without_shared_temporary_files(tmp_path: Path) ->
         capture_output=True,
         text=True,
         check=False,
-        timeout=10,
+        timeout=_HANG_GUARD_S,
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines() == ["alpha", "zebra"]

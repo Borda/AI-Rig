@@ -35,9 +35,10 @@ assert _VALIDATE_SPECIFICATION.loader is not None
 validate_package = importlib.util.module_from_spec(_VALIDATE_SPECIFICATION)
 _VALIDATE_SPECIFICATION.loader.exec_module(validate_package)
 
-#: Runtime files whose absence or change the doctor's payload fingerprint must notice.
+#: Runtime files whose absence or change the doctor's payload fingerprint must notice: everything in ``bin``, so a new
+#: module cannot be forgotten, and the consent texts.
 FINGERPRINTED_RUNTIME_FILES = (
-    "bin/bridge_consent.py",
+    *(f"bin/{path.name}" for path in sorted((PLUGIN_ROOT / "bin").iterdir()) if path.is_file()),
     "rules/claude-transfer-policy.txt",
     "rules/claude-transfer-policy-v1.txt",
     "rules/provider-consent.md",
@@ -225,6 +226,16 @@ def test_claude_code_has_no_mcp_surface() -> None:
     claude_manifest = _read_json(PLUGIN_ROOT / ".claude-plugin" / "plugin.json")
     assert not (PLUGIN_ROOT / ".mcp.json").exists()
     assert "mcpServers" not in claude_manifest
+
+
+@pytest.mark.packaging
+def test_validate_package_names_missing_files_in_a_fixed_order(package_copy: Path) -> None:
+    """Two missing files always give the same refusal, whatever the interpreter's hash seed."""
+    (package_copy / "schemas/envelope.schema.json").unlink()
+    (package_copy / "docs/budgets.md").unlink()
+
+    with pytest.raises(ValueError, match=r"docs/budgets\.md$"):
+        validate_package.validate_package(package_copy)
 
 
 @pytest.mark.packaging

@@ -156,21 +156,14 @@ class TestReviewValidator:
 class TestSharedRemediationValidator:
     """Public-PR fallback confidence rules in the validator shared with PR remediation."""
 
-    def test_accepts_exact_gap_at_capped_confidence(self, shared_validator: ModuleType) -> None:
-        """PR remediation accepts the same capped fallback artifact that a review accepts.
-
-        Remediation reuses review evidence, so it must not reject the one valid limited-metadata shape.
-        """
-        shared_validator._validate_pr_fallback_confidence(
-            _fallback_summary(), _review_result(0.89), _review_metadata([FALLBACK_CONFIDENCE_GAP])
-        )
-
     def test_rejects_confidence_above_cap(self, shared_validator: ModuleType) -> None:
         """PR remediation cannot overstate the same limited public metadata evidence.
 
-        A fallback artifact claiming 0.90 is refused with the remediation-specific cap code.
+        Both validators call one shared rule, whose cases run above. This case shows that remediation passes its own
+        evidence to that rule and reports the refusal under its own prefix.
         """
-        with pytest.raises(SystemExit, match="code-remediate-pr-public-fallback-confidence-cap-exceeded"):
+        with pytest.raises(SystemExit) as error:
             shared_validator._validate_pr_fallback_confidence(
                 _fallback_summary(), _review_result(0.90), _review_metadata([FALLBACK_CONFIDENCE_GAP])
             )
+        assert error.value.code == "code-remediate-pr-public-fallback-confidence-cap-exceeded"

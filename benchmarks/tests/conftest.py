@@ -8,17 +8,22 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from _bench_common import manifest_session
 
 BENCHMARKS_DIR = Path(__file__).parent.parent
 REPO_ROOT = BENCHMARKS_DIR.parent
 TESTS_DIR = Path(__file__).parent
 if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
+from _git_helpers import run_git  # noqa: E402 - needs the sys.path insert above
+
 PYTORCH_LIGHTNING_REPO = Path(os.environ.get("PL_REPO_PATH", str(REPO_ROOT / ".sandbox" / "pytorch-lightning")))
 PYTORCH_LIGHTNING_INDEXES = (
     tuple(sorted(PYTORCH_LIGHTNING_REPO.rglob(".cache/codemap/*.json"))) if PYTORCH_LIGHTNING_REPO.exists() else ()
@@ -149,6 +154,69 @@ def _script_gen_real_issues():
     'generate_tasks_real_issues'
     """
     return _load_module("generate_tasks_real_issues", "generate-tasks-real-issues.py")
+
+
+# ---------------------------------------------------------------------------
+# Private checkouts
+# ---------------------------------------------------------------------------
+
+#: Sources the launcher, the manifest builders and the scope fingerprints read. Test folders are left out.
+_CHECKOUT_PATHS = (
+    "benchmarks",
+    "plugins/codemap-py",
+    "plugins/codex-rig",
+    ".agents/plugins/marketplace.json",
+    ":!*/tests/*",
+)
+
+
+@pytest.fixture(name="make_checkout", scope="session")
+def _make_checkout(tmp_path_factory: pytest.TempPathFactory) -> Callable[[str], Path]:
+    """Return a function that copies the working tree's own sources into a new private checkout.
+
+    Tests that hash or archive these sources use a copy, because the working tree can change while a test runs: an
+    editor or another session saves a file, or ignored leftovers such as local reports pile up. Only files Git tracks,
+    or would offer to track, are copied. The copy's index repeats the recorded executable bits, which a host without
+    such bits cannot read from its files.
+    """
+    listing = run_git(REPO_ROOT, "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", *_CHECKOUT_PATHS)
+    present = {name for name in listing.split("\0") if name and (REPO_ROOT / name).is_file()}
+    recorded = run_git(REPO_ROOT, "ls-files", "--stage", "-z", "--", *_CHECKOUT_PATHS).split("\0")
+    index = "".join(f"{entry}\0" for entry in recorded if entry.partition("\t")[2] in present)
+
+    def _make(name: str) -> Path:
+        """Create one checkout in a new directory called after ``name``."""
+        root = tmp_path_factory.mktemp(name)
+        for relative in sorted(present):
+            (root / relative).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO_ROOT / relative, root / relative)
+        run_git(root, "init", "-q")
+        subprocess.run(
+            ["git", "-C", str(root), "update-index", "-z", "--index-info"],
+            input=index.encode(),
+            check=True,
+            capture_output=True,
+        )
+        return root
+
+    return _make
+
+
+@pytest.fixture(name="source_checkout", scope="session")
+def _source_checkout(make_checkout: Callable[[str], Path]) -> Path:
+    """Provide one read-only checkout without generated manifests, shared by the whole session."""
+    return make_checkout("sources")
+
+
+@pytest.fixture(name="built_checkout", scope="session")
+def _built_checkout(make_checkout: Callable[[str], Path]) -> Path:
+    """Provide one read-only checkout whose manifests were generated from its own files, in dependency order."""
+    root = make_checkout("built")
+    for builder in manifest_session._MANIFEST_BUILDERS:
+        subprocess.run(
+            [sys.executable, str(root / "benchmarks" / builder.name)], cwd=root, check=True, capture_output=True
+        )
+    return root
 
 
 # ---------------------------------------------------------------------------

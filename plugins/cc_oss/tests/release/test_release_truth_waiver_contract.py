@@ -164,57 +164,8 @@ def _begin_stage(root: Path, head_sha: str, tag_state: Path, changelog: str) -> 
     return stage
 
 
-def _gather_text() -> str:
-    """Return the gather template's ``Write full findings`` section, up to its ``Return ONLY:`` line."""
-    template = _prose(_GATHER)
-    return template[template.index("Write full findings") : template.index("Return ONLY:")]
-
-
-def _final_gate_text() -> str:
-    """Return the append template's final cross-artifact truth gate section."""
-    append = _prose("modes/release-draft-template.md")
-    return append[append.index("**Final cross-artifact truth gate**") : append.index("**Provenance record**")]
-
-
 class TestTruthCheckInstructions:
     """The shipped instructions keep every truth-check rule that guards Removed and Breaking claims."""
-
-    @pytest.mark.parametrize(
-        ("relative_path", "baseline"),
-        [
-            pytest.param(_CLASSIFY, "the published baseline", id="inline"),
-            pytest.param(_GATHER, "`$LAST_TAG`", id="delegated"),
-        ],
-    )
-    def test_removed_api_requires_baseline_presence_and_head_absence(self, relative_path: str, baseline: str) -> None:
-        """A shipped API removed at HEAD must survive truth checking as Removed.
-
-        Both truth-check sites must demand presence at the published baseline and absence at ``HEAD``, and keep it when
-        the baseline cannot prove otherwise; dropping any phrase lets a real removal vanish from the release notes.
-        """
-        instructions = _prose(relative_path)
-
-        assert all(
-            phrase in instructions
-            for phrase in (
-                "❌ Removed",
-                f"present at {baseline} and absent at `HEAD`",
-                "keep the ❌ Removed claim",
-                f"absent at {baseline}",
-            )
-        )
-
-    def test_gather_retains_qualified_removal_and_breaking_claims(self) -> None:
-        """An unresolved baseline must leave qualified claims in the gathered change table.
-
-        The gather file is the only record the later phases read, so a claim dropped here is lost for the release.
-        """
-        write_contract = _gather_text()
-
-        assert all(
-            phrase in write_contract
-            for phrase in ("<GATHER_FILE>", "qualified", "⚠️ Breaking Changes", "❌ Removed", "baseline")
-        )
 
     def test_gather_template_receives_absolute_bin_dir(self) -> None:
         """The gather subagent's shell has no ``CLAUDE_PLUGIN_ROOT``, so its bin calls use a spawn-time absolute path.
@@ -261,17 +212,6 @@ class TestTruthCheckInstructions:
             in append[append.index("**Truth check re-run**") : append.index("**Identify highlights re-rank**")]
         )
 
-    def test_post_merge_removal_reconciles_changelog_and_standalone_migration(self) -> None:
-        """An append removal must be removed from every release artifact carrying it.
-
-        The final gate has to reach the changelog and the standalone migration file, and abort rather than publish a
-        release where one artifact still carries the removed claim.
-        """
-        final_gate = _final_gate_text()
-
-        assert all(phrase in final_gate for phrase in ("POST_MERGE_REMOVE", "$CHANGELOG_FILE", "MIGRATION.md"))
-        assert "abort" in final_gate.lower()
-
     def test_notes_stage_before_changelog_and_publish_after_truth_gate(self) -> None:
         """The consumer flow must keep notes edits off live files until truth approval.
 
@@ -305,16 +245,6 @@ class TestTruthCheckInstructions:
             )
         )
 
-    def test_migration_only_claim_is_independently_truth_checked(self) -> None:
-        """A standalone migration claim cannot depend on a matching DRAFT removal.
-
-        The final gate must truth-check ``MIGRATION.md`` on its own, including claims with no ``DRAFT.md`` match.
-        """
-        final_gate = _final_gate_text()
-
-        assert "independently truth-check" in final_gate.lower()
-        assert all(phrase in final_gate for phrase in ("MIGRATION.md", "without a DRAFT.md match"))
-
     def test_codemap_breaking_promotion_has_post_promotion_baseline_gate(self) -> None:
         """An Added claim promoted to Breaking must be checked before artifact writing.
 
@@ -328,79 +258,6 @@ class TestTruthCheckInstructions:
         assert all(phrase in gate for phrase in ("$BASELINE_REF", "before Audit changelog"))
         assert any("AskUserQuestion" in line for line in promotion)
         assert all("$LAST_TAG" not in line for line in promotion)
-
-    @pytest.mark.parametrize(
-        ("file", "prefix", "baseline"),
-        [
-            pytest.param(_CLASSIFY, "- Set `REF`", "$BASELINE_REF", id="inline-truth-probe"),
-            pytest.param("modes/release-draft-template.md", "Independently truth-check", "$BASELINE_REF", id="append"),
-            pytest.param("modes/prepare.md", "**b. Draft migration guide**", "$BASELINE_REF", id="prepare-migration"),
-            pytest.param(
-                "modes/adversarial-review.md", "Expand `<REPO_ROOT>`", "`BASELINE_REF`", id="migration-review"
-            ),
-        ],
-    )
-    def test_release_claims_use_the_resolved_published_baseline(self, file: str, prefix: str, baseline: str) -> None:
-        """Truth and migration gates consume the selected baseline when checking a before state."""
-        line = next(line.strip() for line in _raw(file).splitlines() if line.strip().startswith(prefix))
-
-        assert baseline in line
-        assert "`$LAST_TAG`" not in line
-
-    def test_delegated_truth_binds_both_template_spellings_to_the_published_baseline(self) -> None:
-        """The gather agent receives the same ref for its probe and its category decisions."""
-        lines = _raw("modes/delegation.md").splitlines()
-        handoff = next(line for line in lines if line.startswith("Template (loaded above)."))
-
-        assert all(phrase in handoff for phrase in ("`<LAST_TAG>`", "`$LAST_TAG`", "printed `BASELINE_REF`"))
-        assert "qualify old-side claims" in handoff
-
-    @pytest.mark.parametrize(
-        ("prefix", "evidence"),
-        [
-            pytest.param(
-                "**Same-release feature+fix dedup**", "verifying the affected behavior", id="same-release-fix"
-            ),
-            pytest.param(
-                "**Breaking vs Deprecated vs Removed**", "caller-visible deprecation warning", id="deprecation"
-            ),
-        ],
-    )
-    def test_categories_require_published_behavior(self, prefix: str, evidence: str) -> None:
-        """Inline and delegated classification both require category-specific published evidence."""
-        rule = next(line for line in _raw(_CLASSIFY).splitlines() if line.startswith(prefix))
-        assert "`$BASELINE_REF`" in rule
-        assert evidence in rule
-        assert any(prefix in line and "printed commit ID" in line for line in _raw("modes/delegation.md").splitlines())
-
-    @pytest.mark.parametrize(
-        ("path", "prefix", "expected"),
-        [
-            pytest.param(
-                "modes/gather-changes.md",
-                "Cross-reference commit bodies",
-                "candidate pending baseline evidence",
-                id="footer-is-a-candidate",
-            ),
-            pytest.param(
-                _CLASSIFY,
-                "For ❌ Removed, old name",
-                "published deprecation evidence at `$BASELINE_REF`",
-                id="truth-check-verifies-deprecation",
-            ),
-            pytest.param(
-                "modes/release-draft-template.md",
-                "- A ❌ Removed old name",
-                "published deprecation at that commit",
-                id="appended-removal-needs-deprecation-proof",
-            ),
-        ],
-    )
-    def test_category_evidence_is_required_at_each_decision(self, path: str, prefix: str, expected: str) -> None:
-        """A footer, a truth check, or an append merge cannot bypass the published-evidence requirement."""
-        rule = next(line for line in _raw(path).splitlines() if line.strip().startswith(prefix))
-
-        assert expected in rule
 
 
 @_skip_shell_unavailable

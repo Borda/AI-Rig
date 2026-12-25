@@ -12,7 +12,6 @@ Covers:
 from __future__ import annotations
 
 import doctest
-import importlib.util
 import json
 import os
 import shlex
@@ -22,13 +21,10 @@ from typing import Any
 from unittest import mock
 
 import pytest
+from _scan_helpers import load_script
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "bin" / "scan-stats.py"
-_spec = importlib.util.spec_from_file_location("codemap_scan_stats", _SCRIPT)
-assert _spec, "scan-stats.py not found in bin/"
-assert _spec.loader, "scan-stats.py not found in bin/"
-_mod = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_mod)  # type: ignore[union-attr]
+_mod = load_script(_SCRIPT, "codemap_scan_stats")
 
 _resolve_root = _mod._resolve_root
 _load_index = _mod._load_index

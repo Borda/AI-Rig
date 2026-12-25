@@ -3,26 +3,16 @@
 from __future__ import annotations
 
 import json
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# Transitional seam: exclusion rules live in codemap_py.scanner, but this
-# module still reaches them through the old bare-name ``_exclusions`` import
-# (bin/_exclusions.py, itself a shim onto codemap_py.scanner) via a
-# bin/-relative sys.path insert, the same route bin/scan-index used to take.
-# Every other import below is a direct package-internal import.
-# parents[3] not [2]: this file sits one level deeper than the pre-split query.py
-#: Plugin bin/ directory, added to sys.path so the _exclusions shim can be imported.
-_BIN = Path(__file__).resolve().parents[3] / "bin"
-if str(_BIN) not in sys.path:
-    sys.path.insert(0, str(_BIN))
-from codemap_py.schema import FIXTURE_GRAPH_MIN_VER, SUBPROCESS_CALLS_MIN_VER  # noqa: E402
+from codemap_py.scanner.test_tooling import _conftest_depth
+from codemap_py.schema import FIXTURE_GRAPH_MIN_VER, SUBPROCESS_CALLS_MIN_VER
 
-from .coverage import _cmd_coverage  # noqa: E402
-from .errors import _die_module_not_indexed, _exit_target_not_found  # noqa: E402
-from .index_io import _require_feature, _require_subprocess_rdep_count, build_module_map  # noqa: E402
-from .output import _print  # noqa: E402
+from .coverage import _cmd_coverage
+from .errors import _die_module_not_indexed, _exit_target_not_found
+from .index_io import _require_feature, _require_subprocess_rdep_count, build_module_map
+from .output import _print
 
 
 def cmd_subprocess_deps(index: dict, module: str) -> None:
@@ -110,11 +100,6 @@ def _collect_fixture_definitions(index: dict) -> dict[str, dict]:
     Returns:
         Mapping ``fixture_name -> {"scope", "defined_in", "depends_on"}``.
     """
-
-    def _depth(path: str) -> int:
-        parts = Path(path).parts
-        return max(len(parts) - 1, 0)
-
     conftests: list[dict] = []
     test_files: list[dict] = []
     for m in index.get("modules", []):
@@ -126,7 +111,7 @@ def _collect_fixture_definitions(index: dict) -> dict[str, dict]:
             conftests.append(m)
         elif m.get("is_test"):
             test_files.append(m)
-    conftests.sort(key=lambda m: _depth(m.get("path", "")))
+    conftests.sort(key=lambda m: _conftest_depth(m.get("path", "")))
 
     aggregated: dict[str, dict] = {}
     for m in (*conftests, *test_files):

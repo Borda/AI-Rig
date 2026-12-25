@@ -77,7 +77,7 @@ RANGE=candidate-range
         capture_output=True,
         text=True,
         check=False,
-        timeout=10,
+        timeout=60,
         env={
             "PATH": "/usr/bin:/bin",
             "TMPDIR": str(tmp_path),

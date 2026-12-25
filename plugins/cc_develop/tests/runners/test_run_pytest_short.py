@@ -12,7 +12,7 @@ import io
 import os
 import subprocess
 import sys
-import time
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from shutil import which
@@ -352,14 +352,45 @@ def test_missing_runner_has_distinct_exit(mock_which: mock.MagicMock) -> None:
     assert run_pytest_short.main(["pytest"]) == 127
 
 
+@mock.patch.object(run_pytest_short, "kill_tree", autospec=True, return_value=True)
 @mock.patch.object(_FakePopen, "wait", autospec=True, side_effect=subprocess.TimeoutExpired("pytest", 600))
 def test_timeout_has_distinct_exit(
-    mock_wait: mock.MagicMock, fake_popen: Callable[..., mock.MagicMock], monkeypatch: pytest.MonkeyPatch
+    mock_wait: mock.MagicMock, mock_kill_tree: mock.MagicMock, fake_popen: Callable[..., mock.MagicMock]
 ) -> None:
-    """An expired subprocess wait cannot be reported as pytest failure."""
+    """An expired subprocess wait stops the process tree and cannot be reported as pytest failure."""
     fake_popen()
-    monkeypatch.setattr(run_pytest_short, "kill_tree", mock.Mock(return_value=True))
     assert run_pytest_short.main(["pytest"]) == 124
+    mock_kill_tree.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("owner", "method"),
+    [
+        pytest.param(threading.Thread, "join", id="while-reading-output"),
+        pytest.param(_FakePopen, "wait", id="while-waiting-for-exit"),
+    ],
+)
+@mock.patch.object(run_pytest_short, "kill_tree", autospec=True, return_value=False)
+def test_interrupt_stops_the_process_tree(
+    mock_kill_tree: mock.MagicMock,
+    fake_popen: Callable[..., mock.MagicMock],
+    capsys: pytest.CaptureFixture[str],
+    owner: type,
+    method: str,
+) -> None:
+    """An interrupt stops pytest's process tree and still reaches the caller.
+
+    Pytest runs in its own session, so the terminal's Ctrl-C never reaches it: without the stop the run continues with
+    nobody reading its output. A tree whose end is not confirmed is named on stderr.
+    """
+    fake_popen()
+    with (
+        mock.patch.object(owner, method, autospec=True, side_effect=KeyboardInterrupt),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        run_pytest_short.main(["pytest"])
+    mock_kill_tree.assert_called_once()
+    assert "runner cleanup unconfirmed" in capsys.readouterr().err
 
 
 @pytest.mark.integration
@@ -367,7 +398,7 @@ def test_timeout_has_distinct_exit(
 def test_deadline_stops_silent_process_during_pipe_read() -> None:
     """The runner deadline fires before a silent child produces EOF, not only during wait."""
     child = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(20)"],
+        [sys.executable, "-c", "import time; time.sleep(600)"],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -384,21 +415,20 @@ def test_deadline_stops_silent_process_during_pipe_read() -> None:
 
 @pytest.mark.integration
 @mock.patch.object(run_pytest_short, "_TIMEOUT_SECONDS", 0.1)
-def test_deadline_stops_descendants_holding_pipe() -> None:
+def test_deadline_stops_descendants_holding_pipe(process_tree) -> None:
     """A launcher cannot extend the deadline by handing its stdout pipe to a child."""
-    script = "import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(2)']); time.sleep(5)"
     child = subprocess.Popen(
-        [sys.executable, "-c", script],
+        [sys.executable, "-c", process_tree.source],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
         start_new_session=os.name != "nt",
     )
-    started = time.monotonic()
     try:
+        process_tree.wait_started()
         code, _ = run_pytest_short._capture(child)
         assert code == 124
-        assert time.monotonic() - started < 1.5
+        assert process_tree.child_stopped()
     finally:
         child.kill() if child.poll() is None else None
         child.wait()

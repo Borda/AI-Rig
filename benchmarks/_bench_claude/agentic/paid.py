@@ -104,7 +104,12 @@ from _bench_claude.agentic.evidence import (
     _claude_evidence_settings_file,
     _staged_codemap_runtime,
 )
-from _bench_claude.agentic.provenance import _repository_fingerprint, _sha256_file, _validate_parity_runtime
+from _bench_claude.agentic.provenance import (
+    _query_git,
+    _repository_fingerprint,
+    _sha256_file,
+    _validate_parity_runtime,
+)
 from _bench_claude.agentic.runner import ModelRunner
 
 
@@ -729,12 +734,12 @@ def _source_pair_unchanged(
     repo_path: Path, index_path: Path, scope: Mapping[str, Any], *, task_id: str | None = None
 ) -> bool:
     """Return whether one cell preserved its frozen source commit, status, and index bytes."""
-    status = subprocess.run(  # noqa: S603 - argv list, no shell
-        ["git", "-C", str(repo_path), "status", "--porcelain"],  # noqa: S607 - git resolved via PATH on purpose
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        status = _query_git(repo_path, "status", "--porcelain")
+        commit = _repository_fingerprint(repo_path)
+    except ValueError:
+        # Git gave no answer, so nothing confirms that the source is unchanged.
+        return False
     expected = scope["source_binding"]
     patch_coordinates = expected.get("patch_coordinates")
     if task_id is not None and isinstance(patch_coordinates, Mapping):
@@ -747,7 +752,7 @@ def _source_pair_unchanged(
     return bool(
         status.returncode == 0
         and not status.stdout.strip()
-        and _repository_fingerprint(repo_path) == expected["commit"]
+        and commit == expected["commit"]
         and _sha256_file(index_path) == expected_index_sha256
     )
 

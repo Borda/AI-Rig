@@ -22,6 +22,8 @@ SLOW_TEST = (
     "plugins/codex-rig/tests/review/gate/test_macos_worktree_sandbox.py"
     "::test_public_gate_respects_requested_sandbox[ordinary-free-form-command]"
 )
+#: Seconds for the traced run: above pytest's own 120 s limit per test, below the 10 minutes of the workflow step.
+SLOW_TEST_TIMEOUT_SECONDS = 300
 
 
 def time_launches() -> None:
@@ -52,12 +54,18 @@ def time_launches() -> None:
 
 
 def trace_slow_test() -> int:
-    """Run the slow gate test with the spawn log on, print the log and return the exit code of pytest."""
+    """Run the slow gate test with the spawn log on, print the log and return the exit code of pytest.
+
+    The repository's timeout runner stops the whole process tree of a hanging run; the exit code is then 124.
+    """
     with tempfile.TemporaryDirectory() as directory:
         log = Path(directory) / "spawn.log"
         environment = {**os.environ, "SPAWNLOG": str(log), "PYTHONPATH": str(SCRIPTS / "spawn_log")}
+        limit = ["--timeout-seconds", str(SLOW_TEST_TIMEOUT_SECONDS), "--label", "slow gate test", "--"]
+        command = ["uv", "run", "--only-group", "test", "pytest", "-q", "--durations=3", SLOW_TEST]
+        # `-I` keeps PYTHONPATH, and with it the spawn log, out of the runner; the command still inherits both.
         code = subprocess.run(  # noqa: S603 - fixed argv
-            ["uv", "run", "--only-group", "test", "pytest", "-q", "--durations=3", SLOW_TEST],  # noqa: S607
+            [sys.executable, "-I", str(ROOT / "scripts" / "run_with_timeout.py"), *limit, *command],
             cwd=ROOT,
             env=environment,
             check=False,

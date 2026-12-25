@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _symlinks_supported
+from _limits import HANG_LIMIT
 
 HOOKS = Path(__file__).resolve().parents[2] / "hooks"
 _node = pytest.mark.skipif(shutil.which("node") is None, reason="requires Node")
@@ -28,7 +29,7 @@ def _invoke(hook: str, project: Path, payload: dict, home: Path) -> subprocess.C
         encoding="utf-8",
         cwd=project,
         env={**env, "HOME": str(home), "USERPROFILE": str(home)},
-        timeout=5,
+        timeout=HANG_LIMIT,
         check=False,
     )
 
@@ -73,7 +74,7 @@ cp.spawn = (command, args, options) => {
         encoding="utf-8",
         cwd=project,
         env=env,
-        timeout=5,
+        timeout=HANG_LIMIT,
         check=False,
     )
     return result, json.loads(record.read_text(encoding="utf-8")) if record.exists() else []

@@ -69,6 +69,8 @@ class Scope:
     session_usd: float = 0
     #: The agent session that quotes: the only one a session approval can hold for.
     session: str = ""
+    #: The ends of earlier session approvals, as they are stored now: only a later one ends the approval offered here.
+    session_marks: list[float | None] | None = None
 
 
 def _digest(data: bytes) -> str:
@@ -132,7 +134,7 @@ def _upload_lines(upload: dict[str, Any], limits: dict[str, int]) -> list[str]:
     else:
         tail = f": {sent}" if sent else ""
         lines = [
-            f"Uploads {upload['count']} files, {upload['size']} bytes, sha256 {upload['sha256'][:12]}, "
+            f"Uploads {upload['count']} files, {upload['size']} bytes, sha256 {upload['sha256'][:32]}, "
             f"from {_paths(upload)}{tail}"
         ]
     if upload.get("untracked"):
@@ -247,6 +249,14 @@ def question(request: dict[str, Any]) -> str:
     return _render(request, limits)
 
 
+def reworded(request: dict[str, Any]) -> bool:
+    """Say whether a request reads otherwise now than when it was stored, as after an update of the plugin.
+
+    The user may have answered the stored words, a refusal included, and the ones written now would find no answer.
+    """
+    return request.get("question") != question(request)
+
+
 def _validate_warm(scope: Scope, driver: Driver) -> None:
     if not driver.takes_warm:
         raise JobsError(
@@ -309,14 +319,30 @@ def command_records(commands: list[tuple[str, str]], checkout: Path) -> list[dic
     ]
 
 
-def command_kept(job: object) -> bool:
-    """Say whether a stored command is still the one the quote stored; blank lines around it would run unseen."""
+def _command_formed(job: object) -> bool:
+    """Say whether a stored command has the form a quote gives it; blank lines around it would run and not show."""
     return (
         isinstance(job, dict)
         and all(isinstance(job.get(key), str) for key in ("script", "sha256", "from"))
         and job["script"] == job["script"].strip("\n") + "\n"
-        and _digest(job["script"].encode("utf-8")) == job["sha256"]
     )
+
+
+def command_kept(job: object) -> bool:
+    """Say whether a stored command is still the one the quote stored."""
+    return _command_formed(job) and _digest(job["script"].encode("utf-8")) == job["sha256"]  # type: ignore[index]
+
+
+def question_path(base: Path, request_id: str) -> Path:
+    """Return where the exact text of a request's question is kept."""
+    return base / "requests" / f"{request_id}.question.txt"
+
+
+def store(base: Path, request: dict[str, Any]) -> None:
+    """Write a request and, beside it, the question the user is asked."""
+    ledger.write_json(base / "requests" / f"{request['id']}.json", request)
+    # Bytes, so no system turns the line ends the answer is matched on into its own.
+    question_path(base, request["id"]).write_bytes(request["question"].encode("utf-8"))
 
 
 def _session_terms(scope: Scope, together: float, now: float) -> dict[str, Any]:
@@ -337,7 +363,12 @@ def _session_terms(scope: Scope, together: float, now: float) -> dict[str, Any]:
             "which count toward it",
             "REFUSED=cap",
         )
-    return {"session_usd": scope.session_usd, "session_until": int(now) + SESSION_S, "session": scope.session}
+    return {
+        "session_usd": scope.session_usd,
+        "session_until": int(now) + SESSION_S,
+        "session": scope.session,
+        "session_marks": scope.session_marks,
+    }
 
 
 def build(scope: Scope, driver: Driver, base: Path, checkout: Path, now: float = 0) -> dict[str, Any]:
@@ -428,9 +459,7 @@ def build(scope: Scope, driver: Driver, base: Path, checkout: Path, now: float =
     folder.mkdir(parents=True, exist_ok=True)
     if request["upload"] and not scope.live_upload:
         (folder / f"{request['id']}.upload.tgz").write_bytes(upload.data)
-    ledger.write_json(folder / f"{request['id']}.json", request)
-    # Bytes, so no system turns the line ends the answer is matched on into its own.
-    (folder / f"{request['id']}.question.txt").write_bytes(request["question"].encode("utf-8"))
+    store(base, request)
     return request
 
 
@@ -460,6 +489,11 @@ def checked(request: dict[str, Any]) -> None:
             and number("session_until", (int,))
             and request["session_until"] > SESSION_S
             and isinstance(request.get("session"), str)
+            # A request of version 0.2.0 has none.
+            and (
+                request.get("session_marks") is None
+                or (isinstance(request["session_marks"], list) and len(request["session_marks"]) == 3)
+            )
         )
     )
     # A one-item list renders in the question like the text it holds, and would reach the provider as something else.
@@ -484,7 +518,6 @@ def checked(request: dict[str, Any]) -> None:
             and (not offers or request["runs"] * request["worst_usd"] <= request["session_usd"] + 1e-9)
         )
     if fits:
-        texts = ("script", "sha256", "from")
         fits = (
             all(
                 isinstance(request.get(key), list) and all(isinstance(item, str) for item in request[key])
@@ -492,11 +525,7 @@ def checked(request: dict[str, Any]) -> None:
             )
             and isinstance(request.get("upload"), (dict, type(None)))
             and isinstance(request.get("jobs"), list)
-            and all(
-                isinstance(job, dict) and all(isinstance(job.get(key), str) for key in texts) for job in request["jobs"]
-            )
-            # As the quote stores it: blank lines around a script would run and not show.
-            and all(job["script"] == job["script"].strip("\n") + "\n" for job in request["jobs"])
+            and all(map(_command_formed, request["jobs"]))
         )
     if not fits:
         raise JobsError("a stored value of the request changed or is not valid; run quote again", "APPROVAL=changed")
@@ -516,6 +545,11 @@ def load(base: Path, request_id: str, checkout: Path) -> tuple[dict[str, Any], b
     for job in request["jobs"]:
         if _digest(job["script"].encode("utf-8")) != job["sha256"]:
             raise JobsError("a stored script changed after the quote; run quote again", "APPROVAL=changed")
+    if reworded(request):
+        raise JobsError(
+            "the question of this request reads otherwise now, after an update or a change; run quote again",
+            "APPROVAL=changed",
+        )
     archive = b""
     if request["upload"] and request["upload"].get("live"):
         upload = request["upload"]

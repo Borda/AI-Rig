@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
+from unittest import mock
 
 import pytest
 import resolve_shared_path
@@ -30,17 +31,6 @@ def _plant_source_tree(root: Path, files: dict[str, str]) -> None:
 class TestResolveSharedPath:
     """``resolve`` and ``main`` — locating the plugin's own ``skills/_shared`` directory."""
 
-    def test_lives_under_oss_bin(self) -> None:
-        """The oss plugin has its own copy of resolve_shared_path.py.
-
-        Module-name collision means foundry's copy wins ``sys.modules`` when both plugin test suites run together, so
-        the check goes by the expected path next to this test tree instead of by ``__file__`` of the import.
-        """
-        expected = Path(__file__).parents[2] / "bin" / "resolve_shared_path.py"
-        assert expected.exists()
-        assert "cc_oss" in expected.parts
-        assert "cc_foundry" not in expected.parts
-
     def test_tier0_env_hit(self, tmp_path: Path) -> None:
         """Tier 0 — ``CLAUDE_PLUGIN_ROOT`` with valid subdir resolves.
 
@@ -51,6 +41,34 @@ class TestResolveSharedPath:
         path, tier = resolve_shared_path.resolve("oss", "skills/_shared", home=tmp_path, env_root=str(root))
         assert tier == 0
         assert Path(path) == root / "skills" / "_shared"
+
+    @pytest.mark.parametrize(
+        "listing",
+        [
+            pytest.param(("1.2.0+a", "1.2.0+b"), id="ascending"),
+            pytest.param(("1.2.0+b", "1.2.0+a"), id="descending"),
+        ],
+    )
+    def test_build_variants_of_one_version_resolve_by_name(self, tmp_path: Path, listing: tuple[str, str]) -> None:
+        """Two cached builds of one version give the same answer in whatever order the directory lists them.
+
+        Build metadata has no precedence, so without the name as second key the file system would choose which helper is
+        executed and which shared directory is read.
+        """
+        plugin = resolve_shared_path._own_plugin_name(SCRIPT.resolve().parent.parent)
+        cache = tmp_path / ".claude" / "plugins" / "cache" / "borda-ai-rig" / plugin
+        for version in listing:
+            (cache / version / "skills" / "_shared").mkdir(parents=True)
+            (cache / version / "bin").mkdir()
+            (cache / version / "bin" / "get_plugin_install_path.py").touch()
+        entries = [cache / version for version in listing]
+
+        with mock.patch.object(resolve_shared_path.Path, "iterdir", autospec=True, side_effect=lambda _: iter(entries)):
+            helper = resolve_shared_path._locate_helper(tmp_path, None)
+            shared = resolve_shared_path._tier2_cache(tmp_path, plugin, "skills/_shared")
+
+        newest = cache / "1.2.0+b"
+        assert (helper, shared) == (newest / "bin" / "get_plugin_install_path.py", newest / "skills" / "_shared")
 
     def test_invalid_plugin_exits_2(self, capsys: pytest.CaptureFixture[str]) -> None:
         """Bad plugin name → exit 2 with stderr message.

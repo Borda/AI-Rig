@@ -45,6 +45,47 @@ def test_checker_requires_sha_pin_and_version_comment(tmp_path: Path, line: str,
     assert result.returncode == expected_rc, result.stdout + result.stderr
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param("      - {uses: actions/checkout@v4}", id="only-key"),
+        pytest.param("      - {name: Checkout, uses: actions/checkout@v4, with: {fetch-depth: 0}}", id="middle-key"),
+        pytest.param("      - { uses: actions/checkout@v4 } # v4.2.1", id="version-comment-without-sha"),
+        pytest.param("      - {name: 'Fix #1 # now', uses: actions/checkout@v4}", id="hash-in-step-name"),
+        pytest.param("      [{uses: ./local-action}, {uses: actions/checkout@v4}]", id="second-step-in-list"),
+    ],
+)
+def test_flow_style_step_without_pin_is_reported(tmp_path: Path, line: str) -> None:
+    """A mutable action written as a one-line ``{...}`` mapping is reported like one written on its own line.
+
+    The pinned step above it keeps the whole-directory scan from failing for the unrelated "no action found" reason.
+    """
+    result = _run(tmp_path, f"steps:\n  - uses: actions/setup-node@{_SHA} # v4\n{line}\n")
+
+    assert result.returncode == 1
+    assert ".github/workflows/ci.yml:3: mutable or malformed action actions/checkout@v4;" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param(f"  - {{uses: actions/checkout@{_SHA}}} # v4.2.1", id="only-key"),
+        pytest.param(
+            f"  - {{name: Get, uses: actions/checkout@{_SHA}, with: {{fetch-depth: 0}}}} # v4", id="middle-key"
+        ),
+        pytest.param(f"  - uses: actions/checkout@{_SHA} # v4\n  - run: 'echo {{name: a, uses: b}}'", id="shell-text"),
+    ],
+)
+def test_pinned_flow_style_step_passes(tmp_path: Path, line: str) -> None:
+    """A pinned one-line step with its version comment passes, and braces in a shell command are no action.
+
+    Each workflow has one external action, so a step the checker failed to see would report an empty scan instead.
+    """
+    result = _run(tmp_path, f"steps:\n{line}\n")
+
+    assert (result.returncode, result.stdout) == (0, "")
+
+
 def test_finding_names_workflow_line_and_fix(tmp_path: Path) -> None:
     """A mutable action is reported as ``path:line`` with the pin to apply."""
     result = _run(tmp_path, "steps:\n  - uses: actions/checkout@v4\n")

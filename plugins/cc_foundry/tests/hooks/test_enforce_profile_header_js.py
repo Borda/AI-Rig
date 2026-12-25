@@ -39,6 +39,7 @@ from pathlib import Path
 
 import pytest
 from _hook_io import CSID, call_export, denial_reason, run_hook_json, stop_payload, write_transcript
+from _limits import HANG_LIMIT
 
 HOOK = Path(__file__).resolve().parent.parent.parent / "hooks" / "enforce-profile-header.js"
 ANALYZER = HOOK.parent.parent / "bin" / "timing_analyzer.py"
@@ -139,7 +140,7 @@ def _analyzed_run(tmp_path: Path, profile_run: tuple[Path, Path, str]) -> tuple[
     report = report_dir / "report.md"
     command = [sys.executable, str(ANALYZER), "--timings", str(timings), "--invocations", str(invocations)]
     command += ["--since", "30d", "--output", f"{REPORT_DIR_REL}/report.md"]
-    subprocess.run(command, check=True, capture_output=True, text=True, timeout=30, cwd=cwd)
+    subprocess.run(command, check=True, capture_output=True, text=True, timeout=HANG_LIMIT, cwd=cwd)
     header = report.read_text(encoding="utf-8").split("---\n", 2)[1]
     rows = [line.partition(":") for line in header.splitlines()]
     table = "| Field | Value |\n| --- | --- |\n" + "".join(
@@ -386,7 +387,7 @@ class TestPassThrough:
             input="not json",
             capture_output=True,
             text=True,
-            timeout=10,
+            timeout=HANG_LIMIT,
             env={**os.environ, "TMPDIR": str(tmp_path)},
         )
 

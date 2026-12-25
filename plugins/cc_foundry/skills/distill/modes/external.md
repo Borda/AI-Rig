@@ -178,7 +178,7 @@ When install-as-is is NOT recommended, omit (b) and re-label to avoid gaps:
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 export TMPDIR="${TMPDIR:-/tmp}"  # native Windows Python then reads the sentinel dir this Bash wrote
-python -I "$PLUGIN_ROOT/bin/distill_snapshot.py" snapshot --kind external  # timeout: 10000
+python -I "$PLUGIN_ROOT/bin/distill_snapshot.py" snapshot --kind external  # timeout: 45000
 ```
 
 Block stops with `! BLOCKED`: apply nothing. Retain the snapshots through E16; never overwrite them with post-apply bytes. A repeated run keeps the originals already saved and only adds newly listed targets.

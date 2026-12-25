@@ -68,7 +68,8 @@ def _cached_sidecar(agent: str) -> Path | None:
     """Newest non-orphaned installed-cache dir ``<marketplace>/research/<version>/references/<agent>``.
 
     The glob is fixed-depth, so only the research plugin's own version directories are visited — never a walk of the
-    whole plugin cache. A version carrying ``.orphaned_at`` is a superseded install and is skipped.
+    whole plugin cache. A version carrying ``.orphaned_at`` is a superseded install and is skipped. Installs of equal
+    precedence (two marketplaces, or build metadata only) are ordered by path, never by directory listing order.
     """
     cache = Path.home() / ".claude" / "plugins" / "cache"
     candidates = [
@@ -80,7 +81,7 @@ def _cached_sidecar(agent: str) -> Path | None:
     ]
     if not candidates:
         return None
-    return max(candidates, key=lambda sidecar: _version_key(sidecar.parent.parent.name))
+    return max(candidates, key=lambda sidecar: (_version_key(sidecar.parent.parent.name), sidecar.as_posix()))
 
 
 def _sidecar_dir(agent: str) -> Path | None:

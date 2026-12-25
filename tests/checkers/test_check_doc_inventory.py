@@ -4,29 +4,33 @@ from __future__ import annotations
 
 import json
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+from _repo_checker_run import run_checker
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "check_doc_inventory.py"
 
 SENTENCE = (
-    "Four packages serve three runtimes: two marketplace plugins for Claude Code, "
-    "two for Codex, and one npm plugin for OpenCode."
+    "Five packages serve three runtimes: three marketplace plugins for Claude Code, "
+    "three for Codex, and one npm plugin for OpenCode."
 )
 ROSTER_ROWS = (
     "| Package | Complete skill roster |\n| --- | --- |\n"
     "| 🏭 Foundry | `setup`, `audit` |\n"
     "| 🗂️ Codemap-py | `scan` |\n"
     "| 🤖 Codex Rig | `$codex-rig:assess`, `$codex-rig:setup` |\n"
+    "| ⚡ OpenCode Rig | `/rig-plan`, `/rig-health` |\n"
+    "| 🧾 jobs-runner | `run`, `cleanup` |\n"
 )
 README = f"# Home\n\n{SENTENCE}\n\n[Foundry](plugins/cc_foundry/README.md) [Codemap](plugins/codemap-py/README.md)\n"
-README += "[Codex Rig](plugins/codex-rig/README.md) [OpenCode](plugins/opencode-rig/README.md)\n\n" + ROSTER_ROWS
-HOME = f"# Home\n\n{SENTENCE}\n\n[a](cc_foundry.md) [b](codemap-py.md) [c](codex-rig.md) [d](opencode-rig.md)\n\n{ROSTER_ROWS}"
+README += "[Codex Rig](plugins/codex-rig/README.md) [OpenCode](plugins/opencode-rig/README.md)\n"
+README += "[Jobs](plugins/jobs-runner/README.md)\n\n" + ROSTER_ROWS
+HOME = f"# Home\n\n{SENTENCE}\n\n[a](cc_foundry.md) [b](codemap-py.md) [c](codex-rig.md) [d](opencode-rig.md)\n"
+HOME += f"[e](jobs-runner.md)\n\n{ROSTER_ROWS}"
 LLMS = "".join(
     f"- [x](https://borda.github.io/AI-Rig/{name}/): text\n"
-    for name in ("cc_foundry", "codemap-py", "codex-rig", "opencode-rig")
+    for name in ("cc_foundry", "codemap-py", "codex-rig", "opencode-rig", "jobs-runner")
 )
 LABELS = {"cc_foundry": "foundry", "codemap-py": "codemap-py", "codex-rig": "codex rig"}
 
@@ -38,18 +42,24 @@ def _write_json(path: Path, data: object) -> None:
 
 
 def _tree(tmp_path: Path, *, readme: str = README, home: str = HOME, llms: str = LLMS) -> Path:
-    """Build a repository with three packages (two Claude, two Codex, one npm) and return its root."""
+    """Build a repository with five packages (three for Claude, three for Codex, one npm) and return its root."""
     _write_json(
         tmp_path / ".claude-plugin" / "marketplace.json",
-        {"plugins": [{"source": "./plugins/cc_foundry"}, {"source": "./plugins/codemap-py"}]},
+        {"plugins": [{"source": f"./plugins/{name}"} for name in ("cc_foundry", "codemap-py", "jobs-runner")]},
     )
     _write_json(
         tmp_path / ".agents" / "plugins" / "marketplace.json",
-        {"plugins": [{"source": {"path": "./plugins/codex-rig"}}, {"source": {"path": "./plugins/codemap-py"}}]},
+        {"plugins": [{"source": {"path": f"./plugins/{n}"}} for n in ("codex-rig", "codemap-py", "jobs-runner")]},
     )
-    _write_json(tmp_path / "plugins" / "opencode-rig" / "package.json", {"name": "opencode-rig"})
+    opencode = tmp_path / "plugins" / "opencode-rig"
+    _write_json(opencode / "package.json", {"name": "opencode-rig"})
+    for skill in ("rig-plan", "rig-health"):
+        (opencode / "src" / "resources" / "skills" / skill).mkdir(parents=True)
+        (opencode / "src" / "resources" / "skills" / skill / "SKILL.md").write_text("x", encoding="utf-8")
     shipped = {"cc_foundry": ("setup", "audit"), "codemap-py": ("scan",), "codex-rig": ("assess", "setup")}
+    shipped["jobs-runner"] = ("run", "cleanup")
     hosts = {"cc_foundry": ".claude-plugin", "codemap-py": ".claude-plugin", "codex-rig": ".codex-plugin"}
+    hosts["jobs-runner"] = ".codex-plugin"
     for plugin, skills in shipped.items():
         _write_json(tmp_path / "plugins" / plugin / hosts[plugin] / "plugin.json", {"skills": "./skills/"})
         for skill in skills:
@@ -64,9 +74,7 @@ def _tree(tmp_path: Path, *, readme: str = README, home: str = HOME, llms: str =
 
 def _run(root: Path) -> subprocess.CompletedProcess[str]:
     """Run the checker against ``root``."""
-    return subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(root)], capture_output=True, text=True, check=False
-    )
+    return run_checker(SCRIPT, "--root", str(root))
 
 
 def test_consistent_tree_passes(tmp_path: Path) -> None:
@@ -95,19 +103,29 @@ def test_consistent_tree_passes(tmp_path: Path) -> None:
             id="home-missing-package",
         ),
         pytest.param(
-            {"readme": README.replace("Four packages", "Five packages")},
-            "README.md: states 'Five' for total",
+            {"readme": README.replace("Five packages", "Six packages")},
+            "README.md: states 'Six' for total",
             id="wrong-package-total",
         ),
         pytest.param(
-            {"home": HOME.replace("two for Codex", "three for Codex")},
-            "docs/index.md: states 'three' for codex",
+            {"home": HOME.replace("three for Codex", "four for Codex")},
+            "docs/index.md: states 'four' for codex",
             id="wrong-codex-count",
         ),
         pytest.param(
             {"home": HOME.replace(", `audit`", "")},
             "docs/index.md: roster of cc_foundry omits skill `audit`",
             id="roster-missing-skill",
+        ),
+        pytest.param(
+            {"readme": README.replace(", `cleanup`", "")},
+            "README.md: roster of jobs-runner omits skill `cleanup`",
+            id="roster-missing-jobs-runner-skill",
+        ),
+        pytest.param(
+            {"home": HOME.replace(", `/rig-health`", "")},
+            "docs/index.md: roster of opencode-rig omits skill `rig-health`",
+            id="roster-missing-opencode-skill",
         ),
         pytest.param(
             {"readme": README.replace("| 🗂️ Codemap-py | `scan` |\n", "")},

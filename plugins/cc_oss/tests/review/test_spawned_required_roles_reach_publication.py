@@ -90,7 +90,7 @@ def test_producer_requires_exactly_one_assessment_per_spawned_role(
         cwd=tmp_path,
         capture_output=True,
         check=False,
-        timeout=30,
+        timeout=60,
     )
     output = result.stdout.decode("utf-8")
     assert result.returncode == exit_code, f"{_SIGNATURE}: {output} {result.stderr!r}"

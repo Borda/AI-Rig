@@ -19,33 +19,18 @@ from codemap_py import query_state as state
 from codemap_py._process import checked_output, run_text
 from codemap_py.scanner import INDEXED_PATHSPEC
 from codemap_py.scanner.discovery import _comparison_file_hashes
-
-# Transitional seam: exclusion rules live in codemap_py.scanner, but this
-# module still reaches them through the old bare-name ``_exclusions`` import
-# (bin/_exclusions.py, itself a shim onto codemap_py.scanner) via a
-# bin/-relative sys.path insert, the same route bin/scan-index used to take.
-# Every other import below is a direct package-internal import.
-# parents[3] not [2]: this file sits one level deeper than the pre-split query.py
-#: Plugin bin/ directory, added to sys.path so the _exclusions shim can be imported.
-_BIN = Path(__file__).resolve().parents[3] / "bin"
-if str(_BIN) not in sys.path:
-    sys.path.insert(0, str(_BIN))
-from _exclusions import Exclusions, _load_exclusions, _match_exclusion, is_excluded  # noqa: E402
-
-from codemap_py.schema import (  # noqa: E402
+from codemap_py.scanner.exclusions import Exclusions, _load_exclusions, _match_exclusion, is_excluded
+from codemap_py.schema import (
     CALL_GRAPH_MIN_VER,
-    MODULE_ALIASES_MIN_VER,
     VALID_CALL_RESOLUTIONS,
     validate_index,
 )
 
-from .errors import _EXIT_NOT_INDEXED, _die_json, _exit_error  # noqa: E402
-from .output import _print  # noqa: E402
+from .errors import _EXIT_NOT_INDEXED, _die_json, _exit_error
+from .output import _print
 
-# v5.1: MODULE_ALIASES_MIN_VER is imported for downstream feature gating; no
-# command consumes it directly today — module_aliases is applied internally by
-# scan-index at import resolution time. Touch reference to avoid F401 churn.
-_ = MODULE_ALIASES_MIN_VER
+#: Plugin ``bin/`` directory holding the ``scan-index`` launcher that self-healing runs.
+_BIN = Path(__file__).resolve().parents[3] / "bin"
 
 
 def _has_call_graph(index: dict) -> bool:
@@ -71,12 +56,6 @@ _git_root_cache: Path | None = None
 _git_root_resolved: bool = False
 
 
-_current_sha_cache: str | None = None
-
-
-_current_sha_resolved: bool = False
-
-
 def _get_git_root_cached() -> Path | None:
     """Return cached git root, resolving on first call."""
     global _git_root_cache, _git_root_resolved
@@ -84,15 +63,6 @@ def _get_git_root_cached() -> Path | None:
         _git_root_cache = _git_root()
         _git_root_resolved = True
     return _git_root_cache
-
-
-def _get_current_sha_cached() -> str | None:
-    """Return cached HEAD SHA, resolving on first call."""
-    global _current_sha_cache, _current_sha_resolved
-    if not _current_sha_resolved:
-        _current_sha_cache = _current_git_sha()
-        _current_sha_resolved = True
-    return _current_sha_cache
 
 
 _exclusions_cache: Exclusions | None = None
@@ -273,7 +243,7 @@ def _is_valid_index_file(path: Path) -> bool:
     try:
         if path.stat().st_size > _MAX_INDEX_SIZE_BYTES:
             return False
-        with path.open() as f:
+        with path.open(encoding="utf-8") as f:
             index = json.load(f)
     except (OSError, ValueError):
         return False
@@ -424,7 +394,7 @@ def load_index(path: Path) -> dict:
             "Re-run /codemap-py:scan-codebase to rebuild."
         )
     try:
-        with path.open() as f:
+        with path.open(encoding="utf-8") as f:
             index = json.load(f)
     except ValueError as exc:
         # Corrupt/truncated JSON — surface the same rebuild path as a schema failure.
@@ -472,20 +442,6 @@ def _emit_gate_error(code: str, detail: str) -> None:
     sys.exit(1)
 
 
-def _gate_timeout_kwargs() -> dict[str, float]:
-    """Return the optional bounded gate timeout.
-
-    Absent or non-positive leaves the gate's own default bound; a positive value lets callers (and tests) shorten the
-    wait before ``index_busy``.
-    """
-    raw = os.environ.get("CODEMAP_GATE_TIMEOUT", "").strip()
-    try:
-        value = float(raw)
-    except ValueError:
-        return {}
-    return {"timeout": value} if value > 0 else {}
-
-
 def _load_index_leased(index_path: Path) -> dict:
     """Load and self-check the index under a shared read lease.
 
@@ -508,7 +464,7 @@ def _load_index_leased(index_path: Path) -> dict:
     if not index_path.exists() and not index_paths.coordination_root(index_path.parent).exists():
         _missing_index(index_path)
     try:
-        with rwgate.read_lease(index_path, **_gate_timeout_kwargs()):
+        with rwgate.read_lease(index_path, **rwgate.gate_timeout_kwargs()):
             index = load_index(index_path)
         state._LOADED_INDEX_PATH = str(index_path)
         return index
@@ -657,15 +613,6 @@ def _current_file_shas(recorded: dict[str, str] | None = None) -> _FileShas:
     if _file_shas_cache is None:
         _file_shas_cache = _resolve_current_file_shas(recorded)
     return _file_shas_cache
-
-
-def _get_current_file_shas() -> dict[str, str]:
-    """Return working-tree source hashes using the scanner's exact file-set contract.
-
-    Thin accessor over :func:`_current_file_shas` for callers that only need the mapping; callers that must distinguish
-    "nothing changed" from "git never answered" read ``.status`` instead.
-    """
-    return _current_file_shas().shas
 
 
 def check_staleness(scanned_at: str) -> bool:
@@ -1142,22 +1089,6 @@ def _require_feature(index: dict, min_ver: int, feature: str) -> None:
         version = 0
     if version < min_ver:
         _exit_error(f"'{feature}' requires index version {min_ver} (current: {version}). Re-run scan-index to rebuild.")
-
-
-def _current_git_sha() -> str | None:
-    """Return current HEAD SHA, or None if git is unavailable."""
-    try:
-        return (
-            checked_output(
-                ["git", "rev-parse", "HEAD"],
-                timeout=_GIT_TIMEOUT_S,
-                **_git_cwd_kwargs(),
-            )
-            .decode("utf-8")
-            .strip()
-        )
-    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired, UnicodeError):
-        return None
 
 
 def _untracked_py_files() -> list[str]:

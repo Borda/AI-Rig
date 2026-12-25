@@ -8,11 +8,10 @@ whose target moved or resolved to nothing.
 from __future__ import annotations
 
 import runpy
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+from _repo_checker_run import run_checker
 
 ROOT = Path(__file__).resolve().parents[2]
 _SCRIPT = ROOT / "scripts" / "check_instruction_budget.py"
@@ -147,9 +146,7 @@ def test_is_eager_follows_paths_frontmatter(text: str, expected: bool) -> None:
 
 def test_cli_exits_one_and_prints_violation_for_missing_targets(tmp_path: Path) -> None:
     """Run as the hook does against a tree holding none of the budgeted files: exit 1, one line per budget."""
-    result = subprocess.run(
-        [sys.executable, str(_SCRIPT), "--root", str(tmp_path)], capture_output=True, text=True, check=False, timeout=30
-    )
+    result = run_checker(_SCRIPT, "--root", str(tmp_path))
 
     assert result.returncode == 1, result.stdout + result.stderr
     assert "plugins/cc_foundry/rules: only 0 rule files found" in result.stdout

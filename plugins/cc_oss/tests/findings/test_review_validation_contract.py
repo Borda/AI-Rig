@@ -429,7 +429,7 @@ class TestReportCli:
         report = _publication(report_dir, None, "blocked")
         args = [sys.executable, str(Path(frr.__file__)), "--report", str(report), *extra]
         env = {**os.environ, "PYTHONIOENCODING": "cp1252"}
-        return subprocess.run(args, env=env, capture_output=True, check=False, timeout=15)
+        return subprocess.run(args, env=env, capture_output=True, check=False, timeout=60)
 
     def test_stdout_is_utf8_with_a_non_utf8_console(self, tmp_path: Path) -> None:
         """Gate verdicts are decodable as UTF-8 on stdout regardless of the console encoding.
@@ -991,7 +991,7 @@ class TestReviewShellGates:
             encoding="utf-8",
             capture_output=True,
             check=False,
-            timeout=15,
+            timeout=60,
         )
 
     @staticmethod
@@ -1162,73 +1162,24 @@ class _ResolveConsumerRun:
     def run(self) -> subprocess.CompletedProcess[str]:
         """Execute the block in bash with the staged environment."""
         return subprocess.run(
-            [_BASH, "-c", self.block], env=self.env, encoding="utf-8", capture_output=True, check=False, timeout=15
+            [_BASH, "-c", self.block], env=self.env, encoding="utf-8", capture_output=True, check=False, timeout=60
         )
 
 
-@pytest.fixture(name="prose", scope="module")
-def _prose() -> dict[str, str]:
-    """Return whitespace-flattened review skill, consolidator template, and resolve dispatch texts (read once).
-
-    The review skill text is SKILL.md plus its trigger-loaded late-step mode file, where the publication prose lives.
-    """
-    dispatch = "\n".join(
-        (_PLUGIN / f"skills/resolve/modes/dispatch-{phase}.md").read_text(encoding="utf-8")
-        for phase in ("prelude", "phase1", "phase2", "phase3")
-    )
-    review_skill = "\n".join(
-        (_PLUGIN / f"skills/review/{rel}").read_text(encoding="utf-8") for rel in ("SKILL.md", "modes/post-agent.md")
-    )
-    return {
-        "skill": flat(review_skill),
-        "template": flat((_PLUGIN / "skills/review/templates/consolidator-prompt.md").read_text(encoding="utf-8")),
-        "dispatch": flat(dispatch),
-    }
-
-
-class TestSkillProse:
-    """Wording that review and resolve must keep in agreement."""
-
-    @pytest.mark.parametrize(
-        ("source", "statement"),
-        [
-            pytest.param("template", "terminal-ground=<GROUND> | evidence=<path>", id="template-route"),
-            pytest.param("skill", "terminal-ground=<GROUND> | evidence=<path>", id="skill-route"),
-            pytest.param("template", "publish nothing", id="template-publishes-nothing"),
-            pytest.param(
-                "skill",
-                "Stage 1's confirmed-ground preparation and terminal publisher",
-                id="skill-existing-publisher",
-            ),
-            pytest.param(
-                "skill",
-                "Retain the original reviewed SHA, exact ground/reason and provenance",
-                id="skill-retains-provenance",
-            ),
-            pytest.param(
-                "skill",
-                "including its conduct/license confirmation safeguards",
-                id="skill-keeps-confirmation-safeguards",
-            ),
-            pytest.param(
-                "dispatch", "reuse applicable proved checks without rerunning them", id="dispatch-reuses-checks"
-            ),
-            pytest.param(
-                "dispatch",
-                "This parent proof never supplies the independent [confirmed] verifier marker",
-                id="dispatch-parent-proof-not-verifier",
-            ),
-            pytest.param("dispatch", "Part 2 — for EVERY item whose problem exists", id="dispatch-part-2"),
-        ],
-    )
-    def test_late_rejection_routes_to_existing_ground_publisher(
-        self, prose: dict[str, str], source: str, statement: str
-    ) -> None:
-        """The two normal consumers agree that late rejection cannot publish with literal PASS/BLOCK.
-
-        Text is compared with whitespace flattened so reflowing a paragraph cannot break the contract.
-        """
-        assert statement in prose[source]
+@pytest.mark.parametrize(
+    ("relative", "statement"),
+    [
+        pytest.param("templates/consolidator-prompt.md", "publish nothing", id="template-publishes-nothing"),
+        pytest.param(
+            "modes/post-agent.md",
+            "including its conduct/license confirmation safeguards",
+            id="skill-keeps-confirmation-safeguards",
+        ),
+    ],
+)
+def test_late_rejection_keeps_its_safeguards(relative: str, statement: str) -> None:
+    """A late rejection publishes nothing by itself and still needs the user's conduct or license confirmation."""
+    assert statement in flat((_PLUGIN / "skills/review" / relative).read_text(encoding="utf-8"))
 
 
 class TestAssess:

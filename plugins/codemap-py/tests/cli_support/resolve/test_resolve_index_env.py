@@ -20,9 +20,7 @@ session suffix of written files is always ``shared``.
 from __future__ import annotations
 
 import doctest
-import importlib.util
 import os
-import shlex
 import subprocess
 import tempfile
 from pathlib import Path
@@ -31,13 +29,11 @@ from unittest import mock
 import _sentinel_io
 import pytest
 from _host_skips import skip_file_symlink_unavailable
+from _scan_helpers import load_script
 
 _SCRIPT = Path(__file__).resolve().parents[3] / "bin" / "resolve_index_env.py"
-_spec = importlib.util.spec_from_file_location("codemap_resolve_index_env", _SCRIPT)
-_mod = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
-_spec.loader.exec_module(_mod)  # type: ignore[union-attr]
+_mod = load_script(_SCRIPT, "codemap_resolve_index_env")
 
-format_eval_line = _mod.format_eval_line
 parse_resolver_output = _mod.parse_resolver_output
 main = _mod.main
 _own_plugin_root = _mod._own_plugin_root
@@ -148,44 +144,6 @@ class TestParseResolverOutput:
         second are discarded.
         """
         assert parse_resolver_output(stdout) == expected
-
-
-class TestFormatEvalLine:
-    """Unit tests for ``format_eval_line()`` — retained as pure helper."""
-
-    @pytest.mark.parametrize(
-        ("proj", "index", "expected"),
-        [
-            # Values without metacharacters appear bare (shlex.quote shortcut).
-            pytest.param("myproj", "/tmp/index.json", "PROJ=myproj INDEX=/tmp/index.json", id="simple-values-unquoted"),
-            # Whitespace forces single-quote wrapping.
-            pytest.param(
-                "proj with space", "/tmp/x.json", "PROJ='proj with space' INDEX=/tmp/x.json", id="space-in-proj-quoted"
-            ),
-        ],
-    )
-    def test_quotes_values_only_when_needed(self, proj: str, index: str, expected: str) -> None:
-        """Plain values stay bare while a value containing whitespace is single-quoted."""
-        assert format_eval_line(proj, index) == expected
-
-    @pytest.mark.parametrize(
-        "proj",
-        [
-            pytest.param("round-trip", id="plain-value"),
-            pytest.param("proj'with'quote", id="embedded-single-quotes"),
-        ],
-    )
-    def test_round_trips_through_shlex(self, proj: str) -> None:
-        """format_eval_line output round-trips through shlex back to the original values.
-
-        Embedded single quotes survive via ``shlex.quote``, so an ``eval`` of the line reproduces PROJ and INDEX
-        exactly.
-        """
-        line = format_eval_line(proj, "/tmp/idx.json")
-
-        parts = dict(tok.split("=", 1) for tok in shlex.split(line) if "=" in tok)
-        assert parts["PROJ"] == proj
-        assert parts["INDEX"] == "/tmp/idx.json"
 
 
 def test_tmpdir_doctest_preserves_environment(tmpdir_state: str, previous_cache: str | None) -> None:
@@ -549,9 +507,9 @@ def test_failed_staging_cleans_original_physical_directory(
     assert other.read_bytes() == b"keep"
 
 
+@mock.patch.object(_sentinel_io, "_COLLAPSES_PARENT_SEGMENTS", True)
 def test_missing_temp_directory_stops_before_publication(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Windows path walking must reject a missing parent before a lexical collapse can redirect a write."""
-    monkeypatch.setattr(_sentinel_io, "_COLLAPSES_PARENT_SEGMENTS", True)
     monkeypatch.delattr(os, "getuid", raising=False)
     monkeypatch.setenv("TMPDIR", str(tmp_path / "missing" / ".."))
     with pytest.raises(FileNotFoundError):

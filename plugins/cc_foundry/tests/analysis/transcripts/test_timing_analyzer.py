@@ -19,7 +19,7 @@ def _write_jsonl(path: Path, rows: list[dict]) -> Path:
         ...     _write_jsonl(Path(directory) / "rows.jsonl", [{"n": 1}]).read_text() == '{"n": 1}\\n'
         True
     """
-    path.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
     return path
 
 
@@ -226,7 +226,7 @@ class TestBackgroundAgentTiming:
     )
     def test_resolve_agent_ms(self, row: dict, pairs: list[dict], expected: int) -> None:
         """The agent duration is the raw value when above threshold, else the matching background pair's wall time."""
-        assert ta.resolve_agent_ms(row, pairs) == expected
+        assert ta._resolve_agent_timing(row, pairs)[0] == expected
 
 
 class TestAggregateSessions:
@@ -334,6 +334,30 @@ class TestAggregateSessions:
         timings, inv = synthetic_logs
         sessions, _, _ = ta.aggregate_sessions(timings, inv, cutoff=0.0, top_n=2)
         assert [call[0] for call in sessions["s1"].top_calls] == [60_000, 20_000]
+
+
+class TestClockReportConfidence:
+    """The profile clock report derives its score from the gaps that apply to its data."""
+
+    def test_window_without_spawns_carries_only_the_model_gap(self) -> None:
+        """No agent time means the spawn-related gaps do not limit the report, so they are not deducted."""
+        gaps = ta.confidence_gaps(agent_ms=0)
+        assert ([gap.deduction for gap in gaps], ta.confidence_score(gaps)) == ([0.03], 0.97)
+
+    def test_window_with_spawns_deducts_the_spawn_gaps(self) -> None:
+        """Agent time brings in the invisible-subagent and background-join gaps."""
+        gaps = ta.confidence_gaps(agent_ms=1)
+        assert ([gap.deduction for gap in gaps], ta.confidence_score(gaps)) == ([0.07, 0.05, 0.03], 0.85)
+
+    @pytest.mark.parametrize("agent_ms", [0, 5_000])
+    def test_header_and_block_agree_and_deductions_sum_to_the_shortfall(self, agent_ms: int) -> None:
+        """The header ``Confidence:`` score equals the block score, and the listed deductions sum to ``1.0 - Score``."""
+        stats = ta.SessionStats("s1", first_ts=0.0, last_ts=60.0, agent_ms=agent_ms)
+        report = ta.render_report({"s1": stats}, [], since_spec="24h", top_n=5, warnings=0).splitlines()
+        header = next(line for line in report if line.startswith("Confidence:")).split()[1]
+        block = next(line for line in report if line.startswith("**Score**:")).split()[1]
+        deductions = [float(line[4:8]) for line in report if line.startswith("- (-0.")]
+        assert (header, round(1.0 - sum(deductions), 2)) == (block, float(block))
 
 
 class TestRenderReport:

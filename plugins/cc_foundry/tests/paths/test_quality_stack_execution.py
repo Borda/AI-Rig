@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 from _hook_env import _bash_runs_posix_script
+from _limits import HANG_LIMIT
 
 _STACK = Path(__file__).resolve().parents[2] / "skills/_shared/quality-stack.md"
 _SHELLS = [
@@ -87,7 +88,12 @@ def session(tmp_path: Path) -> dict[str, str]:
 def _run(shell: str, marker: str, session: dict[str, str]) -> subprocess.CompletedProcess[str]:
     """Run one real shipped fence as a fresh shell invocation."""
     return subprocess.run(
-        [shell, "-c", _fence(marker)], env=session, cwd=session["TMPDIR"], text=True, capture_output=True, timeout=15
+        [shell, "-c", _fence(marker)],
+        env=session,
+        cwd=session["TMPDIR"],
+        text=True,
+        capture_output=True,
+        timeout=HANG_LIMIT,
     )
 
 
@@ -320,7 +326,7 @@ def test_tool_output_uses_regular_file_independent_of_descendants(
         'else command python "$@"; fi; }\n'
     )
     result = subprocess.run(
-        [shell, "-c", prefix + _fence(marker)], env=session, cwd=root, capture_output=True, timeout=30
+        [shell, "-c", prefix + _fence(marker)], env=session, cwd=root, capture_output=True, timeout=HANG_LIMIT
     )
     assert result.returncode == 0, result.stderr
     assert (root / "descriptor").read_bytes().strip() == b"file"
@@ -343,11 +349,73 @@ def test_retry_preserves_non_utf8_node_bytes(shell: str, session: dict[str, str]
         cwd=root,
         capture_output=True,
         check=True,
-        timeout=30,
+        timeout=HANG_LIMIT,
     )
     result = subprocess.run(
-        [shell, "-c", retry + _fence("# Retry A: exactly")], env=session, cwd=root, capture_output=True, timeout=30
+        [shell, "-c", retry + _fence("# Retry A: exactly")],
+        env=session,
+        cwd=root,
+        capture_output=True,
+        timeout=HANG_LIMIT,
     )
     assert result.returncode == 0, result.stderr
     assert (root / "quality-stack-failed-ids-execution").read_bytes() == b"test_caf\xe9.py::case\n"
     assert (root / "node").read_bytes() == b"test_caf\xe9.py::case"
+
+
+@pytest.mark.parametrize("shell", _SHELLS)
+@pytest.mark.parametrize(
+    ("exit_code", "message"),
+    [
+        pytest.param("5", "CONFIG ERROR", id="nothing-collected"),
+        pytest.param("1", "no FAILED/ERROR node-ids parsed", id="no-failing-id-printed"),
+    ],
+)
+def test_suite_without_a_failing_id_halts_before_any_retry(
+    shell: str, exit_code: str, message: str, session: dict[str, str]
+) -> None:
+    """A failed wide run that names no failing test halts instead of retrying.
+
+    Pytest without node IDs collects from the root directory. A green run of that wider set would hide the failure.
+    """
+    session["FAKE_EXITS"] = exit_code
+    session["FAKE_FAILURE"] = "INTERNALERROR> no summary line"
+    wide = _run(shell, "SUITE_EXIT=$?", session)
+    retry = _run(shell, "# Retry A: exactly", session)
+    calls = [json.loads(line) for line in (Path(session["TMPDIR"]) / "calls.jsonl").read_text().splitlines()]
+    assert wide.returncode == retry.returncode == 1
+    assert message in wide.stdout
+    assert len(calls) == 1
+    # Without -rfE a fixture error prints no ERROR line, and an errors-only run would halt here instead of retrying.
+    assert "-rfE" in calls[0]
+
+
+@pytest.mark.parametrize("shell", _SHELLS)
+def test_suffix_named_test_file_stays_retry_eligible(shell: str, session: dict[str, str]) -> None:
+    """A failure in ``*_test.py``, pytest's second default pattern, is a test to retry and never a doctest."""
+    session["FAKE_EXITS"] = "1"
+    session["FAKE_FAILURE"] = "FAILED tests/sample_test.py::test_case - AssertionError"
+    wide = _run(shell, "SUITE_EXIT=$?", session)
+    assert wide.returncode == 0, wide.stdout + wide.stderr
+    failed = Path(session["TMPDIR"]) / "quality-stack-failed-ids-execution"
+    assert failed.read_text().strip() == "tests/sample_test.py::test_case"
+
+
+@pytest.mark.parametrize("shell", _SHELLS)
+@pytest.mark.parametrize(
+    ("exit_code", "returncode", "message"),
+    [
+        pytest.param("5", 0, "", id="no-doctests-is-a-pass"),
+        pytest.param("1", 1, "GENUINE FAILURE", id="failing-doctest"),
+        pytest.param("3", 1, "CONFIG ERROR", id="internal-error"),
+    ],
+)
+def test_separate_doctest_pass_halts_only_on_a_real_failure(
+    shell: str, exit_code: str, returncode: int, message: str, session: dict[str, str]
+) -> None:
+    """The degraded doctest pass acts on its exit code; a failure recorded but never read let the stack continue."""
+    session["FAKE_EXITS"] = exit_code
+    result = _run(shell, 'if [ "$DOCTEST_MERGED" != "true" ]; then', session)
+    assert result.returncode == returncode, result.stdout + result.stderr
+    assert message in result.stdout
+    assert ("Quality stack halted" in result.stdout) is bool(message)

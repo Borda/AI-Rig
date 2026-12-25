@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 import colab_run
@@ -86,8 +87,7 @@ class TestRecordValidation:
         assert outcome.code == exit_code, outcome.text
         assert not (harness.root / "escaped.json").exists()
         assert outcome.value("ERROR") is None
-        if step[0] != "down":
-            assert "REGISTRY_SKIPPED=crafted.json" in outcome.lines
+        assert "REGISTRY_SKIPPED=crafted.json" in outcome.lines
 
     @pytest.mark.parametrize(
         "damage",
@@ -161,9 +161,7 @@ class TestRecordValidation:
         The folder may stand for any allocation, so the release stays unverified and the check command is printed.
         """
         folder = _folder(ready)
-        for path in folder.iterdir():
-            path.unlink()
-        folder.rmdir()
+        shutil.rmtree(folder)
         folder.write_text("not a folder", encoding="utf-8")
         outcome = ready.call("down")
         assert outcome.value("ERROR") is None, outcome.text
@@ -268,6 +266,7 @@ class TestRecordValidation:
         write_entry(ready, {**record, "allocated": True})
         outcome = ready.call("sync")
         assert "ERROR=internal" not in outcome.lines, outcome.text
+        assert outcome.value("REGISTRY_SKIPPED") == "airig-demo-2.json", outcome.text
 
     def test_closed_looking_record_keeps_release_unverified(self, harness: Harness) -> None:
         """A closed-looking record cannot hide a still-assigned candidate."""
@@ -362,6 +361,57 @@ class TestRecordValidation:
         assert "REGISTRY_SKIPPED=airig-gone-1.json" in outcome.lines
 
 
+def _save(state: records.StateFile) -> None:
+    """Write a change of this call's own block."""
+    state.block.allocations += 1
+    state.save()
+
+
+def _move_cursor(state: records.StateFile) -> None:
+    """Compare and write the batch cursor."""
+    state.move_cursor(None, None)
+
+
+_EACH_WRITE = pytest.mark.parametrize(
+    "write", [pytest.param(_save, id="save"), pytest.param(_move_cursor, id="move-cursor")]
+)
+
+
+class TestStateFileReplacedMeanwhile:
+    """Content another program wrote between this call's read and its write is kept or refused, never discarded."""
+
+    @_EACH_WRITE
+    @pytest.mark.parametrize(
+        "content",
+        [
+            pytest.param("[1, 2]\n", id="list"),
+            pytest.param('"notes"\n', id="text"),
+            pytest.param("null\n", id="null"),
+        ],
+    )
+    def test_content_that_is_no_object_is_refused_and_kept(
+        self, ready: Harness, write: Callable[[records.StateFile], None], content: str
+    ) -> None:
+        """A write refuses what a read refuses, and leaves the file as the other program wrote it."""
+        state = records.StateFile(ready.state_path)
+        ready.state_path.write_text(content, encoding="utf-8", newline="\n")
+        with pytest.raises(colab_run.UsageError, match="does not hold a JSON object") as caught:
+            write(state)
+        assert "ERROR=state" in caught.value.lines
+        assert ready.state_path.read_bytes() == content.encode("utf-8")
+
+    @_EACH_WRITE
+    def test_fields_of_another_program_are_kept(
+        self, ready: Harness, write: Callable[[records.StateFile], None]
+    ) -> None:
+        """An object that lost the helper's block gets it back beside the other program's own fields."""
+        state = records.StateFile(ready.state_path)
+        ready.state_path.write_text('{"goal": "faster"}', encoding="utf-8", newline="\n")
+        write(state)
+        stored = json.loads(ready.state_path.read_text(encoding="utf-8"))
+        assert (stored["goal"], sorted(stored)) == ("faster", ["colab", "goal"])
+
+
 class TestStateRecordValidation:
     """A state-file record is used only when every field has the shape the helper writes; else it is unreadable."""
 
@@ -395,14 +445,21 @@ class TestStateRecordValidation:
         assert ready.fake.assignments == {}
 
     @pytest.mark.parametrize(
-        "beside_block", [pytest.param(False, id="in-colab-block"), pytest.param(True, id="top-level")]
+        "damage",
+        [
+            pytest.param(lambda data: data["colab"].update(consumed=["\ud800"]), id="in-colab-block"),
+            pytest.param(lambda data: data.update(note=["\ud800"]), id="top-level"),
+        ],
     )
     @pytest.mark.parametrize(
-        ("step", "marker"),
-        [pytest.param(("down",), "USAGE=error", id="down"), pytest.param(("sync",), "ERROR=unreadable", id="sync")],
+        ("step", "marker", "stopped"),
+        [
+            pytest.param("down", "USAGE=error", {"gpu-t4-s-ep1", "gpu-t4-s-ep2"}, id="down"),
+            pytest.param("sync", "ERROR=unreadable", set(), id="sync"),
+        ],
     )
     def test_state_text_not_writable_back_refused_on_load(
-        self, ready: Harness, beside_block: bool, step: tuple[str, ...], marker: str
+        self, ready: Harness, damage: Callable[[dict], None], step: str, marker: str, stopped: set[str]
     ) -> None:
         """A state file holding a JSON-escaped lone surrogate anywhere is refused when read, never an internal error.
 
@@ -410,28 +467,26 @@ class TestStateRecordValidation:
         the registry records under this state file. Before, the file was used, and every later save (the one after a
         stop included) failed with ``ERROR=internal UnicodeEncodeError``.
         """
-        sibling = own_sibling(ready)
+        own_sibling(ready)
         data = json.loads(ready.state_path.read_text(encoding="utf-8"))
-        (data if beside_block else data["colab"])["note" if beside_block else "consumed"] = ["\ud800"]
+        damage(data)
         ready.state_path.write_text(json.dumps(data), encoding="utf-8")
-        outcome = ready.call(*step)
+        outcome = ready.call(step)
         assert outcome.code == colab_run.Exit.ERROR, outcome.text
         assert marker in outcome.lines
         assert "ERROR=internal" not in outcome.lines
-        if step == ("down",):
-            assert ready.fake.assignments == {}, sibling
-        else:
-            assert ready.fake.commands("stop") == []
+        assert {call[-1] for call in ready.fake.commands("stop")} == stopped
+        assert set(ready.fake.assignments) == {"gpu-t4-s-ep1", "gpu-t4-s-ep2"} - stopped
 
     @pytest.mark.parametrize(
-        ("name", "stopped"),
+        ("flags", "stopped"),
         [
-            pytest.param(None, {"airig-demo-1", "airig-demo-2"}, id="whole-run"),
-            pytest.param("airig-demo-2", {"airig-demo-2"}, id="named"),
+            pytest.param((), {"airig-demo-1", "airig-demo-2"}, id="whole-run"),
+            pytest.param(("--name", "airig-demo-2"), {"airig-demo-2"}, id="named"),
         ],
     )
     def test_unreadable_state_down_stops_only_records_under_its_path(
-        self, ready: Harness, name: str | None, stopped: set[str]
+        self, ready: Harness, flags: tuple[str, ...], stopped: set[str]
     ) -> None:
         """``down`` with an unreadable state file stops exactly what the registry records under that path.
 
@@ -443,7 +498,7 @@ class TestStateRecordValidation:
         theirs = ready.fake.assign("airig-other-1")
         write_entry(ready, entry_record("airig-other-1", other_state, ready.clock.now, state="active", endpoint=theirs))
         ready.state_path.write_text("{", encoding="utf-8")
-        outcome = ready.call("down", *(("--name", name) if name else ()))
+        outcome = ready.call("down", *flags)
         held = {owner for owner, _hw in ready.fake.assignments.values()}
         assert held == {"airig-demo-1", "airig-demo-2", "airig-other-1"} - stopped, outcome.text
         assert outcome.value("CHECK_CMD") == f"{colab_run.CLI_COMMAND} sessions"
@@ -452,29 +507,31 @@ class TestStateRecordValidation:
     @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="named pipes exist on POSIX only")
     @pytest.mark.timeout(60)
     @pytest.mark.parametrize(
-        ("step", "code"),
-        [pytest.param("down", colab_run.Exit.ERROR, id="down"), pytest.param("sync", colab_run.Exit.ERROR, id="sync")],
+        ("step", "error"), [pytest.param("down", None, id="down"), pytest.param("sync", "unreadable", id="sync")]
     )
-    def test_state_path_pipe_refused_without_waiting(self, ready: Harness, step: str, code: int) -> None:
+    def test_state_path_pipe_refused_without_waiting(self, ready: Harness, step: str, error: str | None) -> None:
         """A named pipe at the state path is refused at once as unreadable state; nothing waits on it."""
         pipe = ready.repo / "state" / "pipe.json"
         os.mkfifo(pipe)
         outcome = ready.call(step, "--state-file", str(pipe))
-        assert (outcome.code, outcome.value("ERROR")) == (code, "unreadable" if step == "sync" else None), outcome.text
+        assert (outcome.code, outcome.value("ERROR")) == (colab_run.Exit.ERROR, error), outcome.text
         assert "not a regular file" in outcome.text
         assert ready.fake.commands("stop") == []
 
     @pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
-    @pytest.mark.parametrize("step", [pytest.param("down", id="down"), pytest.param("batch", id="batch")])
-    def test_state_path_behind_link_to_missing_target_never_reads_as_empty(self, harness: Harness, step: str) -> None:
+    @pytest.mark.parametrize(
+        "step", [pytest.param(("down",), id="down"), pytest.param(("batch", "--command", PROFILE_CMD), id="batch")]
+    )
+    def test_state_path_behind_link_to_missing_target_never_reads_as_empty(
+        self, harness: Harness, step: tuple[str, ...]
+    ) -> None:
         """A state file whose folder is a link to a missing target is unreadable, never an empty state holding nothing.
 
         Before, a ``batch`` followed the link, read an empty state and printed ``RELEASE=none-held``.
         """
         linked = harness.repo / "linked-state"
         linked.symlink_to(harness.root / "offline-volume", target_is_directory=True)
-        args = ("--command", PROFILE_CMD) if step == "batch" else ()
-        outcome = harness.call(step, *args, "--state-file", str(linked / "state.json"))
+        outcome = harness.call(*step, "--state-file", str(linked / "state.json"))
         assert outcome.code == colab_run.Exit.ERROR, outcome.text
         assert "RELEASE=none-held" not in outcome.lines
         assert "a link on its path leads nowhere" in outcome.text
@@ -508,10 +565,13 @@ class TestStateRecordValidation:
         assert records._units_used(block) == (records.Decimal("0.15"), records.Decimal("0.15"))
 
     @pytest.mark.parametrize(
-        "late_first",
-        [pytest.param(False, id="answered-first-saved-first"), pytest.param(True, id="answered-last-saved-first")],
+        "overlapping",
+        [
+            pytest.param([("99.90", 3.0, 2.0), ("100.00", 5.0, 1.0)], id="answered-first-saved-first"),
+            pytest.param([("100.00", 5.0, 1.0), ("99.90", 3.0, 2.0)], id="answered-last-saved-first"),
+        ],
     )
-    def test_overlapping_meter_calls_count_each_drop_once(self, late_first: bool) -> None:
+    def test_overlapping_meter_calls_count_each_drop_once(self, overlapping: list[tuple[str, float, float]]) -> None:
         """Two ``usage`` calls that overlap may answer in either order; their readings never read as a refill.
 
         One call started at 1 s and saw 100.00 early but answered at 5 s; the other started at 2 s, saw 99.90 and
@@ -520,8 +580,7 @@ class TestStateRecordValidation:
         """
         block = records.Block(limits=records.LimitBase(1, None, 0.0))
         records._record_balance(block, "100.00", 0.0, 0.0)
-        overlapping = [("99.90", 3.0, 2.0), ("100.00", 5.0, 1.0)]
-        for units, at, since in reversed(overlapping) if late_first else overlapping:
+        for units, at, since in overlapping:
             records._record_balance(block, units, at, since)
         records._record_balance(block, "99.80", 10.0, 9.0)
         assert [reading.units for reading in block.readings] == ["100.00", "100.00", "99.90", "99.80"]
@@ -772,3 +831,20 @@ def test_listing_short_of_usage_count_shows_presence_only(listed: bool, expected
     listing = colab_run.Listing(True, rows, complete=False)
     registry._scan_entry(entry, listing, 10_000.0)
     assert (entry.state, entry.endpoint) == expected
+
+
+@pytest.mark.parametrize(
+    ("token", "run"),
+    [
+        pytest.param("x0a1b2c", "other", id="exact-token"),
+        pytest.param("x12345", None, id="too-short"),
+        pytest.param("xABCDEF", None, id="upper-case"),
+    ],
+)
+def test_only_exact_token_attributes_allocation_to_run(token: str, run: str | None) -> None:
+    """Only ``-x`` and six lowercase hex digits attribute a name to a run; any other ending names no allocation.
+
+    The repair rule lets the user remove a registry file whose name matches no allocation, so a loose reading would keep
+    this run's release unverified with no way forward.
+    """
+    assert registry._entry_run(f"airig-other-1-{token}") == run

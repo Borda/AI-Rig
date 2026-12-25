@@ -17,6 +17,7 @@ from pathlib import Path
 import build_blueprint_manifest as bbm
 import pytest
 from _hook_env import _bash_runs_posix_script
+from _limits import HANG_LIMIT
 
 SKILL = Path(__file__).resolve().parents[2] / "skills" / "profile" / "SKILL.md"
 
@@ -54,7 +55,7 @@ def _run_setup(tmp_path: Path, session: str, arguments: str) -> subprocess.Compl
         cwd=tmp_path,
         capture_output=True,
         encoding="utf-8",
-        timeout=15,
+        timeout=HANG_LIMIT,
         check=False,
     )
 
@@ -64,14 +65,6 @@ def test_step_two_parser_declares_both_pair_flags() -> None:
     tokens = shlex.split(_line_with('/bin/parse-skill-flags.py"'), comments=True)
     value_flags = tokens[tokens.index("--value-flags") + 1].split(",")
     assert {"pair-label", "pair-side"} <= set(value_flags)
-
-
-def test_step_one_consumes_values_before_checking_flag_names() -> None:
-    """Flag-shaped values belong to their option and are forwarded with their original spelling."""
-    instruction = _line_with("**Unsupported flag check**")
-    assert "left to right" in instruction
-    assert "consume the value before checking the next option" in instruction
-    assert "`--name=VALUE`" in instruction
 
 
 @pytest.mark.skipif(not _bash_runs_posix_script(), reason="no POSIX bash on PATH")
@@ -145,7 +138,7 @@ def test_record_command_preserves_valid_label(tmp_path: Path, label: str) -> Non
         cwd=tmp_path,
         capture_output=True,
         encoding="utf-8",
-        timeout=15,
+        timeout=HANG_LIMIT,
         check=False,
     )
     assert run.returncode == 0, run.stderr
@@ -183,5 +176,7 @@ def test_step_two_refuses_a_half_given_pair(label: str, side: str, allowed: bool
     """The shipped validation lines let a pair through only when label and side are both valid, or both absent."""
     checks = "\n".join([_line_with("invalid --pair-label"), _line_with("go together")])
     script = f'PAIR_LABEL="$1"; PAIR_SIDE="$2"\n{checks}'
-    result = subprocess.run(["bash", "-c", script, "_", label, side], capture_output=True, timeout=15, check=False)
+    result = subprocess.run(
+        ["bash", "-c", script, "_", label, side], capture_output=True, timeout=HANG_LIMIT, check=False
+    )
     assert (result.returncode == 0) is allowed

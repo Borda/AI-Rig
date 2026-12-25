@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import subprocess
@@ -12,6 +11,7 @@ from types import ModuleType
 
 import pytest
 from _host_skips import skip_file_symlink_unavailable
+from _scan_helpers import load_script
 
 _HOOK = Path(__file__).resolve().parents[2] / "hooks" / "record-exhausted.py"
 _EVENT = {
@@ -37,12 +37,7 @@ def _drive(event: dict, directory: Path) -> subprocess.CompletedProcess[str]:
 @pytest.fixture
 def hook() -> ModuleType:
     """Load the recording hook for filesystem capability and race exercises."""
-    spec = importlib.util.spec_from_file_location("record_exhausted_safety", _HOOK)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_script(_HOOK, "record_exhausted_safety")
 
 
 @pytest.mark.parametrize("tool_name", ["Bash", "Edit"])
@@ -174,7 +169,7 @@ raise SystemExit(hook["main"]())
         input=json.dumps(_EVENT),
         text=True,
         capture_output=True,
-        timeout=3,
+        timeout=60,
         env={**os.environ, "TMPDIR": str(tmp_path), "CODEMAP_RUNTIME": "claude"},
         check=False,
     )

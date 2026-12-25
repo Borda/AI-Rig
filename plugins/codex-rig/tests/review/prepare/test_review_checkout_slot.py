@@ -18,6 +18,10 @@ from _modules import load_module
 from _platform import DIRECTORY_SYMLINKS_AVAILABLE
 
 HELPER = Path(__file__).resolve().parents[3] / "shared/review_checkout_slot.py"
+#: Longest bounded wait the CLI accepts, so a loaded machine cannot expire a waiter before its owner releases.
+MAX_WAIT_SECONDS = "60"
+#: Seconds after which a child process counts as hung; it only ends a broken run and proves nothing by itself.
+HANG_LIMIT = 90
 
 
 def test_windows_peer_waits_through_recovery_measurement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -189,12 +193,12 @@ class TestCheckoutSlot:
         claim = _invoke("acquire", "--checkout", checkout, "--owner", "active")
         with ThreadPoolExecutor(max_workers=1) as pool:
             waiting = pool.submit(
-                _invoke, "acquire", "--checkout", checkout, "--owner", "queued", "--wait-seconds", "10"
+                _invoke, "acquire", "--checkout", checkout, "--owner", "queued", "--wait-seconds", MAX_WAIT_SECONDS
             )
             with pytest.raises(FutureTimeoutError):
                 waiting.result(timeout=0.2)
             _invoke("release", "--slot", claim["slot"], "--owner", "active")
-            assert waiting.result(timeout=12) == {**claim, "owner": "queued"}
+            assert waiting.result(timeout=HANG_LIMIT) == {**claim, "owner": "queued"}
 
     def test_queue_reports_peer_and_acquires_after_release(self, checkout: Path) -> None:
         """One cancellable command stays queued and publishes a claim only after peer release."""
@@ -207,13 +211,20 @@ class TestCheckoutSlot:
         ):
             try:
                 peer_status = pool.submit(queued.stderr.readline)
-                assert json.loads(peer_status.result(timeout=5)) == {**claim, "status": "busy", "queue": "waiting"}
+                assert json.loads(peer_status.result(timeout=HANG_LIMIT)) == {
+                    **claim,
+                    "status": "busy",
+                    "queue": "waiting",
+                }
                 assert queued.poll() is None
                 assert _invoke("status", "--slot", slot) == {**claim, "status": "busy"}
                 held = _invoke("hold", "--slot", slot, "--owner", "active")
-                assert json.loads(pool.submit(queued.stderr.readline).result(timeout=5)) == {**held, "queue": "waiting"}
+                assert json.loads(pool.submit(queued.stderr.readline).result(timeout=HANG_LIMIT)) == {
+                    **held,
+                    "queue": "waiting",
+                }
                 assert _invoke("release", "--inspected", "--slot", slot, "--owner", "active")["status"] == "released"
-                stdout, stderr = queued.communicate(timeout=5)
+                stdout, stderr = queued.communicate(timeout=HANG_LIMIT)
                 assert queued.returncode == 0, stderr
                 assert json.loads(stdout) == {**claim, "owner": "queued"}
             finally:
@@ -252,7 +263,9 @@ class TestCheckoutSlot:
         assert _invoke("hold", "--slot", slot, "--owner", "peer", code=1)["status"] == "not-owner"
         assert _invoke("hold", "--slot", slot, "--owner", "active") == held
         with ThreadPoolExecutor(max_workers=1) as pool:
-            waiting = pool.submit(_invoke, "acquire", "--slot", slot, "--owner", "peer", "--wait-seconds", "10")
+            waiting = pool.submit(
+                _invoke, "acquire", "--slot", slot, "--owner", "peer", "--wait-seconds", MAX_WAIT_SECONDS
+            )
             with pytest.raises(FutureTimeoutError):
                 waiting.result(timeout=0.2)
             with monkeypatch.context() as patch:
@@ -268,7 +281,7 @@ class TestCheckoutSlot:
             assert _invoke("acquire", "--slot", slot, "--owner", "active", code=1) == held
             assert _invoke("acquire", "--slot", slot, "--owner", "later", "--wait-seconds", "1", code=1) == held
             assert _invoke("release", "--inspected", "--slot", slot, "--owner", "active")["status"] == "released"
-            assert waiting.result(timeout=12) == {**claim, "owner": "peer"}
+            assert waiting.result(timeout=HANG_LIMIT) == {**claim, "owner": "peer"}
 
     def test_release_rejects_an_unrelated_directory(self, checkout: Path) -> None:
         """A correct-looking slot name outside Git metadata cannot release filesystem state."""
@@ -342,7 +355,7 @@ def test_racing_protected_and_ordinary_acquisitions_never_both_enter(checkout: P
                     [sys.executable, str(HELPER), "acquire", "--checkout", str(checkout), *scope, "--owner", owner],
                     capture_output=True,
                     check=False,
-                    timeout=10,
+                    timeout=HANG_LIMIT,
                 )
                 for scope, owner in (([], f"protected-{attempt}"), (["--target", target], f"review-{attempt}"))
             ]

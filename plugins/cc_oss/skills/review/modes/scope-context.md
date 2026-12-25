@@ -71,9 +71,9 @@ _TREE_DIRTY=$(git status --porcelain) || { echo "! BLOCKED — checkout status u
 if [ "$_TREE_SHA" != "$PR_HEAD_SHA" ] || [ -n "$_TREE_DIRTY" ]; then
     IFS= read -r _STRICT_CODEMAP < "${TMPDIR:-/tmp}/oss-review-codemap-${CSID}" 2>/dev/null || _STRICT_CODEMAP=false
     [ "$_STRICT_CODEMAP" != "true" ] || { echo "! BLOCKED — strict codemap requires a clean checkout of the frozen PR head — rerun with --worktree"; exit 1; }
-    python -I "$_DETECT_CODEMAP" --prefix review --force-off 2>&1;  # timeout: 5000
+    python -I "$_DETECT_CODEMAP" --prefix review --force-off 2>&1;  # timeout: 60000
 else
-    python -I "$_DETECT_CODEMAP" --prefix review --arguments "$ARGUMENTS" 2>&1;  # timeout: 5000
+    python -I "$_DETECT_CODEMAP" --prefix review --arguments "$ARGUMENTS" 2>&1;  # timeout: 60000
 fi
 [ $? -ne 0 ] && { echo "! BLOCKED — codemap strict mode requested but codemap not installed or index missing"; exit 1; }
 IFS= read -r CODEMAP_ENABLED < "${TMPDIR:-/tmp}/review-codemap-enabled-${CSID}" 2>/dev/null || CODEMAP_ENABLED="false"

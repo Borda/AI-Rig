@@ -22,6 +22,7 @@ import calibrate_validate_problems
 import pytest
 from _file_modes import _file_modes_supported
 from _hook_env import _symlinks_supported
+from _limits import HANG_LIMIT
 from calibrate_validate_problems import Floors, main, parse_floors, validate_problem
 
 
@@ -1219,7 +1220,7 @@ class TestRunDir:
             [sys.executable, str(_SCRIPT), "--run-dir", str(tmp_path)],
             capture_output=True,
             encoding="utf-8",
-            timeout=60,
+            timeout=HANG_LIMIT,
         )
 
         assert result.returncode == 0

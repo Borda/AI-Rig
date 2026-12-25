@@ -5516,7 +5516,7 @@ def _finding_id_recovery_evidence(tmp_path: Path) -> tuple[Path, Path, dict[str,
     import test_review_batches as batches  # Reuse the established reciprocal batch fixture boundary.
 
     root = batches._batch_inputs(tmp_path)
-    assert batches._batch_command(root, "prepare").returncode == 0
+    batches._in_process_step(root, "prepare")
     home = tmp_path / "codex-home"
     schedule = json.loads((root / "batch-dispatch.json").read_bytes())
     record = batches._batch_finding("LOCAL_A", "medium", "Preserve the exact source obligation.")
@@ -5530,8 +5530,7 @@ def _finding_id_recovery_evidence(tmp_path: Path) -> tuple[Path, Path, dict[str,
             findings={"challenger": batches._batch_output([record], 3)} if wave["wave"] == 1 else None,
             blocking_counts={"challenger": 1} if wave["wave"] == 1 else None,
         )
-        admitted = batches._batch_command(source, "assemble-wave", home)
-        assert admitted.returncode == 0, admitted.stderr
+        batches._in_process_step(source, "assemble-wave", home)
     inventory = json.loads((root / "batch-inventory.json").read_bytes())
     ranges = [
         {"path": item["path"], "start_line": 1, "end_line": len(item["content"].splitlines())}
@@ -5552,8 +5551,7 @@ def _finding_id_recovery_evidence(tmp_path: Path) -> tuple[Path, Path, dict[str,
             ],
         }
     (root / "interaction-briefs.json").write_text(json.dumps(briefs), encoding="utf-8", newline="\n")
-    prepared = batches._batch_command(root, "prepare-interactions", home)
-    assert prepared.returncode == 0, prepared.stderr
+    batches._in_process_step(root, "prepare-interactions", home)
     identity = "source-001.challenger.LOCAL_A"
     interaction = json.loads((root / "interaction-dispatch.json").read_bytes())["waves"]
     wave = next(

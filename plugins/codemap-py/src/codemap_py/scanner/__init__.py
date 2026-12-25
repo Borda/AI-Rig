@@ -11,10 +11,9 @@ graphs, dedup, the top-level ``scan()``/``incremental_scan()`` pipeline) lives i
 
 ``bin/scan-index`` is a thin launcher over :func:`codemap_py.graph.main`;
 ``bin/_exclusions.py`` is a compatibility shim that aliases this module in
-``sys.modules`` so ``scan-query`` (which imports the bare ``_exclusions`` name
-from its own ``bin/`` ``sys.path`` insert) reaches this one implementation.
+``sys.modules`` for legacy importers of the bare ``_exclusions`` name.
 
-consumers: bin/scan-index (via codemap_py.graph), bin/_exclusions.py shim, bin/scan-query (via the shim)
+consumers: bin/scan-index (via codemap_py.graph), bin/scan-query (via codemap_py.query), bin/_exclusions.py shim
 """
 
 # The pre-split ``scanner.py`` exposed its own module-level imports as attributes, and
@@ -54,12 +53,10 @@ from .discovery import (
     _iter_python_files,
     _md5_file_hashes,
     _package_src_root,
-    count_loc,
     detect_src_root,
     find_root,
     get_file_hashes,
     get_git_sha,
-    has_main_guard,
     path_to_module,
 )
 from .docs_xrefs import (
@@ -105,8 +102,6 @@ from .imports import (
     extract_dynamic_imports,
     extract_imports,
     extract_module_exports,
-    extract_module_symbol_alias_limitations,
-    extract_module_symbol_aliases,
 )
 from .mocks import (
     _MOCK_FORM_CALL,
@@ -122,7 +117,6 @@ from .mocks import (
 from .models import _DOCSTRING_FIRST_LINE_MAX, CallEdge, Symbol, _docstring_fields
 from .parse_file import _parse_file, _parse_file_star, _strip_stub_call_edges
 from .test_tooling import (
-    _PYTEST_BUILTIN_FIXTURES,
     _SUBPROCESS_PY_TOKENS,
     _body_yields,
     _collect_module_aliases,
@@ -161,7 +155,6 @@ __all__ = [
     "_MOCK_FORM_CALL",
     "_MOCK_FORM_DECORATOR",
     "_MOCK_FORM_MOCKER",
-    "_PYTEST_BUILTIN_FIXTURES",
     "_SPHINX_RESOLVABLE_ROLES",
     "_SPHINX_XREF_RE",
     "_STDLIB_MODULES",
@@ -223,7 +216,6 @@ __all__ = [
     "_symbol_alias_provenance",
     "_walk_calls",
     "build_import_scope",
-    "count_loc",
     "detect_src_root",
     "extract_conftest_syspath",
     "extract_dynamic_imports",
@@ -232,15 +224,12 @@ __all__ = [
     "extract_imports",
     "extract_mock_patches",
     "extract_module_exports",
-    "extract_module_symbol_alias_limitations",
-    "extract_module_symbol_aliases",
     "extract_sphinx_xrefs",
     "extract_subprocess_calls",
     "extract_symbols",
     "find_root",
     "get_file_hashes",
     "get_git_sha",
-    "has_main_guard",
     "is_excluded",
     "load_src_roots",
     "path_to_module",

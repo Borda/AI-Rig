@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.59.6
+
+- **Test target cannot smuggle in arguments**: the pytest gate of `/develop:fix` refuses a target that starts with `@`, which pytest reads as a file of further arguments and which could run tests outside the project. Write `./@name` for a path that really starts with `@`.
+- **Session files stay where they belong**: `/develop:fix`, `/develop:feature` and `/develop:debug` ignore a repository override file that belongs to another user, and session files always stay in the temporary directory, whatever the session identifier contains.
+- **Test runs end cleanly**: interrupting a short pytest run stops the test process instead of leaving it running, and the special-case test run of `/develop:refactor` ends with a gate error when its runner hangs for more than 11 minutes.
+- **Bridge found beside a damaged install**: one cached bridge version that cannot be read no longer hides a usable one, so the Codex steps are not skipped.
+
 ## 0.59.5
 
 - **Raised minimum versions are breaking**: the shared SemVer rules used by the develop skills now treat a higher minimum for a runtime dependency as a breaking change, never propose a deprecation or ask for approval, and require a minor release or above, never a patch.

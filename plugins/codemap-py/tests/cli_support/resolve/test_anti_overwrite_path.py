@@ -113,7 +113,9 @@ class TestBranchSlug:
 
 
 @pytest.mark.parametrize("suffix", [".exe", ".cmd"])
-def test_branch_uses_installed_git_under_windows(tmp_path, monkeypatch, suffix):
+@mock.patch("subprocess.Popen", autospec=True)
+@mock.patch.object(_path_executable, "_WINDOWS", True)
+def test_branch_uses_installed_git_under_windows(mock_spawn, tmp_path, monkeypatch, suffix):
     """A checkout hit from Windows lookup cannot replace the installed Git or alter batch argument boundaries."""
     monkeypatch.chdir(tmp_path)
     tools = tmp_path / "R&D"
@@ -122,18 +124,14 @@ def test_branch_uses_installed_git_under_windows(tmp_path, monkeypatch, suffix):
     git.touch()
     monkeypatch.setenv("PATH", str(tools))
     monkeypatch.setenv("PATHEXT", ".exe;.cmd")
-    monkeypatch.setattr(_path_executable, "_WINDOWS", True)
-    with (
-        mock.patch("shutil.which", autospec=True, return_value=str(tmp_path / "git.exe")),
-        mock.patch("subprocess.Popen", autospec=True) as spawn,
-    ):
-        child = spawn.return_value
-        child.__enter__.return_value = child
-        child.communicate.return_value = (b"topic/branch\r\n", b"")
-        child.returncode = 0
+    child = mock_spawn.return_value
+    child.__enter__.return_value = child
+    child.communicate.return_value = (b"topic/branch\r\n", b"")
+    child.returncode = 0
+    with mock.patch("shutil.which", autospec=True, return_value=str(tmp_path / "git.exe")):
         assert anti_overwrite_path.branch_slug() == "topic-branch"
     expected = [str(git), "branch", "--show-current"] if suffix == ".exe" else f'"{git}" "branch" "--show-current"'
-    assert spawn.call_args.args[0] == expected
+    assert mock_spawn.call_args.args[0] == expected
     assert child.communicate.call_args.kwargs["timeout"] > 0
 
 

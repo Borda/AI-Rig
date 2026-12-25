@@ -56,7 +56,7 @@ def call_export(hook: Path, name: str, *args: object) -> object:
         ],
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=60,
         check=True,
     )
     return json.loads(proc.stdout)

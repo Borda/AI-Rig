@@ -123,7 +123,8 @@ def summarise(values: list[float]) -> RunStats:
 def _read_jsonl(path: Path) -> list[dict]:
     """Read a bounded JSONL ledger, skipping unreadable files and malformed lines; reject oversized files.
 
-    Anything but a regular file counts as unreadable: opening a named pipe would never return.
+    Anything but a regular file counts as unreadable: opening a named pipe would never return. A line nested deeper than
+    the JSON parser allows is no truncated record: its ``RecursionError`` reaches :func:`main`, which blocks.
     """
     try:
         if not path.is_file():
@@ -147,10 +148,18 @@ def _read_jsonl(path: Path) -> list[dict]:
 
 
 def _finite(value: object) -> float | None:
-    """Return ``value`` as a finite float, or ``None`` for anything else (bools included)."""
+    """Return ``value`` as a finite float, or ``None`` for anything else (bools included).
+
+    Examples:
+        >>> _finite(1), _finite(True), _finite(float("nan")), _finite("1"), _finite(10**400)
+        (1.0, None, None, None, None)
+    """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
     return number if math.isfinite(number) else None
 
 
@@ -425,6 +434,9 @@ def main(argv: list[str] | None = None) -> int:
         return args.handler(args)
     except (LedgerTooLarge, UnicodeDecodeError) as exc:
         print(f"! BLOCKED — {exc}")
+        return 1
+    except (OverflowError, RecursionError) as exc:
+        print(f"! BLOCKED — unusable metric data in {args.fortify_dir}: {exc}")
         return 1
 
 

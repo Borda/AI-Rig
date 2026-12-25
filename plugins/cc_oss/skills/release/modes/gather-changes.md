@@ -23,7 +23,7 @@ IFS= read -r RELEASE_MODE < "${TMPDIR:-/tmp}/release-mode-${CSID}" 2>/dev/null |
 [ -n "$RANGE" ] || IFS= read -r RANGE < "${TMPDIR:-/tmp}/release-range-${CSID}" 2>/dev/null || RANGE=""
 if [ -z "$RANGE" ] && [ "$DO_APPEND" = "true" ]; then
     # marker present+valid -> "<sha>..HEAD"; else "$LAST_TAG..HEAD" (non-append default)
-    RANGE=$(python -I "$PLUGIN_ROOT/bin/release_append_marker.py" resolve --branch "$BRANCH_REF" --last-tag "$LAST_TAG")  # timeout: 5000
+    RANGE=$(python -I "$PLUGIN_ROOT/bin/release_append_marker.py" resolve --branch "$BRANCH_REF" --last-tag "$LAST_TAG")  # timeout: 75000
 else
     RANGE="${RANGE:-$LAST_TAG..HEAD}"
 fi
@@ -45,7 +45,7 @@ git merge-base --is-ancestor --end-of-options "$FROZEN_END" "$FROZEN_HEAD" || { 
 if [ "$DO_APPEND" = "true" ]; then
     [ "$FROZEN_END" = "$FROZEN_HEAD" ] || { echo "Error: append range does not end at frozen HEAD" >&2; exit 1; }
 fi
-if [ "$(python -I "$PLUGIN_ROOT/bin/release_append_marker.py" is-valid --branch "$BRANCH_REF" --last-tag "$LAST_TAG")" = true ]; then
+if [ "$(python -I "$PLUGIN_ROOT/bin/release_append_marker.py" is-valid --branch "$BRANCH_REF" --last-tag "$LAST_TAG")" = true ]; then  # timeout: 75000
     IFS= read -r SAVED_MARKER < ".temp/release-state-v2/$BRANCH_KEY/marker" || { echo "Error: saved marker unreadable" >&2; exit 1; }
     if [ "$DO_APPEND" = "true" ]; then
         [ "$FROZEN_START" = "$SAVED_MARKER" ] || { echo "Error: append range does not start at saved marker" >&2; exit 1; }

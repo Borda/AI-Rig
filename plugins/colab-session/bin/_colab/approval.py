@@ -25,6 +25,7 @@ from .scope import (
     _request_lines,
     _request_numbers,
     _require_recorded,
+    _secret_like,
     render_question,
 )
 from .text import _field_text
@@ -40,6 +41,8 @@ class _Call:
     answers: dict[str, Any] | None = None
     error: bool = False
     answer_order: int = -1
+    #: A later line that cannot be read may hold a newer answer, so this one approves nothing.
+    doubtful: bool = False
 
 
 def _transcript(host: Host) -> Path:
@@ -50,7 +53,7 @@ def _transcript(host: Host) -> Path:
             "no usable CLAUDE_CODE_SESSION_ID; a non-interactive run cannot be approved", "APPROVAL=no-session"
         )
     config = Path(host.environ.get("CLAUDE_CONFIG_DIR") or host.home / ".claude")
-    found = sorted((config / "projects").glob(f"*/{session}.jsonl"), key=lambda path: path.stat().st_mtime)
+    found = sorted((config / "projects").glob(f"*/{session}.jsonl"), key=lambda path: (path.stat().st_mtime_ns, path))
     if not found:
         raise Refused("this session's transcript was not found", "APPROVAL=no-transcript")
     return found[-1]
@@ -60,9 +63,27 @@ def _json_line(raw: bytes) -> dict[str, Any] | None:
     """Parse one transcript line, or None when it is no JSON object."""
     try:
         record = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return record if isinstance(record, dict) else None
+
+
+#: What the host writes in every line that holds a question or an answer; one of them surviving in a damaged line is
+#: enough. The call id comes before the block type in lines of some host versions. A line cut before its first mark is
+#: not recognized.
+_ANSWER_MARKS = (b"tool_use_id", b"tool_result", b"toolUseResult", b"AskUserQuestion")
+
+
+def _may_answer(raw: bytes) -> bool:
+    """Say whether a line that cannot be read may hold a user's answer or a question.
+
+    Examples:
+        >>> _may_answer(b'{"type":"user","message":{"content":[{"type":"tool_result","tool')
+        True
+        >>> _may_answer(b'{"type":"assistant","message":{"content":[{"type":"text","te')
+        False
+    """
+    return any(mark in raw for mark in _ANSWER_MARKS)
 
 
 def _blocks(record: Mapping[str, Any]) -> list[Mapping[str, Any]]:
@@ -89,16 +110,24 @@ def _collect(record: Mapping[str, Any], calls: dict[str, _Call], order: int) -> 
 
 
 def _calls(path: Path) -> list[_Call]:
-    """Read every main-conversation question call and its answer; sidechain lines never count."""
+    """Read every main-conversation question call and its answer; sidechain lines never count.
+
+    An answer before a line that cannot be read and may hold a newer one is marked doubtful.
+    """
     calls: dict[str, _Call] = {}
+    unread = -1
     try:
         with path.open("rb") as handle:
             for order, raw in enumerate(handle):
                 record = _json_line(raw)
-                if record is not None and record.get("isSidechain") is not True:
+                if record is None:
+                    unread = order if _may_answer(raw) else unread
+                elif record.get("isSidechain") is not True:
                     _collect(record, calls, order)
     except OSError as error:
         raise Refused(f"the session transcript is unreadable: {error}", "APPROVAL=no-transcript") from error
+    for call in calls.values():
+        call.doubtful = call.answer_order < unread
     return list(calls.values())
 
 
@@ -200,11 +229,15 @@ def check_transcript(host: Host, text: str) -> None:
         raise Refused("the transcript records no answer for this question", "APPROVAL=invalid")
     if answer not in (ANSWER_ONCE, ANSWER_SESSION):
         raise Refused(f"the user answered {answer!r}", "APPROVAL=declined")
+    if newest.doubtful:
+        raise Refused(
+            "a later line of the session transcript cannot be read and may hold a newer answer", "APPROVAL=invalid"
+        )
 
 
 def _session_texts(calls: Sequence[_Call]) -> set[str]:
-    """Return the question texts whose newest well-formed answer is ``Approve agent session``; a later answer
-    revokes."""
+    """Return the question texts whose newest well-formed answer is ``Approve agent session``; a later answer revokes,
+    and so does a later line that cannot be read and may hold one."""
     newest: dict[str, tuple[int, str]] = {}
     for call in calls:
         if call.answers is None:
@@ -212,7 +245,7 @@ def _session_texts(calls: Sequence[_Call]) -> set[str]:
         for item in _questions(call):
             text = item.get("question")
             answer = call.answers.get(text) if isinstance(text, str) else None
-            if answer is None or _call_problem(call, item) is not None:
+            if answer is None or call.doubtful or _call_problem(call, item) is not None:
                 continue
             if text not in newest or call.answer_order > newest[text][0]:
                 newest[text] = (call.answer_order, answer)
@@ -223,8 +256,9 @@ def _fits_grant(grant: Request, ask: Request) -> bool:
     """Return whether a later request asks for nothing the granting request did not show.
 
     Same run, repository and hardware; limits no larger; the same or a narrower upload (an upload of uncommitted changes
-    needs a grant that showed it, includes and the env file must already be in the grant). Commands may differ: that is
-    what a session grant is for.
+    needs a grant that showed it, includes and the env file must already be in the grant). Program scope entries, names
+    that look secret and env keys too short to redact must be among those the granting question showed or counted.
+    Commands may differ: that is what a session grant is for.
     """
     g, a = grant.scope, ask.scope
     gl, al = g.limits, a.limits
@@ -234,7 +268,10 @@ def _fits_grant(grant: Request, ask: Request) -> bool:
         and al.max_runtime_minutes <= gl.max_runtime_minutes
         and (gl.keep_runtime or not al.keep_runtime)
         and (a.env_file is None or a.env_file == g.env_file)
+        and set(a.short_env_keys) <= set(g.short_env_keys)
         and set(a.includes) <= set(g.includes)
+        and set(a.patterns) <= set(g.patterns)
+        and set(_secret_like((*a.paths, *a.patterns))) <= set(_secret_like((*g.paths, *g.patterns)))
         and a.byte_cap <= g.byte_cap
         and (grant.shown.worktree or not ask.shown.worktree)
     )

@@ -122,10 +122,10 @@ def _run_package_safe_selection(installed_root: Path, shard: int) -> subprocess.
 def test_installed_package_runs_the_explicit_package_safe_selection(tmp_path: Path, shard: int) -> None:
     """Prevent checkout-only tests from being mistaken for installed-package coverage.
 
-    The marker selects staged execution manifests, privacy-minimized telemetry, the complete parallel-write lifecycle,
-    the denial protocol/client, all seven network approval briefs, both PR collector boundaries, and calibration
-    scoring. The complete worktree module carries the marker because the shipped lifecycle contract requires it. A
-    separate source-checkout suite retains the valid sync, CI-harness, and Git metadata contracts.
+    The marker selects staged execution manifests, the complete parallel-write lifecycle, the denial protocol/client,
+    all seven network approval briefs, both PR collector boundaries, and calibration scoring. The complete worktree
+    module carries the marker because the shipped lifecycle contract requires it. A separate source-checkout suite
+    retains the valid sync, CI-harness, and Git metadata contracts.
 
     CI leaves this selection out of the source-checkout run on every leg except the coverage one, so on the other legs
     this gate is the only execution of these cases.

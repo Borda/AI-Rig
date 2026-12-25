@@ -1,12 +1,11 @@
-"""Acceptance checks for the parallel worktree apply lock, CLI lifecycle and generated-fixture pilot route.
+"""Acceptance checks for the parallel worktree apply lock, CLI lifecycle and generated-fixture pilot states.
 
 Each test drives the real lifecycle module (``shared/parallel_worktrees.py``) against throwaway Git repositories built
 from committed templates, so Git behaviour is part of the contract; only a single failing ``_git`` step or an OS error
 is ever replaced. This module covers the exclusive per-run apply lock and lifecycle state durability, the ``code-
-remediate`` CLI lifecycle and its receipts, the generated-fixture ``develop`` pilot (``prepare_write_pilot``) from
-preparation through handovers, join, collection, integration and cleanup, grouped ``code-remediate`` delivery, and the
-lifecycle's Git helpers. Plan admission, source apply and crash recovery of the ``code-remediate`` plan are checked in
-``test_parallel_worktrees.py``.
+remediate`` CLI lifecycle and its receipts, a generated-fixture ``develop`` state from handovers through join,
+collection and integration, grouped ``code-remediate`` delivery, and the lifecycle's Git helpers. Plan admission, source
+apply and crash recovery of the ``code-remediate`` plan are checked in ``test_parallel_worktrees.py``.
 """
 
 from __future__ import annotations
@@ -63,6 +62,7 @@ from _parallel_worktrees_support import (
     _load_lifecycle,
     _node_worktrees,
     _overlapping_code_remediate_plan,
+    _prepare_generated_state,
     _prepare_remediation,
     _raise,
     _read,
@@ -93,18 +93,6 @@ def _child_handover(workspace: Path, node: dict[str, object]) -> dict[str, objec
         "changed_paths": owned_paths,
         "patch_sha256": hashlib.sha256(patch).hexdigest(),
     }
-
-
-def _prepare_generated(
-    lifecycle: ModuleType, workspace: Path, plan_path: Path, approval_path: Path
-) -> dict[str, object]:
-    """Prepare a generated-fixture pilot with the conventional state file."""
-    return lifecycle.prepare_write_pilot(
-        plan_path=plan_path,
-        approval_path=approval_path,
-        workspace_root=workspace,
-        state_path=workspace / ".reports" / "codex" / "develop" / "state.json",
-    )
 
 
 def _join(lifecycle: ModuleType, state_path: Path, state: dict[str, object], workspace: Path) -> dict[str, object]:
@@ -1124,29 +1112,22 @@ class TestCodeRemediateCli:
             )
 
 
-# --- generated-fixture pilot: preparation ---------------------------------------------------------------------------
+# --- generated-fixture pilot: plan authority ------------------------------------------------------------------------
+
+
+def _reapprove(pilot: Pilot, workspace: Path, plan: dict[str, object]) -> None:
+    """Approve a changed plan and record its digests, so only the content of the plan can be refused."""
+    plan_path, approval_path = (workspace / str(pilot.state[key]) for key in ("plan_path", "approval_path"))
+    _rewrite_plan(plan_path, approval_path, plan)
+    persisted = read_json(pilot.state_path)
+    persisted.update(plan_sha256=file_sha256(plan_path), approval_sha256=file_sha256(approval_path))
+    _write_json(pilot.state_path, persisted)
 
 
 @pytest.mark.installed_plugin
 @pytest.mark.integration
-class TestPrepareWritePilot:
-    """A generated-fixture plan is admitted only when approved, portable, disjoint and cleanly based."""
-
-    def test_rejects_plan_changed_after_approval(
-        self, lifecycle: ModuleType, tmp_path: Path, repository_templates: RepositoryTemplates
-    ) -> None:
-        """Prevent a stale approval from authorizing changed nodes or scope.
-
-        One appended newline changes the plan bytes after approval; the stored digest no longer matches and no worktree
-        may be created.
-        """
-        plan_path, approval_path, _ = _approved_plan(tmp_path, repository_templates)
-        _write(plan_path, _read(plan_path) + "\n")
-
-        with pytest.raises(lifecycle.PilotError, match=r"^plan-approval-digest-mismatch$"):
-            _prepare_generated(lifecycle, tmp_path, plan_path, approval_path)
-
-        assert not (tmp_path / ".reports" / "codex" / "develop" / "fixture" / "worktrees").exists()
+class TestPlanAuthority:
+    """Every transition derives the nodes from the approved plan again and refuses unsafe ownership."""
 
     @pytest.mark.parametrize(
         ("owned_path", "error"),
@@ -1162,116 +1143,56 @@ class TestPrepareWritePilot:
         ],
     )
     def test_rejects_nonportable_or_aliased_owned_paths(
-        self,
-        lifecycle: ModuleType,
-        tmp_path: Path,
-        repository_templates: RepositoryTemplates,
-        owned_path: str,
-        error: str,
+        self, pilot: Pilot, tmp_path: Path, owned_path: str, error: str
     ) -> None:
         """Block traversal, Windows aliases, and nonportable bucket ownership.
 
         The second node claims a path that escapes the repository, is absolute on some OS, differs only in case or
         trailing dot from the first node's file, or sits beneath it; each is refused with its own error code.
         """
-        plan_path, approval_path, _ = _approved_plan(tmp_path, repository_templates)
-        plan = read_json(plan_path)
+        plan = read_json(tmp_path / str(pilot.state["plan_path"]))
         plan["stages"][0]["nodes"][1]["owned_paths"] = [owned_path]
-        _rewrite_plan(plan_path, approval_path, plan)
+        _reapprove(pilot, tmp_path, plan)
 
-        with pytest.raises(lifecycle.PilotError, match=rf"^{error}"):
-            _prepare_generated(lifecycle, tmp_path, plan_path, approval_path)
+        with pytest.raises(pilot.lifecycle.PilotError, match=rf"^{error}"):
+            pilot.lifecycle.collect_write_patch(state_path=pilot.state_path, node_id="FIXTURE-WRITE-A")
 
-    def test_rejects_overlapping_resource_locks(
-        self, lifecycle: ModuleType, tmp_path: Path, repository_templates: RepositoryTemplates
-    ) -> None:
+    def test_rejects_overlapping_resource_locks(self, pilot: Pilot, tmp_path: Path) -> None:
         """Stop two otherwise disjoint packages from sharing one exclusive resource.
 
         Both nodes own different files but declare the same ``git-index`` lock, so they cannot run in parallel.
         """
-        plan_path, approval_path, _ = _approved_plan(tmp_path, repository_templates)
-        plan = read_json(plan_path)
-        first, second = plan["stages"][0]["nodes"]
-        first["resource_locks"] = ["git-index"]
-        second["resource_locks"] = ["git-index"]
-        _rewrite_plan(plan_path, approval_path, plan)
+        plan = read_json(tmp_path / str(pilot.state["plan_path"]))
+        for node in plan["stages"][0]["nodes"]:
+            node["resource_locks"] = ["git-index"]
+        _reapprove(pilot, tmp_path, plan)
 
-        with pytest.raises(lifecycle.PilotError, match=r"^resource-lock-overlap:FIXTURE-WRITE-B$"):
-            _prepare_generated(lifecycle, tmp_path, plan_path, approval_path)
-
-    @pytest.mark.parametrize(
-        "dirty_file",
-        [pytest.param("bucket-a.txt", id="tracked"), pytest.param("untracked.txt", id="untracked")],
-    )
-    def test_rejects_dirty_fixture_repository(
-        self, lifecycle: ModuleType, tmp_path: Path, repository_templates: RepositoryTemplates, dirty_file: str
-    ) -> None:
-        """Prevent dispatch from a baseline with hidden tracked or untracked drift.
-
-        The fixture repository gains one modified tracked file or one new untracked file after approval; either makes
-        the approved baseline stale.
-        """
-        plan_path, approval_path, repository = _approved_plan(tmp_path, repository_templates)
-        _write(repository / dirty_file, "dirty\n")
-
-        with pytest.raises(lifecycle.PilotError, match=r"^fixture-repository-dirty$"):
-            _prepare_generated(lifecycle, tmp_path, plan_path, approval_path)
+        with pytest.raises(pilot.lifecycle.PilotError, match=r"^resource-lock-overlap:FIXTURE-WRITE-B$"):
+            pilot.lifecycle.collect_write_patch(state_path=pilot.state_path, node_id="FIXTURE-WRITE-A")
 
     @_skip_no_symlinks
-    def test_rejects_symlinked_generated_root(
-        self, lifecycle: ModuleType, tmp_path: Path, repository_templates: RepositoryTemplates
-    ) -> None:
+    def test_rejects_symlinked_generated_root(self, pilot: Pilot, tmp_path: Path) -> None:
         """Prevent a managed worktree path from escaping through a symlink component.
 
-        The generated ``worktrees`` directory is a symlink to a directory outside the workspace.
+        The generated ``worktrees`` directory is moved out of the workspace and replaced by a link to its new place.
         """
-        plan_path, approval_path, _ = _approved_plan(tmp_path, repository_templates)
-        outside = tmp_path / "outside"
-        outside.mkdir()
-        (tmp_path / ".reports" / "codex" / "develop" / "fixture" / "worktrees").symlink_to(
-            outside, target_is_directory=True
-        )
+        root = tmp_path / str(pilot.state["worktree_root"])
+        outside = root.rename(tmp_path / "outside")
+        root.symlink_to(outside, target_is_directory=True)
 
-        with pytest.raises(lifecycle.PilotError, match=r"^managed-path-symlink-forbidden$"):
-            _prepare_generated(lifecycle, tmp_path, plan_path, approval_path)
+        with pytest.raises(pilot.lifecycle.PilotError, match=r"^managed-path-symlink-forbidden$"):
+            pilot.lifecycle.collect_write_patch(state_path=pilot.state_path, node_id="FIXTURE-WRITE-A")
 
-    def test_creates_detached_worktrees_at_exact_frozen_head(self, pilot: Pilot, tmp_path: Path) -> None:
-        """Create isolated children without mutating the generated source checkout.
-
-        Each child worktree must sit on the frozen baseline commit with a detached HEAD, and the source checkout must
-        stay completely clean.
-        """
-        _, _, state, repository = pilot
-        worktrees = _node_worktrees(tmp_path, state)
-
-        heads = [_git(worktree, "rev-parse", "HEAD").stdout.strip() for worktree in worktrees]
-        branch_lookups = [
-            _git(worktree, "symbolic-ref", "-q", "HEAD", check=False).returncode for worktree in worktrees
-        ]
-
-        assert heads == [str(state["baseline_head"])] * 2
-        assert branch_lookups == [1, 1]
-        assert _git(repository, "status", "--porcelain=v1", "--untracked-files=all").stdout == ""
-
-    def test_canonicalizes_multi_path_package_order(
-        self, lifecycle: ModuleType, tmp_path: Path, repository_templates: RepositoryTemplates
-    ) -> None:
+    def test_canonicalizes_multi_path_package_order(self, pilot: Pilot, tmp_path: Path) -> None:
         """Freeze multi-path ownership in the same lexical order used by parent verification.
 
-        The first node is authored with ``bucket-c.txt`` before ``bucket-a.txt``; the state must list them sorted so
+        The first node is authored with ``bucket-c.txt`` before ``bucket-a.txt``; the derived node lists them sorted so
         parent verification compares like with like.
         """
-        plan_path, approval_path, repository = _approved_plan(tmp_path, repository_templates)
-        _write(repository / "bucket-c.txt", "baseline-c\n")
-        _git(repository, "add", "bucket-c.txt")
-        _git(repository, "commit", "-q", "-m", "add third fixture bucket")
-        plan = read_json(plan_path)
-        plan["stages"][0]["nodes"][0]["owned_paths"] = ["bucket-c.txt", "bucket-a.txt"]
-        _rewrite_plan(plan_path, approval_path, plan)
+        stage = read_json(tmp_path / str(pilot.state["plan_path"]))["stages"][0]
+        stage["nodes"][0]["owned_paths"] = ["bucket-c.txt", "bucket-a.txt"]
 
-        state = _prepare_generated(lifecycle, tmp_path, plan_path, approval_path)
-
-        assert state["nodes"][0]["owned_paths"] == ["bucket-a.txt", "bucket-c.txt"]
+        assert pilot.lifecycle._planned_nodes(stage)[0]["owned_paths"] == ["bucket-a.txt", "bucket-c.txt"]
 
 
 # --- generated-fixture pilot: handovers and join --------------------------------------------------------------------
@@ -2439,9 +2360,7 @@ class TestCollect:
         }
         _rewrite_plan(plan_path, approval_path, plan)
         state_path = tmp_path / ".reports" / "codex" / "develop" / "fixture" / "lifecycle.json"
-        state = lifecycle.prepare_write_pilot(
-            plan_path=plan_path, approval_path=approval_path, workspace_root=tmp_path, state_path=state_path
-        )
+        state = _prepare_generated_state(lifecycle, tmp_path, plan_path, approval_path, state_path)
         _write(prior_root / "FIXTURE-WRITE-B" / "bucket-b.txt", "mutated\n")
         _write(_node_worktrees(tmp_path, state)[0] / "bucket-a.txt", "child-a\n")
         _write_other_children(tmp_path, state, "FIXTURE-WRITE-A")
@@ -2452,9 +2371,9 @@ class TestCollect:
         assert not (state_path.parent / "patch-a.diff").exists()
 
     @mock.patch(
-        "subprocess.run", autospec=True, side_effect=AssertionError("Git ran before state authority validation")
+        "subprocess.Popen", autospec=True, side_effect=AssertionError("Git ran before state authority validation")
     )
-    def test_state_authority_tamper_fails_before_git(self, mock_run: mock.Mock, pilot: Pilot) -> None:
+    def test_state_authority_tamper_fails_before_git(self, start: mock.Mock, pilot: Pilot) -> None:
         """Rederive managed roots before executing Git from mutable lifecycle state.
 
         The persisted repository path is redirected; collection must raise the root-drift error without starting any
@@ -2468,10 +2387,10 @@ class TestCollect:
         with pytest.raises(lifecycle.PilotError, match=r"^lifecycle-state-root-drift$"):
             lifecycle.collect_write_patch(state_path=state_path, node_id="FIXTURE-WRITE-A")
 
-        mock_run.assert_not_called()
+        start.assert_not_called()
 
 
-# --- generated-fixture pilot: integration and cleanup ---------------------------------------------------------------
+# --- generated-fixture pilot: integration ---------------------------------------------------------------------------
 
 
 def _drift_approval(workspace: Path, state: dict[str, object], repository: Path) -> None:
@@ -2485,10 +2404,15 @@ def _drift_source(workspace: Path, state: dict[str, object], repository: Path) -
     _write(repository / "bucket-a.txt", "source-drift\n")
 
 
+def _add_untracked_source(workspace: Path, state: dict[str, object], repository: Path) -> None:
+    """Leave a new untracked file in the generated source repository after the join."""
+    _write(repository / "untracked.txt", "source-drift\n")
+
+
 @pytest.mark.installed_plugin
 @pytest.mark.integration
-class TestIntegrateAndCleanup:
-    """Integration applies verified patches to an isolated worktree; cleanup removes only durable successes."""
+class TestIntegrate:
+    """Integration applies verified patches to an isolated worktree and keeps every worktree after a failure."""
 
     def test_requires_every_completed_joined_patch(self, pilot: Pilot) -> None:
         """Prevent integration before both child reports and patches are verified.
@@ -2542,6 +2466,7 @@ class TestIntegrateAndCleanup:
         [
             pytest.param(_drift_approval, "approval-drift-before-transition", id="approval"),
             pytest.param(_drift_source, "fixture-repository-dirty", id="source"),
+            pytest.param(_add_untracked_source, "fixture-repository-dirty", id="untracked-source"),
         ],
     )
     def test_authority_or_source_drift_blocks_transition(
@@ -2600,72 +2525,8 @@ class TestIntegrateAndCleanup:
         assert all(worktree.exists() for worktree in _node_worktrees(tmp_path, retained))
         assert _read(repository / "bucket-a.txt") == "baseline-a\n"
 
-    def test_cleanup_removes_only_persisted_successful_worktrees(self, collected_pilot: Pilot, tmp_path: Path) -> None:
-        """Remove generated worktrees only after integration evidence is durable.
-
-        After a successful integration, cleanup removes both child worktrees and the integration worktree and records
-        each as absent.
-        """
-        lifecycle, state_path, state, _ = collected_pilot
-        result = lifecycle.integrate_write_pilot(state_path=state_path)
-
-        cleanup = lifecycle.cleanup_write_pilot(state_path=state_path)
-
-        paths = [*_node_worktrees(tmp_path, state), tmp_path / str(result["integration_worktree"])]
-        persisted = read_json(state_path)
-        assert cleanup["cleanup_status"] == "removed"
-        assert all(not path.exists() for path in paths)
-        assert persisted["cleanup_status"] == "removed"
-        assert all(item["postcondition"] == "absent" for item in persisted["cleanup"])
-
-    def test_cleanup_failure_is_retained_and_blocks_success(
-        self, collected_pilot: Pilot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Record non-force cleanup failure and retain every remaining diagnostic path.
-
-        Git refuses to remove the first worktree (a lock, for example); cleanup must report the failing node, persist
-        ``failed`` and leave that worktree in place instead of forcing removal.
-        """
-        lifecycle, state_path, state, _ = collected_pilot
-        lifecycle.integrate_write_pilot(state_path=state_path)
-        real_git = lifecycle._git
-
-        def _fail_remove(repository: Path, *arguments: str) -> str:
-            """Inject cleanup failure at worktree removal and delegate other Git commands."""
-            if arguments[:2] == ("worktree", "remove"):
-                raise lifecycle.PilotError("simulated-cleanup-lock")
-            return real_git(repository, *arguments)
-
-        monkeypatch.setattr(lifecycle, "_git", _fail_remove)
-        with pytest.raises(lifecycle.PilotError, match=r"^cleanup-failed:FIXTURE-WRITE-A$"):
-            lifecycle.cleanup_write_pilot(state_path=state_path)
-
-        assert read_json(state_path)["cleanup_status"] == "failed"
-        assert _node_worktrees(tmp_path, state)[0].exists()
-
 
 # --- Git helper behaviour -------------------------------------------------------------------------------------------
-
-
-def _generated_route(
-    lifecycle: ModuleType, workspace: Path, repository_templates: RepositoryTemplates
-) -> tuple[Path, list[dict[str, object]], Callable[[], list[object]], str]:
-    """Build the generated-pilot route: repository, mutable buckets, a node validator and the second bucket's id."""
-    plan_path, _, repository = _approved_plan(workspace, repository_templates)
-    plan = read_json(plan_path)
-    validate = functools.partial(lifecycle._validated_nodes, plan["stages"][0], repository)
-    return repository, plan["stages"][0]["nodes"], validate, "FIXTURE-WRITE-B"
-
-
-def _remediation_route(
-    lifecycle: ModuleType, workspace: Path, repository_templates: RepositoryTemplates
-) -> tuple[Path, list[dict[str, object]], Callable[[], list[object]], str]:
-    """Build the code-remediate route: repository, mutable buckets, a node validator and the second bucket's id."""
-    plan_path, _, repository = _approved_code_remediate_plan(workspace, repository_templates)
-    plan = read_json(plan_path)
-    evidence = plan_path.parent.relative_to(repository).as_posix()
-    validate = functools.partial(lifecycle._code_remediate_nodes, plan, repository, evidence)
-    return repository, plan["work_buckets"], validate, "WRITE-B"
 
 
 def _keep_first_path(repository: Path) -> str:
@@ -2714,13 +2575,9 @@ def _fail_batched_launches(
 class TestGitHelpers:
     """The lifecycle's Git wrappers sanitize their environment and batch their queries without changing answers."""
 
-    @mock.patch(
-        "subprocess.run",
-        autospec=True,
-        return_value=subprocess.CompletedProcess(args=["git"], returncode=0, stdout="head\n", stderr=""),
-    )
+    @mock.patch("subprocess.Popen", autospec=True)
     def test_runner_sanitizes_git_environment_without_shell(
-        self, mock_run: mock.Mock, lifecycle: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, start: mock.Mock, lifecycle: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Remove Git overrides while preserving Windows-required child variables.
 
@@ -2731,17 +2588,18 @@ class TestGitHelpers:
         monkeypatch.setenv("git_work_tree", "redirected")
         monkeypatch.setenv("SYSTEMROOT", "C:\\Windows")
         monkeypatch.setenv("COMSPEC", "cmd.exe")
+        start.return_value.communicate.return_value = (b"head\n", b"")
+        start.return_value.returncode = 0
 
-        lifecycle._git(tmp_path, "rev-parse", "HEAD")
+        assert lifecycle._git(tmp_path, "rev-parse", "HEAD") == "head"
 
-        assert mock_run.called
-        launch = mock_run.call_args_list[0].kwargs
+        launch = start.call_args.kwargs
         environment = launch["env"]
         assert isinstance(environment, dict)
         assert not any(key.upper().startswith("GIT_") for key in environment)
         assert environment["SYSTEMROOT"] == "C:\\Windows"
         assert environment["COMSPEC"] == "cmd.exe"
-        assert launch["shell"] is False
+        assert not launch.get("shell")
         assert os.environ is not environment
 
     @pytest.mark.parametrize(
@@ -2860,10 +2718,6 @@ class TestGitHelpers:
             lifecycle._git_head_and_tree(tmp_path)
 
     @pytest.mark.parametrize(
-        "build_route",
-        [pytest.param(_generated_route, id="generated"), pytest.param(_remediation_route, id="remediation")],
-    )
-    @pytest.mark.parametrize(
         "rename_first",
         [pytest.param(_keep_first_path, id="plain-path"), pytest.param(_rename_first_path, id="unicode-path")],
     )
@@ -2873,24 +2727,26 @@ class TestGitHelpers:
         tmp_path: Path,
         repository_templates: RepositoryTemplates,
         monkeypatch: pytest.MonkeyPatch,
-        build_route: Callable[..., tuple[Path, list[dict[str, object]], Callable[[], list[object]], str]],
         rename_first: Callable[[Path], str],
     ) -> None:
         """Batch real tracked-path reads without accepting a later untracked owned file.
 
-        Both plan routes check every owned path with one ``ls-files --error-unmatch`` call (also for a path with spaces
-        and a non-ASCII letter); removing a path from the index afterwards must make the next validation fail.
+        A plan checks every owned path with one ``ls-files --error-unmatch`` call (also for a path with spaces and a
+        non-ASCII letter); removing a path from the index afterwards must make the next validation fail.
         """
-        repository, buckets, validate, owner = build_route(lifecycle, tmp_path, repository_templates)
+        plan_path, _, repository = _approved_code_remediate_plan(tmp_path, repository_templates)
+        plan = read_json(plan_path)
+        evidence = plan_path.parent.relative_to(repository).as_posix()
+        validate = functools.partial(lifecycle._code_remediate_nodes, plan, repository, evidence)
         first_path = rename_first(repository)
-        buckets[0]["owned_paths"] = [first_path]
+        plan["work_buckets"][0]["owned_paths"] = [first_path]
         calls = _record_lifecycle_git(lifecycle, monkeypatch)
 
         assert len(validate()) == 2
         assert calls == [("ls-files", "--error-unmatch", "--", first_path, "bucket-b.txt")]
 
         _git(repository, "rm", "--cached", "bucket-b.txt")
-        with pytest.raises(lifecycle.PilotError, match=rf"^owned-path-not-tracked:{owner}$"):
+        with pytest.raises(lifecycle.PilotError, match=r"^owned-path-not-tracked:WRITE-B$"):
             validate()
 
     @pytest.mark.parametrize(
@@ -2911,15 +2767,14 @@ class TestGitHelpers:
         """Fall back to real per-path Git checks when an oversized batch cannot be launched.
 
         The batch of both owned paths hits the OS command-line limit (POSIX ``E2BIG`` or Windows error 206), so each
-        path is checked on its own and validation still succeeds.
+        path is checked on its own and the check still succeeds.
         """
         plan_path, _, repository = _approved_plan(tmp_path, repository_templates)
         stage = read_json(plan_path)["stages"][0]
         calls = _fail_batched_launches(lifecycle, monkeypatch, make_error())
 
-        nodes = lifecycle._validated_nodes(stage, repository)
+        lifecycle._require_tracked_paths(repository, lifecycle._planned_nodes(stage))
 
-        assert len(nodes) == 2
         assert calls == [
             ("ls-files", "--error-unmatch", "--", "bucket-a.txt", "bucket-b.txt"),
             ("ls-files", "--error-unmatch", "--", "bucket-a.txt"),
@@ -2944,7 +2799,7 @@ class TestGitHelpers:
         calls = _fail_batched_launches(lifecycle, monkeypatch, error)
 
         with pytest.raises(OSError, match="probe") as raised:
-            lifecycle._validated_nodes(stage, repository)
+            lifecycle._require_tracked_paths(repository, lifecycle._planned_nodes(stage))
 
         assert raised.value is error
         assert len(calls) == 1

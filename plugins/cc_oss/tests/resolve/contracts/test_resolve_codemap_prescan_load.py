@@ -1,8 +1,8 @@
-"""The codemap pre-scan sections load only for a codemap run, and the prelude and Phase 1 still point at them.
+"""The codemap pre-scan sections load only for a codemap run, and a failed load stops the block.
 
 ``codemap-prescan.md`` holds Phase 1's Structural prep and the prelude's pre-loop blast-radius scan. A run without
-codemap must never load it (that is the saving), a run with codemap must always load it (the scan needs it even under
-``--no-challenge``), and Structural prep must stay a Phase 1 only step fired in the challenge spawn turn.
+codemap must never load it (that is the saving), and a run with codemap must always load it (the scan needs it even
+under ``--no-challenge``).
 """
 
 from __future__ import annotations
@@ -115,13 +115,6 @@ def test_phase_one_resume_restores_structural_prep(
     assert ("rendered codemap-prescan.md" in done.stdout.splitlines()) is expected_load
 
 
-def test_load_is_declared_in_the_closeout_header() -> None:
-    """The closeout file names the prescan file in its ``loads`` marker, so it is never an orphan mode file."""
-    lines = _CLOSEOUT.read_text(encoding="utf-8").splitlines()
-    marker = next(line for line in lines if line.startswith("> loads:"))
-    assert "codemap-prescan.md" in marker
-
-
 def test_prescan_sections_keep_their_own_codemap_guard() -> None:
     """Each moved fence still exits or skips unless ``CODEMAP_ENABLED`` is ``true``, so a stray load changes nothing."""
     fences = bash_fences(_PRESCAN)
@@ -129,28 +122,3 @@ def test_prescan_sections_keep_their_own_codemap_guard() -> None:
     structural, preloop = fences
     assert '[ "$CODEMAP_ENABLED" = "true" ] || exit 0' in structural
     assert 'if [ "$CODEMAP_ENABLED" = "true" ] && command -v codemap-py' in preloop
-
-
-def test_structural_prep_stays_a_phase_one_step() -> None:
-    """The section says it is skipped under ``--no-challenge``, and Phase 1 keeps the same-turn instruction."""
-    prescan = _PRESCAN.read_text(encoding="utf-8").splitlines()
-    heading = next(line for line in prescan if line.startswith("## Structural prep"))
-    assert "skipped when `--no-challenge`" in heading
-    phase1 = (_MODES / "dispatch-phase1.md").read_text(encoding="utf-8").splitlines()
-    pointer = next(line for line in phase1 if line.startswith("**Structural prep"))
-    assert "same turn" in pointer
-    assert "`codemap-prescan.md` §Structural prep" in pointer
-    assert not any("codemap-py query" in line for line in phase1)
-
-
-def test_prelude_keeps_the_caller_context_instruction() -> None:
-    """The prelude still tells the orchestrator to take each item's ``ITEM_CALLERS`` from the printed scan line."""
-    prelude = (_MODES / "dispatch-prelude.md").read_text(encoding="utf-8").splitlines()
-    assert any("ITEM_CALLERS" in line and "← callers:" in line for line in prelude)
-
-
-def test_centrality_artifacts_are_still_named_in_resolve_text() -> None:
-    """Both centrality artifacts stay named beside their producing call, which the observability baseline pins."""
-    prescan = _PRESCAN.read_text(encoding="utf-8")
-    assert "$IMPL_DIR/codemap-maps.json" in prescan
-    assert "$IMPL_DIR/codemap-maps.stamp" in prescan

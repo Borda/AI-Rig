@@ -248,7 +248,7 @@ def _checkout_report_roots(root: Path) -> list[Path]:
             program_command("git", args),
             cwd=root,
             env={key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")},
-            timeout=5,
+            timeout=30,
         )
         result.check_returncode()
         top, common, own = map(Path, os.fsdecode(result.stdout).splitlines())

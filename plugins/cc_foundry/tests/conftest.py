@@ -20,7 +20,7 @@ import os
 import subprocess
 import sys
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -37,6 +37,7 @@ _APPROVAL_LIB = _HOOKS_DIR / "lib" / "approval-grants.js"
 _TOKEN_OPTIONS = ("Approve", "Decline")
 
 from _hook_env import _hook_state_base, _session_transcript  # noqa: E402  (sys.path set above)
+from _limits import HANG_LIMIT  # noqa: E402  (path set above)
 
 
 def _load_bin_modules() -> None:
@@ -71,6 +72,7 @@ def _run_hook(tmp_path: Path) -> Callable[..., subprocess.CompletedProcess]:
         cwd: Path | None = None,
         home: Path | None = None,
         env_extra: dict[str, str] | None = None,
+        node_args: Sequence[str] = (),
     ) -> subprocess.CompletedProcess:
         """Run one hook with the test's isolated environment and JSON payload."""
         env = {**os.environ, "CLAUDE_PLUGIN_ROOT": str(_HOOKS_DIR.parent)}
@@ -82,7 +84,7 @@ def _run_hook(tmp_path: Path) -> Callable[..., subprocess.CompletedProcess]:
         if env_extra:
             env.update(env_extra)
         return subprocess.run(
-            ["node", str(_HOOKS_DIR / hook)],
+            ["node", *node_args, str(_HOOKS_DIR / hook)],
             input=json.dumps(payload),
             capture_output=True,
             # Explicit UTF-8, never bare text=True: that decodes with the parent's locale codec,
@@ -125,7 +127,7 @@ def _git_line(repo: Path, *args: str) -> str:
     """Return the first stdout line of one git command in ``repo``, with no ``GIT_*`` variable steering it."""
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     proc = subprocess.run(
-        ["git", *args], cwd=repo, capture_output=True, encoding="utf-8", check=True, timeout=15, env=env
+        ["git", *args], cwd=repo, capture_output=True, encoding="utf-8", check=True, timeout=HANG_LIMIT, env=env
     )
     return proc.stdout.strip()
 
@@ -197,7 +199,7 @@ def _file_digest(command: str, cwd: Path) -> str | None:
         "process.stdout.write(JSON.stringify(g.commandFileDigest(process.argv[1], process.argv[2])));"
     )
     proc = subprocess.run(
-        ["node", "-e", script, command, str(cwd)], capture_output=True, encoding="utf-8", check=True, timeout=15
+        ["node", "-e", script, command, str(cwd)], capture_output=True, encoding="utf-8", check=True, timeout=HANG_LIMIT
     )
     return json.loads(proc.stdout).get("digest")
 
@@ -245,7 +247,7 @@ def _push_token() -> Callable[..., Path]:
             "created_at": _iso(now),
             "question": question,
             "answer": "Approve",
-            "question_id": _record_answer(repo, "git-push", question),
+            "question_id": _record_answer(repo, "git-push", question, answered_at=now),
             "branch": branch,
             "head": _git_line(repo, "rev-parse", "HEAD"),
             "expires_at": _iso(now + timedelta(minutes=15)),
@@ -339,7 +341,7 @@ def _command_scope_id(command: str) -> str:
         "process.stdout.write(g.ghCommandScopeId(process.argv[1]));"
     )
     proc = subprocess.run(
-        ["node", "-e", script, command], capture_output=True, encoding="utf-8", check=True, timeout=15
+        ["node", "-e", script, command], capture_output=True, encoding="utf-8", check=True, timeout=HANG_LIMIT
     )
     return proc.stdout
 
@@ -354,7 +356,7 @@ def _write_gh_token(repo: Path, approved: str, header: str, lead: str, overrides
         "created_at": _iso(now),
         "question": question,
         "answer": "Approve",
-        "question_id": _record_answer(repo, header, question),
+        "question_id": _record_answer(repo, header, question, answered_at=now),
         "command": approved,
         "files_sha256": _file_digest(approved, repo),
         "expires_at": _iso(now + timedelta(minutes=15)),

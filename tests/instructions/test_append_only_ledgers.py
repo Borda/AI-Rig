@@ -23,9 +23,7 @@ import re
 from pathlib import Path
 
 import pytest
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
-PLUGINS_DIR = REPO_ROOT / "plugins"
+from _repo_files import PLUGINS_DIR, plugin_files
 
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
 _APPEND_VERB = re.compile(r"(?<![\w$-])[Aa]ppend(?:s|ed|ing)?\b(?!_)")
@@ -78,11 +76,11 @@ _ALLOWED: dict[tuple[str, str], str] = {
 
 def _instruction_files() -> list[Path]:
     """Return every plugin Markdown file that carries skill, agent, mode, or rule instructions."""
-    return sorted(
+    return [
         path
-        for path in PLUGINS_DIR.rglob("*.md")
+        for path in plugin_files("*.md")
         if "tests" not in path.parts and path.name not in _SKIPPED_NAMES and path.parent != PLUGINS_DIR
-    )
+    ]
 
 
 def ledger_tool_appends(text: str) -> list[tuple[int, str]]:

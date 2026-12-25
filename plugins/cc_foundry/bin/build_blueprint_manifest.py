@@ -85,13 +85,13 @@ over-block a literal string.
 A head-token-only check is not enough, because a whole family of commands carries the
 real command in its arguments: ``find … | xargs rm -rf``, ``trap 'rm -f "$t"' EXIT``,
 ``sudo rm``, ``noglob rm``, ``bash -c 'rm …'``, ``find … -delete``. When the head token is
-one of :data:`DEFERRING_COMMANDS`, the arguments are scanned for a destructive command too.
+one of :data:`_blueprint_danger.DEFERRING_COMMANDS`, the arguments are scanned for a destructive command too.
 Argument scanning ignores quoting, so ``trap 'rm …'`` is caught; a plain ``echo 'rm -rf x'``
 stays safe because ``echo`` does not defer. Command words are compared as the shell runs
 them, with backslashes and quotes removed, so ``\\rm`` and ``r""m`` are ``rm``.
 
 Rebinding a command name is dangerous too: a later ``ruff -rf x`` that looks harmless runs
-``rm`` once ``ruff`` points at it. :data:`REBIND_COMMANDS` (``hash``, ``builtin``, ``alias``,
+``rm`` once ``ruff`` points at it. :data:`_blueprint_danger.REBIND_COMMANDS` (``hash``, ``builtin``, ``alias``,
 ``enable``, ``functions``, ``eval`` and the rest) is denied by name in head position and among
 a deferring command's arguments, since no shipped block runs one. So is any mention of a
 table that maps a name to what it runs (zsh ``commands``, ``functions``, ``aliases``, bash
@@ -257,43 +257,10 @@ from _blueprint_danger import (
     _scan_top_level,
     _split_heredocs,
     _top_level_segments,
+    command_head,
     is_complete_command,
-)
-from _blueprint_danger import (
-    DANGER_COMMANDS as DANGER_COMMANDS,
-)
-from _blueprint_danger import (
-    DEFERRING_COMMANDS as DEFERRING_COMMANDS,
-)
-from _blueprint_danger import (
-    GIT_BRANCH_DELETE_TOKENS as GIT_BRANCH_DELETE_TOKENS,
-)
-from _blueprint_danger import (
-    GIT_DANGER_TOKENS as GIT_DANGER_TOKENS,
-)
-from _blueprint_danger import (
-    GIT_FORCE_TOKENS as GIT_FORCE_TOKENS,
-)
-from _blueprint_danger import (
-    REBIND_COMMANDS as REBIND_COMMANDS,
-)
-from _blueprint_danger import (
-    SHELL_RESERVED_WORDS as SHELL_RESERVED_WORDS,
-)
-from _blueprint_danger import (
-    command_head as command_head,
-)
-from _blueprint_danger import (
-    is_dangerous as is_dangerous,
-)
-from _blueprint_danger import (
-    segment_tokens as segment_tokens,
-)
-from _blueprint_danger import (
-    shell_words as shell_words,
-)
-from _blueprint_danger import (
-    split_segments as split_segments,
+    is_dangerous,
+    segment_tokens,
 )
 from extract_code_blocks import iter_md_files, parse_blocks
 

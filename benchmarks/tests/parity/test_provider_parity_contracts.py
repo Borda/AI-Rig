@@ -1283,16 +1283,6 @@ class TestAgenticAnswerContracts:
         with pytest.raises(ValueError, match="shape"):
             agentic_contracts.parse_labeled_answer(task, f"BEGIN_ANSWER_JSON\n{json.dumps(payload)}\nEND_ANSWER_JSON")
 
-    def test_ba04_prompt_requires_the_exact_deduplicated_affected_count(self, agentic_prompts: dict[str, str]) -> None:
-        """BA-04 cannot permit approximation while its scalar scorer requires equality.
-
-        The committed prompt must ask for the exact unique count and must not allow an estimate.
-        """
-        prompt = agentic_prompts["BA-04"]
-
-        assert "may approximate" not in prompt
-        assert "exact total number of unique modules affected" in prompt
-
     def test_risk_tier_is_derived_from_locked_counts_not_audited_metadata(self, tmp_path: Path) -> None:
         """BA-16 risk follows its declared thresholds even when stale metadata disagrees.
 

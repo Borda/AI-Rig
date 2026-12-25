@@ -278,14 +278,13 @@ class TestContextRecordCli:
         proc = self._run("--context-record", str(path))
         assert (proc.returncode, proc.stdout) == (0, "FULL · impact unknown: checkout not at the reviewed head\n")
 
-    def test_missing_record_file(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("name", ["absent.json", "empty.json"])
+    def test_missing_record_file(self, tmp_path: Path, name: str) -> None:
         """A record file that is absent or empty still prints a named unknown-impact line, never a crash."""
-        empty = tmp_path / "empty.json"
-        empty.write_text("", encoding="utf-8", newline="\n")
-        for path in (tmp_path / "absent.json", empty):
-            proc = self._run("--context-record", str(path))
-            assert proc.returncode == 0
-            assert rit.cause_of(proc.stdout.strip()) is rit.ImpactCause.UNREADABLE_OUTPUT
+        (tmp_path / "empty.json").touch()
+        proc = self._run("--context-record", str(tmp_path / name))
+        assert proc.returncode == 0
+        assert rit.cause_of(proc.stdout.strip()) is rit.ImpactCause.UNREADABLE_OUTPUT
 
     @pytest.mark.parametrize(
         "body",
@@ -444,12 +443,6 @@ class TestCodemapBlock:
         assert any(" central " in line for line in checkout_queries)
         assert all("--no-heal" in line for line in checkout_queries)
 
-    def test_caller_refusal_names_missing_record_and_failed_target(self) -> None:
-        """Distinguish a missing record from a failed caller query for a specific target."""
-        lines = _block_lines("codemap-context.md")
-        assert any("caller evidence unavailable: no structural-context record" in line for line in lines)
-        assert any("reviewed index stale or query failed" in line and '"$4"' in line for line in lines)
-
     @needs_shell_tools
     @pytest.mark.parametrize(
         "shell",
@@ -597,21 +590,10 @@ class TestCodemapBlock:
             '_CONTEXT_ERR_TEXT=$(SCAN_NO_AUTOBUILD="$_INHERITED_FREEZE" codemap-py context '
         )
 
-    @pytest.mark.parametrize(
-        "fragment",
-        [
-            pytest.param(
-                'review_impact_tier.py" --context-record "$_CONTEXT_JSON" --expect-head "$_PR_HEAD_SHA"',
-                id="tier-from-reviewed-head-record",
-            ),
-            pytest.param('review_impact_tier.py" --unknown codemap-interpreter-unsupported', id="launcher-127"),
-            pytest.param("diff-impact --diff-file", id="older-provider-keeps-query"),
-            pytest.param("#### Text-search fallback (method: text-search, confidence: low", id="fallback-as-evidence"),
-        ],
-    )
-    def test_block_handles_each_record_outcome(self, fragment: str) -> None:
-        """Record, launcher failure, older provider and fallback evidence each have their own line."""
-        assert any(fragment in line for line in _block_lines("codemap-context.md"))
+    def test_tier_reads_the_reviewed_head_record(self) -> None:
+        """The tier helper gets the record of the reviewed head, never a tier derived from the invoking checkout."""
+        call = 'review_impact_tier.py" --context-record "$_CONTEXT_JSON" --expect-head "$_PR_HEAD_SHA"'
+        assert any(call in line for line in _block_lines("codemap-context.md"))
 
     @pytest.mark.skipif(shutil.which("bash") is None, reason="the review's codemap block runs in Bash")
     @pytest.mark.parametrize(
@@ -666,7 +648,7 @@ class TestCodemapBlock:
             capture_output=True,
             text=True,
             encoding="utf-8",
-            timeout=30,
+            timeout=60,
         )
         impact = tmp_path / "oss-review-impact-t-s"
         tier = impact.read_text(encoding="utf-8") if impact.is_file() else ""

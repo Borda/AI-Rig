@@ -6,8 +6,8 @@ tombstone, so no row can be lost to a race and no writer has to survive another'
 through the filesystem and each mechanism was found unsound, so "four rows, all retained" is asserted directly.
 
 The other load-bearing property is silence. ``SessionStart`` stdout is injected into the model's context and
-``PostToolUse`` stdout can interfere with tool-result handling, so this hook prints nothing on any event — including
-the events it ignores.
+``PostToolUse`` stdout can interfere with tool-result handling, so this hook prints nothing on any event — including the
+events it ignores.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 from _audit_harness import install
+from _limits import HANG_LIMIT
 
 CLOSE_HOOK = "audit-close.js"
 SESSION = "session-under-test"
@@ -157,7 +158,12 @@ class TestLifecycleRows:
             " bad: bad}));"
         )
         proc = subprocess.run(
-            ["node", "-e", script], capture_output=True, encoding="utf-8", timeout=30, check=False, env=env.env()
+            ["node", "-e", script],
+            capture_output=True,
+            encoding="utf-8",
+            timeout=HANG_LIMIT,
+            check=False,
+            env=env.env(),
         )
         assert proc.returncode == 0, proc.stderr
         built = json.loads(proc.stdout)

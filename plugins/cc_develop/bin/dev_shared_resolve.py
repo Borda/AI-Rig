@@ -48,7 +48,6 @@ Tier cascade
 from __future__ import annotations
 
 import argparse
-import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -70,24 +69,6 @@ _SHARED_SUBDIR = "skills/_shared"
 _PLUGIN = "develop"
 #: Working-directory-relative source-tree path the resolver falls back to when no install is cached.
 SOURCE_FALLBACK = (Path("plugins") / f"cc_{_PLUGIN}" / _SHARED_SUBDIR).as_posix()
-
-
-def _version_key(name: str) -> list[int]:
-    """Extract digit runs from a version dir name for semver-aware sorting.
-
-    Args:
-        name: Directory basename.
-
-    Returns:
-        Integer list of digit runs (``0.20.0`` → ``[0, 20, 0]``).
-
-    Examples:
-        >>> _version_key("0.20.0")
-        [0, 20, 0]
-        >>> _version_key("0.9.0") < _version_key("0.20.0")
-        True
-    """
-    return [int(t) for t in re.findall(r"\d+", name)]
 
 
 def _cache_root(home: Path) -> Path:

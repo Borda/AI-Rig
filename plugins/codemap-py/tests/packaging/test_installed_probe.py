@@ -85,6 +85,9 @@ def _candidate_source(tmp_path: Path) -> Path:
     for record in tracked.stdout.split("\0"):
         if record:
             metadata, relative = record.split("\t", 1)
+            # A test file deleted but not yet staged is still listed; tests never ship, so only those may be absent.
+            if relative.startswith("tests/") and not (_PLUGIN_ROOT / relative).exists():
+                continue
             modes[relative] = metadata.split()[0] == "100755"
     for relative in (
         "bin/_path_executable.py",

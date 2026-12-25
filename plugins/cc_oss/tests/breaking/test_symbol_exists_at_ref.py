@@ -105,7 +105,7 @@ class TestProbe:
             pytest.param("", id="empty"),
         ],
     )
-    @mock.patch("symbol_exists_at_ref.subprocess.run", autospec=True)
+    @mock.patch("symbol_exists_at_ref.run_bounded", autospec=True)
     def test_invalid_path_is_rejected_before_git_runs(self, mock_run: mock.Mock, path: str) -> None:
         """A path outside the repository-relative ``.py`` shape is inconclusive without ever calling ``git``.
 
@@ -115,7 +115,7 @@ class TestProbe:
         assert sear.probe("HEAD", "Legacy", path) == sear.EXIT_INCONCLUSIVE
         mock_run.assert_not_called()
 
-    @mock.patch("symbol_exists_at_ref.subprocess.run", autospec=True, side_effect=FileNotFoundError("git"))
+    @mock.patch("symbol_exists_at_ref.run_bounded", autospec=True, side_effect=FileNotFoundError("git"))
     def test_missing_git_binary_is_inconclusive(self, mock_run: mock.Mock) -> None:
         """A host without ``git`` on PATH reports inconclusive rather than crashing the truth check.
 

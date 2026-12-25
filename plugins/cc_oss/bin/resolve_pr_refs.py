@@ -489,7 +489,7 @@ def main(argv: list[str] | None = None) -> int:
         description="Resolve the default branch and PR head/base/fork metadata before checkout.",
     )
     parser.add_argument("--pr", default="", help="PR number or URL accepted by gh pr view.")
-    parser.add_argument("--timeout", type=int, default=15, help="Max subprocess wait in seconds (default: 15).")
+    parser.add_argument("--timeout", type=int, default=30, help="Max subprocess wait in seconds (default: 30).")
     parser.add_argument(
         "--local-base",
         action="store_true",

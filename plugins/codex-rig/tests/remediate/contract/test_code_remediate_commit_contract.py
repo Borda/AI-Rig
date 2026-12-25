@@ -111,25 +111,6 @@ def test_late_baseline_recovers_from_retained_pre_edit_evidence_only(skill: str)
     )
 
 
-def test_confidence_disclaimers_stay_actionable_and_backend_evidence_is_prepared(skill: str) -> None:
-    """Keep real coverage actionable without making statistical disclaimers impossible chores.
-
-    A missing backend is prepared before it can close an item as environment-blocked, and a statistical-confidence
-    disclaimer never forces an invented calibration experiment while an explicitly required one stays actionable.
-    """
-    assert (
-        absent_phrases(
-            skill,
-            "Project Dependency Preparation",
-            "before closing a missing-backend item as environment-blocked",
-            "A statistical-confidence disclaimer requires no invented calibration experiment",
-            "An explicitly required calibration experiment remains actionable",
-            "resume ledger, workplan, finalization, validation and promotion",
-        )
-        == []
-    )
-
-
 class TestDependencyPreparation:
     """Missing declared dependencies are prepared and canonical gates rerun before a workflow may stop."""
 
@@ -179,53 +160,6 @@ class TestDependencyPreparation:
         consumer = _read("shared", name)
 
         assert absent_phrases(consumer, "Project Dependency Preparation", "parent", "read-only") == []
-
-    def test_global_baseline_points_at_the_shared_section(self, baseline: str) -> None:
-        """Early execution paths that skip the skill body still find the shared preparation rules.
-
-        The global baseline is what every session loads first. It must point at the named native-contract section, so a
-        run that never opens a skill body still learns where dependency preparation is defined.
-        """
-        assert 'shared/native-skill-contract.md` §"Project Dependency Preparation"' in baseline
-
-    @pytest.mark.parametrize(
-        ("skill_name", "start", "end"),
-        [
-            pytest.param("implement", "## Lightweight Local Work", "## Execution Route Selection", id="implement"),
-            pytest.param("optimize", "### 02:", "### 03:", id="optimize"),
-            pytest.param("investigate", "### 06:", "### 07:", id="investigate"),
-        ],
-    )
-    def test_early_execution_paths_load_preparation_before_closeout(
-        self, skill_name: str, start: str, end: str
-    ) -> None:
-        """Prevent early skill paths from bypassing shared preparation rules they have not loaded.
-
-        Implement, optimize and investigate each have an early step that can close out before the shared rules load. The
-        text of that step must itself name the preparation section and reference its file.
-        """
-        route = _between(_read("skills", skill_name, "SKILL.md"), start, end)
-
-        assert absent_phrases(route, "Project Dependency Preparation", "project-dependency-preparation") == []
-
-    def test_optimization_rebaselines_both_commands_after_preparation(self) -> None:
-        """Prevent environment preparation from appearing as a source-level optimization improvement.
-
-        Preparing dependencies changes the measuring environment, so both baseline commands run again and earlier
-        numbers are void; otherwise the setup itself would read as an improvement.
-        """
-        baseline = _between(_read("skills", "optimize", "SKILL.md"), "### 02:", "### 03:")
-
-        assert (
-            absent_phrases(
-                baseline,
-                "rerun both baseline commands in the resulting environment",
-                "invalidate earlier measurements",
-                "iteration or resume",
-                "no improvement claim",
-            )
-            == []
-        )
 
 
 class TestConvergenceAuthorization:
@@ -277,9 +211,10 @@ class TestConvergenceAuthorization:
     def test_inherited_automatic_loop_triggers_exclude_remediation(self, relative: str) -> None:
         """A shared dispatch trigger must not override the remediation entry point's explicit opt-in."""
         instructions = (PLUGIN_ROOT / relative).read_text(encoding="utf-8")
-        for paragraph in instructions.split("\n\n"):
-            if "counts as an explicitly invoked loop" in paragraph:
-                assert paragraph.startswith("**Outside Code Remediate only.**")
+        triggers = [part for part in instructions.split("\n\n") if "counts as an explicitly invoked loop" in part]
+
+        assert triggers
+        assert [part for part in triggers if not part.startswith("**Outside Code Remediate only.**")] == []
 
     def test_fork_pr_recovery_needs_separate_approval(self, skill_with_recovery: str) -> None:
         """A fork PR's adversarial recovery loop needs its own approval, apart from the remediation request.

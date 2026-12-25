@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from _audit_source_checkout import bind_plugin_root, install_checkout, isolated_env
 from _hook_env import _bash_runs_posix_script
+from _limits import HANG_LIMIT
 
 _AUDIT = Path(__file__).resolve().parents[2] / "skills" / "audit"
 
@@ -46,7 +47,7 @@ def _run(block: str, root: Path) -> subprocess.CompletedProcess[str]:
         env={**os.environ, "TMPDIR": str(root), "CLAUDE_CODE_SESSION_ID": "sweep"},
         text=True,
         capture_output=True,
-        timeout=10,
+        timeout=HANG_LIMIT,
         check=False,
     )
 
@@ -124,7 +125,7 @@ def _run_with_helpers(block: str, root: Path) -> subprocess.CompletedProcess[byt
         cwd=root,
         env=isolated_env(root, "sweep"),
         capture_output=True,
-        timeout=30,
+        timeout=HANG_LIMIT,
         check=False,
     )
 

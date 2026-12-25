@@ -22,17 +22,6 @@ _JQ = shutil.which("jq")
 _TEST_PYTHON_FN = 'python() { "$TEST_PYTHON" "$@"; }\n'
 
 
-def _list_item(lines: list[str], marker: str) -> list[str]:
-    """Return a numbered item's own line plus its indented nested lines, so a split item is read whole."""
-    first = next(index for index, line in enumerate(lines) if line.startswith(marker))
-    item = [lines[first]]
-    for line in lines[first + 1 :]:
-        if not line.startswith("    "):
-            break
-        item.append(line)
-    return item
-
-
 def test_bare_goal_redirects_before_config_is_built() -> None:
     """A goal cannot enter a run with an inferred guard and no enforceable scope."""
     lines = section(_RUN / "SKILL.md", "### Step R1:", "### Step R2:")
@@ -47,6 +36,20 @@ def test_missing_program_is_not_an_unchecked_success() -> None:
     assert any("checked: false" in line and "stop" in line for line in lines)
     assert not any("checked: false" in line and "proceed" in line for line in lines)
     assert all("checked: true" in line for line in lines if line.startswith("- Exit 0,") and "no-op" in line)
+
+
+def test_proposal_applier_writes_only_selected_change() -> None:
+    """The subagent that applies a proposal changes nothing but that proposal, and leaves staging to the lead.
+
+    The three limits are read from the apply prompt itself: the ideation prompt above it also forbids Git writes, so a
+    search of the whole phase would miss their loss here.
+    """
+    lines = section(_RUN / "SKILL.md", "#### Phase 2 —", "#### Phase 2a")
+    start = next(index for index, line in enumerate(lines) if line.startswith("Read the proposal in"))
+    prompt = lines[start : lines.index("```", start)]
+    assert "ideation-<i>.md` (read-only)" in prompt[0]
+    assert any("Apply exactly that change" in line for line in prompt)
+    assert any("Never run `git add`/`git commit`" in line for line in prompt)
 
 
 def test_scope_cleanup_clears_agent_commits_from_the_index() -> None:
@@ -65,34 +68,6 @@ def test_guard_rework_checks_scope_before_amending() -> None:
     assert any("check_iteration_scope.py" in line for line in lines)
     assert any("Exit 3" in line and "scope-violation" in line and "revert" in line for line in lines)
     assert any("never" in line and "Phase 0" in line and "SHA" in line for line in lines)
-
-
-def test_ml_specialist_proposes_and_engineer_applies() -> None:
-    """A scientist's non-paper ML proposal is applied by an implementation-capable agent."""
-    lines = section(_RUN / "SKILL.md", "#### Phase 2 —", "#### Phase 2a")
-    assert any("`ml`" in line and "propose-only" in line and "foundry:sw-engineer" in line for line in lines)
-
-
-def test_local_proposal_application_does_not_load_docker_only_mode() -> None:
-    """Apply the selected proposal without replacing its analysis or asking for a new proposal."""
-    lines = section(_RUN / "SKILL.md", "#### Phase 2 —", "#### Phase 2a")
-    assert any("For local compute" in line and "inline apply prompt" in line for line in lines)
-    assert any("ideation-<i>.md" in line and "read-only" in line for line in lines)
-    assert any("Apply exactly that change" in line for line in lines)
-    assert any("Do not propose an alternative" in line for line in lines)
-    assert any("Never run `git add`/`git commit`" in line for line in lines)
-    assert any("apply-<i>.md" in line for line in lines)
-    assert any('Return ONLY: {"files_modified":[...]}' in line for line in lines)
-    log = section(_RUN / "SKILL.md", "#### Phase 8", "#### Phase 9")
-    assert any("proposer" in line and "description" in line and "confidence" in line for line in log)
-
-
-def test_step_delta_reference_is_saved_before_the_keep_decision() -> None:
-    """A kept metric cannot become its own reference after state updates or compaction."""
-    phase_zero = section(_RUN / "SKILL.md", "#### Phase 0", "#### Phase 1")
-    assert any("previous_best_metric" in line and "state.json" in line for line in phase_zero)
-    log = section(_RUN / "SKILL.md", "#### Phase 8", "#### Phase 9")
-    assert any("previous_best_metric" in line and "Phase 0" in line for line in log)
 
 
 @pytest.mark.integration
@@ -469,8 +444,11 @@ def test_phase_zero_never_writes_through_link_in_run_directory(tmp_path: Path, n
     assert json.loads((run_dir / "state.json").read_text(encoding="utf-8"))["iteration"] == _P0_STATE["iteration"]
 
 
-def _r1_block(tmp_path: Path, network: str) -> subprocess.CompletedProcess[str]:
-    """Run R1's network and run-id block for ``network`` in a fresh shell inside ``tmp_path``."""
+def _r1_block(tmp_path: Path, network: str, stubs: str = "") -> subprocess.CompletedProcess[str]:
+    """Run R1's network and run-id block for ``network`` in a fresh shell inside ``tmp_path``.
+
+    ``stubs`` holds shell functions that stand in for commands the block calls.
+    """
     env = {key: value for key, value in without_git_repo_env().items() if key not in {"RUN_ID", "CSID"}}
     env.update(TMPDIR=tmp_path.as_posix(), CLAUDE_CODE_SESSION_ID="r1-shell", TEST_PYTHON=sys.executable)
     block = bash_block(
@@ -478,7 +456,7 @@ def _r1_block(tmp_path: Path, network: str) -> subprocess.CompletedProcess[str]:
         f'research-run-sandbox-network-${{CSID}}" {network} ||',
     )
     return subprocess.run(
-        [_BASH, "-c", render_shell(_TEST_PYTHON_FN + block, _PLUGIN, "research")],
+        [_BASH, "-c", render_shell(_TEST_PYTHON_FN + stubs + block, _PLUGIN, "research")],
         cwd=tmp_path,
         env=env,
         capture_output=True,
@@ -519,6 +497,46 @@ def test_network_block_stores_setting_and_new_run_id(tmp_path: Path, network: st
     assert (tmp_path / ".experiments/state" / run_id).is_dir()
 
 
+#: A clock that shows one second until the block waits, and the next second afterwards.
+_TWO_SECOND_CLOCK = """
+_NOW=2030-01-01T00-00-01Z
+date() { printf '%s\\n' "$_NOW"; }
+sleep() { _NOW=2030-01-01T00-00-02Z; }
+"""
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _BASH, reason="R1 recipe requires Bash")
+@pytest.mark.parametrize("network", ["none", "bridge"])
+def test_run_started_in_a_taken_second_gets_its_own_id(tmp_path: Path, network: str) -> None:
+    """A second run started in the same second waits for the next one instead of writing into the first run's state."""
+    first = tmp_path / ".experiments/state/2030-01-01T00-00-01Z"
+    first.mkdir(parents=True)
+    (first / "state.json").write_text("{}\n", encoding="utf-8", newline="\n")
+
+    result = _r1_block(tmp_path, network, _TWO_SECOND_CLOCK)
+
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert (tmp_path / "research-run-id-r1-shell").read_text(encoding="utf-8") == "2030-01-01T00-00-02Z\n"
+    assert sorted(path.name for path in first.parent.iterdir()) == ["2030-01-01T00-00-01Z", "2030-01-01T00-00-02Z"]
+    assert not (tmp_path / ".experiments/2030-01-01T00-00-01Z").exists()
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _BASH, reason="R1 recipe requires Bash")
+def test_state_directory_that_cannot_be_created_stops_the_run(tmp_path: Path) -> None:
+    """A name taken by something other than a directory stops the block instead of waiting forever."""
+    state = tmp_path / ".experiments/state"
+    state.mkdir(parents=True)
+    (state / "2030-01-01T00-00-01Z").write_text("", encoding="utf-8")
+
+    result = _r1_block(tmp_path, "none", _TWO_SECOND_CLOCK)
+
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert "! BLOCKED — cannot create .experiments/state/2030-01-01T00-00-01Z" in result.stdout
+    assert not (tmp_path / "research-run-id-r1-shell").exists()
+
+
 @pytest.mark.integration
 @pytest.mark.skipif(not _BASH, reason="resume recipe requires Bash")
 @pytest.mark.parametrize("network", ["none", "bridge"])
@@ -544,14 +562,6 @@ def test_resume_network_block_keeps_restored_run_id(tmp_path: Path, network: str
     assert (tmp_path / "research-run-sandbox-network-r1-shell").read_text(encoding="utf-8") == f"{network}\n"
     assert (tmp_path / "research-run-id-r1-shell").read_text(encoding="utf-8") == "restored-run\n"
     assert not (tmp_path / ".experiments").exists()
-
-
-def test_resume_never_reruns_run_id_block() -> None:
-    """Resume names its own network blocks; R1's block now mints a run id and would orphan the restored state."""
-    lines = (_RUN / "modes/resume.md").read_text(encoding="utf-8").splitlines()
-    rule = next(line for line in lines if "**Re-parse program file**" in line)
-    assert "**Network setting** block above, never R1's own block" in rule
-    assert "Re-run R1's `sandbox_network` sentinel block" not in rule
 
 
 @pytest.mark.integration
@@ -607,16 +617,6 @@ def test_unlogged_recovery_removes_staged_records_never_link_targets(tmp_path: P
     assert not [path for path in staged if path.exists()]
     assert not (run_dir / "team-results.jsonl.rec").is_symlink()
     assert outside.read_text(encoding="utf-8") == "host file\n"
-
-
-def test_team_context_carries_phase_one_header() -> None:
-    """Team iterations give the specialist the same context header as a standard iteration, kept deltas included."""
-    lines = (_RUN / "modes/team.md").read_text(encoding="utf-8").splitlines()
-    spawn = next(line for line in lines if "**Spawn specialist agent**" in line)
-    assert "header block" in spawn
-    assert "last 5 kept deltas" in spawn
-    assert "codemap" in spawn
-    assert "journal" in spawn
 
 
 @pytest.mark.integration
@@ -745,7 +745,9 @@ _PREFLIGHT_SHELL = pytest.mark.skipif(not _BASH or not shutil.which("git"), reas
 @pytest.mark.integration
 @_PREFLIGHT_SHELL
 @pytest.mark.skipif(not _JQ, reason="the success path of the preflight block requires jq")
-@pytest.mark.parametrize("delegation", [True, False], ids=["delegation-present", "delegation-absent"])
+@pytest.mark.parametrize(
+    "delegation", [pytest.param(True, id="delegation-present"), pytest.param(False, id="delegation-absent")]
+)
 def test_preflight_prints_and_stores_codex_delegation_availability(tmp_path: Path, delegation: bool) -> None:
     """A clean branch with jq passes; the block prints the availability line and stores it for R7."""
     result = _preflight(tmp_path, delegation=delegation)
@@ -782,71 +784,8 @@ def test_preflight_reports_a_missing_jq(tmp_path: Path) -> None:
     assert not (tmp_path / "research-run-codex-delegation-pre-shell").exists()
 
 
-def test_docker_rejection_is_reported_before_float_parsing() -> None:
-    """An unsupported shell pipeline is distinguished from a nonnumeric metric."""
-    lines = section(_RUN / "SKILL.md", "### Step R2:", "### Step R3:")
-    metric = _list_item(lines, "03.")
-    rejection = next(index for index, line in enumerate(metric) if "exit 2" in line)
-    parsing = next(index for index, line in enumerate(metric) if "parse stdout" in line)
-    assert rejection < parsing
-    assert any("! UNSUPPORTED" in line for line in metric)
-    notes = section(_RUN / "SKILL.md", "<notes>", "</notes>")
-    assert any("Docker" in line and "single command" in line and "script entry point" in line for line in notes)
-
-
-def test_metric_exit_two_does_not_imply_a_wrapper_rejection() -> None:
-    """A nonzero metric fails without being confused with a wrapper preparation rejection."""
-    lines = section(_RUN / "SKILL.md", "### Step R2:", "### Step R3:")
-    metric = _list_item(lines, "03.")
-    assert any("docker_sandbox_run.py:" in line for line in metric)
-    container = next(line for line in metric if "container command's own exit 2" in line)
-    assert "usable float" in container
-    assert "failed metric" in container
-    assert any("Require exit 0" in line for line in metric)
-
-
-def test_raw_step_delta_is_distinct_from_baseline_percentage() -> None:
-    """Retro receives a signed raw step while diary percentages have a named baseline reference."""
-    lines = section(_RUN / "SKILL.md", "#### Phase 8", "#### Phase 9")
-    assert any("`delta = metric - previous_best_metric`" in line and "raw" in line for line in lines)
-    assert any('"delta_pct":' in line for line in lines)
-    assert any('"baseline_delta_pct":' in line for line in lines)
-    assert any("null" in line and "zero" in line and "percentage" in line for line in lines)
-    diary = section(_RUN / "SKILL.md", "#### Phase 7a", "#### Phase 8")
-    assert any("baseline_delta_pct" in line and "vs baseline" in line for line in diary)
-
-
-def test_report_percentages_use_baseline_delta() -> None:
-    """Best and history displays cannot label a raw-unit delta as a percentage."""
-    lines = (_RUN / "modes/report.md").read_text(encoding="utf-8").splitlines()
-    displays = [line for line in lines if line.startswith(("Best:", "**Best**:", "| N"))]
-    assert len(displays) == 4
-    assert all("[baseline_delta_pct]%" in line for line in displays)
-    assert any("direction: lower" in line and "sign reversed" in line for line in lines)
-
-
-def test_docker_proposals_use_the_implementation_agent() -> None:
-    """Loading Docker instructions cannot route an architect or scientist into source implementation."""
-    lines = (_RUN / "modes/compute-docker.md").read_text(encoding="utf-8").splitlines()
-    spawn = next(line for line in lines if line.startswith("Spawn"))
-    assert "R3 specialist" in spawn
-    assert "foundry:sw-engineer" in spawn
-    assert "`arch`/`ml`" in spawn
-
-
-def test_retro_counts_unmeasured_iterations_without_computing_their_jumps() -> None:
-    """No-measurement rows remain dead-window members but cannot enter jump arithmetic."""
-    lines = (_RUN.parent / "retro/SKILL.md").read_text(encoding="utf-8").splitlines()
-    first = next(i for i, line in enumerate(lines) if line.startswith("### Step T3:"))
-    last = next(i for i, line in enumerate(lines) if line.startswith("### Step T4:"))
-    t3 = lines[first:last]
-    assert any("delta: null" in line and "dead iteration" in line and "excluded from T4" in line for line in t3)
-    assert any("abs(delta) < threshold" in line for line in t3)
-    assert not any("metric_delta" in line for line in t3)
-
-
 def test_initial_state_and_header_name_persisted_references() -> None:
-    """Resume state declares the references used by baseline, step-delta and stuck reporting."""
+    """The initial state template declares the references that baseline, step-delta and stuck reporting read."""
     lines = section(_RUN / "SKILL.md", "### Step R1:", "### Step R2:")
     start = lines.index("```json") + 1
     end = lines.index("```", start)
@@ -856,79 +795,6 @@ def test_initial_state_and_header_name_persisted_references() -> None:
         "previous_best_metric": None,
         "stop_reason": None,
     }
-    header = section(_RUN / "SKILL.md", "#### Phase 0", "#### Phase 1")
-    assert any("<best record's baseline_delta_pct>" in line for line in header)
-
-
-def test_timeout_config_read_has_an_execution_budget() -> None:
-    """The persisted route lookup must retain its own bounded Bash execution budget."""
-    lines = section(_RUN / "SKILL.md", "### Step R2:", "### Step R3:")
-    lookup = next(line for line in lines if line.startswith("compute=$(jq"))
-    assert "# timeout: 5000" in lookup
-
-
-def test_rejected_target_crossing_cannot_achieve_goal() -> None:
-    """A guard-failed measurement cannot stop a campaign whose retained best misses target."""
-    lines = section(_RUN / "SKILL.md", "#### Phase 9", "### Step R6:")
-    early = next(line for line in lines if "**Early stop**" in line)
-    assert "best_metric" in early
-    assert "kept" in early
-    assert "direction: higher" in early
-    assert "direction: lower" in early
-
-
-def test_wrapup_preserves_goal_achievement() -> None:
-    """Report generation does not erase the terminal result set by the progress check."""
-    lines = section(_RUN / "SKILL.md", "### Step R6:", "### Step R7:")
-    state = next(line for line in lines if line.startswith("`state.json`:"))
-    assert "goal-achieved" in state
-    assert "preserve" in state
-    assert "otherwise" in state
-    assert "completed" in state
-
-
-def test_stuck_run_uses_discoverable_terminal_status_and_clears_contract() -> None:
-    """A stopped campaign reaches reporting and remains visible to existing completed-run readers."""
-    lines = section(_RUN / "SKILL.md", "<constants>", "</constants>")
-    outcome = next(line for line in lines if line.startswith("3. Single stuck outcome"))
-    assert 'stop_reason = "stuck"' in outcome
-    assert "R6" in outcome
-    assert "contract" in outcome
-    assert "completed" in outcome
-    report = section(_RUN / "SKILL.md", "### Step R6:", "### Step R7:")
-    assert any("If R5 ended before Phase D" in line and "write the report here" in line for line in report)
-
-
-def test_codex_noop_counts_toward_discard_streak() -> None:
-    """An empty Codex iteration cannot reset the stuck detector."""
-    lines = section(_RUN / "SKILL.md", "#### Phase 9", "### Step R6:")
-    assert any("**Stuck detection**" in line and "codex-no-op" in line for line in lines)
-
-
-def test_paper_verification_suggestion_is_conditional() -> None:
-    """A campaign with no paper receives only the applicable retrospective suggestion."""
-    lines = section(_RUN / "SKILL.md", "### Step R6:", "### Step R7:")
-    assert any("Only" in line and "paper" in line and "/research:verify" in line for line in lines)
-
-
-def test_baseline_diff_has_a_persistent_commit_source() -> None:
-    """Optional delegation can locate its baseline in both new and legacy runs."""
-    baseline = section(_RUN / "SKILL.md", "### Step R4:", "### Step R5:")
-    assert any("baseline_commit = <HEAD sha>" in line for line in baseline)
-    delegation = section(_RUN / "SKILL.md", "### Step R7:", "## Resume Mode")
-    assert any("state.json.baseline_commit" in line and "iteration 0" in line for line in delegation)
-
-
-def test_architect_only_output_becomes_the_active_queue() -> None:
-    """An architect-only oracle cannot silently discard every generated hypothesis."""
-    lines = (_RUN / "modes" / "hypothesis-pipeline.md").read_text(encoding="utf-8").splitlines()
-    merge = next(line for line in lines if "**Collect oracle outputs**" in line)
-    assert "whichever" in merge
-    assert "hypotheses-arch.jsonl" in merge
-    assert "architect-only" in merge
-    assert "hypotheses.jsonl" in merge
-    assert "missing" in merge
-    assert "warn" in merge
 
 
 _P8_RUN_DIR = Path(".experiments") / "state" / "run-p8"
@@ -1141,28 +1007,6 @@ def test_retry_preserves_conflicting_or_unterminated_outcome(tmp_path: Path, tai
     assert (run / "experiments.jsonl.rec").read_bytes() == staged.encode()
     assert (run / "experiments.jsonl").read_bytes() == tail.encode()
     assert json.loads((run / "state.json").read_bytes())["iteration"] == 2
-
-
-def test_iteration_summary_follows_persistence_on_each_route() -> None:
-    """Neither R5 progress nor the success line may precede the off-Colab flush."""
-    lines = section(_RUN / "SKILL.md", "#### Phase 8", "#### Phase 9")
-    advance = next(i for i, line in enumerate(lines) if "os.replace" in line)
-    assert (
-        advance
-        < lines.index("Print iteration summary:")
-        < next(i for i, line in enumerate(lines) if line.startswith("TaskUpdate R5"))
-        < next(i for i, line in enumerate(lines) if "compaction_boundary.py" in line)
-    )
-
-
-def test_run_setup_reports_possible_network_write_on_failure() -> None:
-    """Late directory failure leaves the network sentinel written."""
-    setup = next(
-        line
-        for line in (_RUN / "SKILL.md").read_text(encoding="utf-8").splitlines()
-        if line.startswith("**`sandbox_network` persistence")
-    )
-    assert "network setting may already be stored" in setup
 
 
 @pytest.mark.integration

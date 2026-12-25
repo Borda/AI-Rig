@@ -182,7 +182,7 @@ def _legacy_report_for_pr(pr_number: str, base: Path, *, usable: bool = False) -
         The newest matching legacy report, or ``None`` when none names this PR.
     """
     header = re.compile(r"\s*PR\s*:\s*#([0-9]+)\s*")
-    reports = sorted(base.glob(_LEGACY_REPORT_GLOB), key=lambda p: p.stat().st_mtime, reverse=True)
+    reports = sorted(base.glob(_LEGACY_REPORT_GLOB), key=lambda p: (p.stat().st_mtime, p.as_posix()), reverse=True)
     for report in reports:
         try:
             lines = report.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -851,7 +851,7 @@ def _needs_publication_record(report: Path) -> bool:
 def publication_state_problem(report: Path) -> str:
     """Require positive release evidence for versioned runs and refuse pending or parked drafts."""
     try:
-        for path in {report.absolute(), report.resolve()}:
+        for path in dict.fromkeys((report.absolute(), report.resolve())):
             if path.name == _REFUSED_REPORT:
                 return "review publication was parked after refusal"
             pending = path.with_name(_PENDING_PUBLICATION)
@@ -2044,7 +2044,7 @@ def _release_artifact(path: Path) -> bytes:
 
 def _allocated_release_run(report: Path) -> Path:
     """Locate the session's allocation and authenticate the selected report directory."""
-    session = os.environ.get("CSID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or str(os.getppid())
+    session = os.environ.get("CSID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "shared"
     try:
         temp = sentinel_dir(Path(os.environ.get("TMPDIR") or tempfile.gettempdir()))
         sentinel = _release_artifact(temp / f"oss-review-run-dir-{session}").decode("utf-8").strip()

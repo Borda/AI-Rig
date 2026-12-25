@@ -38,13 +38,18 @@ def _plan(project: Path, capsys: pytest.CaptureFixture[str], dependency: str) ->
     return json.loads(capsys.readouterr().out)
 
 
-@pytest.mark.parametrize("lenient", [False, True], ids=["installed-parser", "lenient-parser"])
+@pytest.mark.parametrize(
+    "parser",
+    [
+        pytest.param(provision.Requirement, id="installed-parser"),
+        pytest.param(_LenientRequirement, id="lenient-parser"),
+    ],
+)
 def test_installed_name_equals_trusted_name(
-    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, lenient: bool
+    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, parser: type
 ) -> None:
     """Trailing name characters after a declared name are an unsafe spec, never a planned requirement."""
-    if lenient:
-        monkeypatch.setattr(provision, "Requirement", _LenientRequirement)
+    monkeypatch.setattr(provision, "Requirement", parser)
     receipt = _plan(project, capsys, PROBE)
 
     assert receipt["planned"] == []

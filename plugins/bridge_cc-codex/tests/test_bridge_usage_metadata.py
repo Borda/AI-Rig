@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -117,6 +119,8 @@ def test_round_trip_fields_bracket_the_executed_attempt(tmp_path: Path, monkeypa
     monkeypatch.setattr(
         bridge_call, "_run_child", lambda *args: bridge_call.ChildOutcome(response, "warn", 0, False, None)
     )
+    # A wall clock that only moves forward: a host clock correction must not reorder the recorded times.
+    monkeypatch.setattr(bridge_call.time, "time", itertools.count(time.time()).__next__)
     request = bridge_call.Request("review", "Review é", None, "medium", 1, 0, "r", tmp_path, "claude_to_codex")
     result = bridge_call.run_request(request)
     health = json.loads((tmp_path / ".temp/bridge/health.jsonl").read_text())
@@ -129,8 +133,9 @@ def test_round_trip_fields_bracket_the_executed_attempt(tmp_path: Path, monkeypa
     assert "job_id" not in health
 
 
-def test_refusal_still_records_start_and_sizes(tmp_path: Path) -> None:
+def test_refusal_still_records_start_and_sizes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A pre-dispatch refusal has no attempt but keeps its start time and message sizes."""
+    monkeypatch.setattr(bridge_call.time, "time", itertools.count(time.time()).__next__)
     request = bridge_call.Request("review", "Review", None, "medium", 1, 1, "r", tmp_path, "claude_to_codex")
     bridge_call.run_request(request)
     health = json.loads((tmp_path / ".temp/bridge/health.jsonl").read_text())

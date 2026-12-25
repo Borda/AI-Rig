@@ -197,7 +197,7 @@ def _read_regular_json(path: Path, cap: int = _RECORD_CAP, *, constants: bool = 
         raise UsageError(f"cannot read {path}: {error}", "ERROR=unreadable") from error
 
 
-def _read_document(path: Path, *, required: bool) -> Any:
+def _read_document(path: Path, *, required: bool) -> dict[str, Any]:
     """Read the state file through the bounded regular-file reader; ``{}`` only when it provably does not exist.
 
     A state file that is missing because a link on its path leads nowhere, or a folder on it cannot be read, is
@@ -206,7 +206,8 @@ def _read_document(path: Path, *, required: bool) -> Any:
     back on every save, so text anywhere in it that cannot be written back makes it unreadable too.
 
     Raises:
-        UsageError: The file cannot be read, holds text that cannot be written back, or is missing while ``required``.
+        UsageError: The file cannot be read, holds text that cannot be written back or no JSON object, or is missing
+            while ``required``.
     """
     for _attempt in range(2):
         try:
@@ -226,6 +227,8 @@ def _read_document(path: Path, *, required: bool) -> Any:
         raise UsageError(f"cannot read {path}: it appeared and vanished while being read", "ERROR=unreadable")
     if not _encodable(document):
         raise UsageError(f"cannot read {path}: it holds text that is not valid UTF-8", "ERROR=unreadable")
+    if not isinstance(document, dict):
+        raise UsageError(f"{path} does not hold a JSON object", "ERROR=state")
     return document
 
 
@@ -736,8 +739,6 @@ class StateFile:
     def _read(self, *, required: bool = False) -> Block:
         """Read the block as the file holds it now; a file that provably does not exist holds an empty block."""
         data = _read_document(self.path, required=required)
-        if not isinstance(data, dict):
-            raise UsageError(f"{self.path} does not hold a JSON object", "ERROR=state")
         return Block.from_json(data["colab"]) if "colab" in data else Block()
 
     @staticmethod
@@ -836,8 +837,6 @@ class StateFile:
         """Merge the current block and serialize a local edit with other state and lease writers."""
         with _state_mutex(self.path):
             data = _read_document(self.path, required=False)
-            if not isinstance(data, dict):
-                data = {}
             fresh = Block.from_json(data["colab"]) if "colab" in data else Block()
             self._merge(fresh)
             yield fresh

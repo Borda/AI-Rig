@@ -1,7 +1,7 @@
-"""Guard how develop:review reports a claim blocked by a missing or out-of-spec Python package.
+"""Guard what review agents may run and install, also when a missing Python package blocks a claim.
 
 Review agents may run installed static analyzers and dependency audits without fixes, but never execute reviewed code or
-install packages. The consolidator retains unavailable checks with their declaring spec and closing route.
+install packages. ``test_review_confidence_counterpart.py`` covers how the consolidator words such a gap.
 """
 
 from __future__ import annotations
@@ -17,16 +17,17 @@ _CONSOLIDATOR = Path(__file__).resolve().parents[2] / "skills/review/templates/c
     "marker",
     [
         pytest.param("Review agents do not execute reviewed code, examples or tests", id="read-only-reason"),
-        pytest.param("state the unavailable check, package", id="gap-reason-literal"),
-        pytest.param("declaring spec `file:line`", id="declaring-spec-cited"),
         pytest.param("never close it by installing anything", id="no-install"),
-        pytest.param("name the targeted check that would close it under `Next steps`", id="closing-route"),
+        pytest.param(
+            "They may run installed static analyzers and dependency audits without fixes",
+            id="static-checks-without-fixes",
+        ),
     ],
 )
 def test_package_gap_stays_with_read_only_reason(marker: str) -> None:
-    """A package gap in a read-only review keeps a concrete reason and a closing route, never an install.
+    """A package gap in a read-only review never leads to running reviewed code or installing a package.
 
-    The consolidator prompt is the only place that tells the reporting agent how to word such a gap; each marker is one
-    clause of that instruction and dropping any one lets the report claim a closure the review cannot perform.
+    The consolidator prompt is the only place that tells the reporting agent so; dropping a clause lets a review execute
+    contributed code, change the environment, or edit the source it reviews.
     """
     assert marker in _CONSOLIDATOR.read_text(encoding="utf-8")

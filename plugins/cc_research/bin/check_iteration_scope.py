@@ -37,7 +37,6 @@ Used by:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import re
 import shlex
@@ -51,6 +50,8 @@ if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
 from _path_executable import program_command, run_bounded  # noqa: E402
+from _regular_file import open_regular  # noqa: E402
+from find_judge_verdict import program_sha256  # noqa: E402
 
 #: Run-artifact dirs the loop writes itself; never part of an iteration's change set.
 _EXCLUDED_PREFIXES = (".experiments/", ".temp/", ".reports/")
@@ -234,14 +235,10 @@ def _program_matches_snapshot(program: Path, expected: object) -> bool:
     """Recognize unchanged campaign input without exempting program edits from scope checks."""
     if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", expected):
         return False
-    digest = hashlib.sha256()
     try:
-        with program.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(65536), b""):
-                digest.update(chunk)
+        return program_sha256(str(program)) == expected.lower()
     except OSError:
         return False
-    return digest.hexdigest() == expected.lower()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -252,7 +249,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
     try:
-        state = json.loads(Path(args.state_json).read_text(encoding="utf-8"))
+        with open_regular(args.state_json) as stream:
+            state = json.loads(stream.read().decode("utf-8"))
         changed, untracked = changed_paths(root)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(f"! BLOCKED — scope check could not read state or git status: {exc}", file=sys.stderr)

@@ -19,6 +19,7 @@ import stat
 import sys
 import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 try:
     import tomllib
@@ -205,6 +206,66 @@ def _replace_models(existing: str, models: dict[str, str]) -> str:
     return result
 
 
+class _ReviewTable(NamedTuple):
+    """Where the ``[auto_review]`` table sits in a config's logical lines; ``None`` marks an absent part."""
+
+    header: int | None
+    end: int
+    assignment: int | None
+
+
+def _locate_review_table(lines: list[str]) -> _ReviewTable:
+    """Find the ``[auto_review]`` header, the line after its last entry, and its ``extra_policy`` assignment.
+
+    Examples:
+        >>> _locate_review_table(["[auto_review]\\n", 'extra_policy = "x"\\n', "[profile]\\n"])
+        _ReviewTable(header=0, end=2, assignment=1)
+        >>> _locate_review_table(["custom = true\\n"])
+        _ReviewTable(header=None, end=1, assignment=None)
+    """
+    header: int | None = None
+    end = len(lines)
+    assignment: int | None = None
+    inside = False
+    for index, chunk in enumerate(lines):
+        first = chunk.splitlines()[0]
+        if TABLE_PATTERN.match(first):
+            if inside:
+                end = index
+            inside = AUTO_REVIEW_TABLE.fullmatch(first) is not None
+            if inside:
+                header = index
+            continue
+        if inside and EXTRA_ASSIGNMENT.match(chunk):
+            assignment = index
+    return _ReviewTable(header, end, assignment)
+
+
+def _after_string_literal(raw_value: str) -> str:
+    """Return the comment and whitespace that follow the string literal opening ``raw_value``.
+
+    The TOML parser identifies the shortest complete string literal; the remaining comment and whitespace belong to the
+    user's original line. Raise ``SyncError`` when the value does not open with a complete string literal.
+
+    Examples:
+        >>> _after_string_literal("'old' # local")
+        ' # local'
+    """
+    for delimiter in re.finditer(r"[\"']", raw_value):
+        end = delimiter.end()
+        if raw_value.startswith(('"""', "'''")) and end < 6:
+            continue
+        if re.fullmatch(r"[ \t]*(?:#[^\r\n]*)?(?:\r?\n)?", raw_value[end:]) is None:
+            continue
+        try:
+            value = _parse_config("value = " + raw_value[:end]).get("value")
+        except SyncError:
+            continue
+        if isinstance(value, str):
+            return raw_value[end:]
+    raise SyncError("target extra_policy must be a string")
+
+
 def _replace_extra_policy(existing: str, policy: str) -> str:
     """Replace only the explicit automatic-review extra policy, preserving primary policy bytes."""
     parsed = _parse_config(existing)
@@ -212,47 +273,14 @@ def _replace_extra_policy(existing: str, policy: str) -> str:
     if not isinstance(current, dict):
         raise SyncError("target auto_review must be a table")
     lines = _logical_lines(existing)
-    table_index: int | None = None
-    insertion_index = len(lines)
-    assignment_index: int | None = None
-    in_auto_review = False
-    for index, chunk in enumerate(lines):
-        first = chunk.splitlines()[0]
-        if TABLE_PATTERN.match(first):
-            if in_auto_review:
-                insertion_index = index
-            in_auto_review = AUTO_REVIEW_TABLE.fullmatch(first) is not None
-            if in_auto_review:
-                table_index = index
-            continue
-        if in_auto_review and EXTRA_ASSIGNMENT.match(chunk):
-            assignment_index = index
+    table_index, insertion_index, assignment_index = _locate_review_table(lines)
     literal = json.dumps(policy, ensure_ascii=False).replace("\x7f", "\\u007f")
     if assignment_index is not None:
         chunk = lines[assignment_index]
         match = EXTRA_ASSIGNMENT.fullmatch(chunk)
         if match is None:
             raise RuntimeError("match must not be None")
-        raw_value = match["value"]
-        suffix = ""
-        # The TOML parser identifies the shortest complete string literal; the
-        # remaining comment and whitespace belong to the user's original line.
-        for delimiter in re.finditer(r"[\"']", raw_value):
-            end = delimiter.end()
-            if raw_value.startswith(('"""', "'''")) and end < 6:
-                continue
-            if re.fullmatch(r"[ \t]*(?:#[^\r\n]*)?(?:\r?\n)?", raw_value[end:]) is None:
-                continue
-            try:
-                value = _parse_config("value = " + raw_value[:end]).get("value")
-            except SyncError:
-                continue
-            if isinstance(value, str):
-                suffix = raw_value[end:]
-                break
-        else:
-            raise SyncError("target extra_policy must be a string")
-        lines[assignment_index] = match["prefix"] + literal + suffix
+        lines[assignment_index] = match["prefix"] + literal + _after_string_literal(match["value"])
     elif "extra_policy" in current or (current and table_index is None):
         raise SyncError("target auto_review uses an unsupported inline or dotted table assignment")
     elif table_index is None:

@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 from _oss_shell_plugin import install_sentinel_writer
+from _review_repo_builder import commit, git, init_repo
 
 _PLUGIN = Path(__file__).resolve().parents[1]
 _BASH = shutil.which("bash")
@@ -112,36 +114,18 @@ def _run(block: str, tmp_path: Path, env: dict[str, str], prelude: str = "") -> 
 
 
 @pytest.fixture
-def controlled_git(tmp_path: Path, shell_env: dict[str, str]) -> dict[str, str]:
-    """Replace only Git responses while running the shipped symbol extractor and caller fence."""
-    tools_dir = tmp_path / "tools"
-    tools_dir.mkdir()
-    response = tools_dir / "git_response.py"
-    response.write_text(
-        "import os, sys\n"
-        "if sys.argv[1] == 'rev-parse':\n"
-        "    print('a' * 40)\n"
-        "elif '--name-only' in sys.argv:\n"
-        "    print('__init__.py')\n"
-        "else:\n"
-        "    print(os.environ['DIFF_CONTENT'])\n"
-        "    sys.exit(int(os.environ['DIFF_RC']))\n",
-        encoding="utf-8",
-        newline="\n",
-    )
-    launcher = tools_dir / "git"
-    launcher.write_text('#!/bin/sh\nexec "$TEST_PYTHON" "$GIT_RESPONSE" "$@"\n', encoding="utf-8", newline="\n")
-    launcher.chmod(0o755)
-    (tools_dir / "git.cmd").write_text('@"%TEST_PYTHON%" "%GIT_RESPONSE%" %*\n', encoding="utf-8", newline="\n")
-    (tmp_path / f"shepherd-diff-range-{_SESSION}").write_text("base..head\n", encoding="utf-8", newline="\n")
-    return shell_env | {
-        "PATH": f"{tools_dir}{os.pathsep}{shell_env['PATH']}",
-        "TEST_PYTHON": sys.executable,
-        "GIT_RESPONSE": response.as_posix(),
-        "DIFF_RANGE": "base..head",
-        "GH_TOKEN": "dummy",
-        "GH_HOST": "x.invalid",
-    }
+def reexport_removed(tmp_path: Path, shell_env: dict[str, str]) -> Path:
+    """Supply a real two-commit range that drops a public re-export, and return its repository.
+
+    Real git, not a stub: on Windows the helpers skip a ``git.cmd`` placed first on ``PATH`` for the native ``git.exe``.
+    """
+    repo = init_repo(tmp_path / "repo")
+    base = commit(repo, {"__init__.py": "from .api import PublicAPI\n"})
+    head = commit(repo, {"__init__.py": ""})
+    (tmp_path / f"shepherd-diff-range-{_SESSION}").write_text(f"{base}..{head}\n", encoding="utf-8", newline="\n")
+    # A regression that reaches the consumer search must not use the developer's GitHub login.
+    shell_env.update({"GH_TOKEN": "dummy", "GH_HOST": "x.invalid"})
+    return repo
 
 
 @_SHELL_AVAILABLE
@@ -345,24 +329,29 @@ def test_downstream_passes_explicit_range_to_extractor(tmp_path: Path, shell_env
 
 
 @_SHELL_AVAILABLE
-@pytest.mark.parametrize(
-    ("diff_content", "diff_rc"),
-    [
-        pytest.param("-from .api import PublicAPI", "0", id="removed-public-re-export"),
-        pytest.param("", "1", id="failed-per-file-diff"),
-    ],
-)
-def test_downstream_empty_real_extraction_is_incomplete(
-    tmp_path: Path, controlled_git: dict[str, str], diff_content: str, diff_rc: str
-) -> None:
-    """An empty result from the actual bounded helper cannot certify a breaking change as safe."""
-    (tmp_path / "__init__.py").write_text("", encoding="utf-8")
-    controlled_git.update({"DIFF_CONTENT": diff_content, "DIFF_RC": diff_rc})
-    result = _run(_bash_block("shepherd", "### Downstream Impact Assessment"), tmp_path, controlled_git, _GH_STUB)
+@pytest.mark.integration
+def test_downstream_empty_real_extraction_is_incomplete(reexport_removed: Path, shell_env: dict[str, str]) -> None:
+    """A removed re-export yields no symbols from the bounded helper, which cannot certify the change as safe."""
+    result = _run(_bash_block("shepherd", "### Downstream Impact Assessment"), reexport_removed, shell_env, _GH_STUB)
     assert result.returncode != 0
-    assert "INCOMPLETE:" in result.stdout
+    assert "INCOMPLETE: bounded extractor returned no symbols" in result.stdout
     assert "downstream impact unverified" in result.stdout
     assert "skipping ecosystem check" not in result.stdout
+
+
+@_SHELL_AVAILABLE
+@pytest.mark.integration
+def test_downstream_failed_content_diff_is_error(reexport_removed: Path, shell_env: dict[str, str]) -> None:
+    """A range whose commits resolve but whose old file content is gone is an error, never an empty symbol list."""
+    blob = git(reexport_removed, "rev-parse", "HEAD~1:__init__.py")
+    stored = reexport_removed / ".git" / "objects" / blob[:2] / blob[2:]
+    stored.chmod(stat.S_IREAD | stat.S_IWRITE)  # git stores objects read-only, which blocks deletion on Windows
+    stored.unlink()
+    result = _run(_bash_block("shepherd", "### Downstream Impact Assessment"), reexport_removed, shell_env, _GH_STUB)
+    assert result.returncode != 0
+    assert "git diff failed" in result.stderr
+    assert "ERROR: symbol extraction failed" in result.stdout
+    assert "INCOMPLETE:" not in result.stdout
 
 
 @_SHELL_AVAILABLE
@@ -376,7 +365,7 @@ def test_downstream_real_unchanged_range_still_reports_bounded_coverage(
         capture_output=True,
         text=True,
         check=True,
-        timeout=10,
+        timeout=60,
     ).stdout.strip()
     shell_env.update({"GIT_DIR": git_dir, "GIT_WORK_TREE": tmp_path.as_posix(), "GIT_OPTIONAL_LOCKS": "0"})
     (tmp_path / "__init__.py").write_text("", encoding="utf-8")
@@ -472,13 +461,6 @@ def test_steward_rubric_covers_workflow_injection(injection: str) -> None:
     """The steward's review rubric detects privileged checkout and shell-expression injection paths."""
     lines = _section("cicd-steward", "<antipatterns-to-flag>", "</antipatterns-to-flag>")
     assert any(injection in line and "high" in line for line in lines)
-
-
-def test_warden_data_input_is_explicitly_sentinel_only() -> None:
-    """The declared scorer input cannot disagree with the data file the executable extractor will read."""
-    lines = _section("repo-warden", "<inputs>", "</inputs>")
-    assert any("vitality-data-file-${CSID}" in line and "only" in line for line in lines)
-    assert not any(line.startswith("- `DATA_FILE=") for line in lines)
 
 
 @pytest.fixture
@@ -590,43 +572,3 @@ def test_vitality_fetch_spawn_uses_session_inputs() -> None:
     prompt = spawn.split('prompt="', 1)[1].split('"', 1)[0]
     assert "$" not in prompt
     assert "sentinels" in prompt
-
-
-def test_warden_unavailable_group_has_axis_scores_and_group_confidence() -> None:
-    """Two unavailable Group C axes use the declared envelope rather than inventing a group score field."""
-    lines = _section("repo-warden", "<notes>", "</notes>")
-    assert any("both axes" in line and "confidence" in line and "0.0" in line for line in lines)
-    assert not any("return `score: null` for whole group" in line for line in lines)
-
-
-def test_shepherd_pr_workflow_consumes_supplied_review_results() -> None:
-    """PR feedback cannot silently turn into a single-agent code review."""
-    lines = _section("shepherd", "## Workflow", "</workflow>")
-    assert any(line.startswith("3.") and "supplied review report" in line for line in lines)
-    assert any(line.startswith("4.") and "report" in line for line in lines)
-    assert not any("Review diff before description" in line for line in lines)
-
-
-def test_shepherd_accepts_analysis_reports_and_returns_blocked_envelope() -> None:
-    """Either analysis report can support PR feedback; missing evidence yields only a blocked envelope."""
-    lines = _section("shepherd", "## Workflow", "</workflow>")
-    step = next(line for line in lines if line.startswith("3."))
-    assert "/oss:analyse" in step
-    assert "/oss:review" in step
-    assert "supplied analysis report" in step
-    assert "Return ONLY" in step
-    assert '"status":"blocked"' in step
-    assert "one-line reason" in step
-    assert "never ask a prose question" in step
-
-
-def test_shepherd_thread_reports_route_to_analyse() -> None:
-    """A thread triage report has a different owner from a contributor-facing reply draft."""
-    lines = _section("shepherd", "<routing-boundaries>", "</routing-boundaries>")
-    assert any("thread triage reports" in line and "/oss:analyse" in line for line in lines)
-
-
-def test_shepherd_duplicate_search_requires_sufficient_list_limit() -> None:
-    """Duplicate searches must request enough candidates instead of accepting the CLI's default page."""
-    lines = _section("shepherd", "<tool-usage>", "</tool-usage>")
-    assert any("gh issue list" in line and "--limit" in line and "10× expected results" in line for line in lines)

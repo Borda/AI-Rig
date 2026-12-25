@@ -14,7 +14,7 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 # Resolve analyse skill dir if caller did not (sentinel cold-resolved by analyse/SKILL.md, then source fallback)
 [ -n "$_OSS_ANALYSE" ] || IFS= read -r _OSS_ANALYSE < "${TMPDIR:-/tmp}/analyse-oss-analyse-${CSID}" 2>/dev/null || _OSS_ANALYSE=""
 [ -z "$_OSS_ANALYSE" ] && _OSS_ANALYSE="plugins/cc_oss/skills/analyse"
-python -I "$PLUGIN_ROOT/bin/detect_codemap.py" --prefix analyse 2>&1;  # timeout: 5000
+python -I "$PLUGIN_ROOT/bin/detect_codemap.py" --prefix analyse 2>&1;  # timeout: 60000
 IFS= read -r CM_ENABLED < "${TMPDIR:-/tmp}/analyse-codemap-enabled-${CSID}" 2>/dev/null || CM_ENABLED="false"
 IFS= read -r CM_CURRENCY < "${TMPDIR:-/tmp}/analyse-codemap-currency-${CSID}" 2>/dev/null || CM_CURRENCY="no_index"
 ```

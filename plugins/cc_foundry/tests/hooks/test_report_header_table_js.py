@@ -29,6 +29,7 @@ from functools import partial
 from pathlib import Path
 
 import pytest
+from _limits import HANG_LIMIT
 
 MODULE = Path(__file__).resolve().parent.parent.parent / "hooks" / "report-header-table.js"
 
@@ -63,7 +64,7 @@ def _call(name: str, *args: object) -> object:
         ["node", "-e", _CALL_SCRIPT, str(MODULE), name, json.dumps(args)],
         capture_output=True,
         encoding="utf-8",
-        timeout=10,
+        timeout=HANG_LIMIT,
         check=True,
     )
     return json.loads(proc.stdout)

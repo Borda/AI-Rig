@@ -144,6 +144,24 @@ def bound_tree(tree: Path) -> Path:
     return tree
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param("## A\n\nbody a\n\n## B\n\nbody b\n", {"A": "body a", "B": "body b"}, id="two-headings"),
+        pytest.param("## A\n\nfirst\n\n## A\n\nsecond\n", {"A": "first\n\nsecond"}, id="recurring-heading-joined"),
+        pytest.param(
+            "## A\n```\n## not a heading\n```\n", {"A": "```\n## not a heading\n```"}, id="fenced-heading-is-text"
+        ),
+    ],
+)
+def test_sections_split_at_real_headings_only(text: str, expected: dict[str, str]) -> None:
+    """Rule files split at ``## `` headings, joining a recurring one and keeping a fenced one as body text.
+
+    A dropped body or a split inside a fenced template would exempt every rule stated there from the comparison.
+    """
+    assert _NS["sections"](text) == expected
+
+
 class TestBoundQualitySections:
     """Bound full sections contribute rules, while missing targets fail the comparison explicitly."""
 

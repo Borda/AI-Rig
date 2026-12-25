@@ -26,8 +26,10 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from urllib.parse import quote
 
@@ -38,6 +40,9 @@ if _BIN_DIR not in sys.path:
 
 from _path_executable import find_on_path, program_command, run_bounded  # noqa: E402
 from release_append_marker import refuse_legacy, state_relative, unique_root_commit  # noqa: E402
+
+#: Seconds allowed for each local ``git`` or ``cygpath`` call.
+_LOCAL_TIMEOUT = 30
 
 #: Release artifact files, in order, that are published together with the changelog.
 ARTIFACTS = ("DRAFT.md", "SUMMARY.md", "MIGRATION.md")
@@ -126,7 +131,7 @@ def _checked_range_start(root: Path, start: str, endpoint: str) -> str:
     resolved = run_bounded(
         program_command("git", ["rev-parse", "--verify", "--end-of-options", f"{start}^{{commit}}"]),
         cwd=root,
-        timeout=5,
+        timeout=_LOCAL_TIMEOUT,
     )
     if resolved.returncode != 0:
         raise ValueError("completed range start is unresolved")
@@ -134,7 +139,7 @@ def _checked_range_start(root: Path, start: str, endpoint: str) -> str:
     ancestor = run_bounded(
         program_command("git", ["merge-base", "--is-ancestor", "--end-of-options", start_sha, endpoint]),
         cwd=root,
-        timeout=5,
+        timeout=_LOCAL_TIMEOUT,
     )
     if ancestor.returncode != 0:
         raise ValueError("completed range start is not an ancestor of endpoint")
@@ -217,7 +222,9 @@ def _installed_git() -> str:
 
 def _head_sha(root: Path) -> str:
     """Read the exact commit whose release claims may be published."""
-    result = run_bounded(program_command("git", ["rev-parse", "--verify", "HEAD^{commit}"]), cwd=root, timeout=5)
+    result = run_bounded(
+        program_command("git", ["rev-parse", "--verify", "HEAD^{commit}"]), cwd=root, timeout=_LOCAL_TIMEOUT
+    )
     if result.returncode != 0 or not result.stdout.strip():
         raise ValueError("cannot resolve release HEAD")
     return result.stdout.decode("utf-8").strip()
@@ -225,7 +232,9 @@ def _head_sha(root: Path) -> str:
 
 def _branch_ref(root: Path) -> str:
     """Read the active branch without substituting a name for detached HEAD."""
-    result = run_bounded(program_command("git", ["symbolic-ref", "--quiet", "--short", "HEAD"]), cwd=root, timeout=5)
+    result = run_bounded(
+        program_command("git", ["symbolic-ref", "--quiet", "--short", "HEAD"]), cwd=root, timeout=_LOCAL_TIMEOUT
+    )
     if result.returncode != 0 or not result.stdout.strip():
         raise ValueError("cannot resolve release branch")
     return result.stdout.decode("utf-8").strip()
@@ -236,7 +245,7 @@ def _tag_state(root: Path) -> bytes:
     result = run_bounded(
         program_command("git", ["for-each-ref", "--sort=refname", "--format=%(refname) %(objectname)", "refs/tags"]),
         cwd=root,
-        timeout=5,
+        timeout=_LOCAL_TIMEOUT,
     )
     if result.returncode != 0:
         raise ValueError("cannot resolve release tag refs")
@@ -271,7 +280,7 @@ def _shell_path(path: Path) -> str:
     """Print a candidate path that Git Bash can pass between release blocks."""
     if sys.platform != "win32":
         return str(path)
-    converted = run_bounded(program_command("cygpath", ["-u", str(path)]), timeout=5)
+    converted = run_bounded(program_command("cygpath", ["-u", str(path)]), timeout=_LOCAL_TIMEOUT)
     converted.check_returncode()
     return converted.stdout.decode("utf-8").strip()
 
@@ -349,7 +358,7 @@ def begin(
         marker_commit = run_bounded(
             program_command("git", ["merge-base", "--is-ancestor", "--end-of-options", marker_sha, head_sha]),
             cwd=root,
-            timeout=5,
+            timeout=_LOCAL_TIMEOUT,
         )
         if marker_commit.returncode != 0:
             raise ValueError("completed range endpoint is not on gathered HEAD")
@@ -369,7 +378,7 @@ def begin(
         marker_continuity = run_bounded(
             program_command("git", ["merge-base", "--is-ancestor", expected_start, marker_sha or head_sha]),
             cwd=root,
-            timeout=5,
+            timeout=_LOCAL_TIMEOUT,
         )
         if marker_continuity.returncode != 0:
             raise ValueError("completed range endpoint is before saved marker")
@@ -416,19 +425,8 @@ def begin(
     return stage
 
 
-def seal(root: Path, branch: str, stage: Path) -> None:
-    """Seal candidate bytes while the gathered commit, branch, and tags still match."""
-    root = root.resolve()
-    branch = _safe_branch(branch)
-    stage = stage.resolve()
-    if not _is_own_stage(root, stage):
-        raise ValueError("append candidate cannot be sealed")
-    metadata_path = stage / "candidate.json"
-    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-    changelog = metadata.get("changelog")
-    if metadata.get("branch") != branch or not isinstance(changelog, str):
-        raise ValueError("candidate metadata does not match branch")
-    _check_source(root, branch, metadata["head_sha"], metadata["branch_ref"], metadata["tag_state_sha256"])
+def _check_completed_range(root: Path, metadata: dict[str, object]) -> None:
+    """Refuse a candidate whose completed range or release baseline no longer resolves to the staged commits."""
     start_sha = metadata.get("range_start_sha")
     if (
         not isinstance(start_sha, str)
@@ -446,6 +444,22 @@ def seal(root: Path, branch: str, stage: Path) -> None:
         baseline and _checked_range_start(root, start_sha, baseline) != start_sha
     ):
         raise ValueError("candidate completed range baseline changed")
+
+
+def seal(root: Path, branch: str, stage: Path) -> None:
+    """Seal candidate bytes while the gathered commit, branch, and tags still match."""
+    root = root.resolve()
+    branch = _safe_branch(branch)
+    stage = stage.resolve()
+    if not _is_own_stage(root, stage):
+        raise ValueError("append candidate cannot be sealed")
+    metadata_path = stage / "candidate.json"
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    changelog = metadata.get("changelog")
+    if metadata.get("branch") != branch or not isinstance(changelog, str):
+        raise ValueError("candidate metadata does not match branch")
+    _check_source(root, branch, metadata["head_sha"], metadata["branch_ref"], metadata["tag_state_sha256"])
+    _check_completed_range(root, metadata)
     if journal_path(root, metadata["branch_ref"]).exists():
         raise ValueError("append candidate cannot be sealed")
     expected = set(_candidate_paths(metadata))
@@ -476,13 +490,67 @@ def _replace_candidate(root: Path, stage: Path, relative: str) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def _promote(root: Path, branch: str, journal: dict[str, object], require_head: bool = False) -> None:
-    """Finish a journaled promotion or rollback without replacing unknown live bytes."""
-    stage = Path(str(journal["stage"]))
-    if not _is_own_stage(root, stage):
-        raise ValueError("candidate directory outside repository staging area")
-    entries = journal["entries"]
-    marker = state_relative(str(journal["branch_ref"]), "marker")
+@dataclass(frozen=True)
+class _Promotion:
+    """One journaled publication whose journal, candidate and original bytes were checked against each other.
+
+    Attributes:
+        root: Repository root holding the live artifacts.
+        stage: Staging directory with the candidate bytes and the exact originals.
+        branch: Filename-safe branch slug of the run.
+        metadata: Decoded ``candidate.json``.
+        entries: Journal entries in replacement order; the marker, when it changes, is last.
+        marker: Repository-relative path of the release marker.
+        expected: Every destination of the candidate, changed or not.
+        changed: Destinations whose candidate bytes differ from the originals.
+        originals: Digest of each destination before publication, or None for a file that did not exist.
+        sealed: Digest of each candidate file at the truth gate.
+    """
+
+    root: Path
+    stage: Path
+    branch: str
+    metadata: dict[str, object]
+    entries: list[dict[str, str | None]]
+    marker: str
+    expected: set[str]
+    changed: set[str]
+    originals: dict[str, str | None]
+    sealed: dict[str, str | None]
+
+    def check_source(self) -> None:
+        """Refuse a release source that changed after the candidate was gathered."""
+        metadata = self.metadata
+        _check_source(
+            self.root, self.branch, metadata["head_sha"], metadata["branch_ref"], metadata["tag_state_sha256"]
+        )
+
+    def check_live(self, relative: str, digest: str | None) -> None:
+        """Refuse a live artifact whose bytes are not the ones with ``digest``."""
+        if _digest(_checked_path(self.root, relative)) != digest:
+            raise ValueError(f"artifact changed outside append publication: {relative}")
+
+    def check_unchanged_live(self) -> None:
+        """Refuse a foreign edit of any destination this publication leaves as it was."""
+        for relative in self.expected - self.changed:
+            self.check_live(relative, self.originals[relative])
+
+    def check_sealed_candidate(self) -> None:
+        """Refuse candidate bytes that differ from the ones the truth gate sealed."""
+        for relative in self.expected:
+            if _digest(_checked_path(self.stage, relative)) != self.sealed[relative]:
+                raise ValueError(f"candidate changed after truth gate: {relative}")
+
+    def close_journal(self) -> None:
+        """Persist the live inventory, then remove the journal: its absence certifies a finished publication."""
+        _sync_inventory(self.root, [_checked_path(self.root, relative) for relative in self.expected])
+        journal_file = journal_path(self.root, self.metadata["branch_ref"])
+        journal_file.unlink()
+        _sync_directories(_parent_directories(journal_file, self.root))
+
+
+def _check_journal_shape(journal: dict[str, object], entries: object, marker: str) -> None:
+    """Refuse a journal without entries, with an unknown mode, or with the marker anywhere but last."""
     if (
         not isinstance(entries, list)
         or not entries
@@ -494,6 +562,10 @@ def _promote(root: Path, branch: str, journal: dict[str, object], require_head: 
         or journal.get("mode", "promote") not in ("promote", "rollback")
     ):
         raise ValueError("invalid append journal")
+
+
+def _journaled_metadata(stage: Path, branch: str, journal: dict[str, object]) -> dict[str, object]:
+    """Read the candidate metadata and require the journal to describe the same candidate."""
     metadata = json.loads((stage / "candidate.json").read_text(encoding="utf-8"))
     changelog = metadata.get("changelog")
     head_sha = metadata.get("head_sha")
@@ -510,7 +582,11 @@ def _promote(root: Path, branch: str, journal: dict[str, object], require_head: 
         or journal.get("extra_outputs", []) != metadata.get("extra_outputs", [])
     ):
         raise ValueError("append journal does not match candidate metadata")
-    expected = set(_candidate_paths(metadata))
+    return metadata
+
+
+def _checked_originals(stage: Path, metadata: dict[str, object], expected: set[str]) -> dict[str, str | None]:
+    """Return the recorded original digests once every saved original still has its recorded bytes."""
     originals = metadata.get("originals")
     if not isinstance(originals, dict) or set(originals) != expected:
         raise ValueError("candidate artifact inventory changed")
@@ -518,9 +594,13 @@ def _promote(root: Path, branch: str, journal: dict[str, object], require_head: 
         original = _checked_path(stage / "originals", relative)
         if _digest(original) != digest:
             raise ValueError(f"original artifact backup changed: {relative}")
-    sealed = metadata.get("sealed")
-    if not isinstance(sealed, dict) or set(sealed) != expected or journal.get("sealed") != sealed:
-        raise ValueError("append journal does not match truth seal")
+    return originals
+
+
+def _checked_candidates(
+    stage: Path, expected: set[str], originals: dict[str, str | None], sealed: dict[str, str | None]
+) -> dict[str, str | None]:
+    """Return the staged digests once none deletes an artifact or differs from its truth seal."""
     candidates: dict[str, str | None] = {}
     for relative in expected:
         candidate = _digest(_checked_path(stage, relative))
@@ -529,11 +609,18 @@ def _promote(root: Path, branch: str, journal: dict[str, object], require_head: 
         candidates[relative] = candidate
         if candidate != sealed[relative]:
             raise ValueError(f"candidate changed after truth gate: {relative}")
-    changed = {relative for relative in expected if candidates[relative] != originals[relative]}
-    if _checked_path(stage, marker).read_text(encoding="utf-8") != _candidate_marker_sha(metadata) + "\n":
-        raise ValueError("candidate marker does not match completed range endpoint")
+    return candidates
+
+
+def _check_journal_entries(
+    stage: Path,
+    entries: list[dict[str, str | None]],
+    changed: set[str],
+    originals: dict[str, str | None],
+    candidates: dict[str, str | None],
+) -> None:
+    """Require exactly one journal entry, with matching digests, for each artifact the candidate changes."""
     seen: set[str] = set()
-    # Validate the journal before recognizing an already completed live inventory.
     for entry in entries:
         if not isinstance(entry, dict):
             raise ValueError("invalid append journal entry")
@@ -547,92 +634,115 @@ def _promote(root: Path, branch: str, journal: dict[str, object], require_head: 
             raise ValueError(f"candidate changed after validation: {relative}")
     if seen != changed:
         raise ValueError("append journal disagrees with candidate changes")
+
+
+def _validated_promotion(root: Path, branch: str, journal: dict[str, object]) -> _Promotion:
+    """Check the journal, the candidate and the saved originals against each other; touch no live artifact."""
+    stage = Path(str(journal["stage"]))
+    if not _is_own_stage(root, stage):
+        raise ValueError("candidate directory outside repository staging area")
+    entries = journal["entries"]
+    marker = state_relative(str(journal["branch_ref"]), "marker")
+    _check_journal_shape(journal, entries, marker)
+    metadata = _journaled_metadata(stage, branch, journal)
+    expected = set(_candidate_paths(metadata))
+    originals = _checked_originals(stage, metadata, expected)
+    sealed = metadata.get("sealed")
+    if not isinstance(sealed, dict) or set(sealed) != expected or journal.get("sealed") != sealed:
+        raise ValueError("append journal does not match truth seal")
+    candidates = _checked_candidates(stage, expected, originals, sealed)
+    changed = {relative for relative in expected if candidates[relative] != originals[relative]}
+    if _checked_path(stage, marker).read_text(encoding="utf-8") != _candidate_marker_sha(metadata) + "\n":
+        raise ValueError("candidate marker does not match completed range endpoint")
+    _check_journal_entries(stage, entries, changed, originals, candidates)
+    return _Promotion(
+        root=root,
+        stage=stage,
+        branch=branch,
+        metadata=metadata,
+        entries=entries,
+        marker=marker,
+        expected=expected,
+        changed=changed,
+        originals=originals,
+        sealed=sealed,
+    )
+
+
+def _roll_back(promotion: _Promotion) -> None:
+    """Restore only exact candidate bytes; another writer's edit must survive and keep the journal."""
+    root = promotion.root
+    for entry in reversed(promotion.entries):
+        relative = str(entry["path"])
+        live = _checked_path(root, relative)
+        current = _digest(live)
+        if current == entry["old"]:
+            continue
+        if current != entry["new"]:
+            raise ValueError(f"artifact changed outside append publication: {relative}")
+        if entry["old"] is None:
+            live.unlink()
+            _sync_directories(_parent_directories(live, root))
+        else:
+            _replace_candidate(root, promotion.stage / "originals", relative)
+    for relative in promotion.expected:
+        if _digest(_checked_path(root, relative)) != promotion.originals[relative]:
+            raise ValueError(f"artifact changed outside append rollback: {relative}")
+    promotion.close_journal()
+
+
+def _replace_live(promotion: _Promotion, require_head: bool) -> None:
+    """Replace each changed artifact in journal order, rechecking every earlier replacement before the next."""
+    for index, entry in enumerate(promotion.entries):
+        relative = str(entry["path"])
+        # Refuse a staged symlink even when the live file already holds the candidate bytes and is skipped below.
+        _checked_path(promotion.stage, relative)
+        live = _checked_path(promotion.root, relative)
+        # The marker may already have candidate bytes, so source checks cannot depend on replacing it.
+        if require_head:
+            promotion.check_source()
+        # A prior replacement may have been edited while later files were promoted.
+        for prior in promotion.entries[:index]:
+            promotion.check_live(str(prior["path"]), prior["new"])
+        if _digest(live) == entry["new"]:
+            continue
+        promotion.check_live(relative, entry["old"])
+        if relative == promotion.marker:
+            promotion.check_sealed_candidate()
+            promotion.check_unchanged_live()
+            for prior in promotion.entries[:-1]:
+                promotion.check_live(str(prior["path"]), prior["new"])
+        _replace_candidate(promotion.root, promotion.stage, relative)
+
+
+def _promote(root: Path, branch: str, journal: dict[str, object], require_head: bool = False) -> None:
+    """Finish a journaled promotion or rollback without replacing unknown live bytes."""
+    # Validate the journal before recognizing an already completed live inventory.
+    promotion = _validated_promotion(root, branch, journal)
     if journal.get("mode") == "promote" and all(
-        _digest(_checked_path(root, relative)) == sealed[relative] for relative in expected
+        _digest(_checked_path(root, relative)) == promotion.sealed[relative] for relative in promotion.expected
     ):
         # A restored journal after its final unlink already certifies these exact live bytes.
-        _sync_inventory(root, [_checked_path(root, relative) for relative in expected])
-        journal_file = journal_path(root, metadata["branch_ref"])
-        journal_file.unlink()
-        _sync_directories(_parent_directories(journal_file, root))
+        promotion.close_journal()
         return
     if require_head:
         # Incomplete publication chooses durable rollback on drift before foreign-edit preflight.
-        _check_source(root, branch, head_sha, metadata["branch_ref"], metadata["tag_state_sha256"])
-    for entry in entries:
+        promotion.check_source()
+    for entry in promotion.entries:
         relative = str(entry["path"])
-        current = _digest(_checked_path(root, relative))
-        if current not in (entry["old"], entry["new"]):
+        if _digest(_checked_path(root, relative)) not in (entry["old"], entry["new"]):
             raise ValueError(f"artifact changed outside append publication: {relative}")
-    for relative in expected - changed:
-        if _digest(_checked_path(root, relative)) != originals[relative]:
-            raise ValueError(f"artifact changed outside append publication: {relative}")
+    promotion.check_unchanged_live()
     if journal.get("mode") == "rollback":
-        # Restore only exact candidate bytes; another writer's edit must survive and keep the journal.
-        for entry in reversed(entries):
-            relative = str(entry["path"])
-            live = _checked_path(root, relative)
-            current = _digest(live)
-            if current == entry["old"]:
-                continue
-            if current != entry["new"]:
-                raise ValueError(f"artifact changed outside append publication: {relative}")
-            if entry["old"] is None:
-                live.unlink()
-                _sync_directories(_parent_directories(live, root))
-            else:
-                _replace_candidate(root, stage / "originals", relative)
-        for relative in expected:
-            if _digest(_checked_path(root, relative)) != originals[relative]:
-                raise ValueError(f"artifact changed outside append rollback: {relative}")
-        _sync_inventory(root, [_checked_path(root, relative) for relative in expected])
-        journal_file = journal_path(root, metadata["branch_ref"])
-        journal_file.unlink()
-        _sync_directories(_parent_directories(journal_file, root))
+        _roll_back(promotion)
         return
-    for entry in entries:
-        relative = str(entry["path"])
-        candidate = entry["new"]
-        staged = _checked_path(stage, relative)
-        live = _checked_path(root, relative)
-        # The marker may already have candidate bytes, so source checks cannot depend on replacing it.
-        if require_head:
-            _check_source(root, branch, head_sha, metadata["branch_ref"], metadata["tag_state_sha256"])
-        # A prior replacement may have been edited while later files were promoted.
-        for prior in entries:
-            prior_path = str(prior["path"])
-            if prior_path == relative:
-                break
-            if _digest(_checked_path(root, prior_path)) != prior["new"]:
-                raise ValueError(f"artifact changed outside append publication: {prior_path}")
-        if _digest(live) == candidate:
-            continue
-        if _digest(live) != entry["old"]:
-            raise ValueError(f"artifact changed outside append publication: {relative}")
-        if relative == marker:
-            for candidate_path in expected:
-                if _digest(_checked_path(stage, candidate_path)) != sealed[candidate_path]:
-                    raise ValueError(f"candidate changed after truth gate: {candidate_path}")
-            for unchanged in expected - changed:
-                if _digest(_checked_path(root, unchanged)) != originals[unchanged]:
-                    raise ValueError(f"artifact changed outside append publication: {unchanged}")
-            for prior in entries[:-1]:
-                prior_path = str(prior["path"])
-                if _digest(_checked_path(root, prior_path)) != prior["new"]:
-                    raise ValueError(f"artifact changed outside append publication: {prior_path}")
-        _replace_candidate(root, stage, relative)
-    for relative in expected:
-        if _digest(_checked_path(stage, relative)) != sealed[relative]:
-            raise ValueError(f"candidate changed after truth gate: {relative}")
-    for relative in expected:
-        if _digest(_checked_path(root, relative)) != sealed[relative]:
-            raise ValueError(f"artifact changed outside append publication: {relative}")
+    _replace_live(promotion, require_head)
+    promotion.check_sealed_candidate()
+    for relative in promotion.expected:
+        promotion.check_live(relative, promotion.sealed[relative])
     if require_head:
-        _check_source(root, branch, head_sha, metadata["branch_ref"], metadata["tag_state_sha256"])
-    _sync_inventory(root, [_checked_path(root, relative) for relative in expected])
-    journal_file = journal_path(root, metadata["branch_ref"])
-    journal_file.unlink()
-    _sync_directories(_parent_directories(journal_file, root))
+        promotion.check_source()
+    promotion.close_journal()
 
 
 def _finish(root: Path, branch: str, journal: dict[str, object]) -> None:
@@ -685,19 +795,7 @@ def publish(root: Path, branch: str, stage: Path) -> None:
         if marker_file.read_text(encoding="utf-8").strip() != metadata["start_sha"]:
             raise ValueError("saved marker changed after release gather")
     _check_source(root, branch, head_sha, metadata["branch_ref"], metadata["tag_state_sha256"])
-    start_sha = metadata.get("range_start_sha")
-    if (
-        not isinstance(start_sha, str)
-        or _checked_range_start(root, start_sha, _candidate_marker_sha(metadata)) != start_sha
-    ):
-        raise ValueError("candidate completed range start changed")
-    baseline = _current_marker_baseline(
-        root, metadata["branch_ref"], head_sha, _candidate_marker_sha(metadata), metadata.get("last_tag", "")
-    )
-    if baseline != metadata.get("baseline_sha") or (
-        baseline and _checked_range_start(root, start_sha, baseline) != start_sha
-    ):
-        raise ValueError("candidate completed range baseline changed")
+    _check_completed_range(root, metadata)
     marker = state_relative(metadata["branch_ref"], "marker")
     if _digest(_checked_path(root, marker)) != metadata["originals"][marker]:
         raise ValueError("saved marker changed after release gather")
@@ -812,7 +910,7 @@ def main(argv: list[str] | None = None) -> int:
             publish(root, args.branch, Path(args.stage))
         else:
             recover(root, args.branch)
-    except (OSError, ValueError, KeyError, json.JSONDecodeError) as error:
+    except (OSError, ValueError, KeyError, json.JSONDecodeError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Error: {error}\n")
     return 0
 
