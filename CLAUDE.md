@@ -120,6 +120,10 @@ Claude recipe commands retain `python` identities used by allow rules and bluepr
 
 - Guards: `tests/test_hook_interpreter_fallback.py` and `plugins/codex-rig/tests/packaging/install/test_sync_codex.py`. Extend them when adding a launch layer.
 
+## Documentation Writing
+
+Before writing or restructuring a human-facing page (READMEs, `docs/`, `DEVELOPMENT.md`, `CONTRIBUTING.md`), read [DOCS-STYLE.md](DOCS-STYLE.md); its rules bind.
+
 ## Memory Policy
 
 Nothing to auto-memory (`~/.claude/projects/.../memory/`). Learnings → skills, agents, rules, plugin files (versioned, distributed with plugin).

@@ -27,13 +27,18 @@ The scripts accept Python 3.10+ source syntax. The packaged runtime itself still
 
 ### `build_package.py`
 
-Builds a package from the tracked plugin payload. It reads name and version from `.claude-plugin/plugin.json`, includes both runtime manifests, both six-skill rosters, hooks, `bin/`, `scripts/`, and required product documents, and writes a `package-manifest.json` with stable ordering, SHA-256 bytes, and executable-mode metadata. Tests and caches are excluded. Untracked files under included directories are not silently added to the payload.
+- Builds a package from the tracked plugin payload.
+- It reads name and version from `.claude-plugin/plugin.json`, includes both runtime manifests, both six-skill rosters, hooks, `bin/`, `scripts/`, and required product documents, and writes a `package-manifest.json` with stable ordering, SHA-256 bytes, and executable-mode metadata.
+- Tests and caches are excluded.
+- Untracked files under included directories are not silently added to the payload.
 
 ```text
 python build_package.py --out DIR [--check] [--mode-map PATH]
 ```
 
-`--check` rebuilds and compares package bytes and executable modes. `--mode-map` supplies the authoritative `{relative_posix_path: bool}` executable map when building from a disposable source copy. Exit `0` means success, `1` a determinism or mode mismatch, and `2` usage or payload-closure failure.
+- `--check` rebuilds and compares package bytes and executable modes.
+- `--mode-map` supplies the authoritative `{relative_posix_path: bool}` executable map when building from a disposable source copy.
+- Exit `0` means success, `1` a determinism or mode mismatch, and `2` usage or payload-closure failure.
 
 The deterministic manifest records stable relative POSIX paths, SHA-256 content hashes, and executable-mode metadata. A clean `--check` therefore proves byte and mode reproducibility for the selected source tree; it does not prove that a native marketplace CLI is available or that a model can use the installed skills correctly.
 
@@ -54,7 +59,9 @@ Validation is fail-closed for extra files, missing manifest entries, symlinks, c
 
 ## 🧪 Install probes
 
-The probes are optional release-acceptance checks. They require the corresponding native CLI and use disposable configuration and source locations; they do not modify a user's normal plugin home. A missing native CLI is reported as a prerequisite limitation, not as evidence that the package is broken.
+- The probes are optional release-acceptance checks.
+- They require the corresponding native CLI and use disposable configuration and source locations; they do not modify a user's normal plugin home.
+- A missing native CLI is reported as a prerequisite limitation, not as evidence that the package is broken.
 
 ### `probe_claude_install.py`
 
@@ -78,18 +85,31 @@ Exit meanings match the Claude probe. The probe verifies the Codex skill source 
 
 ### `_probe_runtime.py`
 
-Shared implementation for the two probes. It stages source, captures executable modes from the real tracked tree, builds the candidate, deletes the source copy, scrubs `PYTHONPATH`, plugin-root variables, and `CODEMAP_*` variables except a controlled interpreter override, and verifies `doctor`, `index`, and `query` through the installed launcher. Import it from a probe; it has no standalone CLI.
+- Shared implementation for the two probes.
+- It stages source, captures executable modes from the real tracked tree, builds the candidate, deletes the source copy, scrubs `PYTHONPATH`, plugin-root variables, and `CODEMAP_*` variables except a controlled interpreter override, and verifies `doctor`, `index`, and `query` through the installed launcher.
+- Import it from a probe; it has no standalone CLI.
 
 </details>
 
 <details>
 <summary><strong>Builder and validator closure details</strong></summary>
 
-`build_package.py` derives its payload from the Git-tracked plugin set. The include roots are the two runtime manifests, `bin/`, `scripts/`, both six-skill rosters, hooks, and the required product documents. It reads name/version from `.claude-plugin/plugin.json`; it does not infer identity from a directory name or include tests, caches, source-checkout metadata, or untracked files. The optional `--mode-map PATH` is the authoritative `{relative_posix_path: executable}` map when a disposable source copy has no trustworthy Git index.
+`build_package.py` derives its payload from the Git-tracked plugin set.
 
-The manifest is deterministic: paths are relative POSIX paths, entries are stable-sorted, file bytes are LF-stable where generated, hashes are SHA-256, executable mode is explicit, and timestamps are absent. `--check` compares both bytes and executable flags against a fresh rebuild. A clean check proves reproducible packaging for the selected source tree; it does not prove marketplace installation or runtime/model behavior.
+- The include roots are the two runtime manifests, `bin/`, `scripts/`, both six-skill rosters, hooks, and the required product documents.
+- It reads name/version from `.claude-plugin/plugin.json`; it does not infer identity from a directory name or include tests, caches, source-checkout metadata, or untracked files.
+- The optional `--mode-map PATH` is the authoritative `{relative_posix_path: executable}` map when a disposable source copy has no trustworthy Git index.
 
-`validate_package.py` is fail-closed. It checks manifest inventory and hashes, extra files, absolute/parent-escaping paths, symlinks, case-fold collisions, source/home/secret-byte leaks, required manifests and documents, Claude/Codex roster parity and closure, hook references, and executable modes where the host exposes them. It reports named findings rather than repairing a package. Run it after every build and before a release candidate is handed to a native install probe.
+The manifest is deterministic: paths are relative POSIX paths, entries are stable-sorted, file bytes are LF-stable where generated, hashes are SHA-256, executable mode is explicit, and timestamps are absent.
+
+- `--check` compares both bytes and executable flags against a fresh rebuild.
+- A clean check proves reproducible packaging for the selected source tree; it does not prove marketplace installation or runtime/model behavior.
+
+`validate_package.py` is fail-closed.
+
+- It checks manifest inventory and hashes, extra files, absolute/parent-escaping paths, symlinks, case-fold collisions, source/home/secret-byte leaks, required manifests and documents, Claude/Codex roster parity and closure, hook references, and executable modes where the host exposes them.
+- It reports named findings rather than repairing a package.
+- Run it after every build and before a release candidate is handed to a native install probe.
 
 The pair intentionally keeps release decisions outside these scripts: neither builds a remote marketplace, publishes an artifact, pushes Git, approves an integration plan, nor deletes a user installation. The release workflow owns those actions.
 
@@ -98,11 +118,18 @@ The pair intentionally keeps release decisions outside these scripts: neither bu
 <details>
 <summary><strong>Install-probe source independence and reports</strong></summary>
 
-Each install probe builds from a disposable source copy and preserves the real tracked executable-mode map. It registers a local marketplace using the native runtime CLI, verifies the installed manifest and runtime-specific six-skill source, deletes the disposable source, scrubs `PYTHONPATH`, plugin-root variables, and `CODEMAP_*` variables except a controlled interpreter override, then runs `doctor`, `index`, and `query` through the installed launcher bytes. This proves the candidate does not accidentally import from the checkout; it does not prove an external marketplace or model session.
+Each install probe builds from a disposable source copy and preserves the real tracked executable-mode map.
 
-`probe_claude_install.py [--report PATH]` uses a disposable `CLAUDE_CONFIG_DIR`, checks the Claude manifest and `claude-skills/` roster, and reports missing native `claude` CLI as a prerequisite limitation. `probe_codex_install.py [--report PATH]` uses a disposable `CODEX_HOME`, checks the Codex object-form marketplace manifest and `codex-skills/` roster, and reports missing native `codex` CLI similarly. Both return 0 for source-independent runtime proof, 1 for a probe-detected failure, and 2 for a named prerequisite or usage failure.
+- It registers a local marketplace using the native runtime CLI, verifies the installed manifest and runtime-specific six-skill source, deletes the disposable source, scrubs `PYTHONPATH`, plugin-root variables, and `CODEMAP_*` variables except a controlled interpreter override, then runs `doctor`, `index`, and `query` through the installed launcher bytes.
+- This proves the candidate does not accidentally import from the checkout; it does not prove an external marketplace or model session.
+- `probe_claude_install.py [--report PATH]` uses a disposable `CLAUDE_CONFIG_DIR`, checks the Claude manifest and `claude-skills/` roster, and reports missing native `claude` CLI as a prerequisite limitation.
+- `probe_codex_install.py [--report PATH]` uses a disposable `CODEX_HOME`, checks the Codex object-form marketplace manifest and `codex-skills/` roster, and reports missing native `codex` CLI similarly.
+- Both return 0 for source-independent runtime proof, 1 for a probe-detected failure, and 2 for a named prerequisite or usage failure.
 
-`_probe_runtime.py` is import-only. Its supported helpers are `stage_disposable_source`, `write_real_mode_map`, `build_from_checkout`, and `runtime_proof`; changing staging, mode-map, scrubbed environment, or launcher selection requires running both probes. A non-executable launcher is a probe failure, not a reason to fall back to the Python entrypoint.
+`_probe_runtime.py` is import-only.
+
+- Its supported helpers are `stage_disposable_source`, `write_real_mode_map`, `build_from_checkout`, and `runtime_proof`; changing staging, mode-map, scrubbed environment, or launcher selection requires running both probes.
+- A non-executable launcher is a probe failure, not a reason to fall back to the Python entrypoint.
 
 </details>
 
@@ -122,4 +149,6 @@ Compatibility shim for code that historically imported the bare `codemap_py_cli`
 
 ## 🧭 Maintainer boundaries
 
-These scripts do not publish releases, push Git, mutate a remote marketplace, or approve integration plans. They build and inspect local artifacts; release policy and remote publication remain in the human release workflow. Keep examples pointed at explicit scratch directories and use the host's temporary-directory facilities rather than hard-coded platform paths.
+- These scripts do not publish releases, push Git, mutate a remote marketplace, or approve integration plans.
+- They build and inspect local artifacts; release policy and remote publication remain in the human release workflow.
+- Keep examples pointed at explicit scratch directories and use the host's temporary-directory facilities rather than hard-coded platform paths.

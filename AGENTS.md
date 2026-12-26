@@ -94,6 +94,10 @@ This repository supports Linux, macOS, and native Windows, so the shipped multi-
 - A Windows CI failure is fixed for its whole class: search every other use of the same construct, add a test that forces the Windows branch on every host, and call the fix unproven until the Windows legs pass — local runs and a green macOS leg do not exercise it.
 - A fixture or test over 10 s on a Windows leg is optimized (one build per run shared across xdist workers, fewer spawned processes), not given a longer deadline.
 
+## Documentation Writing
+
+Before writing or restructuring a human-facing page (READMEs, `docs/`, `DEVELOPMENT.md`, `CONTRIBUTING.md`), read [DOCS-STYLE.md](DOCS-STYLE.md); its rules bind.
+
 ## Project Workflow
 
 - Python minimum: 3.10. The repository root is an environment anchor, not an installable package.

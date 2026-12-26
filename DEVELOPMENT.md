@@ -4,32 +4,33 @@ Technical detail for contributors and agents working on AI-Rig itself. User-faci
 
 ## Installed-all surface
 
-**Claude Code (all seven plugins installed)**
+**Claude Code (all eight plugins installed)**
 
 - 16 agents: Foundry (10), OSS (4), Research (2).
-- 49 skills: Foundry (11), OSS (5), Develop (7), Research (10), Codemap-py (6), bridge_CC-Codex (7), colab-session (3).
-- 16 namespaced rules: 13 Foundry rules plus one quality-gates rule for each companion that ships rules.
+- 52 skills: Foundry (11), OSS (5), Develop (7), Research (10), Codemap-py (6), bridge_CC-Codex (7), colab-session (3), jobs-runner (3).
+- 20 namespaced rules: 17 Foundry rules plus one quality-gates rule for each companion that ships rules.
 - Host hooks; exact active-module counts are maintained in the [Claude guide](.claude/README.md).
 
 **Codex**
 
 - Codex Rig: 16 skills (15 workflows and 1 lifecycle manager), 15 role cards, shared gates, calibration, and one optional read-only health hook.
-- Codemap-py: six skills, no Codex hook manifest.
+- Codemap-py: six skills and a Codex hook manifest.
 - bridge_CC-Codex: four Codex-side skills and the reverse MCP transport.
 - colab-session: three skills.
+- jobs-runner: three skills.
 
 **OpenCode**
 
-- OpenCode Rig: eleven skills, seven evidence tools, and seven installed role agents as a TypeScript npm package.
+- OpenCode Rig: eleven skills, twelve tools, and eight installed role agents as a TypeScript npm package.
 
 ## Runtime distribution and trust boundaries
 
-| Runtime         | Source inventory                                                                                     | Distribution and trust boundary                                                                                                                                                       |
-| --------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude Code     | Seven peer plugins: Foundry, OSS, Develop, Research, Codemap-py, bridge_CC-Codex, and colab-session. | Marketplace packages expose plugin-loader agents, skills, hooks, and `CLAUDE.md`; setup projects only documented rules/settings and does not install credentials or remote authority. |
-| Codex           | Codex Rig plus optional Codemap-py, bridge_CC-Codex, and colab-session.                              | Marketplace packages expose namespaced skills and role cards; blank-agent injection or inline fallback is disclosed, while persistent named-agent selection remains unverified.       |
-| OpenCode        | OpenCode Rig, one npm package with tools, skills, and installed role agents.                         | npm installs versioned TypeScript bytes; `opencode-rig init` writes role agents into the user or project config, and the permission hook only escalates an already-configured answer. |
-| Source checkout | `plugins/` is the source of truth; `.claude/` and `.codex/` are host guides/configuration.           | Direct marketplace install uses published bytes; `Makefile` is a deliberate restore path that consumes the pushed remote and may project selected local policy.                       |
+| Runtime         | Source inventory                                                                                                  | Distribution and trust boundary                                                                                                                                                       |
+| --------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code     | Eight peer plugins: Foundry, OSS, Develop, Research, Codemap-py, bridge_CC-Codex, colab-session, and jobs-runner. | Marketplace packages expose plugin-loader agents, skills, hooks, and `CLAUDE.md`; setup projects only documented rules/settings and does not install credentials or remote authority. |
+| Codex           | Codex Rig plus optional Codemap-py, bridge_CC-Codex, colab-session, and jobs-runner.                              | Marketplace packages expose namespaced skills and role cards; blank-agent injection or inline fallback is disclosed, while persistent named-agent selection remains unverified.       |
+| OpenCode        | OpenCode Rig, one npm package with tools, skills, and installed role agents.                                      | npm installs versioned TypeScript bytes; `opencode-rig init` writes role agents into the user or project config, and the permission hook only escalates an already-configured answer. |
+| Source checkout | `plugins/` is the source of truth; `.claude/` and `.codex/` are host guides/configuration.                        | Direct marketplace install uses published bytes; `Makefile` is a deliberate restore path that consumes the pushed remote and may project selected local policy.                       |
 
 **Design principle:** make uncertainty, ownership, evidence, and recovery visible while keeping packages independently installable.
 
@@ -65,7 +66,11 @@ make sync-codex APPROVE_CLAUDE_CONSENT=1 # also approve standing Claude transfer
 
 ## Layout and local development
 
-Codemap-py is the shared structural product, not a runtime dependency that silently changes either host. Claude Code loads each plugin's manifest, agents, skills, hooks, and instructions from its marketplace cache. Codex loads Codex Rig's skills and role cards from its package and leaves `.codex/config.toml` and global instructions untouched. OpenCode Rig loads from its repository package specifier, registered globally by `make sync-opencode` or by the checked-in `opencode.jsonc`.
+Codemap-py is the shared structural product, not a runtime dependency that silently changes either host. Each host loads packages its own way:
+
+- **Claude Code** loads each plugin's manifest, agents, skills, hooks, and instructions from its marketplace cache.
+- **Codex** loads Codex Rig's skills and role cards from its package and leaves `.codex/config.toml` and global instructions untouched.
+- **OpenCode Rig** loads from its repository package specifier, registered globally by `make sync-opencode` or by the checked-in `opencode.jsonc`.
 
 ```text
 AI-Rig/

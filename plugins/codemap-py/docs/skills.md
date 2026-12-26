@@ -14,8 +14,6 @@ The six skills, their purposes and how both runtimes expose them. Each skill doe
 | Codex | `$codemap-py:<skill>` |
 | Contract | [`shared/capability-contract.md`](../shared/capability-contract.md) |
 
-Both runtimes expose these names:
-
 The skill table lives in the [README](../README.md#skills); both runtimes expose the same six names.
 
 Claude uses `/codemap-py:<skill>`. Codex uses `$codemap-py:<skill>`.

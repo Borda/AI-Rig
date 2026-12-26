@@ -294,4 +294,6 @@ This plugin is distributed under the Apache License, Version 2.0; see [LICENSE](
 
 See [offline usage audit](docs/operations.md#offline-usage-audit).
 
-Private accounting records retain ordered executed attempts, provider-reported model identities, the plugin version and a cached runtime-file digest. Public envelopes retain final-attempt usage. Both host skill sets now require bounded task scope and parent-prepared verification dependencies when needed, reusing existing evidence without expanding child permissions.
+Private accounting records retain ordered executed attempts, provider-reported model identities, the plugin version and a cached runtime-file digest. Public envelopes retain final-attempt usage.
+
+Both host skill sets now require bounded task scope and parent-prepared verification dependencies when needed, reusing existing evidence without expanding child permissions.

@@ -2,7 +2,7 @@
 
 [📖 AI-Rig README](../../README.md)
 
-One section per package (all nine): the problem it solves, what you get and when to pick it. If you're new here, read the headings, pick the one that matches a job you have this week, and install just that package.
+One section per package (all ten): the problem it solves, what you get and when to pick it. If you're new here, read the headings, pick the one that matches a job you have this week, and install just that package.
 
 ## 🎯 What each plugin solves
 
@@ -10,7 +10,9 @@ One section per package (all nine): the problem it solves, what you get and when
 
 Foundry addresses workflow and configuration drift. Its named agents separate architecture, implementation, testing, documentation, performance, research, and configuration review; its audit and calibration skills make routing gaps and stale instructions visible.
 
-Install it when you want the full Claude specialist roster, as a starting setup to adapt. Companion plugins can fall back to general-purpose role prompts when Foundry is absent, but those fallbacks are less specialized. Calibration is a synthetic instruction-quality signal, not a guarantee of production correctness. [Read the Foundry reference.](../../plugins/cc_foundry/README.md)
+Install it when you want the full Claude specialist roster, as a starting setup to adapt. Companion plugins can fall back to general-purpose role prompts when Foundry is absent, but those fallbacks are less specialized.
+
+Calibration is a synthetic instruction-quality signal, not a guarantee of production correctness. [Read the Foundry reference.](../../plugins/cc_foundry/README.md)
 
 ### 🌱 OSS: keep contributor and release work traceable
 
@@ -40,7 +42,13 @@ The index is static AST evidence. Dynamic dispatch, callbacks, string imports, i
 
 Codex Rig provides investigation, development, review, remediation, research, optimization, release-readiness, management, audit, calibration, sync, and Kaggle workflows that share gate and artifact contracts. Specialist role cards can be injected into runtime blank agents when that route exists; otherwise the parent performs a disclosed inline pass.
 
-The plugin does not claim persistent named-agent registration or silently enable network access. By default it changes no remote GitHub state. The one exception is publication: after a remediation run that committed in a worktree, Codex shows the exact commit, repository and PR branch and pushes only after you answer **Approve**; a changed commit needs a new approval. Direct plugin installation also leaves global and project instructions unchanged. [Read the Codex Rig reference.](../../plugins/codex-rig/README.md) · [PR review and publication](../../plugins/codex-rig/docs/pr-review.md)
+What it does not do on its own:
+
+- It does not claim persistent named-agent registration or silently enable network access.
+- By default it changes no remote GitHub state. The one exception is publication: after a remediation run that committed in a worktree, Codex shows the exact commit, repository and PR branch and pushes only after you answer **Approve**; a changed commit needs a new approval.
+- Direct plugin installation also leaves global and project instructions unchanged.
+
+[Read the Codex Rig reference.](../../plugins/codex-rig/README.md) · [PR review and publication](../../plugins/codex-rig/docs/pr-review.md)
 
 ### ⚡ OpenCode Rig: keep OpenCode delivery evidence-first
 
@@ -77,3 +85,14 @@ Colab Session runs a task on Google Colab when it needs a CUDA GPU or a TPU that
 [Read the Colab Session reference.](../../plugins/colab-session/README.md)
 
 See also: [AI-Rig — practical workflow sequences](workflows.md) · [AI-Rig — how the packages compose](architecture.md) · [AI-Rig — artifacts, evidence and current boundaries](artifacts.md) · [AI-Rig — checkout, upgrade, removal and troubleshooting](maintenance.md)
+
+### 🧮 jobs-runner: run one job on rented compute
+
+jobs-runner runs one bounded GPU or CPU job on Modal, RunPod or Vast.ai from your own machine. It prices the job, asks you before anything is rented, runs your bash command, saves its output and removes what it rented.
+
+- **Account and cost.** You need your own account with at least one provider, and that provider bills what runs. Create keys and sign in yourself, in your own terminal; your agent never needs to see a key.
+- **Needs.** [uv](https://docs.astral.sh/uv/getting-started/installation/) for Modal and Vast.ai, `runpodctl` for RunPod, Python 3.10 or newer, and Node.js for the session hooks and the secret guard. `/jobs-runner:setup` names what is missing.
+- **Before you close the machine.** Ending a session only starts removal as a background attempt, so run `status`; `cleanup` removes everything the plugin rented.
+- **Skip it** when you want a held runtime on Google Colab; use Colab Session.
+
+[Read the jobs-runner reference.](../../plugins/jobs-runner/README.md)

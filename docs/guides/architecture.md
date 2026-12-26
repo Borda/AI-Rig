@@ -73,7 +73,13 @@ Keep scope and evidence artifacts for the next session; this is not an unattende
 
 External add-ons are not hidden installation prerequisites. The owning plugin README is authoritative for flags, supported versions, and recovery.
 
-RTK is an output-compression convenience for supported shell commands, not a correctness gate or a replacement for Claude's native file tools. Claude's hook routes only `git status`; Codex's repository policy routes only a long-form `git status` explicitly, because the current Codex path does not rewrite commands in place, and OpenCode routes nothing. Every other command runs raw because rtk cuts or reshapes its output.
+RTK is an output-compression convenience for supported shell commands, not a correctness gate or a replacement for Claude's native file tools. What each host routes through it:
+
+- **Claude**: the hook routes only `git status`.
+- **Codex**: the repository policy routes only a long-form `git status` explicitly, because the current Codex path does not rewrite commands in place.
+- **OpenCode**: routes nothing.
+
+Every other command runs raw because rtk cuts or reshapes its output.
 
 </details>
 

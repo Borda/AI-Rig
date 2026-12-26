@@ -74,7 +74,11 @@ The first two lines cover a first install, where `~/.claude/settings.json` may n
 
 #### "Contains expansion" permission prompt
 
-- Claude Code may show a "Contains expansion" permission prompt when running Codemap skill or mode shell blocks: their root-resolving prologue, `PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT`, uses command substitution. Loaded modes pass through `render_plugin_root.py` so the bootstrap token names the validated owning install. Codemap-py's hooks are Python-only by design; it ships no Node `PreToolUse` allow-dispatch or blueprint auto-allow hook. Standalone Codemap calls therefore retain normal permission handling, and prefix allow rules do not bypass this gate. See the permissions guide's ["Contains expansion" gate](../../cc_foundry/permissions-guide.md#known-limitation--contains-expansion-gate-on-).
+- Claude Code may show a "Contains expansion" permission prompt when running Codemap skill or mode shell blocks: their root-resolving prologue, `PLUGIN_ROOT=$(python "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name codemap-py) || exit $?; export PLUGIN_ROOT`, uses command substitution.
+- Loaded modes pass through `render_plugin_root.py` so the bootstrap token names the validated owning install.
+- Codemap-py's hooks are Python-only by design; it ships no Node `PreToolUse` allow-dispatch or blueprint auto-allow hook.
+- Standalone Codemap calls therefore retain normal permission handling, and prefix allow rules do not bypass this gate.
+- See the permissions guide's ["Contains expansion" gate](../../cc_foundry/permissions-guide.md#known-limitation--contains-expansion-gate-on-).
 
 <a id="-compatibility-and-exit-codes"></a>
 

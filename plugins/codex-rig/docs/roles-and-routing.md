@@ -21,9 +21,17 @@ The canonical policy is [`shared/specialist-orchestration.md`](../shared/special
 5. If no safe subagent route exists, it performs inline role pass and reports that independence is false.
 6. The parent reconciles outputs, inspects executable evidence, and owns final acceptance.
 
+Rules that bound that route:
+
 - Passing only role name or path is not role injection. A task name records provenance only; it does not select custom profile.
-- General role fallback is permitted for route absence or rejection before substantive work. Code Review also permits its existing separate parent-sequential fallback after substantive specialist evidence is rejected: preserve that evidence as unaccepted and perform fresh parent inspection. Neither route permits fallback merely because a specialist disagreed or found a problem.
-- For every routed pass, Codex Rig records role ID, card hash, attempted and selected routes, fallback reason, observable model/effort, requested and observed controls, independence, nesting depth, and material fidelity limits.
+- General role fallback is permitted for route absence or rejection before substantive work.
+  - Code Review also permits its existing separate parent-sequential fallback after substantive specialist evidence is rejected: preserve that evidence as unaccepted and perform fresh parent inspection.
+  - Neither route permits fallback merely because a specialist disagreed or found a problem.
+- For every routed pass, Codex Rig records:
+  - role ID and card hash;
+  - attempted and selected routes, and fallback reason;
+  - observable model/effort, requested and observed controls;
+  - independence, nesting depth, and material fidelity limits.
 - Read-only specialists return findings or executable probe requests; the parent saves responses and owns authorized scratch execution. Review and investigation do not grant source-edit authority.
 - Typical high-value splits are implementation versus tests, architecture versus migration docs, or CI diagnosis versus static analysis.
 - Use delegation only when two or more disjoint workstreams can proceed without duplicating same context. Narrow work stays in parent when handoff cost would exceed its value.
@@ -55,7 +63,9 @@ The package covers capabilities Codex can currently install and verify. It inclu
 - **Commit grouping:** With an explicit topic-commit choice and disjoint work buckets, each worker prepares one local commit after targeted checks. The parent verifies the integrated commits with the configured full suite before advancing the local branch. All-at-once mode can use parallel patch workers and creates one final parent commit.
 - **Measured speedups:** two matched live pairs measured `1.6091x` and `1.0791x` with token multipliers `1.0024x` and `0.9976x`. These are workload-specific observations, not guarantee.
 
-The split schema, approval allowlist, synchronization gates, runtime evidence, fallback, and promotion lifecycle are defined in the [parallel execution diagram](../assets/images/parallel-execution-architecture.svg). See the [canonical G0–G8 execution flow](../assets/images/parallel-execution-architecture.svg) for forked dispatch and synchronization chart.
+The split schema, approval allowlist, synchronization gates, runtime evidence, fallback, and promotion lifecycle are defined in the [parallel execution diagram](../assets/images/parallel-execution-architecture.svg).
+
+See the [canonical G0–G8 execution flow](../assets/images/parallel-execution-architecture.svg) for forked dispatch and synchronization chart.
 
 **Parallel execution architecture — animated G0–G8 flow with approvals, tiers and failure modes**
 
@@ -117,7 +127,9 @@ Operator rollback is deliberately procedural:
 | Dependency | None at runtime; absence falls back to bounded file inspection |
 | Artifact | `codemap-context.json` |
 
-`challenge-resolve`, `implement`, `investigate`, and `optimize` select a route and probe the [codemap-py](../../codemap-py/README.md) plugin once at a bounded decision point via `shared/codemap_adapter.py`, then persist the result in the run artifact; specialists consume that artifact first.
+`challenge-resolve`, `implement`, `investigate`, and `optimize` select a route and probe the [codemap-py](../../codemap-py/README.md) plugin once at a bounded decision point via `shared/codemap_adapter.py`, then persist the result in the run artifact.
+
+Specialists consume that artifact first.
 
 - `code-review`, `code-remediate`, and `implement` must run the probe whenever changed or target files include Python, so every such run records why structural evidence was present or absent.
 - Specialists may add at most three targeted follow-up queries each.

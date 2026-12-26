@@ -27,15 +27,43 @@ opencode plugin add 'github:Borda/AI-Rig#main::path:plugins/opencode-rig'
 node plugins/opencode-rig/bin/opencode-rig.mjs init   # or the path inside your clone
 ```
 
-A branch specifier follows `main`; replace it with a full commit hash when the install must stay pinned. `opencode plugin add` is idempotent and writes the package specifier into `~/.config/opencode/opencode.json`, so an already-recorded specifier is never re-resolved: run `opencode plugin update '<specifier>'` (or `make sync-opencode`) to move the cached package to the branch head. The target is the configured specifier, not the package name; bare `opencode plugin update` refreshes every outdated plugin. It caches the package for loading but does not link this package's CLI on `PATH`, so run `init` through `npx` for a published version or the checked-out script otherwise.
+A branch specifier follows `main`; replace it with a full commit hash when the install must stay pinned.
 
-`init` writes the eight `rig-*` role agents that OpenCode cannot register from a plugin package; they land in `~/.config/opencode/agents/`, or in `.opencode/agents/` with `--project`. It also merges the shipped permission rules into your OpenCode configuration: `~/.config/opencode/opencode.jsonc` when that file exists, otherwise an existing `opencode.json` beside it, otherwise a new `opencode.jsonc` — and with `--project` the `opencode.jsonc` or `opencode.json` at the Git root, falling back to the current directory outside Git. A card the package itself revised is reported `STALE` and refreshed automatically, because the stamp records the digest it was installed with. Add `--upgrade` to replace a stamped agent you edited locally; without it, `init` and `check` stop on a locally edited file and never overwrite it. Add `--prune-extra` to remove a stamped card this package no longer ships: it is deleted only while its body still matches the stamp, an edited card is reported `KEEP` and left alone, and `check` never deletes.
+`opencode plugin add` is idempotent and writes the package specifier into `~/.config/opencode/opencode.json`, so an already-recorded specifier is never re-resolved: run `opencode plugin update '<specifier>'` (or `make sync-opencode`) to move the cached package to the branch head. The target is the configured specifier, not the package name; bare `opencode plugin update` refreshes every outdated plugin. It caches the package for loading but does not link this package's CLI on `PATH`, so run `init` through `npx` for a published version or the checked-out script otherwise.
 
-`opencode-rig setup` is the recommended command, and `init` is its alias. Besides the agents and rules above, it writes the global instructions into `~/.config/opencode/AGENTS.md` as a digest-stamped managed block with the shipped delivery principles and OpenCode's commit attribution and worktree placement rules. OpenCode reads that file instead of `~/.claude/CLAUDE.md`, so setup skips creation while your Claude global instructions exist unless you pass `--adopt-claude-instructions` to copy them in. A new global file is created owner-only. `remove` deletes it only when its installed file identity and exact bytes still match. It keeps a byte-identical replacement and leaves an older, unverified file in place when removal would otherwise empty it. `setup --agents-only` installs or verifies just the role agents. `OPENCODE_RIG_HOME` is a test-only seam that relocates the home directory and fails closed when it points at a directory that does not exist.
+### What `init` writes
 
-Setup and removal reject detected destination symlinks, hard-linked files they would mutate, and changes to a file they are preparing to rewrite or remove. Atomic rewrites replace the inode and preserve the mode and POSIX owner and group when supported. Node has no portable API to enumerate and copy file-specific ACLs or extended attributes, so those can be lost. Node's path-based file operations can resolve a different destination if an ancestor directory is swapped for a symlink after validation. A file edit, replacement or new hard link made after the last check can also race the final rename or unlink, because those operations cannot be made conditional on the checked file's identity and contents.
+- **Role agents.** `init` writes the eight `rig-*` role agents that OpenCode cannot register from a plugin package; they land in `~/.config/opencode/agents/`, or in `.opencode/agents/` with `--project`.
 
-The recommended registration is already checked in at the repository root as [`opencode.jsonc`](../../../opencode.jsonc), and `make sync-opencode` performs the global registration, refreshes the cached package to the GitHub head, verifies the installed version against it, then runs the agent-only install and the full `setup` from pushed state. Set `OPENCODE_ADOPT_CLAUDE_INSTRUCTIONS=1` on that command when a global Claude instructions file should be copied in rather than refused.
+- **Permission rules.** It also merges the shipped permission rules into your OpenCode configuration: `~/.config/opencode/opencode.jsonc` when that file exists, otherwise an existing `opencode.json` beside it, otherwise a new `opencode.jsonc` — and with `--project` the `opencode.jsonc` or `opencode.json` at the Git root, falling back to the current directory outside Git.
+
+A card the package itself revised is reported `STALE` and refreshed automatically, because the stamp records the digest it was installed with.
+
+- Add `--upgrade` to replace a stamped agent you edited locally; without it, `init` and `check` stop on a locally edited file and never overwrite it.
+- Add `--prune-extra` to remove a stamped card this package no longer ships: it is deleted only while its body still matches the stamp, an edited card is reported `KEEP` and left alone, and `check` never deletes.
+
+`opencode-rig setup` is the recommended command, and `init` is its alias.
+
+Besides the agents and rules above, it writes the global instructions into `~/.config/opencode/AGENTS.md` as a digest-stamped managed block with the shipped delivery principles and OpenCode's commit attribution and worktree placement rules.
+
+- OpenCode reads that file instead of `~/.claude/CLAUDE.md`, so setup skips creation while your Claude global instructions exist unless you pass `--adopt-claude-instructions` to copy them in.
+- A new global file is created owner-only.
+- `remove` deletes it only when its installed file identity and exact bytes still match.
+- It keeps a byte-identical replacement and leaves an older, unverified file in place when removal would otherwise empty it.
+
+`setup --agents-only` installs or verifies just the role agents. `OPENCODE_RIG_HOME` is a test-only seam that relocates the home directory and fails closed when it points at a directory that does not exist.
+
+Setup and removal reject detected destination symlinks, hard-linked files they would mutate, and changes to a file they are preparing to rewrite or remove.
+
+> [!NOTE]
+>
+> Atomic rewrites replace the inode and preserve the mode and POSIX owner and group when supported. Node has no portable API to enumerate and copy file-specific ACLs or extended attributes, so those can be lost.
+>
+> Node's path-based file operations can resolve a different destination if an ancestor directory is swapped for a symlink after validation. A file edit, replacement or new hard link made after the last check can also race the final rename or unlink, because those operations cannot be made conditional on the checked file's identity and contents.
+
+The recommended registration is already checked in at the repository root as [`opencode.jsonc`](../../../opencode.jsonc), and `make sync-opencode` performs the global registration, refreshes the cached package to the GitHub head, verifies the installed version against it, then runs the agent-only install and the full `setup` from pushed state.
+
+Set `OPENCODE_ADOPT_CLAUDE_INSTRUCTIONS=1` on that command when a global Claude instructions file should be copied in rather than refused.
 
 The defaults are a sensible place to start. If you want something different, add the plugin options to `opencode.jsonc`:
 
@@ -87,4 +115,15 @@ opencode-rig remove
 opencode plugin remove opencode-rig
 ```
 
-`remove` keeps any agent file you wrote yourself, and any stamped agent file you edited after install; only unedited stamped files are deleted. A copied card, or one `remove` cannot verify, is kept and reported. It does not undo the permission rules `init` merged into your configuration: those survive the removal and have to be removed by hand from `opencode.json` or `opencode.jsonc`. Re-running `init --upgrade` restores the agent files after a package upgrade. `init` replaces the configuration file with a complete new copy that adds the shipped rules ahead of yours and leaves your existing text and comments as they were. Creating a new file needs a filesystem with hard links, and `init` fails with the link error where there are none. It keeps no backup of the previous content, so to roll the rules back delete the shipped entries from your configuration by hand — and keep your own copy before the first merge, because a file you already keep under version control already has one.
+`remove` keeps any agent file you wrote yourself, and any stamped agent file you edited after install; only unedited stamped files are deleted. A copied card, or one `remove` cannot verify, is kept and reported.
+
+> [!WARNING]
+>
+> `remove` does not undo the permission rules `init` merged into your configuration: those survive the removal and have to be removed by hand from `opencode.json` or `opencode.jsonc`.
+
+Re-running `init --upgrade` restores the agent files after a package upgrade.
+
+`init` replaces the configuration file with a complete new copy that adds the shipped rules ahead of yours and leaves your existing text and comments as they were.
+
+- Creating a new file needs a filesystem with hard links, and `init` fails with the link error where there are none.
+- `init` keeps no backup of the previous content, so to roll the rules back delete the shipped entries from your configuration by hand — and keep your own copy before the first merge, because a file you already keep under version control already has one.

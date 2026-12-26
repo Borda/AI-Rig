@@ -55,7 +55,13 @@ opencode plugin update 'github:Borda/AI-Rig#main::path:plugins/opencode-rig'
 opencode-rig init --upgrade
 ```
 
-Update the package, then refresh the role agents. The update target is the configured specifier, not the package name; bare `opencode plugin update` refreshes every outdated configured plugin. `opencode-rig init --upgrade` replaces stale or locally edited stamped agents; without it, `init` and `check` stop on a conflict instead of overwriting your edits. A role card a later package no longer ships is reported `EXTRA`; `init --upgrade --prune-extra` removes it when you have not edited it, and `make sync-opencode` already does. Remove with:
+Update the package, then refresh the role agents.
+
+- The update target is the configured specifier, not the package name; bare `opencode plugin update` refreshes every outdated configured plugin.
+- `opencode-rig init --upgrade` replaces stale or locally edited stamped agents; without it, `init` and `check` stop on a conflict instead of overwriting your edits.
+- A role card a later package no longer ships is reported `EXTRA`; `init --upgrade --prune-extra` removes it when you have not edited it, and `make sync-opencode` already does.
+
+Remove with:
 
 ```bash
 opencode-rig remove

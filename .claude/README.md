@@ -2,7 +2,7 @@
 
 ← [Back to root README](../README.md) · [Codex Rig deep reference](../plugins/codex-rig/README.md) · [OpenCode Rig deep reference](../plugins/opencode-rig/README.md)
 
-AI-Rig gives Claude Code seven independently installable plugins for Python, ML, and open-source maintenance. Each one packages a bounded set of skills and, where useful, agents, rules, and hooks.
+AI-Rig gives Claude Code eight independently installable plugins for Python, ML, and open-source maintenance. Each one packages a bounded set of skills and, where useful, agents, rules, and hooks.
 
 I'd start small: install the smallest set that solves today's problem, and add the others when their workflow earns its place. For OpenCode, use the [OpenCode Rig](../plugins/opencode-rig/README.md) npm package instead.
 
@@ -38,18 +38,25 @@ Contributing or want internals? See [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## ⚡ What this setup enables
 
-- **A bounded route from uncertainty to evidence.** Foundry audits and routes configuration work; Develop gates implementation with executable proof; OSS organizes maintainer and release work; Research keeps experiments reviewable; Codemap-py supplies static Python structure.
+- **A bounded route from uncertainty to evidence:**
+  - Foundry audits and routes configuration work.
+  - Develop gates implementation with executable proof.
+  - OSS organizes maintainer and release work.
+  - Research keeps experiments reviewable.
+  - Codemap-py supplies static Python structure.
 - **A practical installed-all experience.** Plugins remain independently installable, but Foundry specialists are available to sibling workflows when installed; absent optional agents and integrations follow each skill's documented fallback or stop condition.
 - **Operational context without silent authority.** Setup can link namespaced rules and merge the documented local settings, while hooks track session state and enforce narrow boundaries. Network access, credentials, releases, and remote GitHub writes remain explicit user decisions.
 
-| Plugin                                                | Problem it solves                                                                              | Shipped surface                                                             |
-| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| [`foundry`](../plugins/cc_foundry/README.md)          | Configuration drift, unclear specialist ownership, and lessons that disappear between sessions | 11 skills, 10 agents, 17 rules, and 33 JavaScript hook modules              |
-| [`oss`](../plugins/cc_oss/README.md)                  | Repeated issue, PR, feedback-resolution, and release-readiness work                            | 5 skills, 4 agents, 1 rule, and 4 active hook modules plus 1 shared helper  |
-| [`develop`](../plugins/cc_develop/README.md)          | Implementation that starts before scope, reproduction, or acceptance is clear                  | 7 skills, 1 rule, and 3 active hook modules plus 1 shared helper            |
-| [`research`](../plugins/cc_research/README.md)        | ML experiments that lack literature grounding, a methodology gate, or reviewable state         | 10 skills, 2 agents, 1 rule, and 3 active hook modules plus 1 shared helper |
-| [`codemap-py`](../plugins/codemap-py/README.md)       | Expensive or incomplete structural exploration of Python repositories                          | 6 skills, 6 optional registered Python hooks, and 1 shared hook helper      |
-| [`colab-session`](../plugins/colab-session/README.md) | GPU or TPU work on a machine that has no accelerator                                           | 2 skills and 2 JavaScript hook modules                                      |
+| Plugin                                                | Problem it solves                                                                              | Shipped surface                                                                         |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| [`foundry`](../plugins/cc_foundry/README.md)          | Configuration drift, unclear specialist ownership, and lessons that disappear between sessions | 11 skills, 10 agents, 17 rules, and 33 JavaScript hook modules                          |
+| [`oss`](../plugins/cc_oss/README.md)                  | Repeated issue, PR, feedback-resolution, and release-readiness work                            | 5 skills, 4 agents, 1 rule in 2 forms, and 8 active hook modules plus 4 shared helpers  |
+| [`develop`](../plugins/cc_develop/README.md)          | Implementation that starts before scope, reproduction, or acceptance is clear                  | 7 skills, 1 rule in 2 forms, and 6 active hook modules plus 4 shared helpers            |
+| [`research`](../plugins/cc_research/README.md)        | ML experiments that lack literature grounding, a methodology gate, or reviewable state         | 10 skills, 2 agents, 1 rule in 2 forms, and 6 active hook modules plus 4 shared helpers |
+| [`codemap-py`](../plugins/codemap-py/README.md)       | Expensive or incomplete structural exploration of Python repositories                          | 6 skills, 6 optional registered Python hooks, and 1 shared hook helper                  |
+| [`colab-session`](../plugins/colab-session/README.md) | GPU or TPU work on a machine that has no accelerator                                           | 3 skills and 3 JavaScript hook modules                                                  |
+| [`bridge`](../plugins/bridge_cc-codex/README.md)      | An independent Codex review, answer, or bounded change without leaving Claude Code             | 7 skills; no hooks or loaded rules                                                      |
+| [`jobs-runner`](../plugins/jobs-runner/README.md)     | One bounded GPU or CPU job on rented compute (Modal, RunPod, Vast.ai)                          | 3 skills and 2 JavaScript hook modules                                                  |
 
 These counts come from the source inventories, not from estimates. The complete names appear below, so a missing README row is easy to spot during review.
 
@@ -72,7 +79,11 @@ claude plugin install develop@borda-ai-rig
 claude plugin install research@borda-ai-rig
 claude plugin install codemap-py@borda-ai-rig
 claude plugin install colab-session@borda-ai-rig
+claude plugin install bridge@borda-ai-rig
+claude plugin install jobs-runner@borda-ai-rig
 ```
+
+Read [Recommended Add-ons](#-recommended-add-ons) before you install bridge or jobs-runner.
 
 Plugins load at session start, so start a fresh Claude session or run `/reload-plugins`. Then run the corresponding setup skill for each installed plugin listed below:
 
@@ -82,13 +93,17 @@ Plugins load at session start, so start a fresh Claude session or run `/reload-p
 /develop:setup
 /research:setup
 /colab-session:setup
+/bridge:setup
+/jobs-runner:setup
 ```
 
 Setup is per plugin, not a Foundry-only umbrella step:
 
 - Foundry performs the broader documented settings merge, links its namespaced rules, and installs `TEAM_PROTOCOL.md`.
-- OSS, Develop, and Research link only their own namespaced rules.
-- Colab Session checks local readiness, guides Google sign-in, and offers a Claude permission rule for its helper.
+- OSS, Develop, and Research link only their own namespaced rules and merge only their own permission entries.
+- Colab Session checks local readiness, guides Google sign-in, and adds a Claude permission rule for its helper.
+- bridge_CC-Codex uses `/bridge:setup`; its sensitive stages need separate approval.
+- jobs-runner uses `/jobs-runner:setup`. It shows which providers are ready, asks before it installs anything or adds permission rules, and leaves sign-in to you.
 - Codemap-py has no setup skill.
 
 ## ⚡ First useful session
@@ -115,15 +130,21 @@ On a new machine, the steps below bring everything back. Claude Code restores th
 1. **Install the plugins you need** with the commands in [Install](#-install).
 2. **Start a fresh Claude session or reload plugins**, then run `/foundry:setup`, `/oss:setup`, `/develop:setup`, and `/research:setup` for every installed plugin that ships rules.
 3. **Check Colab readiness** with `/colab-session:setup` if Colab Session is installed.
+4. **Check the add-ons** with `/bridge:setup` and `/jobs-runner:setup` if those plugins are installed.
 
 What setup writes:
 
-- `/oss:setup`, `/develop:setup`, and `/research:setup` deliver only that plugin's namespaced quality-gates rule.
-- `/foundry:setup` also backs up and merges its documented statusLine, permissions.allow, permissions.deny, enabledPlugins, and project-pinned advisorModel values into ~/.claude/settings.json, links TEAM_PROTOCOL.md, and purges orphaned Foundry cache versions.
-- `/colab-session:setup` can add `Bash(colab-session:*)` to `~/.claude/settings.json` with approval.
+- `/oss:setup`, `/develop:setup`, and `/research:setup` deliver only that plugin's namespaced quality-gates rule and merge its own `permissions.allow` and `permissions.deny` entries into `~/.claude/settings.json`.
+- `/foundry:setup` links its rules and also:
+  - backs up and merges its documented statusLine, permissions.allow, permissions.deny, enabledPlugins, project-pinned advisorModel, and env default values into ~/.claude/settings.json
+  - links TEAM_PROTOCOL.md
+  - copies the shipped CLAUDE.md to ~/.claude/CLAUDE.md if you have none; a file that differs is kept unless you explicitly choose replacement, and is backed up first
+  - purges orphaned Foundry cache versions
+- `/colab-session:setup` adds `Bash(colab-session:*)` to `~/.claude/settings.json`.
+- `/jobs-runner:setup` adds allow and deny rules to `~/.claude/settings.json` only after you agree.
 - Rules share the flat ~/.claude/rules/ namespace, so setup prefixes source names (foundry-\*.md, oss-quality-gates.md, develop-quality-gates.md, research-quality-gates.md).
 - Setup replaces an existing destination only when ownership is provable; conflicts are reported and can be explicitly approved.
-- Agents, skills, hooks, and plugin CLAUDE.md content are exposed by Claude Code's plugin loader rather than copied into ~/.claude/skills/ or ~/.claude/agents/.
+- Agents, skills, and hooks are exposed by Claude Code's plugin loader rather than copied into ~/.claude/skills/ or ~/.claude/agents/.
 - Codemap-py has no setup skill.
 
 > A plugin upgrade can invalidate versioned rule links. Rerun the corresponding setup skill after upgrading. `make sync-claude` is the repository maintainer path that installs from the pushed remote and dispatches managed setup skills, not a preview of uncommitted local edits.
@@ -132,7 +153,7 @@ What setup writes:
 
 ## 🔄 Distribution
 
-The checked-in plugins/ directories are source of truth; the marketplace package is the user-facing distribution. Claude Code natively exposes each installed plugin's agents, skills, hooks, and CLAUDE.md. Setup creates only the documented local projections:
+The checked-in plugins/ directories are source of truth; the marketplace package is the user-facing distribution. Claude Code natively exposes each installed plugin's agents, skills, and hooks. Setup creates only the documented local projections:
 
 ```text
 plugins/cc_foundry/              ← source of truth
@@ -145,21 +166,24 @@ plugins/cc_foundry/              ← source of truth
     .claude-plugin/*.json        ← manifest and setup metadata
 ```
 
-OSS, Develop, and Research follow the same plugin-loader pattern and link only their own namespaced rules through their setup skills. settings.local.json remains machine-local and is never distributed by this guide.
+OSS, Develop, and Research follow the same plugin-loader pattern. Their setup skills link only their own namespaced rules and merge only their own permission entries.
+
+settings.local.json remains machine-local and is never distributed by this guide.
 
 ## 📦 Plugin Architecture
 
-The seven Claude plugins are peers with closed, documented responsibilities:
+The eight Claude plugins are peers with closed, documented responsibilities:
 
-| Plugin          | Owns                                                                                                                                                                                     | Optional relationship                                                                                                              |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Foundry         | 11 configuration, calibration, routing, session, profile, content, and maintenance skills; 10 specialist agents; 17 rules; 33 JavaScript modules (22 handlers, 1 statusline, 10 helpers) | Supplies named specialists to sibling workflows when installed; absent specialists use the owning skill's fallback or stop rule    |
-| OSS             | 5 maintainer and release skills; 4 agents; one quality-gates rule; 4 active hook handlers plus a shared helper                                                                           | Uses Foundry reviewers, bridge_CC-Codex, and gh only when available and required by the selected mode                              |
-| Develop         | 7 validate-first Python workflow skills; one quality-gates rule; 3 active hook handlers plus a shared helper                                                                             | Can use Foundry agents, Codemap-py structural context, and bridge_CC-Codex                                                         |
-| Research        | 10 experiment and evidence skills; 2 agents; one quality-gates rule; 3 active hook handlers plus a shared helper                                                                         | Requires explicit compute, Colab, Docker, bridge_CC-Codex, and Kaggle prerequisites for those paths; Foundry is required by Kaggle |
-| Codemap-py      | 6 shared Claude/Codex structural skills; 6 registered Python hooks plus one helper                                                                                                       | Supplies static structure to Foundry, OSS, Develop, Research, and Codex Rig; it does not prove runtime behavior                    |
-| Colab Session   | 2 shared Claude/Codex skills and 2 Claude hook modules                                                                                                                                   | Research can route GPU and TPU work through it when installed                                                                      |
-| bridge_CC-Codex | 7 Claude-side bridge skills for implement, advice, review, setup, and detached-job lifecycle; no hooks or loaded rules                                                                   | Calls Codex directly with explicit model, effort, budget, compact-envelope, and recursion contracts                                |
+| Plugin          | Owns                                                                                                                                                                                     | Optional relationship                                                                                                                           |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Foundry         | 11 configuration, calibration, routing, session, profile, content, and maintenance skills; 10 specialist agents; 17 rules; 33 JavaScript modules (22 handlers, 1 statusline, 10 helpers) | Supplies named specialists to sibling workflows when installed; absent specialists use the owning skill's fallback or stop rule                 |
+| OSS             | 5 maintainer and release skills; 4 agents; one quality-gates rule in two forms; 8 active hook handlers plus 4 shared helpers                                                             | Uses Foundry reviewers, bridge_CC-Codex, and gh only when available and required by the selected mode                                           |
+| Develop         | 7 validate-first Python workflow skills; one quality-gates rule in two forms; 6 active hook handlers plus 4 shared helpers                                                               | Can use Foundry agents, Codemap-py structural context, and bridge_CC-Codex                                                                      |
+| Research        | 10 experiment and evidence skills; 2 agents; one quality-gates rule in two forms; 6 active hook handlers plus 4 shared helpers                                                           | Requires explicit compute, Colab, Docker, jobs-runner, bridge_CC-Codex, and Kaggle prerequisites for those paths; Foundry is required by Kaggle |
+| Codemap-py      | 6 shared Claude/Codex structural skills; 6 registered Python hooks plus one helper                                                                                                       | Supplies static structure to Foundry, OSS, Develop, Research, and Codex Rig; it does not prove runtime behavior                                 |
+| Colab Session   | 3 shared Claude/Codex skills and 3 Claude hook modules                                                                                                                                   | Research can route GPU and TPU work through it when installed                                                                                   |
+| jobs-runner     | 3 shared Claude/Codex skills and 2 Claude hook modules for one bounded job on Modal, RunPod or Vast.ai                                                                                   | Research measures on Modal through it only when you ask with `--compute=jobs` or `compute: jobs`                                                |
+| bridge_CC-Codex | 7 Claude-side bridge skills for implement, advice, review, setup, and detached-job lifecycle; no hooks or loaded rules                                                                   | Calls Codex directly with explicit model, effort, budget, compact-envelope, and recursion contracts                                             |
 
 Install independently. Foundry is a quality upgrade, not a prerequisite for the other plugins unless a specific skill says so.
 
@@ -178,7 +202,27 @@ claude plugin marketplace add Borda/AI-Rig
 claude plugin install bridge@borda-ai-rig
 ```
 
-Start a fresh session or run `/reload-plugins`, then run `/bridge:setup`. Foundry setup may enable an installed bridge but does not install it or either provider credential. Missing bridge support is generally an explicit graceful skip, while a user-requested bridge path stops and reports the missing prerequisite.
+Start a fresh session or run `/reload-plugins`, then run `/bridge:setup`.
+
+- Foundry setup may enable an installed bridge but does not install it or either provider credential.
+- Missing bridge support is generally an explicit graceful skip, while a user-requested bridge path stops and reports the missing prerequisite.
+
+### jobs-runner
+
+jobs-runner runs one bounded GPU or CPU job on Modal, RunPod or Vast.ai. It prices the job, asks you before anything is rented, runs your command, and reports whether the release was verified.
+
+```bash
+claude plugin marketplace add Borda/AI-Rig
+claude plugin install jobs-runner@borda-ai-rig
+```
+
+Start a fresh session or run `/reload-plugins`, then run `/jobs-runner:setup`. Know these limits first:
+
+- **Account.** You need your own account with at least one provider, and that provider bills what runs.
+- **Approval.** If you approve the whole agent session, later jobs on that provider start without another question, within the total the question showed.
+- **Cost cap.** The cap bounds one approval. It covers GPU time (on Modal also the CPU and memory the job is limited to), not image builds, storage or network traffic, and a removal that fails and is retried bills on top.
+- **Release.** Count a machine as released only when the output says `RELEASE=verified`. Ending a session only starts a background removal attempt, so check `jobs-runner status` before you close the computer.
+- **Computer on.** A RunPod or Vast.ai machine whose container never starts is removed only from your computer, so it must stay on.
 
 ### Colab, Docker, Kaggle, and Codemap
 
@@ -186,6 +230,7 @@ Start a fresh session or run `/reload-plugins`, then run `/bridge:setup`. Foundr
 | -------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | `/research:run --colab`          | The colab-session plugin, `uv` and a one-time Colab sign-in; each upload and spend needs your approval  |
 | `/research:run --compute=docker` | A reachable Docker daemon                                                                               |
+| `/research:run --compute=jobs`   | The jobs-runner plugin, `uv`, your own Modal account and sign-in, and a `jobs_cap_usd` in the program   |
 | `/research:kaggle`               | The authenticated Kaggle CLI and the Foundry plugin's foundry:sw-engineer; stops when either is missing |
 | Develop structural context       | Codemap-py (optional)                                                                                   |
 
@@ -194,23 +239,23 @@ These integrations remain user-managed; this repository does not provide credent
 ## ⚡ Skills
 
 <details>
-<summary><strong>Complete 46-skill roster</strong></summary>
+<summary><strong>Complete 52-skill roster</strong></summary>
 
 ### Foundry: configuration and reusable practice
 
-| Skill                  | What it does                                                                                                                                         |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/foundry:setup`       | Merge the documented Claude settings, link Foundry rules, install `TEAM_PROTOCOL.md`, and verify the installed layout.                               |
-| `/foundry:audit`       | Check configuration, routing, hooks, references, and instruction health; consolidate findings into a reviewable report.                              |
-| `/foundry:calibrate`   | Exercise fixed and behavioral cases and score recall, precision, confidence accuracy, and routing gaps.                                              |
-| `/foundry:manage`      | Create, update, or remove agents, skills, and rules; update or remove existing hooks while maintaining references. Hook creation is not implemented. |
-| `/foundry:brainstorm`  | Structure an idea through deliberate perspectives before committing to implementation.                                                               |
-| `/foundry:investigate` | Diagnose configuration, environment, hook, permission, and runtime anomalies that lack a normal Python traceback.                                    |
-| `/foundry:profile`     | Summarize wall-clock activity from hook logs and, when transcripts are available, estimate token and cost data.                                      |
-| `/foundry:distill`     | Turn reviewed session corrections into proposed durable instruction changes; it does not make model behavior self-correcting by itself.              |
-| `/foundry:session`     | Dump, restore, list, recall, and clean bounded project-local handover state across context resets.                                                   |
-| `/foundry:create`      | Co-create and write an artifact outline, then optionally delegate generation to `foundry:creator`.                                                   |
-| `/foundry:humanizer`   | Review prose for mechanical or synthetic patterns and propose a more natural edit without bypassing factual review.                                  |
+| Skill                  | What it does                                                                                                                                          |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/foundry:setup`       | Merge the documented Claude settings, link Foundry rules, install `TEAM_PROTOCOL.md`, offer the shipped `CLAUDE.md`, and verify the installed layout. |
+| `/foundry:audit`       | Check configuration, routing, hooks, references, and instruction health; consolidate findings into a reviewable report.                               |
+| `/foundry:calibrate`   | Exercise fixed and behavioral cases and score recall, precision, confidence accuracy, and routing gaps.                                               |
+| `/foundry:manage`      | Create, update, or remove agents, skills, and rules; update or remove existing hooks while maintaining references. Hook creation is not implemented.  |
+| `/foundry:brainstorm`  | Structure an idea through deliberate perspectives before committing to implementation.                                                                |
+| `/foundry:investigate` | Diagnose configuration, environment, hook, permission, and runtime anomalies that lack a normal Python traceback.                                     |
+| `/foundry:profile`     | Summarize wall-clock activity from hook logs and, when transcripts are available, estimate token and cost data.                                       |
+| `/foundry:distill`     | Turn reviewed session corrections into proposed durable instruction changes; it does not make model behavior self-correcting by itself.               |
+| `/foundry:session`     | Dump, restore, list, recall, and clean bounded project-local handover state across context resets.                                                    |
+| `/foundry:create`      | Co-create and write an artifact outline, then optionally delegate generation to `foundry:creator`.                                                    |
+| `/foundry:humanizer`   | Review prose for mechanical or synthetic patterns and propose a more natural edit without bypassing factual review.                                   |
 
 [Foundry's README](../plugins/cc_foundry/README.md) and its [`docs/`](../plugins/cc_foundry/docs/skills-maintenance.md) pages are the source for modes, flags, outputs, setup mutations, retention, troubleshooting, and cleanup.
 
@@ -222,7 +267,7 @@ These integrations remain user-managed; this repository does not provide credent
 | `/oss:review`  | Review a GitHub PR or local change with mandatory and scope-selected quality dimensions, then consolidate actionable findings.    |
 | `/oss:resolve` | Re-read current feedback, select valid findings, apply authorized fixes, and preserve unresolved items with rationale.            |
 | `/oss:release` | Assess SemVer and release readiness and prepare local release artifacts; it does not edit versions, tag, push, or publish.        |
-| `/oss:setup`   | Link the plugin's namespaced quality-gate rule and verify delivery.                                                               |
+| `/oss:setup`   | Link the plugin's namespaced quality-gate rule, merge its own permission entries, and verify delivery.                            |
 
 GitHub-backed modes require an authenticated `gh` CLI. Replies, reviews, merges, tags, pushes, and publication remain maintainer decisions. [The OSS README](../plugins/cc_oss/README.md) documents scopes, modes, reports, fallbacks, and release boundaries.
 
@@ -236,7 +281,7 @@ GitHub-backed modes require an authenticated `gh` CLI. Replies, reviews, merges,
 | `/develop:refactor` | Establish characterization and safety-net evidence before behavior-preserving structural work.                          |
 | `/develop:debug`    | Narrow an unknown failure to a supported root cause before proposing a fix.                                             |
 | `/develop:review`   | Review local Python work across the top scope-selected dimensions by default, or all selected dimensions with `--full`. |
-| `/develop:setup`    | Link the plugin's namespaced quality-gate rule and verify delivery.                                                     |
+| `/develop:setup`    | Link the plugin's namespaced quality-gate rule, merge its own permission entries, and verify delivery.                  |
 
 Develop assumes Python 3.10+ and a project with executable verification, usually pytest. It is not a general non-Python migration or onboarding framework. [The Develop README](../plugins/cc_develop/README.md) documents exact gates, flags, worktrees, fork modes, and recovery paths.
 
@@ -253,7 +298,7 @@ Develop assumes Python 3.10+ and a project with executable verification, usually
 | `/research:fortify` | Design and assess ablations that test whether a claimed improvement survives controlled alternatives.                       |
 | `/research:retro`   | Explain what a completed campaign established, failed to establish, and should change next.                                 |
 | `/research:kaggle`  | Create or extend grounded Jupytext Kaggle notebooks using the authenticated Kaggle CLI.                                     |
-| `/research:setup`   | Link the plugin's namespaced quality-gate rule and verify delivery.                                                         |
+| `/research:setup`   | Link the plugin's namespaced quality-gate rule, merge its own permission entries, and verify delivery.                      |
 
 Research keeps plans, evidence, and state reviewable; it cannot guarantee a metric improvement or repair a weak dataset, metric, split, baseline, or compute budget. [The Research README](../plugins/cc_research/README.md) documents artifacts, optional Colab/Docker/Codex/Kaggle paths, stopping conditions, and current limitations.
 
@@ -272,22 +317,33 @@ Codemap is static AST evidence, not runtime proof. Dynamic dispatch, callbacks, 
 
 ### Colab Session
 
-| Skill                  | What it does                                                                                    |
-| ---------------------- | ----------------------------------------------------------------------------------------------- |
-| `/colab-session:setup` | Checks local readiness, guides Google sign-in, and offers a permission rule for the helper.     |
-| `/colab-session:run`   | Runs approved GPU or TPU work on Google Colab, downloads results, and verifies runtime release. |
+| Skill                   | What it does                                                                                                                 |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `/colab-session:setup`  | Checks local readiness, guides Google sign-in, and adds a permission rule for the helper.                                    |
+| `/colab-session:run`    | Runs approved GPU or TPU work on Google Colab, downloads results, and verifies runtime release.                              |
+| `/colab-session:status` | Shows the signed-in account's sessions, compute-unit balance, usage rate, and this checkout's records without changing them. |
+
+### jobs-runner: rented compute
+
+| Skill                  | What it does                                                                                                                                        |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/jobs-runner:setup`   | Checks each provider's CLI and sign-in, shows the install command for this OS, and asks before installing.                                          |
+| `/jobs-runner:run`     | Prices one bounded job, asks you, runs it on Modal, RunPod or Vast.ai, and reports the result and the release.                                      |
+| `/jobs-runner:cleanup` | Removes what the plugin rented, across all sessions, and says what could not be proven gone; asks before removing jobs still within their deadline. |
+
+[The jobs-runner README](../plugins/jobs-runner/README.md) documents approval, the cost cap, release proof, and known limits.
 
 ### bridge_CC-Codex: bounded cross-host work
 
-| Skill               | What it does                                                                                                       |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `/bridge:implement` | Ask Codex to make one bounded write-capable change and return a compact result envelope.                           |
-| `/bridge:advise`    | Ask Codex a bounded read-only question with explicit model, effort, and timeout controls.                          |
-| `/bridge:review`    | Ask Codex for an independent read-only adversarial review of named evidence.                                       |
-| `/bridge:setup`     | Check both local CLIs and bridge configuration without spending provider credits unless a live probe is requested. |
-| `/bridge:status`    | Read the state of one detached bridge implementation job.                                                          |
-| `/bridge:result`    | Retrieve one completed detached job's compact result and transcript reference.                                     |
-| `/bridge:cancel`    | Request cooperative cancellation of one detached job and preserve any work already reported.                       |
+| Skill               | What it does                                                                                                                                                               |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/bridge:implement` | Ask Codex to make one bounded write-capable change and return a compact result envelope.                                                                                   |
+| `/bridge:advise`    | Ask Codex a bounded read-only question with explicit model, effort, and timeout controls.                                                                                  |
+| `/bridge:review`    | Ask Codex for an independent read-only adversarial review of named evidence.                                                                                               |
+| `/bridge:setup`     | Check, configure, authenticate, repair, and verify the bridge without spending provider credits unless a live probe is requested; sensitive stages need separate approval. |
+| `/bridge:status`    | Read the state of one detached bridge implementation job.                                                                                                                  |
+| `/bridge:result`    | Retrieve one completed detached job's compact result and transcript reference.                                                                                             |
+| `/bridge:cancel`    | Request cooperative cancellation of one detached job and preserve any work already reported.                                                                               |
 
 The bridge invokes the installed `codex` CLI directly; it does not require the retired rescue plugin. [The bridge_CC-Codex README](../plugins/bridge_cc-codex/README.md) documents envelopes, lifecycle records, model and budget controls, and cross-host recursion safety.
 
@@ -346,9 +402,17 @@ Hooks are small scripts that run on session events. They register from each enab
 
 ### Rule inventory
 
-Foundry ships 17 rules, listed below. Rules that matter only while touching one kind of file (`markdown`, the Python rules) load on first access of a matching file, and `agent-spawn` and `git-commit` are injected by `rule-inject.js` after the first `Agent()` or commit-creating git call, keeping the always-loaded set small.
+Foundry ships 17 rules, listed below. Two mechanisms keep the always-loaded set small:
 
-OSS, Develop, and Research each ship their own namespaced `quality-gates` rule. Similar filenames are deliberate independent copies, not an undeclared installation dependency.
+- Rules that matter only while touching one kind of file (`markdown`, the Python rules) load on first access of a matching file.
+- `agent-spawn` and `git-commit` are injected by `rule-inject.js` after the first `Agent()` or commit-creating git call.
+
+OSS, Develop, and Research each ship their own namespaced `quality-gates` rule in two forms, and setup links one of them:
+
+- `quality-gates-delta.md` when a current Foundry `quality-gates` rule is already delivered.
+- The complete `quality-gates.md` otherwise, so a standalone install loses no rule.
+
+Similar filenames are deliberate independent copies, not an undeclared installation dependency.
 
 <details>
 <summary><strong>Rule reference</strong></summary>
@@ -366,7 +430,7 @@ OSS, Develop, and Research each ship their own namespaced `quality-gates` rule. 
 | [`markdown.md`](../plugins/cc_foundry/rules/markdown.md)                        | `**/*.md`                                      | Never hard-wrap prose, structure selection, behavior-sensitive reformatting, and the instruction-file compression gate |
 | [`notebooks.md`](../plugins/cc_foundry/rules/notebooks.md)                      | `**/*.ipynb`, `**/*.py`                        | Notebook cell granularity, narrative depth, plot framing, and docstring placement                                      |
 | [`model-tiering.md`](../plugins/cc_foundry/rules/model-tiering.md)              | `**/skills/**/*.md`, `**/agents/**/*.md`       | Model tier ladder for Agent() spawns, escalation triggers, and lean delegation briefs                                  |
-| [`public-github.md`](../plugins/cc_foundry/rules/public-github.md)              | Global                                         | Permitted read-only public GitHub operations and forbidden writes                                                      |
+| [`public-github.md`](../plugins/cc_foundry/rules/public-github.md)              | Global                                         | Public GitHub reads run free; every GitHub write needs your approval of that exact command                             |
 | [`python-code.md`](../plugins/cc_foundry/rules/python-code.md)                  | `**/*.py`                                      | Python style, APIs, deprecations, and type/design conventions                                                          |
 | [`python-testing.md`](../plugins/cc_foundry/rules/python-testing.md)            | `tests/**/*.py`, `**/test_*.py`                | pytest structure, parametrization, mocking, and doctest placement                                                      |
 | [`quality-gates.md`](../plugins/cc_foundry/rules/quality-gates.md)              | Global                                         | Confidence blocks, quality loops, and output routing                                                                   |
@@ -387,31 +451,31 @@ Hooks validate known boundaries and provide context; they cannot guarantee that 
 
 **Foundry** ([hooks.json](../plugins/cc_foundry/hooks/hooks.json)) ships 33 JavaScript modules in `hooks/` and `hooks/lib/`. These include 22 registered event handlers, `statusline.js`, and 10 helpers or decision modules.
 
-| Hook                                                                                 | Event                                                   | Purpose                                                                                                        |
-| ------------------------------------------------------------------------------------ | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| [`agent-router.js`](../plugins/cc_foundry/hooks/agent-router.js)                     | PreToolUse (Agent)                                      | Routing context for agent spawns                                                                               |
-| [`agent-spend-guard.js`](../plugins/cc_foundry/hooks/agent-spend-guard.js)           | PreToolUse, subagent events                             | Denies an `Agent()` spawn without `subagent_type`; budgets each spawned agent's tool calls                     |
-| [`allow-dispatch.js`](../plugins/cc_foundry/hooks/allow-dispatch.js)                 | PreToolUse (Bash)                                       | Bash auto-allow with an audit trail                                                                            |
-| [`approval-guard.js`](../plugins/cc_foundry/hooks/approval-guard.js)                 | PreToolUse (Bash, edits), PostToolUse (AskUserQuestion) | Foundry approval records and single-use grants                                                                 |
-| [`artifact-guard.js`](../plugins/cc_foundry/hooks/artifact-guard.js)                 | PostToolUse                                             | Artifact layout gate                                                                                           |
-| [`audit-close.js`](../plugins/cc_foundry/hooks/audit-close.js)                       | SessionStart/End, Bash results                          | Closes the hook audit log                                                                                      |
-| [`batch-nudge.js`](../plugins/cc_foundry/hooks/batch-nudge.js)                       | UserPromptSubmit, PostToolBatch, subagent events        | Reminders to batch independent calls                                                                           |
-| [`commit-guard.js`](../plugins/cc_foundry/hooks/commit-guard.js)                     | PreToolUse (Bash), SessionStart, UserPromptSubmit       | Commit and push guard                                                                                          |
-| [`enforce-audit-header.js`](../plugins/cc_foundry/hooks/enforce-audit-header.js)     | AskUserQuestion, Stop                                   | Audit report header gate                                                                                       |
-| [`enforce-profile-header.js`](../plugins/cc_foundry/hooks/enforce-profile-header.js) | AskUserQuestion, Stop                                   | Profile report header gate                                                                                     |
-| [`gh-write-guard.js`](../plugins/cc_foundry/hooks/gh-write-guard.js)                 | PreToolUse (Bash)                                       | Blocks GitHub writes without user approval                                                                     |
-| [`idle-worktrees.js`](../plugins/cc_foundry/hooks/idle-worktrees.js)                 | SessionStart (startup, resume)                          | Reports idle managed worktrees                                                                                 |
-| [`lint-on-save.js`](../plugins/cc_foundry/hooks/lint-on-save.js)                     | PostToolUse (Write, Edit)                               | Runs `pre-commit run --files <path>`; exit 2 on failure; no-op without `.pre-commit-config.yaml` or pre-commit |
-| [`md-compress.js`](../plugins/cc_foundry/hooks/md-compress.js)                       | PreToolUse (Edit, `.md`)                                | Normalizes table padding, blank lines, and trailing whitespace outside code fences; not run on Read            |
-| [`rtk-rewrite.js`](../plugins/cc_foundry/hooks/rtk-rewrite.js)                       | PreToolUse (Bash)                                       | Optional RTK rewrite of `git status`; no-op when RTK is not installed                                          |
-| [`rule-inject.js`](../plugins/cc_foundry/hooks/rule-inject.js)                       | PostToolUse (Agent, Bash), PreCompact, SessionStart     | Activity-scoped rule injection                                                                                 |
-| [`rules-check.js`](../plugins/cc_foundry/hooks/rules-check.js)                       | SessionStart                                            | Setup and rule-link check                                                                                      |
-| [`session-restore.js`](../plugins/cc_foundry/hooks/session-restore.js)               | SessionStart (clear)                                    | Restores a handover from the checkout's config-home store                                                      |
-| [`stale-plugin-check.js`](../plugins/cc_foundry/hooks/stale-plugin-check.js)         | SessionStart                                            | Stale-install check                                                                                            |
-| [`statusline.js`](../plugins/cc_foundry/hooks/statusline.js)                         | statusLine                                              | Status bar                                                                                                     |
-| [`task-log.js`](../plugins/cc_foundry/hooks/task-log.js)                             | Lifecycle events                                        | Tracks activity and writes persistent project state in the Claude config home                                  |
-| [`teammate-quality.js`](../plugins/cc_foundry/hooks/teammate-quality.js)             | TeammateIdle, TaskCompleted                             | Team quality reminders                                                                                         |
-| [`write-guard.js`](../plugins/cc_foundry/hooks/write-guard.js)                       | PreToolUse (Write, Edit, NotebookEdit)                  | Protected-write guard                                                                                          |
+| Hook                                                                                 | Event                                                   | Purpose                                                                                                                                                                     |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`agent-router.js`](../plugins/cc_foundry/hooks/agent-router.js)                     | PreToolUse (Agent)                                      | Routing context for agent spawns                                                                                                                                            |
+| [`agent-spend-guard.js`](../plugins/cc_foundry/hooks/agent-spend-guard.js)           | PreToolUse, subagent events                             | Denies an `Agent()` spawn without `subagent_type`; budgets each spawned agent's tool calls                                                                                  |
+| [`allow-dispatch.js`](../plugins/cc_foundry/hooks/allow-dispatch.js)                 | PreToolUse (Bash)                                       | Bash auto-allow with an audit trail                                                                                                                                         |
+| [`approval-guard.js`](../plugins/cc_foundry/hooks/approval-guard.js)                 | PreToolUse (Bash, edits), PostToolUse (AskUserQuestion) | Foundry approval records and single-use grants                                                                                                                              |
+| [`artifact-guard.js`](../plugins/cc_foundry/hooks/artifact-guard.js)                 | PostToolUse                                             | Feedback when a Markdown artifact under `.reports/` or `.temp/` exceeds the size cap or reads too wordy                                                                     |
+| [`audit-close.js`](../plugins/cc_foundry/hooks/audit-close.js)                       | SessionStart/End, Bash results                          | Closes the hook audit log                                                                                                                                                   |
+| [`batch-nudge.js`](../plugins/cc_foundry/hooks/batch-nudge.js)                       | UserPromptSubmit, PostToolBatch, subagent events        | Reminders to batch independent calls                                                                                                                                        |
+| [`commit-guard.js`](../plugins/cc_foundry/hooks/commit-guard.js)                     | PreToolUse (Bash), SessionStart, UserPromptSubmit       | Commit and push guard                                                                                                                                                       |
+| [`enforce-audit-header.js`](../plugins/cc_foundry/hooks/enforce-audit-header.js)     | AskUserQuestion, Stop                                   | Audit report header gate                                                                                                                                                    |
+| [`enforce-profile-header.js`](../plugins/cc_foundry/hooks/enforce-profile-header.js) | AskUserQuestion, Stop                                   | Profile report header gate                                                                                                                                                  |
+| [`gh-write-guard.js`](../plugins/cc_foundry/hooks/gh-write-guard.js)                 | PreToolUse (Bash)                                       | Blocks GitHub writes without user approval                                                                                                                                  |
+| [`idle-worktrees.js`](../plugins/cc_foundry/hooks/idle-worktrees.js)                 | SessionStart (startup, resume)                          | Reports idle managed worktrees                                                                                                                                              |
+| [`lint-on-save.js`](../plugins/cc_foundry/hooks/lint-on-save.js)                     | PostToolUse (Write, Edit)                               | Runs `pre-commit run --config <config> --files <path>` with the trusted config named by `FOUNDRY_LINT_CONFIG`; exit 2 on failure; no-op without that variable or pre-commit |
+| [`md-compress.js`](../plugins/cc_foundry/hooks/md-compress.js)                       | PostToolUse (Edit, `.md`)                               | Normalizes table padding, blank lines, and trailing whitespace outside code fences; not run on Read                                                                         |
+| [`rtk-rewrite.js`](../plugins/cc_foundry/hooks/rtk-rewrite.js)                       | PreToolUse (Bash)                                       | Optional RTK rewrite of `git status`; no-op when RTK is not installed                                                                                                       |
+| [`rule-inject.js`](../plugins/cc_foundry/hooks/rule-inject.js)                       | PostToolUse (Agent, Bash), PreCompact, SessionStart     | Activity-scoped rule injection                                                                                                                                              |
+| [`rules-check.js`](../plugins/cc_foundry/hooks/rules-check.js)                       | SessionStart                                            | Setup and rule-link check                                                                                                                                                   |
+| [`session-restore.js`](../plugins/cc_foundry/hooks/session-restore.js)               | SessionStart (clear)                                    | Restores a handover from the checkout's config-home store                                                                                                                   |
+| [`stale-plugin-check.js`](../plugins/cc_foundry/hooks/stale-plugin-check.js)         | SessionStart                                            | Stale-install check                                                                                                                                                         |
+| [`statusline.js`](../plugins/cc_foundry/hooks/statusline.js)                         | statusLine                                              | Status bar                                                                                                                                                                  |
+| [`task-log.js`](../plugins/cc_foundry/hooks/task-log.js)                             | Lifecycle events                                        | Tracks activity and writes persistent project state in the Claude config home                                                                                               |
+| [`teammate-quality.js`](../plugins/cc_foundry/hooks/teammate-quality.js)             | TeammateIdle, TaskCompleted                             | Team quality reminders                                                                                                                                                      |
+| [`write-guard.js`](../plugins/cc_foundry/hooks/write-guard.js)                       | PreToolUse (Write, Edit, NotebookEdit)                  | Protected-write guard                                                                                                                                                       |
 
 Shared helpers and decision modules called by other hooks, not registered event handlers:
 
@@ -446,15 +510,37 @@ Skill-specific report-header gates (AskUserQuestion and Stop events):
 | [`record-exhausted.py`](../plugins/codemap-py/hooks/record-exhausted.py)         | Records exhausted query results                 |
 | [`seed-session.py`](../plugins/codemap-py/hooks/seed-session.py)                 | Seeds session state                             |
 
-**Colab Session** ships [`colab-announce.js`](../plugins/colab-session/hooks/colab-announce.js) for agent handoffs and [`colab-orphans.js`](../plugins/colab-session/hooks/colab-orphans.js) for warnings about assigned runtimes at session end.
+**Colab Session** ships three JavaScript hook modules:
+
+| Hook                                                                    | Event                                    | Purpose                                                                    |
+| ----------------------------------------------------------------------- | ---------------------------------------- | -------------------------------------------------------------------------- |
+| [`colab-announce.js`](../plugins/colab-session/hooks/colab-announce.js) | SubagentStart                            | Tells each spawned agent how to hand GPU or TPU work back                  |
+| [`colab-orphans.js`](../plugins/colab-session/hooks/colab-orphans.js)   | SessionEnd                               | Warns about runtimes that may still be assigned; never stops one           |
+| [`secret-guard.js`](../plugins/colab-session/hooks/secret-guard.js)     | PreToolUse (Bash, file and search tools) | Blocks common tool calls that would open a credential store or print a key |
+
+**jobs-runner** ships two:
+
+| Hook                                                              | Event                                    | Purpose                                                                                                                                            |
+| ----------------------------------------------------------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`jobs-orphans.js`](../plugins/jobs-runner/hooks/jobs-orphans.js) | SessionStart, SessionEnd                 | Names rentals still on record; starts a background removal of those past their deadline at session start, and of that session's own at session end |
+| [`secret-guard.js`](../plugins/jobs-runner/hooks/secret-guard.js) | PreToolUse (Bash, file and search tools) | The same guard as in Colab Session                                                                                                                 |
+
+> The secret guard reads the text of a tool call, so it is a speed bump and not a security boundary. A background removal is an attempt, not proof of release.
 
 The plugin READMEs document event bindings, sentinels, timeouts, logs, and recovery steps.
 
 ### How rules are auto-loaded
 
-A rule file may carry `paths:` frontmatter listing glob patterns. Claude Code loads matching rule files automatically when you open or edit a file matching it — no explicit invocation needed. Global rules (no frontmatter at all, no `paths:` restriction, or `paths: "*"`) load every session. Rules are additive: multiple rules can apply to the same file.
+A rule file may carry `paths:` frontmatter listing glob patterns.
 
-Example: editing `tests/test_transforms.py` auto-loads `python-testing.md` (matches `tests/**/*.py`) and `python-code.md` (matches `**/*.py`). In this repository only, editing `.claude/agents/sw-engineer.md` loads the project rule `.claude/rules/foundry-config.md` (matches `.claude/**`); that rule is not shipped to users.
+- **Scoped rules:** Claude Code loads matching rule files automatically when you open or edit a file matching it — no explicit invocation needed.
+- **Global rules** (no frontmatter at all, no `paths:` restriction, or `paths: "*"`) load every session.
+- **Rules are additive:** multiple rules can apply to the same file.
+
+Two examples:
+
+- Editing `tests/test_transforms.py` auto-loads `python-testing.md` (matches `tests/**/*.py`) and `python-code.md` (matches `**/*.py`).
+- In this repository only, editing `.claude/agents/sw-engineer.md` loads the project rule `.claude/rules/foundry-config.md` (matches `.claude/**`); that rule is not shipped to users.
 
 ### Orchestration flow by skill
 
@@ -468,7 +554,7 @@ Each skill follows a fixed pattern for how it brings agents together. This table
 | `/develop:refactor`   | Test-first: coverage audit, characterization tests, validation gate, refactor, review+fix loop (max 3)                                                                                            |
 | `/research:topic`     | `web-explorer` fetches papers/docs, `scientist` analyses, consolidator reads findings; `--team` runs competing method families                                                                    |
 | `/foundry:brainstorm` | `idea` mode: context scan, clarifying questions, tree loop, tree doc in `.plans/blueprint/`, curator audit, approval gate; `breakdown` mode turns a tree or draft spec into a spec or action plan |
-| `/foundry:audit`      | One `curator` per config file, consolidator ranks findings with upgrade proposals; `--upgrade` first fetches current Claude Code docs                                                             |
+| `/foundry:audit`      | One `curator` per batch of config files, consolidator ranks findings with upgrade proposals; `--upgrade` first fetches current Claude Code docs                                                   |
 
 The develop skills end with the quality stack: linting-expert, then qa-specialist, then Codex pre-pass. Step-by-step flows are in [DEVELOPMENT.md](DEVELOPMENT.md#orchestration-flow-by-skill).
 
@@ -611,7 +697,7 @@ Each mode enforces a validation gate *before* writing implementation code:
 
 ## 🧭 Native Claude Code skills
 
-Two helpful capabilities below ship **natively with Claude Code** — not part of this repo's plugins (foundry / oss / develop / research / codemap-py). They work in any project, including this one, alongside the plugin skills above.
+Two helpful capabilities below ship **natively with Claude Code** — not part of this repo's plugins (foundry / oss / develop / research / codemap-py / bridge / colab-session / jobs-runner). They work in any project, including this one, alongside the plugin skills above.
 
 ### Skill auto-selection (the "skills advisor")
 
@@ -638,30 +724,31 @@ Native research harness for questions needing real sourcing rather than a single
 <details>
 <summary><strong>Install and capability matrix</strong></summary>
 
-| Consumer      | Standalone install | Setup projection     | Optional companion                                                             | Hard prerequisite called out by source                                                  |
-| ------------- | ------------------ | -------------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
-| foundry       | Yes                | /foundry:setup       | bridge_CC-Codex for selected audits/calibration; Node.js, Python, jq           | Claude Code plugin support; project repository for setup                                |
-| oss           | Yes                | /oss:setup           | Foundry agents, bridge_CC-Codex, Codemap-py, authenticated gh                  | gh only for GitHub-backed modes                                                         |
-| develop       | Yes                | /develop:setup       | Foundry agents, Codemap-py, bridge_CC-Codex                                    | Python project and executable verification for code workflows                           |
-| research      | Yes                | /research:setup      | Foundry agents, bridge_CC-Codex, colab-session, Docker, Kaggle CLI, Codemap-py | Clean Git worktree for /research:run; explicit runtime/credential requirements per flag |
-| codemap-py    | Yes                | None                 | Claude or Codex host                                                           | CPython >=3.11,\<3.15 for its dispatcher; optional coverage>=7.4 for coverage indexing  |
-| bridge        | Yes                | /bridge:setup        | Installed Codex and Claude Code CLIs                                           | Provider authentication, permission, budget, and workspace authority remain user-owned  |
-| colab-session | Yes                | /colab-session:setup | Research uses it when installed                                                | `uv`, a one-time Colab sign-in, Linux or macOS, your approval per upload and spend      |
+| Consumer      | Standalone install | Setup projection     | Optional companion                                                                          | Hard prerequisite called out by source                                                                                           |
+| ------------- | ------------------ | -------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| foundry       | Yes                | /foundry:setup       | bridge_CC-Codex for selected audits/calibration; Node.js, Python, jq                        | Claude Code plugin support; project repository for setup                                                                         |
+| oss           | Yes                | /oss:setup           | Foundry agents, bridge_CC-Codex, Codemap-py, authenticated gh                               | gh only for GitHub-backed modes                                                                                                  |
+| develop       | Yes                | /develop:setup       | Foundry agents, Codemap-py, bridge_CC-Codex                                                 | Python project and executable verification for code workflows                                                                    |
+| research      | Yes                | /research:setup      | Foundry agents, bridge_CC-Codex, colab-session, jobs-runner, Docker, Kaggle CLI, Codemap-py | Clean Git worktree for /research:run; explicit runtime/credential requirements per flag                                          |
+| codemap-py    | Yes                | None                 | Claude or Codex host                                                                        | CPython >=3.11,\<3.15 for its dispatcher; optional coverage>=7.4 for coverage indexing                                           |
+| bridge        | Yes                | /bridge:setup        | Installed Codex and Claude Code CLIs                                                        | Provider authentication, permission, budget, and workspace authority remain user-owned                                           |
+| colab-session | Yes                | /colab-session:setup | Research uses it when installed                                                             | `uv`, a one-time Colab sign-in, Linux or macOS, your approval per upload and spend                                               |
+| jobs-runner   | Yes                | /jobs-runner:setup   | Research uses it only with `--compute=jobs` or `compute: jobs`                              | An account with Modal, RunPod or Vast.ai, `uv` or `runpodctl`, Python 3.10+, Node.js for the hooks, your approval before renting |
 
 </details>
 
 <details>
 <summary><strong>Routing and fallback matrix</strong></summary>
 
-| Workflow                                | Primary roles                                              | Optional roles/tools                       | Fallback or stop behavior                                                                      |
-| --------------------------------------- | ---------------------------------------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| /foundry:calibrate                      | Foundry specialists plus curator                           | bridge_CC-Codex                            | Reports missing optional routes; calibration measures instruction behavior, not correctness    |
-| /oss:review                             | Foundry review roles when installed                        | bridge_CC-Codex, gh for PR scope           | Uses general-purpose fallback for absent specialists; GitHub operations remain user-owned      |
-| /oss:analyse vitality                   | gh-scraper → three repo-warden scorers → shepherd assembly | gh                                         | Only vitality mode uses this internal pipeline; no direct user invocation                      |
-| /develop:feature, fix, refactor, review | sw-engineer, QA, linting, plus scope-selected roles        | bridge_CC-Codex, Codemap-py                | Missing optional context is reported or skipped; executable verification remains decisive      |
-| /research:topic, run, judge, sweep      | scientist and scope-selected Foundry roles                 | bridge_CC-Codex, Codemap-py, Colab, Docker | Requested unavailable integrations stop; absent optional specialists follow the skill contract |
-| /research:kaggle                        | foundry:sw-engineer                                        | Authenticated Kaggle CLI                   | Stops without Foundry or required Kaggle grounding                                             |
-| /codemap-py:\*                          | Static index/query engine                                  | Six optional Python hooks                  | Dynamic behavior and runtime correctness require source/tests/execution                        |
+| Workflow                                | Primary roles                                              | Optional roles/tools                                    | Fallback or stop behavior                                                                      |
+| --------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| /foundry:calibrate                      | Foundry specialists plus curator                           | bridge_CC-Codex                                         | Reports missing optional routes; calibration measures instruction behavior, not correctness    |
+| /oss:review                             | Foundry review roles when installed                        | bridge_CC-Codex, gh for PR scope                        | Uses general-purpose fallback for absent specialists; GitHub operations remain user-owned      |
+| /oss:analyse vitality                   | gh-scraper → three repo-warden scorers → shepherd assembly | gh                                                      | Only vitality mode uses this internal pipeline; no direct user invocation                      |
+| /develop:feature, fix, refactor, review | sw-engineer, QA, linting, plus scope-selected roles        | bridge_CC-Codex, Codemap-py                             | Missing optional context is reported or skipped; executable verification remains decisive      |
+| /research:topic, run, judge, sweep      | scientist and scope-selected Foundry roles                 | bridge_CC-Codex, Codemap-py, Colab, Docker, jobs-runner | Requested unavailable integrations stop; absent optional specialists follow the skill contract |
+| /research:kaggle                        | foundry:sw-engineer                                        | Authenticated Kaggle CLI                                | Stops without Foundry or required Kaggle grounding                                             |
+| /codemap-py:\*                          | Static index/query engine                                  | Six optional Python hooks                               | Dynamic behavior and runtime correctness require source/tests/execution                        |
 
 </details>
 
@@ -732,10 +819,16 @@ Agent Teams is Claude Code's experimental multi-agent feature, enabled via `CLAU
 
 Hook behavior is summarized in [Hook inventory](#hook-inventory). The event-to-action mapping, session state layout, age-out rules, and per-hook internals (`task-log.js`, `lint-on-save.js`, `md-compress.js`, `rtk-rewrite.js`) are in [DEVELOPMENT.md](DEVELOPMENT.md#hook-internals).
 
-- `task-log.js` keeps session-scoped runtime state in `/tmp/claude-state-<session>/` that `statusline.js` reads.
+- `task-log.js` keeps session-scoped runtime state in `<tmp>/claude-state-user-<uid>/claude-state-<session>/` that `statusline.js` reads. `<tmp>` is `$TMPDIR`, or the system temp directory when that is unset.
 - Global audit logs are appended to `~/.claude/logs/`: `invocations.jsonl`, `compactions.jsonl`, and `timings.jsonl`, each recording the project. Skill-specific logs are project-scoped.
-- Persistent handovers, compaction breadcrumbs, review state, and hook errors live in `<Claude config home>/state/projects/<readable-name>-<hash>/`. The config home comes from `CLAUDE_CONFIG_DIR` or defaults to `~/.claude`. Linked worktrees have separate stores. A moved or renamed checkout starts with an empty store, and existing checkout-local state stays in place without automatic migration. See [Foundry session](../plugins/cc_foundry/docs/skills-workflow.md#foundry-session) for the path key and one-time legacy notice.
-- `SessionEnd` removes session activity state and expires abandoned `.state-<32 hex digits>` files older than 30 days in the config-home project store. Hooks leave the checkout's `.claude/state/` intact. Foundry reports idle managed worktrees at session startup or resume.
+- Persistent handovers, compaction breadcrumbs, review state, and hook errors live in `<Claude config home>/state/projects/<readable-name>-<hash>/`.
+  - The config home comes from `CLAUDE_CONFIG_DIR` or defaults to `~/.claude`.
+  - Linked worktrees have separate stores.
+  - A moved or renamed checkout starts with an empty store, and existing checkout-local state stays in place without automatic migration.
+  - See [Foundry session](../plugins/cc_foundry/docs/skills-workflow.md#foundry-session) for the path key and one-time legacy notice.
+- `SessionEnd` removes session activity state and expires abandoned `.state-<32 hex digits>` files older than 30 days in the config-home project store.
+- Hooks leave the checkout's `.claude/state/` intact.
+- Foundry reports idle managed worktrees at session startup or resume.
 - RTK savings depend on the command and output, and compressed output still requires normal verification. See root [README → Optional integrations and add-ons](../docs/guides/architecture.md#optional-integrations-and-add-ons).
 
 </details>
@@ -746,10 +839,10 @@ The status line is the small bar at the bottom of your session. Foundry's status
 
 ```text
 Line 1: model (effort) · project · billing · context bar · 💬 while processing
-Line 2: ⚡ active skill · 🤖 active agents (including codex:*) · 🛠️ recent tool counts
+Line 2: ⚡ active skill · 🤖 active agents · 🧠 codex:<advise|review|implement> while a bridge call runs · 🛠️ recent tool counts
 ```
 
-- The renderer reads agents/, skills/, and tools/ from /tmp/claude-state-<session>/, plus the queue marker. task-log.js writes those files; the renderer never mutates them.
+- The renderer reads agents/, skills/, codex/, and tools/ from `<tmp>/claude-state-user-<uid>/claude-state-<session>/`, plus the queue marker. task-log.js writes those files; the renderer never mutates them.
 - Agent activity uses a 10-minute safety filter for worktree agents and a longer backstop for non-worktree agents, while tool activity expires after 30 seconds. SessionEnd removes the session subtree and stale crash remnants.
 - Billing is presentation only: API-key mode shows actual token-rate spend from the payload; OAuth/subscription mode shows the plan and a theoretical API-rate estimate, not a statement charge.
 - The context bar, model, and effort come from Claude Code's statusline payload. The hook never guarantees correctness or replaces task-level verification.
@@ -807,7 +900,7 @@ Runtime artifacts live at project root in dot-prefixed dirs — separate from ve
 - Artifact locations and filenames are skill-specific: plan artifacts use `.plans/...`, research artifacts use `.experiments/...`, development handoffs use `.developments/...`, and report-producing workflows use selected `.reports/<name>/...` directories.
 - Do not assume every run creates a timestamped `.reports/<skill>/.../result.jsonl`; inspect the invoked skill's output contract for exact paths and files.
 - Foundry's artifact-lifecycle rule describes age-based cleanup, so verify that rule before relying on automatic deletion. Incomplete runs (crashed/timed-out) are kept for debugging.
-- All dot-prefixed dirs are gitignored — see `.claude/rules/artifact-lifecycle.md` for TTL policy and full details.
+- All dot-prefixed dirs are gitignored — see [`artifact-lifecycle.md`](../plugins/cc_foundry/rules/artifact-lifecycle.md) for TTL policy and full details.
 
 </details>
 
@@ -849,11 +942,13 @@ claude plugin update codemap-py@borda-ai-rig
 claude plugin update colab-session@borda-ai-rig
 ```
 
-Run `/foundry:setup`, `/oss:setup`, `/develop:setup`, or `/research:setup` again after updating the corresponding plugin. Remove a plugin with `claude plugin uninstall <plugin>` (for example, `claude plugin uninstall foundry`), then follow its README if you also want to remove setup-created links or settings.
+The same command updates `bridge@borda-ai-rig` and `jobs-runner@borda-ai-rig`.
 
-Marketplace installation is the public path. A repository checkout also provides `make sync-claude`, but that command installs from the pushed GitHub remote rather than the dirty local worktree.
+Run `/foundry:setup`, `/oss:setup`, `/develop:setup`, or `/research:setup` again after updating the corresponding plugin.
 
-It is a deliberate maintainer restore path, not a local preview command.
+Remove a plugin with `claude plugin uninstall <plugin>` (for example, `claude plugin uninstall foundry`), then follow its README if you also want to remove setup-created links or settings.
+
+Marketplace installation is the public path. A repository checkout also provides `make sync-claude`, but that command installs from the pushed GitHub remote rather than the dirty local worktree. It is a deliberate maintainer restore path, not a local preview command.
 
 If something here helped, or didn't, feedback and contributions are welcome through the repository's issues and the [root README](../README.md). Try one plugin first, then adjust the setup to fit your work.
 
@@ -865,6 +960,8 @@ If something here helped, or didn't, feedback and contributions are welcome thro
 - [Research experiment lifecycle, integrations, and limitations](../plugins/cc_research/README.md)
 - [Codemap-py query, indexing, runtime, and packaging reference](../plugins/codemap-py/README.md)
 - [Colab Session setup, approval, runtime, and release reference](../plugins/colab-session/README.md)
+- [jobs-runner providers, approval, cost cap, and release reference](../plugins/jobs-runner/README.md)
+- [bridge_CC-Codex envelopes, setup, and lifecycle reference](../plugins/bridge_cc-codex/README.md)
 - [Anthropic's plugin marketplace documentation](https://code.claude.com/docs/en/discover-plugins)
 
 License: [Apache-2.0](../LICENSE).

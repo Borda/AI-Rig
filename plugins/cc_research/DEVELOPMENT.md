@@ -83,7 +83,9 @@ Work-size policy for agent-driven implementation:
 - Unknown causes or design choices first become bounded investigation or decision prerequisites; parent consolidation retains required gates.
 - This replaces broadly open workstreams and far-ahead detail to reduce context, coordination, and rework; that benefit is expected, not measured.
 
-Evidence and real-case acceptance: shipped `rules/quality-gates.md` requires cited proof for factual, causal and completion claims, a representative real case alongside TDD, and unchanged user-authorized behavior. Mocks are supplementary polishing after real behavior is validated; unavailable real acceptance stays explicit.
+Evidence and real-case acceptance: shipped `rules/quality-gates.md` requires cited proof for factual, causal and completion claims, a representative real case alongside TDD, and unchanged user-authorized behavior.
+
+Mocks are supplementary polishing after real behavior is validated; unavailable real acceptance stays explicit.
 
 ## Agent operating boundaries
 
@@ -209,7 +211,7 @@ Invoked by skills, not user commands.
 | -- | -- |
 | `bin/verify_blueprint_audit.py` | Reads and prunes the auto-allow audit log. |
 | `bin/resolve_shared.py` | Resolves the plugin's `skills/_shared`; with `--persist` / `--emit` writes the per-session sentinel and prints the requested docs in one call. |
-| `bin/load-agent-reference.py` | Loads agent sidecar references. Without an installed plugin, both it and `resolve_shared.py` read the cwd-relative `plugins/cc_research` tree only inside the research source repository (its `plugins/cc_research/.claude-plugin/plugin.json` names `research`); elsewhere `resolve_shared.py` exits 1 and `load-agent-reference.py` falls back to the installed cache or blocks. |
+| `bin/load-agent-reference.py` | Loads agent sidecar references. |
 | `bin/compaction_boundary.py` | Prints a skill's compaction Boundary step and the foundry gate decision (`continue` when foundry is absent). |
 | `bin/check_iteration_scope.py` | Phase 3 scope check. |
 | `bin/fortify_metric_stats.py` | Fortify's repeated-run mean, sigma and classification. |
@@ -220,7 +222,12 @@ Invoked by skills, not user commands.
 | `bin/merge_settings_permissions.py` | Merges shipped `permissions-allow.json` / `permissions-deny.json` into `~/.claude/settings.json` in one atomic write for `/research:setup`. |
 | `bin/untrusted_wrap.py` | Closing-marker neutraliser (`neutralise_closers`) that `fence_untrusted.py` fences paper text with. Byte-identical copy of the cc_foundry canonical. |
 | `bin/write_skill_contract.py` | `--keep-sentinel <name>` appends the session's `--keep` items to a compaction contract's `preserve:` line. |
-| `bin/write_sentinel.py` | `PATH [VALUE \| -]` replaces whatever sits at a session sentinel or state-file path (symlink, hard link, FIFO, read-only leftover) with a fresh file with mode 0600 on POSIX and exits 1 with `! BLOCKED` when the entry cannot be replaced. On native Windows the file inherits the directory ACL. The writer sets no private ACL. Use this writer for shell state and staging files. `tests/state/test_skill_state_writes.py` checks truncating redirects whose target contains a literal `TMPDIR`, `CSID` or `.temp/state` marker. Review indirect targets such as `$F` separately because the scanner does not resolve variables. |
+| `bin/write_sentinel.py` | `PATH [VALUE \| -]` replaces whatever sits at a session sentinel or state-file path (symlink, hard link, FIFO, read-only leftover) with a fresh file with mode 0600 on POSIX and exits 1 with `! BLOCKED` when the entry cannot be replaced. |
+
+Details for two of the scripts:
+
+- `bin/load-agent-reference.py`: Without an installed plugin, both it and `resolve_shared.py` read the cwd-relative `plugins/cc_research` tree only inside the research source repository (its `plugins/cc_research/.claude-plugin/plugin.json` names `research`); elsewhere `resolve_shared.py` exits 1 and `load-agent-reference.py` falls back to the installed cache or blocks.
+- `bin/write_sentinel.py`: On native Windows the file inherits the directory ACL. The writer sets no private ACL. Use this writer for shell state and staging files. `tests/state/test_skill_state_writes.py` checks truncating redirects whose target contains a literal `TMPDIR`, `CSID` or `.temp/state` marker. Review indirect targets such as `$F` separately because the scanner does not resolve variables.
 
 Full packaged inventory, grouped by initial letter:
 

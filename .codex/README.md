@@ -156,7 +156,7 @@ codex '$codemap-py:query-code rdeps mypackage.auth'
 <details>
 <summary><strong>Show package identity, architecture, and health behavior</strong></summary>
 
-- **Codex Rig** (`codex-rig`): fifteen capabilities (fourteen workflow skills plus `agent-shims`), fifteen role cards, parallel blank-agent injection, inline fallback, quality gates, optional Codemap-py context, authenticated cleanup for prior shims, and an optional SessionStart hook for reply guidance and diagnostics. It registers the local native-question MCP provider and no native persistent agents.
+- **Codex Rig** (`codex-rig`): sixteen capabilities (fifteen workflow skills plus `agent-shims`), fifteen role cards, parallel blank-agent injection, inline fallback, quality gates, optional Codemap-py context, authenticated cleanup for prior shims, and an optional SessionStart hook for reply guidance and diagnostics. It registers the local native-question MCP provider and no native persistent agents.
   - The installed cache is immutable input: workflows resolve their own installed root and do not patch the cache or copy repository source into it.
 - **SessionStart hook:** When plugin hooks are enabled and its definition is trusted, the read-only hook supplies Codex with reply guidance on `startup`, `resume`, `clear`, `compact` and `fork`. Only startup and resume run the shim-health diagnostic and warn about a stale managed global-instructions path. Declining hook trust leaves both hook features inactive. Skills remain available.
 - **Codemap-py** (`codemap-py`): six structural-analysis skills plus hooks for ambient preamble, session correlation, redundant-scan guarding and tool records. Codemap remains optional and Codex Rig starts without it.
@@ -168,10 +168,10 @@ codex '$codemap-py:query-code rdeps mypackage.auth'
 
 ### Codex Rig skills
 
-Here is everything the three products install, so you can see what is on offer before you reach for it. Codex Rig installs 14 workflows and one lifecycle manager. Each workflow defines input, fail-fast, gate, artifact, and confidence contracts; full arguments and edge cases live in the owning [`SKILL.md` files](../plugins/codex-rig/skills/) and the [Codex Rig README](../plugins/codex-rig/README.md).
+Here is everything the three products install, so you can see what is on offer before you reach for it. Codex Rig installs 15 workflows and one lifecycle manager. Each workflow defines input, fail-fast, gate, artifact, and confidence contracts; full arguments and edge cases live in the owning [`SKILL.md` files](../plugins/codex-rig/skills/) and the [Codex Rig README](../plugins/codex-rig/README.md).
 
 <details>
-<summary><strong>Show the 15-skill contract map</strong></summary>
+<summary><strong>Show the 16-skill contract map</strong></summary>
 
 | Skill                                                                                    | Input                                                                                                  | Outcome                                                                                                                            |
 | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
@@ -186,6 +186,7 @@ Here is everything the three products install, so you can see what is on offer b
 | [`$codex-rig:kaggle`](../plugins/codex-rig/skills/kaggle/SKILL.md)                       | Competition slug, context, offline/resume/keep controls                                                | Ground schema via authenticated Kaggle CLI; write and verify a Jupytext notebook.                                                  |
 | [`$codex-rig:manage`](../plugins/codex-rig/skills/manage/SKILL.md)                       | Create/update/delete/rename/permission intent, target                                                  | Resolve ownership and references, apply the smallest reversible edit, verify references.                                           |
 | [`$codex-rig:optimize`](../plugins/codex-rig/skills/optimize/SKILL.md)                   | Goal, metric command/direction, guard, iteration limit                                                 | Change one bounded variable at a time; reject regressions.                                                                         |
+| [`$codex-rig:profile`](../plugins/codex-rig/skills/profile/SKILL.md)                     | Optional session JSONL paths; optional local rate sheet                                                | Explain session and agent token usage and tool time; estimate cost only from supplied rates.                                       |
 | [`$codex-rig:release`](../plugins/codex-rig/skills/release/SKILL.md)                     | `notes`/`prepare`/`audit`/`demo`; range/version; `--changelog`, `--summary`, `--migration`, `--append` | Traced release notes, credits, changelog and readiness table; never publishes.                                                     |
 | [`$codex-rig:research`](../plugins/codex-rig/skills/research/SKILL.md)                   | Question; `docs`/`sota`/`paper`/`methodology`/`code-fidelity`                                          | Current primary sources mapped to implementation choices, with confidence.                                                         |
 | [`$codex-rig:sync`](../plugins/codex-rig/skills/sync/SKILL.md)                           | `check` or `refresh`; optional Git ref                                                                 | Report plugin-cache drift read-only; refresh only after explicit approval.                                                         |
@@ -280,7 +281,12 @@ Not sure which skill fits? Find your situation below. When two rows seem to appl
 
 ## 📊 Artifacts and gates
 
-Codex Rig workflows write under `.reports/codex/<skill>/<canonical-safe-identity>/run-<NNN>/` for a bounded validated non-sensitive identity, and otherwise under `.reports/codex/<skill>/<timestamp>/`. Raw arguments are never serialized into paths. Assessed PR reviews use the identity `pr-<number>`.
+Codex Rig workflows write under one of two paths:
+
+- `.reports/codex/<skill>/<canonical-safe-identity>/run-<NNN>/` for a bounded validated non-sensitive identity.
+- `.reports/codex/<skill>/<timestamp>/` otherwise.
+
+Raw arguments are never serialized into paths. Assessed PR reviews use the identity `pr-<number>`.
 
 - A completed run normally includes development or review notes, per-gate logs, confidence calibration, and a validated `result.json`.
 - Required gate IDs are lint, format, types, tests, and review; a non-applicable gate needs an explicit reason.
@@ -323,8 +329,17 @@ Codex Rig can read GitHub evidence and prepare local changes when the runtime au
 
 **Push approval differs by host:**
 
-- Claude Code's foundry plugin asks a `git-push` question with only **Approve** and **Decline**; **Approve** records a single-use `push-once` token that allows one non-force push of the same branch at the same `HEAD` to a configured remote, remote and branch written out, within 15 minutes, and the allowed push spends it.
-- Codex uses no push token. After a PR remediation creates and verifies a commit in a new or existing linked worktree, the parent offers one push of the exact commit to the original PR branch. If the user asks to publish before, during or after remediation, the same **Approve** / **Deny** question opens when delivery from the existing PR checkout is verified. Each push requires a native user answer and separate one-time runtime approval. A hosted CI check that needs this published commit can stay open when the local checks passed. An eligible linked-worktree snapshot may also be offered with disclosed ordinary check failures bound to its exact commit. The workflow retains that checkout and those failures for verification. After **Approve**, Codex runs the push under the one-time runtime approval and verifies the remote branch. If an agent capability is missing, Codex shares the exact command and offers to run it once the gate permits.
+- Claude Code's foundry plugin asks a `git-push` question with only **Approve** and **Decline**. **Approve** records a single-use `push-once` token:
+  - It allows one non-force push of the same branch at the same `HEAD` to a configured remote, remote and branch written out.
+  - It is valid within 15 minutes, and the allowed push spends it.
+- Codex uses no push token. Its publication offer works this way:
+  - After a PR remediation creates and verifies a commit in a new or existing linked worktree, the parent offers one push of the exact commit to the original PR branch.
+  - If the user asks to publish before, during or after remediation, the same **Approve** / **Deny** question opens when delivery from the existing PR checkout is verified.
+  - Each push requires a native user answer and separate one-time runtime approval.
+  - A hosted CI check that needs this published commit can stay open when the local checks passed.
+  - An eligible linked-worktree snapshot may also be offered with disclosed ordinary check failures bound to its exact commit. The workflow retains that checkout and those failures for verification.
+  - After **Approve**, Codex runs the push under the one-time runtime approval and verifies the remote branch.
+  - If an agent capability is missing, Codex shares the exact command and offers to run it once the gate permits.
 - Force operations are forbidden on both hosts.
 - Both hosts agree on an explicit request such as "commit this": it authorizes that commit with no further question.
 
@@ -544,9 +559,16 @@ Legacy skill cleanup remains a separate reviewed user action; arbitrary custom s
 
 [Codex Rig's global-instruction template](../plugins/codex-rig/assets/AGENTS.md) is a versioned template, not automatically installed plugin capability. Its policy requires following:
 
-- **Implementation:** Use simplest solution for verified current behavior; prefer maintained standard-library/native/already-installed package functionality over duplicating custom code; reject machinery justified only by hypothetical future states, risks, scale, reuse, or edge cases; and preserve trust-boundary, data-loss, security, accessibility, and explicit-contract safeguards.
+- **Implementation:**
+  - Use simplest solution for verified current behavior.
+  - Prefer maintained standard-library/native/already-installed package functionality over duplicating custom code.
+  - Reject machinery justified only by hypothetical future states, risks, scale, reuse, or edge cases.
+  - Preserve trust-boundary, data-loss, security, accessibility, and explicit-contract safeguards.
 - **Abstractions and imports:** Abstractions must reduce reader-visible concepts, and Python imports stay at module scope unless verified boundary requires locality.
-- **Fixtures and simplification:** Fixtures provide concrete state unless fixture-managed lifecycle requires callable; use ordinary helpers for configurable construction instead of nested fixture factories or aliases that add no meaning. A deliberately bounded simplification records its present ceiling and observable revisit trigger without creating separate debt system.
+- **Fixtures and simplification:**
+  - Fixtures provide concrete state unless fixture-managed lifecycle requires callable.
+  - Use ordinary helpers for configurable construction instead of nested fixture factories or aliases that add no meaning.
+  - A deliberately bounded simplification records its present ceiling and observable revisit trigger without creating separate debt system.
 
 ## ⬆️ Update, remove, and cleanup
 
@@ -560,7 +582,9 @@ codex plugin add bridge@borda-ai-rig
 codex plugin add colab-session@borda-ai-rig
 ```
 
-- Direct plugin updates leave existing legacy GitHub allow rules untouched. The update commands above do not run profile migration: afterwards, run the [installed profile setup helper](../plugins/codex-rig/scripts/README.md#install_github_read_rulespy) or repository sync to migrate recognized plugin-owned grants and install the opt-in profile, then restart Codex.
+- Direct plugin updates leave existing legacy GitHub allow rules untouched. The update commands above do not run profile migration. To migrate recognized plugin-owned grants and install the opt-in profile:
+  1. Run the [installed profile setup helper](../plugins/codex-rig/scripts/README.md#install_github_read_rulespy) or repository sync.
+  2. Restart Codex.
 - To remove a plugin, run `codex plugin remove <plugin>@borda-ai-rig`.
 - If old Codex Rig shims exist, run `$codex-rig:agent-shims remove` before removing Codex Rig; removing the plugin first can make authenticated cleanup unavailable.
 

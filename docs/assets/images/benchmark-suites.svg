@@ -1,0 +1,161 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 888" width="960" height="888" role="img" aria-labelledby="t d"><title id="t">AI-Rig benchmark suites</title><desc id="d">The benchmark suites in benchmarks/: three measurements without a model, three paid A/B/C studies, four edit stages and a separate calibration thread set, with task counts, runners and what each measures.</desc><style>
+text{font-family:Inter, "SF Pro Text", -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.fi{opacity:1}}
+text.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;font-weight:600}
+.fi{animation:none;opacity:1}
+.fi>*{animation:in .38s ease-out both;animation-delay:calc(var(--d,0s) + .44s)}
+.fi>.k-line{animation:ink .48s linear both,in .01s linear both;animation-delay:var(--d,0s)}
+.fi>.k-face{animation:in .38s cubic-bezier(.65,0,.35,1) both;animation-delay:calc(var(--d,0s) + .36s)}
+.lab{animation:in .38s ease-out both;animation-delay:var(--w,0s)}
+@keyframes in{from{opacity:0}to{opacity:1}}
+@keyframes ink{0%{stroke-dasharray:1;stroke-dashoffset:1;fill-opacity:0}60%{fill-opacity:0}99%{stroke-dasharray:1;stroke-dashoffset:0}100%{stroke-dasharray:none;fill-opacity:1}}
+@keyframes wire{0%{stroke-dasharray:1;stroke-dashoffset:1;opacity:0}1%{opacity:1}99%{stroke-dasharray:1;stroke-dashoffset:0}100%{stroke-dasharray:none}}
+.w-flow{stroke-width:1.6px;animation:wire .48s linear both,head-flow .48s linear both;animation-delay:var(--w,0s)}
+@keyframes head-flow{0%,92%{marker-end:none}93%,100%{marker-end:url(#ar-flow)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style><defs><pattern id="grid" width="26" height="26" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.1" fill="#dde0f4"/></pattern>
+<marker id="ar-flow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1,1 L 9,5 L 1,9 z" fill="#5b66b3"/></marker>
+</defs>
+<rect width="960" height="888" fill="#f8f9ff"/>
+<rect width="960" height="888" fill="url(#grid)"/>
+<text x="40" y="56" font-size="28" fill="#1c2150" font-weight="700">Benchmark suites</text>
+<text x="40" y="82" font-size="13.5" fill="#6b72a8">What lives in benchmarks/: most of it measures the codemap-py plugin, one set measures /oss:analyse</text>
+<rect x="40" y="106" width="24" height="12" fill="#e3e6f7" stroke="#6670b8"/>
+<text x="72" y="116" font-size="10.5" fill="#454d87">no model</text>
+<rect x="150" y="106" width="24" height="12" fill="#ece6fd" stroke="#7a5ae0"/>
+<text x="182" y="116" font-size="10.5" fill="#454d87">paid model run</text>
+<rect x="290" y="106" width="24" height="12" fill="#fff" stroke="#1c2150" stroke-dasharray="6 4"/>
+<text x="322" y="116" font-size="10.5" fill="#454d87">opt-in or separate</text>
+<line x1="450" y1="113" x2="474" y2="113" stroke="#5b66b3" stroke-width="2.2"/>
+<text x="482" y="116" font-size="10.5" fill="#454d87">suggested order</text>
+<text x="40" y="144" font-size="11.5" fill="#145e55" font-weight="700">Arms: A_plain has no Codemap, B_auto may use it, C_strict must use it. A against C is the deciding pair.</text>
+
+<g class="fi" style="--d:0.10s">
+<polygon class="k-face" points="320,164 324,168 324,292 320,288" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85"/><polygon class="k-face" points="40,288 320,288 324,292 44,292" fill="#dde0f4" stroke="#1c2150" stroke-width=".85"/><rect class="k-line" pathLength="1" x="40" y="164" width="280" height="124" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="165" width="5.5" height="122" fill="#6670b8"/>
+<text class="mono" x="56" y="184" fill="#4b559f">QUERY · run-codemap-cli.py</text>
+<text x="56" y="202" font-size="14" fill="#1c2150" font-weight="700">Query CLI: right and fast?</text>
+<text x="56" y="222" font-size="12" fill="#363d75">tasks-code.json · <tspan font-weight="700" fill="#1c2150">15 tasks</tspan></text>
+<text x="56" y="238" font-size="12" fill="#363d75">coverage · accuracy · latency</text>
+<text x="56" y="254" font-size="12" fill="#363d75">known-answer fixture repositories</text>
+<text x="56" y="270" font-size="12" fill="#363d75"><tspan font-style="italic">run first: it validates the index</tspan></text>
+</g>
+<g class="fi" style="--d:0.20s">
+<polygon class="k-face" points="620,164 624,168 624,292 620,288" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85"/><polygon class="k-face" points="340,288 620,288 624,292 344,292" fill="#dde0f4" stroke="#1c2150" stroke-width=".85"/><rect class="k-line" pathLength="1" x="340" y="164" width="280" height="124" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="340" y="165" width="5.5" height="122" fill="#6670b8"/>
+<text class="mono" x="356" y="184" fill="#4b559f">run-import-census.py</text>
+<text x="356" y="202" font-size="14" fill="#1c2150" font-weight="700">Import-edge census</text>
+<text x="356" y="222" font-size="12" fill="#363d75">import-edge recall and precision</text>
+<text x="356" y="238" font-size="12" fill="#363d75">truth: <tspan font-weight="700" fill="#1c2150">stdlib ast</tspan></text>
+<text x="356" y="254" font-size="12" fill="#363d75">two pinned repository sets</text>
+<text x="356" y="270" font-size="12" fill="#363d75">5 baseline · 5 held out</text>
+</g>
+<g class="fi" style="--d:0.30s">
+<polygon class="k-face" points="920,164 924,168 924,292 920,288" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85"/><polygon class="k-face" points="640,288 920,288 924,292 644,292" fill="#dde0f4" stroke="#1c2150" stroke-width=".85"/><rect class="k-line" pathLength="1" x="640" y="164" width="280" height="124" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="640" y="165" width="5.5" height="122" fill="#6670b8"/>
+<text class="mono" x="656" y="184" fill="#4b559f">run-callgraph-census.py</text>
+<text x="656" y="202" font-size="14" fill="#1c2150" font-weight="700">Caller census</text>
+<text x="656" y="222" font-size="12" fill="#363d75">fn-rdeps recall and precision</text>
+<text x="656" y="238" font-size="12" fill="#363d75">reference: <tspan font-weight="700" fill="#1c2150">jedi</tspan></text>
+<text x="656" y="254" font-size="12" fill="#363d75">pinned click and rich</text>
+</g>
+
+<path class="w-flow" style="--w:0.40s" d="M 180,292 L 180,342" fill="none" stroke="#5b66b3" stroke-width="2" marker-end="url(#ar-flow)" pathLength="1"/>
+<rect class="lab" style="--w:0.45s" x="124" y="304.25" width="113" height="19.5" rx="2" fill="#e3e6f7" stroke="#5b66b3" stroke-width="1.1"/>
+<text class="lab" style="--w:0.45s" x="180.5" y="317.5" font-size="10.5" fill="#454d87" font-weight="700" text-anchor="middle">suggested first</text>
+
+<g class="fi" style="--d:0.45s">
+<rect x="40" y="344" width="880" height="44" rx="2" fill="#ece6fd" stroke="#7a5ae0"/>
+<text x="52" y="362" font-size="11.5" fill="#1c2150" font-weight="700">Shared provider-parity contracts: one task, arm and scoring lock for Claude and Codex</text>
+<text x="52" y="379" font-size="11" fill="#363d75">113 tasks locked: agentic, structural, code (Query), ReadCrop, Fix-Single, Fix-Multi, Patch · transport stays per provider</text>
+</g>
+
+<g class="fi" style="--d:0.55s">
+<polygon class="k-face" points="320,404 324,408 324,548 320,544" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85"/><polygon class="k-face" points="40,544 320,544 324,548 44,548" fill="#dde0f4" stroke="#1c2150" stroke-width=".85"/><rect class="k-line" pathLength="1" x="40" y="404" width="280" height="140" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="405" width="5.5" height="138" fill="#7a5ae0"/>
+<text class="mono" x="56" y="424" fill="#6a46d1">STRUCTURAL · tasks-bench.json</text>
+<text x="56" y="442" font-size="14" fill="#1c2150" font-weight="700">Research before a change</text>
+<text x="56" y="462" font-size="12" fill="#363d75"><tspan font-weight="700" fill="#1c2150">60 tasks</tspan>, 11 series</text>
+<text x="56" y="478" font-size="12" fill="#363d75">shared set 55 · headline set 45</text>
+<text x="56" y="494" font-size="12" fill="#363d75">input tokens and correctness</text>
+<text x="56" y="510" font-size="12" fill="#363d75">run-claude-structural.py</text>
+<text x="56" y="526" font-size="12" fill="#363d75">run-codex-structural.py</text>
+</g>
+<g class="fi" style="--d:0.65s">
+<polygon class="k-face" points="620,404 624,408 624,548 620,544" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85"/><polygon class="k-face" points="340,544 620,544 624,548 344,548" fill="#dde0f4" stroke="#1c2150" stroke-width=".85"/><rect class="k-line" pathLength="1" x="340" y="404" width="280" height="140" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="340" y="405" width="5.5" height="138" fill="#7a5ae0"/>
+<text class="mono" x="356" y="424" fill="#6a46d1">AGENTIC · tasks-agentic.json</text>
+<text x="356" y="442" font-size="14" fill="#1c2150" font-weight="700">Blast-radius exploration</text>
+<text x="356" y="462" font-size="12" fill="#363d75"><tspan font-weight="700" fill="#1c2150">20 tasks</tspan> on the import graph</text>
+<text x="356" y="478" font-size="12" fill="#363d75">recall, efficiency and adoption</text>
+<text x="356" y="494" font-size="12" fill="#363d75">truth: independent AST scan</text>
+<text x="356" y="510" font-size="12" fill="#363d75">run-claude-agentic.py</text>
+<text x="356" y="526" font-size="12" fill="#363d75">run-codex-agentic.py</text>
+</g>
+<g class="fi" style="--d:0.75s">
+<rect x="640" y="404" width="280" height="140" fill="#fff" stroke="#1c2150" stroke-width="1.45" stroke-dasharray="6 4"/>
+<rect x="640" y="405" width="5.5" height="138" fill="#7a5ae0"/>
+<text class="mono" x="656" y="424" fill="#6a46d1">--study change-impact</text>
+<text x="656" y="442" font-size="14" fill="#1c2150" font-weight="700">What an API change hits</text>
+<text x="656" y="462" font-size="12" fill="#363d75">tasks-change-impact.json · <tspan font-weight="700" fill="#1c2150">5 tasks</tspan></text>
+<text x="656" y="478" font-size="12" fill="#363d75">affected vs compatible callsites</text>
+<text x="656" y="494" font-size="12" fill="#363d75">checked by running both signatures</text>
+<text x="656" y="510" font-size="12" fill="#363d75">own fixture · both agentic runners</text>
+<text x="656" y="526" font-size="12" fill="#363d75"><tspan font-style="italic">not in run-all.sh paid defaults</tspan></text>
+</g>
+
+<g class="fi" style="--d:0.85s">
+<rect x="40" y="572" width="4.5" height="13" rx="2" fill="#7a5ae0"/>
+<text letter-spacing="1" x="52" y="582" font-size="11" fill="#6a46d1" font-weight="700">EDIT STAGES: READ, FIX, PATCH</text>
+<line x1="290" y1="578" x2="920" y2="578" stroke="#c8ccf2"/>
+<text x="40" y="601" font-size="11" fill="#363d75">Codex: run-codex-structural.py runs them with the shared 55, 73 tasks in all. Claude: run-claude-agentic.py --study. Scored apart.</text>
+</g>
+<g class="fi" style="--d:0.95s">
+<polygon class="k-face" points="245,614 249,618 249,718 245,714" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85"/><polygon class="k-face" points="40,714 245,714 249,718 44,718" fill="#dde0f4" stroke="#1c2150" stroke-width=".85"/><rect class="k-line" pathLength="1" x="40" y="614" width="205" height="100" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="615" width="5.5" height="98" fill="#7a5ae0"/>
+<text class="mono" x="56" y="634" fill="#6a46d1">RC · ReadCrop</text>
+<text x="56" y="654" font-size="14" fill="#1c2150" font-weight="700">6 tasks</text>
+<text x="56" y="672" font-size="12" fill="#363d75">read the smallest</text>
+<text x="56" y="688" font-size="12" fill="#363d75">source slice needed</text>
+<text x="56" y="704" font-size="12" fill="#363d75">source extraction check</text>
+</g>
+<g class="fi" style="--d:1.05s">
+<polygon class="k-face" points="470,614 474,618 474,718 470,714" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85"/><polygon class="k-face" points="265,714 470,714 474,718 269,718" fill="#dde0f4" stroke="#1c2150" stroke-width=".85"/><rect class="k-line" pathLength="1" x="265" y="614" width="205" height="100" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="265" y="615" width="5.5" height="98" fill="#7a5ae0"/>
+<text class="mono" x="281" y="634" fill="#6a46d1">FS · Fix-Single</text>
+<text x="281" y="654" font-size="14" fill="#1c2150" font-weight="700">4 tasks</text>
+<text x="281" y="672" font-size="12" fill="#363d75">single-file bug fix</text>
+<text x="281" y="688" font-size="12" fill="#363d75">patch applies, exact path,</text>
+<text x="281" y="704" font-size="12" fill="#363d75">behavior oracle passes</text>
+</g>
+<g class="fi" style="--d:1.15s">
+<polygon class="k-face" points="695,614 699,618 699,718 695,714" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85"/><polygon class="k-face" points="490,714 695,714 699,718 494,718" fill="#dde0f4" stroke="#1c2150" stroke-width=".85"/><rect class="k-line" pathLength="1" x="490" y="614" width="205" height="100" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="490" y="615" width="5.5" height="98" fill="#7a5ae0"/>
+<text class="mono" x="506" y="634" fill="#6a46d1">FM · Fix-Multi</text>
+<text x="506" y="654" font-size="14" fill="#1c2150" font-weight="700">3 tasks</text>
+<text x="506" y="672" font-size="12" fill="#363d75">change plus all callers</text>
+<text x="506" y="688" font-size="12" fill="#363d75">exact paths and a</text>
+<text x="506" y="704" font-size="12" fill="#363d75">complete-caller check</text>
+</g>
+<g class="fi" style="--d:1.25s">
+<polygon class="k-face" points="920,614 924,618 924,718 920,714" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85"/><polygon class="k-face" points="715,714 920,714 924,718 719,718" fill="#dde0f4" stroke="#1c2150" stroke-width=".85"/><rect class="k-line" pathLength="1" x="715" y="614" width="205" height="100" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="715" y="615" width="5.5" height="98" fill="#7a5ae0"/>
+<text class="mono" x="731" y="634" fill="#6a46d1">PT · Patch</text>
+<text x="731" y="654" font-size="14" fill="#1c2150" font-weight="700">5 tasks</text>
+<text x="731" y="672" font-size="12" fill="#363d75">historical revisions</text>
+<text x="731" y="688" font-size="12" fill="#363d75">frozen target tests</text>
+<text x="731" y="704" font-size="12" fill="#363d75">and regressions</text>
+</g>
+
+<g class="fi" style="--d:1.35s">
+<rect x="40" y="744" width="880" height="78" fill="#fff" stroke="#1c2150" stroke-width="1.45" stroke-dasharray="6 4"/>
+<rect x="40" y="745" width="5.5" height="76" fill="#2f9e73"/>
+<text class="mono" x="56" y="764" fill="#1f7a58">calibrate/oss-analyse/ · SEPARATE: NOT A CODEMAP BENCHMARK</text>
+<text x="56" y="783" font-size="14" fill="#1c2150" font-weight="700">Real issue threads: does /oss:analyse find the duplicate?</text>
+<text x="56" y="801" font-size="12" fill="#363d75">frozen public threads · <tspan font-weight="700" fill="#1c2150">11 duplicate problems · 15 negative controls</tspan> · frozen candidate-fetch store</text>
+<text x="56" y="815" font-size="11" fill="#363d75">run by /foundry:calibrate, not by the codemap runners</text>
+</g>
+<text x="40" y="846" font-size="11" fill="#363d75">Providers, model tiers and stages are separate studies: their results are never pooled. Figures: benchmarks/README.md, Results.</text>
+<text x="40" y="866" font-size="11" fill="#6b72a8">Diagram only, non-normative: benchmarks/suites/, manifest builders and benchmarks/README.md are normative.</text>
+<text x="40" y="880" font-size="11" fill="#6b72a8">Update it when a suite, task count or runner changes.</text>
+</svg>

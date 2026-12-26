@@ -8,7 +8,10 @@ What the static index cannot see, the limits table, hooks and launchers. Knowing
 
 ## 🧭 Honest limits
 
-> The graph is static AST evidence. It can miss dynamic dispatch, hook and callback registration, string-based dispatch, computed `getattr` and `import_module` arguments, and lazy-loading patterns beyond the literal forms it resolves. Import and call results therefore do not establish runtime behavior, external consumers, test pass status, or inheritance correctness.
+> The graph is static AST evidence.
+>
+> - It can miss dynamic dispatch, hook and callback registration, string-based dispatch, computed `getattr` and `import_module` arguments, and lazy-loading patterns beyond the literal forms it resolves.
+> - Import and call results therefore do not establish runtime behavior, external consumers, test pass status, or inheritance correctness.
 
 | At a glance | Detail |
 | -- | -- |
@@ -37,7 +40,10 @@ What the static index cannot see, the limits table, hooks and launchers. Knowing
 
 > [!NOTE]
 >
-> Performance and token use vary with repository size, model, index freshness, query choice, and whether an agent continues exploring after a result. Benchmark runs are exploratory and repository/model-specific; they do not establish universal savings or quality guarantees. See the [benchmark record](../../../benchmarks/README.md) for methods and caveats.
+> Performance and token use vary with repository size, model, index freshness, query choice, and whether an agent continues exploring after a result.
+>
+> - Benchmark runs are exploratory and repository/model-specific; they do not establish universal savings or quality guarantees.
+> - See the [benchmark record](../../../benchmarks/README.md) for methods and caveats.
 
 Possible future work (broader dynamic-behavior evidence, deeper cross-language support, richer freshness diagnostics) is opportunity, not promise; the current contract remains static Python analysis with explicit coverage metadata.
 
@@ -55,7 +61,7 @@ The cue is what the tool shows you; the manual check is what you do when the cue
 
 | Limit | Kind | Cue the tool gives | Manual check |
 | -- | -- | -- | -- |
-| Dynamic dispatch, hook and callback registration, string dispatch, computed `getattr` or `import_module` arguments, lazy loading beyond the literal and constant forms (f-strings, concatenation, parameters, `sys.modules[...]`, `importlib.util` loaders, `exec`, list-based lazy maps are not resolved) | Reduce | `not_covered`; `dynamic_sites` count; `via` on `rdeps` dynamic importers | Read the call sites `dynamic_sites` counts; grep for the string |
+| Dynamic dispatch, hook and callback registration, string dispatch, computed `getattr` or `import_module` arguments, lazy loading beyond the literal and constant forms (unresolved ones listed below) | Reduce | `not_covered`; `dynamic_sites` count; `via` on `rdeps` dynamic importers | Read the call sites `dynamic_sites` counts; grep for the string |
 | Runtime behavior, test pass status, inheritance correctness | Declare | `not_covered`; `test-impact` selects tests and never runs them | Run the tests; read overrides and subclasses in source |
 | Other repositories and external consumers of a public API | Reduce | `possibly_public: true` and `possibly_public_check` on dead-code findings | Check downstream projects and documented API before deleting |
 | A module reached only by a plugin mechanism the index does not read carries no `possibly_public` hint | Declare | None; an unmarked finding is not proof of safety | Check packaging metadata and downstream use |
@@ -70,12 +76,24 @@ The cue is what the tool shows you; the manual check is what you do when the cue
 | A module-only entry target (typical `pytest11` plugin) exempts no symbol, so its hook functions can still be listed as dead | Declare | `dead-symbols` lists them | Read the plugin module before deleting |
 | A hook failing before the recorder runs (import error, launcher or interpreter failure, `--run-hook` refusal) is not counted; inner best-effort writes are not counted | Declare | `last_success` null or stale while the tool is in use | Run the hook by hand: `echo '{}' \| python hooks/<hook>.py`, then read exit status and stderr |
 | Hook-failure recording drops silently when the log directory is unwritable, and is off under `CODEMAP_LOGGING=false`; a count of 50 means at least 50; `doctor` reads only its own project root and `CODEMAP_LOG_DIR` | Declare | Counts 0 and times null | Check `.cache/codemap/logs/<runtime>/hook-health/` is a plain directory; run `doctor` with the hooks' environment |
-| `--timeout` is proven on macOS and Linux only; native Windows is unproven until its CI leg runs. A portable query deadline is checked between Python bytecodes, so a long C call finishes first; a host that replaced Python's SIGINT handler gets no in-process query deadline; a stopped index worker can leave orphan temporary files | Declare | Exit 2 with the timeout record where it works | Read the Windows CI leg for the plugin tests; remove stray `.tmp` files |
+| `--timeout` is proven on macOS and Linux only; native Windows is unproven until its CI leg runs. It has further limits, listed below | Declare | Exit 2 with the timeout record where it works | Read the Windows CI leg for the plugin tests; remove stray `.tmp` files |
 | Rename rollback covers writes the skill journals; a human edit between a journal `before` and the edit is folded into the recorded state, and journaling is enforced by skill instructions, not a hook | Fix | `⚠ Rename incomplete` summary with `CONFLICT` lines; retained journal under the temporary directory | Resolve each conflict by hand, then `restore --journal <path>`; the retained journal keeps the original bytes |
 | Console-script, GUI-script and plugin entry-point targets listed as dead; filtered `central` falling back to a test-inclusive count; an incomplete answer naming only its first reason | Fix | None needed | None |
 | Optional use: the agent may skip the tool, and the optional arm (`B_auto`) regressed against plain use on Codex, declared until a later measured treatment | Declare | None | Require the skill or an explicit query when the structural fact matters |
 | Codex has no skill-start hook | Declare | Skill telemetry and some cross-layer joins unavailable in `debrief-coding` | None; the query engine is identical |
 | Languages other than Python | Declare | Non-`.py`/`.pyi` files are never indexed as modules | Use other tooling |
+
+Forms beyond the literal and constant ones that are not resolved (first row of the limits table):
+
+- f-strings, concatenation and parameters;
+- `sys.modules[...]`, `importlib.util` loaders and `exec`;
+- list-based lazy maps.
+
+Further `--timeout` limits:
+
+- A portable query deadline is checked between Python bytecodes, so a long C call finishes first.
+- A host that replaced Python's SIGINT handler gets no in-process query deadline.
+- A stopped index worker can leave orphan temporary files.
 
 ### Hooks and launchers
 

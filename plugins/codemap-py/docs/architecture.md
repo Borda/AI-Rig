@@ -20,7 +20,13 @@ Scanner, query and index architecture, plus where the index lives, non-Git roots
 
 Scanner:
 
-- The scanner is dependency-free Python: it walks the selected root, parses `.py` and `.pyi` files with the standard-library AST, resolves imports and selected call edges, computes module/function graph counts, captures supported documentation references, and writes an atomic versioned JSON index.
+- The scanner is dependency-free Python. It:
+  - walks the selected root,
+  - parses `.py` and `.pyi` files with the standard-library AST,
+  - resolves imports and selected call edges,
+  - computes module/function graph counts,
+  - captures supported documentation references,
+  - and writes an atomic versioned JSON index.
 - Parse or encoding failures are retained as degraded module records instead of being silently dropped.
 - Incremental refreshes track changed documentation for freshness and documentation references, but only `.py` and `.pyi` entries become module records, so documentation changes do not contaminate module degradation counts.
 

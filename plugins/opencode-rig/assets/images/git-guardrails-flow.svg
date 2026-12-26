@@ -1,0 +1,208 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 1196" width="960" height="1196" role="img" aria-labelledby="t d"><title id="t">opencode-rig Git guardrails flow</title><desc id="d">How the permission hook treats a shell command, in order: configured deny, all-sandbox deny, shipped block, designed Git write, verification consent, guardrails off, proven inspection, then classification into ask or unchanged. A speed bump, not a security boundary.</desc><style>
+text{font-family:Inter, "SF Pro Text", -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.fi{opacity:1}}
+text.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;font-weight:600}
+.fi{animation:none;opacity:1}
+.fi>*{animation:in .38s ease-out both;animation-delay:calc(var(--d,0s) + .44s)}
+.fi>.k-line{animation:ink .48s linear both,in .01s linear both;animation-delay:var(--d,0s)}
+.fi>.k-face{animation:in .38s cubic-bezier(.65,0,.35,1) both;animation-delay:calc(var(--d,0s) + .36s)}
+.lab{animation:in .38s ease-out both;animation-delay:var(--w,0s)}
+@keyframes in{from{opacity:0}to{opacity:1}}
+@keyframes ink{0%{stroke-dasharray:1;stroke-dashoffset:1;fill-opacity:0}60%{fill-opacity:0}99%{stroke-dasharray:1;stroke-dashoffset:0}100%{stroke-dasharray:none;fill-opacity:1}}
+@keyframes wire{0%{stroke-dasharray:1;stroke-dashoffset:1;opacity:0}1%{opacity:1}99%{stroke-dasharray:1;stroke-dashoffset:0}100%{stroke-dasharray:none}}
+.w-bypass{stroke-width:1.6px;animation:wire .48s linear both,head-bypass .48s linear both;animation-delay:var(--w,0s)}
+@keyframes head-bypass{0%,92%{marker-end:none}93%,100%{marker-end:url(#ar-bypass)}}
+.w-flow{stroke-width:1.6px;animation:wire .48s linear both,head-flow .48s linear both;animation-delay:var(--w,0s)}
+@keyframes head-flow{0%,92%{marker-end:none}93%,100%{marker-end:url(#ar-flow)}}
+.w-ok{stroke-width:1.6px;animation:wire .48s linear both,head-ok .48s linear both;animation-delay:var(--w,0s)}
+@keyframes head-ok{0%,92%{marker-end:none}93%,100%{marker-end:url(#ar-ok)}}
+.w-ask{stroke-width:1.6px;animation:wire .48s linear both,head-ask .48s linear both;animation-delay:var(--w,0s)}
+@keyframes head-ask{0%,92%{marker-end:none}93%,100%{marker-end:url(#ar-ask)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style><defs><pattern id="grid" width="26" height="26" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.1" fill="#dde0f4"/></pattern>
+<marker id="ar-flow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1,1 L 9,5 L 1,9 z" fill="#5b66b3"/></marker>
+<marker id="ar-bypass" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1,1 L 9,5 L 1,9 z" fill="#d6284a"/></marker>
+<marker id="ar-ok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1,1 L 9,5 L 1,9 z" fill="#2f9e73"/></marker>
+<marker id="ar-ask" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1,1 L 9,5 L 1,9 z" fill="#e0a010"/></marker>
+<g id="gate"><path d="M 0,9 L 6,18.4 L 18,18.4 L 24,9 L 24,13.6 L 18,22.9 L 6,22.9 L 0,13.6 Z" fill="#f2cb75" stroke="#e0a010" stroke-width="1.2" stroke-linejoin="round"/><polygon points="24,9 18,17.1 6,17.1 0,9 6,0.9 18,0.9" fill="#fff0c9" stroke="#e0a010" stroke-width="1.2" stroke-linejoin="round"/><path d="M 8.2,9 l2.6,2.4 l5,-4.8" fill="none" stroke="#e0a010" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
+</defs>
+<rect width="960" height="1196" fill="#f8f9ff"/>
+<rect width="960" height="1196" fill="url(#grid)"/>
+<text x="40" y="56" font-size="28" fill="#1c2150" font-weight="700">opencode-rig: Git guardrails</text>
+<text x="40" y="82" font-size="13.5" fill="#6b72a8">What happens to one shell or Code Mode call, after your configured permission rules have run</text>
+<use href="#gate" x="40" y="101"/>
+<text x="72" y="116" font-size="10.5" fill="#454d87">ask</text>
+<line x1="120" y1="113" x2="144" y2="113" stroke="#2f9e73" stroke-width="2.2"/>
+<text x="152" y="116" font-size="10.5" fill="#454d87">run</text>
+<line x1="200" y1="113" x2="224" y2="113" stroke="#d6284a" stroke-width="2.2"/>
+<text x="232" y="116" font-size="10.5" fill="#454d87">block</text>
+<line x1="290" y1="113" x2="314" y2="113" stroke="#5b66b3" stroke-width="2.2"/>
+<text x="322" y="116" font-size="10.5" fill="#454d87">next check, or host effect stays</text>
+<text x="40" y="146" font-size="11.5" fill="#145e55" font-weight="700">Automatic allows (checks 3, 4, 7) need a proven shell context: the whole command, started at the project root.</text>
+
+<g class="fi" style="--d:0.10s">
+<polygon class="k-face" points="540,166 544,170 544,234 540,230" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85"/><polygon class="k-face" points="40,230 540,230 544,234 44,234" fill="#dde0f4" stroke="#1c2150" stroke-width=".85"/><rect class="k-line" pathLength="1" x="40" y="166" width="500" height="64" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="167" width="5.5" height="62" fill="#6670b8"/>
+<text x="56" y="188" font-size="14" fill="#1c2150" font-weight="700">1 · Configured rules already say deny?</text>
+<text x="56" y="208" font-size="12" fill="#363d75">The hook returns at once. It <tspan font-weight="700" fill="#1c2150">never</tspan> turns a deny into allow.</text>
+</g>
+<g class="fi" style="--d:0.20s">
+<polygon class="k-face" points="540,250 544,254 544,318 540,314" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85"/><polygon class="k-face" points="40,314 540,314 544,318 44,318" fill="#dde0f4" stroke="#1c2150" stroke-width=".85"/><rect class="k-line" pathLength="1" x="40" y="250" width="500" height="64" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="251" width="5.5" height="62" fill="#e0503f"/>
+<text x="56" y="272" font-size="14" fill="#1c2150" font-weight="700">2 · execution: all-sandbox, and not proven safe?</text>
+<text x="56" y="290" font-size="12" fill="#363d75">Not pure inspection and not a pure designed Git write.</text>
+<text x="56" y="306" font-size="12" fill="#363d75"><tspan font-style="italic">Every Code Mode execute call lands here.</tspan></text>
+</g>
+<g class="fi" style="--d:0.30s">
+<polygon class="k-face" points="540,334 544,338 544,402 540,398" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85"/><polygon class="k-face" points="40,398 540,398 544,402 44,402" fill="#dde0f4" stroke="#1c2150" stroke-width=".85"/>
+<rect x="40" y="334" width="500" height="64" fill="#fff" stroke="#1c2150" stroke-width="1.45" stroke-dasharray="6 4"/>
+<rect x="40" y="335" width="5.5" height="62" fill="#6670b8"/>
+<text x="56" y="356" font-size="14" fill="#1c2150" font-weight="700">3 · Exact shipped command block? (blueprint on)</text>
+<text x="56" y="374" font-size="12" fill="#363d75">Sets <tspan font-weight="700" fill="#1c2150">allow</tspan>, then still runs the checks below,</text>
+<text x="56" y="390" font-size="12" fill="#363d75">so an always-ask class still asks.</text>
+</g>
+<g class="fi" style="--d:0.40s">
+<polygon class="k-face" points="540,418 544,422 544,486 540,482" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85"/><polygon class="k-face" points="40,482 540,482 544,486 44,486" fill="#dde0f4" stroke="#1c2150" stroke-width=".85"/><rect class="k-line" pathLength="1" x="40" y="418" width="500" height="64" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="419" width="5.5" height="62" fill="#2f9e73"/>
+<text x="56" y="440" font-size="14" fill="#1c2150" font-weight="700">4 · Designed Git write? (designedWrites on)</text>
+<text x="56" y="458" font-size="12" fill="#363d75">review fetch · review worktree add or remove · git add of paths</text>
+<text x="56" y="474" font-size="12" fill="#363d75"><tspan font-style="italic">literal forms; with inspection or trusted checks: not in all-sandbox</tspan></text>
+</g>
+<g class="fi" style="--d:0.50s">
+<polygon class="k-face" points="540,502 544,506 544,570 540,566" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85"/><polygon class="k-face" points="40,566 540,566 544,570 44,570" fill="#dde0f4" stroke="#1c2150" stroke-width=".85"/><rect class="k-line" pathLength="1" x="40" y="502" width="500" height="64" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="503" width="5.5" height="62" fill="#e0a010"/>
+<text x="56" y="524" font-size="14" fill="#1c2150" font-weight="700">5 · Allowed verification, directory not proven?</text>
+<text x="56" y="542" font-size="12" fill="#363d75">A test or build outside a trusted checkout or worktree.</text>
+<text x="56" y="558" font-size="12" fill="#363d75"><tspan font-style="italic">Checked even with guardrails off.</tspan></text>
+</g>
+<g class="fi" style="--d:0.60s">
+<polygon class="k-face" points="540,586 544,590 544,654 540,650" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85"/><polygon class="k-face" points="40,650 540,650 544,654 44,654" fill="#dde0f4" stroke="#1c2150" stroke-width=".85"/><rect class="k-line" pathLength="1" x="40" y="586" width="500" height="64" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="587" width="5.5" height="62" fill="#6670b8"/>
+<text x="56" y="608" font-size="14" fill="#1c2150" font-weight="700">6 · guardrails: off?</text>
+<text x="56" y="628" font-size="12" fill="#363d75">No Git classification: whatever the effect is by now, it stays.</text>
+</g>
+<g class="fi" style="--d:0.70s">
+<polygon class="k-face" points="540,670 544,674 544,738 540,734" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85"/><polygon class="k-face" points="40,734 540,734 544,738 44,738" fill="#dde0f4" stroke="#1c2150" stroke-width=".85"/><rect class="k-line" pathLength="1" x="40" y="670" width="500" height="64" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="671" width="5.5" height="62" fill="#2f9e73"/>
+<text x="56" y="692" font-size="14" fill="#1c2150" font-weight="700">7 · Proven inspection or trusted verification?</text>
+<text x="56" y="710" font-size="12" fill="#363d75">inspection on · every command proven read-only, or a</text>
+<text x="56" y="726" font-size="12" fill="#363d75">configured check in a trusted directory</text>
+</g>
+<g class="fi" style="--d:0.80s">
+<polygon class="k-face" points="540,754 544,758 544,822 540,818" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85"/><polygon class="k-face" points="40,818 540,818 544,822 44,822" fill="#dde0f4" stroke="#1c2150" stroke-width=".85"/><rect class="k-line" pathLength="1" x="40" y="754" width="500" height="64" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="40" y="755" width="5.5" height="62" fill="#6670b8"/>
+<text x="56" y="776" font-size="14" fill="#1c2150" font-weight="700">8 · Classify each command of the call</text>
+<text x="56" y="794" font-size="12" fill="#363d75">One command that needs a prompt makes the whole call <tspan font-weight="700" fill="#1c2150">ask</tspan>.</text>
+<text x="56" y="810" font-size="12" fill="#363d75"><tspan font-style="italic">Classes and outcomes: table below.</tspan></text>
+</g>
+
+<path class="w-flow" style="--w:0.20s" d="M 140,234 L 140,248" fill="none" stroke="#5b66b3" stroke-width="2" marker-end="url(#ar-flow)" pathLength="1"/>
+<path class="w-flow" style="--w:0.30s" d="M 140,318 L 140,332" fill="none" stroke="#5b66b3" stroke-width="2" marker-end="url(#ar-flow)" pathLength="1"/>
+<path class="w-flow" style="--w:0.40s" d="M 140,402 L 140,416" fill="none" stroke="#5b66b3" stroke-width="2" marker-end="url(#ar-flow)" pathLength="1"/>
+<path class="w-flow" style="--w:0.50s" d="M 140,486 L 140,500" fill="none" stroke="#5b66b3" stroke-width="2" marker-end="url(#ar-flow)" pathLength="1"/>
+<path class="w-flow" style="--w:0.60s" d="M 140,570 L 140,584" fill="none" stroke="#5b66b3" stroke-width="2" marker-end="url(#ar-flow)" pathLength="1"/>
+<path class="w-flow" style="--w:0.70s" d="M 140,654 L 140,668" fill="none" stroke="#5b66b3" stroke-width="2" marker-end="url(#ar-flow)" pathLength="1"/>
+<path class="w-flow" style="--w:0.80s" d="M 140,738 L 140,752" fill="none" stroke="#5b66b3" stroke-width="2" marker-end="url(#ar-flow)" pathLength="1"/>
+<path class="w-flow" style="--w:0.90s" d="M 140,822 L 140,848" fill="none" stroke="#5b66b3" stroke-width="2" marker-end="url(#ar-flow)" pathLength="1"/>
+
+<path class="w-bypass" style="--w:0.40s" d="M 544,198 L 658,198" fill="none" stroke="#d6284a" stroke-width="2" marker-end="url(#ar-bypass)" pathLength="1"/>
+<path class="w-bypass" style="--w:0.50s" d="M 544,282 L 658,282" fill="none" stroke="#d6284a" stroke-width="2" marker-end="url(#ar-bypass)" pathLength="1"/>
+<path class="w-ok" style="--w:0.60s" d="M 544,450 L 658,450" fill="none" stroke="#2f9e73" stroke-width="2" marker-end="url(#ar-ok)" pathLength="1"/>
+<path class="w-ask" style="--w:0.70s" d="M 544,534 L 658,534" fill="none" stroke="#e0a010" stroke-width="2" marker-end="url(#ar-ask)" pathLength="1"/>
+<path class="w-flow" style="--w:0.80s" d="M 544,618 L 658,618" fill="none" stroke="#5b66b3" stroke-width="2" marker-end="url(#ar-flow)" pathLength="1"/>
+<path class="w-ok" style="--w:0.90s" d="M 544,702 L 658,702" fill="none" stroke="#2f9e73" stroke-width="2" marker-end="url(#ar-ok)" pathLength="1"/>
+
+<g class="lab" style="--w:0.50s" font-size="10.5" font-weight="700" text-anchor="middle">
+<rect x="580" y="188.25" width="38" height="19.5" rx="2" fill="#fee6e2" stroke="#d6284a" stroke-width="1.1"/><text x="599" y="201.5" fill="#b83a2b">yes</text>
+<rect x="580" y="272.25" width="38" height="19.5" rx="2" fill="#fee6e2" stroke="#d6284a" stroke-width="1.1"/><text x="599" y="285.5" fill="#b83a2b">yes</text>
+<rect x="580" y="440.25" width="38" height="19.5" rx="2" fill="#dcf5e9" stroke="#2f9e73" stroke-width="1.1"/><text x="599" y="453.5" fill="#1f7a58">yes</text>
+<rect x="580" y="524.25" width="38" height="19.5" rx="2" fill="#fff0c9" stroke="#e0a010" stroke-width="1.1"/><text x="599" y="537.5" fill="#a86f00">yes</text>
+<rect x="580" y="608.25" width="38" height="19.5" rx="2" fill="#e3e6f7" stroke="#5b66b3" stroke-width="1.1"/><text x="599" y="621.5" fill="#4b559f">yes</text>
+<rect x="580" y="692.25" width="38" height="19.5" rx="2" fill="#dcf5e9" stroke="#2f9e73" stroke-width="1.1"/><text x="599" y="705.5" fill="#1f7a58">yes</text>
+</g>
+
+<g class="fi" style="--d:0.60s">
+<rect x="660" y="176" width="260" height="44" rx="2" fill="#fee6e2" stroke="#e0503f" stroke-width="1.45"/>
+<text x="676" y="195" font-size="13" fill="#b83a2b" font-weight="700">BLOCKED</text>
+<text x="676" y="212" font-size="11" fill="#363d75">your deny stays</text>
+</g>
+<g class="fi" style="--d:0.70s">
+<rect x="660" y="260" width="260" height="44" rx="2" fill="#fee6e2" stroke="#e0503f" stroke-width="1.45"/>
+<text x="676" y="279" font-size="13" fill="#b83a2b" font-weight="700">BLOCKED</text>
+<text x="676" y="296" font-size="11" fill="#363d75">deny: verify through rig_sandbox</text>
+</g>
+<g class="fi" style="--d:0.80s">
+<rect x="660" y="428" width="260" height="44" rx="2" fill="#dcf5e9" stroke="#2f9e73" stroke-width="1.45"/>
+<text x="676" y="447" font-size="13" fill="#1f7a58" font-weight="700">RUN</text>
+<text x="676" y="464" font-size="11" fill="#363d75">allow, without a prompt</text>
+</g>
+<g class="fi" style="--d:0.90s">
+<rect x="660" y="512" width="260" height="44" rx="2" fill="#fff0c9" stroke="#e0a010" stroke-width="1.45"/>
+<text x="676" y="531" font-size="13" fill="#a86f00" font-weight="700">ASK</text>
+<text x="676" y="548" font-size="11" fill="#363d75">host verification needs your yes</text>
+<use href="#gate" x="888" y="515"/>
+</g>
+<g class="fi" style="--d:1.00s">
+<rect x="660" y="596" width="260" height="44" rx="2" fill="#e3e6f7" stroke="#5b66b3" stroke-width="1.45"/>
+<text x="676" y="615" font-size="13" fill="#4b559f" font-weight="700">HOST EFFECT STAYS</text>
+<text x="676" y="632" font-size="11" fill="#363d75">allow runs, ask prompts</text>
+</g>
+<g class="fi" style="--d:1.10s">
+<rect x="660" y="680" width="260" height="44" rx="2" fill="#dcf5e9" stroke="#2f9e73" stroke-width="1.45"/>
+<text x="676" y="699" font-size="13" fill="#1f7a58" font-weight="700">RUN</text>
+<text x="676" y="716" font-size="11" fill="#363d75">allow, without a prompt</text>
+</g>
+
+<g class="fi" style="--d:1.20s">
+<rect x="40" y="850" width="880" height="250" fill="#fff" stroke="#c8ccf2"/>
+<rect x="40" y="850" width="880" height="24" fill="#e3e6f7"/>
+<text x="52" y="866" font-size="11" fill="#1c2150" font-weight="700">Class at check 8</text>
+<text x="206" y="866" font-size="11" fill="#1c2150" font-weight="700">For example</text>
+<text x="672" y="866" font-size="11" fill="#1c2150" font-weight="700">Outcome</text>
+
+<rect x="40" y="875" width="5.5" height="36" fill="#e0a010"/>
+<text x="52" y="890" font-size="11" fill="#1c2150" font-weight="700">remote mutation</text>
+<text x="206" y="890" font-size="11" fill="#363d75">git push · git remote add or set-url · npm or uv publish</text>
+<text x="206" y="905" font-size="11" fill="#363d75">twine upload · docker push · any gh form that is not a read</text>
+<text x="672" y="890" font-size="11" fill="#a86f00" font-weight="700">ask, always</text>
+
+<line x1="46" y1="913" x2="920" y2="913" stroke="#dde0f4"/>
+<rect x="40" y="914" width="5.5" height="36" fill="#e0a010"/>
+<text x="52" y="929" font-size="11" fill="#1c2150" font-weight="700">history rewrite</text>
+<text x="206" y="929" font-size="11" fill="#363d75">rebase · commit --amend · filter-repo · filter-branch · replace</text>
+<text x="672" y="929" font-size="11" fill="#a86f00" font-weight="700">ask, no grant covers it</text>
+
+<line x1="46" y1="952" x2="920" y2="952" stroke="#dde0f4"/>
+<rect x="40" y="953" width="5.5" height="36" fill="#e0a010"/>
+<text x="52" y="968" font-size="11" fill="#1c2150" font-weight="700">destructive local</text>
+<text x="206" y="968" font-size="11" fill="#363d75">reset --hard · clean -f · branch -D · stash drop · restore (not --staged only)</text>
+<text x="206" y="983" font-size="11" fill="#363d75">rm -r or -f · find -delete · <tspan font-style="italic">strict: merge, cherry-pick</tspan></text>
+<text x="672" y="968" font-size="11" fill="#a86f00" font-weight="700">ask, no grant covers it</text>
+<text x="672" y="983" font-size="11" fill="#363d75">may name changes at risk</text>
+
+<line x1="46" y1="991" x2="920" y2="991" stroke="#dde0f4"/>
+<rect x="40" y="992" width="5.5" height="36" fill="#e0a010"/>
+<text x="52" y="1007" font-size="11" fill="#1c2150" font-weight="700">unparsed</text>
+<text x="206" y="1007" font-size="11" fill="#363d75">Git or gh forms outside the allowlist · unreadable shell</text>
+<text x="206" y="1022" font-size="11" fill="#363d75">naming them · code channels outside the grammar</text>
+<text x="672" y="1007" font-size="11" fill="#a86f00" font-weight="700">ask</text>
+<text x="672" y="1022" font-size="11" fill="#363d75">a host allow can stand*</text>
+
+<line x1="46" y1="1030" x2="920" y2="1030" stroke="#dde0f4"/>
+<rect x="40" y="1031" width="5.5" height="30" fill="#e0a010"/>
+<text x="52" y="1048" font-size="11" fill="#1c2150" font-weight="700">plain commit</text>
+<text x="206" y="1048" font-size="11" fill="#363d75">git commit · <tspan font-style="italic">a grant needs a proven shell context</tspan></text>
+<text x="672" y="1048" font-size="11" fill="#a86f00" font-weight="700">ask; a grant keeps host effect</text>
+
+<line x1="46" y1="1063" x2="920" y2="1063" stroke="#dde0f4"/>
+<rect x="40" y="1064" width="5.5" height="35" fill="#6670b8"/>
+<text x="52" y="1081" font-size="11" fill="#1c2150" font-weight="700">read-only Git · other</text>
+<text x="206" y="1081" font-size="11" fill="#363d75">git status, diff, log · gh pr view · commands outside the guard</text>
+<text x="672" y="1081" font-size="11" fill="#4b559f" font-weight="700">host effect stays</text>
+</g>
+<text x="40" y="1118" font-size="11" fill="#363d75">* Only a code channel that names no Git and no project or verification tool, such as python -c, and only if the host said allow.</text>
+<rect x="40" y="1132" width="880" height="1" fill="#c8ccf2"/>
+<text x="40" y="1152" font-size="11" fill="#b83a2b" font-weight="700">A speed bump, not a security boundary: third-party code needs a sandbox or trust isolation.</text>
+<text x="40" y="1168" font-size="11" fill="#6b72a8">Diagram only, non-normative: src/register/hooks.ts, guardrails.ts and util/git.ts are normative.</text>
+<text x="40" y="1184" font-size="11" fill="#6b72a8">Update it with any permission change.</text>
+</svg>

@@ -23,6 +23,8 @@ Regenerate the manifest with `build_package.py --update` after any shipped-file 
 
 User-facing calibration steps are in [operations](docs/operations.md) and artifact and confidence rules in [quality gates](docs/quality-gates.md); this section keeps the contributor contracts.
 
+### Calibration and audit acceptance
+
 - Calibration requires every artifact workflow, including Kaggle, in the fixed-task and behavioral-case rosters; agent-shims retains its manager exception.
 - Kaggle cases cover schema grounding, submission checks, EDA/inference isolation, runtime claims and download authority.
 - Fixture observations exercise scoring; live model quality needs separate evidence.
@@ -31,6 +33,9 @@ User-facing calibration steps are in [operations](docs/operations.md) and artifa
 - Calibration wording-pattern misses are advisory, while structural and behavioral failures remain blocking.
 - Audit challenges each reached stop with its concrete prevented failure and an equivalent valid input, then checks automatic recovery through the next consumer.
 - A passing conformance test alone does not justify a hard rail.
+
+### Confidence, recovery and live validation
+
 - Agents attempt feasible authorized confidence recovery before deferring material gaps: complete eligible reviewer receipt recovery, run pinned autofixing checks on disposable source copies during read-only review, and investigate accessible CI evidence alongside local checks.
 - Recovery retains retry limits and authentic provenance; local passes never clear remote CI status, and parent inspection never supplies independent coverage.
 - Each confidence score names the delivered result or claim and assesses its correctness within the stated scope, including how it was produced and checked and limitations that could make it wrong.
@@ -43,6 +48,8 @@ User-facing calibration steps are in [operations](docs/operations.md) and artifa
 - An installed cache reports that version check as skipped because its packaged fixture is immutable; source layout reports a missing `.codex` fixture as skipped.
 
 ## Review execution and recovery details
+
+### Dispatch, gates and reviewer recovery
 
 - Detached PR review accepts the collector's native Windows command paths as well as serialized forward-slash coordinates, while checking the exact worktree and revision range. Stop diagnostics recognize literal single- and double-quoted PowerShell helper paths.
 - Code Review completes its routed source and specialist work before the final test gate. If declared dependencies are missing, it preserves the failed attempt and can run the full source-bound gate with a vetted wheel overlay inside the sandbox; focused overlay checks remain claim evidence. Missing packages do not by themselves cancel independent review or artifact closure.
@@ -69,6 +76,9 @@ User-facing calibration steps are in [operations](docs/operations.md) and artifa
 - Challenge validation also accepts complete source-rated local reviewer assessments while preserving the original evidence and rejecting incomplete assessments.
 - Host-supplied developer tool inventories do not count as reviewer tool calls; actual calls and audited page receipts remain validated. CI-only backend dependencies are not mislabeled as newly introduced by a PR, and a borrowed test environment’s plugin failure remains a failed check rather than stopping feasible review completion.
 - Low-risk reviews can use complete parent-only coverage when independence was not requested, disclosing the missing independent specialists and retaining all required source and checks.
+
+### Completion, resume and remediation hand-back
+
 - Review completion requires the full ordered closure after manifest preflight: render the handoff, write the candidate, pass review-specific and shared validation, promote the result, then validate the selected completed run before emitting its bound output; newer-run discovery remains a separate remediation-intake check.
 - `+review` can discover the result after that closure succeeds; notes and unpromoted candidates remain ineligible.
 - A failed applicable check remains failed until an equivalent canonical rerun succeeds; a launcher failure or direct-check receipt cannot justify `not-applicable`.
@@ -81,19 +91,29 @@ User-facing calibration steps are in [operations](docs/operations.md) and artifa
 - Retries preserve required runtime capabilities, while actual denials and sandboxed build/test boundaries remain controlling.
 - For `code-remediate +review`, the remediation parent owns preparation even before finding selection and resumes the joined workflow after review validation.
 - Resuming an older review keeps valid evidence and reruns missing, stale or unverifiable work through the current workflow. Old execution plans remain preserved history; recovery does not require repairing their protocol or restarting usable work.
-- Unstarted review work is not itself a blocker: the agent continues it in the current turn. Missed ordering recovers automatically in the retained review with its limitation disclosed and normal completion gates preserved. Only an actual remaining interrupted-check decision uses Continue or Skip. For other recovery decisions, the native question offers **New review**, **Resume last one**, or **Stop**, explains the blocker and retained evidence, and waits for the answer. Stop ends a waiting joined remediation too.
+- Unstarted review work is not itself a blocker: the agent continues it in the current turn.
+- Missed ordering recovers automatically in the retained review with its limitation disclosed and normal completion gates preserved. Only an actual remaining interrupted-check decision uses Continue or Skip.
+- For other recovery decisions, the native question offers **New review**, **Resume last one**, or **Stop**, explains the blocker and retained evidence, and waits for the answer. Stop ends a waiting joined remediation too.
+
+### Specialists and recovery questions
+
 - Small `TRIVIAL` or `LOCAL` reviews may select the existing parent-inspection route before preparing specialists when independence is not explicitly required; all required inspection axes and closing gates remain.
 - Independent dispatches preserve every generated argument, including the digest-bound task name.
 - A missing expected direct child is reported separately from duplicate sessions, and permitted parent recovery runs through completion rather than ending with a fallback announcement.
 - Review preparation uses its packaged skill-local helper path and recovers incorrect invocations before asking for a decision. Recovery questions discover the packaged native form before considering async; an accepted async question receives no trailing final or status message.
 - When PR remediation requests existing report evidence (`+report`, report aliases or an explicit path) and no eligible completed report exists, Codex assesses the retained evidence and repairs its own inventory. If no report can be admitted, it asks for a report, explicit use of available findings, or a stop.
-- In a review invoked by Code Remediate with `+review`, an actual interrupted-check decision uses Continue or Skip, preserving incomplete required proof; a missed ordering checkpoint alone continues automatically with honest disclosure and normal validation. Other substantive gaps that remain are a question, even when available findings can be fixed: **New review**, **Resume last one**, or **Stop**, with the feasibility and consequences of each route explained.
+- In a review invoked by Code Remediate with `+review`:
+  - An actual interrupted-check decision uses Continue or Skip, preserving incomplete required proof; a missed ordering checkpoint alone continues automatically with honest disclosure and normal validation.
+  - Other substantive gaps that remain are a question, even when available findings can be fixed: **New review**, **Resume last one**, or **Stop**, with the feasibility and consequences of each route explained.
 - Continuing without a completed review requires explicit user confirmation; an existing answer for the unchanged target and decision is reused.
 - A fresh review under `+review` invokes the normal Code Review skill end-to-end, returns its exact completed report to the same remediation run, and resumes report admission, source collection, selection and fixes without a review-only final stop; a failed checkpoint first follows the review's bounded recovery without a generic request for another message.
 - A proved dispatch-order failure preserves the rejected wave and revalidates source before the existing parent fallback, rather than recollecting unchanged PR evidence; explicit independence, runtime denial and retry limits still apply.
 - Stop preserves artifacts and changes without continuing remediation; only a separate explicit instruction authorizes continuing with available findings.
 - An unanswered or dismissed question stays pending.
 - Native question controls own the question and choices; commentary does not duplicate their menu.
+
+### Fixture admission and frozen context
+
 - Native review input can admit an exact inert fixture occurrence after parent verification and explicit user approval, bound to its complete input context and matched span.
 - Changed contexts, new occurrences and overlaps require separate approval.
 - Real credentials remain refused, and outputs, logs, failure and retry explanations, portable and isolated contexts remain strictly scanned.
@@ -101,8 +121,13 @@ User-facing calibration steps are in [operations](docs/operations.md) and artifa
 - Historical direct plans retain their original aggregate bindings.
 - No fixture is admitted automatically.
 - Frozen review context pages preserve exact UTF-8 bytes, including CRLF source, through dispatch, native stdout, and receipt validation on every supported host.
-- Direct native review admits an opaque launch when the exact recorded value binds uniquely to delivery in the correct child and its first tool result is an audited successful read of the entire frozen task, hashed as returned or with CRLF folded to LF for a Windows shell. The read proves the child's input, never that the parent's opaque message was free of extra directives. Paged review binds opaque delivery to complete audited source-page reads. Both routes retain launch controls, lineage and final-answer joins.
+- Direct native review admits an opaque launch when the exact recorded value binds uniquely to delivery in the correct child and its first tool result is an audited successful read of the entire frozen task, hashed as returned or with CRLF folded to LF for a Windows shell. The read proves the child's input, never that the parent's opaque message was free of extra directives.
+- Paged review binds opaque delivery to complete audited source-page reads.
+- Both routes retain launch controls, lineage and final-answer joins.
 - Integer-second task starts retain their recorded precision when compared with fractional launch timestamps; floating-point starts retain strict comparison.
+
+### Checkout, identity and report output
+
 - Attached remediation checkout protects ignored local files against incoming file and directory replacements, including alternate spellings that identify the same filesystem entry.
 - Distinct names on case-sensitive filesystems and unrelated hardlinks or symlinks remain permitted.
 - Blocked checkout evidence remains eligible for an actionable unavailable-review handoff; it never certifies an assessed review.
@@ -157,9 +182,14 @@ User-facing behaviour is in the [README](README.md); this section keeps the cont
 - Self-grant prevention is therefore prompt discipline, not an enforced boundary: [Codex hooks](https://learn.chatgpt.com/docs/hooks) can deny a Bash or `apply_patch` call, but they run only once you trust them, fail open, do not see input sent to a running session through `write_stdin`, and are not documented to receive your answer to a question, so no hook can be relied on to tell a genuine grant from a self-written one.
 - Claude Code's foundry plugin guards its own `claude-git-approval.json` grant, in the same common Git directory, with hooks, but those hooks see names, not contents: they block a call that writes a record file directly, never one that merely mentions a scope name, while a patch, `git apply`, archive extraction or script that writes it stays prompt discipline there too.
 - Push approval differs between the hosts on purpose; the shared contract's Approval records table lists both recorded scopes.
-- The [PR worktree publication gate](shared/native-skill-contract.md#pr-worktree-publication-gate) is Codex's only remote write route and requires native consent and a one-time runtime approval. Automatic offers follow eligible completed delivery. An explicit request carries through to verified committed delivery and binds ordinary failed quality checks to the offer. Source integrity, destination and approval checks still apply. Claude Code lets one `git-push` **Approve** answer store a single-use `push-once` token (`claude-push-approval.json`, bound to the branch and `HEAD`, 15 minutes) that its guard spends on one non-force push of that branch at that `HEAD` to a configured remote, remote and branch written out.
+- The [PR worktree publication gate](shared/native-skill-contract.md#pr-worktree-publication-gate) is Codex's only remote write route and requires native consent and a one-time runtime approval.
+  - Automatic offers follow eligible completed delivery.
+  - An explicit request carries through to verified committed delivery and binds ordinary failed quality checks to the offer. Source integrity, destination and approval checks still apply.
+- Claude Code lets one `git-push` **Approve** answer store a single-use `push-once` token (`claude-push-approval.json`, bound to the branch and `HEAD`, 15 minutes) that its guard spends on one non-force push of that branch at that `HEAD` to a configured remote, remote and branch written out.
 
 ## Commit handoff and approval prompts
+
+### Consent and commit readiness
 
 - Collection prebriefs supply context, not standalone confirmation questions.
 - For an action that requires separate workflow consent, obtain any missing consent through a permitted native control; existing preapproval skips reconfirmation, and runtime permission stays separate.
@@ -176,6 +206,9 @@ User-facing behaviour is in the [README](README.md); this section keeps the cont
 - Earlier matching authorization is reused; pending native questions stay pending across resume.
 - Rendering keeps commit disposition separate from quality, and candidate validation requires request/verification evidence for failed snapshots.
 - Historical saved reports remain readable; no installation is propagated automatically.
+
+### Summaries, questions and test approval
+
 - Commit summaries name the local branch and absolute checkout path and distinguish local commits from publication and report promotion.
 - Remediation finalization adds a clickable source-checkout link from the prepared branch receipt, preferring the recovered receipt when present.
 - Git status claims identify the inspected checkout; a clean remediation worktree does not describe changes in the invoking folder.
@@ -189,6 +222,9 @@ User-facing behaviour is in the [README](README.md); this section keeps the cont
 - Child-agent waits use one blocking `wait_agent` with a 30-minute default per-agent deadline, never `list_agents` or `sleep` polling, and plan updates ride with real work.
 - Each wait return requires a visible status before another call: completed/expected counts, pending roles and elapsed time, last observed event or no new progress evidence, deadlines and next action.
 - Empty returns establish neither progress nor failure; waiting requires an outstanding accepted dispatch.
+
+### Commit grouping and execution
+
 - Codex-created commit handoffs identify every commit by hash and title, summarize behavior and affected surfaces, list exact verification evidence, disclose residual limits, and explain boundaries between multiple commits.
 - For ordinary finding-fix commits, code remediation asks grouping after scope only for multiple selected actionable items; one selected item uses `all at once` without a grouping question, and any missing final authorization offers only `all at once` or `leave unstaged`; approved task-owned merge commits do not enter that menu.
 - Under a local Git approval grant the recommended/default grouping is `all at once`, including a dismissed or unanswered preference.
@@ -206,6 +242,9 @@ User-facing behaviour is in the [README](README.md); this section keeps the cont
 - A proven pre-execution parse error with unchanged HEAD, index, worktree and merge state permits one corrected attempt under existing authorization; verified staging-only progress resumes at the commit segment, and an already-created commit is verified without duplication.
 - Actual denial, uncertain side effects, hook failure, concurrent changes, or message drift stops the affected mutation for diagnosis.
 - Independent authorized checks continue, and successful recovery resumes the workflow without a new request to proceed.
+
+### Approval prompts
+
 - For every intentional approval request, Codex keeps detailed safety and effects pre-brief separate from runtime prompt.
 - The prompt reason is short plain-English question about outcome or material effect; it never duplicates command syntax, arguments, flags, paths, multiline content, or full pre-brief.
 - Reusable approval uses only justified short categorical safe prefix, while one-time or high-risk commands omit persistent prefix.
@@ -213,6 +252,8 @@ User-facing behaviour is in the [README](README.md); this section keeps the cont
 ## GitHub reads, network and reader details
 
 User-facing steps are in [network access and command preapproval](docs/approvals-and-network.md); this section keeps reader and question-provider mechanics.
+
+### Reader behaviour and grants
 
 - Available permission recovery precedes a blocked report, and successful approval resumes the same workflow.
 - For Actions job logs the reader uses `gh api /repos/OWNER/REPO/actions/jobs/JOB_ID/logs`; if GitHub CLI refuses terminal escape sequences, the reader retries that GET once with `--allow-escape-sequences`, captures the response, removes ANSI formatting, normalizes CRLF and escapes remaining terminal controls before saving UTF-8 text.
@@ -231,6 +272,9 @@ User-facing steps are in [network access and command preapproval](docs/approvals
 - If approval is denied, current tool call stops and assistant turn may end; external command is not run, and Codex Rig does not issue equivalent reprompt or silently broaden fallback.
 - Audited GitHub reads and the collector's safe local PR checkout use current network and path grants without a separate runtime request; unavailable required capability needs owning-command approval when runtime policy permits it.
 - Destructive checkout and lifecycle mutation require separate authorization.
+
+### Question providers
+
 - Codex questions prefer permitted synchronous input, then this plugin's packaged native terminal form (`ask_user`).
 - The local form waits for the answer, binds it to the decision ID and frozen scope digest, and does not emit a second assistant question message.
 - Closed choices use a selectable list; open-ended indexes, ranges, severity combinations and exact-token confirmations use native text input with the complete grammar.
@@ -248,6 +292,8 @@ User-facing steps are in [network access and command preapproval](docs/approvals
 - Rejected question calls resume at the pending decision without replaying delivered report context. A synchronous mode error does not establish async unavailability; explicit higher-priority host requirements for plain text remain binding and are reported as policy restrictions, not missing tools.
 
 ## Isolated local reviewer wave
+
+### Validation and capacity
 
 - Local reviewer wave evidence requires every supplied turn identity to agree, lifecycle items to be objects, and review events to belong to a still-active reviewer.
 - Contradictory identities, malformed items, and late events fail with a specific reason while preserving any already completed reviewer output.
@@ -274,6 +320,9 @@ User-facing steps are in [network access and command preapproval](docs/approvals
 - RPC failures retain only static categories and recognized standard codes, never raw error payloads.
 - History loading and local mock-provider tests are not independent-review completion.
 - Internal reviewer state uses a same-module slotted dataclass so misspelled state attributes fail instead of silently creating dictionary entries. State remains mutable during review; external JSON validation and serialized evidence formats remain explicit and unchanged.
+
+### Route, limits and fallback
+
 - When native reviewer controls are unavailable, Code Review has explicitly approved [isolated local reviewer wave](skills/code-review/local-reviewer-wave.md).
 - The parent launches bounded independent read-only threads, disables external tool capabilities for that invocation, saves unchanged responses, and validates schema-4 evidence before normal completion gates.
 - Its saved evidence records execution observed by the parent; native child lineage, cryptographic attestation and credential isolation remain unverified.
@@ -289,6 +338,8 @@ User-facing steps are in [network access and command preapproval](docs/approvals
 ## Codemap integration details
 
 User-facing routes and statuses are in [roles and routing](docs/roles-and-routing.md#-optional-codemap-py-structural-context); this section keeps the artifact contract.
+
+### Probe and artifact
 
 - When an active installed Codemap skill is available but its launcher is outside PATH, pass its exact plugin root through the adapter’s `--provider-root`. Explicit `CODEMAP_BIN` retains precedence. Use an already available compatible `CODEMAP_PYTHON`; never scan versioned caches, install dependencies automatically, or treat provider presence as proof the index matches the review worktree.
 - Workflows outside `challenge-resolve`, `implement`, `investigate` and `optimize` retain their existing category-specific standard behavior or recorded not-applicable status.
@@ -307,6 +358,9 @@ User-facing routes and statuses are in [roles and routing](docs/roles-and-routin
 - A changed method or constructor with `caller_count: 0` keeps the provider's dispatch hint on its entry and in a top-level hint named in `status_reasons`, and the call graph's `not_covered` blind spots make that artifact `degraded`, since zero static callers there is unresolved, never unused; a changed `test*` method in a test module carries no hint, since the test runner calls it, so a test-only change keeps its status.
 - A provider failure keeps the provider's own error text, and input the provider itself diagnoses and rejects degrades rather than marking it `incompatible`, while a bare argument-parser usage exit is a provider failure.
 - A review restored by native-provenance recovery is never probed retroactively: it keeps its earlier artifact or records `codemap_context: "not-required-historical"`.
+
+### Follow-up queries and consumer contract
+
 - When the persisted artifact leaves a structural fact open for one specialist, that specialist may receive at most three targeted follow-up queries — `callers`, `dependencies`, or `test-impact`, each with a resolved target — written as `codemap-followups/<role>-<NN>.json` and cited in that specialist's own evidence.
 - Follow-ups never run after an `absent`, `incompatible`, or `skipped` probe, and each one's role must be a role the review's routing triggered.
 - A target the provider refuses — not found, ambiguous, or not indexed — leaves that follow-up `degraded` with the provider's candidates kept in its answer, so the next follow-up can use one of them.
@@ -346,10 +400,14 @@ User-facing routes and statuses are in [roles and routing](docs/roles-and-routin
 
 The README [skill notes](README.md#skill-notes) summarise this skill; this section keeps the contributor contracts.
 
+### Rounds and ledgers
+
 - Before fixes, inventory requested paths, material consumers and interactions, and complete an initial challenge across admitted parts; unreviewed parts remain explicit coverage gaps.
 - For each current-source round, a fresh independent challenger returns structured findings; before scoring, the parent checks each failed invariant against every earlier validated signature, assigns severity separately, and dates first-reported findings as preexisting, introduced by remediation, scope-added, or unknown from frozen source evidence.
 - The parent records stable signatures in `loop-ledger.json`, shows the validated weighted table before fixes, and records schema-3 actions in `loop-actions.json` with invariant, original case, consumer, sibling route, and source-path evidence.
-- New ledgers use schema 3: every new, reopened or re-tiered open finding carries `found:` (what is wrong), `evidence:` (file, line or command output) and `why:` (the consequence) beside `invariant:`; missing entries fail with `finding-missing-found`, `finding-missing-evidence` or `finding-missing-why`. An optional header link `prior_ledger` plus `prior_ledger_digest` lets a continuation ledger carry unchanged findings forward without re-stating them; a wrong digest fails with `prior-ledger-digest-mismatch` or `prior-ledger-digest-conflict`. Schema 2 and 1 ledgers stay readable and validatable, and `chunk_diff.py` and `validate_evidence.py` accept schema 3.
+- New ledgers use schema 3: every new, reopened or re-tiered open finding carries `found:` (what is wrong), `evidence:` (file, line or command output) and `why:` (the consequence) beside `invariant:`; missing entries fail with `finding-missing-found`, `finding-missing-evidence` or `finding-missing-why`.
+  - An optional header link `prior_ledger` plus `prior_ledger_digest` lets a continuation ledger carry unchanged findings forward without re-stating them; a wrong digest fails with `prior-ledger-digest-mismatch` or `prior-ledger-digest-conflict`.
+  - Schema 2 and 1 ledgers stay readable and validatable, and `chunk_diff.py` and `validate_evidence.py` accept schema 3.
 - The challenger renders nitpicks as `[file:line] — found — evidence — why — required change`.
 - Each feasible solver receives that closure plan.
 - The parent inspects actual changed source and checks the original and sibling behavior through the consumer, then asks a fresh challenger with the prior findings and complete required source to assess every signature.
@@ -360,6 +418,9 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 - The same cycle applies to each large-scope chunk and material interaction: after its independent baseline, continue only while the unchanged-scope nonnegative integer total score strictly decreases.
 - Current challenge results use the same strict artifact checks under both filenames; historical reviewer outputs can be scored as archives but cannot become current challenge rounds by relabeling.
 - Existing review, remediation and implementation workflows retain their own completion gates.
+
+### Evidence and source binding
+
 - Before the first challenge, the parent maps each workflow branch from entrypoint through producer and ordinary consumer, with a sibling path and acceptance test.
 - Unchanged dependencies join supporting source.
 - A reviewer-declared unassessed route blocks the discovery baseline; a later finding present in older frozen source triggers a coverage-map correction before another fix round.
@@ -369,7 +430,10 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 - A clean reviewer response declares inspected and uninspected source paths and its limits in structured form.
 - The validator checks that declaration against the frozen source inventory; the declaration cannot prove line-by-line inspection or detect an undeclared earlier run.
 - After each newly completed validated challenge, the skill stages that round in `loop-rounds.jsonl.rec`, invokes `shared/adversarial_loop.py --append --progress`, and shows its cumulative stderr table before any next fix, review or stop.
-- `shared/adversarial_loop.py --early-stop` prints `eligible` or `not-eligible` with its reason on stderr: eligible means a current-schema ledger whose latest independent round of the current snapshot has no open or pending security, critical, high or medium finding while a low or nit finding remains. Run it with `--actions` so a recurrence or any other hard stop wins. It changes no summary reason, exit status or `--require-clean` result; the loop rule's Early stop paragraph defines the `converged-no-medium` outcome (never clean), and `challenge-resolve` stays strict.
+- `shared/adversarial_loop.py --early-stop` prints `eligible` or `not-eligible` with its reason on stderr:
+  - Eligible means a current-schema ledger whose latest independent round of the current snapshot has no open or pending security, critical, high or medium finding while a low or nit finding remains.
+  - Run it with `--actions` so a recurrence or any other hard stop wins.
+  - It changes no summary reason, exit status or `--require-clean` result; the loop rule's Early stop paragraph defines the `converged-no-medium` outcome (never clean), and `challenge-resolve` stays strict.
 - Pending or empty rounds print no progress table; unrelated updates do not repeat it.
 - New final `Results` rows keep security and critical separate while showing `old + new` for each severity and weighted score; `0 + 0` remains visible.
 - Old means a currently open signature seen in any earlier completed round.
@@ -397,6 +461,9 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 - A changed file, staged state, or newly added source invalidates stale clean evidence; a stopped loop must fail its review gate.
 - Older unsupported or substituted reviewer evidence cannot certify independent coverage.
 - These checks preserve each route's provenance limits; they do not prove that a review found every defect.
+
+### Chunked scopes
+
 - For a large requested source scope, challenge-resolve first checks native instruction-bounded review instead of applying the optional isolated Codex reviewer route's 2 MiB limit to every route.
 - `skills/challenge-resolve/chunk_diff.py` can split any requested changed or existing source scope into stable whole-file chunks using measured source JSON plus patch bytes and the coordinator's exact `goal`, `specification`, and `done_when`.
 - New schema-1 plans declare first-run or continuation origin; continuation requires `--caller-run`, its exact `loop-ledger.json`, and prior coverage.
@@ -432,6 +499,8 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 
 ## Execution model details
 
+### Authorized execution and proportional paths
+
 - Workflow helpers expose their current options through packaged `--help`. Skills batch help checks for the helpers already needed on the selected path and return a compact option index while retaining full output for ambiguous flags. Branch-specific helpers are inspected when that branch is chosen. Each check keeps its own exit status; a failed check blocks the affected helper invocation.
 - Routine execution across all Codex skills follows [Authorized Workflow Execution](shared/native-skill-contract.md#authorized-workflow-execution).
 - Shipped helpers, local preparation, selected edits, and configured checks use current effective grants.
@@ -445,6 +514,9 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 - Tests and documentation for the same change do not require separate specialist assignments, standalone execution-plan artifacts, or result bundles.
 - Broad work and requested structured reviews retain the detailed workflow.
 - Every detailed workflow defines input contract, fail-fast rules, required gates, artifact shape, and confidence output.
+
+### Handoff frame
+
 - `shared/quality-gates.md` owns compact outcome-coupled final-chat frame—Outcome, Results, Verification, Remaining, Confidence, Artifact, Recommendations / next steps—while `shared/final-handoff-contract.md` makes that structure executable after gates: schema-v2 general results and schema-v3 current Code Review results bind validated `final-handoff.json`, rendered `final.md`, and digest record before promotion, and workflow emits `final.md` verbatim.
 - Code Review producer completion accepts only bound schema-v3 results, including unavailable and closed dispositions; schema-2 results and schema-3 results without retained proof remain readable as unverified archives, outside completion and remediation intake.
 - Every skill and workflow keeps a table as a human reading anchor, including single clean results and blocked work.
@@ -455,6 +527,9 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 - `agent-shims` stays explicit exception because it has no canonical run/result artifact, and current host still has no post-send transcript hook to prove chat transport bytes.
 - `shared/native-skill-contract.md` likewise owns generic shell-network approval and denial behavior while each networked skill retains its five concrete operation values and recovery exceptions.
 - Workflow instructions live in `skills/<name>/SKILL.md`; shared executable contracts live in `shared/`.
+
+### Decomposition and portable routes
+
 - Validate a coherent bounded outcome or split it into smaller outcomes, then complete the active branch depth-first using a compact task map and context limited to the active piece, dependencies, and interfaces.
 - Complete required leaf challenge and verification before dependent work; dependency-ready siblings with agreed stable interfaces and disjoint owners may proceed.
 - Unknown causes or design choices first become bounded investigation or decision prerequisites; parent consolidation retains required gates.
@@ -503,6 +578,8 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 
 ## Parallel execution internals
 
+### Manifests, routes and token budgets
+
 - The installed `shared/parallel_execution.py` validator derives `parallel` only from overlapping substantive intervals recorded in one manifest wave; completed spawned passes without overlap are `independent-spawned`, while unsafe or unavailable fan-out is `serial-fallback` with equal gates.
 - Schema-v1 manifests remain readable for historical structural checks only; current generic runtime promotion requires schema-v3 and non-sensitive portable-read-restricted plan/manifest.
 - That runtime evidence binds frozen parent plan, parent spawn/start, child lineage, persisted restricted controls and approval `never`, terminal interval, exact output, parent result-delivery event, and context/output common-secret scans to currently observed Codex rollout shape; filesystem credential isolation remains unverified.
@@ -529,6 +606,9 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 - Schema-v3 runtime acceptance binds each wave and spawned node to `token_budgets` in exact hashed plan.
 - Earlier schema-v2 evidence without token budgets can be read only with `historical_unbudgeted=True`; that result is acceptance-blocked and promotion-ineligible, while default path remains budget-required.
 - This bounds admitted reservations, not actual provider usage: no provider-enforced child token cap exists on current host, so actual context may exceed reservation.
+
+### Worktree lifecycle
+
 - `shared/parallel_worktrees.py` owns the code-remediate-local lifecycle described below and is not a generic write route. It still checks, joins, collects and integrates a schema-1 generated-fixture state, but it no longer prepares or cleans up one.
 - A completed child obtains its fixed-shape report (node ID, completed status, concise summary, exact changed paths and canonical Git patch SHA-256) through `create_completed_child_handover`, which hashes raw Git subprocess bytes through lifecycle module rather than shell- or RTK-rendered diff output.
 - The parent verifies every report against its actual worktree before deriving patches and integrates them in stable order.
@@ -537,7 +617,12 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 - It keeps `write_parallel_eligible=false` and `write_parallel_promoted=false`; every generic production route remains disabled.
 - Local reviewer wave readers, brokers, sidecars, signed receipts, and full-thread filtering are intentionally unnecessary.
 - Code-remediate-local has a separate production lifecycle, not generic resolver promotion.
-- Its exact schema-2 patch or schema-3 grouped-commit plan and dispatch record bind the authoritative source repository and exact `HEAD`/tree, two to four independent buckets, context-pack paths and digests, resource locks, state basename and output names, gate reference, rollback policy, and non-force cleanup policy. Patch workers permit exact shared files. Grouped workers require disjoint ownership, an explicit topic-commit choice, and a frozen attached branch.
+- Its exact schema-2 patch or schema-3 grouped-commit plan and dispatch record bind:
+  - the authoritative source repository and exact `HEAD`/tree;
+  - two to four independent buckets, context-pack paths and digests;
+  - resource locks, state basename and output names;
+  - gate reference, rollback policy, and non-force cleanup policy.
+- Patch workers permit exact shared files. Grouped workers require disjoint ownership, an explicit topic-commit choice, and a frozen attached branch.
 - Existing unrelated tracked, staged, or untracked changes may remain outside owned or operation paths.
 - Detached worktrees use the supported sibling `.codex-rig-worktrees/<run-id>` location or a source-local Git-ignored `.reports/codex/code-remediate-worktrees/<run-id>` root, preferring source-local when available; roots that escape, traverse symlinks, or already exist are rejected.
 - Plan, dispatch record, state, patch, reconciliation, rollback, and lifecycle artifacts stay in the authoritative repository’s normal `.reports/codex/code-remediate/...` run directory.
@@ -546,7 +631,9 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 - The parent prepares detached worktrees. Children edit only their declared paths and return canonical terminal status, summary, changed paths, and patch SHA-256. An authorized grouped worker adds one topic commit and its full ID. Patch workers leave their changes uncommitted.
 - The parent re-derives patches, joins every terminal handover, integrates them in lexical bucket order, and reconciles any collision in the integration worktree against a run-local hash-bound record before source application.
 - Integration records only Git-structural verification; it does not execute arbitrary plan-provided commands.
-- Frozen context packs bind targeted test commands for each bucket's affected modules. The parent runs the configured full suite on the consolidated source at step 09. For patches, this follows source application and the parent makes any authorized all-at-once commit after verification. For topic commits, the parent verifies the cherry-picked sequence, binds the gates to its exact integration HEAD, and fast-forwards the frozen source branch only after those gates pass.
+- Frozen context packs bind targeted test commands for each bucket's affected modules. The parent runs the configured full suite on the consolidated source at step 09.
+  - For patches, this follows source application and the parent makes any authorized all-at-once commit after verification.
+  - For topic commits, the parent verifies the cherry-picked sequence, binds the gates to its exact integration HEAD, and fast-forwards the frozen source branch only after those gates pass.
 - Source application rechecks exact raw integration postimages, captures raw source preimages, stores durable reverse patch, applies one parent-generated forward source bundle, and verifies expected Git content after authoritative worktree's clean filters.
 - The lifecycle records raw source SHA-256 postimages for cleanup and evidence, while Git clean-filtered object identities allow LF and CRLF worktree bytes to represent same repository content across native platforms.
 - Only known Git-content states may be restored after recomputing affected identities and confirming each path is at its recorded preimage or expected postimage; mismatch, filter failure, restore error, or failed recomputation records `rollback-ambiguous`, retains worktrees and evidence, and stops without automatic restore.
@@ -563,6 +650,8 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 
 ## Role routing and fallback details
 
+### Boundaries, messages and recovery
+
 - Review and investigation do not grant source-edit authority.
 - Implementation and remediation retain their separately authorized writer roles.
 - Parent-run probes remain distinguishable from independent conclusions.
@@ -578,6 +667,9 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 - Existing merge conflicts receive a separate diagnosis; Code Remediate offers the applicable finish/abort/defer choices with preservation and authorization effects, while a review-only Code Review reports the conflict, never finishes or aborts it, and continues its detached-worktree review.
 - Once authorized recovery succeeds, Code Review and Code Remediate resume their first unmet checkpoint and normal completion gates without requiring another invocation; a remaining independent blocker gets its own explanation.
 - Repairs to validators, credentials, or Git history are never inferred from a generic error code.
+
+### Source delivery and coverage
+
 - Fresh ordinary native preparation uses direct source-pointer tasks without paging or size-driven batching.
 - Explicit paged compatibility preparation accepts up to 256 KiB of complete context per reviewer and sends it through ordered, provenance-checked pages of at most 6,000 context bytes.
 - For new `--batches` source-only reviews, larger required scopes use the frozen source waves and per-role capacity parts; include material unchanged callers in that complete source coverage, and finish every scheduled wave before aggregation.
@@ -602,6 +694,8 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 
 ## Cost control and stall guardrail
 
+### Stall ledger
+
 - Select a concrete model only for an actual subagent dispatch, respecting explicit user choice and the task evidence.
 - Parent owns integration and executable acceptance; required specialist evidence remains mandatory.
 - Two consecutive primary work cycles without material progress, or three evidence-backed unsuccessful primary attempts since last evidence-backed material primary progress, trigger a persisted and validated stall ledger — a `reasoning-progress.json` header plus an append-only `reasoning-cycles.jsonl` cycle log, schema 3 — and one advisory escalation: supported higher reasoning effort first, then next permitted tier.
@@ -614,6 +708,9 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 - A replaced condition retains a distinct replacement `id`, `source=user-direction|external-state`, and nonempty `evidence`; a bare replacement label cannot bypass the bound.
 - A known authorized fix gets its implementation and regression before another review-setup cycle.
 - Agent-owned setup failures get one diagnosis and one bounded repair; a failed repair stops that route while safe primary work continues, with required coverage still blocking a clean completion claim.
+
+### Review admission and source evidence
+
 - Each native-wave or batched review admission validates its runtime evidence once per request. Later result, preflight, and report-consumer requests revalidate source and receipt evidence afresh; no validation state is cached between requests.
 - Native review preparation requires `--source-root` and focused `source_paths` in every role brief, binds source to local/PR checkout evidence or an expected detached commit HEAD, and supplies actual changed source plus relevant callers.
 - Prose-only, stale, unrelated, or conflicting checkout evidence cannot produce a frozen dispatch.
@@ -623,7 +720,11 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 - Duplicate reviewer assessment sections are rejected.
 - PR collection requires explicit thread/comment node arrays and marks partial GraphQL results or incomplete nested comment pages unavailable; import-bound pytest gates prove both imported modules and selected tests belong to the reviewed worktree.
 - Parallel pytest retains import and selected-test provenance from each local xdist worker; missing worker coverage cannot certify a pass.
-- For clean head-bound pytest gates, the parent records tracked paths before execution and rechecks them afterward. Each pytest worker checks origins against the recorded inventory. On macOS with a Homebrew framework Python virtual environment, exercise the command routing and linked-worktree sandbox from the repository root with `CODEX_RIG_TEST_MACOS_WORKTREE_SANDBOX=1 .venv/bin/python -m pytest -p no:xdist plugins/codex-rig/tests/review/gate/test_macos_worktree_sandbox.py`. The opt-in host tests require permission to start `sandbox-exec`. The public pytest gate test needs no Ruff; the public Ruff gate test needs a native Ruff binary on PATH or `CODEX_RIG_TEST_MACOS_RUFF` set to its absolute path. The tests check the execution route recorded by the public gate runner and the isolation of concurrent commands. PR scheduling retains its normal checkout slot.
+- For clean head-bound pytest gates, the parent records tracked paths before execution and rechecks them afterward. Each pytest worker checks origins against the recorded inventory.
+- On macOS with a Homebrew framework Python virtual environment, exercise the command routing and linked-worktree sandbox from the repository root with `CODEX_RIG_TEST_MACOS_WORKTREE_SANDBOX=1 .venv/bin/python -m pytest -p no:xdist plugins/codex-rig/tests/review/gate/test_macos_worktree_sandbox.py`.
+  - The opt-in host tests require permission to start `sandbox-exec`.
+  - The public pytest gate test needs no Ruff; the public Ruff gate test needs a native Ruff binary on PATH or `CODEX_RIG_TEST_MACOS_RUFF` set to its absolute path.
+  - The tests check the execution route recorded by the public gate runner and the isolation of concurrent commands. PR scheduling retains its normal checkout slot.
 - Serial pytest and explicit `-n 0` use the same source checks.
 - Release-draft templates use short square-bracket fields, with writing and verification guidance in separate notes. Finished release notes replace every field and omit template instructions.
 - Report-backed remediation reconciles the inventory with original canonical findings and evidence obligations in `findings-input.txt`.
@@ -633,6 +734,8 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 - The delegation lead returns one handover. Executable acceptance, runtime/API changes, release-blocking decisions, and security/architecture conclusions remain parent- or appropriate specialist-owned. Narrow work stays in parent when handoff cost would exceed its value.
 
 ## Artifact layout and remediation intake
+
+### Remediation flow and run directories
 
 - Remediation PR decision questions include the PR number and a clickable canonical GitHub link inside the question, including missing-review and unavailable-PR prompts. A collection failure states that no source review ran; terminal diagnostic artifact closure does not imply a completed source review.
 - Remediation owns continuation after an approved nested review: review completion and a prepared branch receipt never mean fixes are complete.
@@ -647,6 +750,9 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 - A PR review starts there because current-branch input may not yet reveal PR number, then successful authoritative collection promotes whole run to `.reports/codex/code-review/pr-<number>/run-<NNN>/`; all later artifacts use that printed path.
 - Failed pre-identity collection remains timestamped unavailable diagnostic, not assessed review.
 - Existing flat review artifacts remain discoverable without migration.
+
+### Review admission
+
 - Review completion is executable: `shared/find-review-report.py --complete-run <run-directory>` reruns both artifact validators against a promoted schema-v3 result, validates the explicitly named completed run independently of newer runs, and emits only digest-bound final text; latest-review admission for remediation remains strict.
 - The optional isolated reviewer route revalidates retained JSON against its frozen source and diff when accepting current evidence, even if recorded output hashes match.
 - A notes-only run is `matching-review-incomplete`, not missing evidence; newer incomplete or malformed reviews block older assessed fallback.
@@ -661,6 +767,8 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 
 ## PR review-to-remediation reference
 
+### Review headers and ratings
+
 - Assessed reviews of changed production Python require `sw-engineer` as the primary source reviewer; tests-only reviews do not.
 - New presentation-7 review headers add a compact `Reviewers` row, such as `Software engineer [3], QA specialist [2], Doc scribe [1].` Presentation-7 reviewer names and finding authors display roles only; execution provenance remains in machine evidence.
 - Earlier presentation profiles retain their original labels and parenthesized scores for byte-exact archive validation.
@@ -672,12 +780,17 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 - Findings add an `Author` column preserving all contributing roles after deduplication.
 - Aggregate prose summaries, existing header fields, verdicts, confidence and evidence remain; historical reports stay readable as unverified archives.
 - Current schema-3 results retain exact reviewer-rating binding for completion and remediation.
+
+### Permission profiles
+
 - GitHub reads use the `github-read` Codex permission profile when selected for a fresh session with `codex -c 'default_permissions="github-read"'`.
 - This checkout defines a project-local profile; explicit setup or repository sync installs the separate managed Codex-home profile for other projects.
 - Adding the plugin alone cannot install that managed profile.
 - Neither profile selects itself by default.
 - Both extend `:workspace`, route requests to GitHub domains through the network proxy, and permit `.git` writes under workspace roots for all commands in the selected session.
-- Setup also installs the network-disabled `local-workflow` profile and selects it when a default is missing; schema-4 state migrates earlier plugin-generated defaults while preserving explicit user choices, and migrates a sole root `sandbox_mode = "workspace-write"` to `default_permissions = ":workspace"` with a backup; other root sandbox settings or `sandbox_mode` in a named `[profiles.<name>]` entry remain blocked because they can override the selected profile.
+- Setup also installs the network-disabled `local-workflow` profile and selects it when a default is missing.
+  - Schema-4 state migrates earlier plugin-generated defaults while preserving explicit user choices, and migrates a sole root `sandbox_mode = "workspace-write"` to `default_permissions = ":workspace"` with a backup.
+  - Other root sandbox settings or `sandbox_mode` in a named `[profiles.<name>]` entry remain blocked because they can override the selected profile.
 - It also refuses to newly enable the global proxy when an existing named permission profile has `network.enabled = true`.
 - Removal retains an ordinary `:workspace` default when surviving user permission profiles need one, and refuses to turn that proxy off while any remaining named permission profile has network enabled.
 - Other loaded configuration layers can still override the opt-in selection; setup validates only the selected Codex home's config.
@@ -685,6 +798,9 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 - The profiles control network destinations, not HTTP methods or executable identity; workflow helpers retain their own operation checks and evidence requirements.
 - Use the current effective grants described above even when profile identity is omitted; absence of a label is not disabled network access.
 - Never use `codex execpolicy list` to discover the profile.
+
+### Intake, routing and transport
+
 - **Review intake:** see [PR review to remediation](docs/pr-review.md) for collection, run promotion and the PR snapshot; contributor detail follows.
   - Assessed PR handoffs begin with snapshot rebuilt from those run artifacts: PR number/link, author, GitHub check status, intent-based type, and review suggestion; validation rejects missing or replaced fields and suggestion that disagrees with structured decision.
 - **Review routing:** user-facing routing, parent-serial substitute and waiver rules are in [PR review to remediation](docs/pr-review.md); contributor detail follows.
@@ -709,6 +825,9 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 - Published-patch checks conservatively reject changed same-file tree entries.
 - Receipts do not prove prose truth, bot classification truth, remote PR discovery completeness, or hosted capacity; those limits stay visible in review.
 - **Retry and denial:** When the host blocks a required network operation, follow the host's approval and denial controls. Do not treat profile installation or a prior successful request as an override of a current host restriction; a denial stops the operation.
+
+### Collection, checkout and source identity
+
 - **Evidence tiers:** `collect_pr.py` separates core source evidence from supplemental online evidence: PR identity/body, base-repository identity, target ancestry, exact PR-head checkout, and local diff are mandatory; GraphQL review-thread resolution status and derived statistics may degrade with explicit artifacts and confidence gaps.
 - **Checkout and ancestry:** GitHub CLI remains primary for metadata.
   - In review mode, the collector fetches and verifies the exact PR head, then creates a detached worktree at that immutable commit; it leaves the invoking branch, index, and tracked files untouched even when that worktree is dirty.
@@ -744,11 +863,19 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
   - Free-form or non-Python tests cannot claim source-bound `tests:pass`; unsupported import patterns remain inconclusive.
   - Release checks keep their separate clean-commit gate contract.
 - **Historical and assessed results:** Historical merged/closed PR evidence uses GitHub's pull ref, exact SHA verification, and an isolated detached review worktree, but merge decisions and code-remediate remain OPEN-only. Every assessed non-approval PR result includes findings/action table only for actual findings or review gates.
+
+### Dependencies, failures and fallback
+
 - **Declared-package gaps:** When a review claim's verification run is blocked because a Python package is absent or outside the reviewed head's declared specifier, Code Review unpacks the matching wheels into a run-local overlay directory and runs the selected tests over the existing project environment with that overlay first on `PYTHONPATH`, instead of recording a missing-tool gap.
   - Only a package the review base already declares qualifies, with the reviewed head's specifier; a package the reviewed head newly adds becomes a `new dependency` finding, never an overlay.
   - A wheel-only dry-run on the default index checks support first, sources are never built, the project environment stays unchanged, and the artifact records the evidence or the concrete reason the overlay could not run.
   - The reviewed head's specifier must be a plain version range: a direct reference, URL or path becomes a `non-index dependency reference` finding, never a fetch.
-  - A name that the review base or the user routes to any other index — through `[tool.uv.sources]`, a `[[tool.uv.index]]` entry not marked explicit, a requirements index option, a lock-file registry, or the user's index environment variables or `uv`/pip configuration — or whose routing cannot be determined is never fetched and keeps the gap `non-default index dependency <name>`, because a public project with the same name would otherwise be downloaded and executed.
+  - A name is never fetched, and keeps the gap `non-default index dependency <name>`, when the review base or the user routes it to any other index, or its routing cannot be determined, because a public project with the same name would otherwise be downloaded and executed. Such routing comes through:
+    - `[tool.uv.sources]`;
+    - a `[[tool.uv.index]]` entry not marked explicit;
+    - a requirements index option;
+    - a lock-file registry;
+    - the user's index environment variables or `uv`/pip configuration.
   - Any `UV_*` environment variable outside a short allowed set also keeps the gap rather than being cleared, so only the default index is read and a user's index setting is never silently replaced.
   - The download is a separate, non-executing command; only it may receive a one-time network approval for the exact command.
   - The test run that executes reviewed and downloaded code never shares that approval and never leaves the sandbox, so neither an escalation nor the reusable pytest approval covers it.
@@ -783,6 +910,9 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 - **Shared verification recovery:** Any authorized workflow executing project code, including implementation, investigation, optimization and delegated test work, prepares missing declared dependencies through the parent before reporting blocked checks.
   - Read-only reviewers retain their existing overlay boundary and request preparation from the parent.
   - Degraded Codemap results stay unchanged; direct inspection of unmapped files and relevant dynamic references can close specific review facts without claiming an exhaustive graph or imposing an automatic confidence deduction.
+
+### Recovery and closeout
+
 - **Reviewer transport recovery:** A host-rejected wait with an extra `target` field and an immediate exact canonical retry no longer discards independently completed reviewers.
   - The raw rejection remains preserved and supplies no scheduling opportunity.
   - Isolated reviewers accept the documented, active-turn-bound moderation metadata notification without retaining its payload; malformed, mismatched, unknown or execution-related events remain rejected.
@@ -812,6 +942,9 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
   - Discover the packaged form before falling back to async or text; its single-field route opens one scope form then, when applicable, one commit form and omits the work-plan question.
   - Keep one delivery owner per decision and never echo live menus in chat.
   - An already supplied scope skips its question and still uses the resolved selection count for grouping.
+
+### Artifacts, questions and buckets
+
 - **Artifact recovery:** Review finalization derives canonical finding/blocker content into existing notes and handoff action rows, preserving authored status, source identities and runtime proof.
   - Rejections retain structured errors, skipped checks and an owned next action.
   - An incomplete requested PR review follows the missing-review checkpoint, reusing joined `+review` authorization or asking only for a genuinely missing decision before remediation continues.
@@ -839,6 +972,9 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
   - Independent buckets run in isolated worktrees concurrently by default, including when their exact shared files need parent reconciliation after join.
   - Indivisible or dependent work, and work without required runtime capacity, proceeds parent-owned or sequentially with the concrete reason and actual mode recorded, without an approval prompt.
   - A workflow-default parent-only route records exactly one nonempty `Ineligibility reason: <reason>` line under `## Parallel Approval`; the validator rejects common placeholders, while the parent checks the reason against evidence.
+
+### Parallel verification, tables and review routing
+
 - **Parallel child verification:** Before plan hashing, preflight exact child commands against unchanged disposable baseline, separating expected failing regression assertions from launch/configuration errors and requiring zero ignored or untracked output.
   - Freeze only byte-identical command text; changes require a new digest and dispatch record.
   - After implementation, every approved child check must pass before handover or integration, with intended postimages unchanged and no generated output.
@@ -872,6 +1008,8 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 
 ## Handoff presentation and finalization
 
+### Intake validation and presentation
+
 - Explicit local and PR review intake validates canonical `result.json` with both artifact validators before remediation consumes it.
 - Metadata-only, draft, altered-evidence, and differently named files fail closed.
 - Automatic discovery remains PR-only and validates its selected result before returning it.
@@ -879,7 +1017,10 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 - Local completion retains current runtime defaults.
 - Same-directory retries prepare the new result in private and archive the complete previous result under `gate-attempts/<NNN>` during publication. Recoverable damaged inputs or logs go to `gate-diagnostics/<NNN>`. A failed, timed-out, or missing-command check cannot become skipped; re-execute it through the canonical runner. Unreadable or incomplete prior evidence blocks overwrite and requires diagnosis.
 - Review and remediation check current PR state before report lookup, run allocation, checkout or specialist work, including resumed and `+review` requests. Closed or merged PRs are reported immediately and stop intake; local report-only work stays local. The early read validates repository identity and uses the existing GitHub reader permission boundary.
-- New assessed reviews use `presentation_version=18` for workflow action bullets. Assessed PR reviews keep the source-bound subject opening. Every new terminal PR close uses presentation 17. Its results table shows Reject with the exact close code and reviewed head for every close. A duplicate also gives a linked maintainer action in next steps. Unavailable collection retains Merge decision / Not made. Other new final handoffs use `presentation_version=15`. For PR remediation the finalizer opens with the linked PR and actual push status. When resuming publication, display the returned `pr_handoff_summary` for the updated disposition. Remediation with findings includes a compact per-item table—even for one item—with Finding, Selected, Outcome and How resolved, preserving each concrete resolution reason; an empty result states that there are no findings to remediate.
+- New assessed reviews use `presentation_version=18` for workflow action bullets. Assessed PR reviews keep the source-bound subject opening.
+- Every new terminal PR close uses presentation 17. Its results table shows Reject with the exact close code and reviewed head for every close. A duplicate also gives a linked maintainer action in next steps. Unavailable collection retains Merge decision / Not made.
+- Other new final handoffs use `presentation_version=15`.
+- For PR remediation the finalizer opens with the linked PR and actual push status. When resuming publication, display the returned `pr_handoff_summary` for the updated disposition. Remediation with findings includes a compact per-item table—even for one item—with Finding, Selected, Outcome and How resolved, preserving each concrete resolution reason; an empty result states that there are no findings to remediate.
 - Terminal review outcomes include a compact status table; remediation retains its resolution explanations, with compact tables and evidence paths in separate `- Item: file-path` lists; every workflow renders separate confidence bullets, coalescing only identical limit/gap labels while retaining closure details.
 - Handoffs lead with a plain-English explanation, no empty Results section, one concise line for checks not run, and each recovery action shown once in an Owner / Issue / Action table; machine row IDs stay in JSON.
 - Historical handoff versions retain their original bytes during validation.
@@ -889,6 +1030,9 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 - Resume at first unmet checkpoint using still-valid evidence; do not replay completed work or replace required final summary/tables with informal recap.
 - Passing tests or completed notes do not replace validated results.
 - Non-artifact skills retain their own final verification rather than inventing report artifacts.
+
+### Finding records and finalization
+
 - Review/remediation reports keep one canonical record per finding, not one source per repeated summary/action/confidence mention.
 - New review records add title, issue, required change, evidence and closure criterion under `finding_records_version=2`, and validator requires that marker on every new schema-v3 assessed candidate under both filenames — there is no bare-record fallback for new writes.
 - Older schema-v1 ID/severity-only records and historical rendering remain readable.
@@ -915,12 +1059,17 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 - ID-only supporting groups retain context, acceptance checks and full evidence references once in saved reports.
 - Terminal selection stops after the complete table, then shows the available PR Relevance Summary and Full report link; it omits all per-item detail blocks.
 - Pending selection never implies user deferral.
-- New final review/remediation tables use `layout=concise`: assessed review rows include short resolution proposals, with per-finding context, evidence and closure details retained in a derived full-report section that is validated before compact output can be emitted; the snapshot header links that report; remediation rows show `ID | Severity | Finding | Selected | Outcome` for every ingested finding, with Yes/No selection bound to confirmed scope.
+- New final review/remediation tables use `layout=concise`:
+  - Assessed review rows include short resolution proposals, with per-finding context, evidence and closure details retained in a derived full-report section that is validated before compact output can be emitted; the snapshot header links that report.
+  - Remediation rows show `ID | Severity | Finding | Selected | Outcome` for every ingested finding, with Yes/No selection bound to confirmed scope.
 - Detailed reasons stay in the linked Markdown ledger.
 - Terminal reports prefer short sentences, labelled bullets, counts and evidence links; workflow completion, remediation closure, checks and next actions remain distinct.
 - Exact machine cells and coverage remain validated.
 - Finding names problem; Context explains it.
 - Installed plugins must be deliberately refreshed to receive this behavior; historical reports are not rewritten.
+
+### Inspection routes and assessed results
+
 - Strict portable reads retain launcher-compatibility admission.
 - For Implement and Manage, only explicit `parallel-read` enters that route, and missing controls stop dispatch; `auto` follows the shared proportional selector described above.
 - Code Review keeps its own selector and route admission unchanged.
@@ -1000,10 +1149,15 @@ Design history lives in [design notes](docs/reference.md); this file keeps no co
 - **Isolation and launch:** The probe verifies full manifest and every declared payload before launch, rejects any candidate or cross-row digest mismatch, and mechanically enforces path isolation; whether Codex home had prior use remains operator precondition and is not inferred from directory contents. It stops at first failure, never accepts collector command, and never installs or retries.
 - **Failure artifact:** After each process cleanup attempt, live probe atomically records either passing evidence or bounded failing diagnostic containing only allowlisted event names/statuses, run-local identifier aliases, booleans, safe failure codes, sorted schema-owned error categories, first specific category, whether any retry occurred, and final retry state.
 - The diagnostic omits commands, paths, prompts, model output, raw identifiers, error payloads, environment values, and credentials; failing artifact explains protocol shape but never counts as acceptance.
-- **Gate source guard inputs.** The guard excludes ignored files under `.reports/`, `.temp/`, standard cache directories (`.venv`, `__pycache__`, `.pytest_cache`, `.ruff_cache`, `.mypy_cache`), and subdirectories marked by an ignored `pyvenv.cfg`. A `pyvenv.cfg` at the checkout root excludes nothing. The guard disregards untracked `.DS_Store` and `Thumbs.db` entries with unquoted paths in Git porcelain output. It refuses a checkout if any status entry remains or if it finds ignored `.py`, `.pth`, `.ini`, `pyproject.toml` or `setup.cfg` files outside the excluded directories.
+- **Gate source guard inputs.**
+  - The guard excludes ignored files under `.reports/`, `.temp/`, standard cache directories (`.venv`, `__pycache__`, `.pytest_cache`, `.ruff_cache`, `.mypy_cache`), and subdirectories marked by an ignored `pyvenv.cfg`. A `pyvenv.cfg` at the checkout root excludes nothing.
+  - The guard disregards untracked `.DS_Store` and `Thumbs.db` entries with unquoted paths in Git porcelain output.
+  - It refuses a checkout if any status entry remains or if it finds ignored `.py`, `.pth`, `.ini`, `pyproject.toml` or `setup.cfg` files outside the excluded directories.
 - **Interpretation limit:** A passing skill control proves only that host completed turn carrying installed skill input, not semantic skill loading.
 
 ## Later additions and hardening notes
+
+### Audit, install and native review runs
 
 - Audit optimization acceptance now validates retained schema-2 cost evidence, matched comparisons, paired per-task completion quality and tool/check failures, passed hard guards, and finite savings; an assessed audit needs an executed passing review.
 - Final handoff instructions load one common contract plus only the matching Code Review, remediation, challenge, or release supplement.
@@ -1025,6 +1179,9 @@ Design history lives in [design notes](docs/reference.md); this file keeps no co
 - Bundled shell and hook launchers do not change that search path.
 - Codex Rig sync validates this prerequisite and does not install a global interpreter shim.
 - If the host cannot start the provider, keep the required decision unresolved and use another permitted input route only when available.
+
+### Reader and reviewer-output recovery
+
 - Review and remediation recovery preserves real host evidence. The paged and batched cases below apply to historical review runs and the explicit compatibility route:
 - Native reviewer dispatch omits an unavailable agent selector while historical explicit default selection remains readable. Opaque successful delivery retains exact parent/child binding; refused allocations require exact controls, no-child proof and a joined capacity release before retry.
 - Collector preflight recognizes Git's trailing directory separator and retains collision protection. User-accepted report discussion stays before checkout and merge preparation, retaining open obligations without claiming remediation complete.
@@ -1048,6 +1205,9 @@ Design history lives in [design notes](docs/reference.md); this file keeps no co
   - If one supplied qualified origin is copied into a local `id`, `finding-id-namespace` permits a single exact correction only when the admitted source ledger and frozen context uniquely prove its original local ID and unchanged finding content.
   - Original raw evidence and provenance remain intact; collisions, ambiguous or unsupported origins, changed claims and extra corrections remain rejected.
   - The normal two-attempt, source, scheduling and final reconciliation gates still apply.
+
+### Evidence, ratings and delivery
+
 - Every standalone role card carries the shared confidence deduction rule, so injected cards and generated shims remain self-contained. Calibration rejects a card that loses that accounting contract. Its generated result also labels the contributions behind each fixed confidence score and names absent live-route evidence explicitly.
 - All Codex workflows inherit the shared evidence rules: factual, causal and completion claims cite inspected sources or recorded proof. TDD keeps a representative real case as its acceptance oracle; controlled cases may use test doubles before real validation, but never justify weakening assertions or changing user-authorized behavior.
 - Review artifact validation keeps direct child evidence and historical context-read, scheduling, and recovery checks in `skills/code-review/review_execution_validation.py`; `validate_artifacts.py` retains the CLI, result checks, and existing helper imports. Preparation tests separate capacity, recovery, and reader-receipt contracts while retaining shared fixtures.

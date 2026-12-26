@@ -8,25 +8,54 @@ Back to the [Codemap quick start](../../plugins/codemap-py/README.md#-quick-star
 
 <!-- gallery-record: codemap-py 0.48.5 -->
 
-On 2026-12-25 UTC, we rebuilt the index from the same Flask commit with a source checkout of this repository and CPython 3.12.16, then repeated all eight queries and twelve `rg` searches with ripgrep 16.0.0. All 83 modules indexed without degradation. The answers and completeness flags matched the 0.48.4 rerun, although parts of the indexer and the query code were simplified in between. The searches returned the line and file counts shown below. No Flask code ran.
+On 2026-12-25 UTC, we rebuilt the index from the same Flask commit with a source checkout of this repository and CPython 3.12.16, then repeated all eight queries and twelve `rg` searches with ripgrep 16.0.0.
+
+- All 83 modules indexed without degradation.
+- The answers and completeness flags matched the 0.48.4 rerun, although parts of the indexer and the query code were simplified in between.
+- The searches returned the line and file counts shown below.
+- No Flask code ran.
 
 ## Rerun with codemap-py 0.48.4
 
-On 2026-12-24 UTC, we rebuilt the index from the same Flask commit with a source checkout of this repository and CPython 3.12.16, then repeated all eight queries and twelve `rg` searches with ripgrep 16.0.0. All 83 modules indexed without degradation. The answers and completeness flags matched the 0.48.1 rerun, as expected: the releases in between changed permissions, packaging and documentation, not the indexer or the queries. The searches returned the line and file counts shown below. No Flask code ran.
+On 2026-12-24 UTC, we rebuilt the index from the same Flask commit with a source checkout of this repository and CPython 3.12.16, then repeated all eight queries and twelve `rg` searches with ripgrep 16.0.0.
+
+- All 83 modules indexed without degradation.
+- The answers and completeness flags matched the 0.48.1 rerun, as expected: the releases in between changed permissions, packaging and documentation, not the indexer or the queries.
+- The searches returned the line and file counts shown below.
+- No Flask code ran.
 
 ## Rerun with codemap-py 0.48.1
 
-On 2026-12-18 UTC, we rebuilt the index from the same Flask commit with a source checkout of this repository and CPython 3.12.16, then repeated all eight queries and twelve `rg` searches with ripgrep 16.0.0. All 83 modules indexed without degradation. The answers and completeness flags matched the 0.48.0 rerun. Only `test-impact flask.json.tag` reported `query_complete: false`, with 27 test files and `completeness_reason: unresolved_fixtures`. The searches returned the line and file counts shown below. No Flask code ran.
+On 2026-12-18 UTC, we rebuilt the index from the same Flask commit with a source checkout of this repository and CPython 3.12.16, then repeated all eight queries and twelve `rg` searches with ripgrep 16.0.0.
+
+- All 83 modules indexed without degradation.
+- The answers and completeness flags matched the 0.48.0 rerun.
+- Only `test-impact flask.json.tag` reported `query_complete: false`, with 27 test files and `completeness_reason: unresolved_fixtures`.
+- The searches returned the line and file counts shown below.
+- No Flask code ran.
 
 ## Rerun with codemap-py 0.48.0
 
-On 2026-12-16 UTC, we rebuilt the index from the same Flask commit with a source checkout of this repository and CPython 3.12.16, then repeated all eight queries and twelve `rg` searches with ripgrep 16.0.0. All 83 Python files indexed without degradation. The queries returned the same answers and completeness flags as the 0.47.0 rerun below, and the searches returned the line and file counts shown on this page. No Flask code ran.
+On 2026-12-16 UTC, we rebuilt the index from the same Flask commit with a source checkout of this repository and CPython 3.12.16, then repeated all eight queries and twelve `rg` searches with ripgrep 16.0.0.
+
+- All 83 Python files indexed without degradation.
+- The queries returned the same answers and completeness flags as the 0.47.0 rerun below, and the searches returned the line and file counts shown on this page.
+- No Flask code ran.
 
 ## Rerun with codemap-py 0.47.0
 
-On 2026-12-11 UTC, we rebuilt the index from the same Flask commit with CPython 3.12.16 and repeated all eight queries and twelve `rg` searches. All 83 Python files indexed without degradation. Seven query answers matched the fields shown below. [Question 4](#a-module-on-the-packages-import-spine) changed.
+On 2026-12-11 UTC, we rebuilt the index from the same Flask commit with CPython 3.12.16 and repeated all eight queries and twelve `rg` searches.
 
-`test-impact flask.json.tag` now lists 27 test files and leaves all 18 support files out of `pytest_cmd`. The selection still spans the whole suite. The index reports `query_complete: false` and `completeness_reason: unresolved_fixtures`. Check autouse fixtures and collection hooks before choosing a smaller set. No Flask code ran.
+- All 83 Python files indexed without degradation.
+- Seven query answers matched the fields shown below.
+- [Question 4](#a-module-on-the-packages-import-spine) changed.
+
+What changed in `test-impact flask.json.tag`:
+
+- It now lists 27 test files and leaves all 18 support files out of `pytest_cmd`. The selection still spans the whole suite.
+- The index reports `query_complete: false` and `completeness_reason: unresolved_fixtures`.
+
+Check autouse fixtures and collection hooks before choosing a smaller set. No Flask code ran.
 
 ## Original benchmark with codemap-py 0.46.3
 
@@ -538,7 +567,11 @@ $ codemap-py query --compact fn-rdeps flask.cli::ScriptInfo.load_app
 }
 ```
 
-Both found callers are marked `inferred`. The receiver's class is stated there: `info: ScriptInfo` is an annotated parameter in `run_command`, and the test builds `obj = ScriptInfo(...)`. The four missed callers get their receiver from a call's return value (`ctx.ensure_object(ScriptInfo)`) or an untyped attribute (`...obj.load_app()`). The README lists that pattern under "Instance-method calls on receivers whose class is not stated". The answer still reports `query_complete: true`. Its `hint` searches for the text `ScriptInfo.load_app`, which no call site contains. Run in the clone, that search matched only codemap-py's own index and log files under `.cache/`.
+Both found callers are marked `inferred`. The receiver's class is stated there: `info: ScriptInfo` is an annotated parameter in `run_command`, and the test builds `obj = ScriptInfo(...)`.
+
+The four missed callers get their receiver from a call's return value (`ctx.ensure_object(ScriptInfo)`) or an untyped attribute (`...obj.load_app()`). The README lists that pattern under "Instance-method calls on receivers whose class is not stated".
+
+The answer still reports `query_complete: true`. Its `hint` searches for the text `ScriptInfo.load_app`, which no call site contains. Run in the clone, that search matched only codemap-py's own index and log files under `.cache/`.
 
 | Command                                 | Wall time (ms) | Output (bytes) | Answer                                  |
 | --------------------------------------- | -------------- | -------------- | --------------------------------------- |
@@ -726,10 +759,20 @@ Verdict: a tie on the function, and no useful selection from either tool on the 
 - **Method calls on a receiver returned by a call:** text search found 6 caller functions of `ScriptInfo.load_app`. codemap-py found 2 of them and still reported `query_complete: true`.
 - **Direct test references:** text search gave the same single file for `find_best_app`.
 
-codemap-py did better on two things in this run. It answered the first question correctly even where the naive search missed 12 of 17 importers. And it returned function-level callers and multi-level walks in one command, with no definitions, comments or docstrings mixed in.
+codemap-py did better on two things in this run:
+
+- It answered the first question correctly even where the naive search missed 12 of 17 importers.
+- It returned function-level callers and multi-level walks in one command, with no definitions, comments or docstrings mixed in.
 
 ## Issues observed in 0.46.3
 
-- **Fixed in the 0.47.0 rerun.** The original `pytest_cmd` for `flask.json.tag` named 18 entries that are not `test_*.py` files, among them a fixture that raises `ImportError` on import. The skill documentation calls the command ready to run, but the same mechanism stopped a synthetic run at collection. The Flask command was not executed.
-- **Search hints use a spelling call sites never contain.** For a method target, the `hint` in the `index` block searches the class-qualified name (`ScriptInfo.load_app`, `SecureCookieSessionInterface.get_signing_serializer`). Run with `grep` in the clone, it matched no source file. For a module target it searches the last name segment (`tag`), which matched 14 lines under `tests/`.
-- **A partial caller list carries no usable cue.** Missing callers whose receiver comes from a return value or an attribute is a documented limit. But when some callers are found, the answer still says `query_complete: true` and offers only the hint above. The documented zero-caller hint does not fire, because the count is not zero.
+- **Fixed in the 0.47.0 rerun.** The original `pytest_cmd` for `flask.json.tag` named 18 entries that are not `test_*.py` files, among them a fixture that raises `ImportError` on import.
+    - The skill documentation calls the command ready to run, but the same mechanism stopped a synthetic run at collection.
+    - The Flask command was not executed.
+- **Search hints use a spelling call sites never contain.**
+    - For a method target, the `hint` in the `index` block searches the class-qualified name (`ScriptInfo.load_app`, `SecureCookieSessionInterface.get_signing_serializer`). Run with `grep` in the clone, it matched no source file.
+    - For a module target it searches the last name segment (`tag`), which matched 14 lines under `tests/`.
+- **A partial caller list carries no usable cue.**
+    - Missing callers whose receiver comes from a return value or an attribute is a documented limit.
+    - But when some callers are found, the answer still says `query_complete: true` and offers only the hint above.
+    - The documented zero-caller hint does not fire, because the count is not zero.

@@ -192,3 +192,57 @@ def test_plugin_docs_refuse_a_page_that_takes_over_the_product_url(tmp_path: Pat
 
     with pytest.raises(ValueError, match=r"index\.md"):
         build(load_config(str(config_path), strict=True))
+
+
+@pytest.mark.integration
+def test_two_space_sublists_stay_nested_on_the_site(docs_project: Path) -> None:
+    """Keep GitHub-style sublists nested on the site.
+
+    The repository Markdown indents a sublist by two spaces under ``-`` and three under ``1.``, which GitHub nests but
+    Python-Markdown renders flat unless the hook re-indents it.
+    """
+    readme = docs_project.parent / "plugins" / "example" / "README.md"
+    readme.write_text("# Product\n\n- parent\n  - child\n\nThen:\n\n1. step\n   - detail\n", encoding="utf-8")
+    site = docs_project.parent / "site"
+
+    build(load_config(str(docs_project), strict=True))
+
+    product = (site / "product" / "index.html").read_text(encoding="utf-8")
+    flat = product.replace("\n", "")
+    assert "<li>parent<ul><li>child</li></ul></li>" in flat
+    assert "<li>step<ul><li>detail</li></ul></li>" in flat
+
+
+@pytest.mark.parametrize(
+    "markdown_text",
+    [
+        pytest.param("Text:\n\n        - literal\n          - kept", id="indented-code"),
+        pytest.param("```yaml\n- a\n  - b\n```", id="fenced-code"),
+        pytest.param("<pre>\n- a\n  - b\n</pre>", id="raw-html"),
+        pytest.param("> - a\n>   - b", id="blockquote"),
+        pytest.param("Intro\n\n| a |\n| - |\n| 1 |", id="table"),
+    ],
+)
+def test_sublist_indent_leaves_non_list_text_alone(markdown_text: str) -> None:
+    """Never re-indent content that is not a list, so code samples keep their literal spacing."""
+    hooks = runpy.run_path(str(HOOKS))
+
+    assert hooks["_indent_sublists"](markdown_text) == markdown_text
+
+
+@pytest.mark.parametrize(
+    ("markdown_text", "expected"),
+    [
+        pytest.param(
+            "- ```text\n  x\n  ```\n\n## Next\n\n- a\n  - b",
+            "- ```text\n    x\n    ```\n\n## Next\n\n- a\n    - b",
+            id="fence-on-marker-line",
+        ),
+        pytest.param("- a\n\n## Next\n\n  - b", "- a\n\n## Next\n\n  - b", id="state-ends-at-heading"),
+    ],
+)
+def test_sublist_indent_tracks_list_boundaries(markdown_text: str, expected: str) -> None:
+    """Close list state where GitHub closes it, so later blocks do not move into an earlier item."""
+    hooks = runpy.run_path(str(HOOKS))
+
+    assert hooks["_indent_sublists"](markdown_text) == expected

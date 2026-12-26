@@ -3,6 +3,8 @@ name: run
 description: 'Run one bounded GPU or CPU job on rented compute (Modal, RunPod community pod, Vast.ai) with a price cap, user approval and verified teardown. TRIGGER when: the user asks to run something on Modal, RunPod or Vast.ai, or needs a GPU job on one of them. SKIP: Google Colab (use colab-session); a local CUDA device satisfies the need; CPU work that runs fine locally.'
 ---
 
+<!-- Diagram: ../../assets/images/run-arch.svg (one run end to end; documentation only, SKILL.md wins) -->
+
 <objective>
 
 Run one job on rented compute and remove what was rented.

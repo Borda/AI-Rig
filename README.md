@@ -8,7 +8,12 @@
 
 Practical agent workflows for Python, ML, and open-source maintenance. I built AI-Rig to turn work that keeps coming back (scoping a change, reproducing a bug, reviewing a pull request, running an experiment, checking release readiness) into explicit workflows with specialist ownership, evidence gates, and reviewable artifacts.
 
-A few terms you'll meet: an agent is a specialist with one defined role, a skill is a slash command that runs one workflow, a rule is a standing instruction the host loads, and a hook is a script the host runs on an event.
+A few terms you'll meet:
+
+- an **agent** is a specialist with one defined role,
+- a **skill** is a slash command that runs one workflow,
+- a **rule** is a standing instruction the host loads,
+- a **hook** is a script the host runs on an event.
 
 Ten packages serve three runtimes: eight marketplace plugins for Claude Code, five for Codex, and one npm plugin for OpenCode, with `codemap-py`, `bridge_CC-Codex`, `colab-session` and `jobs-runner` shared by Claude Code and Codex.
 
@@ -46,16 +51,23 @@ Start small: pick the one plugin that solves the job in front of you, and add ot
 
 If you're curious but not ready to commit, two questions can be answered before you pick a host, grant access or spend money:
 
-- **"If I change this module, what else should I read?"** Index a Python tree and list who imports one module. It runs locally with two commands, needs no account or API key, and from a source checkout looks like this (CPython 3.11–3.14 as `python`, run from the checkout root):
+**"If I change this module, what else should I read?"** Index a Python tree and list who imports one module. It runs locally with two commands, needs no account or API key, and from a source checkout looks like this (CPython 3.11–3.14 as `python`, run from the checkout root):
 
-  ```bash
-  python plugins/codemap-py/scripts/codemap_py_entry.py index --root plugins/codemap-py/src
-  python plugins/codemap-py/scripts/codemap_py_entry.py query --root plugins/codemap-py/src --compact rdeps codemap_py.query.index_io
-  ```
+```bash
+python plugins/codemap-py/scripts/codemap_py_entry.py index --root plugins/codemap-py/src
+python plugins/codemap-py/scripts/codemap_py_entry.py query --root plugins/codemap-py/src --compact rdeps codemap_py.query.index_io
+```
 
-  Open one listed importer and confirm it imports the module; importer lists say nothing about which tests pass, and dynamic imports stay invisible. For a known literal name, plain text search is often enough. The [Flask comparison](docs/gallery/codemap-py.md) shows where each approach found less, and the [Codemap quick start](plugins/codemap-py/README.md#-quick-start) covers installing it as a plugin.
+Open one listed importer and confirm it imports the module.
 
-- **"Would another model catch something I missed?"** Read a recorded [Bridge review](docs/gallery/bridge-review.md): the request, the findings, the independent check of the top finding, and what stayed unchecked. The [advice example](docs/gallery/bridge-advise.md) shows the same for a design question, and the [observed costs](docs/gallery/cost-envelopes.md) show what real calls took, with "not recorded" where a run kept no figure. Reading these sends nothing anywhere. A fresh Bridge call sends the files you name to the other provider's account and can be billed; the [Bridge quick start](plugins/bridge_cc-codex/README.md#-quick-start) explains the direction, context and approvals first.
+- Importer lists say nothing about which tests pass, and dynamic imports stay invisible.
+- For a known literal name, plain text search is often enough.
+- The [Flask comparison](docs/gallery/codemap-py.md) shows where each approach found less, and the [Codemap quick start](plugins/codemap-py/README.md#-quick-start) covers installing it as a plugin.
+
+**"Would another model catch something I missed?"** Read a recorded [Bridge review](docs/gallery/bridge-review.md): the request, the findings, the independent check of the top finding, and what stayed unchecked.
+
+- The [advice example](docs/gallery/bridge-advise.md) shows the same for a design question, and the [observed costs](docs/gallery/cost-envelopes.md) show what real calls took, with "not recorded" where a run kept no figure.
+- Reading these sends nothing anywhere. A fresh Bridge call sends the files you name to the other provider's account and can be billed; the [Bridge quick start](plugins/bridge_cc-codex/README.md#-quick-start) explains the direction, context and approvals first.
 
 | Need                                                                     | Runs in                                                                                                                                                                                                                                      | Start with                                                | What it gives you                                                                                                         |
 | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
@@ -251,7 +263,11 @@ From a shell, quote `$codex-rig:...` and `$codemap-py:...` invocations so the sh
 
 Prerequisite: OpenCode `2.1.0` or newer and Node.js `20` or newer. OpenCode Rig is an npm package with no Python runtime.
 
-No npm release of `opencode-rig` is published yet: the registry returned 404 for it on 2026-12-19, so the install-by-version commands below are not usable until a release appears. Install straight from this repository:
+> [!NOTE]
+>
+> No npm release of `opencode-rig` is published yet: the registry returned 404 for it on 2026-12-19, so the install-by-version commands below are not usable until a release appears.
+
+Install straight from this repository:
 
 ```bash
 opencode plugin add 'github:Borda/AI-Rig#main::path:plugins/opencode-rig'
@@ -260,7 +276,10 @@ node plugins/opencode-rig/bin/opencode-rig.mjs init
 
 This repository already does the first step: [`opencode.jsonc`](opencode.jsonc) registers the same Git specifier for the project. `make sync-opencode` registers it in the global config, refreshes the cached package to the GitHub head, verifies the installed version, and installs the role agents, following the same pushed-remote rule as the other sync targets.
 
-`opencode plugin add` installs the package and adds it to the OpenCode configuration. `init` writes the eight `rig-*` role agents that a plugin package cannot register: `~/.config/opencode/agents/` by default, or `.opencode/agents/` with `--project`. `opencode plugin add` does not link the package's CLI on `PATH`, so run `init` with `npx` or the checked-out script. Plain local commits ask until you record an explicit grant with `rig_git_grant`; push and every other remote mutation keep asking.
+- `opencode plugin add` installs the package and adds it to the OpenCode configuration.
+- `init` writes the eight `rig-*` role agents that a plugin package cannot register: `~/.config/opencode/agents/` by default, or `.opencode/agents/` with `--project`.
+- `opencode plugin add` does not link the package's CLI on `PATH`, so run `init` with `npx` or the checked-out script.
+- Plain local commits ask until you record an explicit grant with `rig_git_grant`; push and every other remote mutation keep asking.
 
 Start a fresh session, then try:
 

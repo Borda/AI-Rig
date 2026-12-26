@@ -127,7 +127,9 @@ Flag parsing, shared by analyse, review, and resolve:
     - A rerun resumes an interrupted scan, adds new releases, and rescores from stored evidence without blaming again.
     - Correct any cell in `overrides.csv` (`fix_id,column_id,assert|deny,note`); corrections survive reruns and `--full`.
   - Scoring weights stay provisional until they are checked against hand-labelled fixes with `bin/evolution_eval.py`; the report says so while they are.
-  - With `--adjudicate`, a model settles rows the scores leave ambiguous. It names a feature only when blame backs it: a blamed commit in that feature's footprint, a link inherited through an earlier fix, or, for an add-only fix, a blamed context line; otherwise it answers unknown. `bin/evolution_scan.py render-request` writes such a request from fix specs, for replaying one by hand.
+  - With `--adjudicate`, a model settles rows the scores leave ambiguous.
+    - It names a feature only when blame backs it: a blamed commit in that feature's footprint, a link inherited through an earlier fix, or, for an add-only fix, a blamed context line; otherwise it answers unknown.
+    - `bin/evolution_scan.py render-request` writes such a request from fix specs, for replaying one by hand.
 
 **Sample vitality scorecard (terminal output):**
 

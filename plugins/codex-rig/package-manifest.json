@@ -37,7 +37,7 @@
     {
       "mode": "0644",
       "path": "DEVELOPMENT.md",
-      "sha256": "949ce4b328722ad29d4e1111a4b1d7a51d89e9ee862c32aec1fb59901bab78fc"
+      "sha256": "1cc3640c86ed7e2d4100dc8d1b40a89b7ccdb6b9dc24a837b869bdac132bbb54"
     },
     {
       "mode": "0644",
@@ -52,7 +52,7 @@
     {
       "mode": "0644",
       "path": "README.md",
-      "sha256": "80f3227979c43d1422673fb100efbd348ded1ed2fc607942642654c9a4f1b531"
+      "sha256": "1f685321b5c281c867dcd580b01420fce9aaffd8c23650d658855373b9a68fe8"
     },
     {
       "mode": "0644",
@@ -97,32 +97,32 @@
     {
       "mode": "0644",
       "path": "docs/approvals-and-network.md",
-      "sha256": "9f0e55c2fffef4f6067a1ea3e24d5a8617dca4312c00b08579f8ff1a1cafed75"
+      "sha256": "805ae72471cdd2b4de22699ff92524955897c09ee906c4947f02553bb12b37cc"
     },
     {
       "mode": "0644",
       "path": "docs/operations.md",
-      "sha256": "3f002772548de9357432ec4b7e911d2db83849958f8ba4019dbe9ec432ff60d4"
+      "sha256": "ecf06990de81b0a857080f26e56f02495d895191bd3f874feb406cbc7cadf1a7"
     },
     {
       "mode": "0644",
       "path": "docs/pr-review.md",
-      "sha256": "7beb7e9db0f4372e18f0bce2bd8d5905925353ae7e378ab66bfda71a243011e8"
+      "sha256": "2a45976b57c50dce0e68f352ed188d238e95e082f0093258f0bcfcdc2674075c"
     },
     {
       "mode": "0644",
       "path": "docs/quality-gates.md",
-      "sha256": "c4919d9082ff09bd339b68369b91f8b023572210bbb9e466aa96db501c29971b"
+      "sha256": "b53336b6e44cf654cef94431624516119f3cecdb82c338f9a935e7734cd14cf4"
     },
     {
       "mode": "0644",
       "path": "docs/reference.md",
-      "sha256": "685bbf146879595a6dc5b46f426f246beeec0afa18d378de7fa5b1311d307475"
+      "sha256": "9c5e2efd5fcd521d2957ae2ffdbfa77b611ded9fe81b2687bc972e30070bf971"
     },
     {
       "mode": "0644",
       "path": "docs/roles-and-routing.md",
-      "sha256": "8e5232c7cafa62dd3a1eb1677176fbdf7148314114598ec2265962f30f9ce9c6"
+      "sha256": "4d5141d32836de78b8d1995c129e56b400d15dede029feceab7e825a4d898272"
     },
     {
       "mode": "0644",
@@ -142,7 +142,7 @@
     {
       "mode": "0644",
       "path": "roles/README.md",
-      "sha256": "90284b6b5c95d15968adc7d1786d9794af8556f05ea5f1dfdd2231e76d062f0f"
+      "sha256": "17f395a4670ac9664c46774174a2347814195cb57b6cbdacf5769fb5be442dfd"
     },
     {
       "mode": "0644",
@@ -312,7 +312,7 @@
     {
       "mode": "0644",
       "path": "scripts/README.md",
-      "sha256": "ddc6f37ebe783c37929823e7d702bec9742f31d3ffdaf2780cf4738382c891fa"
+      "sha256": "8f04bb0644553478820bf0c443b062d2ca0fac3ab2b6f6aef8b1354ab924dc5f"
     },
     {
       "mode": "0644",

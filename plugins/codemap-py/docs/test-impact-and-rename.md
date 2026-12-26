@@ -27,8 +27,11 @@ The test-impact and rename-refs contracts and the debrief-coding telemetry and a
 - Identifies structurally affected test files, preserves the index completeness and `not_covered` caveats, and emits a pytest command for the maintainer to review and run.
   - Paths are quoted for POSIX shells on POSIX hosts or PowerShell on native Windows; `test_files` remains the authoritative argv list for other shells or direct subprocess execution.
 - A target that does not resolve prints the engine's candidates or suggestions without index-rebuild advice; rebuild advice is reserved for provider failures such as a missing, oversized or corrupt index.
-- Single-target reports list test files, `via_call` and `via_mock` counts, the pytest command and completeness signals exactly as returned, plus `Scope: covers <qname> only; N other changed modules not analysed.` (count unknown when mapping is unreliable). Index builds run with `--timeout 360`.
-- Whole-change reports use `summarize_test_impact.py --diff-impact`: `test_impact.test_files`, `test_impact.total`, `test_impact.pytest_cmd`, top-level `index`, `unmapped_files` and each `changed_modules[].errors`; scope is `working-tree changes`, with no invented call/mock breakdown.
+- Single-target reports list test files, `via_call` and `via_mock` counts, the pytest command and completeness signals exactly as returned, plus `Scope: covers <qname> only; N other changed modules not analysed.` (count unknown when mapping is unreliable).
+- Index builds run with `--timeout 360`.
+- Whole-change reports use `summarize_test_impact.py --diff-impact`:
+  - fields: `test_impact.test_files`, `test_impact.total`, `test_impact.pytest_cmd`, top-level `index`, `unmapped_files` and each `changed_modules[].errors`;
+  - scope is `working-tree changes`, with no invented call/mock breakdown.
   - `--no-mocks` uses `test_impact_union.py` on the original captured diff to batch each changed module and its changed symbols; any failed batch query stops.
   - Retain `diff_index`, batch `index`, every `target_caveats` entry and diff coverage gaps.
   - The union is a static selection, never proof of complete coverage; retain dynamic/hook/string-dispatch caveats even if `not_covered` is absent, since failed subqueries may be omitted without listed errors.
@@ -178,7 +181,7 @@ Anonymization:
 
 - CLI telemetry records handled terminal success/failure once with `exit_code`, including parse, gate, and supported timeout failures.
   - Logging is best-effort and optional; abrupt termination or an unwritable destination can leave gaps.
-  - `--timeout` is portable: Unix keeps the in-process SIGALRM timer, and hosts without SIGALRM bound `index` with a supervising parent process that stops an overdue scan worker and bound `query` with a watchdog thread that interrupts the query.
+  - `--timeout` is portable. Unix keeps the in-process SIGALRM timer. Hosts without SIGALRM bound `index` with a supervising parent process that stops an overdue scan worker, and bound `query` with a watchdog thread that interrupts the query.
   - Both report exit code 2 and the same timeout record; Windows behaviour is not yet proven (see [Honest limits](limits.md#-honest-limits)).
   - `find-symbol` additionally runs regex matching in a bounded worker process.
 - New CLI/tool/skill records carry a SHA-256 digest of their originating project root.

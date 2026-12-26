@@ -35,8 +35,12 @@ ______________________________________________________________________
 ```
 
 - Each rule installs as a symlink at `~/.claude/rules/oss-<source-name>.md`. The `oss-` prefix keeps the flat rule namespace collision-free.
-- Before installing any link, setup checks every source rule: at most 1 MiB, valid UTF-8, no ASCII control characters except tabs and line endings, a `#` Markdown heading, and closed frontmatter when present. Invalid content returns a coded `RULE_*` error with exit 1; no rule is installed or pruned. This structural check does not authenticate arbitrary prose.
-- Only one quality-gates variant is installed, at `oss-quality-gates.md`: when a foundry-owned `foundry-quality-gates.md` carrying the loop trigger and Codex quota stop is already delivered it links `rules/quality-gates-delta.md` (review-loop scope and output-routing only, shared obligations read from foundry's copy); otherwise it links the complete `rules/quality-gates.md`, so a standalone install loses no rule.
+- Before installing any link, setup checks every source rule: at most 1 MiB, valid UTF-8, no ASCII control characters except tabs and line endings, a `#` Markdown heading, and closed frontmatter when present.
+  - Invalid content returns a coded `RULE_*` error with exit 1; no rule is installed or pruned.
+  - This structural check does not authenticate arbitrary prose.
+- Only one quality-gates variant is installed, at `oss-quality-gates.md`:
+  - When a foundry-owned `foundry-quality-gates.md` carrying the loop trigger and Codex quota stop is already delivered it links `rules/quality-gates-delta.md` (review-loop scope and output-routing only, shared obligations read from foundry's copy).
+  - Otherwise it links the complete `rules/quality-gates.md`, so a standalone install loses no rule.
 - The form is chosen on each run: after foundry's rules are first delivered, upgraded, removed or downgraded, re-run `/oss:setup` so the link switches form.
 - Only links this plugin provably owns are replaced or removed. A real file, a link into another marketplace, a source checkout, or a dotfiles tree is reported as a conflict and left alone unless you approve replacing it.
 
@@ -72,11 +76,26 @@ ______________________________________________________________________
 >
 > **PR-code execution safety:** running a contributor's tests, hooks or an issue author's snippet is execution of untrusted code. `/oss:review`, `/oss:resolve` and the `/oss:analyse` reproduction step run it through `bin/untrusted_code_guard.py`:
 
-- **Scan and show evidence:** the guard lists the files a test run loads on its own, scans what the contribution changed (credential reads, secret environment, exfiltration endpoints, dynamic execution, persistence, destructive commands, agent-instruction edits, hidden Unicode, files no rule can read) and reports dependency provenance. The user sees the evidence and risk level (`none`, `borderline`, `high`, `likely-malicious`). A `pip install` hint inside a Python message or docstring is data, not a finding. Review skips the question after a clean scan of the exact PR head and then binds that exact head, so the guard refuses a run once the tree has moved or gained files; the record notes the run as automatic. Resolve also requires a clean review record for that head. The scan is a static heuristic.
-- **Same-repo PRs skip the gate (resolve and review):** when the PR's head branch lives in the repository itself (`isCrossRepository` false, not a fork), `/oss:resolve` and `/oss:review` neither scan nor ask, and run tests directly in the checkout. A fork PR, or an unknown value, keeps the full gate. A `/oss:resolve` run with no PR (a report or comment run) runs its tests directly too, but only when the checked-out branch tracks `origin` through a branch ref; a branch with no upstream (for example one fetched by hand from a pull ref), a fork branch left checked out by an earlier run, a detached HEAD or an unreadable answer keeps the gate.
+- **Scan and show evidence:** the guard lists the files a test run loads on its own, scans what the contribution changed (credential reads, secret environment, exfiltration endpoints, dynamic execution, persistence, destructive commands, agent-instruction edits, hidden Unicode, files no rule can read) and reports dependency provenance.
+  - The user sees the evidence and risk level (`none`, `borderline`, `high`, `likely-malicious`).
+  - A `pip install` hint inside a Python message or docstring is data, not a finding.
+  - Review skips the question after a clean scan of the exact PR head and then binds that exact head, so the guard refuses a run once the tree has moved or gained files; the record notes the run as automatic.
+  - Resolve also requires a clean review record for that head.
+  - The scan is a static heuristic.
+- **Same-repo PRs skip the gate (resolve and review):** when the PR's head branch lives in the repository itself (`isCrossRepository` false, not a fork), `/oss:resolve` and `/oss:review` neither scan nor ask, and run tests directly in the checkout.
+  - A fork PR, or an unknown value, keeps the full gate.
+  - A `/oss:resolve` run with no PR (a report or comment run) runs its tests directly too, but only when the checked-out branch tracks `origin` through a branch ref; a branch with no upstream (for example one fetched by hand from a pull ref), a fork branch left checked out by an earlier run, a detached HEAD or an unreadable answer keeps the gate.
 - **Trust model:** files the base ref already contains, and packages the base ref declares and the official index supplies, are trusted by name. Added packages, direct URL/VCS/path references, index overrides, lookalike names and changed lockfiles or `setup.py` are reported.
-- **Contained run:** the command runs in a disposable copy of the working tree with an environment allowlist and a temporary home. Where the host can start one (`sandbox-exec` on macOS, `bwrap` on Linux) the sandbox denies the network, confines writes to the copy and hides the real home except the interpreter and tools. **Run without sandbox** is offered beside the sandbox and *Do not run* on every question in `/oss:review`, `/oss:resolve` and the `/oss:analyse` reproduction step (after a clean scan of the exact head, review applies it without asking, limited to that exact head; resolve then only skips its question and keeps the sandbox); it keeps the disposable copy and the cleared environment but drops containment, and is recorded as `--tier env-only --decision unsandboxed`. Without containment, code that was chosen to run, by the user or by a clean scan, can also rewrite this run's local state files (the clause and the same-repo answer), so the choice is only as safe as the PR. The Linux tier is covered by argument-construction tests only; it has not been run on a Linux host by this plugin's tests.
-- **Limits:** the command's output returns to the agent, so a secret the code can read can still leave through it. macOS system services other than the keychain daemons stay reachable. A suite that opens a loopback socket (`pytest-rerunfailures`) fails inside the sandbox unless `-p no:xdist` is added or the parent re-asks with `--allow-loopback` (macOS only).
+- **Contained run:** the command runs in a disposable copy of the working tree with an environment allowlist and a temporary home.
+  - Where the host can start one (`sandbox-exec` on macOS, `bwrap` on Linux) the sandbox denies the network, confines writes to the copy and hides the real home except the interpreter and tools.
+  - **Run without sandbox** is offered beside the sandbox and *Do not run* on every question in `/oss:review`, `/oss:resolve` and the `/oss:analyse` reproduction step (after a clean scan of the exact head, review applies it without asking, limited to that exact head; resolve then only skips its question and keeps the sandbox).
+    - It keeps the disposable copy and the cleared environment but drops containment, and is recorded as `--tier env-only --decision unsandboxed`.
+    - Without containment, code that was chosen to run, by the user or by a clean scan, can also rewrite this run's local state files (the clause and the same-repo answer), so the choice is only as safe as the PR.
+  - The Linux tier is covered by argument-construction tests only; it has not been run on a Linux host by this plugin's tests.
+- **Limits:**
+  - The command's output returns to the agent, so a secret the code can read can still leave through it.
+  - macOS system services other than the keychain daemons stay reachable.
+  - A suite that opens a loopback socket (`pytest-rerunfailures`) fails inside the sandbox unless `-p no:xdist` is added or the parent re-asks with `--allow-loopback` (macOS only).
 
 **Model and cost:**
 
@@ -185,7 +204,11 @@ Review static content in the diff or run its consumer. Do not add tests or hooks
 | `.cache/gh/` | `/oss:analyse` | GitHub API response cache |
 | `releases/<version>/` | `/oss:release prepare` | Release artefacts |
 
-**Auto-allow audit log.** `allow-dispatch.js` and `audit-close.js` append one JSON line each per Bash call to `~/.claude/logs/audit/` (one file per session, plus `_no-session.jsonl` for calls without a session id). A record names the deciding plugin and hook, the effective decision and its lane, and both decision modules' verdicts. Command text is never written — only a digest. With several plugins installed each writes its own rows, so one call yields one row per plugin.
+**Auto-allow audit log.** `allow-dispatch.js` and `audit-close.js` append one JSON line each per Bash call to `~/.claude/logs/audit/` (one file per session, plus `_no-session.jsonl` for calls without a session id).
+
+- A record names the deciding plugin and hook, the effective decision and its lane, and both decision modules' verdicts.
+- Command text is never written — only a digest.
+- With several plugins installed each writes its own rows, so one call yields one row per plugin.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
@@ -200,7 +223,13 @@ python -I "$PLUGIN_ROOT/bin/verify_blueprint_audit.py" prune --older-than 30 --d
 
 Records follow the twelve mandatory fields of ["Agent Audit Trail: A Standard Logging Format for Autonomous AI Systems"](https://datatracker.ietf.org/doc/draft-sharif-agent-audit-trail/), an active individual-submission Internet-Draft that is not endorsed by the IETF and has no standing in its standards process.
 
-Deliberate deviations: `outcome` adds `pending`; `trust_level` is `plugin`/`unknown`; `agent_id` is `<plugin>/<hook>`; `session_id` is the host's id verbatim; `parent_record_id` and `prev_hash` are always null because the log is not chained.
+Deliberate deviations:
+
+- `outcome` adds `pending`.
+- `trust_level` is `plugin`/`unknown`.
+- `agent_id` is `<plugin>/<hook>`.
+- `session_id` is the host's id verbatim.
+- `parent_record_id` and `prev_hash` are always null because the log is not chained.
 
 ______________________________________________________________________
 
@@ -208,7 +237,7 @@ ______________________________________________________________________
 
 ## 🧰 Bin helper inventory
 
-The plugin ships 68 deterministic helpers in `bin/`. They are installed workflow support, not additional slash-command skills: the skills own orchestration, the helpers handle bounded parsing, evidence collection, path resolution, scoring, and artifact preparation. Only the groups matter at user level:
+The plugin ships deterministic helpers in `bin/`. They are installed workflow support, not additional slash-command skills: the skills own orchestration, the helpers handle bounded parsing, evidence collection, path resolution, scoring, and artifact preparation. Only the groups matter at user level:
 
 | Group | What the helpers cover | Examples |
 | -- | -- | -- |

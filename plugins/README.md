@@ -1,6 +1,11 @@
 # 🧩 plugins/ — Plugin Authoring & Behavior Reference
 
-This document covers six of the seven Claude Code plugins and their permission model: Foundry, OSS, Develop, Research, Codemap-py, and bridge_CC-Codex. `colab-session` is documented in [its own README](colab-session/README.md). Codex Rig is a separate peer product with Codex-native packaging, lifecycle, and trust rules; see [`codex-rig/README.md`](codex-rig/README.md). OpenCode Rig is a TypeScript npm package with its own host permission hook and no Claude allow list; see [`opencode-rig/README.md`](opencode-rig/README.md).
+This document covers six of the eight Claude Code plugins and their permission model: Foundry, OSS, Develop, Research, Codemap-py, and bridge_CC-Codex. The others are documented elsewhere:
+
+- `colab-session` is documented in [its own README](colab-session/README.md).
+- `jobs-runner` is documented in [its own README](jobs-runner/README.md).
+- Codex Rig is a separate peer product with Codex-native packaging, lifecycle, and trust rules; see [`codex-rig/README.md`](codex-rig/README.md).
+- OpenCode Rig is a TypeScript npm package with its own host permission hook and no Claude allow list; see [`opencode-rig/README.md`](opencode-rig/README.md).
 
 Authoritative reference: critical behaviors, permission model, known limitations, and user expectations across those six plugins. Read before editing plugin files or diagnosing unexpected behavior.
 
@@ -52,7 +57,15 @@ All entries merged from `plugins/cc_foundry/.claude-plugin/permissions-allow.jso
 
 </details>
 
-Ad-hoc `find`, `node`, `claude`, `sed`, and `eval` commands outside shipped blueprint blocks prompt unless a scoped read-only rule covers them. No shipped skill runs `eval`: runner commands expand through a closed `case` into an array, test commands go through `dev_run_tests.py`, and script output reaches later blocks through per-session sentinel files read with `IFS= read -r`. Setup retires the five former broad entries, including identical rules added by hand; Codemap provides the equivalent manual merge in its README.
+Ad-hoc `find`, `node`, `claude`, `sed`, and `eval` commands outside shipped blueprint blocks prompt unless a scoped read-only rule covers them.
+
+No shipped skill runs `eval`:
+
+- runner commands expand through a closed `case` into an array,
+- test commands go through `dev_run_tests.py`,
+- script output reaches later blocks through per-session sentinel files read with `IFS= read -r`.
+
+Setup retires the five former broad entries, including identical rules added by hand; Codemap provides the equivalent manual merge in its README.
 
 ### What deliberately prompts
 
@@ -83,7 +96,13 @@ Every executable Claude block resolves and exports `PLUGIN_ROOT` before invoking
 - **Host-loaded skills and agents**: the host substitutes the plain `${CLAUDE_PLUGIN_ROOT}` bootstrap token; do not rely on a shell environment variable.
 - **Loaded fragments**: plugin loaders or `render_plugin_root.py` render that token to the validated owning-plugin root with shell-context escaping; raw `cat` is only suitable for token-free documents.
 
-The shared resolver selects a usable install record first, validated non-orphaned cache versions in strict SemVer order second, and its own AI-Rig source checkout last, only with cwd inside that checkout. Never use a defaulted token or a cwd-relative bootstrap path. For development, explicitly select the source resolver or renderer by absolute path; installed resolution retains priority. Codex recipes keep their explicit portable-launcher convention.
+The shared resolver selects, in this order:
+
+1. a usable install record,
+2. validated non-orphaned cache versions in strict SemVer order,
+3. its own AI-Rig source checkout, only with cwd inside that checkout.
+
+Never use a defaulted token or a cwd-relative bootstrap path. For development, explicitly select the source resolver or renderer by absolute path; installed resolution retains priority. Codex recipes keep their explicit portable-launcher convention.
 
 ### Two call patterns
 
@@ -129,7 +148,9 @@ RESULT=$(python -c "import json; ...")
 
 ### Timeout mechanism
 
-Use Claude Code `# timeout: N` annotation (N in milliseconds) on Bash block line. Correct mechanism — tells Bash tool to hard-kill after N ms. `timeout S cmd` shell wrapper NOT needed in SKILL.md context (only valid for scripts invoked outside Claude Code, e.g. CI or standalone shell).
+Use Claude Code `# timeout: N` annotation (N in milliseconds) on Bash block line. Correct mechanism — tells Bash tool to hard-kill after N ms.
+
+> `timeout S cmd` shell wrapper NOT needed in SKILL.md context (only valid for scripts invoked outside Claude Code, e.g. CI or standalone shell).
 
 ```bash
 # ✓ correct
@@ -156,7 +177,12 @@ ______________________________________________________________________
 
 ## 🧪 Test Coverage & CI
 
-Each plugin ships pytest coverage for its deterministic helpers and workflow contracts. Tests run on pull requests and pushes to `main` through `ci-tests.yml`, whose executable matrix currently covers 7 combinations per test scope: Ubuntu, macOS, and Windows across Python 3.11 and 3.14 (the general floor and the newest release every plugin accepts), plus Python 3.10 (the repository minimum) on one pinned `ubuntu-24.04` image. OpenCode Rig is the exception: it is TypeScript and runs its own Vitest suites in a separate `opencode-rig` job on Ubuntu, macOS, and Windows across Node 20 and 24.
+Each plugin ships pytest coverage for its deterministic helpers and workflow contracts. Tests run on pull requests and pushes to `main` through `ci-tests.yml`, whose executable matrix currently covers 7 combinations per test scope:
+
+- Ubuntu, macOS, and Windows across Python 3.11 and 3.14 (the general floor and the newest release every plugin accepts).
+- Python 3.10 (the repository minimum) on one pinned `ubuntu-24.04` image.
+
+OpenCode Rig is the exception: it is TypeScript and runs its own Vitest suites in a separate `opencode-rig` job on Ubuntu, macOS, and Windows across Node 20 and 24.
 
 <details>
 <summary><strong>Show coverage table</strong></summary>
@@ -185,13 +211,19 @@ ______________________________________________________________________
 
 ### Pattern A passthrough is observed behavior, not a contract
 
-Shell script calls inside `VAR=$(script.sh ...)` work without explicit allow entries. Inferred from production behavior — Claude Code permission matcher appears to treat variable assignment as shell builtin, not descend into `$(...)`. If matcher ever changes, ~48 `.sh` bin/ call sites across all plugins require restructuring. Explicit allow entries not clean mitigation (paths install-path-dependent). No test harness verifies this behavior.
+Shell script calls inside `VAR=$(script.sh ...)` work without explicit allow entries. Inferred from production behavior — Claude Code permission matcher appears to treat variable assignment as shell builtin, not descend into `$(...)`.
+
+- If matcher ever changes, ~48 `.sh` bin/ call sites across all plugins require restructuring.
+- Explicit allow entries are not a clean mitigation (paths install-path-dependent).
+- No test harness verifies this behavior.
 
 ______________________________________________________________________
 
 ## 🔄 Settings Sync
 
-`plugins/cc_foundry/.claude-plugin/permissions-allow.json` = canonical allow list for all entries foundry needs. `/foundry:setup` merges into `~/.claude/settings.json` on install. Merge **additive** — entries never removed automatically. Remove entry from `permissions-allow.json` → manually remove from `~/.claude/settings.json` too.
+`plugins/cc_foundry/.claude-plugin/permissions-allow.json` = canonical allow list for all entries foundry needs. `/foundry:setup` merges into `~/.claude/settings.json` on install.
+
+> Merge **additive** — entries never removed automatically. Remove entry from `permissions-allow.json` → manually remove from `~/.claude/settings.json` too.
 
 Adding new allow entry:
 
@@ -207,18 +239,48 @@ OpenCode Rig is the suite's only npm-distributed plugin: TypeScript sources, a N
 
 `opencode plugin add opencode-rig@<version>` installs exact registry bytes and adds the package to the OpenCode configuration. There is no Claude-style allow list and no setup skill: the plugin registers its own tools, skills, commands, and one permission hook when it loads.
 
-The permission hook runs after configured rules and can only escalate. It turns an allowed remote mutation, destructive operation, history rewrite, or ungranted local commit into an `ask`; it never changes a configured `ask` or `deny` into `allow`, and it never approves a push. A local grant recorded with `rig_git_grant` covers plain local commits only. The grant lives in `<git-common-dir>/opencode-rig-approval.json`, outside version control and shared by every worktree.
+The permission hook runs after configured rules and can only escalate:
+
+- It turns an allowed remote mutation, destructive operation, history rewrite, or ungranted local commit into an `ask`.
+- It never changes a configured `ask` or `deny` into `allow`, and it never approves a push.
+- A local grant recorded with `rig_git_grant` covers plain local commits only. The grant lives in `<git-common-dir>/opencode-rig-approval.json`, outside version control and shared by every worktree.
 
 ### Installed agents
 
-OpenCode cannot register agents from a plugin package, so `opencode-rig init` writes eight hash-stamped role cards to `~/.config/opencode/agents/`, or to `.opencode/agents/` with `--project`. `check` compares them with the package, `init` stops on an edited or unstamped file, `init --upgrade` replaces stamped files, and `remove` deletes only stamped files. Without installed agents, `rig_dispatch` injects the same role card into a child session. The builder and the creator may write; every other role is read-only: `rig-researcher` grades research claims, and `rig-optimizer` recomputes benchmark results.
+OpenCode cannot register agents from a plugin package, so `opencode-rig init` writes eight hash-stamped role cards to `~/.config/opencode/agents/`, or to `.opencode/agents/` with `--project`.
 
-`rig_doctor` action `assets` (or `opencode-rig doctor --assets`) curates the shipped cards: it fails on roster drift and dead relative links, and warns about duplicated prose and oversized skill or role cards. It reads only package resources and never edits them.
+| Command          | Effect on installed role cards       |
+| ---------------- | ------------------------------------ |
+| `check`          | Compares them with the package       |
+| `init`           | Stops on an edited or unstamped file |
+| `init --upgrade` | Replaces stamped files               |
+| `remove`         | Deletes only stamped files           |
+
+Without installed agents, `rig_dispatch` injects the same role card into a child session. The builder and the creator may write; every other role is read-only: `rig-researcher` grades research claims, and `rig-optimizer` recomputes benchmark results.
+
+`rig_doctor` action `assets` (or `opencode-rig doctor --assets`) curates the shipped cards:
+
+- It fails on roster drift and dead relative links.
+- It warns about duplicated prose and oversized skill or role cards.
+- It reads only package resources and never edits them.
 
 ### Artifacts
 
-Runs live under `.opencode-rig/runs/<skill>/<run-id>/`: `run.json`, gate receipts and logs, `findings.json`, an append-only `loop.jsonl`, and a `report.md` written only on completion. `run.json` is authoritative; source drift, a failed gate, missing review, an open remediation finding, or a non-converged loop prevents the `completed` status.
+Runs live under `.opencode-rig/runs/<skill>/<run-id>/`:
+
+- `run.json`
+- gate receipts and logs
+- `findings.json`
+- an append-only `loop.jsonl`
+- a `report.md` written only on completion
+
+`run.json` is authoritative; source drift, a failed gate, missing review, an open remediation finding, or a non-converged loop prevents the `completed` status.
 
 ### Tests and hooks
 
-`npm run check` runs the typecheck, Prettier over the plugin tree, the Vitest suites, version-source agreement, and the `npm pack --dry-run` tarball contract. Repository pre-commit adds the same Prettier options, `node --check` over the CLI and scripts, a version-source check, and the package-contents check; the full `npm run check` stays the CI gate because it needs installed dependencies.
+| Runs                  | Checks                                                                                                                               |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `npm run check`       | Typecheck, Prettier over the plugin tree, the Vitest suites, version-source agreement, and the `npm pack --dry-run` tarball contract |
+| Repository pre-commit | The same Prettier options, `node --check` over the CLI and scripts, a version-source check, and the package-contents check           |
+
+The full `npm run check` stays the CI gate because it needs installed dependencies.

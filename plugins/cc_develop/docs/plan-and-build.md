@@ -141,7 +141,11 @@ ______________________________________________________________________
 4. **TDD implementation loop** (`foundry:sw-engineer`): tests pass in non-overlapping groups by default (`--no-batch` for one run per piece of functionality), full-directory baseline on the first cycle only; every later cycle and the review run only the tests each change touches (`dev_test_targets.py`).
 5. **Review and close gaps**: 5-axis quality scan (correctness, readability, architecture, security, performance) → fix feasible gaps.
 6. **Documentation** (`foundry:doc-scribe`): updates docstrings and README content when the implementation changes a public API; a separate changelog step is used only when the project has a changelog convention.
-7. **Quality stack**: available ruff/mypy checks → full test suite (parallel via pytest-xdist when available, probed against the detected runner) — rerun in full after any later fix, max 3 gate iterations → optional Codemap blast-radius check → one bounded independent implementation challenge; iterative review only when explicitly requested.
+7. **Quality stack**, in this order:
+   - a. available ruff/mypy checks
+   - b. full test suite (parallel via pytest-xdist when available, probed against the detected runner) — rerun in full after any later fix, max 3 gate iterations
+   - c. optional Codemap blast-radius check
+   - d. one bounded independent implementation challenge; iterative review only when explicitly requested.
 
 > [!WARNING]
 >
@@ -214,7 +218,11 @@ Not for:
 2. **Reproduce the bug** (`foundry:qa-specialist`): reuses an existing reproduction test or writes one failing on unfixed code. Gate: only pytest exit 1 counts as reproduced; collection, usage and runner failures stop for correction.
 3. **Apply the fix** (`foundry:sw-engineer`): minimal change — only what makes regression test pass. Then runs only the tests the change touches (`dev_test_targets.py`: Codemap test-impact, or name/import heuristics without Codemap).
 4. **Review and close gaps**: quality scan → fix feasible gaps and run targeted tests. Adjacent bugs documented as observations, handled in separate session — never fixed same pass.
-5. **Quality stack**: available ruff/mypy checks → full test suite (parallel via pytest-xdist when available) — the final gate after the loop, rerun in full after any later fix, max 3 gate iterations; a green full suite is the last test evidence → optional Codemap blast-radius check → one bounded independent implementation challenge; iterative review only when explicitly requested.
+5. **Quality stack**, in this order:
+   - a. available ruff/mypy checks
+   - b. full test suite (parallel via pytest-xdist when available) — the final gate after the loop, rerun in full after any later fix, max 3 gate iterations; a green full suite is the last test evidence
+   - c. optional Codemap blast-radius check
+   - d. one bounded independent implementation challenge; iterative review only when explicitly requested.
 
 **Realistic example**:
 
@@ -297,7 +305,11 @@ ______________________________________________________________________
    - Focused changes run in non-overlapping groups by default (`--no-batch` for one focused change per cycle), with only the tests each change touches after each (`dev_test_targets.py`: Codemap test-impact, or name/import heuristics without Codemap) — never the full suite inside the loop.
    - Safety break: max 5 change-test cycles per inner session (edits, not cycles, unless `--no-batch` is set); max 10 total across all outer review cycles.
 5. **Review and close gaps**: behavior preservation, goal achievement, no new smells, no unintended API surface changes; rerun targeted tests after fixes.
-6. **Quality stack**: available ruff/mypy checks → full test suite (parallel via pytest-xdist when available) — the final gate after the loop (the repository's own test command when the quality stack is unavailable), rerun in full after any later fix, max 3 gate iterations; a green full suite is the last test evidence → optional Codemap blast-radius check → one bounded independent implementation challenge; iterative review only when explicitly requested.
+6. **Quality stack**, in this order:
+   - a. available ruff/mypy checks
+   - b. full test suite (parallel via pytest-xdist when available) — the final gate after the loop (the repository's own test command when the quality stack is unavailable), rerun in full after any later fix, max 3 gate iterations; a green full suite is the last test evidence
+   - c. optional Codemap blast-radius check
+   - d. one bounded independent implementation challenge; iterative review only when explicitly requested.
 
 **Refactoring categories skill handles**:
 

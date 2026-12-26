@@ -22,7 +22,9 @@ Then run `/colab-session:setup` (Codex: `$colab-session:setup`) once per machine
 
 1. Install `uv` (for example `brew install uv`).
 2. For OAuth sign-in, run `uvx --exclude-newer 2026-12-06T00:00:00Z --from google-colab-cli==0.8.1 colab sessions` once in a terminal and complete the Google sign-in.
-3. For application default credentials, set `COLAB_AUTH=adc` for the plugin. In a terminal, run `uvx --exclude-newer 2026-12-06T00:00:00Z --from google-colab-cli==0.8.1 colab --auth adc sessions`, follow the printed `gcloud` step, then run `uvx --exclude-newer 2026-12-06T00:00:00Z --from google-colab-cli==0.8.1 colab --auth adc usage` to confirm ADC. `COLAB_AUTO=off` disables the automatic trigger. Setup and explicit Colab requests still check readiness with `available --explicit`.
+3. For application default credentials, set `COLAB_AUTH=adc` for the plugin. In a terminal, run `uvx --exclude-newer 2026-12-06T00:00:00Z --from google-colab-cli==0.8.1 colab --auth adc sessions`, follow the printed `gcloud` step, then run `uvx --exclude-newer 2026-12-06T00:00:00Z --from google-colab-cli==0.8.1 colab --auth adc usage` to confirm ADC.
+
+`COLAB_AUTO=off` disables the automatic trigger. Setup and explicit Colab requests still check readiness with `available --explicit`.
 
 A free account works as best effort; paid units unlock larger GPUs. Linux and macOS are supported; native Windows is refused.
 
@@ -30,7 +32,10 @@ A good first try is small: run setup, then ask for one short test on a `T4`. Kee
 
 ## Check what you hold
 
-Not sure what you are still holding? Run `/colab-session:status` in Claude Code or `$colab-session:status` in Codex to see the signed-in account's sessions, hardware, compute-unit balance and hourly rate. The report lists this checkout's records separately, so you can see an unresolved allocation even if Colab lists no active sessions. It shows available stop commands without running them and leaves the records unchanged.
+Not sure what you are still holding? Run `/colab-session:status` in Claude Code or `$colab-session:status` in Codex to see the signed-in account's sessions, hardware, compute-unit balance and hourly rate.
+
+- The report lists this checkout's records separately, so you can see an unresolved allocation even if Colab lists no active sessions.
+- It shows available stop commands without running them and leaves the records unchanged.
 
 Runway estimates how long a positive balance will last at the current rate. A matching checkout record adds the runtime's age, run name and state file. In this example with fictional values, the runtime has no local record.
 
@@ -64,9 +69,25 @@ When Colab is not usable, you get the reason and numbered steps to enable it, an
 
 It announces itself: the main conversation sees the skill, and every spawned agent gets a short note on how to hand GPU work back. No other plugin needs to mention it. `COLAB_AUTO=off` turns the note off.
 
-Here is what happens once you approve a standalone run. `batch` allocates the runtime, uploads the approved snapshot, runs any approved setup and the job, downloads listed outputs, and attempts any release it owes. If the helper returns `NEXT=retry`, the skill repeats the same call to resume the existing job.
+### One approved run
 
-Before allocating, the skill outlines the runs it intends to make. With two or more, it asks to keep the runtime and holds it for those runs, because Colab may refuse a new one or leave the request pending. It releases after the last planned run, and earlier only when the hardware is very expensive (`A100`, `H100`, `G4`) and the next run is tens of minutes or hours away. A possible later need does not hold a runtime, and a kept runtime bills while idle.
+Here is what happens once you approve a standalone run. `batch`:
+
+1. allocates the runtime
+2. uploads the approved snapshot
+3. runs any approved setup and the job
+4. downloads listed outputs
+5. attempts any release it owes
+
+If the helper returns `NEXT=retry`, the skill repeats the same call to resume the existing job.
+
+### Holding, locking and release
+
+Before allocating, the skill outlines the runs it intends to make.
+
+- With two or more, it asks to keep the runtime and holds it for those runs, because Colab may refuse a new one or leave the request pending.
+- It releases after the last planned run, and earlier only when the hardware is very expensive (`A100`, `H100`, `G4`) and the next run is tens of minutes or hours away.
+- A possible later need does not hold a runtime, and a kept runtime bills while idle.
 
 Only one gated call works on a run at a time (`request`, `up`, `sync`, `setup`, `job`, `fetch` and `batch`). A second call answers `LOCKED=1` with `HOLDER=`, a deadline for remote jobs or uploads, and `CHECK_CMD=` for checking assignments. The skill retries its own batch job until its deadline.
 
@@ -74,27 +95,61 @@ Three `LOCKED=1` replies in a row naming other holders, including another batch,
 
 The skill skips `down`, reports release as unverified, and shows the check command and the call to retry in a session.
 
-Gated calls bind one state file to the run. A second file gets `REFUSED=state-file`, and trying to change the run of an existing state file gets `REFUSED=state-run`. Rebinding requires the old file, active entries for the run, and its lease to be absent. While the bound file exists, `down` from another file reports its holdings and available stop or check commands without stopping them.
+Gated calls bind one state file to the run.
 
-The helper sends any stop it owes even if a local write or result download fails. It then reports `WARN=` for failed writes and `UNSAVED=job:<id>` when a job's result or logs could not be saved. A stop still goes out when the helper cannot read its lease, state file or run binding, and release is then reported as unverified. If the terminal batch cursor cannot be saved, the helper reports the outcome and any release verdict, exits nonzero, and gives `NEXT=report-and-stop`. A saved terminal cursor lets an interrupted release resume without rerunning the job.
+- A second file gets `REFUSED=state-file`, and trying to change the run of an existing state file gets `REFUSED=state-run`.
+- Rebinding requires the old file, active entries for the run, and its lease to be absent.
+- While the bound file exists, `down` from another file reports its holdings and available stop or check commands without stopping them.
 
-`batch` refuses before allocating when an output path is invalid or the approved setup command is missing. For `SETUP=needed`, the skill names the rerun with the approved setup command. For `SNAPSHOT_MISMATCH=`, it names the same batch call. The skill renews approval at most once per gated step. Agent handoffs and manual runs can use the separate subcommands. The `hardware` subcommand lists supported GPU and TPU names offline.
+The helper sends any stop it owes even if a local write or result download fails.
+
+- It then reports `WARN=` for failed writes and `UNSAVED=job:<id>` when a job's result or logs could not be saved.
+- A stop still goes out when the helper cannot read its lease, state file or run binding, and release is then reported as unverified.
+- If the terminal batch cursor cannot be saved, the helper reports the outcome and any release verdict, exits nonzero, and gives `NEXT=report-and-stop`.
+- A saved terminal cursor lets an interrupted release resume without rerunning the job.
+
+`batch` refuses before allocating when an output path is invalid or the approved setup command is missing.
+
+- For `SETUP=needed`, the skill names the rerun with the approved setup command.
+- For `SNAPSHOT_MISMATCH=`, it names the same batch call.
+- The skill renews approval at most once per gated step.
+- Agent handoffs and manual runs can use the separate subcommands.
+- The `hardware` subcommand lists supported GPU and TPU names offline.
 
 The `research` plugin also uses it: `/research:run --colab` and the program key `accelerator` measure on Colab. Without this plugin, local and Docker runs work and a Colab request stops with the install command.
 
 ## What you approve
 
-In Codex the question is asked with `request_user_input_async` and the answer is read from the thread's own record; a spawned thread cannot approve. Codex skills run the calls that reach Colab outside the sandbox, which blocks the network and the uv folders; an availability check left inside it reports `reason=sandbox`, and another call that cannot reach Colab there adds `SANDBOX=1`. The note to spawned agents and the permission rule are Claude Code only.
+In Codex the question is asked with `request_user_input_async` and the answer is read from the thread's own record.
 
-Nothing is uploaded or billed until the main conversation asks one `colab-run` question, built from a request file by a fixed template, and you answer `Approve once`, `Approve agent session` or `Decline`. The request binds the exact job command, any setup command, every include and whether uncommitted changes may be uploaded. The question also shows each approved command whole; `request` is refused when they do not fit, and `request-<n>-lists.json` holds the same text. The question shows the hardware, balance and rate, file count and bytes, tracked files whose names look secret, the env file with its key count and any keys too short to redact, granted scopes, the runtime policy, and whether Colab was requested or chosen automatically. Every call that allocates, uploads or runs re-renders the question and looks for your exact answer in the session transcript.
+- A spawned thread cannot approve.
+- Codex skills run the calls that reach Colab outside the sandbox, which blocks the network and the uv folders; an availability check left inside it reports `reason=sandbox`, and another call that cannot reach Colab there adds `SANDBOX=1`.
+- The note to spawned agents and the permission rule are Claude Code only.
 
-A changed scope, a reached limit or a resume needs a new answer, unless an earlier `Approve agent session` covers it: later requests of the same run for the same repository and hardware, with limits no larger, are approved without a question, and what the run already used counts against the grant's limits, so the grant caps the run's total. Commands and tracked files with ordinary names may differ. You are asked again when a request holds one of these and the grant did not: an upload of uncommitted changes, an include, an env file, an env key too short to redact, a program scope entry, or a tracked file whose name looks secret. A later `Decline` to the granting question revokes it. Codex has no session grant.
+Nothing is uploaded or billed until the main conversation asks one `colab-run` question, built from a request file by a fixed template, and you answer `Approve once`, `Approve agent session` or `Decline`.
+
+- The request binds the exact job command, any setup command, every include and whether uncommitted changes may be uploaded.
+- The question also shows each approved command whole; `request` is refused when they do not fit, and `request-<n>-lists.json` holds the same text.
+- The question shows the hardware, balance and rate, file count and bytes, tracked files whose names look secret, the env file with its key count and any keys too short to redact, granted scopes, the runtime policy, and whether Colab was requested or chosen automatically.
+- Every call that allocates, uploads or runs re-renders the question and looks for your exact answer in the session transcript.
+
+A changed scope, a reached limit or a resume needs a new answer, unless an earlier `Approve agent session` covers it: later requests of the same run for the same repository and hardware, with limits no larger, are approved without a question, and what the run already used counts against the grant's limits, so the grant caps the run's total.
+
+- Commands and tracked files with ordinary names may differ.
+- You are asked again when a request holds one of these and the grant did not: an upload of uncommitted changes, an include, an env file, an env key too short to redact, a program scope entry, or a tracked file whose name looks secret.
+- A later `Decline` to the granting question revokes it.
+- Codex has no session grant.
 
 On Claude Code, a damaged transcript line that still shows part of a question or an answer ends every approval before it, because it may hold a newer answer; you are then asked again. Other damaged lines change nothing.
 
 When spend cannot be read (an unreadable registry record or folder), the limit counts as reached and no new request is written: fix or remove the path the message names, and the current approval applies again.
 
-> **This is discipline, not a security boundary.** The helper finds the transcript through the session id and Claude config home, which the calling command can set. An approval has no age limit within its session, one answer covers every gated call of its scope, and it binds paths and limits, not file content. It stops the shipped workflow and a model lapse from spending or uploading without an answer. A command deliberately built to forge the transcript, or to call the CLI without the helper, is not stopped.
+> **This is discipline, not a security boundary.**
+>
+> - The helper finds the transcript through the session id and Claude config home, which the calling command can set.
+> - An approval has no age limit within its session, one answer covers every gated call of its scope, and it binds paths and limits, not file content.
+> - It stops the shipped workflow and a model lapse from spending or uploading without an answer.
+> - A command deliberately built to forge the transcript, or to call the CLI without the helper, is not stopped.
 
 A secret file you name as the env file is redacted from captured output only for values of 8 or more characters. Executed code and output are logged under `~/.config/colab-cli/history/` on your machine.
 
@@ -109,17 +164,39 @@ Secure use comes first: **your agent never needs to see a key.**
 
 > The guard reads the text of a tool call, so it is a speed bump and **not a security boundary**: a command written to disguise a path gets through, and it needs Node.js. For a hard guarantee run the agent in a sandbox that cannot read those files. Under Codex it checks shell commands only; on native Windows it has not been run. It is covered by tests; it has not yet been seen blocking a call inside a live Claude Code or Codex session.
 >
-> A secrets file is looked for where the shell would find it: after a plain `cd`, and through an unquoted `*`, `?` or `[...]` pattern. A command too long, or naming too many files, to check within the host's hook time limit is refused. Not followed: a path held in a variable other than `HOME` or printed by another command, `pushd`, `cd` with an option or inside `{` or `if`, `{a,b}` lists, `**` below one level, a path opened by code inside a script, and a copy of a whole folder that holds a store.
+> A secrets file is looked for where the shell would find it: after a plain `cd`, and through an unquoted `*`, `?` or `[...]` pattern. A command too long, or naming too many files, to check within the host's hook time limit is refused.
+>
+> Not followed: a path held in a variable other than `HOME` or printed by another command, `pushd`, `cd` with an option or inside `{` or `if`, `{a,b}` lists, `**` below one level, a path opened by code inside a script, and a copy of a whole folder that holds a store.
 
 ## Runtimes and cost
 
-- Each allocation attempt has a name no other holder can carry, the run name, a counter and a random token (`airig-<run>-<n>-x<6 hex digits>`), and a record under `.temp/colab/registry/` before it is requested. Stopping or adopting a runtime by that name can therefore never reach another checkout's runtime or an earlier attempt's. A name an older version wrote without a token is never stopped by name, only by the endpoint its record holds.
-- The helper verifies stops against a server listing. The release verdict covers the whole run, even when `down --name` or hung-job cleanup stops only one allocation. An active registry entry for the run keeps release unverified, and `down --name` prints the stop command for a known runtime it leaves running. The skill follows `NEXT=` and shows the printed stop or check commands if release remains unverified.
-- Every visible `.json` entry under `.temp/colab/registry/` means release is unproven, even if its contents say `closed`. The helper moves a record to `registry/closed/` when it proves release or the user dismisses every open candidate. A record whose allocating account was never recorded, or changed while it was allocated, is settled only by a listing that names its runtime and reads the signed-in account; its `WARN=` line asks you to check each account and, only when neither shows the runtime, to run `orphans --dismiss <name>`. That closes the record with its allocation time still counted against the approved runtime minutes. The dismissal is refused while the helper's own listing still shows the runtime. A name that matches no allocation applies to every run. An unreadable state file or registry keeps release unverified, and the helper still attempts stops it can authorize. For `REGISTRY_SKIPPED=registry/`, restore access and rerun. Keep the directory in place. For an unreadable named entry, run the printed check command and stop this run's assignments before removing it by hand. Remove only an entry named for this exact run (`airig-<run>-<number>` with an optional `-x` suffix of exactly six lowercase hex digits before `.json`) or one whose name matches no allocation. Leave other runs' entries in place.
+- Each allocation attempt has a name no other holder can carry, the run name, a counter and a random token (`airig-<run>-<n>-x<6 hex digits>`), and a record under `.temp/colab/registry/` before it is requested.
+  - Stopping or adopting a runtime by that name can therefore never reach another checkout's runtime or an earlier attempt's.
+  - A name an older version wrote without a token is never stopped by name, only by the endpoint its record holds.
+- The helper verifies stops against a server listing.
+  - The release verdict covers the whole run, even when `down --name` or hung-job cleanup stops only one allocation.
+  - An active registry entry for the run keeps release unverified, and `down --name` prints the stop command for a known runtime it leaves running.
+  - The skill follows `NEXT=` and shows the printed stop or check commands if release remains unverified.
+- Every visible `.json` entry under `.temp/colab/registry/` means release is unproven, even if its contents say `closed`.
+  - The helper moves a record to `registry/closed/` when it proves release or the user dismisses every open candidate.
+  - A record whose allocating account was never recorded, or changed while it was allocated, is settled only by a listing that names its runtime and reads the signed-in account; its `WARN=` line asks you to check each account and, only when neither shows the runtime, to run `orphans --dismiss <name>`. That closes the record with its allocation time still counted against the approved runtime minutes. The dismissal is refused while the helper's own listing still shows the runtime. A name that matches no allocation applies to every run.
+  - An unreadable state file or registry keeps release unverified, and the helper still attempts stops it can authorize.
+  - For `REGISTRY_SKIPPED=registry/`, restore access and rerun. Keep the directory in place.
+  - For an unreadable named entry, run the printed check command and stop this run's assignments before removing it by hand.
+  - Remove only an entry named for this exact run (`airig-<run>-<number>` with an optional `-x` suffix of exactly six lowercase hex digits before `.json`) or one whose name matches no allocation. Leave other runs' entries in place.
 - A runtime whose owner cannot be proven is reported with its stop command and never stopped automatically. All runtimes are never stopped at once.
 - A device is not guaranteed and allocation can take minutes. After a capacity refusal the plugin waits and retries up to 10 minutes by default. It never swaps to other hardware on its own.
-- A session-end warning reports active registry entries and shows stop commands for known endpoints. Unreadable entries are named with the check command. The hook never stops a runtime. It uses the helper's pinned CLI from `bin/_colab/cli-pin.json`. With `COLAB_AUTH=adc`, the helper and hook put `--auth adc` right after `colab` in stop and check commands. If the warning reaches its time budget, it reports an incomplete check.
-- Codex asks you to trust the plugin's hooks before they run. Codex 0.175.0 defines no output format for a session-end hook, so on Codex the same warning also appears at the end of a turn while an unresolved registry entry exists or the registry check is incomplete. It appears once per session for each change in what it reports (an allocation, an endpoint, a candidate's state, or whether the check was complete), so a runtime left after an earlier warning, or an attempt that later records its runtime, is still named with its stop command, and it never blocks or continues the turn. Without Node.js the hooks cannot run, and both hosts say so at session start. The Codex turn-end warning and start message were checked against the hook output schemas in the Codex 0.175.0 binary, not in a live Codex session.
+- A session-end warning reports active registry entries and shows stop commands for known endpoints.
+  - Unreadable entries are named with the check command.
+  - The hook never stops a runtime.
+  - It uses the helper's pinned CLI from `bin/_colab/cli-pin.json`.
+  - With `COLAB_AUTH=adc`, the helper and hook put `--auth adc` right after `colab` in stop and check commands.
+  - If the warning reaches its time budget, it reports an incomplete check.
+- Codex asks you to trust the plugin's hooks before they run.
+  - Codex 0.175.0 defines no output format for a session-end hook, so on Codex the same warning also appears at the end of a turn while an unresolved registry entry exists or the registry check is incomplete.
+  - It appears once per session for each change in what it reports (an allocation, an endpoint, a candidate's state, or whether the check was complete), so a runtime left after an earlier warning, or an attempt that later records its runtime, is still named with its stop command, and it never blocks or continues the turn.
+  - Without Node.js the hooks cannot run, and both hosts say so at session start.
+  - The Codex turn-end warning and start message were checked against the hook output schemas in the Codex 0.175.0 binary, not in a live Codex session.
 
 ## Known limitations
 
@@ -132,7 +209,9 @@ Platforms and testing:
 - A full `/research:run --colab` campaign, TPU, the Codex approval path and Linux have not been run live.
 - The warning hook was run against a held runtime, but not by a real session end or Codex turn.
 - The approval check is not a security boundary; see [What you approve](#what-you-approve).
-- Capacity varies by account and by time. High-end types (`A100`, `H100`, `G4`) may be refused for as long as you retry. `up` waits and retries clean capacity refusals within `--wait-minutes` and prints `REFUSED_IN_ROW=<n> hw=<types> since=<UTC time>` when it gives up. Each refused attempt keeps its `cause` in its registry entry (`capacity` may clear later; `entitlement` and `too-many` do not clear by waiting).
+- Capacity varies by account and by time. High-end types (`A100`, `H100`, `G4`) may be refused for as long as you retry.
+  - `up` waits and retries clean capacity refusals within `--wait-minutes` and prints `REFUSED_IN_ROW=<n> hw=<types> since=<UTC time>` when it gives up.
+  - Each refused attempt keeps its `cause` in its registry entry (`capacity` may clear later; `entitlement` and `too-many` do not clear by waiting).
 - The `rate` in the approval question is the account's burn rate when `preflight` ran (non-zero while any runtime is held), not the price of the requested hardware. A balance read more than 10 minutes before the request is shown with its age.
 - `units_spent` is the drop of the account's compute-unit balance between readings, so runs that overlap in time each count the other's spend. The release keeps a closing reading, also when it could not be verified.
 

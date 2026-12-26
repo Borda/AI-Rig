@@ -5,6 +5,8 @@ allowed-tools: Read, Write, Bash, AskUserQuestion
 effort: medium
 ---
 
+<!-- Diagram: ../../assets/images/run-arch.svg (one run end to end; documentation only, SKILL.md wins) -->
+
 <objective>
 
 Run one job on rented compute and remove what was rented.

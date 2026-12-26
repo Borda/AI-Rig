@@ -142,7 +142,8 @@ By default each iteration's metric is measured once and any measured gain is kep
 #### State and outputs
 
 - Run state lives under `.experiments/state/<run-id>/` with `state.json`, `experiments.jsonl`, diary, context, progress, scripts, and resume data.
-- `state.json` records the parsed contract under `config` — metric and guard commands, `metric.direction`, scope, compute, strategy, iteration ceiling, `metric_repeats`, and `min_delta_pct` — which `/research:fortify` and `/research:retro` read. Raw signed step delta, signed step percentage and baseline percentage are separate fields; unavailable measurements or zero percentage denominators remain `null`.
+- `state.json` records the parsed contract under `config` — metric and guard commands, `metric.direction`, scope, compute, strategy, iteration ceiling, `metric_repeats`, and `min_delta_pct` — which `/research:fortify` and `/research:retro` read.
+- Raw signed step delta, signed step percentage and baseline percentage are separate fields; unavailable measurements or zero percentage denominators remain `null`.
 - With `metric_repeats` > 1 the individual runs are kept in `metric-runs.jsonl`.
 - Hypothesis queues, checkpoints, and optional journals live under `.experiments/<run-id>/`.
 - The final report is `.reports/research/run-<branch>-<date>.md`.
@@ -216,7 +217,9 @@ Remote PDFs:
 
 The five dimensions are formula (`F`), hyperparameter (`H`), evaluation (`E`), notation (`N`), and citation chain (`C`).
 
-- The model transcribes paper text to `paper.raw.md`, marking unreadable equations or values UNVERIFIABLE. `bin/fence_untrusted.py` mechanically fences the paper, extracted metadata and claims, codebase scope, and non-empty codemap output as `paper.md`, `claims.md`, `scope.md` and `structural-context.md`; the scientist treats all four as data only. Paper- and agent-derived report bodies and terminal summaries are mechanically fenced too.
+- The model transcribes paper text to `paper.raw.md`, marking unreadable equations or values UNVERIFIABLE.
+- `bin/fence_untrusted.py` mechanically fences the paper, extracted metadata and claims, codebase scope, and non-empty codemap output as `paper.md`, `claims.md`, `scope.md` and `structural-context.md`; the scientist treats all four as data only.
+- Paper- and agent-derived report bodies and terminal summaries are mechanically fenced too.
 - Fidelity is `(MATCH + 0.5 * PARTIAL) / total_verified_claims`; unverifiable claims are excluded from the denominator and documented.
 - A paper with no checkable claims reports `NO VERIFIABLE CLAIMS` with a null fidelity.
 - `--strict` stops on HIGH-severity formula or evaluation mismatches.
@@ -246,7 +249,9 @@ Fix: src/model.py:42 — reduction differs from the paper specification
 | Requires | A completed run and an `APPROVED` judge report for the same program |
 | Produces | Isolated-worktree ablations and component-importance report |
 
-Runs one-component-at-a-time ablations after a completed run and an `APPROVED` judge report for the same program. It identifies candidates from the diff and diary, creates an isolated Git worktree for each variant, runs metric and guard commands locally, ranks importance, and can generate venue-specific reviewer Q&A.
+Runs one-component-at-a-time ablations after a completed run and an `APPROVED` judge report for the same program.
+
+It identifies candidates from the diff and diary, creates an isolated Git worktree for each variant, runs metric and guard commands locally, ranks importance, and can generate venue-specific reviewer Q&A.
 
 **Execution architecture** — animated diagram of fans, joins and gates.
 

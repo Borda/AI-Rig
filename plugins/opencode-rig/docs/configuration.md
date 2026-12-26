@@ -23,7 +23,7 @@ Options live in the plugin entry of `opencode.jsonc`.
 | `gateTimeoutMs` | `600000` | Per-gate timeout, between 1 second and 1 hour. |
 | `maxParallel` | `4` | Ceiling for concurrent inline children, between 1 and 16. |
 | `maxLoopRounds` | `3` | Round limit used to validate the `round-limit` stop reason, between 1 and 10. |
-| `delegationRoster` | five models | Cheap-model roster as `provider/model[#variant]`, at most five entries and user-adjustable. The default is free-first: `opencode/hy4-flash-free`, `opencode/deepseek-v4.1-flash-free`, `opencode-go/deepseek-v4.1-flash` (the default paid model), `opencode-go/claude-haiku-5-5` and `opencode-go/deepseek-v4-pro` (the stronger complex-task fallback). The free models are zero-retention; avoid contributor endpoints that train on request data. Task-fit routing picks one entry per delegated task; an empty array disables routing, so children inherit the parent model and an explicit model is refused. |
+| `delegationRoster` | five models | Cheap-model roster; see [below](#delegationroster). |
 | `ttlDays` | `30` | Age at which doctor reports a run as stale, between 1 and 3650. |
 | `journal` | `true` | Append redacted tool-call records to the active run or artifact root. |
 | `codemap` | `"auto"` | Codemap integration mode. `auto` is inert until a codemap provider is present. |
@@ -31,8 +31,35 @@ Options live in the plugin entry of `opencode.jsonc`.
 | `inspection` | `true` | Allow the hook to answer the role-agent shell ask for positively modelled read-only inspection and verification. A configured `deny` stays final; `guardrails: off` disables it. |
 | `designedWrites` | `true` | Allow the narrow designed Git writes: the review fetch, a review worktree under the host temp root, and staging literal owned paths. A configured `deny` stays final. |
 | `blueprint` | `true` | Allow a shipped command block, exact text or a shipped parameterized template whose named slots are literal values. `false` disables the allow. |
-| `commandStyle` | `"recipe"` | `recipe` injects the shipped command contract into skill bodies and role-card prompts: run the shipped literal forms, route ad-hoc code through `rig_script`, no `; echo "exit=$?"` tails or variable paths on designed writes, and chain worktree inspection with `&&`. `composed` keeps the prior grammar-bounded instruction text. It grants no permission. |
+| `commandStyle` | `"recipe"` | How the shipped command contract reaches skill bodies and role cards; see [below](#commandstyle). |
 | `execution` | `"fork-sandbox"` | A forked PR starts in the container. `all-sandbox` routes workflow verification through `rig_sandbox` and refuses host gate and script executions. `host` keeps the trust-only baseline. |
 | `sandboxImage` | `""` | Digest-pinned container image for `rig_sandbox`. When empty, follow the receipt's `disposition` and `next_action`. |
 
 Unknown option keys fail plugin setup instead of being ignored.
+
+### `delegationRoster`
+
+Cheap-model roster as `provider/model[#variant]`, at most five entries and user-adjustable.
+
+The default is free-first:
+
+- `opencode/hy4-flash-free`
+- `opencode/deepseek-v4.1-flash-free`
+- `opencode-go/deepseek-v4.1-flash` (the default paid model)
+- `opencode-go/claude-haiku-5-5`
+- `opencode-go/deepseek-v4-pro` (the stronger complex-task fallback)
+
+The free models are zero-retention; avoid contributor endpoints that train on request data.
+
+Task-fit routing picks one entry per delegated task; an empty array disables routing, so children inherit the parent model and an explicit model is refused.
+
+### `commandStyle`
+
+`recipe` injects the shipped command contract into skill bodies and role-card prompts:
+
+- run the shipped literal forms,
+- route ad-hoc code through `rig_script`,
+- no `; echo "exit=$?"` tails or variable paths on designed writes,
+- and chain worktree inspection with `&&`.
+
+`composed` keeps the prior grammar-bounded instruction text. It grants no permission.

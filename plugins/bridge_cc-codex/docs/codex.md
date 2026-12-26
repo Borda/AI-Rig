@@ -34,7 +34,9 @@ The server starts unbound; its launch directory locates installed code and never
 
 1. Call `bridge_bind_workspace` with the known absolute project folder as untrusted `proposed_workspace`. Empty arguments retain manual selection followed by confirmation.
 2. Confirm its exact canonical target in one native form, which states that Codex proposed the folder.
-3. Every advise/review/implement call then requires the current `binding_id` returned by binding/status; missing or stale IDs fail before provider work. Rebinding clears old authority immediately, including cancellation. Folder resolution and directory identity are rechecked before each executable call.
+3. Every advise/review/implement call then requires the current `binding_id` returned by binding/status; missing or stale IDs fail before provider work.
+   - Rebinding clears old authority immediately, including cancellation.
+   - Folder resolution and directory identity are rechecked before each executable call.
 
 Binding is process-local project identity, not editing approval, runtime permission, authentication, or paid-call consent.
 

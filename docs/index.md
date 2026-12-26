@@ -6,7 +6,12 @@ description: Evidence-first Claude Code and Codex plugins for Python, ML, and op
 
 I built AI-Rig to package recurring Python, ML, and open-source work as explicit Claude Code and Codex workflows. It helps you establish scope before editing, preserve evidence across specialist handoffs, and review the result against measurable gates.
 
-A few terms you'll meet: an agent is a specialist with one defined role, a skill is a slash command that runs one workflow, a rule is a standing instruction the host loads, and a hook is a script the host runs on an event.
+A few terms you'll meet:
+
+- an **agent** is a specialist with one defined role,
+- a **skill** is a slash command that runs one workflow,
+- a **rule** is a standing instruction the host loads,
+- a **hook** is a script the host runs on an event.
 
 I use the plugins daily in active development and maintenance, which gives their workflow contracts and recovery paths sustained operational exercise. Foundry and Codex Rig calibration (scoring how well instructions are followed) use synthetic instruction cases; operational use and synthetic calibration are complementary strengths, not guarantees that every model output is correct.
 
@@ -18,8 +23,13 @@ Ten packages serve three runtimes: eight marketplace plugins for Claude Code, fi
 
 If you're curious but not ready to commit, both of these work before you pick a host, grant access or spend money.
 
-- **"If I change this module, what else should I read?"** Index a Python tree and list who imports one module with two local commands, no account or API key. The [Flask comparison](gallery/codemap-py.md) shows the commands, their output and where plain text search found less or the same; for a known literal name, text search is often enough. Importer lists do not say which tests pass, and dynamic imports stay invisible. To install it as a plugin, follow the [Codemap-py guide](codemap-py.md).
-- **"Would another model catch something I missed?"** Read a recorded [Bridge review](gallery/bridge-review.md): the request, the findings, the independent check of the top finding, and what stayed unchecked. The [advice example](gallery/bridge-advise.md) does the same for a design question, and the [observed costs](gallery/cost-envelopes.md) show what real calls took, with "not recorded" where a run kept no figure. Reading these sends nothing anywhere. A fresh call sends the files you name to the other provider's account and can be billed; the [Bridge guide](bridge_cc-codex.md) explains direction, context and approvals first.
+- **"If I change this module, what else should I read?"** Index a Python tree and list who imports one module with two local commands, no account or API key.
+    - The [Flask comparison](gallery/codemap-py.md) shows the commands, their output and where plain text search found less or the same; for a known literal name, text search is often enough.
+    - Importer lists do not say which tests pass, and dynamic imports stay invisible.
+    - To install it as a plugin, follow the [Codemap-py guide](codemap-py.md).
+- **"Would another model catch something I missed?"** Read a recorded [Bridge review](gallery/bridge-review.md): the request, the findings, the independent check of the top finding, and what stayed unchecked.
+    - The [advice example](gallery/bridge-advise.md) does the same for a design question, and the [observed costs](gallery/cost-envelopes.md) show what real calls took, with "not recorded" where a run kept no figure.
+    - Reading these sends nothing anywhere. A fresh call sends the files you name to the other provider's account and can be billed; the [Bridge guide](bridge_cc-codex.md) explains direction, context and approvals first.
 
 ## Choose a package
 
@@ -78,7 +88,12 @@ Start a new session or run `/reload-plugins`. Then run setup for each installed 
 /research:setup
 ```
 
-Codemap-py needs no setup skill. Build its first project index with `/codemap-py:scan-codebase`. bridge_CC-Codex ships no rules either; `/bridge:setup action=check` inspects the local `codex` and `claude` CLIs without credentials or changes, while a plain `/bridge:setup` plans configuration changes and asks for approval before applying them or running any paid live check.
+Codemap-py needs no setup skill. Build its first project index with `/codemap-py:scan-codebase`.
+
+bridge_CC-Codex ships no rules either:
+
+- `/bridge:setup action=check` inspects the local `codex` and `claude` CLIs without credentials or changes.
+- A plain `/bridge:setup` plans configuration changes and asks for approval before applying them or running any paid live check.
 
 Run `/colab-session:setup` to check Colab readiness and get sign-in guidance. Use `/colab-session:status` to see active sessions, remaining compute units, the hourly rate and this checkout's records without changing them.
 
@@ -122,7 +137,9 @@ Quote `$codex-rig:...` and `$codemap-py:...` when passing an invocation through 
 
 ### 🏭 Foundry
 
-Foundry makes Claude configuration and specialist ownership inspectable. Audit and calibration surface stale references, weak routing, and confidence gaps; management and distillation turn reviewed corrections into deliberate changes. It does not guarantee that a model follows every instruction, and calibration is a synthetic instruction-quality signal rather than production correctness. [Read the full Foundry reference.](cc_foundry.md)
+Foundry makes Claude configuration and specialist ownership inspectable. Audit and calibration surface stale references, weak routing, and confidence gaps; management and distillation turn reviewed corrections into deliberate changes.
+
+It does not guarantee that a model follows every instruction, and calibration is a synthetic instruction-quality signal rather than production correctness. [Read the full Foundry reference.](cc_foundry.md)
 
 ### 🌱 OSS
 
@@ -134,7 +151,9 @@ Develop requires the proof appropriate to the change: an acceptance demo for a f
 
 ### 🔬 Research
 
-Research keeps literature, experiment intent, methodology review, measured changes, and retrospective evidence in the project. It cannot guarantee improvement or repair weak data, metrics, splits, baselines, compute, or credentials. Optional Colab (GPU or TPU through the `colab-session` plugin after a one-time sign-in and a per-run `Approve` answer), Docker, Codex, Kaggle, Foundry, and Codemap routes have their own preconditions and fallbacks. [Read the full Research reference.](cc_research.md)
+Research keeps literature, experiment intent, methodology review, measured changes, and retrospective evidence in the project. It cannot guarantee improvement or repair weak data, metrics, splits, baselines, compute, or credentials.
+
+Optional Colab (GPU or TPU through the `colab-session` plugin after a one-time sign-in and a per-run `Approve` answer), Docker, Codex, Kaggle, Foundry, and Codemap routes have their own preconditions and fallbacks. [Read the full Research reference.](cc_research.md)
 
 ### 🗂️ Codemap-py
 
@@ -142,11 +161,22 @@ Codemap-py accelerates import, symbol, call, test-impact, and rename questions f
 
 ### 🤖 Codex Rig
 
-Codex Rig gives native Codex workflows a shared input, gate, artifact, and confidence contract. Role cards can guide runtime blank agents when that route exists; otherwise the parent performs a disclosed inline pass. Direct plugin installation does not claim persistent named-agent registration, silently enable network access, mutate remote GitHub state, or copy repository instructions into a user's Codex home; the separate source-checkout `make sync-*` flow can deliberately project managed instructions when its Codex scope is selected. [Read the full Codex Rig reference.](codex-rig.md)
+Codex Rig gives native Codex workflows a shared input, gate, artifact, and confidence contract. Role cards can guide runtime blank agents when that route exists; otherwise the parent performs a disclosed inline pass.
+
+Direct plugin installation does not:
+
+- claim persistent named-agent registration,
+- silently enable network access,
+- mutate remote GitHub state,
+- copy repository instructions into a user's Codex home.
+
+The separate source-checkout `make sync-*` flow can deliberately project managed instructions when its Codex scope is selected. [Read the full Codex Rig reference.](codex-rig.md)
 
 ### 🌉 bridge_CC-Codex
 
-bridge_CC-Codex lets each host hand the other a bounded implement, advise, or review request with an explicit model, effort, and wall-clock budget, returning a compact validated envelope instead of a raw transcript. It does not install or authenticate either CLI, retry write-capable work automatically, or allow recursive cross-host loops; provider cost, credentials, and permissions stay operator-owned. [Read the full bridge_CC-Codex reference.](bridge_cc-codex.md)
+bridge_CC-Codex lets each host hand the other a bounded implement, advise, or review request with an explicit model, effort, and wall-clock budget, returning a compact validated envelope instead of a raw transcript.
+
+It does not install or authenticate either CLI, retry write-capable work automatically, or allow recursive cross-host loops; provider cost, credentials, and permissions stay operator-owned. [Read the full bridge_CC-Codex reference.](bridge_cc-codex.md)
 
 ### ☁️ Colab Session
 
@@ -197,7 +227,12 @@ $codex-rig:code-remediate close selected findings
 
 Use `claude plugin update <plugin>@borda-ai-rig` and rerun that plugin's setup skill after updating Foundry, OSS, Develop, or Research. Use `claude plugin uninstall <plugin>@borda-ai-rig` to uninstall, then follow the package's manual cleanup instructions if you also want setup-created files removed.
 
-For Codex, use `codex plugin marketplace upgrade borda-ai-rig` to refresh a configured Git marketplace snapshot, then `codex plugin add <plugin>@borda-ai-rig` to install the refreshed package. A configured local or other non-Git marketplace keeps its current snapshot and skips the refresh. Use `codex plugin remove <plugin>@borda-ai-rig` to remove a plugin. If pre-release Codex Rig shims exist, run `$codex-rig:agent-shims remove` before removing Codex Rig.
+For Codex:
+
+1. Run `codex plugin marketplace upgrade borda-ai-rig` to refresh a configured Git marketplace snapshot. A configured local or other non-Git marketplace keeps its current snapshot and skips the refresh.
+2. Run `codex plugin add <plugin>@borda-ai-rig` to install the refreshed package.
+
+Use `codex plugin remove <plugin>@borda-ai-rig` to remove a plugin. If pre-release Codex Rig shims exist, run `$codex-rig:agent-shims remove` before removing Codex Rig.
 
 ## Articles
 
@@ -217,6 +252,10 @@ Background writing on the ideas behind AI-Rig, by its author. More posts: [Mediu
 
 ## Contributing
 
-The source of truth lives under `plugins/`, one package per directory. A public skill, agent, role, rule, hook, flag, prerequisite, output, or limitation change is incomplete until the owning README and relevant host/site guides agree. Keep benchmark-specific task evidence out of product copy, and run the owning tests, package checks, Markdown formatter, link checks, and site build before proposing a release.
+The source of truth lives under `plugins/`, one package per directory.
+
+- A public skill, agent, role, rule, hook, flag, prerequisite, output, or limitation change is incomplete until the owning README and relevant host/site guides agree.
+- Keep benchmark-specific task evidence out of product copy.
+- Run the owning tests, package checks, Markdown formatter, link checks, and site build before proposing a release.
 
 Whatever you try, start with one plugin and its first command, keep what helps, and change what doesn't. Questions, bug reports, and design proposals are welcome in [GitHub Issues](https://github.com/Borda/AI-Rig/issues).

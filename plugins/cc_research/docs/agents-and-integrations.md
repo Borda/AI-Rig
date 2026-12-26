@@ -22,13 +22,20 @@ The plugin ships exactly two manually invocable agents:
 | [`research:data-steward`](../agents/data-steward.md) | Dataset acquisition, provenance, split integrity, leakage checks, and data-pipeline validation. | ML hypothesis design, throughput optimization, or undocumented web scraping. |
 
 - `research:scientist` expects a named paper, author, or arXiv anchor for paper implementation. It enforces one hypothesis per experiment, seed averaging, baselines, ablations, and mean ± standard deviation rather than best-run reporting.
-- Skill-dispatched scientist reviews keep source, experiment state and existing ledgers read-only and write only caller-requested artifacts. This is an instruction boundary, not a tool sandbox. Persistent scientist memory is disabled; independent reviews use current caller-authorized evidence. Paper acquisition uses raw PDF downloads plus bounded Read pages, rather than a WebFetch summary.
-- `research:data-steward` audits pagination completeness, schema, boundaries, deduplication, split isolation, stateful transforms, augmentations, and DataLoader configuration. It delegates unknown URL discovery to `foundry:web-explorer` when Foundry is available. Acquisition retains raw response bodies and pagination evidence through Bash; WebFetch provides HTML discovery only. External handoffs are mechanically fenced and recorded in `untrusted-content.md`.
+- Skill-dispatched scientist reviews keep source, experiment state and existing ledgers read-only and write only caller-requested artifacts. This is an instruction boundary, not a tool sandbox.
+- Persistent scientist memory is disabled; independent reviews use current caller-authorized evidence.
+- Paper acquisition uses raw PDF downloads plus bounded Read pages, rather than a WebFetch summary.
+- `research:data-steward` audits pagination completeness, schema, boundaries, deduplication, split isolation, stateful transforms, augmentations, and DataLoader configuration.
+  - It delegates unknown URL discovery to `foundry:web-explorer` when Foundry is available.
+  - Acquisition retains raw response bodies and pagination evidence through Bash; WebFetch provides HTML discovery only.
+  - External handoffs are mechanically fenced and recorded in `untrusted-content.md`.
 
 Optional integrations are capability-gated:
 
 - `foundry` (requires `foundry` plugin) supplies software, performance, architecture, and web-research agents. Most skills fall back to `general-purpose` role prompts when it is absent; Kaggle stops.
-- `codemap-py` (requires `codemap-py` plugin) supplies structural context to `run` and `verify` when enabled and indexed. `--no-codemap` opts out; `--codemap` makes a usable index mandatory. Missing or stale-index preparation follows the provider contract automatically by default; explicit `LAZY_CODEMAP` confirm-first and `SCAN_NO_AUTOBUILD=1` frozen preferences remain controlling.
+- `codemap-py` (requires `codemap-py` plugin) supplies structural context to `run` and `verify` when enabled and indexed.
+  - `--no-codemap` opts out; `--codemap` makes a usable index mandatory.
+  - Missing or stale-index preparation follows the provider contract automatically by default; explicit `LAZY_CODEMAP` confirm-first and `SCAN_NO_AUTOBUILD=1` frozen preferences remain controlling.
 - A missing, timed-out or invalid registered checker leaves freshness `unknown`. Report the reason and continue when the CLI and index are usable, even in strict mode. Only a verified `current` verdict establishes freshness.
 - Bridge checks use the active `CLAUDE_CONFIG_DIR` (default `~/.claude`) and respect project overrides. A registered install missing its manifest, launcher or a required skill (review, implement or advise) reports `stale` and cannot dispatch.
 - `bridge@borda-ai-rig` enables `/research:run --codex`; it is never silently substituted when requested.

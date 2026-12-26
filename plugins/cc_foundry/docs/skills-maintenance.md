@@ -34,14 +34,26 @@ Post-install setup. It merges settings and creates symlinks. Run it once after i
 Setup touches your global Claude config, so here is exactly what it does:
 
 - Detects an existing Python 3.10+ runtime (`python` / `py -3` / `python3`); installs no global interpreter shim
-- Parses `--approve` case-insensitively as an unquoted standalone token; quoted text stays data and a standalone `--` ends detection. The raw blob follows a literal `--`; parser or sentinel-read failure stops setup before settings changes.
+- Parses `--approve` case-insensitively as an unquoted standalone token; quoted text stays data and a standalone `--` ends detection.
+  - The raw blob follows a literal `--`.
+  - Parser or sentinel-read failure stops setup before settings changes.
 - Backs up `~/.claude/settings.json` before touching
-- Keeps existing user files by default and under `--approve`; explicit replacement writes a backup first. Custom statusLine replacement, bridge enablement and advisorModel promotion have separate gates. Step 12 handles `~/.claude/CLAUDE.md`; rule linking is repository-optional, and cleanup removes only verified Foundry hook registrations and owned legacy files.
+- Keeps existing user files by default and under `--approve`; explicit replacement writes a backup first.
+  - Custom statusLine replacement, bridge enablement and advisorModel promotion have separate gates.
+  - Step 12 handles `~/.claude/CLAUDE.md`.
+  - Rule linking is repository-optional, and cleanup removes only verified Foundry hook registrations and owned legacy files.
 - Merges `statusLine`, `permissions.allow`, `permissions.deny`; `enabledPlugins` bridge enablement and project-pinned `advisorModel` promotion require explicit opt-in and are skipped under `--approve`
-- Removes the obsolete `Bash(gh api repos/*:*)` allow entry, the `Bash(gh api repos/*)`, `Bash(gh api graphql:*)` and `Bash(gh api search/*)` entries earlier foundry versions shipped (a settings allow applies before the write guard and the read lane, and those globs also matched writes, `--hostname <host>` and `-F key=@file`), the broad `Bash(claude:*)`, `Bash(find:*)`, `Bash(node:*)`, `Bash(sed:*)` and `Bash(eval:*)` allow entries (`permissions-allow-retired.json`), and the retired deny entries (gh writes, local branch/tag deletion; `permissions-deny-retired.json`), while preserving all other existing allow and deny entries
+- Removes these entries, while preserving all other existing allow and deny entries:
+  - The obsolete `Bash(gh api repos/*:*)` allow entry.
+  - The `Bash(gh api repos/*)`, `Bash(gh api graphql:*)` and `Bash(gh api search/*)` entries earlier foundry versions shipped (a settings allow applies before the write guard and the read lane, and those globs also matched writes, `--hostname <host>` and `-F key=@file`).
+  - The broad `Bash(claude:*)`, `Bash(find:*)`, `Bash(node:*)`, `Bash(sed:*)` and `Bash(eval:*)` allow entries (`permissions-allow-retired.json`).
+  - The retired deny entries (gh writes, local branch/tag deletion; `permissions-deny-retired.json`).
 - Merges shipped `env` defaults from `.claude-plugin/env-defaults.json` — currently `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`, without which Claude Code keeps the task tools disabled and every skill that mandates task tracking silently no-ops; existing values are never overwritten
 - Copies `permissions-guide.md` to `.claude/` at a git repository root (only if absent — preserves project-local edits); skips this copy elsewhere and continues global setup
-- Symlinks all `plugins/cc_foundry/rules/*.md` into `~/.claude/rules/` as `foundry-<name>.md`, plus `TEAM_PROTOCOL.md` into `~/.claude/`; on upgrade, auto-replaces stale foundry symlinks, removes rules gone from the current version, and migrates pre-namespace unprefixed links it provably owns
+- Symlinks all `plugins/cc_foundry/rules/*.md` into `~/.claude/rules/` as `foundry-<name>.md`, plus `TEAM_PROTOCOL.md` into `~/.claude/`.
+  - On upgrade, auto-replaces stale foundry symlinks.
+  - On upgrade, removes rules gone from the current version.
+  - On upgrade, migrates pre-namespace unprefixed links it provably owns.
 - Removes only verified stale Foundry hook registrations from settings, preserving user hooks; `--approve` keeps an existing block containing user hooks (hooks now register via plugin manifest)
 
 Hooks (`hooks.json`) register automatically when the plugin is enabled. Setup cleans verified stale Foundry registrations from user settings only after its cleanup gate; it preserves user-owned registrations and does not rewrite the plugin manifest.
@@ -82,7 +94,11 @@ Full-sweep quality audit of the project's `.claude/` config by default, or of al
   - A fix-gate or residual-scan challenger whose own Codex cross-check meets the same fault triggers the same stop.
   - Rate limits, capacity errors and verdict text alone keep the usual route.
 
-- Default mode checks declared handoff inputs and outputs within scope; adversarial mode adds deep producer/consumer tracing and independently challenges claims via `foundry:challenger` + Codex. Preflight validates configuration without rewriting sources, and Step 3 then Step 4 curators share bounded Opus waves alongside Bash checks and Sonnet docs lookup.
+- Default mode checks declared handoff inputs and outputs within scope.
+
+- Adversarial mode adds deep producer/consumer tracing and independently challenges claims via `foundry:challenger` + Codex.
+
+- Preflight validates configuration without rewriting sources, and Step 3 then Step 4 curators share bounded Opus waves alongside Bash checks and Sonnet docs lookup.
 
 - Combined efficiency runs place their report under `RUN_DIR/efficiency/` and stage rows in `summary.jsonl.efficiency.rec`; Step 5 alone writes the canonical summary.
 
@@ -135,7 +151,9 @@ Full-sweep quality audit of the project's `.claude/` config by default, or of al
 >
 > `fix` and `upgrade` mutually exclusive — never combine.
 
-`--efficiency` flags model-tier and effort mismatches, unbounded spawn patterns, token bloat, boilerplate duplication, ceremony turns, and text that outweighs its load class. With `--measured`, the dollar figures come from this project's own transcripts, with a baseline kept in `.notes/efficiency/`. The extraction gate offers EXTRACT / EXTRACT+RECOMMENDED / skip.
+`--efficiency` flags model-tier and effort mismatches, unbounded spawn patterns, token bloat, boilerplate duplication, ceremony turns, and text that outweighs its load class.
+
+With `--measured`, the dollar figures come from this project's own transcripts, with a baseline kept in `.notes/efficiency/`. The extraction gate offers EXTRACT / EXTRACT+RECOMMENDED / skip.
 
 > **Behaviour change (0.40.1)**: the dead-model-spec check and Check 21 (skill frontmatter conflicts) were removed, and `--efficiency`'s missing-model check no longer exempts skills declaring `disable-model-invocation: true`.
 >
@@ -340,9 +358,14 @@ Extracts patterns from work history + corrections, distills into durable improve
 /foundry:distill --keep "task-111"                       # preserve key context across compaction
 ```
 
-- `--project` triggers an interactive project picker — lists slugs under `~/.claude/projects/*/memory/` with MEMORY.md size in tokens; select one or more. Without `--project`, `prune` and `memory` use only the current project's memory; an absent current entry stops `prune`, while `memory` continues with `.notes/lessons.md` alone rather than selecting another project.
-- Both run parallel across selected projects (one agent per project), then consolidate for confirmation; `memory` mode's Review first path approves or skips each proposal. `memory` mode also enriches each project's feedback with project-level context (CLAUDE.md, recent git log, active plans) for better classification.
-- **`memory` mode** selects memory files by `type: feedback` frontmatter and includes a legacy `.notes/lessons.md` when present. It also mines the project's recent session transcripts for recurring tool failures that never became a lesson (`bin/mine_transcript_failures.py`: failures grouped by tool and masked error line, with session and retry-run counts); the output is untrusted data and only feeds proposals, which still need confirmation.
+- `--project` triggers an interactive project picker — lists slugs under `~/.claude/projects/*/memory/` with MEMORY.md size in tokens. Select one or more.
+- Without `--project`, `prune` and `memory` use only the current project's memory; an absent current entry stops `prune`, while `memory` continues with `.notes/lessons.md` alone rather than selecting another project.
+- Both run parallel across selected projects (one agent per project), then consolidate for confirmation.
+  - `memory` mode's Review first path approves or skips each proposal.
+  - `memory` mode also enriches each project's feedback with project-level context (CLAUDE.md, recent git log, active plans) for better classification.
+- **`memory` mode** selects memory files by `type: feedback` frontmatter and includes a legacy `.notes/lessons.md` when present.
+  - It also mines the project's recent session transcripts for recurring tool failures that never became a lesson (`bin/mine_transcript_failures.py`: failures grouped by tool and masked error line, with session and retry-run counts).
+  - The output is untrusted data and only feeds proposals, which still need confirmation.
   - Clusters by domain, classifies each entry as `→ rule`, `→ agent update`, `→ skill update`, `→ already covered`, or `→ too narrow`, and generates proposals.
   - Before applying, a conflict pre-check greps each target file and flags cross-proposal collisions with ⚠.
   - Each proposal names its concrete target and edits for approval; confirmed changes are snapshotted and applied, followed by a `git diff` review before committing.
@@ -352,7 +375,15 @@ Extracts patterns from work history + corrections, distills into durable improve
   - Each is scored and assigned a lane: adopt-as-is / tweak / discuss / skip.
   - When the first group is thin or cumulative edit effort is large, it recommends installing the source as a standalone plugin instead of cherry-picking.
   - Nothing is written until confirmed.
-- **Report before every decision** — every mode prints its report in the reply. Before any question about what to apply, port, extract or prune, the report carries a summary, recommendations, the findings table (or list), the challenger or review verdict and the open decisions, the question itself repeats the counts, the top recommendation and the report path, its menu offers only options that apply, with `Skip` always present, and its open decisions list everything the mode left unresolved, including anything that timed out; the copy saved under `.temp/` or `.reports/` is in addition, never instead. The default mode asks nothing: its report carries the same five parts, with the review verdict stated as `none — default mode runs no reviewer`, and next steps such as `/foundry:manage create` are printed as commands to run. A run that finds nothing to propose prints the same report with its empty parts stated and asks nothing.
+- **Report before every decision** — every mode prints its report in the reply.
+  - Before any question about what to apply, port, extract or prune:
+    - the report carries a summary, recommendations, the findings table (or list), the challenger or review verdict and the open decisions
+    - the question itself repeats the counts, the top recommendation and the report path
+    - its menu offers only options that apply, with `Skip` always present
+    - its open decisions list everything the mode left unresolved, including anything that timed out
+  - The copy saved under `.temp/` or `.reports/` is in addition, never instead.
+  - The default mode asks nothing: its report carries the same five parts, with the review verdict stated as `none — default mode runs no reviewer`, and next steps such as `/foundry:manage create` are printed as commands to run.
+  - A run that finds nothing to propose prints the same report with its empty parts stated and asks nothing.
 
 After applying: update or reinstall the plugin so the new rule files ship; `/foundry:setup` then only links rules into `~/.claude/rules/` and merges settings.
 
@@ -391,7 +422,10 @@ Interactive outline co-creation for developer advocacy content. Collects format,
   - Check, preview and render stay user-run, and the skill prints the commands: `npm run check`, `npm run dev` and `npm run render -- --quality delivery --fps <fps> -o <slug>.mp4`. These use the CLI version pinned at scaffold time, run with the same telemetry opt-out, and come with optional `ffmpeg` GIF/WebM conversion.
   - The skill never runs HyperFrames sign-in, skill installs, publish or cloud renders.
   - If you stop before generating, the skill prints subshell-wrapped commands to resume later without redoing the outline.
-- **Out-of-scope detection**: refuses FAQs, comparison tables, reference docs at Step 1, redirects to `foundry:doc-scribe`. Pure media processing (download, transcode, trim, transcribe existing media) is redirected to `ffmpeg`, Whisper or `yt-dlp` run directly. Their outputs, such as a transcript of your own talk, can be passed as source paths in the outline `## Constraints`. Remotion is not supported.
+- **Out-of-scope detection**: refuses FAQs, comparison tables, reference docs at Step 1, redirects to `foundry:doc-scribe`.
+  - Pure media processing (download, transcode, trim, transcribe existing media) is redirected to `ffmpeg`, Whisper or `yt-dlp` run directly.
+  - Their outputs, such as a transcript of your own talk, can be passed as source paths in the outline `## Constraints`.
+  - Remotion is not supported.
 - **Editorial conflict detection**: brief implies expert-level topic for beginner audience (or reverse) — skill surfaces mismatch explicitly before writing.
 - Writes `.plans/content/<slug>-outline.md`. Hand off to `foundry:creator` after approval: `@foundry:creator`.
 - Max 5 `AskUserQuestion` interactions for well-specified brief (format, audience, arc, voice). Skips interactive steps if all choices in initial brief.

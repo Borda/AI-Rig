@@ -1,6 +1,8 @@
 # 🤖 Codex Rig — Native Codex Workflows and Specialist Roles
 
-Codex Rig is the OpenAI Codex product in [Borda's AI-Rig](https://github.com/Borda/AI-Rig). I built it so everyday Codex work (investigate, implement, review, release) leaves evidence you can check. It packages 15 reusable workflow skills, one lifecycle-manager skill, 15 canonical specialist role cards, shared quality gates, calibration, and optional health hook as one Apache-2.0-licensed plugin.
+Codex Rig is the OpenAI Codex product in [Borda's AI-Rig](https://github.com/Borda/AI-Rig). I built it so everyday Codex work (investigate, implement, review, release) leaves evidence you can check.
+
+It packages 15 reusable workflow skills, one lifecycle-manager skill, 15 canonical specialist role cards, shared quality gates, calibration, and optional health hook as one Apache-2.0-licensed plugin.
 
 | At a glance   |                                                                                                                  |
 | ------------- | ---------------------------------------------------------------------------------------------------------------- |
@@ -120,12 +122,17 @@ $codex-rig:audit
 - `doctor` verifies active package, manifest, helpers, role cards, and legacy shim state without writing.
 - The audit workflow checks consuming repository and reports concrete gaps, tracing producer/consumer guarantees through the next ordinary user action. Skill/all audits also emit prompt-efficiency evidence; `axis=value-per-token` accepts a candidate only with matched native/tokenizer evidence, no hard-guard regression, and declared material cost reduction.
 - Audit finalization derives copied gate, confidence, and digest fields from retained evidence while preserving authored findings and the same validation requirements. Implement and Manage load their portable-only instructions after that route is selected; Profile reads the shared contract sections relevant to its work.
-- `$codex-rig:audit` with `axis=consolidate` and a target is advisory: it discovers overlapping instruction intent in configuration, skills and roles, and recommends `keep`, local `sharpen` or scope-preserving `merge-prune`. It edits no sources and opens no fix-selection gate. See [Advisory Consolidation](skills/audit/references/consolidate.md).
+- `$codex-rig:audit` with `axis=consolidate` and a target is advisory:
+  - It discovers overlapping instruction intent in configuration, skills and roles.
+  - It recommends `keep`, local `sharpen` or scope-preserving `merge-prune`.
+  - It edits no sources and opens no fix-selection gate. See [Advisory Consolidation](skills/audit/references/consolidate.md).
 
 Audit, Management, Research and Profile details:
 
 - Audit accepts `mode=upgrade|adversarial` and reports ranked findings, concrete remediation proposals, gates and coverage limits without a fix-selection checkpoint.
-- Management scans require ripgrep (`rg`) on PATH. Research dispatches its planned specialist wave after optional codebase mapping, including when mapping is inapplicable. Profile reads rows up to 8 MiB and labels selected sessions `session-1`, `session-2`, and so on without exposing input basenames.
+- Management scans require ripgrep (`rg`) on PATH.
+- Research dispatches its planned specialist wave after optional codebase mapping, including when mapping is inapplicable.
+- Profile reads rows up to 8 MiB and labels selected sessions `session-1`, `session-2`, and so on without exposing input basenames.
 
 The global-instruction installer:
 
@@ -216,10 +223,16 @@ Implementation validates its result candidate before the completion-commit decis
 >
 > Explicit no-commit instructions take precedence.
 
-- **Verification scope:** whitespace checks cover owned paths or the exact reviewed range; audits report subject whitespace as findings. A passing implementation result requires executed tests or a retained, digest-bound user skip decision; terminal closed reviews retain their review checks. Source inspection disables Git fsmonitor and rejects active executable filters instead of silently changing their semantics.
+- **Verification scope:**
+  - Whitespace checks cover owned paths or the exact reviewed range; audits report subject whitespace as findings.
+  - A passing implementation result requires executed tests or a retained, digest-bound user skip decision; terminal closed reviews retain their review checks.
+  - Source inspection disables Git fsmonitor and rejects active executable filters instead of silently changing their semantics.
 - **Bounded helpers:** review chunk planning supports at most 10,000 files. Shared diff collection and calibration helper subprocesses have 60-second deadlines; source inspections have 30-second deadlines and the live calibration login probe has a 10-second deadline. Timeouts remain explicit failures.
 - **Lightweight path:** small understood reversible local implementation and management tasks get a concise plan, a brief self-challenge, bounded owners or indivisible parent execution, then one bounded independent result challenge and relevant verification. Broad work and requested structured reviews retain the detailed workflow.
-- **Plugin maintenance:** Select [Manage](skills/manage/SKILL.md) for role, skill, rule, configuration, setup and agent-harness edits in a verified source checkout. Manage retains parent-owned edits and verification and uses [curator](roles/curator/ROLE.md) for its bounded result review of material instruction or routing changes. Recover interrupted work from its first unmet acceptance check and retain complete gate logs where the workflow provides them. Installed plugin payloads remain immutable.
+- **Plugin maintenance:** Select [Manage](skills/manage/SKILL.md) for role, skill, rule, configuration, setup and agent-harness edits in a verified source checkout.
+  - Manage retains parent-owned edits and verification and uses [curator](roles/curator/ROLE.md) for its bounded result review of material instruction or routing changes.
+  - Recover interrupted work from its first unmet acceptance check and retain complete gate logs where the workflow provides them.
+  - Installed plugin payloads remain immutable.
 - **Medium/large work** follows the [proportional execution sequence](shared/native-skill-contract.md#proportional-execution): define and independently challenge one scoped plan, approve it within existing authority, delegate useful bounded disjoint execution or retain indivisible parent execution, implement, then consolidate and verify against every accepted criterion.
 - **Authorized execution:** shipped helpers, local preparation, selected edits, and configured checks use current effective grants per [Authorized Workflow Execution](shared/native-skill-contract.md#authorized-workflow-execution). Missing prerequisites are reported as unavailable checks rather than code failures. These contracts neither bypass a runtime denial nor authorize arbitrary unsandboxed interpreters or gate runners.
 - **Independence gaps:** if independent coverage is unavailable, permitted work continues and the gap is disclosed without claiming an independent clean review.
@@ -232,7 +245,10 @@ Implementation validates its result candidate before the completion-commit decis
 ### Skill notes
 
 - **`challenge-resolve`:** use `$codex-rig:challenge-resolve` with a bounded task, selected source, and acceptance criteria.
-  - Progress tables come only from the ledger helper and include reconciliation of previous dispositions and current carried, repeat-route and new findings for all tiers and security. Old means a known invariant, including closed history, rather than only previous-row carryover. Reviews run before a ledger are disclosed as pre-ledger prose, never invented table rows. Code Remediate enters convergence only if the user explicitly requests the loop. Selecting all findings or adding `+review` keeps remediation single-pass. Outside Code Remediate, repeated review/fix requests, a second independent review of the same change, or a repeated skill review/fix cycle activate the full loop before the next reviewer dispatch, with its stop rules and round budget (a default of 4 review rounds after the baseline when none is stated, none for a request to repeat until clean or resolve all findings).
+
+  - Progress tables come only from the ledger helper and include reconciliation of previous dispositions and current carried, repeat-route and new findings for all tiers and security. Old means a known invariant, including closed history, rather than only previous-row carryover. Reviews run before a ledger are disclosed as pre-ledger prose, never invented table rows.
+  - Code Remediate enters convergence only if the user explicitly requests the loop. Selecting all findings or adding `+review` keeps remediation single-pass.
+  - Outside Code Remediate, repeated review/fix requests, a second independent review of the same change, or a repeated skill review/fix cycle activate the full loop before the next reviewer dispatch, with its stop rules and round budget (a default of 4 review rounds after the baseline when none is stated, none for a request to repeat until clean or resolve all findings).
   - A fresh independent challenger reviews each current-source round and returns structured findings; the parent records signatures in `loop-ledger.json` (schema 4) and shows the validated weighted table before fixes. Each new, reopened or re-tiered open finding carries `found`, `evidence` and `why` entries beside its invariant, and a continuation ledger may link its predecessor by `prior_ledger` and digest; schema 2 and 1 ledgers stay readable.
   - Any decrease in total open weight converges; equal weight is plateau and increased weight is non-converging. There is no arbitrary three-review cap; recurrence, authority, evidence, stricter caller budgets and the default 4-round budget (not applied to an until-clean or resolve-all request) remain binding.
   - After each round, findings of `medium` or above still open for a third round, counted across linked runs, are grouped by shared cause and their history goes to one read-only advisory pass that weighs a redesign against more patches; the user decides.
@@ -240,10 +256,45 @@ Implementation validates its result candidate before the completion-commit decis
   - After each validated round the cumulative table is shown with columns `Iteration | Security | Critical | High | Medium | Low | Nits | Weighted score`; each numeric cell is `old + new`, and score weights are `20/10/6/4/2/1`.
   - Large scopes are split into whole-file chunks by `skills/challenge-resolve/chunk_diff.py`; complete child and interaction coverage lets the coordinator pass, and partial coverage stops with a failed review gate. Chunking never turns partial review into full-scope evidence.
   - The fresh challenger receives frozen source, criteria, and original counterexamples, never resolver handoffs or implementation explanations.
-- **`profile`:** `$codex-rig:profile` reports a retained view over selected native session JSONL (or the current session when the host supplies an exact thread identity). Native `/status` answers quick session-token questions and `/usage` shows account usage; profile adds no collector. Cost estimates use optional local rate sheets and are hypothetical rather than subscription billing; missing coverage stays unavailable. See [profile workflow](skills/profile/SKILL.md).
-- **`release`:** `notes [base..head] [--changelog] [--summary] [--migration] [--append]`, `prepare <version>`, `audit [version]`, or `demo [range]`; `base->head` is also accepted. Notes writes a structured draft; prepare writes draft, changelog excerpt, executive summary and migration guide while preserving canonical changelog history. Audit is read-only; demo must execute before completion. Credits include human noreply authors, coauthors, and docs/test contributors; bot authors stay in a separate classification inventory with one aggregate credit. Incremental runs preserve hand edits and advance the checkpoint only after validation. Publication and installation propagation remain human-owned. Release-draft templates use short square-bracket fields; finished notes replace every field and omit template instructions. The readiness table separates release-scope findings from deferred pre-existing findings. Even nits in scope block readiness until you fix them or explicitly name and waive them in this run. A vulnerability in a shipped dependency never blocks only when the published baseline is a release tag and the release changes no dependency. Unproven origin stays in scope. Failed required gates always block, even for baseline failures. You cannot waive or defer them.
+
+- **`profile`:** `$codex-rig:profile` reports a retained view over selected native session JSONL (or the current session when the host supplies an exact thread identity). See [profile workflow](skills/profile/SKILL.md).
+
+  - Native `/status` answers quick session-token questions and `/usage` shows account usage; profile adds no collector.
+  - Cost estimates use optional local rate sheets and are hypothetical rather than subscription billing.
+  - Missing coverage stays unavailable.
+
+- **`release`:** `notes [base..head] [--changelog] [--summary] [--migration] [--append]`, `prepare <version>`, `audit [version]`, or `demo [range]`; `base->head` is also accepted.
+
+  | Mode      | Behavior                                                                                                             |
+  | --------- | -------------------------------------------------------------------------------------------------------------------- |
+  | `notes`   | Writes a structured draft.                                                                                           |
+  | `prepare` | Writes draft, changelog excerpt, executive summary and migration guide while preserving canonical changelog history. |
+  | `audit`   | Read-only.                                                                                                           |
+  | `demo`    | Must execute before completion.                                                                                      |
+
+  - Credits include human noreply authors, coauthors, and docs/test contributors; bot authors stay in a separate classification inventory with one aggregate credit.
+  - Incremental runs preserve hand edits and advance the checkpoint only after validation.
+  - Publication and installation propagation remain human-owned.
+  - Release-draft templates use short square-bracket fields; finished notes replace every field and omit template instructions.
+  - The readiness table separates release-scope findings from deferred pre-existing findings.
+
+  > **Readiness blockers:** even nits in scope block readiness until you fix them or explicitly name and waive them in this run. A vulnerability in a shipped dependency never blocks only when the published baseline is a release tag and the release changes no dependency. Unproven origin stays in scope. Failed required gates always block, even for baseline failures. You cannot waive or defer them.
+
 - **`assess`:** `$codex-rig:assess` (or `$assess` when the alias is available) replaces `change-analysis`. New artifacts use `.reports/codex/assess/`; existing `change-analysis` reports remain readable, but the old skill name is no longer registered. Refresh the installed plugin to discover the new name.
-- **`optimize`:** keeps `single` and `campaign` behavior, including pass/fail metrics. `mode=campaign` with `checkpoint=true` starts a resumable numeric campaign; `mode=resume` with `source_run` verifies retained configuration, source fingerprint and original iteration budget first. The helper never executes measurement commands or rolls source back automatically. `mode=ablation` with a completed managed `source_run` reruns the reference and bounded component-removal variants in detached worktrees and ranks signed contribution loss from valid retained measurements. Component interactions need separate experiments. `mode=retrospective` with `source_run` is read-only: counts, deltas, repeated/rejected approaches and next-hypothesis suggestions. Adaptive iteration logs do not establish statistical significance; historical runs without managed state are not silently migrated. See [optimize inputs and dispatch](skills/optimize/SKILL.md), [campaign checkpoints](skills/optimize/campaign.md), [ablation receipts](skills/optimize/ablation.md), and [retrospective limits](skills/optimize/retrospective.md).
+
+- **`optimize`:** keeps `single` and `campaign` behavior, including pass/fail metrics.
+
+  | Mode                                                  | Behavior                                                                                                                                               |
+  | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+  | `mode=campaign` with `checkpoint=true`                | Starts a resumable numeric campaign.                                                                                                                   |
+  | `mode=resume` with `source_run`                       | Verifies retained configuration, source fingerprint and original iteration budget first.                                                               |
+  | `mode=ablation` with a completed managed `source_run` | Reruns the reference and bounded component-removal variants in detached worktrees and ranks signed contribution loss from valid retained measurements. |
+  | `mode=retrospective` with `source_run`                | Read-only: counts, deltas, repeated/rejected approaches and next-hypothesis suggestions.                                                               |
+
+  - The helper never executes measurement commands or rolls source back automatically.
+  - Component interactions need separate experiments.
+  - Adaptive iteration logs do not establish statistical significance; historical runs without managed state are not silently migrated.
+  - See [optimize inputs and dispatch](skills/optimize/SKILL.md), [campaign checkpoints](skills/optimize/campaign.md), [ablation receipts](skills/optimize/ablation.md), and [retrospective limits](skills/optimize/retrospective.md).
 
 <a id="-specialist-role-cards"></a>
 
@@ -304,12 +355,17 @@ Codex Rig ships no standing Git approval, and no instruction file can declare on
 
 - **No question needed** inside an authorized task: staging owned changes, a task-owned non-destructive local merge and its merge commit, a cherry-pick that preserves existing work, branch and worktree preparation, a fast-forward, and inspection. A documented workflow step that defines a commit authorizes it.
 - For any other commit, choose **Approve** to create it once or **Decline** to leave changes unstaged for later. Decline applies only to the current request. **Approve always** also records the grant file `codex-git-approval.json` in the repository's common Git directory (`git rev-parse --git-common-dir`, the main checkout's `.git/`).
-- **Scope of the grant:** verified, task-owned, non-destructive plain local commits (`git commit`), across later sessions and all worktrees of this project until revoked. It excludes push and other remote changes, history rewriting (including `commit --amend`), destructive operations such as `reset --hard`, `clean` or branch deletion, force operations, and authentication or permission changes. Explicit no-commit and wait instructions still apply.
+- **Scope of the grant:** verified, task-owned, non-destructive plain local commits (`git commit`), across later sessions and all worktrees of this project until revoked.
+  - It excludes push and other remote changes, history rewriting (including `commit --amend`), destructive operations such as `reset --hard`, `clean` or branch deletion, force operations, and authentication or permission changes.
+  - Explicit no-commit and wait instructions still apply.
 - **Revoke** with `rm "$(git rev-parse --git-common-dir)/codex-git-approval.json"`.
 - **Where it is written:** Codex records the grant only after your **Approve always** answer. Give that answer from the main checkout; a session in a linked worktree cannot write the main checkout's `.git`, and then the answer counts as **Approve** with the grant reported as not recorded. Codex never requests escalation just to write the grant.
 - **Validity:** the grant counts only when it is a regular file, not a symlink, directly inside the common Git directory, and the operation runs in a repository you maintain, never one under review. A record whose `version` or `scope` Codex does not know counts as no grant.
 - **Prompt discipline, not enforcement:** self-grant prevention relies on instructions; [Codex hooks](https://learn.chatgpt.com/docs/hooks) fail open and cannot tell a genuine grant from a self-written one.
-- **Explicit requests:** An explicit commit request needs no question, on Codex and Claude Code alike, and a commit-summary request alone never commits. With a grant, committing the verified owned changes of a completed task is the default on completion for the agent that owns the task; a spawned child agent never stages or commits on its own authority unless a workflow step explicitly assigns that commit to it.
+- **Explicit requests:**
+  - An explicit commit request needs no question, on Codex and Claude Code alike, and a commit-summary request alone never commits.
+  - With a grant, committing the verified owned changes of a completed task is the default on completion for the agent that owns the task.
+  - A spawned child agent never stages or commits on its own authority unless a workflow step explicitly assigns that commit to it.
 - **Destructive local operations** (discarding uncommitted work, deleting a branch or unique history, `reset --hard`, `clean`) keep their action-specific question on Codex, an intentional difference from Claude Code.
 - **Remote writes:** A successful committed PR `code-remediate --worktree` run offers optional publication to the original PR branch.
   - A push requested during remediation or afterward opens the same gate for an existing PR checkout once delivery is verified.

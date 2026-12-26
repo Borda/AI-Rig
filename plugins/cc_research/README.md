@@ -18,7 +18,12 @@ I built `research` so a vague ML improvement idea can become a reviewable path: 
 
 > [!WARNING]
 >
-> Current limits at a glance: the plugin does not provide data, GPUs, credentials, or companion plugins; `/research:run --codex` requires the installed and enabled `bridge@borda-ai-rig` plugin; unavailable explicit integrations stop the requested path rather than silently degrading; metric proxies still require human validation.
+> Current limits at a glance:
+>
+> - the plugin does not provide data, GPUs, credentials, or companion plugins
+> - `/research:run --codex` requires the installed and enabled `bridge@borda-ai-rig` plugin
+> - unavailable explicit integrations stop the requested path rather than silently degrading
+> - metric proxies still require human validation
 
 ![research: from topic to retro, with a human gate on every run (animated)](assets/images/research-architecture.svg)
 

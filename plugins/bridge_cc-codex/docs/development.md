@@ -22,8 +22,12 @@
 
 - `bin/bridge_call.py` owns request normalization, peer command construction, supervision, compact-result validation, artifacts, and health logging. Implement requests are write-capable; review requests use read-only general Codex execution with an explicit adversarial-review prompt rather than Codex's native review subcommand.
 - `bin/bridge_mcp.py` owns the stdio MCP protocol and the five Codex-facing tools `bridge_implement`, `bridge_advise`, `bridge_review`, the zero-provider `bridge_status` session/workspace evidence tool, and `bridge_bind_workspace`.
-- `bin/bridge_diagnose.py` owns static host-surface checks and optional live diagnosis. The baseline is deliberately flag-only — it pins no CLI version number, because a depended-on flag disappearing from `--help` is the failure that actually breaks dispatch — and the free static check reports without appending health records; only completed bridge requests write `health.jsonl` lines.
-- `bin/bridge_setup.py` owns deterministic setup argument parsing, capability inspection, expiring one-use action approvals, user-scoped locks and credential-free records, post-configuration reinspection, provider-owned no-capture authentication, and approval-bound live verification. Host skills own decision flow and prompts; the planner never accepts credentials or model-selected workspace overrides.
+- `bin/bridge_diagnose.py` owns static host-surface checks and optional live diagnosis.
+  - The baseline is deliberately flag-only — it pins no CLI version number, because a depended-on flag disappearing from `--help` is the failure that actually breaks dispatch.
+  - The free static check reports without appending health records; only completed bridge requests write `health.jsonl` lines.
+- `bin/bridge_setup.py` owns deterministic setup argument parsing, capability inspection, expiring one-use action approvals, user-scoped locks and credential-free records, post-configuration reinspection, provider-owned no-capture authentication, and approval-bound live verification.
+  - Host skills own decision flow and prompts.
+  - The planner never accepts credentials or model-selected workspace overrides.
 - `schemas/` contains the model-core, harness-envelope, MCP input, and setup-result contracts. The setup-result schema is not a model-run envelope and must not gain transcript, token, cost, or model-verb fields.
 - `rules/` contains the effort, prompting, recursion, envelope, and recovery policies used by both host integrations.
 - `claude-skills/` contains Claude Code commands; `codex-skills/` contains Codex commands. Both host trees expose `implement`, `advise`, `review`, and the approval-bound `setup` lifecycle.
@@ -151,7 +155,14 @@ The standalone `bin/bridge_consent.py` stage tests native user configuration onl
 
 - Flow: call `bridge_bind_workspace` with the known absolute project folder as untrusted `proposed_workspace`, then confirm its exact canonical target in one native form, which states that Codex proposed the folder.
 - Every advise/review/implement call requires the current `binding_id` returned by binding/status.
-- Refused folders: filesystem root; home itself and every directory above it; installed payload/cache folders; agent configuration homes with everything inside them (`~/.claude`, `~/.codex`, and the directories `CLAUDE_CONFIG_DIR` and `CODEX_HOME` name); user credential directories with everything inside them (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker`); and, outside Windows, `/etc` with everything inside it. Project subdirectories of home are allowed.
+- Refused folders:
+  - Filesystem root.
+  - Home itself and every directory above it.
+  - Installed payload/cache folders.
+  - Agent configuration homes with everything inside them (`~/.claude`, `~/.codex`, and the directories `CLAUDE_CONFIG_DIR` and `CODEX_HOME` name).
+  - User credential directories with everything inside them (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker`).
+  - Outside Windows, `/etc` with everything inside it.
+- Project subdirectories of home are allowed.
 - `bridge_setup.py --workspace` refuses the same denied folders (no marker rule) for every action except the read-only `check`.
 
 ## Reference: Codex user-question routing
@@ -160,9 +171,14 @@ Shipped contract: `rules/codex-user-questions.md`, with details in `rules/codex-
 
 - Codex asks only for a genuinely missing decision, material input or protected action. Authorized preparation, internal recovery and completion need no new consent; transport discovery follows that necessity check.
 - When a decision is missing, questions prefer permitted synchronous input, then the packaged native terminal form (`ask_user`, served by `bin/user_questions_mcp.py`). The local form waits for the answer, binds it to the decision ID and frozen scope digest, and does not emit a second assistant question message.
-- Structured question controls come first. When plain text is required, all context, reports, confidence and limitations precede the question; the question and complete options or accepted input syntax are the final terminal block, with no trailing summary or status.
+- Structured question controls come first.
+- When plain text is required:
+  - all context, reports, confidence and limitations precede the question.
+  - The question and complete options or accepted input syntax are the final terminal block, with no trailing summary or status.
 - Before fallback, discover deferred native question tools through the current catalog or tool search, including `functions.exec` `ALL_TOOLS` when exposed, and record route eligibility.
-- An explicit current host contract establishing rendered controls, text input, and answer lifetime permits first use; tool acceptance alone does not prove delivery. Unknown async usability is unsuitable. Async questions are used only where current host evidence establishes usable controls.
+- An explicit current host contract establishing rendered controls, text input, and answer lifetime permits first use; tool acceptance alone does not prove delivery.
+  - Unknown async usability is unsuitable.
+  - Async questions are used only where current host evidence establishes usable controls.
 - Select the route before asking, and deliver a plain-chat fallback once in the final response, never in both commentary and final. A text-delivered async question stays pending without a second control or repeated menu.
 - A synchronous mode error does not establish async unavailability; explicit higher-priority host requirements for plain text remain binding and are reported as policy restrictions, not missing tools.
 - Explicit Approve/Deny replies bind to one unchanged, unambiguous conversational decision without demanding its displayed key again. No answer, cancellation or unsupported input grants consent.

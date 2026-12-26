@@ -109,7 +109,8 @@ Reviews:
 
 Dimensions and units:
 
-- The classifier selects relevant dimensions, which fold into spawn units (performance+architecture share one agent, docs+lint share another; each merged unit still writes one findings file per dimension); the default fan-out is capped at three units, and `--full` runs every selected unit.
+- The classifier selects relevant dimensions, which fold into spawn units (performance+architecture share one agent, docs+lint share another; each merged unit still writes one findings file per dimension).
+- The default fan-out is capped at three units, and `--full` runs every selected unit.
 - Test gaps default to `[low]`; `[medium]` requires a changed public entry point (or a reviewed one for file/directory targets) with zero tests exercising it, and never exceeds `[medium]`.
 - Root-cause merges preserve each candidate’s validated severity and section; resolve uses the group’s highest severity and required-work routing when the `oss` plugin is available.
 
@@ -181,7 +182,9 @@ Dimensions and units:
    - Classifies diff FIX / REFACTOR / FEATURE / CHORE / MIXED.
    - Run-record commands use the normal Bash permission flow.
    - Review depth follows the code path, not the diff size: with Codemap, every changed function's transitive callers set an `Impact:` tier.
-   - `FULL` means the change reaches a public function outside tests and leaf modules (visualization, plotting, examples, docs). `LIGHT` means it stays off that path. A stale or mismatched index, a failed query or malformed change or caller data yields `FULL` with the cause shown under `Impact:`. `conftest.py`, `docs/conf.py`, setup/release/build entrypoints and `scripts/` always receive `FULL`.
+   - `FULL` means the change reaches a public function outside tests and leaf modules (visualization, plotting, examples, docs). `LIGHT` means it stays off that path.
+     - A stale or mismatched index, a failed query or malformed change or caller data yields `FULL` with the cause shown under `Impact:`.
+     - `conftest.py`, `docs/conf.py`, setup/release/build entrypoints and `scripts/` always receive `FULL`.
    - A FIX skips `foundry:perf-optimizer` + `foundry:solution-architect` only at `LIGHT`; CHORE skips `foundry:qa-specialist`, `foundry:perf-optimizer`, `foundry:solution-architect`.
    - `foundry:challenger` runs at every diff size, and the review never collapses to the orchestrator alone.
 2. **Codex co-review** (if `bridge@borda-ai-rig` is installed and enabled): synchronous foreground adversarial review with `--timeout-seconds 230` seeds pre-flagged issues for specialist agents.
@@ -287,15 +290,14 @@ ______________________________________________________________________
 
 Each rule installs as a symlink at `~/.claude/rules/develop-<source-name>.md`.
 
-- The `develop-` prefix keeps the flat rule namespace collision-free — four plugins ship a `rules/quality-gates.md`.
+The `develop-` prefix keeps the flat rule namespace collision-free — four plugins ship a `rules/quality-gates.md`.
 
-- Because all four then load into every session, setup installs only one variant at `develop-quality-gates.md`:
+Because all four then load into every session, setup installs only one variant at `develop-quality-gates.md`:
 
 - When a foundry-owned `foundry-quality-gates.md` carrying the loop trigger and Codex quota stop is already delivered, it links `rules/quality-gates-delta.md` — this plugin's review-loop scope and output-routing sections only, with every shared obligation read from foundry's copy.
-
 - Otherwise it links the complete `rules/quality-gates.md`, so a standalone install loses no rule.
 
-- The form is chosen on each run: after foundry's rules are first delivered, upgraded, removed or downgraded, re-run `/develop:setup` so the link switches form.
+The form is chosen on each run: after foundry's rules are first delivered, upgraded, removed or downgraded, re-run `/develop:setup` so the link switches form.
 
 A filename prefix does not change how Claude loads a rule or how its `paths:` frontmatter matches (verified against Claude Code 2.1.220).
 
@@ -314,7 +316,8 @@ How rules are delivered:
 
 What the shipped quality-gates rule requires:
 
-- For user-visible changes in a repository with a changelog, the lead records the intent as a `- TODO:` entry when the plan is known, switches it to `- WIP:` when implementation starts and finalizes it after verification. Review static content in the diff or run its consumer. Do not add tests or hooks that only check for literal text or keys visible in the diff.
+- For user-visible changes in a repository with a changelog, the lead records the intent as a `- TODO:` entry when the plan is known, switches it to `- WIP:` when implementation starts and finalizes it after verification.
+- Review static content in the diff or run its consumer. Do not add tests or hooks that only check for literal text or keys visible in the diff.
 - For explicitly requested iterative independent review/fix loops, the quality-gates rule requires the local `_full/adversarial-loop.md` procedure, including first-pass coverage, invariant and sibling-route closure checks, and separate known-invariant/new finding weight. One bounded independent challenge does not automatically start that loop.
 - Confidence describes the correctness of the delivered result and how it was produced and checked within scope. Report completion separately; a high score does not pass an unmet gate.
 

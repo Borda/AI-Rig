@@ -6,7 +6,11 @@ Please do not post exploit details, credentials or private data in a public issu
 
 Use GitHub's private vulnerability reporting: open the repository's **Security** tab and choose **Report a vulnerability**. Say which plugin and version is affected and what an attacker gains. Only the maintainer can see the report.
 
-If the **Report a vulnerability** button is missing, the feature is switched off. Open a [GitHub issue](https://github.com/Borda/AI-Rig/issues/new/choose) titled `Security: <plugin or area>` that names the plugin and version and says you hold details, and leave the details out. The maintainer replies on the issue with a private way to send them.
+If the **Report a vulnerability** button is missing, the feature is switched off. Then:
+
+1. Open a [GitHub issue](https://github.com/Borda/AI-Rig/issues/new/choose) titled `Security: <plugin or area>`.
+2. Name the plugin and version and say you hold details, and leave the details out.
+3. The maintainer replies on the issue with a private way to send them.
 
 ## What counts
 

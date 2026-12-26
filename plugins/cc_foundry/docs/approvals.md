@@ -45,7 +45,9 @@ How the standing grant works:
 
 - The hook records an Approve always answer in `claude-git-approval.json` inside git's own common directory (`git rev-parse --git-common-dir`): once per project, applies to every worktree, never tracked or checked out by git.
 - The question's Approve always option tells you that it persists, what it covers and how to revoke it.
-- While a grant passes the rule's check (`node <foundry>/hooks/commit-guard.js --check-grant`: a regular, non-linked file with the expected version, scope and answer, in the session project's own common directory), later sessions skip the question for task-scoped non-destructive local operations. Committing the agent's own completed task is then the default on completion.
+- While a grant passes the rule's check (`node <foundry>/hooks/commit-guard.js --check-grant`: a regular, non-linked file with the expected version, scope and answer, in the session project's own common directory):
+  - Later sessions skip the question for task-scoped non-destructive local operations.
+  - Committing the agent's own completed task is then the default on completion.
 - The reply that commits states `grant .git/claude-git-approval.json@<created_at>` or `no grant`.
 - Without a grant or an active skill workflow, the question is asked.
 - The hook blocks direct writes to approval record paths, including named output redirects and writes into `.git`. Its inspection covers named paths. The rule also applies to indirect writes through a patch, script or archive.

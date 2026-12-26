@@ -4,7 +4,9 @@
 
 Back to the [Bridge quick start](../../plugins/bridge_cc-codex/README.md#-quick-start), the [review example](bridge-review.md) or the [advice example](bridge-advise.md).
 
-What plugin workflows and Bridge calls used in real runs: tokens, list-price cost, wall time, dates and models. The figures come from records that already existed on the maintainer's machine for work on this repository. No run was made to produce them. Collected on 2026-12-10.
+What plugin workflows and Bridge calls used in real runs: tokens, list-price cost, wall time, dates and models.
+
+The figures come from records that already existed on the maintainer's machine for work on this repository. No run was made to produce them. Collected on 2026-12-10.
 
 Read them as observed examples, not as a forecast or a bill. Samples are small, the tasks differ from run to run, and the plugins changed during the window.
 
@@ -66,7 +68,9 @@ Interactive runs started by a typed slash command, 21 in total.
 
 ## Bridge calls: Claude Code to Codex
 
-These come from the Bridge's own local accounting records for this project, one record per call, small calls included. Codex reports neither a cost nor a model name to the Bridge, so this table has no USD column and no model breakdown. Nearly all calls asked for the host's default Codex model.
+These come from the Bridge's own local accounting records for this project, one record per call, small calls included.
+
+Codex reports neither a cost nor a model name to the Bridge, so this table has no USD column and no model breakdown. Nearly all calls asked for the host's default Codex model.
 
 | Bridge call (verb) | Calls (count) | Call dates (UTC)         | Time per call (min) | Outcome (count of calls)                            |
 | ------------------ | ------------- | ------------------------ | ------------------- | --------------------------------------------------- |
@@ -80,7 +84,12 @@ These come from the Bridge's own local accounting records for this project, one 
 | `bridge:implement` | 433                             | 4.31 (0.09–35.38)                       | 4.19 (0.06–35.06)                     | 23.6 (0.6–105.8)         |
 | `bridge:advise`    | 84                              | 0.03 (0.03–3.52)                        | 0.01 (0.00–3.42)                      | 3.1 (0.0–25.1)           |
 
-Time and outcome cover all 2,180 recorded calls. The token table leaves out 105 of them, because at least one attempt has no token count (36 complete, 34 blocked, 33 timeout, 2 partial), so token figures say little about calls that timed out or were blocked. A call that retried counts once, with its attempts added together. A `partial` or `complete` outcome is the peer's own status, not a check that the answer was right.
+Reading these two tables:
+
+- Time and outcome cover all 2,180 recorded calls.
+- The token table leaves out 105 of them, because at least one attempt has no token count (36 complete, 34 blocked, 33 timeout, 2 partial), so token figures say little about calls that timed out or were blocked.
+- A call that retried counts once, with its attempts added together.
+- A `partial` or `complete` outcome is the peer's own status, not a check that the answer was right.
 
 ## Bridge calls: Codex to Claude
 

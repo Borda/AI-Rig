@@ -4,7 +4,9 @@ Current version: `0.21.4`
 
 Evidence-first delivery workflows for [OpenCode](https://opencode.ai): frozen plans, recorded gates, independent review, adversarial convergence, and Git guardrails that keep publication human-owned.
 
-I built `opencode-rig` so an agent's "done" comes with proof you can check, and so publishing stays your call. It is a TypeScript plugin with no Python runtime. It is packaged for npm (not yet published; see Install), registers one small set of tools and skills, and writes every run to an auditable artifact directory. A run cannot report `completed` without the evidence its workflow requires.
+I built `opencode-rig` so an agent's "done" comes with proof you can check, and so publishing stays your call.
+
+It is a TypeScript plugin with no Python runtime. It is packaged for npm (not yet published; see Install), registers one small set of tools and skills, and writes every run to an auditable artifact directory. A run cannot report `completed` without the evidence its workflow requires.
 
 ## What it does
 
@@ -55,7 +57,11 @@ opencode plugin add 'github:Borda/AI-Rig#main::path:plugins/opencode-rig'
 node plugins/opencode-rig/bin/opencode-rig.mjs init   # or the path inside your clone
 ```
 
-`init` writes the eight `rig-*` role agents and merges the shipped permission rules into your OpenCode configuration, so push, hard reset, clean, and rebase stop for an explicit answer while routine inspection keeps running. `opencode-rig setup` is the recommended command and also writes the global instructions block. [Install and CLI](docs/install-and-cli.md) lists every command, flag and destination file, plus upgrade and removal.
+`init` writes the eight `rig-*` role agents and merges the shipped permission rules into your OpenCode configuration, so push, hard reset, clean, and rebase stop for an explicit answer while routine inspection keeps running.
+
+`opencode-rig setup` is the recommended command and also writes the global instructions block.
+
+[Install and CLI](docs/install-and-cli.md) lists every command, flag and destination file, plus upgrade and removal.
 
 Runs write their evidence under `.opencode-rig/`, so keep that directory out of version control in projects that use the plugin:
 

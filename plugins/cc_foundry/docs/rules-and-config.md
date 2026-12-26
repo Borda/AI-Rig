@@ -63,7 +63,11 @@ Rules installed into `~/.claude/rules/`, the `settings.json` keys merged by setu
 
 Here are the review and evidence expectations in the shipped `rules/quality-gates.md`:
 
-- For user-visible changes in a repository with a changelog, the lead records the intent as a `- TODO:` entry when the plan is known, switches it to `- WIP:` when implementation starts and finalizes it after verification. Review static content in the diff or run its consumer. Do not add tests or hooks that only check for literal text or keys visible in the diff.
+- For user-visible changes in a repository with a changelog, the lead records the intent as a `- TODO:` entry when the plan is known, switches it to `- WIP:` when implementation starts and finalizes it after verification.
+
+- Review static content in the diff or run its consumer.
+
+- Do not add tests or hooks that only check for literal text or keys visible in the diff.
 
 - Before `bridge:implement`, provide the exact finding, target paths, evidence, reuse inventory, permitted edits, result, stop condition and proof command.
 
@@ -73,11 +77,19 @@ Here are the review and evidence expectations in the shipped `rules/quality-gate
 
 - Cited proof for factual, causal and completion claims; a representative real case alongside TDD; user-authorized behavior unchanged. Mocks are supplementary polishing after real behavior is validated; unavailable real acceptance stays explicit.
 
-- Review limits remain factual process evidence; an out-of-scope extra review needs one explicit user decision with its gap, expected output and stop condition. Declined optional reviews are omitted from findings and action items while factual limits remain disclosed. Missing coverage and other review limits never become source findings or automatic extra-review requests.
+- Review limits remain factual process evidence; an out-of-scope extra review needs one explicit user decision with its gap, expected output and stop condition.
+
+- Declined optional reviews are omitted from findings and action items while factual limits remain disclosed.
+
+- Missing coverage and other review limits never become source findings or automatic extra-review requests.
 
 - Version-one review envelopes distinguish source judgment, verification readiness and durable open concerns.
 
-- The shared cross-validation protocol requires parent validation at every severity before findings publication, then capped independent critical verification. Review presentation uses role names only and square-bracketed scores, such as `Software engineer [3]`. Static proof may settle a claim; unavailable evidence never refutes it, and incomplete feasible work never becomes unconditional approval.
+- The shared cross-validation protocol requires parent validation at every severity before findings publication, then capped independent critical verification.
+
+- Review presentation uses role names only and square-bracketed scores, such as `Software engineer [3]`.
+
+- Static proof may settle a claim; unavailable evidence never refutes it, and incomplete feasible work never becomes unconditional approval.
 
 - Review outcomes follow the final findings' concrete impact and required repair.
 

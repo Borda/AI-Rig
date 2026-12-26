@@ -112,7 +112,9 @@ The agents form a directed pipeline, not a flat pool, so each one knows where it
 
 Agent and skill frontmatter uses aliases only, never a pinned model ID, so each follows the newest release.
 
-- On the Anthropic API the aliases resolve to the 5.5 family (`opus`→Opus 5.5, `sonnet`→Sonnet 5.5, `haiku`→Haiku 5.5); third-party providers map `haiku` to Haiku 4.5. Haiku 5.5 accepts `effort`.
+- On the Anthropic API the aliases resolve to the 5.5 family (`opus`→Opus 5.5, `sonnet`→Sonnet 5.5, `haiku`→Haiku 5.5).
+- Third-party providers map `haiku` to Haiku 4.5.
+- Haiku 5.5 accepts `effort`.
 - `opusplan` as subagent frontmatter runs `sonnet` (subagents never enter plan mode) — use `opus` or `sonnet` explicitly.
 - `fable` is the reserve tier for demanding long-horizon reasoning, with no standing agent assignment.
 - Within the 5 family the tiers sit closer together than the 4.x tiers did, so **effort is the primary cost knob and tier the blunt one**.

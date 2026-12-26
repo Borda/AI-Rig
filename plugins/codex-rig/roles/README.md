@@ -1,6 +1,12 @@
 # 🎭 Codex Rig Roles
 
-Each subdirectory under `roles/` holds one `ROLE.md` — role card that packages Codex specialist: its reasoning effort, sandbox and approval posture, and trigger/evidence/execution/handover/confidence contract. This README explains the effort guidance and the card schema checked by calibration.
+Each subdirectory under `roles/` holds one `ROLE.md` — role card that packages Codex specialist:
+
+- its reasoning effort;
+- sandbox and approval posture;
+- trigger/evidence/execution/handover/confidence contract.
+
+This README explains the effort guidance and the card schema checked by calibration.
 
 <details open>
 <summary><strong>Navigation</strong></summary>
@@ -72,7 +78,12 @@ Every `roles/<role_id>/ROLE.md` follows one fixed schema, and `runtime/calibrati
 2. **Evidence ownership** — what role must read or establish before acting, and what it must record (rejected alternatives, tradeoffs, verified-vs-assumed state) as it works.
 3. **Execution constraints** — house style, conventions, and hard "do not" rules role must respect, plus which other role owns adjacent work it must hand off instead of doing itself.
 4. **Handover contract** — exact ordered content role must return to its parent or caller.
-5. **Confidence contract** — Assess correctness of the delivered result and how it was produced and checked within scope, not likelihood of later task completion. 0–1 confidence score role must report for a named process or claim, with completion status separate, a ≥0.90 bar for completion claim evaluated on the relevant process or substantive judgment, and every material evidence gap named rather than omitted. A separate status-confidence score cannot satisfy a completion or handover gate. Every standalone card also states numerical deduction accounting: ASCII minus/two-decimal contributions for each gap or limitation, zero-impact limits, overlap counted once, exact `1.00 - score` shortfall, named score-setting constraints and residual uncertainty. These are evidence-backed judgment allocations, not calibrated probabilities.
+5. **Confidence contract**
+   - Assess correctness of the delivered result and how it was produced and checked within scope, not likelihood of later task completion.
+   - 0–1 confidence score role must report for a named process or claim, with completion status separate, a ≥0.90 bar for completion claim evaluated on the relevant process or substantive judgment, and every material evidence gap named rather than omitted.
+   - A separate status-confidence score cannot satisfy a completion or handover gate.
+   - Every standalone card also states numerical deduction accounting: ASCII minus/two-decimal contributions for each gap or limitation, zero-impact limits, overlap counted once, exact `1.00 - score` shortfall, named score-setting constraints and residual uncertainty.
+   - These are evidence-backed judgment allocations, not calibrated probabilities.
 
 > **Selection boundary (advisory only — not part of the enforced 5)**: `solution-architect` and `security-auditor` additionally carry an explicit-user-selection rule and read-only advisory boundary in their own `ROLE.md` prose. `check_agents()`'s enforced-sections tuple has exactly 5 entries and does not check for this section; other roles do not carry it.
 

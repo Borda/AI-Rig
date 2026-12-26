@@ -10,7 +10,10 @@ Back to the [Bridge quick start](../../plugins/bridge_cc-codex/README.md#-quick-
 
 On 2026-12-25 UTC, Bridge 0.20.3 read the stored envelope below. We replayed the `review` request through `run_request` with a simulated Codex child. The child returned the recorded verdict, findings and confidence gaps and left transcript-only details empty.
 
-With a final `turn.completed` event, Bridge returned `complete` with the same verdict, all eight findings and confidence 0.93. When we removed only that event, Bridge returned `blocked` even though the child exited with code 0. The replay made no model call. The timing, token counts and model output below still belong to the original live call.
+- With a final `turn.completed` event, Bridge returned `complete` with the same verdict, all eight findings and confidence 0.93.
+- When we removed only that event, Bridge returned `blocked` even though the child exited with code 0.
+
+The replay made no model call. The timing, token counts and model output below still belong to the original live call.
 
 Release 0.20.3 changed how long Bridge waits for the output of a finished child. The simulated child returns its output at once, so this replay does not exercise that wait.
 
@@ -18,7 +21,10 @@ Release 0.20.3 changed how long Bridge waits for the output of a finished child.
 
 On 2026-12-24 UTC, Bridge 0.20.2 read the stored envelope below. We replayed the `review` request through `run_request` with a simulated Codex child. The child returned the recorded verdict, findings and confidence gaps and left transcript-only details empty.
 
-With a final `turn.completed` event, Bridge returned `complete` with the same verdict, all eight findings and confidence 0.93. When we removed only that event, Bridge returned `blocked` even though the child exited with code 0. The replay made no model call. The timing, token counts and model output below still belong to the original live call.
+- With a final `turn.completed` event, Bridge returned `complete` with the same verdict, all eight findings and confidence 0.93.
+- When we removed only that event, Bridge returned `blocked` even though the child exited with code 0.
+
+The replay made no model call. The timing, token counts and model output below still belong to the original live call.
 
 Since 0.20.2, a `review` call also tells Codex that reporting no findings is a valid result. The original live call did not carry that sentence, and this replay cannot show whether it would change Codex's answer.
 
@@ -26,13 +32,19 @@ Since 0.20.2, a `review` call also tells Codex that reporting no findings is a v
 
 On 2026-12-18 UTC, Bridge 0.20.1 read the stored envelope below. We replayed the `review` request through `run_request` with a simulated Codex child. The child returned the recorded verdict, findings and confidence gaps and left transcript-only details empty.
 
-With a final `turn.completed` event, Bridge returned `complete` with the same verdict, all eight findings and confidence 0.93. When we removed only that event, Bridge returned `blocked` even though the child exited with code 0. The replay made no model call. The timing, token counts and model output below still belong to the original live call.
+- With a final `turn.completed` event, Bridge returned `complete` with the same verdict, all eight findings and confidence 0.93.
+- When we removed only that event, Bridge returned `blocked` even though the child exited with code 0.
+
+The replay made no model call. The timing, token counts and model output below still belong to the original live call.
 
 ## Offline replay with Bridge 0.20.0
 
 On 2026-12-11 UTC, Bridge 0.20.0 read the stored envelope below. We then replayed the `review` request through `run_request` with a simulated Codex child. We used the recorded verdict, findings and confidence gaps as the child’s answer and left transcript-only details empty.
 
-With a final `turn.completed` event, Bridge returned `complete` with the same verdict, all eight findings and confidence 0.93. When we removed only that event, Bridge returned `blocked` even though the child exited with code 0. The replay made no model call. The timing, token counts and model output below belong to the original live call.
+- With a final `turn.completed` event, Bridge returned `complete` with the same verdict, all eight findings and confidence 0.93.
+- When we removed only that event, Bridge returned `blocked` even though the child exited with code 0.
+
+The replay made no model call. The timing, token counts and model output below belong to the original live call.
 
 ## Original live call with Bridge 0.19.0
 

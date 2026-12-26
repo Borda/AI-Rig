@@ -50,8 +50,13 @@ plugins/cc_develop/
 | Manifest | Contents |
 | -- | -- |
 | `.claude-plugin/permissions-allow.json` | Lists the tool calls the skills expect to be pre-approved. |
-| `.claude-plugin/permissions-allow-retired.json` | Lists allow rules earlier versions shipped; `/develop:setup` removes exactly those from `settings.json` through `--drop-allow-file`, keeping the rule text out of the command line. The setup summary counts removals from this complete retirement set. |
-| `.claude-plugin/permissions-deny.json` | Its counterpart — the operations that must stay denied no matter how broad the allow list becomes: destructive shell and git commands (`rm -rf`, `sudo`, `ssh`, `chmod 777`, force-push, `claude --dangerously-skip-permissions`). It holds no gh write or local branch/tag deletion entry. |
+| `.claude-plugin/permissions-allow-retired.json` | Lists allow rules earlier versions shipped, for `/develop:setup` to remove. |
+| `.claude-plugin/permissions-deny.json` | Its counterpart — the operations that must stay denied no matter how broad the allow list becomes. |
+
+More on these two manifests:
+
+- `.claude-plugin/permissions-allow-retired.json`: `/develop:setup` removes exactly the rules it lists from `settings.json` through `--drop-allow-file`, keeping the rule text out of the command line. The setup summary counts removals from this complete retirement set.
+- `.claude-plugin/permissions-deny.json`: covers destructive shell and git commands (`rm -rf`, `sudo`, `ssh`, `chmod 777`, force-push, `claude --dangerously-skip-permissions`). It holds no gh write or local branch/tag deletion entry.
 
 The merge is otherwise additive and idempotent:
 
@@ -60,7 +65,10 @@ The merge is otherwise additive and idempotent:
 
 > [!IMPORTANT]
 >
-> Develop ships no git/gh guard; foundry supplies that guard (requires `foundry` plugin). Develop's allow list ships no `gh api` entry (`Bash(gh api repos/*)`, `Bash(gh api graphql:*)` and `Bash(gh api search/*)` also matched writes, `--hostname <host>` or `-F key=@file`) and omits `Bash(git branch:*)` and `Bash(git tag:*)`. Without foundry or other matching user rules, these command families reach normal permission handling on new installs, including prompts for routine reads such as `git branch --show-current`; with foundry installed, its gh read lane frees plain `gh api` reads.
+> Develop ships no git/gh guard; foundry supplies that guard (requires `foundry` plugin).
+>
+> - Develop's allow list ships no `gh api` entry (`Bash(gh api repos/*)`, `Bash(gh api graphql:*)` and `Bash(gh api search/*)` also matched writes, `--hostname <host>` or `-F key=@file`) and omits `Bash(git branch:*)` and `Bash(git tag:*)`.
+> - Without foundry or other matching user rules, these command families reach normal permission handling on new installs, including prompts for routine reads such as `git branch --show-current`; with foundry installed, its gh read lane frees plain `gh api` reads.
 
 Upgrades:
 

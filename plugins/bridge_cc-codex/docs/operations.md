@@ -69,9 +69,16 @@ Use `action=check` for inspection only. The setup result is defined by `schemas/
 
 - `live-verified`
 
-- Static readiness, authentication, session/workspace binding, and inference are separate claims. `remaining` follows inventory and login evidence even for read-only checks and skipped live calls. Skip an empty configuration approval and follow any manual repair guidance.
+- Static readiness, authentication, session/workspace binding, and inference are separate claims.
 
-- Compare the 24 hexadecimal characters after `Approval reference` in `limits` to the operations file. This display reference comes from SHA-256 of the entire signed digest. Keep the full exact `approval_digest` with that operation and use it in the operator command. A reference alone cannot authorize execution.
+  - `remaining` follows inventory and login evidence even for read-only checks and skipped live calls.
+  - Skip an empty configuration approval and follow any manual repair guidance.
+
+- Compare the 24 hexadecimal characters after `Approval reference` in `limits` to the operations file.
+
+  - This display reference comes from SHA-256 of the entire signed digest.
+  - Keep the full exact `approval_digest` with that operation and use it in the operator command.
+  - A reference alone cannot authorize execution.
 
 - `live=skip` remains `inference-unverified`; `live=required` is non-ready when approval or verification fails.
 
@@ -162,7 +169,9 @@ Use the same workspace for lifecycle commands. While a job is running, do not ed
 - `result` returns the completed envelope.
 - `cancel` writes a durable, identity-checked cancellation marker for the live supervisor and returns `cancel_requested`.
 
-Check `status` or `result` for the final `cancelled` state — once per reason to look (a wake-up, a user request), never in a `sleep`, `ScheduleWakeup`, `ListAgents`, or `Monitor` loop; any state other than `queued`, `running` or `cancel_requested` ends the wait, and the job's hard cutoff is its deadline. The supervisor, never the lifecycle caller, terminates its verified child process tree and records the observed worktree delta when available.
+Check `status` or `result` for the final `cancelled` state — once per reason to look (a wake-up, a user request), never in a `sleep`, `ScheduleWakeup`, `ListAgents`, or `Monitor` loop; any state other than `queued`, `running` or `cancel_requested` ends the wait, and the job's hard cutoff is its deadline.
+
+The supervisor, never the lifecycle caller, terminates its verified child process tree and records the observed worktree delta when available.
 
 A job is reported as `stalled` instead of `running` or `queued` in two cases, so a supervisor killed without writing its final record cannot keep a caller polling forever:
 
@@ -244,13 +253,26 @@ Output-limit recovery steps:
    - Label it unverified and use it only to scope the split follow-up, never as findings or a verdict: status stays `blocked`, fault stays `output-limit`, and the fragment supplies no findings. Separate harness warnings can still appear.
    - Treat the call as incomplete even if the transcript contains useful work.
    - For `implement`, inspect `workspace_delta`, changed files, and relevant tests before another request; the delta is advisory and an empty or unavailable-Git delta does not prove that no edits landed.
-2. For `advise` or `review`, divide the original scope into explicit, independently checkable packages by file, module, symbol, or question. Name the covered paths and expected output in each request so no part of the original scope is silently dropped. The follow-up brief must keep commands small with no inline scripts or data, passing small inputs as arguments, and ask for bounded output through focused searches or path-limited diffs.
+2. For `advise` or `review`, divide the original scope into explicit, independently checkable packages by file, module, symbol, or question.
+   - Name the covered paths and expected output in each request so no part of the original scope is silently dropped.
+   - The follow-up brief must keep commands small with no inline scripts or data, passing small inputs as arguments, and ask for bounded output through focused searches or path-limited diffs.
    - For a Git range, the working-tree changes against a commit or a file list, `review --partition-file` does this division itself by lines and runs it in waves of three groups, with no cap on the waves; see the review skill.
-3. Make fresh read-only calls for those packages and reconcile their results against the original scope. If any package still blocks, report its uncovered scope; do not promote partial transcript text to a verdict. For `implement`, request only verified remaining work as a separate bounded task after checking what already changed. Never replay the whole write-capable task automatically.
+3. Make fresh read-only calls for those packages and reconcile their results against the original scope.
+   - If any package still blocks, report its uncovered scope; do not promote partial transcript text to a verdict.
+   - For `implement`, request only verified remaining work as a separate bounded task after checking what already changed.
+   - Never replay the whole write-capable task automatically.
 
 ## Artifact inspection
 
-The bridge stores bounded transcripts at `.temp/bridge/raw-<timestamp>.txt`, detached-job records at `.temp/bridge/jobs/<job-id>.json`, durable cancellation markers at `.temp/bridge/jobs/<job-id>.cancel.json`, health records at `.temp/bridge/health.jsonl`, and sanitized fault records at `.temp/bridge/incidents/<timestamp>-<fault>.json`.
+The bridge stores these under the selected workspace:
+
+| Artifact | Path |
+| -- | -- |
+| Bounded transcripts | `.temp/bridge/raw-<timestamp>.txt` |
+| Detached-job records | `.temp/bridge/jobs/<job-id>.json` |
+| Durable cancellation markers | `.temp/bridge/jobs/<job-id>.cancel.json` |
+| Health records | `.temp/bridge/health.jsonl` |
+| Sanitized fault records | `.temp/bridge/incidents/<timestamp>-<fault>.json` |
 
 Approved setup execution uses the platform user-state root under `bridge-setup/`:
 

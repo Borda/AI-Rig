@@ -143,6 +143,11 @@ For upgrades:
 
 ### Bin tools
 
-Helper scripts live in `bin/` and are invoked by the skills; they are not user commands. User-visible ones referenced above: `bin/check_iteration_scope.py` (iteration and rework scope checks), `bin/fortify_metric_stats.py` (fortify noise model), `bin/fence_untrusted.py` (external content and derived handoffs in verify, topic, Kaggle and data-steward), and `bin/verify_blueprint_audit.py` (audit-log verify and prune).
+Helper scripts live in `bin/` and are invoked by the skills; they are not user commands. User-visible ones referenced above:
+
+- `bin/check_iteration_scope.py` (iteration and rework scope checks)
+- `bin/fortify_metric_stats.py` (fortify noise model)
+- `bin/fence_untrusted.py` (external content and derived handoffs in verify, topic, Kaggle and data-steward)
+- `bin/verify_blueprint_audit.py` (audit-log verify and prune)
 
 See also: [Research — topic, plan, judge](plan-and-review.md) · [Research — run, sweep, verify, fortify](run-and-verify.md) · [Research — retro, kaggle, setup](retro-kaggle-setup.md) · [Research — the experiment contract](experiment-contract.md) · [Research — workflow outputs](outputs.md) · [Research — workflows](workflows.md) · [Research — agents and integrations](agents-and-integrations.md) · [Research — troubleshooting](troubleshooting.md)

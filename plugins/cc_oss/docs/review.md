@@ -59,6 +59,9 @@ Scope-aware parallel review of a GitHub PR. Input is a PR number or a saved revi
 - The findings overview has an `Author` column listing all contributors to each deduplicated finding.
 - Reviewer names and finding authors show roles only, without execution-origin labels.
 - Terminal rejection reports `Not assessed` when no source review ran.
+
+How the verdict is decided:
+
 - Every candidate is validated before publication; only confirmed findings become automatic `/oss:resolve` items. Open concerns are kept in `review-validation.json`.
 - Minor changes include bounded, low-impact correctness, test and compatibility fixes with localized repair and verification.
 - Major revision requires evidenced material behavioral impact or substantial repair, even if a serious defect needs only a small patch.
@@ -126,7 +129,9 @@ Scope-aware parallel review of a GitHub PR. Input is a PR number or a saved revi
    - **Spawn effort.**
      - The sw-engineer architecture reviewer and the linked-issue analysis agent spawn at high effort: the agent's default is extra-high, and both only read and judge.
      - Challenger, performance, qa and verifier spawns keep their own defaults.
-5. **Consolidation** — the selected consolidator merges findings into a ranked report. A sw-engineer consolidator (code PRs) spawns on sonnet at high effort and is re-spawned once on opus at high effort if the publication gate (or, in a fill-gaps run, the carry check) rejects its report; doc-scribe and qa-specialist consolidators keep their defaults.
+5. **Consolidation** — the selected consolidator merges findings into a ranked report.
+   - A sw-engineer consolidator (code PRs) spawns on sonnet at high effort and is re-spawned once on opus at high effort if the publication gate (or, in a fill-gaps run, the carry check) rejects its report.
+   - Doc-scribe and qa-specialist consolidators keep their defaults.
 6. **`--reply`** — `oss:shepherd` drafts the contributor-facing comment from the consolidated report (written to `.temp/`; you post it).
 
 **Before the final follow-up gate**
@@ -196,7 +201,9 @@ Default `[blocking]` tag per finding category — judgment still required, not a
 - `LIGHT` — it stays off that path. Only a `LIGHT` fix may skip the performance and architecture dimensions.
 - Without codemap, or when impact cannot be traced, the tier is `FULL`. The challenger, Codex and the pinned qa-specialist run at either tier; the orchestrator never reviews code alone.
 
-**A missing package is closed, not documented.** When a reviewer needs to run a claim and the PR's declared dependency (for example a raised `pyproject.toml` floor) is absent or at the wrong version locally, the review unpacks the matching wheels into a run-local overlay directory and runs the targeted tests against it, instead of reporting "not installed".
+**A missing package is closed, not documented.**
+
+When a reviewer needs to run a claim and the PR's declared dependency (for example a raised `pyproject.toml` floor) is absent or at the wrong version locally, the review unpacks the matching wheels into a run-local overlay directory and runs the targeted tests against it, instead of reporting "not installed".
 
 - Only a package the base branch already declares qualifies, with the plain version range the PR gives it.
   - A package the PR newly adds is reported as a `new dependency` finding.
@@ -208,7 +215,10 @@ Default `[blocking]` tag per finding category — judgment still required, not a
 - Downloading the wheels and running the tests are separate commands, each behind its own permission prompt, so approving a download never approves running PR code.
 - The report's `Review Confidence` section records each overlay run (package, version, wheel, declaring `file:line`, fetch and run commands, result) or the concrete reason it could not run.
 
-**Fork PR execution.** If the scan reports risk `none` for the exact PR head, review shows the scan summary and runs needed checks without asking, in the guard's disposable copy with a cleared environment and no sandbox. Findings, unavailable scans or a head mismatch keep the question, which opens with one plain sentence on why the code is not treated as safe, with **Run in sandbox** first.
+**Fork PR execution.**
+
+- If the scan reports risk `none` for the exact PR head, review shows the scan summary and runs needed checks without asking, in the guard's disposable copy with a cleared environment and no sandbox.
+- Findings, unavailable scans or a head mismatch keep the question, which opens with one plain sentence on why the code is not treated as safe, with **Run in sandbox** first.
 
 **Output locations:**
 
@@ -227,9 +237,22 @@ Default `[blocking]` tag per finding category — judgment still required, not a
 | `--sandbox` | Enforce the sandbox for every run of fork-PR code: no unsandboxed run and no **Run without sandbox** option, no question while the scan's risk level is `none` or `borderline`, and a host without a sandbox reports an execution gap |
 | `--codemap` / `--no-codemap` | Require or disable codemap structural context; default is automatic when available |
 | `--full` | Run every dimension selected by scope instead of the default cap |
-| `--fill-gaps <report>` with `--roles "<a,b>"` and/or `--candidates "<ids>"` | Re-run only the named reviewer roles and candidate checks of a prior run whose PR head is unchanged; everything else is carried into a new run that must pass the publication gate. Unknown ids, a moved head, or a failing carried record stop with `! BLOCKED` |
-| `--worktree` | Opt-in. Review in an isolated git worktree (base: HEAD) so no dimension agent can mutate main sources. Run files and the report are written to the **checkout you started from**, not the snapshot. PR-review mode only (not `--reply`/direct-report). Leaked-worktree cleanup is offered only if creating the review worktree still fails after one retry. Approved IDs retire registered checkouts in place by locking them and detaching HEAD. To reclaim disk, review the files, run `git worktree unlock <path>`, then `git worktree remove <path>`. Leaving the review snapshot keeps its files |
+| `--fill-gaps <report>` with `--roles "<a,b>"` and/or `--candidates "<ids>"` | Re-run only the named reviewer roles and candidate checks of a prior run whose PR head is unchanged. More below. |
+| `--worktree` | Opt-in. Review in an isolated git worktree (base: HEAD) so no dimension agent can mutate main sources. More below. |
 | `--keep "<items>"` | Append quoted string to compaction contract's `preserve:` line — items survive auto-compact mid-run (advanced; long multi-agent sessions) |
+
+Details for the longer flags:
+
+- **`--fill-gaps`**
+  - Everything else is carried into a new run that must pass the publication gate.
+  - Unknown ids, a moved head, or a failing carried record stop with `! BLOCKED`.
+- **`--worktree`**
+  - Run files and the report are written to the **checkout you started from**, not the snapshot.
+  - PR-review mode only (not `--reply`/direct-report).
+  - Leaked-worktree cleanup is offered only if creating the review worktree still fails after one retry.
+  - Approved IDs retire registered checkouts in place by locking them and detaching HEAD.
+  - To reclaim disk, review the files, run `git worktree unlock <path>`, then `git worktree remove <path>`.
+  - Leaving the review snapshot keeps its files.
 
 ```text
 ! BREAKING — `--semble` is gone from `/oss:review`. The semble semantic-search companion is no longer consulted by any review agent; passing the flag now trips the unknown-flag prompt. Measured on the blast-radius benchmark, semble lost to both the plain and codemap arms on cost, input tokens, and recall, so the companion carried cost without evidence of value.

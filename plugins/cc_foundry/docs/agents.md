@@ -64,7 +64,11 @@ Working tree and isolation:
 | **Model** | `opus` |
 | **Auto-invokes when (MAYBE)** | architecture questions involving 3+ components; "how should I structure this", "ADR for", "migration plan for". Not for simple design questions. |
 
-**Not for**: implementation code (`foundry:sw-engineer`), release management (`oss:shepherd`), perf profiling or DataLoader throughput tuning (`foundry:perf-optimizer`).
+**Not for**:
+
+- implementation code (`foundry:sw-engineer`)
+- release management (`oss:shepherd`)
+- perf profiling or DataLoader throughput tuning (`foundry:perf-optimizer`)
 
 Behaviour:
 
@@ -85,7 +89,12 @@ Behaviour:
 | **Model** | `sonnet` |
 | **Auto-invokes when** | user asks to write tests, assess coverage, define test strategy; "write tests for", "add unit tests", "test coverage for". |
 
-**Not for**: linting, type checking, annotation fixes (`foundry:linting-expert`), production implementation (`foundry:sw-engineer`), slow test suite profiling (`foundry:perf-optimizer`), testing private/internal methods or mocking internals **by default** — opt-in only when the caller explicitly asks, or when a bug is unreachable through any public path.
+**Not for**:
+
+- linting, type checking, annotation fixes (`foundry:linting-expert`)
+- production implementation (`foundry:sw-engineer`)
+- slow test suite profiling (`foundry:perf-optimizer`)
+- testing private/internal methods or mocking internals **by default** — opt-in only when the caller explicitly asks, or when a bug is unreachable through any public path
 
 Behaviour:
 
@@ -106,7 +115,12 @@ Behaviour:
 | **Model** | `sonnet` (effort: medium) |
 | **Auto-invokes when** | after code edits when user asks "is this clean", "any lint issues", "check formatting", "check types"; lint or type errors visible in output. |
 
-**Not for**: CI pipeline structure or runner strategy (`oss:cicd-steward`), test logic (`foundry:qa-specialist`), implementation beyond annotation/style (`foundry:sw-engineer`), docstrings or API reference (`foundry:doc-scribe`).
+**Not for**:
+
+- CI pipeline structure or runner strategy (`oss:cicd-steward`)
+- test logic (`foundry:qa-specialist`)
+- implementation beyond annotation/style (`foundry:sw-engineer`)
+- docstrings or API reference (`foundry:doc-scribe`)
 
 Always downstream of `foundry:sw-engineer` — never lints unimplemented code.
 
@@ -127,7 +141,13 @@ Modes and scope:
 | **Model** | `opus` |
 | **Auto-invokes when** | user asks to profile, benchmark, optimize Python/ML workload; mentions slow training, GPU underutilization, DataLoader bottleneck; phrases: "why is this slow", "profile this", "optimize training speed". Not for general code changes (`foundry:sw-engineer`). |
 
-**Not for**: general refactoring (`foundry:sw-engineer`), architectural redesign (`foundry:solution-architect`), DataLoader correctness or reproducibility audits (`research:data-steward` — requires `research` plugin), doc writing (`foundry:doc-scribe`), annotation fixes (`foundry:linting-expert`).
+**Not for**:
+
+- general refactoring (`foundry:sw-engineer`)
+- architectural redesign (`foundry:solution-architect`)
+- DataLoader correctness or reproducibility audits (`research:data-steward` — requires `research` plugin)
+- doc writing (`foundry:doc-scribe`)
+- annotation fixes (`foundry:linting-expert`)
 
 Behaviour:
 
@@ -148,7 +168,14 @@ Behaviour:
 | **Model** | `sonnet` |
 | **Auto-invokes when** | user asks for documentation; "write docs for", "add docstrings to", "update the README", "document this function". |
 
-**Not for**: independent CHANGELOG entries or release notes (`oss:shepherd` for lifecycle/format decisions, `/oss:release` for automated generation), linting code examples (`foundry:linting-expert`), implementation (`foundry:sw-engineer`), outward-facing narrative artifacts — blog posts, talk slides, social threads (`foundry:creator`). Mechanical CHANGELOG/contributor cross-checks delegated by `/oss:release` remain in scope under the caller's guards; towncrier/commitizen direct CHANGELOG edits route to `oss:shepherd` (requires `oss` plugin).
+**Not for**:
+
+- independent CHANGELOG entries or release notes (`oss:shepherd` for lifecycle/format decisions, `/oss:release` for automated generation)
+- linting code examples (`foundry:linting-expert`)
+- implementation (`foundry:sw-engineer`)
+- outward-facing narrative artifacts — blog posts, talk slides, social threads (`foundry:creator`)
+
+Mechanical CHANGELOG/contributor cross-checks delegated by `/oss:release` remain in scope under the caller's guards; towncrier/commitizen direct CHANGELOG edits route to `oss:shepherd` (requires `oss` plugin).
 
 Behaviour:
 
@@ -168,7 +195,13 @@ Behaviour:
 | **Model** | `sonnet` |
 | **Auto-invokes when** | user asks about library docs, external API, URL content; "what does X docs say", "look up", "find the docs for", "latest version of"; user pastes URL + asks question about it. |
 
-**Not for**: local code analysis — local code reading with a fix request or implementation (`foundry:sw-engineer`), read-only impact questions (general-purpose); ML paper analysis (`research:scientist`), README/docstring writing (`foundry:doc-scribe`), dependency upgrade lifecycle decisions (`oss:shepherd`), perf profiling or benchmarking recommendations (`foundry:perf-optimizer`).
+**Not for**:
+
+- local code analysis — local code reading with a fix request or implementation (`foundry:sw-engineer`), read-only impact questions (general-purpose)
+- ML paper analysis (`research:scientist`)
+- README/docstring writing (`foundry:doc-scribe`)
+- dependency upgrade lifecycle decisions (`oss:shepherd`)
+- perf profiling or benchmarking recommendations (`foundry:perf-optimizer`)
 
 Scope notes:
 
@@ -213,7 +246,8 @@ How it reviews:
 Defaults and Codex:
 
 - Read-only — never writes or edits files. Runs by default in all `/develop:*` skills and `/oss:review` — skip with `--no-challenge`.
-- When `bridge@borda-ai-rig` is installed and enabled, challenger calls the read-only Codex adversarial review track for the same target and aggregates its findings. Pass `--no-codex` to skip. An absent or disabled bridge is surfaced rather than silently falling back.
+- When `bridge@borda-ai-rig` is installed and enabled, challenger calls the read-only Codex adversarial review track for the same target and aggregates its findings. Pass `--no-codex` to skip.
+- An absent or disabled bridge is surfaced rather than silently falling back.
 
 Inside review → fix loops:
 
@@ -261,7 +295,12 @@ How it works:
 - Reads approved outline file (`.plans/content/<slug>-outline.md`) from `/foundry:create`.
 - Applies four-beat story arc (Problem→Journey→Insight→Action) calibrated to target audience level.
 
-**Not for**: in-code documentation, docstrings, API references (`foundry:doc-scribe`), release notes/changelogs (`oss:shepherd` — requires `oss` plugin), structured reference content — FAQs, comparison tables (redirect to `foundry:doc-scribe`), media processing of existing files (run `ffmpeg`, Whisper or `yt-dlp` directly).
+**Not for**:
+
+- in-code documentation, docstrings, API references (`foundry:doc-scribe`)
+- release notes/changelogs (`oss:shepherd` — requires `oss` plugin)
+- structured reference content — FAQs, comparison tables (redirect to `foundry:doc-scribe`)
+- media processing of existing files (run `ffmpeg`, Whisper or `yt-dlp` directly)
 
 Two-phase system:
 

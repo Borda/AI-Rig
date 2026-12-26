@@ -39,4 +39,10 @@ Run-directory naming, PR promotion and confidence bands are in [Artifacts and ga
 
 ## Sync, cleanup and policy
 
-Codex probe statuses, sync paths and sequence, profile and rule migration, teardown, non-transactional behavior, managed global-instruction mechanics and project-policy notes are in [Direct install versus repository sync](README.md#-direct-install-versus-repository-sync), [Codemap-py structural context](README.md#-codemap-py-structural-context) and [Managed global instructions](README.md#managed-global-instructions).
+The user guide holds these topics:
+
+| Guide section                                                                             | Topics                                                                                                          |
+| ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| [Direct install versus repository sync](README.md#-direct-install-versus-repository-sync) | Sync paths and sequence, profile and rule migration, teardown, non-transactional behavior, project-policy notes |
+| [Codemap-py structural context](README.md#-codemap-py-structural-context)                 | Codex probe statuses                                                                                            |
+| [Managed global instructions](README.md#managed-global-instructions)                      | Managed global-instruction mechanics                                                                            |

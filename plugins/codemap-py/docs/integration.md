@@ -45,7 +45,8 @@ Consumer integrations treat Codemap as optional structural context:
 ### Integration modes
 
 - `audit` is the bounded read-only route.
-  - It reports observed provider and consumer versions, managed blocks, index identity, runtime-scoped logs, usage, findings, bounded provider content identity, same-version content drift, and an explicit `session_catalog: unobservable` state when the native listing has no session provenance.
+  - It reports observed provider and consumer versions, managed blocks, index identity, runtime-scoped logs, usage and findings.
+  - It also reports bounded provider content identity, same-version content drift, and an explicit `session_catalog: unobservable` state when the native listing has no session provenance.
 - `plan` writes an inspectable candidate and SHA-256.
 - `apply` changes only an approved managed block in checked-in consumer source.
 - `sync` installs only an approved local candidate or immutable release through the native runtime CLI.

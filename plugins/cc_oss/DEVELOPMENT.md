@@ -37,11 +37,18 @@ Anything a user needs to run oss is on a docs page. Edit it there, never here.
 
 Code review reports include the full reviewed PR commit SHA and distinguish source judgment from verification readiness; historical abbreviated identities remain explicitly unavailable as full SHAs.
 
+### Challenge loops
+
 Independent challenge loops show the cumulative old/new table once after each newly validated challenge, before fixes or another review. Pending reviews and unrelated status updates do not repeat it; final handoffs retain their canonical Results table. Each open finding needs a recorded fix, escalation, or justified deferral; chat table timing has no machine-readable delivery receipt.
 
 Adversarial workflow reviews include unchanged downstream consumers and the next ordinary user action, checking whether local success establishes the promised outcome and recording untested handoffs.
 
-- Each round challenges and collects findings, reports the cumulative old/new table, resolves feasible authorized findings, escalates unfixable `security`/`critical`/`high` findings, then repeats until clean, plateau/non-convergence or an eligible early stop (only low and nit findings open; outcome `converged-no-medium`, never clean), subject to authority, evidence, recurrence, stricter caller budgets and the default 4-round budget (not applied to an until-clean or resolve-all request).
+- Each round:
+  - challenges and collects findings;
+  - reports the cumulative old/new table;
+  - resolves feasible authorized findings;
+  - escalates unfixable `security`/`critical`/`high` findings.
+- Rounds then repeat until clean, plateau/non-convergence or an eligible early stop (only low and nit findings open; outcome `converged-no-medium`, never clean), subject to authority, evidence, recurrence, stricter caller budgets and the default 4-round budget (not applied to an until-clean or resolve-all request).
 - The table is `Iteration | Security | Critical | High | Medium | Low | Nits | Weighted score`; open and fixed-pending-verification signatures split into old and new, while verified-fixed and rejected findings stay excluded.
 - Security and critical have separate columns; score weights remain `20/10/6/4/2/1`.
 - Empty rounds print no progress table.
@@ -49,6 +56,8 @@ Adversarial workflow reviews include unchanged downstream consumers and the next
 - Before the baseline review of a diff the parent or its resolver wrote, the author records an attestation (invariant, sibling routes, consumer, failing-before/passing-after check) and fixes the gaps it exposes; the reviewer never sees it and it never counts toward scoring.
 - Each round's cost lands in an advisory `loop-metrics.jsonl`.
 - Codemap: later query blocks reload saved gate choices and pass a stale-data freeze to nested query helpers and retries.
+
+### Codemap reuse
 
 Review prompts require fresh, successful, matching answers before skipping duplicate structural retrieval, retain each batch child's metadata, and distinguish static test/mock links from measured coverage. Source and test-quality review remains required.
 
@@ -76,7 +85,9 @@ Resolve's caller-context pre-loop groups selected items by canonical module: one
 
 ## Report templates and contributor credits
 
-Release drafts, remediation, review, and vitality reports use short descriptive fields with writing guidance in separate notes; finished output replaces those fields and omits template instructions. Bound metadata variables, verdicts, and score formulas retain their existing formats.
+Release drafts, remediation, review, and vitality reports use short descriptive fields with writing guidance in separate notes; finished output replaces those fields and omits template instructions.
+
+Bound metadata variables, verdicts, and score formulas retain their existing formats.
 
 - Paginated commit-associated PR discovery covers maintenance branches independently of the default-branch list; failed association reads remain coverage gaps.
 - Individual contribution/profile steps apply only to humans; bots share one automated-contributions line in both inline and delegated release flows.
@@ -85,7 +96,10 @@ Release drafts, remediation, review, and vitality reports use short descriptive 
 
 The pipeline, acceptance gate, flags, impact depth and dependency overlay are described on [docs/review.md](docs/review.md). Notes the page does not carry:
 
-- **Overlay routing is read from the whole base branch.** A package name from the PR body or code never qualifies for the overlay. The review searches every base-branch file for index settings first, and a hit it has not parsed, such as `UV_INDEX_URL` set only in a CI workflow or a Dockerfile, counts as undetermined routing, so the name keeps the gap `non-default index dependency <name>`.
+- **Overlay routing is read from the whole base branch.**
+  - A package name from the PR body or code never qualifies for the overlay.
+  - The review searches every base-branch file for index settings first.
+  - A hit it has not parsed, such as `UV_INDEX_URL` set only in a CI workflow or a Dockerfile, counts as undetermined routing, so the name keeps the gap `non-default index dependency <name>`.
   - Index routing also comes from your `uv`/pip configuration files, which are read even when the environment has no pip.
   - Any `UV_*` environment variable outside a short allowed set keeps the gap too.
 - **Existing-report guard:** right after the PR snapshot in Step 0 — before codemap gates, worktree entry, or CI checks — `/oss:review` checks whether a report for this PR is already on disk.
@@ -114,11 +128,17 @@ The run's phases, selection gate, dispatch choices, tests, push handling and gua
   - The findings table and item-selection question run as a single stream with no agent beside them (a conflict agent running there once made the required table fail to land).
   - The merge is committed and collected before the Codex route and implementation start.
   - Resolution still waits for the intelligence subagent, because deciding whose intent wins a conflict uses the contribution motivation that subagent synthesizes from the review thread.
-- **Bridge items.** Medium- and high-effort single-file items use `bridge:implement`, and Git-derived changed paths must match each reply before per-item records. An explicit `bridge:implement` override uses the same Skill route; other explicit agents use the specialist phases. Dirty or non-medium bridge items use the change-to-specialist table.
+- **Bridge items.**
+  - Medium- and high-effort single-file items use `bridge:implement`, and Git-derived changed paths must match each reply before per-item records.
+  - An explicit `bridge:implement` override uses the same Skill route; other explicit agents use the specialist phases.
+  - Dirty or non-medium bridge items use the change-to-specialist table.
 - **Challenge phase.**
   - The confirmation is dropped first, and the full check runs, when the PR head differs from the head the review recorded or the verifier's file is gone.
   - An item still uncertain after one retry is put to the agent type that raised it, once, before any default applies; that answer counts only when it cites the code.
-- **Resolution ledger.** `fixed` needs an implementation record, not just an accepted challenge. A later `/oss:review` of the PR passes `resolution.jsonl` to its reviewers: confirm earlier fixes at the new head, re-check rejected findings there, and list any rejected finding left out of the new report. Each entry carries the finding title, location, commit and reason.
+- **Resolution ledger.**
+  - `fixed` needs an implementation record, not just an accepted challenge.
+  - A later `/oss:review` of the PR passes `resolution.jsonl` to its reviewers: confirm earlier fixes at the new head, re-check rejected findings there, and list any rejected finding left out of the new report.
+  - Each entry carries the finding title, location, commit and reason.
 - **Grouping tiebreaks.** A **file-ownership** tiebreak (rank: `linting-expert < doc-scribe < qa-specialist < perf-optimizer < sw-engineer < solution-architect`) reassigns every item touching a contested file to its single highest-ranked owner.
   - The soft **import-coupling** merge uses codemap forward `deps` — a module's own imports, so recall isn't truncated by the caller-list cap.
   - The codemap maps are built once, concurrently with the read-only challenge phase, so grouping adds ~0 wall-clock.
@@ -204,11 +224,21 @@ Modes, flags, finding scope, waived changes, `--append` and publication safety a
 
 ### Notes publication
 
-Plain `notes` and `notes --append` freeze both range endpoints at Gather. A valid saved marker must lie within the completed plain range; append starts at that marker and ends at frozen HEAD.
+Plain `notes` and `notes --append` freeze both range endpoints at Gather.
 
-- The marker helper and publisher require the frozen range start, check it against the live saved marker or selected release tag, use the unique HEAD root when neither exists, and recheck that baseline before marker replacement; the skill checks whether the draft actually covers the interval. An ambiguous root history requires an explicit selected base.
+A valid saved marker must lie within the completed plain range; append starts at that marker and ends at frozen HEAD.
+
+- The marker helper and publisher:
+  - require the frozen range start;
+  - check it against the live saved marker or selected release tag;
+  - use the unique HEAD root when neither exists;
+  - recheck that baseline before marker replacement.
+- The skill checks whether the draft actually covers the interval.
+- An ambiguous root history requires an explicit selected base.
 - Both modes edit candidate copies of DRAFT.md, the resolved changelog, provenance, and the completed-range marker; selected plain date-stamped summary/migration outputs or append SUMMARY.md/MIGRATION.md also enter the candidate.
-- A per-branch journal resumes an interrupted multi-file promotion; the stage retains exact original bytes, and every inventoried live path must still match its staged preimage or completed candidate, including paths with no planned edit. Unknown live edits block recovery instead of being overwritten, including an edit to an already promoted file before or after marker replacement.
+- A per-branch journal resumes an interrupted multi-file promotion.
+  - The stage retains exact original bytes, and every inventoried live path must still match its staged preimage or completed candidate, including paths with no planned edit.
+  - Unknown live edits block recovery instead of being overwritten, including an edit to an already promoted file before or after marker replacement.
 - The final cross-artifact truth gate may correct a stale claim in DRAFT.md's Summary or standalone SUMMARY.md when source evidence supports it; Summary prose has no patch-id provenance anchor.
 - On POSIX, publication syncs staged candidates and originals before the journal, then syncs each live replacement before proceeding; the journal is removed only after all live bytes and directories are synced.
   - A sync error stops further promotion; an error syncing the final journal removal may leave the journal absent in the live view or restored after a crash.
@@ -304,17 +334,59 @@ The hook summary in [docs/configuration.md](docs/configuration.md) lists each ho
 | Hook | Event | Behaviour |
 | -- | -- | -- |
 | `agent-router.js` | `PreToolUse` (`Agent`) | Reroutes `Agent()` calls when the requested agent is not installed: exact match → semantic match → `general-purpose`. |
-| `sentinel-read-allow.js` | (decision module, no longer registered as a hook of its own; called by `allow-dispatch.js` in rank order) | Auto-allows the pre-canned TMPDIR sentinel-read and `$(date +FMT)` idioms inside read-only commands, so skill bash blocks stop raising "Contains expansion" prompts. Everything else falls through to normal checks. Whole-line `# …` comments inside a block are skipped rather than blocking it, and `..` is matched as a path component so ellipsis and version ranges are not mistaken for traversal. |
-| `blueprint-allow.js` | (decision module, no longer registered as a hook of its own; called by `allow-dispatch.js` in rank order) | Byte-identical copy of the cc_foundry canonical (propagated via `propagate_shared.py`); normalizes the command, hashes it, and exact-matches it against this plugin's committed `blueprint-manifest.json`, so verbatim bash shipped in its own skills runs without a prompt. Any deviation from the blueprint text misses and falls through to a normal prompt. |
-| `allow-dispatch.js` | `PreToolUse` (`Bash`) | Byte-identical copy of the cc_foundry canonical (propagated via `propagate_shared.py`); the only registered Bash auto-allow hook. Calls `blueprint-allow.js` then `sentinel-read-allow.js` as libraries, emits the first allow, and appends one audit record naming the effective verdict and both modules' own verdicts. Exits 0 on every path: an allow-only hook that crashes grants nothing and the call falls back to normal permission handling. |
-| `audit-close.js` | `PostToolUse`, `PostToolUseFailure` (`Bash`), `SessionStart`, `SessionEnd` | Byte-identical copy of the cc_foundry canonical (propagated via `propagate_shared.py`); appends one record observing that a Bash call completed, and one per session boundary. Writes nothing to stdout on any event. Every installed plugin writes its own rows with nothing coordinating them. |
-| `lib/audit-log.js` | (shared module, not a hook) | Byte-identical copy of the cc_foundry canonical (propagated via `propagate_shared.py`); the shared record writer behind the two hooks above. Append-only — no lock, marker, state directory or deletion path — and never throws, so a logging failure cannot change a permission decision. `RIG_AUDIT=0` disables writing only. |
-| `write-guard.js` | `PreToolUse` (`Edit`, `Write`, `NotebookEdit`) | Byte-identical copy of the cc_foundry canonical (propagated via `propagate_shared.py`); grants nothing — forces a confirmation on writes to untracked files in the protected set (`CLAUDE.md`/`AGENTS.md`, `.claude/settings*.json`, `.pre-commit-config.yaml`, `pyproject.toml`); a tracked protected file never asks, since every write to it is diffable and revertible, and a protected file the session created asks once on creation, then passes for that session. Source, tests, `.github/**`, `CHANGELOG.md` and lockfiles are deliberately unprotected; everything else is silent passthrough. |
-| `stale-plugin-check.js` | `SessionStart` | Byte-identical copy of the cc_foundry canonical (propagated via `propagate_shared.py`); when this session still runs a replaced oss version (the loaded root carries `.orphaned_at` or is no longer the installed path), shows the user a warning naming oss with its loaded and installed versions and the restart step (`exit, then claude --resume <session_id>`), and tells the model not to run oss workflows on the stale copy until the user chooses, through `AskUserQuestion`, to restart or continue — once per session and version: after that ask, a compact/clear warning drops it (a first detection at compact/clear still asks). Silent when current or outside the plugin cache; never blocks. |
-| `enforce-review-header.js` | `PreToolUse` (`AskUserQuestion`), `PostToolUse` (`AskUserQuestion`), `Stop` | Blocks only the owning workflow follow-up until its report exists and the follow-up call's first question text is a short plain summary (report path, `Title`, `Outcome`/`Verdict`; at most 1,500 characters, no table); option descriptions and previews never supply it, and a reply-text table before the call does not count. Diagnostic/recovery questions remain available; unreadable delivery evidence is not success. On Stop: keeps a turn going once per report when its final reply (the text after the turn's last tool call) lacks the full header table; a shown follow-up does not satisfy it. |
-| `enforce-analyse-header.js` | `PreToolUse` (`AskUserQuestion`), `PostToolUse` (`AskUserQuestion`), `Stop` | Blocks only the owning workflow follow-up until its report exists and the follow-up call's first question text is a short plain summary (report path, `Title`, `Outcome`/`Verdict`; at most 1,500 characters, no table); option descriptions and previews never supply it, and a reply-text table before the call does not count. Diagnostic/recovery questions remain available; unreadable delivery evidence is not success. On Stop: keeps a turn going once per report when its final reply (the text after the turn's last tool call) lacks the full header table; a shown follow-up does not satisfy it. |
-| `enforce-resolve-table.js` | `PreToolUse` (`AskUserQuestion`) | Blocks the resolve bulk picker until Q1 lists every pending id as a plain item line, or top items, exact pending counts by type and the complete `action-items-table.md` file past the 1,500-character question budget. Closed items are named by count. Options carry labels and one-line descriptions with no preview by default; identical optional previews are denied and distinct plain comparisons stay within 2000 characters / 12 rendered lines (wrapping at 86 characters), with no table or HTML. The skill saves the full headed table before the call and prints it once as the last text of the reply message that issues the picker, without an answer-time or denied-retry reprint. Other questions pass; missing or malformed items files fail open; the hook never reads the transcript. |
+| `sentinel-read-allow.js` | (decision module, no longer registered as a hook of its own; called by `allow-dispatch.js` in rank order) | Auto-allows the pre-canned TMPDIR sentinel-read and `$(date +FMT)` idioms inside read-only commands, so skill bash blocks stop raising "Contains expansion" prompts. More below. |
+| `blueprint-allow.js` | (decision module, no longer registered as a hook of its own; called by `allow-dispatch.js` in rank order) | Byte-identical copy of the cc_foundry canonical (propagated via `propagate_shared.py`). More below. |
+| `allow-dispatch.js` | `PreToolUse` (`Bash`) | Byte-identical copy of the cc_foundry canonical (propagated via `propagate_shared.py`); the only registered Bash auto-allow hook. More below. |
+| `audit-close.js` | `PostToolUse`, `PostToolUseFailure` (`Bash`), `SessionStart`, `SessionEnd` | Byte-identical copy of the cc_foundry canonical (propagated via `propagate_shared.py`). More below. |
+| `lib/audit-log.js` | (shared module, not a hook) | Byte-identical copy of the cc_foundry canonical (propagated via `propagate_shared.py`). More below. |
+| `write-guard.js` | `PreToolUse` (`Edit`, `Write`, `NotebookEdit`) | Byte-identical copy of the cc_foundry canonical (propagated via `propagate_shared.py`); grants nothing — forces a confirmation on writes to untracked files in the protected set (`CLAUDE.md`/`AGENTS.md`, `.claude/settings*.json`, `.pre-commit-config.yaml`, `pyproject.toml`). More below. |
+| `stale-plugin-check.js` | `SessionStart` | Byte-identical copy of the cc_foundry canonical (propagated via `propagate_shared.py`). More below. |
+| `enforce-review-header.js` | `PreToolUse` (`AskUserQuestion`), `PostToolUse` (`AskUserQuestion`), `Stop` | Blocks only the owning workflow follow-up until its report exists and the follow-up call's first question text is a short plain summary (report path, `Title`, `Outcome`/`Verdict`; at most 1,500 characters, no table). More below. |
+| `enforce-analyse-header.js` | `PreToolUse` (`AskUserQuestion`), `PostToolUse` (`AskUserQuestion`), `Stop` | Blocks only the owning workflow follow-up until its report exists and the follow-up call's first question text is a short plain summary (report path, `Title`, `Outcome`/`Verdict`; at most 1,500 characters, no table). More below. |
+| `enforce-resolve-table.js` | `PreToolUse` (`AskUserQuestion`) | Blocks the resolve bulk picker until Q1 lists every pending id as a plain item line, or top items, exact pending counts by type and the complete `action-items-table.md` file past the 1,500-character question budget. More below. |
 | `report-header-table.js` | Shared local module | Shared local module: matches workflow-specific questions and current report headers; at question time checks only the call's first question text for the report path and the `Title` and `Outcome`/`Verdict` values within 1,500 characters; at Stop only the final reply after the turn's last tool call counts for the full header table. |
+
+Details for the longer rows:
+
+- **`sentinel-read-allow.js`**
+  - Everything else falls through to normal checks.
+  - Whole-line `# …` comments inside a block are skipped rather than blocking it, and `..` is matched as a path component so ellipsis and version ranges are not mistaken for traversal.
+- **`blueprint-allow.js`**
+  - Normalizes the command, hashes it, and exact-matches it against this plugin's committed `blueprint-manifest.json`, so verbatim bash shipped in its own skills runs without a prompt.
+  - Any deviation from the blueprint text misses and falls through to a normal prompt.
+- **`allow-dispatch.js`**
+  - Calls `blueprint-allow.js` then `sentinel-read-allow.js` as libraries, emits the first allow, and appends one audit record naming the effective verdict and both modules' own verdicts.
+  - Exits 0 on every path: an allow-only hook that crashes grants nothing and the call falls back to normal permission handling.
+- **`audit-close.js`**
+  - Appends one record observing that a Bash call completed, and one per session boundary.
+  - Writes nothing to stdout on any event.
+  - Every installed plugin writes its own rows with nothing coordinating them.
+- **`lib/audit-log.js`**
+  - The shared record writer behind the two hooks above.
+  - Append-only — no lock, marker, state directory or deletion path — and never throws, so a logging failure cannot change a permission decision.
+  - `RIG_AUDIT=0` disables writing only.
+- **`write-guard.js`**
+  - A tracked protected file never asks, since every write to it is diffable and revertible.
+  - A protected file the session created asks once on creation, then passes for that session.
+  - Source, tests, `.github/**`, `CHANGELOG.md` and lockfiles are deliberately unprotected.
+  - Everything else is silent passthrough.
+- **`stale-plugin-check.js`**
+  - When this session still runs a replaced oss version (the loaded root carries `.orphaned_at` or is no longer the installed path), shows the user a warning naming oss with its loaded and installed versions and the restart step (`exit, then claude --resume <session_id>`).
+  - Tells the model not to run oss workflows on the stale copy until the user chooses, through `AskUserQuestion`, to restart or continue — once per session and version: after that ask, a compact/clear warning drops it (a first detection at compact/clear still asks).
+  - Silent when current or outside the plugin cache; never blocks.
+- **`enforce-review-header.js`**
+  - Option descriptions and previews never supply that summary, and a reply-text table before the call does not count.
+  - Diagnostic/recovery questions remain available; unreadable delivery evidence is not success.
+  - On Stop: keeps a turn going once per report when its final reply (the text after the turn's last tool call) lacks the full header table; a shown follow-up does not satisfy it.
+- **`enforce-analyse-header.js`**
+  - Option descriptions and previews never supply that summary, and a reply-text table before the call does not count.
+  - Diagnostic/recovery questions remain available; unreadable delivery evidence is not success.
+  - On Stop: keeps a turn going once per report when its final reply (the text after the turn's last tool call) lacks the full header table; a shown follow-up does not satisfy it.
+- **`enforce-resolve-table.js`**
+  - Closed items are named by count.
+  - Options carry labels and one-line descriptions with no preview by default; identical optional previews are denied and distinct plain comparisons stay within 2000 characters / 12 rendered lines (wrapping at 86 characters), with no table or HTML.
+  - The skill saves the full headed table before the call and prints it once as the last text of the reply message that issues the picker, without an answer-time or denied-retry reprint.
+  - Other questions pass; missing or malformed items files fail open; the hook never reads the transcript.
 
 ## Bin helper inventory
 
@@ -334,11 +406,11 @@ These helpers are installed workflow support and maintainer surfaces, not additi
 | `check_agent.py` | Probe whether a plugin agent is installed. |
 | `check_bridge.py` | Report whether the Claude-Codex bridge plugin is installed and enabled (`true`/`false`, or `--status` for `available`, `disabled`, `absent`). |
 | `check_oss_pr_signals.py` | Collect read-only OSS signals from a pull-request diff; secret matches print `path:line: kind` only, never the value, and a `--latest-tag` starting with `-` exits 1. |
-| `gh_batch_query.py` | Batch per-item GitHub lookups into a few GraphQL requests: `commit-prs` maps a Git range to its merged PRs (resumable with `--offset-file`; `--exclude-file` drops commits already shipped off-branch), `pr-files` lists the changed files of several PRs. |
+| `gh_batch_query.py` | Batch per-item GitHub lookups into a few GraphQL requests. More below. |
 | `fetch_pr_intel.py` | Fetch a PR's conversation comments, reviews, inline comments (with resolved-thread flag), commits and linked issues into one deduplicated `pr-intel-raw.jsonl`; `/oss:resolve` Step 3b reads it instead of running the fetch commands through a model. |
 | `classify_breaking.py` | Label changed public symbols as Breaking or internal. |
 | `classify_pr_scope.py` | Classify a pull request as CHORE, FIX, REFACTOR, FEATURE, or MIXED. |
-| `codemap_batch.py` | Run the per-module codemap supplement queries of `/oss:review`: `supplement qa\|docs` checks that the structural-context record belongs to the reviewed head, sends one `codemap-py` batch against that record's index (retrying each unanswered query alone under `--timeout 5`) and prints the text for the caller to append, for the modules the stage does not yet hold a complete section of, so a resume after a cut append recovers exactly the lost modules. `build` only prints the request JSON and runs no query; `render --fallback` reruns each unanswered query as its own `codemap-py` call that drops `--index` and `--root`, so it answers from the index of the checkout it runs in. Neither has the head, index or root checks: use them only where that checkout is the code being described. |
+| `codemap_batch.py` | Run the per-module codemap supplement queries of `/oss:review`. More below. |
 | `codemap_cache.py` | Materialize review-to-resolve codemap pre-flight cache artifacts. |
 | `detect_codemap.py` | Detect codemap availability, index presence, and currency. |
 | `detect_thread_type.py` | Detect GitHub thread type and report drift. |
@@ -351,6 +423,17 @@ These helpers are installed workflow support and maintainer surfaces, not additi
 | `resolve_centrality.py` | Convert codemap centrality output into a worktree resolver map. |
 | `search_downstream_consumers.py` | Find GitHub repositories importing changed symbols. |
 | `vitality_extract.py` | Extract the per-axis metrics one vitality scoring group needs from the JSONL file. |
+
+Details for the longer rows:
+
+- **`gh_batch_query.py`**
+  - `commit-prs` maps a Git range to its merged PRs (resumable with `--offset-file`; `--exclude-file` drops commits already shipped off-branch).
+  - `pr-files` lists the changed files of several PRs.
+- **`codemap_batch.py`**
+  - `supplement qa|docs` checks that the structural-context record belongs to the reviewed head, sends one `codemap-py` batch against that record's index (retrying each unanswered query alone under `--timeout 5`) and prints the text for the caller to append, for the modules the stage does not yet hold a complete section of, so a resume after a cut append recovers exactly the lost modules.
+  - `build` only prints the request JSON and runs no query.
+  - `render --fallback` reruns each unanswered query as its own `codemap-py` call that drops `--index` and `--root`, so it answers from the index of the checkout it runs in.
+  - Neither has the head, index or root checks: use them only where that checkout is the code being described.
 
 #### Review, resolve, and argument helpers
 
@@ -365,14 +448,14 @@ These helpers are installed workflow support and maintainer surfaces, not additi
 | `commit_action_item.py` | Stage and commit one resolve action item or group with its built or supplied message. |
 | `commit_all_items.py` | Create a bulk commit summarizing resolved review items. |
 | `commit_lint_fixes.py` | Stage tracked lint changes and create the lint-fix commit. |
-| `derive_fork_remote.py` | Ensure the contributor's fork remote exists, then report the pending push scope. A remote is accepted only when every address it pushes to is the PR head's repository; HTTPS and SSH forms are equal, and a refusal names both repositories. Remote and ref names are validated; `--fork-repo` names a fork whose repository name differs from origin's, and `--cross-repo true` marks a PR from a fork. |
+| `derive_fork_remote.py` | Ensure the contributor's fork remote exists, then report the pending push scope. More below. |
 | `fetch_alert_context.py` | Write a review item and its linked CodeQL alert, fenced as untrusted data, into a no-network Codex brief. |
 | `fill_gaps_scope.py` | Check a `/oss:review --fill-gaps` selection (its carried records and rows must pass the publication gate, producer row rules included), plan the run, verify the carried records survived, and tell `/oss:resolve` triage which targeted rerun is admissible. |
 | `find_review_report.py` | Enforce the `/oss:review` reject gate before `/oss:resolve` starts fixing a PR; `/oss:review` also runs it on its own publication. Rejections name the broken rule; `--assess` grades every gap as critical or degraded and reports whether the PR head moved, for resolve's intake triage. |
 | `git_state_snapshot.py` | Print branch, HEAD, upstream, base merge-base, status lists, remotes and worktrees as one JSON. |
 | `heal_git_artifacts.py` | Reclaim stale resolve locks and leftover git worktrees; unregistered dirs only with `--include-orphans`, symlinks never followed, `*` prefix rejected. |
 | `append_resolution.py` | Report what resolve did with each review finding back to the review's `resolution.jsonl`. |
-| `merge_action_items.py` | Fold review findings into resolve's action items without renumbering; inherit review detail for duplicates. Root-cause-merged `merged_into` rows add no item: the survivor lists `merged_finding_ids`, appends each row's text and keeps the group's highest severity and strongest report routing. GitHub items at any group location match the survivor. Unresolved targets keep their own items with `⚠` stderr warnings relayed to the user; summary JSON includes `folded` and `fold_orphans`. `--accept-degraded` admits a report the user chose to proceed with at intake triage, only when it has no critical gap. `--report-file` + `--impl-dir` pick the findings file (beside the report, else the parsed copy with ids minted), `--persist-findings` records its path, `--intake-accepted` implies `--accept-degraded` for the accepted report. |
+| `merge_action_items.py` | Fold review findings into resolve's action items without renumbering; inherit review detail for duplicates. More below. |
 | `filter_action_items.py` | Print the `action-items.jsonl` records named in a Write-tool id file as compact JSON (resolve's per-item detail blocks); replaces two `jq` pipelines. |
 | `merge_settings_permissions.py` | Merge the plugin's shipped allow and deny rules into `~/.claude/settings.json` in one atomic write (`/oss:setup`). |
 | `merge_specialist_batch.py` | Cherry-pick specialist worktree commits in priority order. |
@@ -380,11 +463,31 @@ These helpers are installed workflow support and maintainer surfaces, not additi
 | `parse-resolve-args.py` | Parse `/oss:resolve` arguments into shell assignments. |
 | `parse-skill-flags.py` | Parse shared skill flags into shell assignments; `--keep-state <prefix>` also writes per-session sentinels and clears a stale contract, so skills read values without `eval`. |
 | `parse_audit_json.py` | Summarize `pip-audit` JSON as dependency and vulnerability counts, split new, pre-existing and unclassified with `--introduced` or the audit's report context (pre-existing needs that context's baseline proof), listing requirements pip-audit skipped; `shipped_extra_groups` and `shipped_requirements` read the shipped dependency set from `pyproject.toml` for the release scan. |
-| `resolve_commit_hooks.py` | Inspect and fingerprint repository hooks for resolve commits. `--decide` checks the local Git setup. `--commit-merge --run-dir DIR --record-step STEP` validates the run before changing an existing approval or stale decision, refreshes it, records `hooks` and commits the merge. Approved hooks see the enforced digest as `RESOLVE_APPROVED_HOOKS`. With a pending question and no approval or stale marker, it commits with hooks disabled without refreshing or recording a decision. |
+| `resolve_commit_hooks.py` | Inspect and fingerprint repository hooks for resolve commits. More below. |
 | `resolve_pr_refs.py` | Resolve the default branch and the PR's head/base/fork metadata before checkout; branch names that git would read as an option are rejected. `--local-base` is the no-PR path (report mode, comment dispatch) that publishes only the default branch as the QA diff base. |
 | `resolve_preflight.py` | Verify tools, authentication, remote state, and native temporary preflight output before resolve. |
 | `resolve_test_plan.py` | Pick targeted tests for a change (codemap test-impact, else path heuristics) and the repo's full-suite command. |
 | `resolve_shared_path.py` | Resolve a plugin's shared directory portably (own, or the active `codemap-py` install); the cwd source-tree fallback is used only inside that plugin's own source repository, elsewhere it exits 1. |
+
+Details for the longer rows:
+
+- **`derive_fork_remote.py`**
+  - A remote is accepted only when every address it pushes to is the PR head's repository; HTTPS and SSH forms are equal, and a refusal names both repositories.
+  - Remote and ref names are validated.
+  - `--fork-repo` names a fork whose repository name differs from origin's, and `--cross-repo true` marks a PR from a fork.
+- **`merge_action_items.py`**
+  - Root-cause-merged `merged_into` rows add no item: the survivor lists `merged_finding_ids`, appends each row's text and keeps the group's highest severity and strongest report routing.
+  - GitHub items at any group location match the survivor.
+  - Unresolved targets keep their own items with `⚠` stderr warnings relayed to the user; summary JSON includes `folded` and `fold_orphans`.
+  - `--accept-degraded` admits a report the user chose to proceed with at intake triage, only when it has no critical gap.
+  - `--report-file` + `--impl-dir` pick the findings file (beside the report, else the parsed copy with ids minted).
+  - `--persist-findings` records its path.
+  - `--intake-accepted` implies `--accept-degraded` for the accepted report.
+- **`resolve_commit_hooks.py`**
+  - `--decide` checks the local Git setup.
+  - `--commit-merge --run-dir DIR --record-step STEP` validates the run before changing an existing approval or stale decision, refreshes it, records `hooks` and commits the merge.
+  - Approved hooks see the enforced digest as `RESOLVE_APPROVED_HOOKS`.
+  - With a pending question and no approval or stale marker, it commits with hooks disabled without refreshing or recording a decision.
 
 #### Release, installation, and path helpers
 
@@ -397,7 +500,7 @@ These helpers are installed workflow support and maintainer surfaces, not additi
 | `release_append_publish.py` | Stage, seal, publish, and recover checked plain and `--append` notes artifacts. |
 | `release_head_drift.py` | Warn, without stopping the run, when live `HEAD` is no longer the end commit of the range a release audit pinned (release `audit` and `prepare`); a `--timeout` that is not a finite number of seconds above zero exits 2. |
 | `release_setup.py` | Resolve shared setup values for release modes, including `SHIPPED_ELSEWHERE_TAGS` (newer stable tags cut off HEAD's ancestry); the sentinel directory is private (`0700`) and the helper exits 1 when it is a symlink or owned by another user. |
-| `release_shipped_elsewhere.py` | Find release-range commits an off-branch release tag (a maintenance branch's newer patch release) already shipped: `shipped` = patch-equivalent via `git cherry` with no release-side revert, `review` = same PR number or release-side revert only. Writes a TSV for `--exclude-file`; exit 2 on any git failure. |
+| `release_shipped_elsewhere.py` | Find release-range commits an off-branch release tag (a maintenance branch's newer patch release) already shipped. More below. |
 | `resolve_changelog_file.py` | Resolve the repository changelog path for release notes, prepare and audit (root, `docs/`, first one-level `CHANGELOG*`, else `CHANGELOG.md`); `--write-sentinel` stores it for later steps. |
 | `run_audit_checks.py` | Gather raw readiness evidence for release audit. |
 | `setup_release_dir.py` | Create a release directory and protect existing artifacts. |
@@ -409,8 +512,23 @@ These helpers are installed workflow support and maintainer surfaces, not additi
 | `compaction_boundary.py` | Print the compaction Boundary step from the plugin's contract, then run the optional foundry compaction gate. |
 | `write_skill_contract.py` | Write the compaction-boundary contract the PreCompact hook appends verbatim; `--keep-sentinel <name>` appends the user's `--keep` text from the session sentinel. |
 | `_sentinel_io.py` | Private module, never run directly: the resolve, analyse, release and codemap helpers create their session sentinels through it — fresh, owner-only (`0600`), never through a planted file or symlink. |
-| `_path_executable.py` | Private module, never run directly: the Codemap launch sites (`codemap_batch.py`, `detect_codemap.py`, `resolve_test_plan.py`, `review_impact_tier.py`) find `codemap-py` through it, so a same-named file in the reviewed checkout never runs unless `PATH` names that directory. `codemap_batch.py` and `review_impact_tier.py` also start it through it: a Windows `.cmd` launcher gets every argument quoted (refused when quoting cannot keep it literal). `resolve_test_plan.py` passes its argument list directly and starts a `.cmd` launcher only for a module name made of Python identifiers; `detect_codemap.py` only looks the launcher up and runs the currency probe under the Python interpreter. |
-| `write_sentinel.py` | Replace one session sentinel or run-state file for a skill block (`python -I "$PLUGIN_ROOT/bin/write_sentinel.py" PATH [VALUE \| -]`): removes the old entry (including a link or FIFO) when permitted, exclusively creates a fresh file (`0600` on POSIX), and writes `VALUE` plus a line feed, standard input with `-`, or nothing (a reset). Native Windows ignores POSIX ownership bits and may refuse to remove a read-only file. Exits 1 with `! BLOCKED — cannot write sentinel …` when the entry cannot be replaced, 2 on a bad command line. Tests: `tests/common/test_write_sentinel.py`. |
+| `_path_executable.py` | Private module, never run directly: the Codemap launch sites (`codemap_batch.py`, `detect_codemap.py`, `resolve_test_plan.py`, `review_impact_tier.py`) find `codemap-py` through it, so a same-named file in the reviewed checkout never runs unless `PATH` names that directory. More below. |
+| `write_sentinel.py` | Replace one session sentinel or run-state file for a skill block (`python -I "$PLUGIN_ROOT/bin/write_sentinel.py" PATH [VALUE \| -]`). More below. |
+
+Details for the longer rows:
+
+- **`_path_executable.py`**
+  - `codemap_batch.py` and `review_impact_tier.py` also start `codemap-py` through `_path_executable.py`: a Windows `.cmd` launcher gets every argument quoted (refused when quoting cannot keep it literal).
+  - `resolve_test_plan.py` passes its argument list directly and starts a `.cmd` launcher only for a module name made of Python identifiers.
+  - `detect_codemap.py` only looks the launcher up and runs the currency probe under the Python interpreter.
+- **`write_sentinel.py`**
+  - Removes the old entry (including a link or FIFO) when permitted, exclusively creates a fresh file (`0600` on POSIX), and writes `VALUE` plus a line feed, standard input with `-`, or nothing (a reset).
+  - Native Windows ignores POSIX ownership bits and may refuse to remove a read-only file.
+  - Exits 1 with `! BLOCKED — cannot write sentinel …` when the entry cannot be replaced, 2 on a bad command line.
+  - Tests: `tests/common/test_write_sentinel.py`.
+- **`release_shipped_elsewhere.py`**
+  - `shipped` = patch-equivalent via `git cherry` with no release-side revert, `review` = same PR number or release-side revert only.
+  - Writes a TSV for `--exclude-file`; exit 2 on any git failure.
 
 ## Audit log
 

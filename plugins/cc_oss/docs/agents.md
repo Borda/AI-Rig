@@ -25,7 +25,11 @@ The agent table lives in the [README](../README.md#agents); each card below expa
 | Invocation | Internal — spawned by vitality Step 1 only |
 | Produces | `raw-data-{owner}-{repo}-{date}.jsonl`, consumed by `oss:repo-warden` |
 
-**Role:** Raw GitHub data fetcher for `/oss:analyse vitality`. Fetches all GitHub API data (REST + GraphQL) in two sequential groups with parallel calls inside each and writes the raw JSONL consumed by `oss:repo-warden`. Reads `GH_OWNER`, `GH_REPO` and `DATA_FILE` from the caller's `analyse-gh-owner`, `analyse-gh-repo` and `vitality-data-file` session sentinels, never prompt assignments. Internal — spawned by vitality Step 1 only.
+**Role:** Raw GitHub data fetcher for `/oss:analyse vitality`.
+
+- Fetches all GitHub API data (REST + GraphQL) in two sequential groups with parallel calls inside each and writes the raw JSONL consumed by `oss:repo-warden`.
+- Reads `GH_OWNER`, `GH_REPO` and `DATA_FILE` from the caller's `analyse-gh-owner`, `analyse-gh-repo` and `vitality-data-file` session sentinels, never prompt assignments.
+- Internal — spawned by vitality Step 1 only.
 
 **Model:** `haiku` (mechanical data collection; every fetch, the assembly and the coverage check are `bin/` scripts it runs verbatim)
 
@@ -53,15 +57,25 @@ ______________________________________________________________________
 | Invocation | Spawned 3× in parallel by vitality Step 2 — not for direct user invocation |
 | Produces | `partial-{group}-{owner}-{repo}-{ts}.json` for vitality Step 3 assembly |
 
-**Role:** Axis scorer for `/oss:analyse vitality`. Reads pre-fetched raw JSONL from `oss:gh-scraper`, scores its assigned group of vitality axes per the scoring rubric, and writes a partial scores JSON for assembly. Spawned 3× in parallel by vitality Step 2 — not for direct user invocation.
+**Role:** Axis scorer for `/oss:analyse vitality`.
+
+Reads pre-fetched raw JSONL from `oss:gh-scraper`, scores its assigned group of vitality axes per the scoring rubric, and writes a partial scores JSON for assembly.
+
+Spawned 3× in parallel by vitality Step 2 — not for direct user invocation.
 
 **Model:** `haiku` (copies the extractor-computed band, score and confidence, then writes the signal and notes)
 
 **What repo-warden does:**
 
-- Scores one literal prompt `AXIS_GROUP` (A: Axes 1,2,5,6 / B: Axes 4,7,8 / C: Axes 3,9). Reads `DATA_FILE`, `GH_OWNER`, `GH_REPO` and the group's `PARTIAL_FILE` from the caller's `vitality-data-file`, `vitality-gh-owner`, `vitality-gh-repo` and `vitality-partial-a/b/c` session sentinels; prompt assignments never override these values.
-- Extracts metrics with `vitality_extract.py` (counts, dates, presence flags, ratios, bot filtering, and a met / unmet / indeterminate state per checkpoint). The extractor also computes each axis's band, in-band score and confidence, which repo-warden copies — two scorer models on the same data report the same numbers. It never opens the multi-megabyte JSONL directly.
-- Checkpoint axes score strictly: an unconfirmable checkpoint counts as unmet and its upper bound goes in the notes. Band-only axes put a boundary value in the better band, compared on unrounded metrics. Axis 9 (Trajectory) is capped at the band maximum in 🟡/🔴 (🟡 6, 🔴 3).
+- Scores one literal prompt `AXIS_GROUP` (A: Axes 1,2,5,6 / B: Axes 4,7,8 / C: Axes 3,9).
+  - Reads `DATA_FILE`, `GH_OWNER`, `GH_REPO` and the group's `PARTIAL_FILE` from the caller's `vitality-data-file`, `vitality-gh-owner`, `vitality-gh-repo` and `vitality-partial-a/b/c` session sentinels.
+  - Prompt assignments never override these values.
+- Extracts metrics with `vitality_extract.py` (counts, dates, presence flags, ratios, bot filtering, and a met / unmet / indeterminate state per checkpoint).
+  - The extractor also computes each axis's band, in-band score and confidence, which repo-warden copies — two scorer models on the same data report the same numbers.
+  - It never opens the multi-megabyte JSONL directly.
+- Checkpoint axes score strictly: an unconfirmable checkpoint counts as unmet and its upper bound goes in the notes.
+- Band-only axes put a boundary value in the better band, compared on unrounded metrics.
+- Axis 9 (Trajectory) is capped at the band maximum in 🟡/🔴 (🟡 6, 🔴 3).
 - CI test-step and security-scan detection counts only recognised test runners/scanners (tox, nox, hatch, npm/yarn/pnpm test, `python -m unittest`, `make test`; zizmor, osv-scanner, gitleaks, trufflehog, pip-audit and similar) — never lint, docs, typing, build, publish or report environments.
 - The Axis 2 ⛔ abandonment override needs an archived repository or an explicit discontinuation statement about the repository itself (README banner, description, or the repo name as sentence subject) — never a bare keyword or a statement about something else (a branch, module, feature or flag).
 - Axis 8 without Dependabot alert access: partial score from config signals, capped at the 🟡 maximum 6, confidence 0.4. Axis 3 without contributor stats: bus factor = distinct non-bot `commits_50` authors capped at 3, confidence 0.5.
@@ -110,7 +124,10 @@ use shepherd to write a migration guide for the v3.0 breaking changes
 
 - **Triage recommendations:** Classifies issues into seven archetypes (bug confirmed, feature request, question/support, duplicate, stale, out of scope, breaking change), drafts a response fitting each; thread triage reports and conversation analysis route to `/oss:analyse`
 - **Close-scenario replies:** Seven close archetypes — fixed in release, fixed on `develop`, superseded by architecture change, external/wrong repo, self-resolved/stale, keep open + relabel, superseded PR
-- **PR review response:** Drafts from a supplied `/oss:analyse` thread report or `/oss:review` report, preserving findings and uncertainty. Two-part format — leads with what is genuinely good, then specific actionable asks with line references; never adversarial. Without a report, returns only the normal envelope with `status: "blocked"` and a one-line reason naming the report needed; never asks a prose question or drafts code-level feedback.
+- **PR review response:**
+  - Drafts from a supplied `/oss:analyse` thread report or `/oss:review` report, preserving findings and uncertainty.
+  - Two-part format — leads with what is genuinely good, then specific actionable asks with line references; never adversarial.
+  - Without a report, returns only the normal envelope with `status: "blocked"` and a one-line reason naming the report needed; never asks a prose question or drafts code-level feedback.
 - **SemVer validation:** Uses the supplied report for PR feedback, flags an incorrect bump type and breaking changes in a report block — code diff review routes to `/oss:review`; the invoking skill or human decides whether to act before release
 - **Release pipeline:** Writes release notes, changelog entries, migration guides in consistent project voice
 - **Deprecation lifecycle:** Works with `pyDeprecate`; tracks deprecated APIs, writes migration guides, flags deprecation → warning → removal timeline violations

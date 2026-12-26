@@ -115,8 +115,24 @@ Output always includes: confirmed root cause (or narrowed suspects), key evidenc
 
 **Covers**:
 
-- Per-session clock breakdown (local% / agent% / skill% / reasoning% / idle), per-skill clock rollup (runs, total, mean, median, p90), top-N longest single calls, headline split over window.
-- `## Tokens & cost` section: sessions ranked by cost (main $ / subagent $ / total $) counting only in-window calls, dollars by token class (input, output, cache read, 5-minute and 1-hour cache write), subagent 5-minute cache writes by agent type split into first-call prefix and later writes, main-loop cache rebuilds by cause (compaction, model switch, idle over 1h, other), per-command rollup. With `--session-id`: cost by main/sidechain × model tier, agent roster, per-agent rows for the 25 costliest agents (type, model, effort, API and tool calls, cache-read, cost) flagged `long` (over 60 tool calls), `link` (chained continuation) or `challenge` / `challenge-retry` (spawn named `challenge-*`), an agent-phase table over all agents, top cache-rebuild calls, cold-start share. Subagent spend is read directly from each session's `subagents/agent-*.jsonl` transcripts, not inferred.
+- Per-session clock breakdown (local% / agent% / skill% / reasoning% / idle).
+- Per-skill clock rollup (runs, total, mean, median, p90).
+- Top-N longest single calls.
+- Headline split over window.
+- `## Tokens & cost` section:
+  - Sessions ranked by cost (main $ / subagent $ / total $) counting only in-window calls.
+  - Dollars by token class (input, output, cache read, 5-minute and 1-hour cache write).
+  - Subagent 5-minute cache writes by agent type split into first-call prefix and later writes.
+  - Main-loop cache rebuilds by cause (compaction, model switch, idle over 1h, other).
+  - Per-command rollup.
+  - With `--session-id`:
+    - cost by main/sidechain × model tier
+    - agent roster
+    - per-agent rows for the 25 costliest agents (type, model, effort, API and tool calls, cache-read, cost) flagged `long` (over 60 tool calls), `link` (chained continuation) or `challenge` / `challenge-retry` (spawn named `challenge-*`)
+    - an agent-phase table over all agents
+    - top cache-rebuild calls
+    - cold-start share
+  - Subagent spend is read directly from each session's `subagents/agent-*.jsonl` transcripts, not inferred.
 
 **Not for**: per-line Python perf (use `foundry:perf-optimizer`); known failure diagnosis (use `/foundry:investigate`); a real billing statement (prices are public list rates, not effective plan rates).
 
@@ -129,13 +145,24 @@ Notes:
 
 **Context composition** — `cost_analyzer.py --composition` writes a `## Context composition` section with per-window usage, injection bytes (including instructions), estimated tool-result tokens and duplicate bytes, and likely large-input triggers.
 
-- Each run writes `report.md` under a unique `.reports/profile/<UTC-timestamp>-<suffix>/` directory. Clock windows clip calls at both edges, count overlaps once per session and show inactive gaps as unattributed. The clock report applies the subagent-visibility and background-join deductions only when the window holds agent spawns.
-- Paired mode: `--pair-label LABEL --pair-side before|after` adds one side to `.notes/profile/pairs.jsonl` and reports changes in wall time, observed compute time, tokens and dollars separately. Each analyzer requires equal session counts and ordered, nonoverlapping observations. Use distinct reports with the same `--since` for window pairs, or distinct, fully observed sessions for session pairs. `profile_pair.py check-claims <CHANGELOG.md> --section Unreleased` checks the named section and requires `(unmeasured)` or a `(measured: <label>)` backed by a comparable pair showing a decrease in every quantity claimed.
-- Gap ledger: `gap_ledger.py` validates, appends and carries open gaps in `gaps.jsonl`. A waiver requires a direct physical-absence observation and a registry match for the repository, gap ID, OS and architecture. `gap_rollup.py` includes managed Git report directories for checkout roots, counts unverified waivers as gaps and reports invalid ledgers separately. The contract is `skills/_shared/gap-ledger.md`, propagated to cc_oss as `foundry--gap-ledger.md`. The Confidence Block rule derives scores from named gaps only.
+- Each run writes `report.md` under a unique `.reports/profile/<UTC-timestamp>-<suffix>/` directory.
+  - Clock windows clip calls at both edges, count overlaps once per session and show inactive gaps as unattributed.
+  - The clock report applies the subagent-visibility and background-join deductions only when the window holds agent spawns.
+- Paired mode: `--pair-label LABEL --pair-side before|after` adds one side to `.notes/profile/pairs.jsonl` and reports changes in wall time, observed compute time, tokens and dollars separately.
+  - Each analyzer requires equal session counts and ordered, nonoverlapping observations.
+  - Use distinct reports with the same `--since` for window pairs, or distinct, fully observed sessions for session pairs.
+  - `profile_pair.py check-claims <CHANGELOG.md> --section Unreleased` checks the named section and requires `(unmeasured)` or a `(measured: <label>)` backed by a comparable pair showing a decrease in every quantity claimed.
+- Gap ledger: `gap_ledger.py` validates, appends and carries open gaps in `gaps.jsonl`.
+  - A waiver requires a direct physical-absence observation and a registry match for the repository, gap ID, OS and architecture.
+  - `gap_rollup.py` includes managed Git report directories for checkout roots, counts unverified waivers as gaps and reports invalid ledgers separately.
+  - The contract is `skills/_shared/gap-ledger.md`, propagated to cc_oss as `foundry--gap-ledger.md`.
+  - The Confidence Block rule derives scores from named gaps only.
 - Options: `--projects-root`, `--session-id` (full id or prefix), `--since`, `--output`, `--compactions-log` (override `~/.claude/logs/compactions.jsonl`). Main and subagent contexts are reported independently.
 - Windows start at explicit compaction records when present; otherwise at a post-call context drop below 70%.
 - `--runtime claude` (default) also reports repeated Read content flags, hook counts and sizes per prompt, large cache-write triggers, the 5-minute/1-hour cache-write split, and a timestamp-ordered table of logged compaction events with gate estimates versus realised calls and first-call context. Missing timing or a matching window is reported as unavailable; missing logs add a note; malformed rows warn and are skipped.
-- `--runtime codex` reports tokens only, without prices, from `$CODEX_HOME/sessions` (default `~/.codex/sessions`); `--projects-root` overrides discovery. It deduplicates usage records, reports subagent shares across linked rollout threads, flags attempted code edits, and estimates each thread's AGENTS.md bytes × calls. Historical event-only usage in mixed-format threads is unavailable.
+- `--runtime codex` reports tokens only, without prices, from `$CODEX_HOME/sessions` (default `~/.codex/sessions`); `--projects-root` overrides discovery.
+  - It deduplicates usage records, reports subagent shares across linked rollout threads, flags attempted code edits, and estimates each thread's AGENTS.md bytes × calls.
+  - Historical event-only usage in mixed-format threads is unavailable.
 
 **Auto-invokes when (MAYBE):** user asks where wall-clock time or tokens/cost go, why a skill is slow or expensive, what dominates session runtime or spend; "where does time go", "why so slow", "what did this cost", "token spend", "profile last session", "clock breakdown", "session timing", "which skill burns tokens".
 
@@ -247,7 +274,9 @@ Strips AI-writing tells from human-facing prose — docs, PR/commit bodies, repo
 /foundry:humanizer check <file>           # report tells without editing
 ```
 
-Primarily model-initiated self-review pass: foundry may invoke before finalizing substantial prose artifact drafted during task. Best-effort, not guaranteed intercept. Skips code, config, machine-parsed envelopes, inter-agent handover files. Commit-message edits preserve the commit rules, including omission of a scope that repeats the type.
+Primarily model-initiated self-review pass: foundry may invoke before finalizing substantial prose artifact drafted during task.
+
+Best-effort, not guaranteed intercept. Skips code, config, machine-parsed envelopes, inter-agent handover files. Commit-message edits preserve the commit rules, including omission of a scope that repeats the type.
 
 Ordinary document frontmatter is preserved verbatim while the prose body is edited. `check` remains read-only; confidence and findings stay in the response rather than being inserted into the target artifact.
 

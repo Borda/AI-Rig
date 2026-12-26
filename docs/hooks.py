@@ -30,6 +30,7 @@ from markdown import Markdown
 from markdown.extensions import Extension
 from markdown.extensions.toc import slugify
 from markdown.treeprocessors import Treeprocessor
+from markdown_it import MarkdownIt
 from mkdocs.config.defaults import MkDocsConfig
 from mkdocs.structure.files import File, Files, InclusionLevel
 from mkdocs.structure.pages import Page
@@ -217,9 +218,77 @@ _BACK_LINK = re.compile(r"\A(# [^\n]*\n+)\[📖 [^\]\n]+\]\([^)\n]+\)[ \t]*\n+")
 _DETAILS_OPEN = re.compile(r"^<details(?![^>\n]*\bmarkdown=)([^>\n]*)>", re.MULTILINE)
 
 
+#: List marker at the start of a list item's first line: indent, then ``-``/``*``/``+`` or an ordinal, then spaces.
+_LIST_MARKER = re.compile(r"^ *(?:[-*+]|\d{1,9}[.)])(?: +|$)")
+#: CommonMark parser, used only to find which lines belong to list items the way GitHub reads them.
+_PARSER = MarkdownIt("commonmark").enable("table")
+#: Tokens that only group list items; their lines are handled item by item.
+_LIST_TOKENS = frozenset({"bullet_list_open", "ordered_list_open"})
+
+
+def _indent_sublists(markdown: str) -> str:
+    """Indent nested list content to at least four spaces per level.
+
+    GitHub nests a sublist at the parent's text column (two or three spaces). Python-Markdown, which MkDocs uses, needs
+    four spaces and otherwise renders the sublist flat. A CommonMark parse says which lines sit inside a list item, so
+    fenced code, indented code and raw HTML outside lists are never touched. Spaces are only ever added, and each block
+    moves as a whole, so literal indentation inside code is kept. Lists inside a blockquote are left as written.
+
+    Examples:
+        >>> print(_indent_sublists("- a\\n  - b\\n    - c"))
+        - a
+            - b
+                - c
+        >>> print(_indent_sublists("1. a\\n   more\\n   - b"))
+        1. a
+            more
+            - b
+        >>> print(_indent_sublists("```yaml\\n- a\\n  - b\\n```"))
+        ```yaml
+        - a
+          - b
+        ```
+    """
+    lines = markdown.split("\n")
+    shifts = [0] * len(lines)
+    items: list[tuple[int, int]] = []  # (first line, text column) of each open list item, outermost first
+    quoted = 0
+
+    def indent(number: int) -> int:
+        return len(lines[number]) - len(lines[number].lstrip(" "))
+
+    for token in _PARSER.parse(markdown):
+        if token.type == "blockquote_close":
+            quoted -= 1
+        elif token.type == "list_item_close" and not quoted:
+            items.pop()
+        if token.map is None or token.type == "inline" or token.type in _LIST_TOKENS:
+            continue
+        start, end = token.map
+        if not quoted and token.type == "list_item_open":
+            marker = _LIST_MARKER.match(lines[start])
+            if marker:
+                shifts[start] = max(4 * len(items) - indent(start), 0)
+                items.append((start, len(marker[0])))
+            else:
+                items.append((start, indent(start) + 2))
+        elif not quoted and items:
+            first, column = items[-1]
+            on_marker_line = start == first
+            current = column if on_marker_line else indent(start)
+            step = 4 * len(items)
+            shift = 0 if current >= step else step + max(current - column, 0) - current
+            for number in range(start + on_marker_line, end):
+                shifts[number] = shift
+        if token.type == "blockquote_open":
+            quoted += 1
+    return "\n".join(" " * shift + line if line.strip() else line for line, shift in zip(lines, shifts))
+
+
 def on_page_markdown(markdown: str, page: Page, config: MkDocsConfig, files: Files) -> str:
     """Resolve this page's links using the original repository source directory."""
     markdown = _BACK_LINK.sub(r"\1", markdown, count=1)
+    markdown = _indent_sublists(markdown)
     markdown = _DETAILS_OPEN.sub(r'<details markdown="1"\1>', markdown)
     rewrite = partial(_rewrite_link, source=_sources[page.file.src_uri], page=page.file, files=files, config=config)
     config.markdown_extensions = [ext for ext in config.markdown_extensions if not isinstance(ext, _LinkExtension)]

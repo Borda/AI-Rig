@@ -53,7 +53,8 @@ Both are registered in [`hooks/hooks.json`](../hooks/hooks.json).
 
 `hooks/hooks.json` defines a read-only diagnostic for `startup` and `resume`:
 
-- It runs the same shim doctor used by the manager, installs, updates and removes nothing, and warns when the managed `CODEX_HOME/AGENTS.md` block names another Codex Rig root than the running plugin.
+- It runs the same shim doctor used by the manager, and installs, updates and removes nothing.
+- It warns when the managed `CODEX_HOME/AGENTS.md` block names another Codex Rig root than the running plugin.
 - An invalid event or unverifiable plugin root produces a warning and omits reply guidance for that event.
 - A shim doctor failure leaves reply guidance available.
 - Direct installs rely on the trusted hook for ordinary conversations.
@@ -99,7 +100,8 @@ If you installed that block (repository sync or explicit setup), re-render it fr
 
 - `<installed-codex-rig-cache-root>` is `<CODEX_HOME>/plugins/cache/borda-ai-rig/codex-rig/<version>` for the version `codex plugin list` reports; on native Windows run `bin\python.cmd`.
 - Pass `--plugin-root <installed-codex-rig-cache-root>` only when `--source` points elsewhere, such as a marketplace checkout. `$codex-rig:sync` refresh does this step itself.
-- Then start a fresh Codex session. Direct plugin installation does not install the managed Codex-home `github-read` profile; run explicit setup or repository sync for other projects. This checkout defines its own opt-in profile; select either profile only for a session that needs it.
+- Then start a fresh Codex session.
+- Direct plugin installation does not install the managed Codex-home `github-read` profile; run explicit setup or repository sync for other projects. This checkout defines its own opt-in profile; select either profile only for a session that needs it.
 - Use manager's authenticated `remove` action to clean prior development shims; new installation remains platform-blocked.
 
 Repository sync never restores legacy `.codex/` tree.
@@ -107,13 +109,9 @@ Repository sync never restores legacy `.codex/` tree.
 When Codex scope is active, root `make sync-codex`:
 
 - installs or updates public Codex plugins, the authenticated Codex Rig block, and the opt-in `github-read` permission profile;
-
 - projects repository model defaults, workflow approval policy, and personal policy;
-
 - supplies no direct-script flags, so it always projects `model`, `review_model`, workflow approval policy, and the personal-policy block together.
-
 - The direct script's `--no-codex-global-agents` opt-out leaves `AGENTS.md` unchanged but does not skip profile installation.
-
 - Start a fresh opted-in session after sync when GitHub access is needed.
 
 > [!WARNING]
@@ -186,11 +184,20 @@ Prior lifecycle files use authenticated names such as `codex-rig-linting-expert.
 Choose one or more branches. Run `$codex-rig:agent-shims doctor` first when you are unsure whether a branch applies.
 
 1. **Direct marketplace install.** Run `codex plugin remove codex-rig@borda-ai-rig` and start a fresh Codex session. This leaves no managed state to clear unless you also used branch 2 or 3.
-2. **Managed installation** (repository `make sync-codex` or explicit setup). While the installed package is still available, run the explicit `sync_codex.py clear` action. It removes the managed plugins, the authenticated global-instructions block and the owned `github-read` profile, backs up any configuration it changes and preserves unrelated settings. Then run the removal command from branch 1. Plugin removal alone does not edit `$CODEX_HOME/AGENTS.md` or clear that profile.
+2. **Managed installation** (repository `make sync-codex` or explicit setup).
+   1. While the installed package is still available, run the explicit `sync_codex.py clear` action. It removes the managed plugins, the authenticated global-instructions block and the owned `github-read` profile, backs up any configuration it changes and preserves unrelated settings.
+   2. Then run the removal command from branch 1. Plugin removal alone does not edit `$CODEX_HOME/AGENTS.md` or clear that profile.
 3. **Legacy shims from pre-release development.** Run `$codex-rig:agent-shims remove` and approve the exact plan when one exists, before any plugin removal.
 
 Removing the plugin first deliberately leaves thin shim files behind. Those shims break because role cards and verifier live in the removed plugin cache, and they are not auto-deleted.
 
-Recovery: reinstall `codex-rig@borda-ai-rig`, start a fresh session, run `doctor`, then run the approved `remove`. Compatible historical state can authenticate guarded cleanup. Verification failure remains blocked; no force cleanup is provided. Files copied by older `sync.sh` versions are covered by the legacy copy cleanup warning under [Update or reinstall](#-update-or-reinstall).
+Recovery:
+
+1. Reinstall `codex-rig@borda-ai-rig`.
+2. Start a fresh session.
+3. Run `doctor`.
+4. Run the approved `remove`.
+
+Compatible historical state can authenticate guarded cleanup. Verification failure remains blocked; no force cleanup is provided. Files copied by older `sync.sh` versions are covered by the legacy copy cleanup warning under [Update or reinstall](#-update-or-reinstall).
 
 See also: [Codex Rig — roles and routing](roles-and-routing.md) · [Codex Rig — quality gates and artifacts](quality-gates.md) · [Codex Rig — PR review to remediation](pr-review.md) · [Codex Rig — network access and command preapproval](approvals-and-network.md) · [Codex Rig — design notes and package reference](reference.md)

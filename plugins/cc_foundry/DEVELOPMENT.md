@@ -28,8 +28,12 @@ What you see as a user (the questions, the grant and token files, lifetimes and 
 ### Push token
 
 - The writer and the guard judge a `git -C <worktree>` directory with one predicate (`UNSAFE_DIRECTORY_WORD`), so an approval is never recorded for a push the guard refuses. A `git -C` shown outside an inline code span records nothing instead of falling back to the session checkout.
-- The writer reads the worktree from the question's inline code span (`questionPushWorktree`); the token then holds that worktree's branch and HEAD (a branch is checked out in one worktree, so no path field and no record-version change), and `commit-guard.js` reads that worktree's branch, HEAD and remotes in place of the cwd's.
-- The spend proves the selection (`checkoutProblem`): a `-C` push needs the approving question's worktree span (`git-push`, or the `git-push-run` push span) to resolve to the same work tree root, and a push without `-C` never runs on a question naming another worktree. The `-C` directory must share the session checkout's git common dir even when `CLAUDE_PROJECT_DIR` is unset (`siblingCheckout`).
+- The writer reads the worktree from the question's inline code span (`questionPushWorktree`).
+  - The token then holds that worktree's branch and HEAD (a branch is checked out in one worktree, so no path field and no record-version change).
+  - `commit-guard.js` reads that worktree's branch, HEAD and remotes in place of the cwd's.
+- The spend proves the selection (`checkoutProblem`):
+  - A `-C` push needs the approving question's worktree span (`git-push`, or the `git-push-run` push span) to resolve to the same work tree root, and a push without `-C` never runs on a question naming another worktree.
+  - The `-C` directory must share the session checkout's git common dir even when `CLAUDE_PROJECT_DIR` is unset (`siblingCheckout`).
 - `questionPushRun` returns the directory of a run question's push span. `commit-guard.js` consults the run record only after the exact-HEAD token has not allowed the push.
 - The token also holds the id of the question you answered, and the spend checks your Approve to that very question in the session transcript.
 
@@ -89,7 +93,8 @@ The loop rounds, progress table, attestation, Codex credit stop, planning and de
 
 How rules are namespaced, split into stubs and `_full/` bodies, and injected is on [Rules and configuration](docs/rules-and-config.md#-rules-installed). Contributor detail beyond that page:
 
-- The `_full/` bodies are Read on demand at the trigger point named in each stub: drafting a commit, a multi-file fix, a multi-page fetch, defining new output dirs, writing a report, building an `AskUserQuestion` call, setting a Bash timeout, a GitHub write, a subagent spawn, writing a notebook cell. `notebooks.md`'s full body is `notebook-style.md`.
+- The `_full/` bodies are Read on demand at the trigger point named in each stub: drafting a commit, a multi-file fix, a multi-page fetch, defining new output dirs, writing a report, building an `AskUserQuestion` call, setting a Bash timeout, a GitHub write, a subagent spawn, writing a notebook cell.
+- `notebooks.md`'s full body is `notebook-style.md`.
 - `markdown.md` carries the full link-verification wording and the instruction-file compression gate, and `python-code.md` the pinned lint/format hooks and complexity limits. Each leaves a one-line eager stub where the obligation must hold outside the trigger.
 - The always-loaded files keep compact stubs carrying the hard limits (`task-lifecycle.md` spawn stubs, `claude-config.md` spawn ceilings and git hard bans). `tests/rules/test_rule_context_budget.py` pins the always-loaded byte total.
 - Zero constraint loss is verified by heading-set diff.
@@ -100,7 +105,8 @@ How rules are namespaced, split into stubs and `_full/` bodies, and injected is 
 Analyzer behaviour and options are on [workflow skills](docs/skills-workflow.md#foundry-profile). Contributor detail beyond that page:
 
 - `cost_analyzer.py` and `timing_analyzer.py` ship in the Claude foundry plugin, so one plugin answers both "where did wall clock go in `/oss:resolve`?" and "what did this session cost?".
-- Each compaction gate is paired with the next logged precompact event and compared with the following main-transcript window: estimated versus realised calls, and the current gate's 120,000-token floor versus realised first-call context (prompt + output). Gates without a following precompact event say no compaction followed, and unknown events are ignored.
+- Each compaction gate is paired with the next logged precompact event and compared with the following main-transcript window: estimated versus realised calls, and the current gate's 120,000-token floor versus realised first-call context (prompt + output).
+- Gates without a following precompact event say no compaction followed, and unknown events are ignored.
 - For Codex, native response records take precedence for an entire thread, and usage is deduplicated by `response_id` or by legacy sequential cumulative token-count events.
 - Injection kinds include AGENTS.md, skills, model switches, multi-agent instructions and tagged hook developer messages.
 
@@ -119,7 +125,9 @@ Every hook under `hooks/`, as originally documented. `hooks.json` registers them
 - PreCompact/PostCompact append metadata to ~/.claude/logs/compactions.jsonl (no instruction or summary text)
 - PreCompact writes the session's edited-file list from `timings.jsonl` (Write/Edit/MultiEdit/NotebookEdit, whole session) into the config-home project's `session-context.md`. It reads `.temp/state/skill-contract.md` and copies the contract verbatim into the snapshot only when the writer's session and raw-byte SHA-256 owner stamp are verified.
 - Hook failures can be recorded in the same store's `hook-errors.jsonl`.
-- SessionEnd removes and prunes no worktree; `idle-worktrees.js` (SessionStart: startup, resume) names agent-\*/oss-\* trees idle 2 h, under `.worktrees/` only marked ones, and cleaning one up needs the user's approval of its previewed `--only` ID; 30-day artifact expiry works only in a root marked `.foundry-owned` (stamped when the root holds Foundry's own run layout), removes only inventoried files and then empty folders and never deletes a Git checkout
+- SessionEnd removes and prunes no worktree
+- `idle-worktrees.js` (SessionStart: startup, resume) names agent-\*/oss-\* trees idle 2 h, under `.worktrees/` only marked ones, and cleaning one up needs the user's approval of its previewed `--only` ID
+- 30-day artifact expiry works only in a root marked `.foundry-owned` (stamped when the root holds Foundry's own run layout), removes only inventoried files and then empty folders and never deletes a Git checkout
 
 ### `statusline.js`
 
@@ -144,7 +152,11 @@ Every hook under `hooks/`, as originally documented. `hooks.json` registers them
 ### `rtk-rewrite.js`
 
 - PreToolUse Bash/Monitor hook; rewrites only `git status` (never with `-b`/`--branch`) to `rtk git status` for token compression, emits `updatedInput` and never a permission decision
-- a verb is routed only after a measured comparison against the command the agent actually runs (exit code, whole lines, paths) passed and rtk saved tokens; `grep` (the Bash tool's `grep` is a gitignore-aware shell function, `rtk grep` runs the system grep), lossy verbs (`git log`, `git diff`, `git show`, `ls -l`, `wc`, `gh repo view`, `gh pr|issue list`, `gh run list`), identical-output verbs and unmeasured ones (`gh` view/diff/checks, `docker`, `kubectl`, `aws`, `next`, `cargo`, `tree`) run raw, with the reasons in the hook header
+- a verb is routed only after a measured comparison against the command the agent actually runs (exit code, whole lines, paths) passed and rtk saved tokens
+- these run raw, with the reasons in the hook header:
+  - `grep` (the Bash tool's `grep` is a gitignore-aware shell function, `rtk grep` runs the system grep)
+  - lossy verbs (`git log`, `git diff`, `git show`, `ls -l`, `wc`, `gh repo view`, `gh pr|issue list`, `gh run list`)
+  - identical-output verbs and unmeasured ones (`gh` view/diff/checks, `docker`, `kubectl`, `aws`, `next`, `cargo`, `tree`)
 - `ls` is not routed: rtk cuts a listing by size and by well-known build and environment directory names, with a `[+N hidden: rtk recall <hash>]` hint outside a sandbox and no hash inside the Claude or Codex sandbox, so the cut entries are unrecoverable there
 - a verb returns to the table only after it passes the same comparison, a sandboxed run included; the only shipped allow mirror is `Bash(rtk git status:*)`, and every dropped mirror is listed in `permissions-allow-retired.json`
 - the exclusions live in the hook header comment and as pass-through cases in `test_rtk_rewrite_js.py`, not in a code table
@@ -163,10 +175,16 @@ Every hook under `hooks/`, as originally documented. `hooks.json` registers them
 - a dry run (`--dry-run`, `-n`) passes without a token
 - regular push runs only by spending the single-use push token `claude-push-approval.json` (scope `push-once`, 15 min) through `lib/approval-grants.js` `spendToken` — an exclusive reservation and a rename claim per `tool_use_id`, so of parallel calls exactly one runs, after proving the approving `git-push` question and the user's Approve in the session transcript
 - a spawned agent's call or one without `tool_use_id` never spends it
-- by the user's decision it covers one push of the approved branch at the approved HEAD to a configured remote name (`git push [-u] [<remote>] [HEAD|<branch>][:<branch>]`, a current-branch substitution, `lfs push`), while a delete (`:ref`, `--delete`, `-d`), `--prune`, `--all`/`--branches`, `--tags`, `--follow-tags`, any other option or abbreviation, another ref, a URL, path, unknown or variable destination, `cd`/`pushd`/`popd`, a `-C`/`--git-dir`/`--work-tree`/`GIT_DIR` switch, inline config redirecting the push, `send-pack`, `http-push` and `subtree push` are never covered (blocked, token kept, the user runs them by hand)
+- by the user's decision:
+  - it covers one push of the approved branch at the approved HEAD to a configured remote name (`git push [-u] [<remote>] [HEAD|<branch>][:<branch>]`, a current-branch substitution, `lfs push`)
+  - a delete (`:ref`, `--delete`, `-d`), `--prune`, `--all`/`--branches`, `--tags`, `--follow-tags`, any other option or abbreviation, another ref, a URL, path, unknown or variable destination, `cd`/`pushd`/`popd`, a `-C`/`--git-dir`/`--work-tree`/`GIT_DIR` switch, inline config redirecting the push, `send-pack`, `http-push` and `subtree push` are never covered (blocked, token kept, the user runs them by hand)
 - a second push, a loop, function or repeating runner, HEAD-moving git beside the push (commit, reset, checkout, update-ref, a config or remote write), a new commit or another branch is blocked (no auto-arm)
 - any exception on the push path exits 2
-- the string an `rtk` shell-string runner hands to a shell (`rtk run -c STR`, `rtk summary|err|test --shell SH STR`, `SH` a known shell) is read like `sh -c`, as is any lone argument that is not a plain program word (brace, quote, backslash); an `rtk bypass|proxy` string is split by rtk into words on space, tab and newline with no shell, so the guard reads it only when it is a plain word list and fails closed on any other character or a tab or newline inside quotes, and on any `rtk` behind `xargs`, `parallel` or `find -exec` (its subcommand and string can come from input the guard cannot see; an rtk word that is the argument of a proven `grep` or `echo` is data); every word named `rtk` is found by scan like `sh` and `env`, so a runner behind a wrapper the parser does not model is read too; the program rtk runs is a stdin consumer like any wrapped program (`printf … | rtk run sh`), so a push or gh write behind it is judged on the inner command; `--shell` naming a non-shell and an unmodeled rtk option fail closed (`gh-write-guard.js` shares the same `lib/shell-git.js` lookup)
+- the string an `rtk` shell-string runner hands to a shell (`rtk run -c STR`, `rtk summary|err|test --shell SH STR`, `SH` a known shell) is read like `sh -c`, as is any lone argument that is not a plain program word (brace, quote, backslash)
+- an `rtk bypass|proxy` string is split by rtk into words on space, tab and newline with no shell, so the guard reads it only when it is a plain word list and fails closed on any other character or a tab or newline inside quotes, and on any `rtk` behind `xargs`, `parallel` or `find -exec` (its subcommand and string can come from input the guard cannot see; an rtk word that is the argument of a proven `grep` or `echo` is data)
+- every word named `rtk` is found by scan like `sh` and `env`, so a runner behind a wrapper the parser does not model is read too
+- the program rtk runs is a stdin consumer like any wrapped program (`printf … | rtk run sh`), so a push or gh write behind it is judged on the inner command
+- `--shell` naming a non-shell and an unmodeled rtk option fail closed (`gh-write-guard.js` shares the same `lib/shell-git.js` lookup)
 - SessionStart and `/clear` delete the pending `push-once`, `push-run`, `gh-write-once`, `gh-run-once` and `gh-api-once` tokens with their claims (the owning session's own, in the project's common dir), SessionStart also this repository's leftover `claude-push-auth-*` sentinels, which no longer authorize anything
 - invocations found through grouping, prefixes, quoting, brace expansion, any-case git names, inline `-c`/`--config-env` aliases, here-strings and heredocs fed to a shell, nested shell source and `python -c`/`perl -e`/`ruby -e`/`node -e` code via `lib/shell-git.js`
 - fails closed when the command cannot be parsed or the library is missing
@@ -174,16 +192,27 @@ Every hook under `hooks/`, as originally documented. `hooks.json` registers them
 
 ### `gh-write-guard.js`
 
-- PreToolUse Bash; blocks (exit 2) every GitHub write made through `gh` the user did not approve, before any allow rule applies: known write subcommands (`pr create/merge/comment`, `issue close`, `release`/`gist` writes, `repo edit/delete/sync/rename`, `run rerun/cancel`, `workflow run/enable/disable`, `label`/`secret`/`variable` writes and the rest of gh 2.102's write set, every documented group and verb alias included) wherever flags sit or however quoted (`$'…'` escapes bash and zsh read alike decoded, quoting they read differently blocked, as is any `$` form, `{name}>` descriptor prefix or shell option switched at run time that the lexer does not model; a variable or substitution where a write verb could stand blocks), and `gh api` failing closed on any `-X`/`--method` but a literal GET (run-time values included), `--input`, a method-override or run-time header name, REST `-f`/`-F` fields without an explicit GET, a GraphQL `mutation`, a query file or a query the command text does not show, and unknown options, flags placed before the `api` word included
+- PreToolUse Bash; blocks (exit 2) every GitHub write made through `gh` the user did not approve, before any allow rule applies:
+  - known write subcommands (`pr create/merge/comment`, `issue close`, `release`/`gist` writes, `repo edit/delete/sync/rename`, `run rerun/cancel`, `workflow run/enable/disable`, `label`/`secret`/`variable` writes and the rest of gh 2.102's write set, every documented group and verb alias included) wherever flags sit or however quoted:
+    - `$'…'` escapes bash and zsh read alike decoded
+    - quoting they read differently blocked, as is any `$` form, `{name}>` descriptor prefix or shell option switched at run time that the lexer does not model
+    - a variable or substitution where a write verb could stand blocks
+  - `gh api` failing closed on any `-X`/`--method` but a literal GET (run-time values included), `--input`, a method-override or run-time header name, REST `-f`/`-F` fields without an explicit GET, a GraphQL `mutation`, a query file or a query the command text does not show, and unknown options, flags placed before the `api` word included
 - reads and unknown subcommands pass to normal permission handling
 - invocations found via `lib/shell-git.js`, which drops redirections while quoting is known
 - fails closed without the library or an exact argv (quoting the lexer cannot follow, gh named in interpreter code)
 - inactive without Node.js (launcher exits 0, SessionStart diagnostic warns)
-- the scope follows the command: `gh workflow run`, `gh run rerun` and `gh run cancel` (decided by `ghRunReason`) need a `gh-run-once` token, a `gh api` write a `gh-api-once` token, every other write a `gh-write-once` token, and the block message names the matching question and record file; `lib/approval-grants.js` `ghScopeId` is the one classifier the guard and the writer (`ghCommandScopeId`) share, reading `api` as the command word only when both readings of an unknown flag agree
-- an exact-argv write whose whole command text, trimmed, equals a valid token's `command` (`gh-write-once`, or `gh-run-once` for a run action, `gh-api-once` for a `gh api` write) runs once: `lib/approval-grants.js` `spendToken` reserves the token before renaming it to a claim keyed by `tool_use_id`, so every loaded Foundry copy allow that call and no other, and the hook prints a PreToolUse `allow`
+- the scope follows the command: `gh workflow run`, `gh run rerun` and `gh run cancel` (decided by `ghRunReason`) need a `gh-run-once` token, a `gh api` write a `gh-api-once` token, every other write a `gh-write-once` token, and the block message names the matching question and record file
+- `lib/approval-grants.js` `ghScopeId` is the one classifier the guard and the writer (`ghCommandScopeId`) share, reading `api` as the command word only when both readings of an unknown flag agree
+- an exact-argv write whose whole command text, trimmed, equals a valid token's `command` (`gh-write-once`, or `gh-run-once` for a run action, `gh-api-once` for a `gh api` write) runs once:
+  - `lib/approval-grants.js` `spendToken` reserves the token before renaming it to a claim keyed by `tool_use_id`, so every loaded Foundry copy allow that call and no other
+  - the hook prints a PreToolUse `allow`
 - the file digest is taken at the check and `gh` opens the file later, so a swap in that gap is a known limit; only the blocking-open hang is closed (non-blocking, fstat-checked read)
 - other text, an invalid, expired or foreign token, a spawned agent, no `tool_use_id`, no `lib/approval-grants.js` or a write found without an exact argv stays blocked and keeps the token
-- a `gh pr create|new|edit` read from an exact argv whose body does not end with the AI Rig footer note (either form in `rules/public-github.md` §PR body footer, a U+FE0F ignored) is blocked before any token is read, so the approval stays unspent; the body flags are read as pflag does (a value-flag table skips each value, an unknown flag is read both ways, `--body-file`/`-F` files and `--body`/`-b` text are all checked, a file through a non-blocking open; a blank body file and a body path that is no regular file block); exactly `AI_RIG_FOOTER=off` (any case) lifts it; no body flag (`--fill*`, `--template`), a blank inline `--body`, stdin, a body file the hook cannot open by its literal path (absent, `~`, `$VAR`, a Windows Git Bash `/c/...` path) and `gh api` pull request writes are not checked
+- a `gh pr create|new|edit` read from an exact argv whose body does not end with the AI Rig footer note (either form in `rules/public-github.md` §PR body footer, a U+FE0F ignored) is blocked before any token is read, so the approval stays unspent
+  - the body flags are read as pflag does (a value-flag table skips each value, an unknown flag is read both ways, `--body-file`/`-F` files and `--body`/`-b` text are all checked, a file through a non-blocking open; a blank body file and a body path that is no regular file block)
+  - exactly `AI_RIG_FOOTER=off` (any case) lifts it
+  - no body flag (`--fill*`, `--template`), a blank inline `--body`, stdin, a body file the hook cannot open by its literal path (absent, `~`, `$VAR`, a Windows Git Bash `/c/...` path) and `gh api` pull request writes are not checked
 - ships in Foundry only, along with both libs
 
 ### `allow-dispatch.js`
@@ -215,7 +244,9 @@ Every hook under `hooks/`, as originally documented. `hooks.json` registers them
 ### `github-read-allow.js`
 
 - decision module (gh-read lane, rank 3), not registered as a hook of its own
-- auto-allows a Bash command made only of allowlisted gh reads (read verbs, help and local config reads, `gh api` GETs incl. `?query`, explicit `-X GET` fields and double-quoted endpoint variables, GraphQL queries the text shows), each optionally piped into a closed filter set (`jq`, `head`, `tail`, `wc`, `sort`, `uniq`, `grep`, `cut`, `tr`, `column`) with no file, program or environment access, in every session and spawned agent, with no grant or record
+- auto-allows a Bash command made only of allowlisted gh reads (read verbs, help and local config reads, `gh api` GETs incl. `?query`, explicit `-X GET` fields and double-quoted endpoint variables, GraphQL queries the text shows)
+  - each optionally piped into a closed filter set (`jq`, `head`, `tail`, `wc`, `sort`, `uniq`, `grep`, `cut`, `tr`, `column`) with no file, program or environment access
+  - in every session and spawned agent, with no grant or record
 - never allows a gh write; ships in Foundry only
 - the shared dispatcher skips this optional lane where its module is absent
 
@@ -225,10 +256,24 @@ Decision (2026-12-19): GitHub integration is not extracted into one plugin. Two 
 
 - **Foundry owns policy and enforcement**: `gh-write-guard.js`, `github-read-allow.js` (lane 3 of `allow-dispatch.js`), the approval libraries they share with `commit-guard.js`, and `rules/public-github.md`. Splitting them would copy about 8.6K lines of lexer and approval code or add a cross-plugin dependency, and Claude Code has no plugin dependency system.
 - **oss owns the GitHub workflows** (analyse, review, resolve, release) and their fetch helpers; they are workflow-specific, not duplicates.
-- **No plugin ships a `gh api` allow entry.** A settings allow applies before the write guard and the read lane run, and the guard blocks writes, not reads that name another host or a file. `gh api repos/*`, `graphql:*` and `search/*` each matched a write or `--hostname <host>` or `-F key=@file` (file contents in a GET query string to a named host; a proxy probe showed gh contacts any bare host it is given), so all three left foundry's list and `search/*` left develop, oss, research and codemap-py (2026-12-19). `/foundry:setup`, each sibling's setup and codemap-py's documented upgrade command remove them from user settings through the retired lists. The read lane frees the plain `gh api` reads they covered and refuses the host and file forms, so a foundry install prompts for nothing it did not prompt for before; without foundry those calls prompt. `tests/test_gh_allow_ships_with_guard.py` reads every plugin's allow entry as a permission pattern and matches it against the recorded `write` commands and the file-read forms. Known limit, not covered: `gh <noun> view:*` entries still match `-R <host>/o/r`, a read of another host's repository that sends no local content.
-- **One classification record, two classifiers.** `plugins/codex-rig/tests/github/gh_read_write_cases.jsonl` (copied to `tests/hooks/allow/` by `propagate_shared.py`) records, per command, whether the Codex argv reader frees it, whether the Claude read lane frees it, and whether the write guard blocks it. A write must be freed by no side; a read by every side; each recorded difference carries its reason. The file shares cases, not code, because the Claude hooks read model-typed shell text and the Codex reader reads helper argv. The record deliberately keeps two verdict kinds, not the guard's three approval classes (`gh-write`, `gh-run`, `gh-api`); those stay pinned by the guard's own tests.
-- **opencode-rig joins the record** as a third classifier (`opencode_asks`, `plugins/opencode-rig/tests/unit/guardrails/gh-shared-cases.test.ts`). Its TypeScript guard (`src/guardrails.ts`) only escalates; it frees nothing, and a read it does not escalate defers to the configured `shell` permission (ask by default). The rule it must meet is that every recorded write asks (38 of 38 do). It also asks about 5 recorded reads (`gh api -X GET` with fields, GraphQL queries, a quoted `?query` endpoint); narrowing that means growing a 4,000-line text guard, which `plugins/CLAUDE.md` §Shell-Text Guards advises against, so those over-asks stay recorded, not fixed.
-- **develop keeps `gh` behind two seams** for now: a bare issue number (`123`/`#123`, in fix, debug and feature) and `--issue` (debug, feature) fetch through `bin/issue_fetch.py`, `--repo` routes it, and `--ci-run` (debug) fetches through `skills/_shared/ci-log-extract.md`. A provider-neutral file input would touch three skills, their blueprint digests and the flag parsing for no second consumer, and pasted free text is not fenced the way fetched text is. Open for the owner: add `--issue-file`/`--ci-log-file`, and decide a deprecation path for the bare-number shorthand, when a second provider appears.
+- **No plugin ships a `gh api` allow entry.**
+  - A settings allow applies before the write guard and the read lane run, and the guard blocks writes, not reads that name another host or a file.
+  - `gh api repos/*`, `graphql:*` and `search/*` each matched a write or `--hostname <host>` or `-F key=@file` (file contents in a GET query string to a named host; a proxy probe showed gh contacts any bare host it is given), so all three left foundry's list and `search/*` left develop, oss, research and codemap-py (2026-12-19).
+  - `/foundry:setup`, each sibling's setup and codemap-py's documented upgrade command remove them from user settings through the retired lists.
+  - The read lane frees the plain `gh api` reads they covered and refuses the host and file forms, so a foundry install prompts for nothing it did not prompt for before; without foundry those calls prompt.
+  - `tests/test_gh_allow_ships_with_guard.py` reads every plugin's allow entry as a permission pattern and matches it against the recorded `write` commands and the file-read forms.
+  - Known limit, not covered: `gh <noun> view:*` entries still match `-R <host>/o/r`, a read of another host's repository that sends no local content.
+- **One classification record, two classifiers.** `plugins/codex-rig/tests/github/gh_read_write_cases.jsonl` (copied to `tests/hooks/allow/` by `propagate_shared.py`) records, per command, whether the Codex argv reader frees it, whether the Claude read lane frees it, and whether the write guard blocks it.
+  - A write must be freed by no side; a read by every side; each recorded difference carries its reason.
+  - The file shares cases, not code, because the Claude hooks read model-typed shell text and the Codex reader reads helper argv.
+  - The record deliberately keeps two verdict kinds, not the guard's three approval classes (`gh-write`, `gh-run`, `gh-api`); those stay pinned by the guard's own tests.
+- **opencode-rig joins the record** as a third classifier (`opencode_asks`, `plugins/opencode-rig/tests/unit/guardrails/gh-shared-cases.test.ts`).
+  - Its TypeScript guard (`src/guardrails.ts`) only escalates; it frees nothing, and a read it does not escalate defers to the configured `shell` permission (ask by default).
+  - The rule it must meet is that every recorded write asks (38 of 38 do).
+  - It also asks about 5 recorded reads (`gh api -X GET` with fields, GraphQL queries, a quoted `?query` endpoint); narrowing that means growing a 4,000-line text guard, which `plugins/CLAUDE.md` §Shell-Text Guards advises against, so those over-asks stay recorded, not fixed.
+- **develop keeps `gh` behind two seams** for now: a bare issue number (`123`/`#123`, in fix, debug and feature) and `--issue` (debug, feature) fetch through `bin/issue_fetch.py`, `--repo` routes it, and `--ci-run` (debug) fetches through `skills/_shared/ci-log-extract.md`.
+  - A provider-neutral file input would touch three skills, their blueprint digests and the flag parsing for no second consumer, and pasted free text is not fenced the way fetched text is.
+  - Open for the owner: add `--issue-file`/`--ci-log-file`, and decide a deprecation path for the bare-number shorthand, when a second provider appears.
 - **Reversal condition**: Claude Code gains declared plugin dependencies, or a second forge provider needs the same acquisition layer.
 
 ### `audit-close.js`
@@ -249,7 +294,9 @@ Decision (2026-12-19): GitHub integration is not extracted into one plugin. Two 
 
 ### `stale-plugin-check.js`
 
-- SessionStart (every source); when the plugin root this session loaded carries `.orphaned_at` or is not the installed path, prints one JSON object: a `systemMessage` the user sees (plugin, loaded vs installed version, `exit, then claude --resume <session_id>`) and `additionalContext` telling the model not to run that plugin's workflows on the stale copy until the user chooses, through AskUserQuestion, to restart or continue — asked once per session and plugin version: a compact/clear warning after that ask keeps the user notice but drops the ask, while a first detection at compact/clear (plugin replaced mid-session) still asks
+- SessionStart (every source); when the plugin root this session loaded carries `.orphaned_at` or is not the installed path, prints one JSON object:
+  - a `systemMessage` the user sees (plugin, loaded vs installed version, `exit, then claude --resume <session_id>`)
+  - `additionalContext` telling the model not to run that plugin's workflows on the stale copy until the user chooses, through AskUserQuestion, to restart or continue — asked once per session and plugin version: a compact/clear warning after that ask keeps the user notice but drops the ask, while a first detection at compact/clear (plugin replaced mid-session) still asks
 - each copy checks only its own plugin, because plugins update independently
 - silent when current or outside the plugin cache
 - never blocks; propagated to every plugin except codemap-py
@@ -274,20 +321,39 @@ Decision (2026-12-19): GitHub integration is not extracted into one plugin. Two 
 - runs the writer and the self-grant guard of `lib/approval-grants.js`.
 - Writer: the user's `Approve always` answer to the exact `git-approve` question (options `Approve` / `Approve always` / `Decline`) writes `claude-git-approval.json` (version, scope, created_at, question, answer) in the git common dir — one grant per project, shared by every worktree
 - `git-push` answered `Approve` writes the single-use push token `claude-push-approval.json` (scope `push-once`, adding branch, head, expires_at) for one push of the current branch at the current HEAD (a detached HEAD records nothing), and `Decline` removes a pending token
-- `gh-write` answered `Approve` writes the single-use token `claude-gh-write-approval.json` (scope `gh-write-once`, adding command and expires_at) for the one gh command the question names in an inline code span (none, two, a fenced block or a span across lines records nothing, nor does a run action or a `gh api` write: `gh workflow run`, `gh run rerun` and `gh run cancel` belong to `gh-run`, `gh api` writes to `gh-api`), and `Decline` removes it
+- `gh-write` question:
+  - answered `Approve`, it writes the single-use token `claude-gh-write-approval.json` (scope `gh-write-once`, adding command and expires_at) for the one gh command the question names in an inline code span
+  - none, two, a fenced block or a span across lines records nothing, nor does a run action or a `gh api` write: `gh workflow run`, `gh run rerun` and `gh run cancel` belong to `gh-run`, `gh api` writes to `gh-api`
+  - `Decline` removes the token
 - `gh-run` answered `Approve` writes the single-use token `claude-gh-run-approval.json` (scope `gh-run-once`, the same fields as the gh write token) for the one run action the question names; a `gh-run` question naming any other command records nothing and says which question to ask; `Decline` removes it
 - `gh-api` answered `Approve` writes the single-use token `claude-gh-api-approval.json` (scope `gh-api-once`, the same fields as the gh write token) for the one `gh api` command the question names; a `gh-api` question naming any other command records nothing and says which question to ask; `Decline` removes it
-- an `Approve always` description not naming that file, an answer the model pre-filled in its own call (read from the session transcript's `tool_use` block named by `tool_use_id`, tail-first, bounded to 16 MiB — never from PostToolUse `tool_input`, which the harness may fill with the user's pick), a spawned-agent question, a missing transcript, id or call, a rejected location, or a record path that is a symbolic link or not a regular file records nothing and says why
+- each of these records nothing and says why:
+  - an `Approve always` description not naming that file
+  - an answer the model pre-filled in its own call (read from the session transcript's `tool_use` block named by `tool_use_id`, tail-first, bounded to 16 MiB — never from PostToolUse `tool_input`, which the harness may fill with the user's pick)
+  - a spawned-agent question
+  - a missing transcript, id or call, a rejected location, or a record path that is a symbolic link or not a regular file
 - written through an exclusive temp file and a rename, and an identical record (times aside) is left unchanged by a silent copy, so the loaded Foundry copies leave one record and report it once.
-- Guard: exit 2 on file-tool writes to any approval-record name or to a path named `.git` (other paths inside `.git` pass), and on Bash commands naming a record as a write target (a redirection or output option onto it, or an operand of anything but an exact read, delete, print or mention-only git subcommand; a glob counts only in the common dir; scope ids never count), the common dir as a whole where a command writes it (copy, move, sync, extract or clone destination, any `ln` operand, a redirect onto it, an operand of a command not known to only read), a brace or glob word that could expand to a record or the git dir, a claim or temp record name through a file tool, or that could run the writer — names matched as the shell and filesystem resolve them (quotes, escapes and `$'…'` removed, NFKC + case folded, Windows trailing dot/space/`::$DATA`/8.3 names, globs and braces, `.git//` and `.git/./` collapsed)
+- Guard: exit 2 on
+  - file-tool writes to any approval-record name or to a path named `.git` (other paths inside `.git` pass)
+  - Bash commands naming a record as a write target (a redirection or output option onto it, or an operand of anything but an exact read, delete, print or mention-only git subcommand; a glob counts only in the common dir; scope ids never count), or that could run the writer
+  - the common dir as a whole where a command writes it (copy, move, sync, extract or clone destination, any `ln` operand, a redirect onto it, an operand of a command not known to only read)
+  - a brace or glob word that could expand to a record or the git dir
+  - a claim or temp record name through a file tool
+- the guard matches names as the shell and filesystem resolve them (quotes, escapes and `$'…'` removed, NFKC + case folded, Windows trailing dot/space/`::$DATA`/8.3 names, globs and braces, `.git//` and `.git/./` collapsed)
 - exclusion operands (`--exclude`, `--ignore`, find's `-path`/`-name` without a writing action, `tree -I`, `zip -x`) are not targets
 - it sees names, never contents, so a patch, `git apply`, archive, script or forged payload stays prompt discipline
 - ships in Foundry only
 
 ### `lib/approval-grants.js`
 
-- approval-record scope table (`local-git-non-destructive`, `push-once`, `push-run`, `gh-write-once`, `gh-run-once` and `gh-api-once`, each written; `push-run` reads its remote, branch and PR head from the question text, `questionPushRun`, and the spend checks `isAncestor`), record store, branch and HEAD reader (`gitHead`, shared by the writer and the spend), single-use spend shared by every loaded Foundry copy (`spendToken`, `removeRecord`) and guard logic behind `approval-guard.js`, read by `commit-guard.js` (`--check-grant`, push token spend, token wipe) and `gh-write-guard.js` (gh write, gh run and gh api token spend)
-- one `approval-record` family with per-scope versions. `push-once` writes version 2 with a remote field and reads historical version 1 using the approving question's remote. Other scopes write and read version 1. Scope records live in the git common dir, resolved with `GIT_DIR`/`GIT_COMMON_DIR`/`GIT_WORK_TREE`/`GIT_CEILING_DIRECTORIES`/`GIT_DISCOVERY_ACROSS_FILESYSTEM`/`GIT_INDEX_FILE` removed and `-c safe.bareRepository=explicit`, refusing a bare repository, a missing work tree, a common dir not named `.git` or not linked back from its work tree, and one other than `CLAUDE_PROJECT_DIR`'s
+- approval-record scope table (`local-git-non-destructive`, `push-once`, `push-run`, `gh-write-once`, `gh-run-once` and `gh-api-once`, each written; `push-run` reads its remote, branch and PR head from the question text, `questionPushRun`, and the spend checks `isAncestor`)
+- record store, branch and HEAD reader (`gitHead`, shared by the writer and the spend)
+- single-use spend shared by every loaded Foundry copy (`spendToken`, `removeRecord`) and guard logic behind `approval-guard.js`
+- the library is read by `commit-guard.js` (`--check-grant`, push token spend, token wipe) and `gh-write-guard.js` (gh write, gh run and gh api token spend)
+- one `approval-record` family with per-scope versions
+  - `push-once` writes version 2 with a remote field and reads historical version 1 using the approving question's remote
+  - Other scopes write and read version 1
+- Scope records live in the git common dir, resolved with `GIT_DIR`/`GIT_COMMON_DIR`/`GIT_WORK_TREE`/`GIT_CEILING_DIRECTORIES`/`GIT_DISCOVERY_ACROSS_FILESYSTEM`/`GIT_INDEX_FILE` removed and `-c safe.bareRepository=explicit`, refusing a bare repository, a missing work tree, a common dir not named `.git` or not linked back from its work tree, and one other than `CLAUDE_PROJECT_DIR`'s
 - a reader rejects an unknown record version or scope, so copies of different releases fail closed
 - mirrored as prose in codex-rig's `native-skill-contract.md`
 - ships in Foundry only
@@ -307,11 +373,18 @@ Decision (2026-12-19): GitHub integration is not extracted into one plugin. Two 
 
 ### `lib/project-state.js`
 
-- Resolves the store for `task-log.js` and `session-restore.js` beneath `<Claude config home>/state/projects/<readable-name>-<hash>/`. The config home is `CLAUDE_CONFIG_DIR` when set and `~/.claude` otherwise. The readable name is the checkout folder name with characters outside `[A-Za-z0-9._-]` replaced by underscores and truncated to 40 characters. The hash is the first 16 hex digits of SHA-256 over the UTF-8 resolved checkout root with slash separators. Linked worktrees have separate stores. A moved or renamed checkout starts with an empty store.
+- Resolves the store for `task-log.js` and `session-restore.js` beneath `<Claude config home>/state/projects/<readable-name>-<hash>/`.
+  - The config home is `CLAUDE_CONFIG_DIR` when set and `~/.claude` otherwise.
+  - The readable name is the checkout folder name with characters outside `[A-Za-z0-9._-]` replaced by underscores and truncated to 40 characters.
+  - The hash is the first 16 hex digits of SHA-256 over the UTF-8 resolved checkout root with slash separators.
+  - Linked worktrees have separate stores. A moved or renamed checkout starts with an empty store.
 - With an empty new store and an old `.claude/state/session-context.md` or `.claude/state/session/` present, the hook reports the legacy path once. The legacy contents stay in the checkout without migration, writes, or cleanup.
 - The hooks refuse a Claude config home with a `.git` component in either its configured or resolved path, regardless of case. The config home and its ancestors are otherwise user-controlled, including links to a custom location. Keep this location separate from Git administration directories with custom names.
 - The hooks validate directories and files before using them. Node opens, renames, and unlinks by pathname, so a concurrent replacement of a parent directory between validation and I/O can redirect the operation. Keep the config home and its ancestors under trusted control.
-- `SessionEnd` expires only ordinary, singly linked `.state-<32 lowercase hex digits>` temporary files older than 30 days in the config-home project store. When the physical store is in a checkout, Git pathspecs narrow the index listing to possible temporary basenames. Expiry preserves names that match an indexed basename after case conversion and Unicode normalization. Expiry skips deletion if the index cannot be read or Git environment variables override the repository or index.
+- `SessionEnd` expires only ordinary, singly linked `.state-<32 lowercase hex digits>` temporary files older than 30 days in the config-home project store.
+  - When the physical store is in a checkout, Git pathspecs narrow the index listing to possible temporary basenames.
+  - Expiry preserves names that match an indexed basename after case conversion and Unicode normalization.
+  - Expiry skips deletion if the index cannot be read or Git environment variables override the repository or index.
 
 ### `session-restore.js`
 
@@ -339,7 +412,10 @@ Decision (2026-12-19): GitHub integration is not extracted into one plugin. Two 
 
 - PreToolUse (all tools)/SubagentStart/SubagentStop
 - denies an `Agent()` call whose `subagent_type` is missing or blank; any named type, `general-purpose` included, passes
-- counts tool calls per spawned agent (`agent_id`; the main conversation is never counted); one warning at 80% of the cap, then every tool except `Write` and `SendMessage` is denied (a typed `Agent()` too), and 20 calls later every call is denied with a reply-now message; each call appends one byte to the agent's counter file, so parallel calls are counted exactly (a call may be counted early, never late); past the grace the denial also sets `continue: false`, which the hooks reference documents as stopping only that subagent when the hook runs inside one (documented, not yet observed live; the reference says the stop does not apply when the permission check refuses a `PreToolUse` call, so the denial stays as the fallback and the bound is then on tool calls, not on model turns)
+- counts tool calls per spawned agent (`agent_id`; the main conversation is never counted)
+  - one warning at 80% of the cap, then every tool except `Write` and `SendMessage` is denied (a typed `Agent()` too), and 20 calls later every call is denied with a reply-now message
+  - each call appends one byte to the agent's counter file, so parallel calls are counted exactly (a call may be counted early, never late)
+  - past the grace the denial also sets `continue: false`, which the hooks reference documents as stopping only that subagent when the hook runs inside one (documented, not yet observed live; the reference says the stop does not apply when the permission check refuses a `PreToolUse` call, so the denial stays as the fallback and the bound is then on tool calls, not on model turns)
 - cap is `FOUNDRY_AGENT_CALL_CAP` (default 400, `0` turns the budget off, the spawn guard stays)
 - SubagentStart/SubagentStop delete that agent's counter, so each turn gets a full budget
 - a denial is a JSON `permissionDecision` with exit 0; any error fails open
@@ -347,7 +423,9 @@ Decision (2026-12-19): GitHub integration is not extracted into one plugin. Two 
 ### `batch-nudge.js`
 
 - PostToolBatch/SubagentStart/SubagentStop/UserPromptSubmit
-- counts, per agent (`agent_id`, so subagents sharing a session never sum), consecutive single-call batches of a read-only tool (Read/Grep/Glob; Bash only for single read-only commands: `ls`/`grep`/`cat`/`head`/`tail`/`wc`, read-only `git` subcommands, `find` without write actions, no redirects or chaining, only plain characters, no quotes, escapes, braces, parentheses, `$` or globs; strict by design)
+- counts, per agent (`agent_id`, so subagents sharing a session never sum), consecutive single-call batches of a read-only tool
+  - Read/Grep/Glob
+  - Bash only for single read-only commands: `ls`/`grep`/`cat`/`head`/`tail`/`wc`, read-only `git` subcommands, `find` without write actions, no redirects or chaining, only plain characters, no quotes, escapes, braces, parentheses, `$` or globs; strict by design
 - a parallel or non-batchable batch resets the streak
 - SubagentStart/SubagentStop delete that agent's streak file
 - at streak 4, injects a reminder as `additionalContext` (exit 0, never blocks)
@@ -393,8 +471,8 @@ These Python helpers are installed workflow support and maintainer surfaces, not
 | `check_bin_test_coverage.py` | Require every bin/ script to have a real test file (audit Check R4). |
 | `check_cli_flag_drift.py` | Detect drift between documented flags and `argparse` options. |
 | `check_codemap_guard.py` | Detect unmanaged codemap index-guard copies. |
-| `check_dead_fragments.py` | Report skill mode and template files that no `SKILL.md` or sibling mode names (audit Checks 32a and 32b); counts regular and symlinked modes but only regular templates, reports an unreadable directory or file instead of a clean result, and exits 1 when a fragment is dead. |
-| `codex_run_status.py` | Probe whether the Codex bridge is usable for this audit run and print `CODEX_AVAILABLE=` and `CODEX_STATUS=`; the status file is replaced rather than written through (a symlink or hard link at its name is removed, never followed), a quota stop recorded before or during the probe is never reported available (exit 1 when the status cannot be rewritten), and an empty `--state-dir` is a usage error. |
+| `check_dead_fragments.py` | Report skill mode and template files that no `SKILL.md` or sibling mode names (audit Checks 32a and 32b). |
+| `codex_run_status.py` | Probe whether the Codex bridge is usable for this audit run and print `CODEX_AVAILABLE=` and `CODEX_STATUS=`. |
 | `check_agent_plugin_root.py` | Flag defaulted plugin-root tokens in skills, agents, modes, templates and sidecars (audit Layer-1 `agent-plugin-root`; exit 1 on a finding, historical fixtures excluded, `plugin-root-check: allow` exempts a line). |
 | `check_bridge.py` | Detect whether the bridge plugin is installed and enabled (marketplace allowlist). |
 | `check_fence_symmetry.py` | Validate Markdown code-fence pairing and nesting. |
@@ -427,6 +505,21 @@ These Python helpers are installed workflow support and maintainer surfaces, not
 >
 > Computed keys, dynamic values, and reassignment through a dictionary variable are outside this static check.
 
+<details><summary><code>check_dead_fragments.py</code> details</summary>
+
+- counts regular and symlinked modes but only regular templates
+- reports an unreadable directory or file instead of a clean result, and exits 1 when a fragment is dead
+
+</details>
+
+<details><summary><code>codex_run_status.py</code> details</summary>
+
+- the status file is replaced rather than written through (a symlink or hard link at its name is removed, never followed)
+- a quota stop recorded before or during the probe is never reported available (exit 1 when the status cannot be rewritten)
+- an empty `--state-dir` is a usage error
+
+</details>
+
 #### Session, install, and state helpers
 
 | Helper | Purpose |
@@ -438,16 +531,16 @@ These Python helpers are installed workflow support and maintainer surfaces, not
 | `compact_gate.py` | Decide if boundary compaction pays: `continue`, non-blocking `advise`, or opt-in `stop`. |
 | `compaction_boundary.py` | Print a skill's compaction Boundary step, then run the optional foundry `compact_gate.py`; `continue` when the provider is missing. Propagated to oss and develop. |
 | `get_plugin_install_path.py` | Resolve the active plugin path from Claude's registry. |
-| `heal_git_artifacts.py` | Reclaim stale skill locks and orphaned git worktrees; `locks --pattern` must be a bare file-name glob ending in `.lock`. Managed prefixes are `agent-`, `oss-` and `variant-`, never `*`. Unreadable or dirty worktrees (private refs, nested Git markers and reads with warnings included), non-empty orphans and standalone repositories are protected. `--apply` needs `--only ID` from the preview. Approved registered checkouts are locked and detached in place. Legacy `retired-*` directories remain recognized. Users reclaim disk with `git worktree unlock <path>`, then `git worktree remove <path>`. With `--include-orphans`, the helper rechecks identity and emptiness before attempting to remove an unregistered directory. Symlinked candidates are skipped. |
+| `heal_git_artifacts.py` | Reclaim stale skill locks and orphaned git worktrees. |
 | `jq_write.py` | Apply an atomic `jq` JSON edit (`--arg`, `--slurpfile`); cwd, TMPDIR, `~/.claude/*.json`; an unlisted flag exits 3. |
 | `load_mode.py` | Resolve a skill mode/template directory and emit one file. |
 | `load_shared_doc.py` | Resolve the plugin shared-doc directory and emit one file; `--optional` turns a missing plugin, directory or file into one `⚠ WARNING` line with exit 0 (warn-and-skip, used by the Codex pre-pass and audit cross-validation loads). |
 | `render_plugin_root.py` | Emit a document with only its plain bootstrap token rendered to the validated owning-plugin root, escaped for its shell context; loaders use the same implementation. |
 | `make_run_dir.py` | Create a UTC-timestamped run directory. |
-| `distill_snapshot.py` | Snapshot, diff and restore the target files of a `/foundry:distill` apply step: `snapshot` copies each target to a numbered file under the run dir's `pre/` with exclusive create and records path, real path and sha256 in `snapshot.json` beside it, `delta` prints only this run's change and reports `! NOT VERIFIED` (exit 1) for an unreadable, never-created or replaced target, `revert --kind memory` restores only recorded targets by renaming a new file into place and never deletes; `--kind` is a closed set naming the run-dir sentinel, which must be a regular same-owner file, and a `..` path, a linked `pre/` or a dangling link is refused. |
+| `distill_snapshot.py` | Snapshot, diff and restore the target files of a `/foundry:distill` apply step. |
 | `merge_settings_permissions.py` | Merge shipped `permissions-{allow,deny}.json` into `~/.claude/settings.json` atomically. |
 | `settings_json.py` | Python-only setup JSON probes and atomic writes for hooks, statusLine, enabledPlugins, env defaults and advisorModel. |
-| `plugin_layout.py` | Print each plugin's manifest-declared skills and agents directories (`PLUGIN_LAYOUT:` lines) for `--local` audit globs. Default output follows linked plugin roots and manifest directories and uses defaults only as fallbacks. `--files` skips linked roots and manifest directories, includes both default skill trees alongside declared skills and prints one tab-separated `name, skill, file, owner` row per Markdown file owned by a skill of a Claude plugin, the enumeration of audit Check 28. |
+| `plugin_layout.py` | Print each plugin's manifest-declared skills and agents directories (`PLUGIN_LAYOUT:` lines) for `--local` audit globs. |
 | `project_state_dir.py` | Print the config-home project store path without creating it. Foundry ships the canonical resolver and Develop ships its own copy for the shared review workflow. |
 | `purge_plugin_cache.py` | Remove orphaned versions from the plugin cache. |
 | `remove_hook_from_registry.py` | Remove matching hook commands from a JSON registry. |
@@ -462,7 +555,40 @@ These Python helpers are installed workflow support and maintainer surfaces, not
 
 > Orphan removal uses `rmdir`, which does not delete directory contents and cannot atomically verify the checked identity. If the candidate or one of its ancestors is replaced after the final check, the call can remove a different empty directory, potentially outside the sweep root.
 
-> If an older cleanup moved a directory containing a nested linked checkout, `git worktree list --porcelain` in the nested checkout's owning repository can show the missing old path as `prunable` when unlocked or `locked` when it still has a Git lock. From that repository, run `git worktree repair <new-nested-path>` with the checkout's actual location, then check the listing for the repaired path. Repair preserves an existing lock. In-place retirement keeps nested registrations at their original paths.
+> If an older cleanup moved a directory containing a nested linked checkout, `git worktree list --porcelain` in the nested checkout's owning repository can show the missing old path as `prunable` when unlocked or `locked` when it still has a Git lock.
+>
+> From that repository, run `git worktree repair <new-nested-path>` with the checkout's actual location, then check the listing for the repaired path. Repair preserves an existing lock. In-place retirement keeps nested registrations at their original paths.
+
+<details><summary><code>heal_git_artifacts.py</code> details</summary>
+
+- `locks --pattern` must be a bare file-name glob ending in `.lock`
+- Managed prefixes are `agent-`, `oss-` and `variant-`, never `*`
+- Unreadable or dirty worktrees (private refs, nested Git markers and reads with warnings included), non-empty orphans and standalone repositories are protected
+- `--apply` needs `--only ID` from the preview
+- Approved registered checkouts are locked and detached in place
+- Legacy `retired-*` directories remain recognized
+- Users reclaim disk with `git worktree unlock <path>`, then `git worktree remove <path>`
+- With `--include-orphans`, the helper rechecks identity and emptiness before attempting to remove an unregistered directory
+- Symlinked candidates are skipped
+
+</details>
+
+<details><summary><code>distill_snapshot.py</code> details</summary>
+
+- `snapshot` copies each target to a numbered file under the run dir's `pre/` with exclusive create and records path, real path and sha256 in `snapshot.json` beside it
+- `delta` prints only this run's change and reports `! NOT VERIFIED` (exit 1) for an unreadable, never-created or replaced target
+- `revert --kind memory` restores only recorded targets by renaming a new file into place and never deletes
+- `--kind` is a closed set naming the run-dir sentinel, which must be a regular same-owner file
+- a `..` path, a linked `pre/` or a dangling link is refused
+
+</details>
+
+<details><summary><code>plugin_layout.py</code> details</summary>
+
+- Default output follows linked plugin roots and manifest directories and uses defaults only as fallbacks
+- `--files` skips linked roots and manifest directories, includes both default skill trees alongside declared skills and prints one tab-separated `name, skill, file, owner` row per Markdown file owned by a skill of a Claude plugin, the enumeration of audit Check 28
+
+</details>
 
 #### Reporting, synchronization, and transforms
 
@@ -472,20 +598,48 @@ These Python helpers are installed workflow support and maintainer surfaces, not
 | -- | -- |
 | `audit_hook_coverage.py` | Measure how often the auto-allow hooks fire across session transcripts. |
 | `build_blueprint_manifest.py` | Hash shipped bash blueprints into the per-plugin allow manifest. |
-| `codemap_changed_modules.py` | List the codemap module names behind the Python files changed since the branch point (`--base REF`, `--cap N`); feeds the per-module queries of `codemap_preflight.py`. Owns `find_executable`, the `PATH`-only lookup of `codemap-py` and `git` (on native Windows a program sitting only in the working directory is never chosen). |
-| `codemap_preflight.py` | Run one foundry agent's structural `codemap-py` pre-flight in a single call (`--profile NAME`, `--module`, `--fn`, `--fixture`, `--test-file`, `--skip NAMES`): resolves the project index, runs that agent's query set minus the skipped queries and prints the raw query output; every failed or refused query leaves one stderr line, a failed changed-module discovery is reported as a failed step instead of an empty module list, `--skip` entries name one query for one target (`central` or `<query>=<target>`), a flag that disagrees with its environment variable is a usage error, a `.cmd` launcher never receives an argument `cmd.exe` would read as syntax, the exit status is the last step's, and it stays silent when `codemap-py` or the index is absent. |
+| `codemap_changed_modules.py` | List the codemap module names behind the Python files changed since the branch point (`--base REF`, `--cap N`). |
+| `codemap_preflight.py` | Run one foundry agent's structural `codemap-py` pre-flight in a single call (`--profile NAME`, `--module`, `--fn`, `--fixture`, `--test-file`, `--skip NAMES`). |
 | `cost_analyzer.py` | Bucket Claude session token usage and estimated cost. |
 | `extract-keep-flag.py` | Parse `--keep "<items>"` and clear a stale compaction contract (`--inlined`; sentinel writes atomic, a contract owned by another session is left alone). |
 | `extract_code_blocks.py` | Extract and classify fenced Markdown code blocks. |
 | `list_audit_files.py` | Inventory the config files `/foundry:audit` covers, with block counts; `--entrypoints --paths-only -0` emits NUL-terminated agent and `SKILL.md` paths for `xargs -0` in either tree. |
 | `measure_config_size.py` | Size the config Claude loads, for `/foundry:audit`. |
 | `parse-skill-flags.py` | Parse boolean and value skill flags into shell assignments; `--keep-state <prefix>` also writes per-session sentinels and clears a stale contract, replacing `extract-keep-flag.py` + `eval`. |
-| `write_sentinel.py` | Write one session state file for a skill block (`PATH [VALUE \| -]`; byte-identical copy of the cc_oss canonical): removes whatever sits at the path, a link, hard link, FIFO or read-only leftover included, then creates it with mode 0600 and exits 1 with `! BLOCKED` when it cannot, so a later block never reads a stale value. It only protects callers using this writer. Direct shell redirects such as the audit Step 10 pass counter bypass it. |
+| `write_sentinel.py` | Write one session state file for a skill block (`PATH [VALUE \| -]`; byte-identical copy of the cc_oss canonical). |
 | `propagate_shared.py` | Keep byte-identical cross-plugin shared files synchronized. |
 | `resolve_centrality.py` | Convert codemap centrality output into a resolver map. |
 | `timing_analyzer.py` | Bucket Claude session clock time into a Markdown report. |
 | `verify_blueprint_audit.py` | Verify and prune the auto-allow audit log in `~/.claude/logs/audit/`. |
 | `verify_perm.py` | Verify permission presence across settings and the permissions guide. |
+
+<details><summary><code>codemap_changed_modules.py</code> details</summary>
+
+- feeds the per-module queries of `codemap_preflight.py`
+- Owns `find_executable`, the `PATH`-only lookup of `codemap-py` and `git` (on native Windows a program sitting only in the working directory is never chosen)
+
+</details>
+
+<details><summary><code>codemap_preflight.py</code> details</summary>
+
+- resolves the project index, runs that agent's query set minus the skipped queries and prints the raw query output
+- every failed or refused query leaves one stderr line
+- a failed changed-module discovery is reported as a failed step instead of an empty module list
+- `--skip` entries name one query for one target (`central` or `<query>=<target>`)
+- a flag that disagrees with its environment variable is a usage error
+- a `.cmd` launcher never receives an argument `cmd.exe` would read as syntax
+- the exit status is the last step's
+- it stays silent when `codemap-py` or the index is absent
+
+</details>
+
+<details><summary><code>write_sentinel.py</code> details</summary>
+
+- removes whatever sits at the path, a link, hard link, FIFO or read-only leftover included, then creates it with mode 0600 and exits 1 with `! BLOCKED` when it cannot, so a later block never reads a stale value
+- It only protects callers using this writer
+- Direct shell redirects such as the audit Step 10 pass counter bypass it
+
+</details>
 
 ## Test layout
 
@@ -500,26 +654,199 @@ Hook tests spawn `node <hook>.js` with JSON on stdin and check the output, exit 
 | `test_idle_worktrees_js.py` | `idle-worktrees.js` | 15 | Idle managed worktrees reported at startup and resume, registered-worktree matching from primary and linked checkouts, retired-tree exclusion, and non-destructive session end. |
 | `test_session_restore_js.py` | `session-restore.js` | 26 | Config-home `LATEST` lookup, 30-minute restore window, output size handling, and handover consumption including CRLF preservation. |
 | `test_session_state_safety_js.py` | `task-log.js`, `session-restore.js`, `statusline.js`, `lib/project-state.js` | 81 | Config-home writes, legacy notice under concurrent sessions, linked-worktree isolation, link rejection, and expiry of old state temporaries. Also covers artifact cleanup and statusline input handling. |
-| `test_task_log_js.py` | `task-log.js` | 166 | Agent lifecycle (Pre/PostToolUse, SubagentStart/Stop), tool_use_id→agent_id re-key on SubagentStart (direct + agent_type-fallback match, including named agents matched by name) so SubagentStop's unlink actually lands, background agents kept past dispatch-time PostToolUse, pending/ race condition, worktree `last_active` refresh on tool activity, Codex run tracking (a Bash `bridge_call.py` advise/review/implement call opens `codex/<id>.json`, read from the command's own words with the interpreter as command word (heredoc bodies, comments and `$'...'` text skipped, calls inside `$(...)`, a subshell, `if`/`while`, `bash -c` or behind `env`/`uv run`/`timeout`/a redirect found, a literal `cd` followed for the workspace and the session cwd probed for the job record) so commit, echo, grep or comment text and flag-shaped `--task` text never count; status/result/cancel and the Skill call do not; foreground runs closed at PostToolUse with their run id recorded as consumed, orphans (foreground, or background never dispatched) cleared at Stop/SubagentStop by launching agent; background and detached runs kept per the stored record, launch time and task output path stored, job id stored only when its record is found; runs kept out of the Bash counter), per-tool counters (`last` stamp per call, `inflight` opened at PreToolUse and released on PostToolUse/Failure, floored at 0 on duplicate fire), uncommitted and fresh trees, PreCompact snapshots and SessionEnd temporary-file expiry in the config-home store |
-| `test_stale_plugin_check_js.py` | `stale-plugin-check.js` | 77 | Runs every shipped copy (foundry, oss, develop, research) under its own plugin name: silent for the installed root, a source-tree root, a missing registry, or another event; for an orphaned, replaced or uninstalled root prints exactly one JSON object whose `systemMessage` names the plugin, both versions and the `claude --resume <session_id>` step (a plain restart when the payload has no session id) and whose `additionalContext` requires an AskUserQuestion before that plugin's workflows run — dropped on a compact/clear after this session already got it, kept on first detection at compact/clear, on resume, and without a session id; each plugin registers its own copy once on SessionStart, and every copy is in the propagation manifest |
+| `test_task_log_js.py` | `task-log.js` | 166 | Agent lifecycle (Pre/PostToolUse, SubagentStart/Stop). |
+| `test_stale_plugin_check_js.py` | `stale-plugin-check.js` | 77 | Runs every shipped copy (foundry, oss, develop, research) under its own plugin name. |
 | `test_rules_check_js.py` | `rules-check.js` | 4 | Blank config names every rule and injects the commit rule without frontmatter; silent when all rules are linked or on another event; a partial install names only the missing rule |
-| `test_rule_inject_js.py` | `rule-inject.js` | 80 | Agent injects the rule body once (exact PostToolUse/PostToolUseFailure `additionalContext` shape, no frontmatter), second Agent silent, each `agent_id` and each session injects once; git add/commit/push in any segment or spelling inject (`x && git commit`, `git -C dir push`, `env VAR=1 git push`, heredoc message), `git status`/`echo git commit-ish`/`git commit-tree`/`git stash push` silent; compact/clear reset sentinels; compact restores contracts, clear silent; startup leaves them; a rule over 9,500 chars injects summary + rule and `_full` paths; malformed/empty/foreign payloads, missing rule file and unwritable temp dir exit 0 silently; both shipped rules inject in full under the cap; grouped/wrapped/nested, `GIT`, inline-alias, `bash <<<`, inline `help.autocorrect` and redirection-before-subcommand (`git 2>/dev/null commit`) forms and merge/revert/cherry-pick/am/rebase/annotated tag inject; PreToolUse claims nothing; a commit-guard-blocked push leaves the slot; subagent PreCompact re-arms only that subagent; missing lib fails open; registration matchers |
-| `test_statusline_js.py` | `statusline.js` | 74 | `🤖` segment: empty/active/stale agents, non-worktree agent stays visible past 10 min (30-min backstop) and drops past 30 min, long-running agent kept visible by fresh `last_active`, missing-`agents/`-dir tolerance. `🧠` segment (shown only while a Codex run is active): verb label and `(bg)` suffix, grouping with counts, legacy Skill-level entries ignored, the bridge final report ending a background run (one report ends one run; reports of detached jobs, finished foreground runs and an expired run's own report never end another), the host task output file deciding a background run (the closing `[exited with code N]` or `[killed]` line ends it, a file without it keeps it past any report and past its derived age cap (60-min ceiling), early stderr does not end it, a foreground call moved to the background stays; launches too close to tell apart are not ended by one report; a workspace reached through a symlink is one group; a symlinked FIFO as report, job record or output file is never read; a live detached job gets the supervisor start slack), age cap derived from `--timeout-seconds` or the verb default, foreground runs bounded by the 10-min foreground ceiling, detached runs following the job record status. `🛠️` segment: freshness from `last` (a call 5 s into a 40 s-old window stays shown), in-flight call visible past the 30 s window, finished call and leaked in-flight slot dropped, legacy `since`-only record still renders |
-| `test_commit_guard_js.py` | `commit-guard.js` | 403 | Push guard: every remote write needs a single-use `push-once` token covering one push of the approved branch at the approved HEAD to a configured remote, remote and branch written out (delete, prune, tags, other ref, URL, variable target, `cd`, inline push redirects blocked); spent once by rename-claim with transcript proof, never by a spawned agent; a dry run spends nothing. Force and mirror pushes blocked even with a token. Shell readings: heredoc data vs code, substitutions, zsh-only syntax failing closed with the syntax named. Local Git (staging, merge, cherry-pick, branch/tag delete, reset, stash, worktree) passes. `--check-grant`, SessionStart and `/clear` token wipe, fail closed on internal errors. |
-| `test_approval_guard_js.py` | `approval-guard.js` | 411 | Writer: records only from the user's own answer to the exact question (`git-approve` `Approve always` with the record file disclosed; `git-push` and `gh-write` `Approve` with question id, branch and HEAD or the exact command and file digests); refuses spawned agents, prefilled answers, drifted option sets, hidden characters and compound gh spans; `Decline` revokes pending tokens; only the writing copy reports. Two and four Foundry installs in temporary roots race on the same answer and tool-call id, leaving one record and spending one token. Self-grant guard: blocks Bash and file-tool writes of record, claim and temp names (brace, glob and symlink spellings), writes onto the git dir as a whole, running the writer, and named writes to a session transcript; reads, revoke, memory files and local Git reads of `.git` pass. |
-| `test_gh_write_guard_js.py` | `gh-write-guard.js` | 447 | Blocks every gh write without a `gh-write-once` token for the exact command (a CI run action without a `gh-run-once` token, a `gh api` write without a `gh-api-once` token); the token runs once across all loaded Foundry copies (rename-claim), only with its transcript proof, unchanged file operands and a single gh invocation. Force updates (`repo sync --force`, `pr update-branch --rebase`, force fields including nested GraphQL keys, `--input` to refs or GraphQL) blocked even with a token. A PR body without the AI Rig footer is blocked before the token is spent (`AI_RIG_FOOTER=off` lifts it). Reads pass; wrappers, substitutions, heredocs and zsh-only syntax (named) are covered. |
-| `test_gh_write_guard_shipped_blocks_js.py` | `gh-write-guard.js` | 2 + one per shipped `gh` block | Feeds every shell block the plugins ship in Markdown (blockquoted fences included) that the guard's own lexer reads as naming `gh`, in any spelling, through the real guard; a block holding no GitHub write must get neither an `ask` nor an exit 2, and the scan must find blocks at all so a layout change cannot empty the gate. |
-| `test_agent_router_js.py` | `agent-router.js` | 12 | Builtin/plugin-agent passthrough (tier 1), unknown-agent reroute to `general-purpose` (tier 3), SessionStart index build, tier-2B LLM request (resolved model ID, thinking disabled) and response parse (typed text block; error/non-2xx/no-text raise, never a silent "none"), runtime Haiku resolution (env override, 24h cache, Models API pick by `line`, logged fallback, session-scoped cache path) |
-| `test_agent_spend_guard_js.py` | `agent-spend-guard.js` | 38 | untyped, empty and blank `subagent_type` denied while any named type passes; main conversation never counted; per-agent warning then denial at the cap with `Write`/`SendMessage` allowed until a 20-call grace ends, a typed spawn by a capped agent denied; budgets isolated per agent; `0` disables the budget but not the spawn guard; SubagentStart/Stop reset the budget; malformed input fails open; registered on PreToolUse and both subagent events |
-| `test_batch_nudge_js.py` | `batch-nudge.js` | 66 | never blocks (exit 0, no `decision`/`continue` key) at any streak; no nudge below threshold; nudge (`additionalContext`, cites §Turn Batching) fires exactly on the batch crossing threshold and the streak restarts after it; parallel or mixed batch resets streak; non-batchable tool (Edit) resets streak; UserPromptSubmit resets the main agent's streak, not a subagent's; interleaved agents keep separate streaks and one agent's parallel batch never resets another's; read-only Bash (`git log`/`status`/`show`, `find -name`, `ls`/`grep`/`tail`/`wc`, the plain characters `=:@%,+`) counted, mutating git subcommands, `--output`, redirects, newline/substitution/compound commands and `find -delete`/`-exec` are not; Pre/PostToolUse events ignored; malformed input exits 0 silently; SubagentStart/SubagentStop reset and delete only that agent's file, never main's; commands with quotes, escapes, braces, parentheses, `$IFS`, globs or zsh `=(...)` not counted; subagent events with no, empty or `main` agent_id keep main's streak; failed state write leaves no temp file; hooks.json registers the hook on PostToolBatch, SubagentStart, SubagentStop and UserPromptSubmit only; cited rule heading exists |
-| `test_sentinel_read_allow_js.py` | `sentinel-read-allow.js` | 146 | Blueprint sentinel reads + date stamps + substitution-free `IFS= read -r` form allowed (observed prompt commands, unquoted variant, defaults, pipes into whitelisted tokens); passthrough on non-whitelisted tokens, non-TMPDIR paths, nested/second substitutions, backticks, process subst, heredocs, write redirects, quote smuggling, Codex bypass PoCs, any `$` form outside the admit set (zsh sigils, `$[…]`, assigning operators, subscripts) and `{NAME}` redirection prefixes; whole-line comments skipped without letting a separator hide a live command, and a quoted `#` stays data; `..` matched as a path component so `...`/`v1.2..v1.3`/`file..txt` allow while leading/mid/trailing/bare/`${V:-..}` traversal rejects; verdict invariant across runtime value substitution (sentinel basename, var name, CSID form, target filename, subdir path) but flips on injection through the varied slot; no `updatedInput` emitted; non-Bash + malformed JSON hygiene; requiring the module attaches no stdin listener and does not exit, and `evaluate` labels allow / passthrough(`shape-mismatch`) / none(`not-applicable`) without changing the payload `decide` produces |
-| `test_blueprint_allow_js.py` | `blueprint-allow.js` | 119 | Verbatim block/command/trailing-comment/trailing-whitespace/CRLF variants allowed with `src` provenance, no `updatedInput`; one-char deviations and recombined halves of two manifest entries passthrough; missing manifest, malformed JSON, wrong-typed entries, non-Bash tool, malformed stdin fail open; independent danger re-check refuses even a tampered danger-token entry the generator would never emit; normalization vectors shared with the generator via `blueprint_normalization_vectors.json` (digests agree across JS/Python); `evaluate` labels each decline by the check that made it (`danger`, `manifest-unavailable`, `bailout`, `no-match`) and carries a digest exactly when the command was normalized |
-| `test_write_guard_js.py` | `write-guard.js` | 47 | Every protected class asks with its labelled reason (agent instructions, permission config, lint gate, package metadata); in a git repository a tracked protected file (relative or absolute path), permission config and the commit gate included, passes through while untracked, new and gitignored ones ask; a missing protected file asks on creation and passes afterwards in the same session (a denied creation, a pre-existing untracked file, another session and a dangling symlink still ask); `.github/**` scripts and workflows, `CHANGELOG.md` and lockfiles never ask, tracked or not; absolute paths, Windows backslash separators and case variants (`Claude.md`, `PYPROJECT.TOML` — case-folding filesystems) match; `Write` and `NotebookEdit` (via `notebook_path`) guarded alongside `Edit`; routine source/test edits and anchored near-misses (`src/my_changelog_helper.py`, `src/github/client.py`) pass through; unguarded tools, missing path and malformed stdin fail open; the only `permissionDecision` in the source is `ask`, and no `updatedInput` is emitted |
+| `test_rule_inject_js.py` | `rule-inject.js` | 80 | Agent injects the rule body once (exact PostToolUse/PostToolUseFailure `additionalContext` shape, no frontmatter). |
+| `test_statusline_js.py` | `statusline.js` | 74 | `🤖`, `🧠` and `🛠️` segments. |
+| `test_commit_guard_js.py` | `commit-guard.js` | 403 | Push guard: every remote write needs a single-use `push-once` token covering one push of the approved branch at the approved HEAD to a configured remote, remote and branch written out (delete, prune, tags, other ref, URL, variable target, `cd`, inline push redirects blocked). |
+| `test_approval_guard_js.py` | `approval-guard.js` | 411 | Writer: records only from the user's own answer to the exact question (`git-approve` `Approve always` with the record file disclosed; `git-push` and `gh-write` `Approve` with question id, branch and HEAD or the exact command and file digests). |
+| `test_gh_write_guard_js.py` | `gh-write-guard.js` | 447 | Blocks every gh write without a `gh-write-once` token for the exact command (a CI run action without a `gh-run-once` token, a `gh api` write without a `gh-api-once` token). |
+| `test_gh_write_guard_shipped_blocks_js.py` | `gh-write-guard.js` | 2 + one per shipped `gh` block | Feeds every shell block the plugins ship in Markdown (blockquoted fences included) that the guard's own lexer reads as naming `gh`, in any spelling, through the real guard. |
+| `test_agent_router_js.py` | `agent-router.js` | 12 | Builtin/plugin-agent passthrough (tier 1). |
+| `test_agent_spend_guard_js.py` | `agent-spend-guard.js` | 38 | untyped, empty and blank `subagent_type` denied while any named type passes. |
+| `test_batch_nudge_js.py` | `batch-nudge.js` | 66 | never blocks (exit 0, no `decision`/`continue` key) at any streak. |
+| `test_sentinel_read_allow_js.py` | `sentinel-read-allow.js` | 146 | Blueprint sentinel reads + date stamps + substitution-free `IFS= read -r` form allowed (observed prompt commands, unquoted variant, defaults, pipes into whitelisted tokens). |
+| `test_blueprint_allow_js.py` | `blueprint-allow.js` | 119 | Verbatim block/command/trailing-comment/trailing-whitespace/CRLF variants allowed with `src` provenance, no `updatedInput`. |
+| `test_write_guard_js.py` | `write-guard.js` | 47 | Every protected class asks with its labelled reason (agent instructions, permission config, lint gate, package metadata). |
 | `test_enforce_audit_header_js.py` | `enforce-audit-header.js` | — | Current aggregate summary in the first question's text (summary path and Audit Report headline; option fields and reply text alone denied), 1,500-character cap, a shown follow-up never settling final-reply delivery, zero findings, missing/unreadable evidence, recovery questions, and sentinel lifecycle. |
 | `test_enforce_profile_header_js.py` | `enforce-profile-header.js` | — | Current report summary in the first question's text (report path, Title, Outcome; option fields and reply text alone denied), 1,500-character cap, a shown follow-up never settling final-reply delivery, recovery boundary, state-file parsing, and sentinel lifecycle. |
-| `test_report_header_table_js.py` | `report-header-table.js` | — | Question-time summary (report path, Title, Outcome or Verdict in the first question's text; later questions, option descriptions, previews, tables and HTML denied; 1,500-character cap; optional previews held to the host preview cap), Stop judged on the final reply only and never settled by a shown follow-up, once-per-report continuation, inline-markdown value cells and workflow recognition. |
+| `test_report_header_table_js.py` | `report-header-table.js` | — | Question-time summary (report path, Title, Outcome or Verdict in the first question's text; later questions, option descriptions, previews, tables and HTML denied; 1,500-character cap; optional previews held to the host preview cap). |
 
 `run_hook` and `state_dir` are pytest fixtures in `conftest.py`. Jest is the right addition if the internal logic of a hook ever warrants unit tests.
+
+<details><summary><code>test_task_log_js.py</code> details</summary>
+
+- tool_use_id→agent_id re-key on SubagentStart (direct + agent_type-fallback match, including named agents matched by name) so SubagentStop's unlink actually lands
+- background agents kept past dispatch-time PostToolUse
+- pending/ race condition
+- worktree `last_active` refresh on tool activity
+- Codex run tracking:
+  - a Bash `bridge_call.py` advise/review/implement call opens `codex/<id>.json`, read from the command's own words with the interpreter as command word (heredoc bodies, comments and `$'...'` text skipped, calls inside `$(...)`, a subshell, `if`/`while`, `bash -c` or behind `env`/`uv run`/`timeout`/a redirect found, a literal `cd` followed for the workspace and the session cwd probed for the job record) so commit, echo, grep or comment text and flag-shaped `--task` text never count
+  - status/result/cancel and the Skill call do not
+  - foreground runs closed at PostToolUse with their run id recorded as consumed, orphans (foreground, or background never dispatched) cleared at Stop/SubagentStop by launching agent
+  - background and detached runs kept per the stored record, launch time and task output path stored, job id stored only when its record is found
+  - runs kept out of the Bash counter
+- per-tool counters (`last` stamp per call, `inflight` opened at PreToolUse and released on PostToolUse/Failure, floored at 0 on duplicate fire)
+- uncommitted and fresh trees
+- PreCompact snapshots and SessionEnd temporary-file expiry in the config-home store
+
+</details>
+
+<details><summary><code>test_stale_plugin_check_js.py</code> details</summary>
+
+- silent for the installed root, a source-tree root, a missing registry, or another event
+- for an orphaned, replaced or uninstalled root prints exactly one JSON object whose `systemMessage` names the plugin, both versions and the `claude --resume <session_id>` step (a plain restart when the payload has no session id) and whose `additionalContext` requires an AskUserQuestion before that plugin's workflows run — dropped on a compact/clear after this session already got it, kept on first detection at compact/clear, on resume, and without a session id
+- each plugin registers its own copy once on SessionStart, and every copy is in the propagation manifest
+
+</details>
+
+<details><summary><code>test_rule_inject_js.py</code> details</summary>
+
+- second Agent silent, each `agent_id` and each session injects once
+- git add/commit/push in any segment or spelling inject (`x && git commit`, `git -C dir push`, `env VAR=1 git push`, heredoc message), `git status`/`echo git commit-ish`/`git commit-tree`/`git stash push` silent
+- compact/clear reset sentinels; compact restores contracts, clear silent; startup leaves them
+- a rule over 9,500 chars injects summary + rule and `_full` paths
+- malformed/empty/foreign payloads, missing rule file and unwritable temp dir exit 0 silently
+- both shipped rules inject in full under the cap
+- grouped/wrapped/nested, `GIT`, inline-alias, `bash <<<`, inline `help.autocorrect` and redirection-before-subcommand (`git 2>/dev/null commit`) forms and merge/revert/cherry-pick/am/rebase/annotated tag inject
+- PreToolUse claims nothing; a commit-guard-blocked push leaves the slot
+- subagent PreCompact re-arms only that subagent
+- missing lib fails open; registration matchers
+
+</details>
+
+<details><summary><code>test_statusline_js.py</code> details</summary>
+
+- `🤖` segment: empty/active/stale agents, non-worktree agent stays visible past 10 min (30-min backstop) and drops past 30 min, long-running agent kept visible by fresh `last_active`, missing-`agents/`-dir tolerance
+- `🧠` segment (shown only while a Codex run is active): verb label and `(bg)` suffix, grouping with counts, legacy Skill-level entries ignored
+  - the bridge final report ending a background run (one report ends one run; reports of detached jobs, finished foreground runs and an expired run's own report never end another)
+  - the host task output file deciding a background run:
+    - the closing `[exited with code N]` or `[killed]` line ends it
+    - a file without it keeps it past any report and past its derived age cap (60-min ceiling)
+    - early stderr does not end it
+    - a foreground call moved to the background stays
+    - launches too close to tell apart are not ended by one report
+    - a workspace reached through a symlink is one group
+    - a symlinked FIFO as report, job record or output file is never read
+    - a live detached job gets the supervisor start slack
+  - age cap derived from `--timeout-seconds` or the verb default, foreground runs bounded by the 10-min foreground ceiling
+  - detached runs following the job record status
+- `🛠️` segment: freshness from `last` (a call 5 s into a 40 s-old window stays shown), in-flight call visible past the 30 s window, finished call and leaked in-flight slot dropped, legacy `since`-only record still renders
+
+</details>
+
+<details><summary><code>test_commit_guard_js.py</code> details</summary>
+
+- The `push-once` token is spent once by rename-claim with transcript proof, never by a spawned agent; a dry run spends nothing
+- Force and mirror pushes blocked even with a token
+- Shell readings: heredoc data vs code, substitutions, zsh-only syntax failing closed with the syntax named
+- Local Git (staging, merge, cherry-pick, branch/tag delete, reset, stash, worktree) passes
+- `--check-grant`, SessionStart and `/clear` token wipe, fail closed on internal errors
+
+</details>
+
+<details><summary><code>test_approval_guard_js.py</code> details</summary>
+
+- refuses spawned agents, prefilled answers, drifted option sets, hidden characters and compound gh spans
+- `Decline` revokes pending tokens; only the writing copy reports
+- Two and four Foundry installs in temporary roots race on the same answer and tool-call id, leaving one record and spending one token
+- Self-grant guard: blocks Bash and file-tool writes of record, claim and temp names (brace, glob and symlink spellings), writes onto the git dir as a whole, running the writer, and named writes to a session transcript; reads, revoke, memory files and local Git reads of `.git` pass
+
+</details>
+
+<details><summary><code>test_gh_write_guard_js.py</code> details</summary>
+
+- the token runs once across all loaded Foundry copies (rename-claim), only with its transcript proof, unchanged file operands and a single gh invocation
+- Force updates (`repo sync --force`, `pr update-branch --rebase`, force fields including nested GraphQL keys, `--input` to refs or GraphQL) blocked even with a token
+- A PR body without the AI Rig footer is blocked before the token is spent (`AI_RIG_FOOTER=off` lifts it)
+- Reads pass; wrappers, substitutions, heredocs and zsh-only syntax (named) are covered
+
+</details>
+
+<details><summary><code>test_gh_write_guard_shipped_blocks_js.py</code> details</summary>
+
+- a block holding no GitHub write must get neither an `ask` nor an exit 2
+- the scan must find blocks at all so a layout change cannot empty the gate
+
+</details>
+
+<details><summary><code>test_agent_router_js.py</code> details</summary>
+
+- unknown-agent reroute to `general-purpose` (tier 3)
+- SessionStart index build
+- tier-2B LLM request (resolved model ID, thinking disabled) and response parse (typed text block; error/non-2xx/no-text raise, never a silent "none")
+- runtime Haiku resolution (env override, 24h cache, Models API pick by `line`, logged fallback, session-scoped cache path)
+
+</details>
+
+<details><summary><code>test_agent_spend_guard_js.py</code> details</summary>
+
+- main conversation never counted
+- per-agent warning then denial at the cap with `Write`/`SendMessage` allowed until a 20-call grace ends, a typed spawn by a capped agent denied
+- budgets isolated per agent
+- `0` disables the budget but not the spawn guard
+- SubagentStart/Stop reset the budget
+- malformed input fails open
+- registered on PreToolUse and both subagent events
+
+</details>
+
+<details><summary><code>test_batch_nudge_js.py</code> details</summary>
+
+- no nudge below threshold; nudge (`additionalContext`, cites §Turn Batching) fires exactly on the batch crossing threshold and the streak restarts after it
+- parallel or mixed batch resets streak; non-batchable tool (Edit) resets streak
+- UserPromptSubmit resets the main agent's streak, not a subagent's; interleaved agents keep separate streaks and one agent's parallel batch never resets another's
+- read-only Bash (`git log`/`status`/`show`, `find -name`, `ls`/`grep`/`tail`/`wc`, the plain characters `=:@%,+`) counted, mutating git subcommands, `--output`, redirects, newline/substitution/compound commands and `find -delete`/`-exec` are not
+- Pre/PostToolUse events ignored; malformed input exits 0 silently
+- SubagentStart/SubagentStop reset and delete only that agent's file, never main's
+- commands with quotes, escapes, braces, parentheses, `$IFS`, globs or zsh `=(...)` not counted
+- subagent events with no, empty or `main` agent_id keep main's streak
+- failed state write leaves no temp file
+- hooks.json registers the hook on PostToolBatch, SubagentStart, SubagentStop and UserPromptSubmit only; cited rule heading exists
+
+</details>
+
+<details><summary><code>test_sentinel_read_allow_js.py</code> details</summary>
+
+- passthrough on non-whitelisted tokens, non-TMPDIR paths, nested/second substitutions, backticks, process subst, heredocs, write redirects, quote smuggling, Codex bypass PoCs, any `$` form outside the admit set (zsh sigils, `$[…]`, assigning operators, subscripts) and `{NAME}` redirection prefixes
+- whole-line comments skipped without letting a separator hide a live command, and a quoted `#` stays data
+- `..` matched as a path component so `...`/`v1.2..v1.3`/`file..txt` allow while leading/mid/trailing/bare/`${V:-..}` traversal rejects
+- verdict invariant across runtime value substitution (sentinel basename, var name, CSID form, target filename, subdir path) but flips on injection through the varied slot
+- no `updatedInput` emitted; non-Bash + malformed JSON hygiene
+- requiring the module attaches no stdin listener and does not exit, and `evaluate` labels allow / passthrough(`shape-mismatch`) / none(`not-applicable`) without changing the payload `decide` produces
+
+</details>
+
+<details><summary><code>test_blueprint_allow_js.py</code> details</summary>
+
+- one-char deviations and recombined halves of two manifest entries passthrough
+- missing manifest, malformed JSON, wrong-typed entries, non-Bash tool, malformed stdin fail open
+- independent danger re-check refuses even a tampered danger-token entry the generator would never emit
+- normalization vectors shared with the generator via `blueprint_normalization_vectors.json` (digests agree across JS/Python)
+- `evaluate` labels each decline by the check that made it (`danger`, `manifest-unavailable`, `bailout`, `no-match`) and carries a digest exactly when the command was normalized
+
+</details>
+
+<details><summary><code>test_write_guard_js.py</code> details</summary>
+
+- in a git repository a tracked protected file (relative or absolute path), permission config and the commit gate included, passes through while untracked, new and gitignored ones ask
+- a missing protected file asks on creation and passes afterwards in the same session (a denied creation, a pre-existing untracked file, another session and a dangling symlink still ask)
+- `.github/**` scripts and workflows, `CHANGELOG.md` and lockfiles never ask, tracked or not
+- absolute paths, Windows backslash separators and case variants (`Claude.md`, `PYPROJECT.TOML` — case-folding filesystems) match
+- `Write` and `NotebookEdit` (via `notebook_path`) guarded alongside `Edit`
+- routine source/test edits and anchored near-misses (`src/my_changelog_helper.py`, `src/github/client.py`) pass through
+- unguarded tools, missing path and malformed stdin fail open
+- the only `permissionDecision` in the source is `ask`, and no `updatedInput` is emitted
+
+</details>
+
+<details><summary><code>test_report_header_table_js.py</code> details</summary>
+
+- Stop judged on the final reply only and never settled by a shown follow-up
+- once-per-report continuation, inline-markdown value cells and workflow recognition
+
+</details>
 
 ### Python `bin/` script tests
 
@@ -528,30 +855,30 @@ Hook tests spawn `node <hook>.js` with JSON on stdin and check the output, exit 
 | [`test_project_state_dir.py`](tests/paths/state/test_project_state_dir.py) | `project_state_dir.py` and `lib/project-state.js` | 5 | Python and Node agree on path hashing and checkout identity, including Unicode, casing, default and custom config homes, and nested working directories. Resolving the path leaves the store uncreated. |
 | `test_check_routing_links.py` | `check_routing_links.py` | 42 | Computed path resolution, orphan-risk detection (R2), bin-ref integrity (R3), security path guard |
 | `test_check_codemap_guard.py` | `check_codemap_guard.py` | 46 | MANIFEST-managed (read with `ast.literal_eval`) vs registry-declared vs provider-CLI classification, registry rot detection, git-root anchoring and raw-project-name invariants |
-| `test_build_blueprint_manifest.py` | `build_blueprint_manifest.py` | 37 | Normalization (CRLF, quote-aware comment strip, blank-run collapse, spacing variants never collide), logical-command splitting (never on `;`/`&&`, continuation-safe, escaped-backslash-aware), heredoc/quote-span bail-out to whole-block-only, danger-token detection (deferred + block-level, dropped count reported), block+command dual hashing with `src` at the opening fence, cross-OS path posix-ification (no backslash ever in emitted JSON), `--update`/`--check` drift + determinism, byte-identical two-run reproducibility |
+| `test_build_blueprint_manifest.py` | `build_blueprint_manifest.py` | 37 | Normalization (CRLF, quote-aware comment strip, blank-run collapse, spacing variants never collide). |
 | `test_symlink_with_guard.py` | `symlink_with_guard.py` | 66 | Create/update/remove symlinks, guard against stale links, unconditional purge of `~/.claude/skills/` links |
 | `test_extract_code_blocks.py` | `extract_code_blocks.py` | 30 | Fence parsing, lang normalisation, heuristic code/prose classification, token filtering |
-| `test_check_agent_waits.py` | `check_agent_waits.py` | 42 | Waiting-tool, fixed-poll and bookkeeping-turn detection vs prohibitions; repo-wide zero-finding gate over every plugin; foundry spawn sites use the shared deadline protocol; quality-stack nested `index` freshness; task-only blocks flagged when they set `in_progress` or never say they ride with real work (reflow-safe); task-driving skills must state the ride rule |
+| `test_check_agent_waits.py` | `check_agent_waits.py` | 42 | Waiting-tool, fixed-poll and bookkeeping-turn detection vs prohibitions. |
 | `test_check_bash_persistence.py` | `check_bash_persistence.py` | 75 | Cross-block variable reference detection, env-var filtering, multi-block files, `modes/` scan, explicit `--scan-dir` with no match |
 | `test_find_polluter.py` | `find_polluter.py` | 64 | Safe/unsafe node-id validation, isolation test runner, bisect loop (timeout exits 1), path-traversal + report guidance |
 | `test_check_cli_flag_drift.py` | `check_cli_flag_drift.py` | 35 | AST flag extraction, invocation-scoped matching, docstring `Usage:`-block scan vs own argparse surface, REMAINDER passthrough, no-exec guarantee |
-| `test_audit_log_js.py` | `hooks/lib/audit-log.js` | 62 | Canonical serialization and record hash matched against committed cross-language vectors (key order, explicit null versus absence, non-ASCII and above-BMP characters, integers only, ill-formed strings rejected); filesystem keys hashed so `a/b` and `a?b` cannot merge and lone-surrogate ids are rejected before hashing; directory 0700 and file 0600; append never rewrites earlier bytes; disabled, unwritable, symlinked and unserializable cases return `_unwritten` rather than throwing; `_no-session` soft cutoff refuses and leaves the file byte-identical; identity read from `plugin.json`, not the version-named directory; the export surface contains no file-removing API |
-| `test_shell_git_js.py` | `hooks/lib/shell-git.js` | 259 | Shell lexer shared by the guards: simple commands across quoting, substitutions (`$(…)`, backticks, process substitution), heredocs (quoted bodies as data to data commands, bodies fed to a shell as code, a heredoc inside `$(` that bash 3.2 could close early failing closed), wrappers (`env`, `xargs`, `sudo`, `find -exec`), zsh-only and bash/zsh-divergent syntax marked unreadable with a named reason, and the coarse fallback pass. |
+| `test_audit_log_js.py` | `hooks/lib/audit-log.js` | 62 | Canonical serialization and record hash matched against committed cross-language vectors (key order, explicit null versus absence, non-ASCII and above-BMP characters, integers only, ill-formed strings rejected). |
+| `test_shell_git_js.py` | `hooks/lib/shell-git.js` | 259 | Shell lexer shared by the guards. |
 | `test_hook_stdout_captures.py` | both decision modules + `allow-dispatch.js` | 37 | Replays `fixtures/hook_stdout_captures.json`, the raw stdout bytes both modules wrote before the refactor, across the whole command corpus and six manifest scenarios: each module's standalone driver is byte-unchanged, and the dispatcher writes \`blueprint |
-| `test_allow_dispatch_js.py` | `allow-dispatch.js` | 30 | One row per call carrying the effective verdict plus every lane's verdict; blueprint outranks shape when both allow; a gh read is allowed at rank 3 with no record, and blueprint outranks it; real dispatcher rows verify with three lanes, or two when the optional gh-read module is absent; whitespace splits the lanes (passthrough versus none); both-none writes no row; a module that throws or fails to load leaves the other deciding and is recorded `module-error`; a stalled shape lane does not delay an already-written blueprint allow; `RIG_AUDIT=0` never loads the library, and a broken library leaves stdout and exit code untouched; raw command text never reaches the log and nothing outside the audit directory is created; `integration`-marked concurrent writers all verify their own hashes |
-| `test_github_read_allow_js.py` | `github-read-allow.js` | 429 | Allowlisted gh reads (read verbs with any option, help and local config reads, `gh api` GETs incl. `?query`, explicit `-X GET` fields and double-quoted endpoint variables after a literal `/`, GraphQL queries the text shows), each optionally piped into the closed filter set, are allowed in a repository, outside one and in a spawned agent with no record, and gh-write-guard passes every one; filters reading or writing a file, running a program or reading the environment, run-time text outside the endpoint, GET fields that may reach GraphQL, `config get oauth_token`, extension help, gh writes and unreadable quoting are not; without the lexer nothing is allowed |
+| `test_allow_dispatch_js.py` | `allow-dispatch.js` | 30 | One row per call carrying the effective verdict plus every lane's verdict. |
+| `test_github_read_allow_js.py` | `github-read-allow.js` | 429 | Allowlisted gh reads, each optionally piped into the closed filter set. |
 | `test_heredoc_in_substitution_js.py` | `lib/shell-git.js` | 9 | A heredoc inside `$(…)` whose body closes the substitution early in bash 3.2 is unreadable syntax (fail closed); the `git commit -m "$(cat <<'EOF' … EOF )"` idiom with balanced parentheses or an apostrophe stays readable. |
-| `test_audit_close_js.py` | `audit-close.js` | 32 | Success and failure rows with the same status words `timings.jsonl` uses; both events write both rows; authority is never inferred from execution; non-Bash and unhandled events write nothing; lifecycle rows are skipped without a usable session id while completion rows still land in the shared stream; four simulated plugins produce four retained rows naming their own versions; stdout empty on every event; nothing created outside the log |
-| `test_verify_blueprint_audit.py` | `bin/verify_blueprint_audit.py` | 107 | Table-driven against `fixtures/audit/` — a corpus and its expectations built before the verifier existed. Exit 1 only on a failed record hash; torn framing and every classification stay warnings. Covers the classifications that were wrong in earlier designs: a healthy four-plugin file is clean, four closers are corroboration while a missing one is `incomplete-closure`, a four-plugin shape allow is clean apart from `multi-allow`, abstention requires a real passthrough, and `none`/`module-error` are counted apart from it. Plus the reader's own robustness: a stray directory or dead symlink in the log dir must not raise, since an uncaught raise exits 1 and that code means `corrupt-record`. Plus acceptance of two or three distinct known verdict lanes and rejection of missing, extra, duplicate or unknown lanes and values this system never writes, both limits, the JSON output shape and totals, and prune's dry run, age cutoff, `--keep-session` and refusal to prune `_no-session.jsonl` |
-| `test_audit_registration.py` | hooks.json + propagation + docs | 38 | Every plugin registers the dispatcher, registers neither decision module directly, and registers the closer on all four events with the right matcher; the four new files are in the propagation manifest with all three copies and the check-only gate passes; the verifier is named in all four READMEs (a gap `check_orphaned_bin.py` does not cover) and no document still claims a registration order; the shape module still runs as a subprocess for `audit_hook_coverage.py`; a `claude-state-<session>` teardown cannot touch the audit log |
+| `test_audit_close_js.py` | `audit-close.js` | 32 | Success and failure rows with the same status words `timings.jsonl` uses. |
+| `test_verify_blueprint_audit.py` | `bin/verify_blueprint_audit.py` | 107 | Table-driven against `fixtures/audit/` — a corpus and its expectations built before the verifier existed. |
+| `test_audit_registration.py` | hooks.json + propagation + docs | 38 | Every plugin registers the dispatcher, registers neither decision module directly, and registers the closer on all four events with the right matcher. |
 | `test_audit_hook_coverage.py` | `audit_hook_coverage.py` | 22 | Manifest union across plugins (single-plugin probe under-reports), newest-version selection by numeric key at any nesting depth, mechanism attribution with blueprint winning over shape, memoization, shape-hook argv/payload dispatch, transcript parsing (Bash-only, malformed-line and vanished-file tolerance), `--since`/`--project`/`--skills-only` filters |
 | `test_verify_perm.py` | `verify_perm.py` | 21 | Settings allow-entry detection, missing/malformed JSON, CLI exit codes |
 | `test_check_orphaned_bin.py` | `check_orphaned_bin.py` | 21 | Orphaned bin/ script detection, consumer-reference parsing, multi-plugin scan |
-| `test_cost_analyzer.py` | `cost_analyzer.py` | 30 | Message-id dedupe (3x-inflation guard), per-model pricing (future id of a known family at that family's newest price with a stderr warning, no-family id and retired id without its own row at per-field max, cache write/read ratio per model, 1h vs 5m write split, Haiku 5.5 prompt-size band), main/sidechain bucketing with per-call cost, subagent-transcript merge, session discovery no-double-count, CLI session-id + window modes |
+| `test_cost_analyzer.py` | `cost_analyzer.py` | 30 | Message-id dedupe (3x-inflation guard). |
 | `test_efficiency_measured.py` | `efficiency_measured.py` | 113 | Content-block row merge (tool names survive, Bash reduced to first real word), per-skill command spans, model-switch and idle-gap thresholds (growth and compaction excluded), literal-CLI prefix, exact pre-gate cost, pinned baseline and delta, label normalisation, project scoping, unreadable-transcript skipping, CLI exit codes |
 | `test_jq_write.py` | `jq_write.py` | 50 | Arg parsing (unlisted flag exits 3), JSON path writes, merge semantics, a private temp file per call (a foreign `<target>.tmp` untouched), file mode kept, symlinked `settings.json` written through, `$HOME` before `Path.home()` |
 | `test_resolve_shared_path.py` | `resolve_shared_path.py` | 37 | Plugin/subdir validation, path traversal rejection, tier-1/2/3 resolution cascade, registry record beating a newer cache dir, un-prefixed provider source fallback, tier 3 refused outside the plugin's own source repository |
-| `test_heal_git_artifacts.py` | `heal_git_artifacts.py` | 83 | PID liveness on both platform branches (Windows simulated on every host, POSIX probe patched so signal 0 is asserted rather than sent), lock verdicts, worktree tiering, the `--include-orphans` opt-in and pre-removal orphan re-check, symlink reporting, the rejected `*` prefix, CLI exit codes, and a guard that no doctest calls the POSIX probe — signal 0 is `CTRL_C_EVENT` on Windows, so one did abort every Windows CI leg with a `KeyboardInterrupt` |
+| `test_heal_git_artifacts.py` | `heal_git_artifacts.py` | 83 | PID liveness on both platform branches (Windows simulated on every host, POSIX probe patched so signal 0 is asserted rather than sent). |
 | `test_check_fence_symmetry.py` | `check_fence_symmetry.py` | 17 | Unclosed fences, nested/interleaved fences, multi-file scan |
 | `test_check_gitignored_refs.py` | `check_gitignored_refs.py` | 24 | Token extraction, existence+check-ignore classification in a real tmp checkout, waiver marker, placeholder templates, CLI exit codes |
 | `test_check_bridge.py` | `check_bridge.py` | 17 | nested registry parsing, `installPath` requirement, stale-cache rejection, settings opt-out, marketplace allowlist |
@@ -568,20 +895,20 @@ Hook tests spawn `node <hook>.js` with JSON on stdin and check the output, exit 
 | `test_get_plugin_install_path.py` | `get_plugin_install_path.py` | 18 | Registry lookup, multiple-entry tie-breaking, missing plugin exit code, stale loaded-root warning (orphaned or not the installed path) |
 | `test_classify_resolver_sites.py` | `classify_resolver_sites.py` | 5 | Directory scan for extractable/non-extractable resolver sites, CLI report + `--list-extractable` — maintainer-only, ad hoc invocation, not wired into any skill |
 | `test_c33_dir_resolution.py` | _(C33 dir-resolution logic)_ | 4 | Latest-version selection, older-version exclusion, no-cache fallback |
-| `test_consolidate_inventory.py` | `consolidate_inventory.py` | 671 | Section splitting (nested fences, frontmatter), `paths:` parsing, load classes incl. match-everything globs, stub/`_full` pairing, install-alternative and `CLAUDE.src.md` groups, shared-file, policy-sibling and frontmatter blocking, inbound citations, merge-scope groups (cross-plugin, per-skill lazy, agents), cluster guard (single-file, degenerate, duplicate, overlapping, unsafe id), group selection, settle rules and digest-bound review verdicts, cited deep headings, shared-file digest, strict `paths:` reading, one CommonMark block reader (containers, lazy lines, agreement with markdown-it) and edit simulation, inline-markup titles, flow-list comments, stale inventory and re-derived reports, malformed inventory and report files, read-only guarantee, real-tree controls |
+| `test_consolidate_inventory.py` | `consolidate_inventory.py` | 671 | Section splitting (nested fences, frontmatter). |
 | `test_audit_preflight.py` | `audit_preflight.py` | 52 | Bare-scope/challenge-alias parsing, `--keep` flag extraction, tool-presence marker caching (fresh/expired/corrupt), session-scoped state files, mutually-exclusive-flag and missing-dir exits, template resolution, links at state children |
 | `test_check_bin_test_coverage.py` | `check_bin_test_coverage.py` | 17 | Real-function counting vs stub bodies (pass/ellipsis), async and nested-class tests counted, non-test functions ignored, syntax-error files treated as covered, missing/empty/stub-only test files flagged, private scripts skipped, `--local` clean/dirty tree gating |
 | `test_check_install_state.py` | `check_install_state.py` | 20 | Nested/flat registry shape resolution, missing registry/foundry/cache-dir severity, settings merge completeness, statusline and allow-list checks, bridge enablement, stale-hook and rule-link staleness, native Windows and POSIX symlink-target checks, `--check` dispatch |
-| `test_check_plugin_layout.py` | `check_plugin_layout.py` | 26 | Manifest presence/validity/required-fields/name checks, real dir/file existence severities, reference resolution, hooks.json presence and validity, hooks-registry sync across plugin/settings, setup-skill keyword coverage, absent-CLI and `claude plugin validate` timeout degrading to a skip so 8f/8g still run, absent-plugin-dir and broken-plugin runs both reporting on stdout at exit 0, plugin-root reference extraction |
-| `test_check_rtk_alignment.py` | `check_rtk_alignment.py` | 22 | `SAFE_PREFIXES`/`GUARDED_PREFIXES` array parsing (single/double quotes, either array alone, shipped hook parsed), missing hook skipped, unreadable hook failing, aligned-list pass, unknown-prefix classification, unrouted rtk subcommands never reported, `grep -w` word-boundary semantics (prose-only mention valid, hyphen a boundary, bare substring still invalid), RTK/hook-absent skip, unparsable arrays skip, `rtk --help` timeout skip, default hook is the plugin hook, invalid prefix reported on stdout |
-| `test_check_skill_contracts.py` | `check_skill_contracts.py` | 27 | Bare-comment and shell-timeout exemption detection, single/multiline Bash-call timeout presence, `add_argument` exemption that a docstring mention does not satisfy, config-file discovery across both roots (installed `.claude/agents/*.md`, source `plugins/*/agents/*.md`, nested `rules/_full/`, unrelated Markdown excluded), mode-file shadow and overlap detection, `--check` dispatch, non-local 32f skip |
+| `test_check_plugin_layout.py` | `check_plugin_layout.py` | 26 | Manifest presence/validity/required-fields/name checks, real dir/file existence severities. |
+| `test_check_rtk_alignment.py` | `check_rtk_alignment.py` | 22 | `SAFE_PREFIXES`/`GUARDED_PREFIXES` array parsing (single/double quotes, either array alone, shipped hook parsed). |
+| `test_check_skill_contracts.py` | `check_skill_contracts.py` | 27 | Bare-comment and shell-timeout exemption detection. |
 | `test_list_audit_files.py` | `list_audit_files.py` | 19 | Local sweep finds skill entrypoints/modes/templates/shared, excludes nested agent sidecars and `rules/_full`, installed sweep narrower, entrypoints-only sweep, NUL/newline bare-path output and `-0` argument guard, dedupe+sort, block counting per file, header/relative-path labelling, local vs installed root selection |
 | `test_measure_config_size.py` | `measure_config_size.py` | 17 | Empty-dir header-only output, agent/skill/rules size thresholds (warn/fail), skill path labelling, tighter rules budget, global CLAUDE.md counted once, delivered `~/.claude/rules/` counted and per-file flagged, symlinked rule counted once, `--mode` required and inventory/overhead dispatch |
 | `test_resolve_agent_file.py` | `resolve_agent_file.py` | 12 | Bare/plugin-prefixed agent and skill resolution, leading-slash skill selection, cc-prefixed vs bare plugin directory precedence, single/ambiguous/no-match glob resolution, resolved vs unresolved CLI output, `--local` failure labelling |
 | `test_scan_efficiency_signals.py` | `scan_efficiency_signals.py` | 24 | Frontmatter block extraction, Agent-in-loop detection (for/while) with batch-guard/head-limit exemption, declared-model presence, file-type inclusion (SKILL.md/agent files, modes excluded), report section ordering, boilerplate file counting, missing-model reporting, CLI exit code |
-| `test_size_importance.py` | `size_importance.py` | 129 | Block splitting (fences kept whole), the obligation proxy, spine on any doubt (high-stakes words beat the gate, directive-first, structural words, imperatives and ordered items under a rationale label), exact gate shapes with paragraph-level proof for a gated block, move and trim by load class, the own-gate exemption, copy collapsing, the pre-trim versus split-out real-case shape, and the command line. |
+| `test_size_importance.py` | `size_importance.py` | 129 | Block splitting (fences kept whole). |
 | `test_append_ledger.py` | `append_ledger.py` | 9 | Staged record appended after existing lines, staged file consumed, missing trailing newline supplied, parallel `<ledger>.<writer>.rec` swept in name order, absent ledger created, empty flush no-op, `--from` sources appended and kept, missing source skipped, `--from` leaves staged records alone |
-| `test_write_skill_contract.py` | `write_skill_contract.py` | 93 | Five-field contract write, optional seven-field form appending a labelled ledger list (empty items omit the block, blank lines dropped), keep-file first line only (cut at bare CR and other line separators, newline-less file adds nothing), parent-dir creation, overwrite of previous contract, cwd-relative path, verbatim placeholder survival, wrong-arity/empty-skill exit codes, `--help` usage, no file written on usage error |
+| `test_write_skill_contract.py` | `write_skill_contract.py` | 93 | Five-field contract write. |
 | `test_compaction_boundary.py` | `compaction_boundary.py` | 19 | Boundary-step excerpt cases and byte-equality with the replaced `sed` range, contract lookup (caller dir, own plugin, none), gate pass-through, resolver failure, gate failure, missing resolver and contract, `-h` |
 | `test_plugin_layout.py` | `plugin_layout.py` | 56 | Manifest-declared skills/agents directory per host manifest, defaults when a manifest is invalid or declares neither, `PLUGIN_LAYOUT:` lines, missing plugins directory tolerated; `--files` rows (manifest name column, Claude manifests only, declared skills directory, unusable name keeps the files, symlinks skipped, no partial rows on a rejected manifest) |
 | `test_agent_frontmatter.py` | `agent_frontmatter.py` | 36 | Raw frontmatter value rules (prefix removal, every matching line in file order, exact `---` delimiters), agent file set (nested, `tests`/`worktrees`/symlinks excluded), `(inherit)` and empty-description defaults, path order, `python -I` CLI exit codes |
@@ -594,6 +921,181 @@ Hook tests spawn `node <hook>.js` with JSON on stdin and check the output, exit 
 | `test_bin_input_hardening.py` | several foundry `bin/` scripts | 34 | Trailing-newline token validators, purge registry guard, `resolve_agent_file` path components, wildcard session id, literal ledger names, sentinel-name separators, symlink-guard marker and source checks, bounded Git calls in the version-sync check |
 | `test_codemap_changed_modules.py` | `codemap_changed_modules.py` | 25 | Default-branch detection, merge-base vs `HEAD~1` comparison point, NUL-separated changed `.py` files, index-name resolution and cap, absent CLI or unchanged tree as silent no-ops, unusable payload with changed Python files reports an error on stderr and exit 1, `--base`/`--cap` parsing |
 | `test_codemap_preflight.py` | `codemap_preflight.py` | 90 | Per-profile query tables pinned against the six replaced bash blocks, git-root anchoring, raw project names (space, `+`, non-ASCII), `CODEMAP_INDEX_DIR` override, absent CLI / absent index as silent no-ops, child stdout passed through whatever its exit status, `TARGET_*` environment fallback, closed profile set, isolated-interpreter launch |
+
+<details><summary><code>test_build_blueprint_manifest.py</code> details</summary>
+
+- logical-command splitting (never on `;`/`&&`, continuation-safe, escaped-backslash-aware)
+- heredoc/quote-span bail-out to whole-block-only
+- danger-token detection (deferred + block-level, dropped count reported)
+- block+command dual hashing with `src` at the opening fence
+- cross-OS path posix-ification (no backslash ever in emitted JSON)
+- `--update`/`--check` drift + determinism, byte-identical two-run reproducibility
+
+</details>
+
+<details><summary><code>test_check_agent_waits.py</code> details</summary>
+
+- repo-wide zero-finding gate over every plugin
+- foundry spawn sites use the shared deadline protocol
+- quality-stack nested `index` freshness
+- task-only blocks flagged when they set `in_progress` or never say they ride with real work (reflow-safe)
+- task-driving skills must state the ride rule
+
+</details>
+
+<details><summary><code>test_audit_log_js.py</code> details</summary>
+
+- filesystem keys hashed so `a/b` and `a?b` cannot merge and lone-surrogate ids are rejected before hashing
+- directory 0700 and file 0600; append never rewrites earlier bytes
+- disabled, unwritable, symlinked and unserializable cases return `_unwritten` rather than throwing
+- `_no-session` soft cutoff refuses and leaves the file byte-identical
+- identity read from `plugin.json`, not the version-named directory
+- the export surface contains no file-removing API
+
+</details>
+
+<details><summary><code>test_shell_git_js.py</code> details</summary>
+
+- simple commands across quoting, substitutions (`$(…)`, backticks, process substitution), heredocs (quoted bodies as data to data commands, bodies fed to a shell as code, a heredoc inside `$(` that bash 3.2 could close early failing closed)
+- wrappers (`env`, `xargs`, `sudo`, `find -exec`)
+- zsh-only and bash/zsh-divergent syntax marked unreadable with a named reason
+- the coarse fallback pass
+
+</details>
+
+<details><summary><code>test_allow_dispatch_js.py</code> details</summary>
+
+- blueprint outranks shape when both allow
+- a gh read is allowed at rank 3 with no record, and blueprint outranks it
+- real dispatcher rows verify with three lanes, or two when the optional gh-read module is absent
+- whitespace splits the lanes (passthrough versus none); both-none writes no row
+- a module that throws or fails to load leaves the other deciding and is recorded `module-error`
+- a stalled shape lane does not delay an already-written blueprint allow
+- `RIG_AUDIT=0` never loads the library, and a broken library leaves stdout and exit code untouched
+- raw command text never reaches the log and nothing outside the audit directory is created
+- `integration`-marked concurrent writers all verify their own hashes
+
+</details>
+
+<details><summary><code>test_github_read_allow_js.py</code> details</summary>
+
+- allowlisted: read verbs with any option, help and local config reads, `gh api` GETs incl. `?query`, explicit `-X GET` fields and double-quoted endpoint variables after a literal `/`, GraphQL queries the text shows
+- allowed in a repository, outside one and in a spawned agent with no record, and gh-write-guard passes every one
+- filters reading or writing a file, running a program or reading the environment, run-time text outside the endpoint, GET fields that may reach GraphQL, `config get oauth_token`, extension help, gh writes and unreadable quoting are not
+- without the lexer nothing is allowed
+
+</details>
+
+<details><summary><code>test_audit_close_js.py</code> details</summary>
+
+- both events write both rows
+- authority is never inferred from execution
+- non-Bash and unhandled events write nothing
+- lifecycle rows are skipped without a usable session id while completion rows still land in the shared stream
+- four simulated plugins produce four retained rows naming their own versions
+- stdout empty on every event
+- nothing created outside the log
+
+</details>
+
+<details><summary><code>test_verify_blueprint_audit.py</code> details</summary>
+
+- Exit 1 only on a failed record hash; torn framing and every classification stay warnings
+- Covers the classifications that were wrong in earlier designs: a healthy four-plugin file is clean, four closers are corroboration while a missing one is `incomplete-closure`, a four-plugin shape allow is clean apart from `multi-allow`, abstention requires a real passthrough, and `none`/`module-error` are counted apart from it
+- Plus the reader's own robustness: a stray directory or dead symlink in the log dir must not raise, since an uncaught raise exits 1 and that code means `corrupt-record`
+- Plus acceptance of two or three distinct known verdict lanes and rejection of missing, extra, duplicate or unknown lanes and values this system never writes, both limits, the JSON output shape and totals, and prune's dry run, age cutoff, `--keep-session` and refusal to prune `_no-session.jsonl`
+
+</details>
+
+<details><summary><code>test_audit_registration.py</code> details</summary>
+
+- the four new files are in the propagation manifest with all three copies and the check-only gate passes
+- the verifier is named in all four READMEs (a gap `check_orphaned_bin.py` does not cover) and no document still claims a registration order
+- the shape module still runs as a subprocess for `audit_hook_coverage.py`
+- a `claude-state-<session>` teardown cannot touch the audit log
+
+</details>
+
+<details><summary><code>test_cost_analyzer.py</code> details</summary>
+
+- per-model pricing (future id of a known family at that family's newest price with a stderr warning, no-family id and retired id without its own row at per-field max, cache write/read ratio per model, 1h vs 5m write split, Haiku 5.5 prompt-size band)
+- main/sidechain bucketing with per-call cost
+- subagent-transcript merge
+- session discovery no-double-count
+- CLI session-id + window modes
+
+</details>
+
+<details><summary><code>test_heal_git_artifacts.py</code> details</summary>
+
+- lock verdicts
+- worktree tiering
+- the `--include-orphans` opt-in and pre-removal orphan re-check
+- symlink reporting, the rejected `*` prefix, CLI exit codes
+- a guard that no doctest calls the POSIX probe — signal 0 is `CTRL_C_EVENT` on Windows, so one did abort every Windows CI leg with a `KeyboardInterrupt`
+
+</details>
+
+<details><summary><code>test_consolidate_inventory.py</code> details</summary>
+
+- `paths:` parsing, load classes incl. match-everything globs, stub/`_full` pairing
+- install-alternative and `CLAUDE.src.md` groups, shared-file, policy-sibling and frontmatter blocking
+- inbound citations, merge-scope groups (cross-plugin, per-skill lazy, agents), cluster guard (single-file, degenerate, duplicate, overlapping, unsafe id)
+- group selection, settle rules and digest-bound review verdicts
+- cited deep headings, shared-file digest, strict `paths:` reading, one CommonMark block reader (containers, lazy lines, agreement with markdown-it) and edit simulation
+- inline-markup titles, flow-list comments, stale inventory and re-derived reports, malformed inventory and report files, read-only guarantee, real-tree controls
+
+</details>
+
+<details><summary><code>test_check_plugin_layout.py</code> details</summary>
+
+- reference resolution, hooks.json presence and validity, hooks-registry sync across plugin/settings
+- setup-skill keyword coverage
+- absent-CLI and `claude plugin validate` timeout degrading to a skip so 8f/8g still run
+- absent-plugin-dir and broken-plugin runs both reporting on stdout at exit 0
+- plugin-root reference extraction
+
+</details>
+
+<details><summary><code>test_check_rtk_alignment.py</code> details</summary>
+
+- missing hook skipped, unreadable hook failing
+- aligned-list pass, unknown-prefix classification, unrouted rtk subcommands never reported
+- `grep -w` word-boundary semantics (prose-only mention valid, hyphen a boundary, bare substring still invalid)
+- RTK/hook-absent skip, unparsable arrays skip, `rtk --help` timeout skip
+- default hook is the plugin hook, invalid prefix reported on stdout
+
+</details>
+
+<details><summary><code>test_check_skill_contracts.py</code> details</summary>
+
+- single/multiline Bash-call timeout presence
+- `add_argument` exemption that a docstring mention does not satisfy
+- config-file discovery across both roots (installed `.claude/agents/*.md`, source `plugins/*/agents/*.md`, nested `rules/_full/`, unrelated Markdown excluded)
+- mode-file shadow and overlap detection
+- `--check` dispatch, non-local 32f skip
+
+</details>
+
+<details><summary><code>test_size_importance.py</code> details</summary>
+
+- the obligation proxy
+- spine on any doubt (high-stakes words beat the gate, directive-first, structural words, imperatives and ordered items under a rationale label)
+- exact gate shapes with paragraph-level proof for a gated block
+- move and trim by load class
+- the own-gate exemption, copy collapsing, the pre-trim versus split-out real-case shape, and the command line
+
+</details>
+
+<details><summary><code>test_write_skill_contract.py</code> details</summary>
+
+- optional seven-field form appending a labelled ledger list (empty items omit the block, blank lines dropped)
+- keep-file first line only (cut at bare CR and other line separators, newline-less file adds nothing)
+- parent-dir creation, overwrite of previous contract
+- cwd-relative path, verbatim placeholder survival
+- wrong-arity/empty-skill exit codes, `--help` usage, no file written on usage error
+
+</details>
 
 ## Setup notes
 

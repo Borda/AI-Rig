@@ -14,11 +14,16 @@ The review-to-remediation flow for a pull request: sequence, handoffs and final 
 | Produces | `.reports/codex/code-review/pr-<number>/run-<NNN>/` |
 | Verdict scale | Source ratings 1 to 5, never averaged |
 
-Reviews assess material improvement claims against revision-bound tests or measurements, distinguish supplied evidence from independent reproduction, and treat unresolved shared-hardware noise as inconclusive rather than proof of a gain or regression.
+Reviews assess material improvement claims against revision-bound tests or measurements:
+
+- Supplied evidence is distinguished from independent reproduction.
+- Unresolved shared-hardware noise is treated as inconclusive rather than proof of a gain or regression.
 
 **Execution architecture** — animated diagram of fans, joins and gates.
 
 ![$codex-rig:code-review execution architecture: fans, joins and gates (animated)](../assets/images/code-review-arch.svg)
+
+#### Entry and intake
 
 - Reviews and PR remediations that share a Git common directory wait their turn before writing evidence or preparing worktrees.
   - A queued run keeps one cancellable acquisition open and reports changes to the blocking claim.
@@ -42,6 +47,9 @@ Reviews assess material improvement claims against revision-bound tests or measu
   - A confirmed duplicate also gets a maintainer action linking the earlier work and explaining what it covers; the rationale states any material difference.
   - Only an unavailable review reports **Merge decision | Not made**.
   - Ambiguous evidence always continues to detailed review, and the decision never closes, comments on, merges, or otherwise mutates GitHub.
+
+#### Checkout, routing and execution
+
 - **Checkout:** review creates a detached worktree at the exact PR head and leaves the invoking branch, index, and tracked files untouched.
   - After a completed PR review, the workflow removes the clean worktree it created and keeps the report for later remediation.
   - A small repository-local Git ref records the fingerprints of the validated evidence so later intake can verify it after the worktree is gone.
@@ -54,11 +62,17 @@ Reviews assess material improvement claims against revision-bound tests or measu
   - With nothing ahead it reviews uncommitted changes as before; with no default branch it does the same and says so.
   - A default branch that shares no history with `HEAD`, or a Git query that cannot answer, stops the review with the reason.
   - Path reviews still compare `HEAD`.
-- **Routing:** it prefers independent QA/challenge passes for broad or high-risk diffs and conditionally triggers CI, docs, data, performance, research, or web evidence. Security-sensitive paths raise the review tier. Architecture and security advisory passes require explicit user selection. Assessed reviews of changed production Python require `sw-engineer` as primary source reviewer.
+- **Routing:**
+  - It prefers independent QA/challenge passes for broad or high-risk diffs and conditionally triggers CI, docs, data, performance, research, or web evidence.
+  - Security-sensitive paths raise the review tier.
+  - Architecture and security advisory passes require explicit user selection.
+  - Assessed reviews of changed production Python require `sw-engineer` as primary source reviewer.
   - A documented parent-serial substitute may continue review but is not independent.
   - An expressly user-required independent pass remains unmet and withholds completion unless explicitly waived.
   - Waivers never cover source identity, evidence integrity, truthful checks or artifact gates.
-- **Execution:** new native runs use `skills/code-review/review_prepare.py` to freeze source identity, role cards, `review-briefs.json` and path assignments, then dispatch one direct task per routed specialist, whose spawn message is a short, digest-bound pointer to the frozen task file; the specialist reads assigned source with ordinary read-only tools.
+- **Execution:** new native runs use `skills/code-review/review_prepare.py` to freeze source identity, role cards, `review-briefs.json` and path assignments.
+  - They then dispatch one direct task per routed specialist, whose spawn message is a short, digest-bound pointer to the frozen task file.
+  - The specialist reads assigned source with ordinary read-only tools.
   - The generated pointer tells the child how to make its first read available for validation.
     - For opaque spawn recording of a pointer dispatch, direct validation binds the delivery to the child's audited first read of the complete frozen task, including Windows line endings.
     - The read proves what the child received.
@@ -71,7 +85,19 @@ Reviews assess material improvement claims against revision-bound tests or measu
   - `review_prepare.py` owns generated `specialists/<role>-context.md` files, and `review_batches.py` prepares batch inputs for paged or explicitly batched review.
   - Instruction-bounded review does not prove enforced isolation.
 - **Parallelism:** at most four child slots are allocated at once; all roles join before assembly or a dependent wave.
-- **Verdicts:** source ratings are 1 = Approve · 2 = Minor changes · 3 = Major revision · 4 = Insufficient, but a good initiative · 5 = Block; ratings are never averaged into the final verdict.
+
+#### Verdicts and checks
+
+- **Verdicts:** source ratings are never averaged into the final verdict. The ratings are:
+
+  | Rating | Meaning |
+  | -- | -- |
+  | 1 | Approve |
+  | 2 | Minor changes |
+  | 3 | Major revision |
+  | 4 | Insufficient, but a good initiative |
+  | 5 | Block |
+
   - A retained unverified concern does not automatically suppress a defensible source judgment: publish the qualified judgment with its rationale, blocked verification and open follow-up; reserve no source judgment for genuinely undecidable source assessment.
   - Minor changes includes bounded correctness and test fixes; Major revision requires finding-linked material impact or substantial repair scope.
   - Reconcile the final recommendation with remaining findings rather than escalating every correctness issue.
@@ -79,16 +105,40 @@ Reviews assess material improvement claims against revision-bound tests or measu
   - These factors inform one combined judgment: high-impact findings can control the verdict and are never diluted by minor items.
   - Use the strongest confirmed consequence as the baseline, account for proven joint effects, and keep severity, source disposition and verification separate.
   - Missing tests no longer receive an automatic High rating; numeric topic discounts require independent calibration before they can determine verdicts.
+
 - **Checks:** project checks run from the recorded review worktree.
+
   - When declared packages are missing, Code Review can unpack matching wheels into a run-local overlay and run the selected tests over the existing project environment; non-default index, direct-reference and newly added dependencies are never fetched and become findings or explicit gaps.
   - Code Review reads hosted checks at collection and once more at consolidation to catch completions and reruns on the reviewed revision.
   - Pending and failed checks stay visible in the finished review.
   - It records the tested revision, configuration, job link and conclusion for completed CI tests.
   - Run only the coverage CI missed or the different configuration the review needs.
-- **Maintainer decision needed:** when project policy determines whether a verified change needs rework, the reviewer shows the standard PR Snapshot, the affected callers, a recommended choice and the consequences of each answer. Independent checks continue. The final snapshot reflects the ruling and remaining verification.
-- **Coverage gaps:** review coverage and confidence gaps remain explicit limitations, not recursive findings or automatic remediation tasks. Additional review beyond authorized scope needs one decision naming the question, expected evidence and stop condition.
-- **Concurrent collection:** target and PR refs are resolved to advertised commit IDs and fetched without shared `FETCH_HEAD` writes. Each review verifies its own detached worktree; another task moving the invoking checkout is recorded as a before/after HEAD observation and does not invalidate that isolated source. Historical receipts remain readable.
-- **Completion:** `shared/find-review-report.py --complete-run <run-directory>` reruns both artifact validators against a promoted schema-v3 result and emits only digest-bound final text. A notes-only run is `matching-review-incomplete`, not missing evidence; an older verdict is never silently selected. Schema-2 results remain readable as unverified archives.
+
+- **Maintainer decision needed:** when project policy determines whether a verified change needs rework, the reviewer shows:
+
+  - the standard PR Snapshot;
+  - the affected callers;
+  - a recommended choice and the consequences of each answer.
+
+  Independent checks continue. The final snapshot reflects the ruling and remaining verification.
+
+- **Coverage gaps:** review coverage and confidence gaps remain explicit limitations, not recursive findings or automatic remediation tasks. Additional review beyond authorized scope needs one decision naming:
+
+  - the question;
+  - the expected evidence;
+  - the stop condition.
+
+- **Concurrent collection:** target and PR refs are resolved to advertised commit IDs and fetched without shared `FETCH_HEAD` writes.
+
+  - Each review verifies its own detached worktree.
+  - Another task moving the invoking checkout is recorded as a before/after HEAD observation and does not invalidate that isolated source.
+  - Historical receipts remain readable.
+
+#### Completion, delivery and recovery
+
+- **Completion:** `shared/find-review-report.py --complete-run <run-directory>` reruns both artifact validators against a promoted schema-v3 result and emits only digest-bound final text.
+  - A notes-only run is `matching-review-incomplete`, not missing evidence; an older verdict is never silently selected.
+  - Schema-2 results remain readable as unverified archives.
 - **Long checks:** shared quality gates allow two hours per gate by default, with explicit timeout overrides preserved.
   - Keep progressing tests running beyond 15 minutes.
   - An actual remaining interrupted-check decision uses **Continue** or **Skip** through an eligible native Codex question control; skipped required proof stays incomplete.
@@ -112,19 +162,26 @@ Reviews assess material improvement claims against revision-bound tests or measu
   - The diagnostic recognizes linked PR remediation using the invoking checkout’s default report directory.
   - It can follow a combined remediation start and linked-worktree allocation across completed read-only web lookups.
   - When joined reviewers and failed gate evidence are already retained, it directs the workflow to finish review validation with those checks and resume intake.
-  - A standalone PR review gets one final follow-up when the host records the first recovery prompt, the same owner reacquires the same PR slot and that review is still unfinished.
+  - A standalone PR review gets one final follow-up when all of these hold:
+    - the host records the first recovery prompt;
+    - the same owner reacquires the same PR slot;
+    - that review is still unfinished.
   - When reviewer recovery is exhausted, the diagnostic directs eligible parent inspection to resume at its first unmet checkpoint and carry confirmed findings and failed checks through normal report validation.
   - When a peer owns the same checkout slot, its inspection hold is reported once when the state changes.
   - The review keeps its acquisition active through the peer's release.
   - A standalone review that has completed its report still owes cleanup and release of its own slot before delivery.
-  - Before a run exists, a final plain-text question, a user message after the slot was granted, or a slot helper error ends the continuation, as it does once a run is bound; slot receipts are read by their fields, and an escaped trailing newline is accepted.
+  - Before a run exists, the continuation ends on any of these, as it does once a run is bound:
+    - a final plain-text question;
+    - a user message after the slot was granted;
+    - a slot helper error.
+  - Slot receipts are read by their fields, and an escaped trailing newline is accepted.
   - It recognizes successful review completion with optional `--codex-home` and `--parent-thread-id` context arguments.
   - Run creation and promotion remain tracked when followed by literal report lookup or Git status/HEAD reads in the same command batch; finalization still requires a separate successful command.
   - Completed file edits, including review artifact writes, keep unfinished work active; failed, declined or pending edits preserve the pause.
   - Tool discovery does not count as a pending question.
   - A matching native **Continue** or review-entry answer restores the diagnostic.
   - In remediation, recognized scope and commit-grouping answers also allow it to continue.
-  - A remediation status that says findings await selection can trigger one continuation to finish the inventory and deliver the missing scope question; the documented incomplete handoff, or a scope question or menu anywhere in the message, still ends the turn.
+  - A remediation status that says findings await selection can trigger one continuation to finish the inventory and deliver the missing scope question. The documented incomplete handoff, or a scope question or menu anywhere in the message, still ends the turn.
   - A delivered scope question stays pending.
   - Pending questions and unsupported receipts preserve the pause.
   - Assistant prose containing pause words can also suppress continuation, so this advisory cannot enforce completion against model-controlled text.
@@ -143,9 +200,18 @@ Reviews assess material improvement claims against revision-bound tests or measu
 
 ![$codex-rig:code-remediate execution architecture: fans, joins and gates (animated)](../assets/images/code-remediate-arch.svg)
 
+#### Handover and questions
+
 - If the bounded independent implementation challenge is denied, unavailable or declined, Code Remediate records the reason as a limitation and the named confidence gap `implementation-challenge-not-run`. An unrun challenge never blocks completion or opens a question. The run completes once the selected fixes and required checks are done.
-- A PR handover identifies the Code Review input and revision, separates its recommendation and checks from remediation results, and explains the final diff review. A bare PR uses online intake. Use `+review` to request a joined review. When publication stops, the handover states what stayed local and who needs to act next.
+- A PR handover covers:
+  - the Code Review input and revision;
+  - its recommendation and checks, separated from remediation results;
+  - an explanation of the final diff review.
+- A bare PR uses online intake. Use `+review` to request a joined review. When publication stops, the handover states what stayed local and who needs to act next.
 - PR review updates start with `Review PR` and remediation updates with `Remediate PR`, followed by the base repository, PR number and title. The selection overview and each new standalone question carry that subject so you can identify the PR before choosing findings.
+
+#### Entry and checkout
+
 - **Entry:** `$codex-rig:code-remediate #123` collects current online PR items and verifies the local PR checkout.
   - `#123 +review` also finds the newest matching assessed review.
   - For either PR route, the collector overlaps the review-thread request with verified checkout.
@@ -174,6 +240,9 @@ Reviews assess material improvement claims against revision-bound tests or measu
   - `shared/remediation_branch.py prepare` writes the receipt before PR edits.
   - When native checkout leaves the original same-repository PR branch without an upstream or tracking its base, the verifier can confirm the named PR-head ref at the reviewed commit and preserve the existing Git configuration.
   - Remote updates remain human-owned, except the optional [PR worktree publication gate](../shared/native-skill-contract.md#pr-worktree-publication-gate) for a verified committed delivery.
+
+#### Protected runs and integrity
+
 - Protected reviews and remediations can resume automatically when the only integrity change is a proven upstream fast-forward of the recorded target branch and no worktree has it checked out. The parent preserves the failed interval, rechecks the PR checkout and selected work, refreshes affected base-dependent results and reruns the interrupted operation. See [verified target-branch fast-forward](../shared/native-skill-contract.md#restart-after-a-verified-target-branch-fast-forward).
 - After an ignored-file integrity stop in a protected execution, the parent retains the failed interval.
   - Once you confirm inspection of the affected files and shared Git state, the verifier rechecks that observation under the original exclusive claim and reactivates a held claim in place before starting a new interval.
@@ -188,15 +257,25 @@ Reviews assess material improvement claims against revision-bound tests or measu
   - The integrity check still runs after each test command, including an expected failure.
   - After verified in-place delivery, an interrupted run can finish its local report even if the PR has since closed.
   - A linked-worktree continuation rechecks retained ownership and publication evidence before finalizing its report.
+
+#### Target, selection and fixes
+
 - **Target snapshot.** Remediation integrates one verified base commit and finishes against it even when the same base branch advances. Eligible worktree deliveries can publish the exact committed fixes with current PR and base-history checks. Integrating a newer target and revalidating it is a separate follow-up.
-- **Existing merge conflicts:** Code Review reports the observed conflict and continues its detached review. When you invoke Code Remediate, it offers the applicable finish/abort/defer choices. Resolving files without a required merge commit is partial recovery: the workflow completes and verifies the task-owned merge before finding edits.
-- **Questions:** ask scope first (All, Required, Suggestions, or custom), then commit grouping only for multiple selected actionable items. One selected item defaults to one commit group. An explicit committing choice authorizes the current plan without a separate standing-approval prompt; it does not grant approval for future commits.
+- **Existing merge conflicts:** Code Review reports the observed conflict and continues its detached review.
+  - When you invoke Code Remediate, it offers the applicable finish/abort/defer choices.
+  - Resolving files without a required merge commit is partial recovery: the workflow completes and verifies the task-owned merge before finding edits.
+- **Questions:**
+  - Ask scope first (All, Required, Suggestions, or custom), then commit grouping only for multiple selected actionable items. One selected item defaults to one commit group.
+  - An explicit committing choice authorizes the current plan without a separate standing-approval prompt; it does not grant approval for future commits.
 - **Buckets:** selected findings form coherent specialist/domain buckets of at most five items; independent buckets run in isolated worktrees concurrently by default.
   - Each bucket uses targeted tests for its assigned modules and directly affected tests.
   - The parent runs the configured full suite after consolidating all buckets.
   - During protected contributor verification, children pause their writes and the parent runs each protected check with a separate integrity snapshot for every draft, including external siblings.
   - Editing resumes after all snapshots verify.
 - **Merge checks** use the Python runtime and dependencies declared for the hook or its matching CI job. If the merge and target fail in the same dependency, remediation checks the environment before proposing a wider fix. A resolver error for an optional extra alone does not justify building downloaded code.
+
+#### Closeout and publication
+
 - **Closeout:** PR remediation opens with the linked PR number, its title when available, and the actual push status.
   - A successful push requires verified remote readback.
   - The one-line outcome names the PR or local scope, initial problem, and verified final state.
@@ -205,7 +284,10 @@ Reviews assess material improvement claims against revision-bound tests or measu
   - Missing declared Python dependencies trigger the project's declared environment preparation before an environment-blocked outcome.
   - Final status counts derive from item rows, and failed quality gates remain visible in a valid failed result.
   - Remediation results mark each item `Selected: Yes`, `No`, or `Closed`.
-- **Destination:** remediation uses the original invoking checkout as default final destination; `--worktree` selects the linked checkout as the final destination. The handoff identifies the checkout, branch and actual tracking destination. GitHub permissions determine whether you can publish to the contributor’s branch. See [worktree lifecycle](../shared/native-skill-contract.md#worktree-lifecycle).
+- **Destination:** remediation uses the original invoking checkout as default final destination; `--worktree` selects the linked checkout as the final destination.
+  - The handoff identifies the checkout, branch and actual tracking destination.
+  - GitHub permissions determine whether you can publish to the contributor’s branch.
+  - See [worktree lifecycle](../shared/native-skill-contract.md#worktree-lifecycle).
 - **Local snapshot:** if incomplete verification is the only remaining commit blocker, Codex offers to save the task-owned changes locally with the observed test or review limits. An affirmative choice authorizes the snapshot. The failed or timed-out result is retained.
 - **Publication:** after a remediation run in a worktree (`--worktree` or an existing PR worktree) that made a commit, Codex shows the handover and then asks to push as its final step; you can also ask to push in your own words, during remediation or afterward.
   - If the requested fixes are still unstaged and only eligible local quality checks failed, Codex resumes the commit checkpoint and asks for a local snapshot if commit consent is still needed.
@@ -226,7 +308,9 @@ Reviews assess material improvement claims against revision-bound tests or measu
     - Automatic offers require eligible completed delivery.
   - After a verified transfer, Codex checks the attached destination against the original promoted handoff and branch receipt before resuming the commit decision. Publication with failed checks requires source evidence for the exact offered commit, including each pytest shard.
 
-Remediation preserves complete local filename inventories even above the ordinary collector output cap; large ignored environments and report trees do not require cleanup. Gate `--project-env` also binds nested uv project commands to the selected environment. Use a disposable environment whenever synchronization must preserve the invoking environment.
+Remediation preserves complete local filename inventories even above the ordinary collector output cap; large ignored environments and report trees do not require cleanup.
+
+Gate `--project-env` also binds nested uv project commands to the selected environment. Use a disposable environment whenever synchronization must preserve the invoking environment.
 
 ### When things stop
 
@@ -239,6 +323,14 @@ Remediation preserves complete local filename inventories even above the ordinar
 | Explicitly required independence unavailable | Finish available inspection; withhold full completion | Restore independent route or revise requirement |
 | Requested action exceeds authorization | Pause that action; preserve unaffected work | Specific approval or human-owned action where delegation is prohibited |
 
-When a workflow pauses, its report names the stopped action and scope, concrete cause, governing rule, safe work that continues, next step and responsible actor, and exact resume condition. If PR collection fails, the result reports `PR Review Availability: unavailable` with source findings `not assessed`; process failure is never turned into a PR finding.
+When a workflow pauses, its report names:
+
+- the stopped action and scope;
+- the concrete cause and governing rule;
+- the safe work that continues;
+- the next step and responsible actor;
+- the exact resume condition.
+
+If PR collection fails, the result reports `PR Review Availability: unavailable` with source findings `not assessed`; process failure is never turned into a PR finding.
 
 See also: [Codex Rig — roles and routing](roles-and-routing.md) · [Codex Rig — quality gates and artifacts](quality-gates.md) · [Codex Rig — network access and command preapproval](approvals-and-network.md) · [Codex Rig — operations](operations.md) · [Codex Rig — design notes and package reference](reference.md)

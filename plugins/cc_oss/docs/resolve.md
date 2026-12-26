@@ -137,7 +137,10 @@ Applies review findings to the codebase. It reads live PR comments, a saved revi
    - While files conflict, challengers read from the pinned PR head.
    - Over 20 conflicted files → abort and report.
 3. **Action item implementation** — three-phase parallel dispatch:
-   - **Challenge** (read-only, grouped by domain, all groups concurrent): each challenger reads the reviewer's evidence file before the code. A finding the review's independent verifier already confirmed is not re-proven unless the PR head moved since the review. Challengers take at most 12 items each.
+   - **Challenge** (read-only, grouped by domain, all groups concurrent):
+     - Each challenger reads the reviewer's evidence file before the code.
+     - A finding the review's independent verifier already confirmed is not re-proven unless the PR head moved since the review.
+     - Challengers take at most 12 items each.
    - **Implementation** (grouped by specialist: `sw-engineer`, `qa-specialist`, `doc-scribe`, `linting-expert`, `perf-optimizer`, `solution-architect`): each group runs in its own isolated `git worktree` pinned to the PR head, at most 5 items per agent (8 with per-specialist dispatch).
      - `sw-engineer` groups whose highest effort is high or medium (no extra-high-effort item) run on the sonnet model; medium-only groups are included deliberately, since that work is smaller, never harder. Those groups also pass their own effort level at spawn, because the agent's default is extra-high; an extra-high group passes none.
      - A single file with more items than the cap runs as a chain of agents, each building on the previous one's commits.
@@ -223,7 +226,10 @@ The answer changes wave width and sub-group size only — specialist routing and
 | MEDIUM | Test Coverage, Documentation, Static Analysis, Codex Co-Review | `[suggest]` |
 | LOW | all other sections | `[suggest]` — one row per finding the report prints, never dropped |
 
-`[req]` items apply by default on bulk-action; `[suggest]` items need explicit selection. Security findings inherit severity from `/oss:review` (hardcoded secrets → CRITICAL, dep CVEs → HIGH) — there is no separate security category. LOW findings are never clustered; root-cause-merged rows fold into the survivor's item.
+`[req]` items apply by default on bulk-action; `[suggest]` items need explicit selection.
+
+- Security findings inherit severity from `/oss:review` (hardcoded secrets → CRITICAL, dep CVEs → HIGH) — there is no separate security category.
+- LOW findings are never clustered; root-cause-merged rows fold into the survivor's item.
 
 **Guard rails:**
 
@@ -242,10 +248,17 @@ The answer changes wave width and sub-group size only — specialist routing and
 | -- | -- |
 | `--worktree` | Opt-in. Wrap the whole run in an isolated git worktree (base: HEAD) entered before `gh pr checkout`, so the checkout, per-specialist worktrees, and cherry-picks never touch your main tree/branch. Commits push to the fork only after explicit confirmation |
 | `--no-challenge` | Skip per-item challenge validation |
-| `--sandbox` | Enforce the sandbox for every run of fork-PR code: no **Run without sandbox** option, no question while the scan's risk level is `none` or `borderline`, and a host without a sandbox reports the tests as not run; the final lint and QA step asks whether to still use the sandbox |
+| `--sandbox` | Enforce the sandbox for every run of fork-PR code. More below. |
 | `--agent <name>` | Select the implementation/intelligence agent instead of the default Codex path |
 | `--codemap` / `--no-codemap` | Require or disable codemap structural context; default is automatic when available |
 | `--keep "<items>"` | Append quoted string to compaction contract's `preserve:` line — items survive auto-compact mid-run (advanced; long multi-agent sessions) |
+
+`--sandbox` in detail:
+
+- No **Run without sandbox** option.
+- No question while the scan's risk level is `none` or `borderline`.
+- A host without a sandbox reports the tests as not run.
+- The final lint and QA step asks whether to still use the sandbox.
 
 **Output location:** `.reports/resolve/<timestamp>/`
 

@@ -69,9 +69,16 @@ Release communication and readiness pipeline with four modes: notes, prepare, au
 | `--summary` | Internal summary saved to `.temp/` |
 | `--migration` | Migration guide for breaking, deprecated and removed items, each with a before/after snippet, saved to `.temp/` (shepherd review) |
 | `--append` | Rerun the pipeline scoped to newly-landed commits; integrate results into existing artifacts instead of a full regenerate |
-| `prepare` | Full pipeline: audit → project `CHANGELOG.md` entry plus `HIGHLIGHTS.md`, `MIGRATION.md`, `SUMMARY.md`, `DRAFT.md` (ending with a drafted-by line), `demo.py` (closing drafted-by cell), and `waived-changes.md` under `releases/<version>/`; after the changelog, asks you to waive or stops if any doc still reads as unreleased |
-| `audit` | Readiness checklist: tests green, changelog present, version bumped, no uncommitted changes, no docs still calling shipped work unreleased (blocker), doc proportionality for new features, upstream `/oss:review` verdict (coverage row; its findings are classed by scope), changelog scope check, a check that could not be run reported incomplete instead of passed, Codex adversarial pass (if `bridge` plugin installed). The Codex pass and the checks run beside change gathering and join before the verdict; the changelog is reported on, never edited |
+| `prepare` | Full pipeline: audit → project `CHANGELOG.md` entry plus `HIGHLIGHTS.md`, `MIGRATION.md`, `SUMMARY.md`, `DRAFT.md` (ending with a drafted-by line), `demo.py` (closing drafted-by cell), and `waived-changes.md` under `releases/<version>/`. More below. |
+| `audit` | Readiness checklist: tests green, changelog present, version bumped, no uncommitted changes, no docs still calling shipped work unreleased (blocker), doc proportionality for new features, upstream `/oss:review` verdict (coverage row; its findings are classed by scope), changelog scope check, a check that could not be run reported incomplete instead of passed, Codex adversarial pass (if `bridge` plugin installed). More below. |
 | `demo` | Story-telling jupytext notebook (`demo.py`) highlighting the most significant contributions, following the repo-wide notebook standard in `skills/_shared/notebook-style.md`; ends with a drafted-by cell unless `AI_RIG_FOOTER=off` |
+
+Details for the longer modes:
+
+- **`prepare`**: After the changelog, asks you to waive or stops if any doc still reads as unreleased.
+- **`audit`**
+  - The Codex pass and the checks run beside change gathering and join before the verdict.
+  - The changelog is reported on, never edited.
 
 **What each mode does:**
 
@@ -123,12 +130,28 @@ Flag mark = output produced only when flag passed. ¹ Full guide when breaking c
 
 **Finding scope.** Every release finding is classed by its relation to this release, never by who found it (readiness check, scanner, upstream review, Codex pass or draft reviewer):
 
-- **Release scope** covers findings introduced or affected by the pinned range, or affecting what the release ships or claims (notes, changelog, migration guide, version stamps, packaged files, CI and working-tree state). A finding whose origin is not proven counts here. Each one, at any severity, must be resolved before the release is ready, unless you waive it by explicitly answering a question in that run that names it; the report quotes your answer beside the finding. This finding waiver is separate from the `waived-changes.md` ledger of excluded change claims.
-- **Pre-existing** findings were present at the published baseline, are untouched by the range and do not affect what ships or claims. They never block and never change the verdict; the report lists them under `Deferred pre-existing findings` for a later session. One explicit exception: a CVE in a shipped dependency counts as pre-existing only when the range starts at a stable release tag and the release changes no dependency (declared runtime requirements per extra and, with a `uv.lock`, every locked package identical at the tag, the release head and the checkout; the project's own version ignored; no difference in `poetry.lock`, `requirements*.txt`, `requirements/*.txt` or `setup.cfg` between the tag, the head and the tracked checkout). Otherwise it is a release-scope finding, so a release that changes any dependency asks you about older CVEs too.
-- **Required gate**: a failing `push`, pull-request or merge-queue run on the release head (or one whose event cannot be read) keeps the release not ready until it is fixed. It is never offered for a waiver and never deferred, even when the failure predates the release, and it does not stop artifact writing. A failing run of another event there, such as a scheduled or manual one, is a release-scope finding you can fix or waive. The audit lists the head runs by commit; a head with no finished required run is a warning, not a block. Failing CI runs on older commits are ordinary findings.
+- **Release scope** covers findings introduced or affected by the pinned range, or affecting what the release ships or claims (notes, changelog, migration guide, version stamps, packaged files, CI and working-tree state).
+  - A finding whose origin is not proven counts here.
+  - Each one, at any severity, must be resolved before the release is ready, unless you waive it by explicitly answering a question in that run that names it; the report quotes your answer beside the finding.
+  - This finding waiver is separate from the `waived-changes.md` ledger of excluded change claims.
+- **Pre-existing** findings were present at the published baseline, are untouched by the range and do not affect what ships or claims.
+  - They never block and never change the verdict; the report lists them under `Deferred pre-existing findings` for a later session.
+  - One explicit exception: a CVE in a shipped dependency counts as pre-existing only when the range starts at a stable release tag and the release changes no dependency (declared runtime requirements per extra and, with a `uv.lock`, every locked package identical at the tag, the release head and the checkout; the project's own version ignored; no difference in `poetry.lock`, `requirements*.txt`, `requirements/*.txt` or `setup.cfg` between the tag, the head and the tracked checkout).
+  - Otherwise it is a release-scope finding, so a release that changes any dependency asks you about older CVEs too.
+- **Required gate**: a failing `push`, pull-request or merge-queue run on the release head (or one whose event cannot be read) keeps the release not ready until it is fixed.
+  - It is never offered for a waiver and never deferred, even when the failure predates the release, and it does not stop artifact writing.
+  - A failing run of another event there, such as a scheduled or manual one, is a release-scope finding you can fix or waive.
+  - The audit lists the head runs by commit; a head with no finished required run is a warning, not a block.
+  - Failing CI runs on older commits are ordinary findings.
 - Every finding gets a stable ID (`R1`, `R2`, … for release scope, `P1`, … for pre-existing), and severities are counted as critical, high, medium and low (a nit counts as low).
-- `audit` never asks for a finding waiver: `READY` means every mandatory check completed and no release-scope finding is open. `notes` and `prepare` write their artifacts first and end with one closing question for every release-scope finding still open (`Waive` or `Stop`; `Stop` keeps the written files). Only what stopped a run before still asks earlier: `critical` findings before `prepare` writes anything, a critical off-scope changelog row, a doc that still reads as unreleased, and a `critical` or `high` draft-review finding that survives its rounds. A version not yet bumped is never asked about; it stays open until the bump step, or until you waive it by name. A check that could not run is reported incomplete and cannot be waived.
-- Every final reply ends its findings with two rows, `Release scope` and `Pre-existing`, giving counts by severity, how many are resolved, waived, open or deferred, and the next action. The upstream review and Codex rows in the readiness table report coverage only. The audit lists each finding of a matching review report with its own ID, severity and class, re-checked at the pinned release head, instead of one row for the review's verdict; an unreadable findings file keeps the single verdict row.
+- `audit` never asks for a finding waiver: `READY` means every mandatory check completed and no release-scope finding is open.
+- `notes` and `prepare` write their artifacts first and end with one closing question for every release-scope finding still open (`Waive` or `Stop`; `Stop` keeps the written files).
+- Only what stopped a run before still asks earlier: `critical` findings before `prepare` writes anything, a critical off-scope changelog row, a doc that still reads as unreleased, and a `critical` or `high` draft-review finding that survives its rounds.
+- A version not yet bumped is never asked about; it stays open until the bump step, or until you waive it by name.
+- A check that could not run is reported incomplete and cannot be waived.
+- Every final reply ends its findings with two rows, `Release scope` and `Pre-existing`, giving counts by severity, how many are resolved, waived, open or deferred, and the next action.
+  - The upstream review and Codex rows in the readiness table report coverage only.
+  - The audit lists each finding of a matching review report with its own ID, severity and class, re-checked at the pinned release head, instead of one row for the review's verdict; an unreadable findings file keeps the single verdict row.
 
 **Boundaries**
 
@@ -137,7 +160,11 @@ Flag mark = output produced only when flag passed. ¹ Full guide when breaking c
 > The skill does not choose or write a package version, create a git tag, or upload to PyPI/another registry; perform those project-specific steps yourself after reviewing the artifacts.
 
 - Version consistency is checked in every flow. `notes` also classifies public breaking changes when codemap evidence is available; delegated `prepare` and `audit` use their gather classification without a codemap pass.
-- Each release invocation pins its published baseline, including the maintenance-line tag when applicable, for classification, migration examples and the final review. Breaking changes require verified prior public behavior and evidence it stopped working. Removal also requires published deprecation evidence. An unresolved baseline leaves Before claims unverified and without snippets. Skipping a needed Truth check lowers confidence.
+- Each release invocation pins its published baseline, including the maintenance-line tag when applicable, for classification, migration examples and the final review.
+  - Breaking changes require verified prior public behavior and evidence it stopped working.
+  - Removal also requires published deprecation evidence.
+  - An unresolved baseline leaves Before claims unverified and without snippets.
+  - Skipping a needed Truth check lowers confidence.
 - Shepherd review applies to release notes and migration guides; CHANGELOG entries and summaries are written directly.
 
 **Breaking-change classification in `notes` mode** (codemap-gated):
@@ -166,11 +193,15 @@ Added → Breaking Changes → Changed → Deprecated → Removed → Fixed → 
 
 **`--append`** assumes an earlier `notes` run already produced `DRAFT.md` (and `CHANGELOG.md`/`SUMMARY.md`/`MIGRATION.md` when their flags were used) and reruns the pipeline for only the commits landed since then, tracked by a per-branch marker under `.temp/release-state-v2/<branch-key>/`.
 
-- Results merge (never overwrite) into every existing artifact: DRAFT.md's Summary/Spotlights/Migration-guide/Notable-changes/Contributors, plus root-level `SUMMARY.md`/`MIGRATION.md` when their flags are set. Each Notable-changes category in `DRAFT.md` is a collapsed `<details>` block with a bold summary label, so readers open only what they need. A collapse guard fails closed (exit 1) against an accidental whole-file wipe.
+- Results merge (never overwrite) into every existing artifact: DRAFT.md's Summary/Spotlights/Migration-guide/Notable-changes/Contributors, plus root-level `SUMMARY.md`/`MIGRATION.md` when their flags are set.
+  - Each Notable-changes category in `DRAFT.md` is a collapsed `<details>` block with a bold summary label, so readers open only what they need.
+  - A collapse guard fails closed (exit 1) against an accidental whole-file wipe.
 - Purely additive — except when a commit reverts or materially changes something a prior cycle wrote: that stale entry is struck or superseded, never left beside a contradicting new one. A genuine `git revert` is resolved deterministically from a per-branch, patch-id-keyed provenance store (survives rewords, rebases and cherry-picks); a pivot with no revert commit relies on semantic judgment.
 - After merging, a re-validation pass re-runs the truth check, highlight ranking, migration-doc and docs validation against the final merged content.
 - Routine `--append` adds increment bullets to DRAFT.md's Summary (and a paragraph to internal SUMMARY.md), re-folds the Summary to the top five wins with a one-line `New since last draft` pointer, and re-derives the release-wide upgrade-call line.
-- With no marker and no legacy state, the default `$LAST_TAG..HEAD` range and a full overwrite establish a new baseline. An ambiguous legacy marker, provenance file, or journal stops `notes` and `--append` before writes; migration needs an explicit decision and preserves the legacy bytes.
+- With no marker and no legacy state, the default `$LAST_TAG..HEAD` range and a full overwrite establish a new baseline.
+- An ambiguous legacy marker, provenance file, or journal stops `notes` and `--append` before writes.
+- Migration needs an explicit decision and preserves the legacy bytes.
 
 **Notes publication safety**
 

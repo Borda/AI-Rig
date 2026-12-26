@@ -2,7 +2,11 @@
 
 📖 [Claude guide](README.md) · [Root README](../README.md)
 
-This page is for contributors, maintainers, and agents that want technical detail: skill topologies, the handoff protocol, hook internals, and runtime state. Installation and everyday use live in the [Claude guide](README.md), which also holds the [agent roster and routing notes](README.md#-agents), the review tiers (see "Tiered review pipeline" in that guide) and the Agent Teams usage guide ("Agent Teams" in the same guide).
+This page is for contributors, maintainers, and agents that want technical detail: skill topologies, the handoff protocol, hook internals, and runtime state. Installation and everyday use live in the [Claude guide](README.md), which also holds:
+
+- the [agent roster and routing notes](README.md#-agents)
+- the review tiers (see "Tiered review pipeline" in that guide)
+- the Agent Teams usage guide ("Agent Teams" in the same guide)
 
 <details>
 <summary><strong>Contents</strong></summary>
@@ -90,10 +94,10 @@ breakdown mode (triggered by "breakdown <tree-or-spec>"):
   Status: draft → B1 blocking questions → B2 action plan table → B3 post-plan prompt
 ```
 
-### `/foundry:audit` — curator per file, then consolidation
+### `/foundry:audit` — curator per batch, then consolidation
 
 ```text
-per-config-file: curator (reads file, writes findings to /tmp/audit-<ts>/<file>.md)
+per batch of config files: curator (reads the files, writes findings to .reports/audit/<ts>/<file-slug>.md)
 → consolidator reads all finding files → ranked report with upgrade proposals
 (upgrade mode: web-explorer fetches latest Claude Code docs first)
 ```
@@ -139,27 +143,38 @@ When multiple analysis agents return findings inline, the orchestrator's context
 
 **RUN_DIR convention:**
 
-- Ephemeral (per-run): `/tmp/<skill>-<timestamp>/` — created once before any spawns.
-- Persistent (final reports): `.temp/`.
+- Ephemeral (session-scoped): `/tmp/<skill>-<timestamp>/` — created once before any spawns.
+- Intermediate (agent handover files): `.temp/<skill>/<timestamp>/`, never `.reports/`.
+- Final (consolidated report only): `.reports/<skill>/<timestamp>/`.
 
-**Reference implementations:** `/foundry:calibrate` is canonical; `/foundry:audit` Step 3 (`curator` per file → consolidator); `/oss:review` Steps 3–6.
+**Reference implementations:**
+
+- `/oss:review` and `/develop:review` are the canonical examples of the three directories.
+- `/foundry:calibrate` and `/foundry:audit` (Step 3: one `curator` per batch of files → consolidator) predate this layout and still mix intermediate and final files in `.reports/<skill>/`.
 
 ## Agent Teams internals
 
 Opt-in, cost and model settings, security and the `teammate-quality.js` hooks are in the "Agent Teams" section of the [Claude guide](README.md). What stays here is the message grammar.
 
-- **Communication protocol:** inter-agent messages use AgentSpeak v2, defined in `TEAM_PROTOCOL.md`.
-  - Status codes: `alpha`/`beta`/`gamma`/`delta`/`epsilon`/`omega`.
-  - Action symbols: `+`/`-`/`~`/`!`.
-  - File locking: `+lock`/`-lock`.
-  - Priority prefixes: `!!` urgent, `..` FYI.
+**Communication protocol:** inter-agent messages use AgentSpeak v2, defined in `TEAM_PROTOCOL.md`.
+
+- Status codes: `alpha`/`beta`/`gamma`/`delta`/`epsilon`/`omega`.
+- Action symbols: `+`/`-`/`~`/`!`.
+- File locking: `+lock`/`-lock`.
+- Priority prefixes: `!!` urgent, `..` FYI.
 
 ## Hook internals
 
 The hook inventory, event bindings and module counts are in the Claude guide's [Hook inventory](README.md#hook-inventory), so they have one home. The notes below cover only what the inventory leaves out.
 
-- The `hooks/lib/` libraries are `audit-log` (shared audit record writer), `approval-store` (approval checks), `approval-grants` (approval records and single-use token claims), `command-classifier` (Git and GitHub command classification), `shell-git` (shell lexer), and `project-state` (checkout identity and config-home state access for `task-log.js` and `session-restore.js`).
-- `blueprint-allow`, `sentinel-read-allow`, and Foundry's optional `github-read-allow` are decision modules called by `allow-dispatch`; none of the four is a separately registered event handler.
+- The `hooks/lib/` libraries are:
+  - `audit-log`: shared audit record writer
+  - `approval-store`: approval checks
+  - `approval-grants`: approval records and single-use token claims
+  - `command-classifier`: Git and GitHub command classification
+  - `shell-git`: shell lexer
+  - `project-state`: checkout identity and config-home state access for `task-log.js` and `session-restore.js`
+- `blueprint-allow`, `sentinel-read-allow`, and Foundry's optional `github-read-allow` are decision modules called by `allow-dispatch`; none of the three is a separately registered event handler.
 
 ## task-log.js state machine
 
@@ -169,22 +184,24 @@ The hook inventory, event bindings and module counts are in the Claude guide's [
 
 | Event                | Action                                                                                                                                                                                                                                       |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PreToolUse`         | Logs Task/Agent and Skill invocations to `logs/invocations.jsonl`; opens codex plugin session file; increments per-tool-type state file                                                                                                      |
-| `PostToolUse`        | Closes Codex plugin session files when Skill(codex:\*) or Agent(codex:\*) completes; computes wall-clock timing delta from PreToolUse start marker and appends to `~/.claude/logs/timings.jsonl`                                             |
+| `PreToolUse`         | Logs Task/Agent and Skill invocations to `logs/invocations.jsonl`; opens a Codex run file for a Bash call to `bridge_call.py`; increments per-tool-type state file                                                                           |
+| `PostToolUse`        | Closes the Codex run file when a foreground bridge call completes; computes wall-clock timing delta from PreToolUse start marker and appends to `~/.claude/logs/timings.jsonl`                                                               |
 | `PostToolUseFailure` | Records timing with error status to timings.jsonl (same timing path as PostToolUse)                                                                                                                                                          |
 | `UserPromptSubmit`   | Writes queue marker to `state/queue/` to light processing badge 💬 in statusline                                                                                                                                                             |
 | `SubagentStart`      | Creates `state/agents/<id>.json` with agent type, model, color, start timestamp — one file per agent (no race)                                                                                                                               |
 | `SubagentStop`       | Deletes per-agent file; appends completion entry to `invocations.jsonl`                                                                                                                                                                      |
 | `PreCompact`         | Appends to `logs/compactions.jsonl`, extracts modified file paths, and writes `session-context.md` under the checkout's config-home store.                                                                                                   |
+| `PostCompact`        | Appends the trigger and the summary's character count, never its text, to `logs/compactions.jsonl`                                                                                                                                           |
+| `TaskCreated`        | Appends a `task_created` entry to `logs/invocations.jsonl`                                                                                                                                                                                   |
 | `Stop`               | Clears `state/tools/` — resets 🔧 row between turns (agents intentionally NOT cleared — may still be running); clears `state/queue/` processing markers (dismisses 💬 badge) and removes orphaned timing start markers from `state/timings/` |
-| `SessionEnd`         | Removes the `/tmp/claude-state-<session>/` state directory and preserves worktree files and registrations.                                                                                                                                   |
+| `SessionEnd`         | Removes the `<tmp>/claude-state-user-<uid>/claude-state-<session>/` state directory and preserves worktree files and registrations.                                                                                                          |
 
 **State files layout:**
 
 ```text
-/tmp/claude-state-<session>/
+<tmp>/claude-state-user-<uid>/claude-state-<session>/
 ├── agents/<id>.json        # one per active subagent (created at start, deleted at stop)
-├── codex/<id>.json         # one per active codex plugin session
+├── codex/<id>.json         # one per Codex bridge run (bridge_call.py)
 ├── skills/<id>.json        # one per in-flight Skill() call
 ├── tools/<tool>.json       # one per tool type fired this turn (cleared at Stop)
 ├── timings/<tool_use_id>.json   # in-flight timing start markers (PreToolUse → PostToolUse)
@@ -197,19 +214,28 @@ The hook inventory, event bindings and module counts are in the Claude guide's [
 ├── develop-review-state.md
 └── hook-errors.jsonl
 
-.claude/logs/               # skill-specific logs (project-scoped)
+.notes/logs/                # skill-specific logs (project-scoped)
 # Hook audit logs are global — written to ~/.claude/logs/:
 #   invocations.jsonl       append-only: agent launches, skill invocations, completions (includes project field)
 #   compactions.jsonl       append-only: compaction events (includes project field)
 #   timings.jsonl           append-only: per-tool wall-clock timing (includes project field)
 ```
 
-The config home is `CLAUDE_CONFIG_DIR` when set and `~/.claude` otherwise. Each linked worktree gets its own store. A moved or renamed checkout starts with an empty store because the key uses its resolved path. With an empty new store and either `session-context.md` or `session/` in `<checkout>/.claude/state`, Foundry reports the legacy path once. The legacy contents stay in place without migration or cleanup. Hooks read the project-local `.temp/state/skill-contract.md` for compaction.
+`<tmp>` is `$TMPDIR`, or the system temp directory when that is unset. `<uid>` is the user id, or a hash of the user name where the system has no user id.
+
+**Config-home store:**
+
+- The config home is `CLAUDE_CONFIG_DIR` when set and `~/.claude` otherwise.
+- Each linked worktree gets its own store.
+- A moved or renamed checkout starts with an empty store because the key uses its resolved path.
+- With an empty new store and either `session-context.md` or `session/` in `<checkout>/.claude/state`, Foundry reports the legacy path once. The legacy contents stay in place without migration or cleanup.
+
+Hooks read the project-local `.temp/state/skill-contract.md` for compaction.
 
 **Age-out rules:**
 
-- Agents: 10-minute safety net — files older than 10 min with no corresponding Stop event indicate a crashed agent; the statusline excludes them.
-- Codex activity uses the same session-scoped state and active-agent safety filters; the renderer does not promise a separate Codex timeout row.
+- Agents: a safety net for files with no corresponding Stop event, which indicate a crashed agent. The statusline excludes worktree agents idle for more than 10 minutes and other agents after 30 minutes.
+- Codex runs: a foreground run file is removed when its call completes. The statusline drops background and detached runs by job status, output, final report, or age.
 - Config-home project state: `SessionEnd` expires only ordinary, singly linked `.state-<32 lowercase hex digits>` temporary files older than 30 days in the project store.
 - Worktrees: Foundry reports eligible managed worktrees after two idle hours at session startup or resume. Review the report and approve specific IDs to retire them.
 
@@ -219,11 +245,11 @@ The config home is `CLAUDE_CONFIG_DIR` when set and `~/.claude` otherwise. Each 
 
 Registered by the Foundry hook manifest alongside `task-log.js`. `lint-on-save.js` needs no extra notes; see the inventory.
 
-### `md-compress.js` (PreToolUse — Edit only, `.md` files only)
+### `md-compress.js` (PostToolUse — Edit only, `.md` and `.markdown` files only)
 
-- Normalizes token-wasteful whitespace in the file being edited, in place, right before the edit runs, and normalizes `old_string` the same way so the pre-normalization match still finds its target.
+- Normalizes token-wasteful whitespace in the edited file, in place, right after the edit completes. It never rewrites the tool input, and it skips files outside the project and symlinked paths.
 - Collapses table column padding (2+ spaces → 1), consecutive blank lines, and trailing whitespace — all outside fenced code blocks. The write is atomic (write-then-rename).
-- Deliberately does *not* run on Read: an earlier version did, to save Read-time tokens, but normalizing on every Read silently rewrote table alignment in any `.md` file Claude merely looked at, including files nobody asked to touch. It was dropped in favor of Edit-only scope, which only touches files someone is actually editing.
+- Deliberately does *not* run on Read: an earlier version did, to save Read-time tokens, but normalizing on every Read silently rewrote table alignment in any `.md` file Claude merely looked at, including files nobody asked to touch. It was dropped in favor of Edit-only scope, which only touches files someone has just edited.
 
 ### `rtk-rewrite.js` (PreToolUse — Bash)
 
