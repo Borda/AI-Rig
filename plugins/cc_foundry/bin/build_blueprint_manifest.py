@@ -1026,6 +1026,8 @@ _MUTATING_HELPER_NAMES = (
     "evolution_scan.py",
     "heal_git_artifacts.py",
     "merge_specialist_batch.py",
+    # Creates one worktree and branch per fix package.
+    "release_fix_plan.py",
     "resolve_commit_hooks.py",
     "resolve_group_replay.py",
     "retro_scan.py",
@@ -1081,6 +1083,20 @@ _MUTATING_HELPERS = {
         " the base it recorded, so no work is discarded; a conflict leaves applied commits in place"
     ),
     "purge_plugin_cache.py": "deletes only orphaned plugin cache versions; --apply is opt-in, --protect keeps live ones",
+    "release_fix_plan.py": (
+        "oss:release findings and fixes: keeps one record per release branch under the primary checkout's .plans/active/"
+        " with its own .gitignore; `begin` creates it (without a usable primary checkout: under this checkout) and replaces the run header, clears the answers about fixes and moves a record whose fixes a tag holds, or one without findings, to .plans/closed/ and deletes its private refs;"
+        " `pin` records the audited head, replaces the landing reports of earlier runs and takes their waivers and"
+        " deferrals back;"
+        " `save`, `note`, `add`, `verify`, `answer`, `drop`, `landed` and `show` (what a pull request left to settle) write only inside it, `drop` opens findings again, and `verify` also sets a private ref"
+        " under refs/release-fixes/; `start` saves its state in the record and creates at most four marked worktrees per set with new branches under"
+        " .claude/worktrees/ (or the --worktrees directory it is given) and a missing .gitignore there, and links trees"
+        " under .claude/worktrees/ in .worktrees/, where it also writes a missing .gitignore and removes links whose"
+        " tree is gone; `table --out` replaces the one file it is given with the rendered findings; `close` marks"
+        " the run as ended and moves a record to .plans/closed/ and deletes its private refs when no fix, finding or audit is due and a tag holds the fixes"
+        " or the user's words are given; `checkout` and `targets` only read; it reads the remote and GitHub, and never commits, merges, moves an existing branch,"
+        " changes the release checkout's source files, removes a worktree or pushes"
+    ),
     "remove_hook_from_registry.py": "drops one named hook from a hooks registry JSON file",
     "resolve_commit_hooks.py": (
         "oss:resolve: inspection only reads hook/configuration files; --decide and --refresh-approval write only the"

@@ -1,6 +1,6 @@
 # 🤖 Codex Rig — Native Codex Workflows and Specialist Roles
 
-Codex Rig is the OpenAI Codex product in [Borda's AI-Rig](https://github.com/Borda/AI-Rig). I built it so everyday Codex work (investigate, implement, review, release) leaves evidence you can check.
+Codex Rig is the OpenAI Codex product in [Borda's AI-Rig](https://github.com/Borda/AI-Rig). It makes everyday Codex work (investigate, implement, review, release) leave evidence you can check.
 
 It packages 15 reusable workflow skills, one lifecycle-manager skill, 15 canonical specialist role cards, shared quality gates, calibration, and optional health hook as one Apache-2.0-licensed plugin.
 
@@ -87,7 +87,7 @@ Work stays focused on the user's goal. Necessary root-cause investigation remain
 >
 > No official marketplace is assumed. Local, unpushed changes are not installable from GitHub.
 
-- `make sync-codex` uses a filtered sparse Git checkout of the catalog and all three managed plugins, and migrates older full checkouts before reinstalling plugins. The native question provider requires Python 3.10 or newer available as `python` on the executable search path inherited by Codex. Codex Rig sync validates this prerequisite and does not install a global interpreter shim.
+- `make sync-codex` uses a filtered sparse Git checkout of the catalog and all five managed plugins (Codex Rig, Codemap-py, bridge_CC-Codex, colab-session and jobs-runner), and migrates older full checkouts before reinstalling plugins. The native question provider requires Python 3.10 or newer available as `python` on the executable search path inherited by Codex. Codex Rig sync validates this prerequisite and does not install a global interpreter shim.
 - If the host cannot start the provider, keep the required decision unresolved and use another permitted input route only when available.
 
 <a id="-install-from-github"></a>
@@ -249,11 +249,11 @@ Implementation validates its result candidate before the completion-commit decis
   - Progress tables come only from the ledger helper and include reconciliation of previous dispositions and current carried, repeat-route and new findings for all tiers and security. Old means a known invariant, including closed history, rather than only previous-row carryover. Reviews run before a ledger are disclosed as pre-ledger prose, never invented table rows.
   - Code Remediate enters convergence only if the user explicitly requests the loop. Selecting all findings or adding `+review` keeps remediation single-pass.
   - Outside Code Remediate, repeated review/fix requests, a second independent review of the same change, or a repeated skill review/fix cycle activate the full loop before the next reviewer dispatch, with its stop rules and round budget (a default of 4 review rounds after the baseline when none is stated, none for a request to repeat until clean or resolve all findings).
-  - A fresh independent challenger reviews each current-source round and returns structured findings; the parent records signatures in `loop-ledger.json` (schema 4) and shows the validated weighted table before fixes. Each new, reopened or re-tiered open finding carries `found`, `evidence` and `why` entries beside its invariant, and a continuation ledger may link its predecessor by `prior_ledger` and digest; schema 2 and 1 ledgers stay readable.
-  - Any decrease in total open weight converges; equal weight is plateau and increased weight is non-converging. There is no arbitrary three-review cap; recurrence, authority, evidence, stricter caller budgets and the default 4-round budget (not applied to an until-clean or resolve-all request) remain binding.
-  - After each round, findings of `medium` or above still open for a third round, counted across linked runs, are grouped by shared cause and their history goes to one read-only advisory pass that weighs a redesign against more patches; the user decides.
+  - A fresh independent challenger reviews each current-source round and returns structured findings; the parent records signatures in `loop-ledger.json` (schema 4) and shows the validated weighted table in the reply that ends the turn. Each new, reopened or re-tiered open finding carries `found`, `evidence` and `why` entries beside its invariant, and a continuation ledger may link its predecessor by `prior_ledger` and digest; schema 2 and 1 ledgers stay readable.
+  - There is no arbitrary three-review cap; recurrence, authority, evidence, stricter caller budgets and the default 4-round budget (not applied to an until-clean or resolve-all request) remain binding.
+  - After each round, findings of `medium` or above still open for a third round, counted across linked runs, are grouped by shared cause and their history goes to one read-only advisory pass that weighs a redesign against more patches; the user decides. When the repeats of earlier findings exceed 15% of the findings that were open in the last earlier round of the same scope, the three components with the heaviest repeats go there at once and are not patched before that decision. A redesign has to remove logic; when a later round names the component again, only removal or a documented limit is left. The loop ends when a full review of changed code no longer improves the score enough: when it rises or stays, or falls by less than half twice in a row, counted over all linked runs. Another full review is refused then; you choose between removing the failing part, going back, or accepting the rest as limits, and one last check follows. Each batch of fixes is checked by a fresh reviewer on its own first.
   - Missing provenance, a stale snapshot, a failed ledger/action gate, or an unexpected reviewer response stops the affected route with findings visible, one recommended action, alternatives, and a user decision.
-  - After each validated round the cumulative table is shown with columns `Iteration | Security | Critical | High | Medium | Low | Nits | Weighted score`; each numeric cell is `old + new`, and score weights are `20/10/6/4/2/1`.
+  - After each validated round the cumulative table, with the rounds of every linked run numbered through, is shown with columns `Iteration | Security | Critical | High | Medium | Low | Nits | Weighted score`; each numeric cell is `old + new`, and score weights are `20/10/6/4/2/1`.
   - Large scopes are split into whole-file chunks by `skills/challenge-resolve/chunk_diff.py`; complete child and interaction coverage lets the coordinator pass, and partial coverage stops with a failed review gate. Chunking never turns partial review into full-scope evidence.
   - The fresh challenger receives frozen source, criteria, and original counterexamples, never resolver handoffs or implementation explanations.
 
@@ -269,7 +269,7 @@ Implementation validates its result candidate before the completion-commit decis
   | --------- | -------------------------------------------------------------------------------------------------------------------- |
   | `notes`   | Writes a structured draft.                                                                                           |
   | `prepare` | Writes draft, changelog excerpt, executive summary and migration guide while preserving canonical changelog history. |
-  | `audit`   | Read-only.                                                                                                           |
+  | `audit`   | Reports readiness and can start fixes on their own branches; the release branch and its documents stay unchanged.    |
   | `demo`    | Must execute before completion.                                                                                      |
 
   - Credits include human noreply authors, coauthors, and docs/test contributors; bot authors stay in a separate classification inventory with one aggregate credit.
@@ -277,6 +277,50 @@ Implementation validates its result candidate before the completion-commit decis
   - Publication and installation propagation remain human-owned.
   - Release-draft templates use short square-bracket fields; finished notes replace every field and omit template instructions.
   - The readiness table separates release-scope findings from deferred pre-existing findings.
+  - `audit` and `prepare` merge the findings of all checks and reviewers, sort them by scope and severity, and ask once what to do with them. `notes` and `demo` never ask.
+  - Every finding of `audit` and `prepare` is kept with its details in one private record per release branch, whatever you answer. The next run reads it back, so a finding leaves the list only when it is shown to be fixed or wrong. A waiver or deferral counts for one run only.
+  - `prepare` also writes whatever stays waived, open or deferred to `open-findings.md` in the release directory. That file can be committed, so the details of an unpatched vulnerability are left out. Until a tagged release contains the fix, the file also leaves out your answers, reasons, the paths of fixes and commit titles, because any of them could point to it.
+
+  | Your answer               | In `audit`                                                                        | In `prepare`                                                                                                                                                    |
+  | ------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `Resolve release scope`   | Fixes the findings this release caused or ships; defers the pre-existing ones     | The same                                                                                                                                                        |
+  | `Resolve all`             | Fixes the pre-existing ones too                                                   | The same                                                                                                                                                        |
+  | `Record only`             | Accepts nothing: release-scope findings stay open, pre-existing ones are deferred | Not offered                                                                                                                                                     |
+  | `Record all and continue` | Not offered                                                                       | **Waives** the release-scope findings the question names, except failed required checks, breaking changes and a version stamp, and defers the pre-existing ones |
+  | `Leave open`              | Not offered                                                                       | Offered when Codex can start no fix and a release-scope finding is open: accepts nothing, writes the documents and ends as not ready                            |
+  | `Stop`                    | Not offered                                                                       | Ends the run as not ready, before any draft                                                                                                                     |
+
+  - **How fixes are made:** related findings form groups, at most four groups per run. Each group is fixed through `code-remediate` in its own linked worktree.
+    - Only a fix whose checks pass is committed.
+    - With `In place` and `Focused PRs`, one that fails does not hold back the others. `One separate PR` is all or nothing: one failed fix leaves every finding open.
+    - While a required check that the fix runs repeat already fails, all chosen findings form one group, because no fix could pass that check alone. When none of them is the cause of that failure, no fix starts until the check passes.
+    - A resolve answer also allows `prepare` to bring the verified fixes onto your local release branch.
+  - **What every route needs:** Git 2.36 or newer, the release branch checked out at the audited commit, nothing staged, no Git operation in progress, no edited, untracked or ignored copy of a file to be fixed, and no instruction not to commit. Codex names what is in the way and never overwrites it.
+  - **What both PR routes need:**
+    - A repository on `github.com` that one of your Git remotes pushes to, and permission to fetch from it. Without it, GitHub Enterprise included, only `In place` is offered.
+    - Files that did not change on the release branch since it left the PR target. Other files can only be fixed in place.
+    - Required checks that pass at the commit where the release branch left the PR target, because each PR starts there.
+    - When the release branch is not the default branch, you choose the target.
+  - **What `Focused PRs` needs:** at least two groups.
+  - **Vulnerabilities:** pushing a pull request that fixes one makes it public before the release, so Codex recommends `In place` for it and keeps the details out of names, commits and release documents.
+
+  | Where fixes go    | What Codex does                                                                 | What you do                                    |
+  | ----------------- | ------------------------------------------------------------------------------- | ---------------------------------------------- |
+  | `In place`        | Commits each fix on a local branch; `prepare` brings it onto the release branch | Nothing                                        |
+  | `One separate PR` | Prepares one local branch with all fixes and no release files, plus the PR text | Run the printed push and PR commands and merge |
+  | `Focused PRs`     | Prepares one such branch per group                                              | Run the printed commands for each PR and merge |
+
+  - **When fixes land:** `audit` starts the fixes, prints the PR commands and ends as not ready. `prepare` works in this order:
+    - It lands what an earlier run finished, then audits the result. Only the exact commits that passed the checks are landed for you. For a pull request that changed during its review Codex names its address, the merge commit and the files that differ, but no Git command: you bring it in, and the audit judges it.
+    - It asks once about every fix that only you can move on: a pull request to open or merge, one whose address it does not know, one that was closed, changed in review or was not read, files in the way, or a fix that never finished. You can check again or go on without it; that answer holds for the run.
+    - It checks that the release branch gained exactly the verified fixes and repeats the required checks. Any other change to files on the branch, or a landing it cannot prove, makes the release not ready until you run `prepare` again; you cannot waive that. A change that was taken back again is only listed. Any commit after this check, a late merge included, also needs another `prepare`, because the documents describe the older state. The one exception is your commit of the release documents this run wrote and the version bump, with nothing else in it.
+    - A finding stays resolved only for the code it was judged on: until the release is tagged, a later run on other code looks at it again.
+  - **No question:** an `audit` asks nothing when the only open findings are ones the documents of `prepare` will close, such as a missing changelog entry. They stay open in its report.
+  - **Fixes you take back:** when you reset the release branch to before a fix landed, the next audit judges its finding again, but the finished fix is not landed again by itself. When you revert a fix and tag without running `prepare` in between, the fix counts as released.
+  - **Discarded edits:** a finding closed by an edit you have not committed yet stays closed when you discard that edit. Commit it with the release documents.
+  - **Fixes that do not land:** a chosen fix that fails or is not merged leaves its finding open, and an open release-scope finding keeps the release not ready.
+  - **After a later merge:** run `prepare <version>` again. It reads the pull request whose address you gave, fetches the merge and lands the fix. It never looks for one by its branch name. With local work only it asks you about the pull request instead of reading it. A merge into the release branch may bring other commits along; `prepare` takes those in before its audit, never after.
+  - **Where the record is:** a folder `release-fixes-<branch>-<hash>` among the active plans of the main checkout, ignored by Git; the report prints its full path. It stays until the release is tagged, even when everything is resolved; once no finding is open, waived or deferred, the first run after the tag moves it to the closed plans. If you release without tags, tell Codex so and it closes the record under the same condition. A detached checkout, an explicit range that does not end at the tip of the checked-out branch, or an older Git has no record: the run then lists its findings but starts no fix. Codex Rig deletes neither the record nor the fix worktrees and branches; remove them when you no longer need them.
 
   > **Readiness blockers:** even nits in scope block readiness until you fix them or explicitly name and waive them in this run. A vulnerability in a shipped dependency never blocks only when the published baseline is a release tag and the release changes no dependency. Unproven origin stays in scope. Failed required gates always block, even for baseline failures. You cannot waive or defer them.
 

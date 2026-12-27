@@ -6,7 +6,7 @@
 
 [![CI manifests](https://github.com/Borda/AI-Rig/actions/workflows/ci-manifests.yml/badge.svg?event=push)](https://github.com/Borda/AI-Rig/actions/workflows/ci-manifests.yml) [![CI executables](https://github.com/Borda/AI-Rig/actions/workflows/ci-tests.yml/badge.svg?event=push)](https://github.com/Borda/AI-Rig/actions/workflows/ci-tests.yml) [![CI harness](https://github.com/Borda/AI-Rig/actions/workflows/ci-harness.yml/badge.svg)](https://github.com/Borda/AI-Rig/actions/workflows/ci-harness.yml) [![codecov](https://codecov.io/gh/Borda/AI-Rig/graph/badge.svg?token=NTJKY4o4es)](https://codecov.io/gh/Borda/AI-Rig) [![pre-commit.ci status](https://results.pre-commit.ci/badge/github/Borda/AI-Rig/main.svg)](https://results.pre-commit.ci/latest/github/Borda/AI-Rig/main)
 
-Practical agent workflows for Python, ML, and open-source maintenance. I built AI-Rig to turn work that keeps coming back (scoping a change, reproducing a bug, reviewing a pull request, running an experiment, checking release readiness) into explicit workflows with specialist ownership, evidence gates, and reviewable artifacts.
+Practical agent workflows for Python, ML, and open-source maintenance. AI-Rig is a professional agent rig shaped by a decade of open-source contributions to Python and ML frameworks. It turns work that keeps coming back (scoping a change, reproducing a bug, reviewing a pull request, running an experiment, checking release readiness) into explicit workflows with specialist ownership, evidence gates, and reviewable artifacts.
 
 A few terms you'll meet:
 
@@ -19,7 +19,7 @@ Ten packages serve three runtimes: eight marketplace plugins for Claude Code, fi
 
 ![AI-Rig: ten packages across the Claude Code, Codex and OpenCode runtimes (animated)](docs/assets/images/rig-architecture.svg)
 
-Four habits I try to build into every workflow:
+Four principles guide every workflow:
 
 - **Simple and reliable:** favor workflows that complete the user's goal, recover from routine problems, and reuse valid evidence.
 - **No silent blockers:** routine incomplete handoffs and self-created blockers are defects to fix. Genuine permission, prerequisite, and user-decision boundaries stay explicit, with safety and verification intact.

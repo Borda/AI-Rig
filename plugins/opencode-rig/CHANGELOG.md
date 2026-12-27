@@ -2,6 +2,10 @@
 
 All notable changes to this package are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.21.5
+
+- Code Remediate offers a checklist for open PR review threads, with short replies explaining why a requested change was declined or did not apply. You post replies and resolve threads on GitHub.
+
 ## 0.21.4
 
 - **Redesign advice for findings that keep coming back**: `rig_loop` now lists `medium` or higher findings still open for a third round, counted over the run and every run it replaces, with the rounds they were open. `rig-challenge` and `rig-implement` group them and take their history (what was found, what was tried, why it did not hold) to one read-only `rig-investigator` pass that weighs a redesign against more patches. You still decide; with no agent available the report says so. At most one consultation per round and six across linked runs.

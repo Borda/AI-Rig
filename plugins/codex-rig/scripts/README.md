@@ -265,11 +265,11 @@ plugins/codex-rig/bin/python plugins/codex-rig/scripts/sync_codex.py install --n
 plugins/codex-rig/bin/python plugins/codex-rig/scripts/sync_codex.py clear
 ```
 
-**When-to-use:** The top-level entry point for getting Codex Rig, Codemap, Bridge, and Colab session onto machine or off it — this is what repo's `Makefile` calls for Codex side of installation. Python 3.10 requires `tomli` in the invoking interpreter; sync checks this before either action can change local state.
+**When-to-use:** The top-level entry point for getting Codex Rig, Codemap, Bridge, Colab session, and Jobs runner onto machine or off it — this is what repo's `Makefile` calls for Codex side of installation. Python 3.10 requires `tomli` in the invoking interpreter; sync checks this before either action can change local state.
 
 **Marketplace handling:**
 
-- Sync registers a sparse Git marketplace containing `.agents/plugins`, `plugins/codex-rig`, `plugins/codemap-py`, `plugins/bridge_cc-codex`, and `plugins/colab-session`. Codex uses a filtered clone for sparse sources, avoiding the full repository blob download under its fixed 30 s clone limit.
+- Sync registers a sparse Git marketplace containing `.agents/plugins`, `plugins/codex-rig`, `plugins/codemap-py`, `plugins/bridge_cc-codex`, `plugins/colab-session`, and `plugins/jobs-runner`. Codex uses a filtered clone for sparse sources, avoiding the full repository blob download under its fixed 30 s clone limit.
 - Existing full or incomplete sparse checkouts are re-registered through native marketplace commands before plugin removal; if re-registration fails, plugin cache files and enabled settings remain, but the plugins are undiscoverable until a later successful registration.
 - Already sparse sources refresh with up to three attempts (pausing 5 s, then 15 s); persistent failures stop before plugin removal.
 

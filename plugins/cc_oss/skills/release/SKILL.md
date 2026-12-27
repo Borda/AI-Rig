@@ -10,7 +10,7 @@ effort: high
 
 Prepare release communication from changes. Output adapts to audience — user-facing notes, CHANGELOG entry, internal summary, migration guide.
 
-**All outputs = documentation artifacts** (CHANGELOG.md, DRAFT.md, MIGRATION.md, SUMMARY.md, demo.py). Released product = code/package published separately via project tooling (`git tag`, `gh release create`, PyPI upload). Skill prepares communication; doesn't perform release.
+**All outputs = documentation artifacts** (CHANGELOG.md, DRAFT.md, MIGRATION.md, SUMMARY.md, demo.py). Released product = code/package published separately via project tooling (`git tag`, `gh release create`, PyPI upload). Skill prepares communication; doesn't perform release. One exception: code or doc fixes for findings the user chose to resolve at the triage of `audit` or `prepare` (`modes/audit.md` §Triage), made on separate fix branches; only `prepare` lands them on the release branch.
 
 NOT for ecosystem impact without release (use oss:analyse). NOT for contributor communication or post-release announcements (use oss:shepherd). NOT for retrospective analysis — historical review → oss:analyse. A request matching any NOT-for or SKIP case gets the redirect only: print `! UNSUPPORTED` naming the matching skill, then stop. Never do any part of that skill's work (thread summary, repro steps, duplicate check, or similar), before or after the redirect.
 
@@ -28,8 +28,8 @@ Mode comes **first**; range or flags follow:
 | `/oss:release notes [range] --migration` | optional range + flag | `DRAFT.md` + `.temp/output-release-migration-<branch>-<date>.md` |
 | `/oss:release notes [range] --changelog --summary --migration` | all flags | All four outputs |
 | `/oss:release notes --append` | no range (derived from last-processed marker); compose with `--changelog`/`--summary`/`--migration` | Runs the full pipeline scoped to the incremental range, integrating results into every existing artifact **in place** (`DRAFT.md` always; `CHANGELOG.md`/`SUMMARY.md`/`MIGRATION.md` when their flag is set) instead of regenerating from scratch |
-| `/oss:release prepare <version>` | version to stamp, e.g. `v1.3.0` | All artifacts in `releases/<version>/`: `DRAFT.md` + `CHANGELOG.md` + `SUMMARY.md` + `MIGRATION.md` + `demo.py` + `waived-changes.md` |
-| `/oss:release audit [version]` | optional target version | Terminal readiness report; emits `verdict: READY \| NEEDS_ATTENTION \| BLOCKED` as final line for orchestrator consumption |
+| `/oss:release prepare <version>` | version to stamp, e.g. `v1.3.0` | All artifacts in `releases/<version>/`: `DRAFT.md` + `CHANGELOG.md` + `SUMMARY.md` + `MIGRATION.md` + `demo.py` + `waived-changes.md` + `open-findings.md`; fixes only when the user resolves findings |
+| `/oss:release audit [version]` | optional target version | Terminal readiness report; emits `verdict: READY \| NEEDS_ATTENTION \| BLOCKED` as final line for orchestrator consumption; a private record of its findings under `.plans/`; fix branches only when the user resolves findings at its triage |
 | `/oss:release demo [range]` | optional range (default: last-tag..HEAD) | `releases/<version>/demo.py` or `.temp/release-demo-<branch>-<date>.py` (glob `.temp/release-demo-*.py`) |
 
 Range notation: `v1->v2` (e.g. `v1.2->v2.0`) — converted internally to git range. No mode → defaults to `notes`. `prepare` = full pipeline — runs audit first, then all artifacts; use when cutting release, not drafting.
@@ -69,9 +69,9 @@ Tasks:
 - Write release draft
 - Post-merge re-validation (`--append` merge only — re-runs Truth check, Identify highlights, Validate migration docs, Validate docs, and the Summary shape/duplication check against the final merged DRAFT.md; see release-draft-template.md "Post-merge re-validation")
 
-**Sequential enforcement**: never begin phase until prior marked `completed`. One exception: the readiness audit's fan-out (`modes/audit.md` §Execution order) starts its listed work together and joins it before the verdict. On failure (empty range, git error, demo fail), stop and report — no downstream phases.
+**Sequential enforcement**: never begin phase until prior marked `completed`. Two exceptions: the readiness audit's fan-out (`modes/audit.md` §Execution order) starts its listed work together and joins it before the verdict; `prepare`'s fix workers run beside its Phases 2–4a and join before the demo runs (`modes/prepare.md` Fix join); an `audit` on its own has nothing beside them and ends its turn. On failure (empty range, git error, demo fail), stop and report — no downstream phases.
 
-**Agent wait discipline — no polling, per-agent deadlines.** Every spawn (gather, changelog audit, Codex audit waves, adversarial review, shepherd) runs in the background: spawn, end the turn, resume on its completion notification. Never `ScheduleWakeup`, `ListAgents`, a `Monitor` loop, a `sleep` or a no-op call to wait. In each spawn response write `${TMPDIR:-/tmp}/release-setup-${CSID}/agent-watch-<batch>.tsv` with the Write tool (`<batch>` = `gather`, `changelog-audit`, `codex-audit`, `adversarial`, `shepherd`) — one row per agent, `<name><TAB><deliverable file, or - when it returns only an envelope><TAB>1800` (`codex-audit` rows use `7200`: one wave can take 570 s) — and at every wake-up run the check below once before reading agent output: `done` → consume; `timed_out`, or a notification that arrived without the deliverable → ⏱ `timed_out` now and follow that step's failure path. A ⏱ only informs; it never answers or skips a user question.
+**Agent wait discipline — no polling, per-agent deadlines.** Every spawn (gather, changelog audit, Codex audit waves, release fixes, adversarial review, shepherd) runs in the background: spawn, end the turn, resume on its completion notification. Never `ScheduleWakeup`, `ListAgents`, a `Monitor` loop, a `sleep` or a no-op call to wait. In each spawn response write `${TMPDIR:-/tmp}/release-setup-${CSID}/agent-watch-<batch>.tsv` with the Write tool (`<batch>` = `gather`, `changelog-audit`, `codex-audit`, `fix-<set number>`, `adversarial`, `shepherd`) — one row per agent, `<name><TAB><deliverable file, or - when it returns only an envelope><TAB>1800` (`codex-audit` rows use `7200`: one wave can take 570 s; `fix-…` rows use `3600`) — and at every wake-up run the check below once before reading agent output: `done` → consume; `timed_out`, or a notification that arrived without the deliverable → ⏱ `timed_out` now and follow that step's failure path. A ⏱ only informs; it never answers or skips a user question.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
@@ -95,19 +95,65 @@ Rules:
 
 - **Severity buckets** — every finding is counted as `critical`, `high`, `medium` or `low`; a nit counts as `low`.
 - A release-scope finding of any severity, nits included, is resolved or covered by a finding waiver before the release is ready.
-- **Finding ID** — each finding gets a stable ID when first found, in discovery order across the whole run: `R1`, `R2`, … for release scope, `P1`, `P2`, … for pre-existing. Later phases continue the sequence and never renumber. Every waiver question names the IDs it covers, and the Findings summary `#` column carries them.
-- **Finding waiver** — only the user's explicit answer in this run naming the finding(s). Quote the answer in that finding's row, state `user-waived`. Never inferred from commit, changelog or PR text, an earlier run, or silence. A free-text answer waives only the IDs it names. A `Proceed as breaking` answer (`modes/prepare.md` breaking-change gate) counts as `user-waived` for that symbol's finding, with the answer quoted. Distinct from the waived-changes ledger (`$WAIVED_FILE`, `waived-changes.md`: excluded change claims) and from a false positive the user accepted after review, which counts as resolved.
-- **Required gate failure — exception to waiver and pre-existing rules** — a failing `push`, `pull_request`, `pull_request_target` or `merge_group` run on the release head (`"gate":"required"` in the audit's CI evidence) is a required gate that ran and failed. It stays an open release-scope finding until fixed: it blocks readiness, is never offered for a finding waiver and is never deferred as pre-existing, even when the failure predates the range. It adds no stop: `notes` and `prepare` still write their artifacts; the release is only not ready. A run on the release head is one listed under `## release head` in the audit's CI evidence, or one whose `headSha` cannot be read. A failing head run of any other event (`"gate":"optional"`: scheduled, manual and the like) is an ordinary release-scope finding, fixed or waived. No finished required run on the release head is a warning, never a block. A failing run on an older commit is an ordinary finding, classified like any other.
-- A pre-existing finding never changes the verdict and never blocks. List each one, with ID, location and severity, under `### Deferred pre-existing findings` in the run's report and final reply, for a later session.
-- A check that could not run or complete is a coverage gap, not a finding: it keeps its `⚠ Incomplete` / `BLOCKED` handling, and no finding waiver clears it. An incomplete or provider-stopped Codex pass still never changes the verdict; findings from its completed groups are classified like any other.
-- `audit` never asks for a finding waiver. Only what stopped a run before this rule still asks early: `prepare` asks about `critical` findings before any write and about critical off-scope rows and leftover hits where they appear (`modes/prepare.md`); the draft review asks about a `critical` or `high` finding left open after its rounds (`modes/adversarial-review.md`). Everything else waits for the closing gate.
+- **Consolidation** — one finding per root cause across all sources (readiness check, scanner, upstream review, Codex, gather, draft review). Merge before listing: the row names every source, the highest severity wins, and release scope wins over pre-existing when sources disagree without baseline proof. The strictest obligation of any source wins too: `fix only` beats every approval and waiver, so such a row is still listed at triage although a `Proceed as breaking` answer covers part of it. A later phase that meets a listed cause updates that row, keeping its ID and answer; an ID merged away is never reused, and a recorded row merged away is saved `resolved` with the reason `merged into <ID>` and counted once. Lists sort by class (release scope first), then severity.
+- **Finding ID** — each finding gets a stable ID when first listed, in discovery order across the whole run: `R1`, `R2`, … for release scope, `P1`, `P2`, … for pre-existing. Later phases continue the sequence and never renumber; a finding an earlier run recorded keeps its ID, also when its class changes. With a record, `save` gives the ID to every new finding of every phase, the draft steps included; nobody picks one by hand. Every waiver question names the IDs it covers, and the Findings summary `#` column carries them.
+- **Finding waiver** — only the user's explicit answer in this run naming the finding(s). Quote the answer in that finding's row, state `user-waived` (with a record: `save` state `waived` with the literal answer, before anything acts on it). Never inferred from commit, changelog or PR text, an earlier run, or silence. A free-text answer waives only the IDs it names. A `Proceed as breaking` answer (`modes/prepare.md` breaking-change gate) counts as `user-waived` for that symbol's finding, with the answer quoted, unless a required gate failure shares that finding. Distinct from the waived-changes ledger (`$WAIVED_FILE`, `waived-changes.md`: excluded change claims) and from a false positive the user accepted after review, which counts as resolved.
+- **Required gate failure — exception to waiver and pre-existing rules** — a failing `push`, `pull_request`, `pull_request_target` or `merge_group` run on the release head (`"gate":"required"` in the audit's CI evidence) is a required gate that ran and failed. It stays an open release-scope finding until fixed: it blocks readiness, is never offered for a finding waiver and is never deferred as pre-existing, even when the failure predates the range. It adds no stop: `notes` and `prepare` still write their artifacts; the release is only not ready. Its finding names the workflow (display name plus ID, `gh run view <databaseId> --json workflowDatabaseId`: two files can share one name) and event of each failed run, and closes only when every workflow and event it names has a finished, passing run on the final release head; a landed fix alone, whoever made it, or another workflow passing, does not close it. The user may choose to resolve it at the triage. A run on the release head is one listed under `## release head` in the audit's CI evidence, or one whose `headSha` cannot be read. A failing head run of any other event (`"gate":"optional"`: scheduled, manual and the like) is an ordinary release-scope finding, fixed or waived. No finished required run on the release head is a warning, never a block. A failing run on an older commit is an ordinary finding, classified like any other.
+- A pre-existing finding never changes the verdict and never blocks. The triage offers to resolve it. In the `Pre-existing` row, `deferred` means that the user chose not to fix it now, or that the mode has no triage (`notes`); one not asked about or not answered, and one chosen for a fix that is under way, failed, was declined or is not merged, is `open`. List each deferred and open one, with ID, location and severity, under `### Deferred pre-existing findings` in the final reply, an open one with its reason; the report holds them in its findings table.
+- A check that could not run or complete is a coverage gap, not a finding: it keeps its `⚠ Incomplete` / `BLOCKED` handling, and no finding waiver clears it. A release branch that holds content the audit did not cover, or whose landed fixes could not be proved (`RERUN=`, `UNPROVEN=`), is such a gap too: `prepare` finishes its artifacts, and the release is not ready until `prepare` runs again. An incomplete or provider-stopped Codex pass still never changes the verdict; findings from its completed groups are classified like any other.
+- **Which gate asks when** — `audit` and `prepare` ask once, at the end of the audit and before any write of the release, about every finding known then that is not under way, both classes and every severity (`modes/audit.md` §Triage): resolve, or record; only `prepare` offers waivers. `prepare` asks its breaking-change question before that. Left out, because another step settles them: missing or unsourced changelog entries (`prepare` writes them), a pending version bump (the bump step: the user's own version commit, `modes/prepare.md` Next steps; no phase writes it) and symbols already approved as breaking, unless a `fix only` source shares the row. Afterwards `prepare` asks early only about what stops a step: a critical off-scope row, a leftover hit, a fix only the user can move on (its Fix join), a `critical` finding no fix closed; the draft review asks about a `critical` or `high` finding left open after its rounds (`modes/adversarial-review.md`). Everything else waits for the closing gate. No finding is asked about twice in one run, with one exception: one chosen for a fix that failed or did not land is open and unanswered again.
 - **Closing release-scope gate** — `notes` (before its handover, `modes/release-draft-template.md` Human gate) and `prepare` (before its Final HEAD check, `modes/prepare.md` Output) each run it once, after their last artifact write. It covers every release-scope finding from any phase that is still open, not yet answered by a waiver question this run, not a required gate failure and not a pending version bump (manifests agree and only still hold the current version; the bump step fixes it, so it stays open unasked, and an explicit answer naming it still waives it): fresh Scope check rows, re-checked changelog rows, migration and doc-alignment gaps, semantic-scan flags and any other later finding. None → skip it. Otherwise invoke `AskUserQuestion`, header `release-scope`: question text gives the open count by severity, `→ <report or draft path>` and every open ID with a one-line summary, and asks last whether to waive them. Options: `Waive` (a finding waiver for every listed ID: quote the answer in each row, state `user-waived`), `Stop` (written artifacts stay; every listed finding stays open and the release is not ready). A free-text answer waives only the IDs it names; the rest stay open.
 - Final reply of every mode that reports findings: one `Findings` table with exactly these two rows, after the readiness table when there is one:
 
 | Scope | Findings (count by severity) | State | Next action |
 | -- | -- | -- | -- |
-| Release scope | `N` (`c` critical, `h` high, `m` medium, `l` low) | `r` resolved, `w` user-waived, `o` open | fix each open one, or waive it when a `release-scope` question asks (`prepare`, `notes`); a required gate failure is fixed only; a pending version bump is fixed by the bump step; `none` when 0 open |
-| Pre-existing | `N` (same split) | deferred | later session or report; never blocks |
+| Release scope | `N` (`c` critical, `h` high, `m` medium, `l` low) | `r` resolved, `w` user-waived, `o` open | fix each open one (one under way lands with `prepare`), or waive it when a `release-scope` question asks (`prepare`, `notes`); a required gate failure is fixed only; a pending version bump is fixed by the bump step; `none` when 0 open |
+| Pre-existing | `N` (same split) | `r` resolved, `d` deferred, `o` open | later session or report; an open one: its fix under way, or the next triage; never blocks |
+
+### Release record
+
+`audit` and `prepare` keep every finding, the user's answers and every fix in one private record per release branch, outside Git, in the primary checkout. It survives the session. `RECORD=<path>` is its directory, `RUN=<key> <value>` its run header, `FINDING=` one finding. `notes` and `demo` have none.
+
+Every record command is one Bash call of this form, with literal values from the last printed `BRANCH_REF=`, `REPO_ROOT=`, `RECORD=` and `SET=` lines:
+
+```text
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/release_fix_plan.py" <command> --branch '<BRANCH_REF>' --repo-root '<REPO_ROOT>'
+```
+
+Single quotes around every value (a `'` inside → `'\''`). A reason is one line in your own words without `'`; the user's words and finding text go only into `rows.json`. Timeout: `start` 600000; `pin`, `show` and `landed` 300000; every other 60000.
+
+| Command | Use |
+| -- | -- |
+| `save --findings '<RECORD>/rows.json'` | Write the JSON list first, then run it once: a second run adds the rows without `id` again. Prints `ID=<ID> <issue>` per row. Exit 1 → nothing was saved: correct the named row |
+| `note 'next_step=<phase or part>' '<key>=<value>'` | what a resumed run needs. `mode` and `phase` are the script's own: `begin`, `pin`, `landed` and `close` move the run on |
+| `table`, `table --out '<file>'`, `table --public --out '<file>'` | findings as Markdown: private with sources and evidence, or the public list |
+| `show`, `show --offline` | everything recorded, how far the run came (`RUN=phase`) and the next step of each fix; `--offline` reads no GitHub |
+| `answer --slug '<slug>,<slug>' --reason '<choice>' here`, `… later` | what this run does about fixes that did not land as verified, all of one answer in one call; nothing asks about them again in this run |
+| `close` | ends the run; Exit 1 → the branch moved after **Prove**: run that again. `KEPT=` is the expected answer: what the next run takes up, or, with nothing left, that no tag holds the fixes yet. The first `begin` after the tag moves the record to `.plans/closed/`. `close --reason '<the user's words>'` → only when the user says that this release gets no tag: `CLOSED=` |
+
+```json
+[{"class": "release", "severity": "high", "issue": "Reader hides I/O errors", "location": "src/io.py:12", "evidence": "except OSError: pass", "sources": "Codex, CI", "private": false}, {"id": "R2", "state": "waived", "answer": "<the user's literal answer>"}]
+```
+
+- A row without `id` is new; one with `id` holds only the fields to change. `class`: `release` or `pre-existing`. `state`: `open`, `resolved` (`reason` = the evidence), `waived` or `deferred` (`answer` = the literal answer), each given in the same row as the state. `reason` also says what keeps an open one open. `private: true` marks an unpatched vulnerability: public text then withholds its details, and the public list shows every finding without answers, reasons, paths of fixes and commit titles until a tag holds the fix. Its `FINDING=` line ends in `private`: look before you choose a public text for a finding.
+- A `resolved` one holds for the head it was judged at. `CHECK=<ID> <commit> <evidence>` → that head is older and no tag holds the fix: judge it at the audited head and `save` it again, `resolved` with fresh evidence or `open`. **Prove** is refused before that.
+- `save` a finding when it is found and a state when it changes, an answer before anything acts on it.
+- `note 'next_step=…'` when the step changes, always before a question and before the turn ends.
+- Finding tables come from `table`, never retyped.
+- A run that began its record ends with `close`, an early stop included; otherwise the same command would resume it.
+
+**No record** — `begin` or `pin` (`modes/audit.md`) refused: the audited head is not the tip of the release branch, Git is older than 2.36 or the record is unusable. Say so with the printed reason. `begin` had printed `RECORD=` → `note 'without_record=yes'`, then `close` that run now; one that cannot be read is left as it is. Offer and start no fix. Number new findings after the highest ID in every list this run read, `releases/<version>/open-findings.md` and a readable `findings.json` of the record included. What a step would `save` or render goes by hand into the audit report and the public list, with the columns and the withholding of `table`; every other record command and the Fix join are skipped. Every readable one of those earlier lists is also a source for **Consolidate**, read as `modes/audit.md` says for `OTHER_LIST=`. A release head at the end that is not the pinned end, or that cannot be compared with it, makes the release not ready until `prepare` has run again.
+
+**Fix procedure** — load it where a step names it; skip while it is still in context:
+
+> loads: modes/resolve-findings.md
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r SKILL_DIR < "${TMPDIR:-/tmp}/release-setup-${CSID}/SKILL_DIR" 2>/dev/null || SKILL_DIR=""
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$SKILL_DIR/modes/resolve-findings.md"  # timeout: 5000
+```
 
 <!-- ../../assets/images/release-arch.svg diagrams the runs, gates and parallel fan-out. Documentation only, never loaded — update it in the same commit as any change to step order, gate placement, or agent fan-out. -->
 
@@ -123,12 +169,51 @@ python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$_OSS_RELEASE/modes/delegati
 
 Follow the loaded section in order, then continue below.
 
+## Resume
+
+`prepare` and `audit`, first step: a run already under way in this session (context lost, or the same command typed again) never starts over. What an earlier session left is no resume: `modes/audit.md` **Recorded fixes** takes it up in a new run.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r REPO_ROOT < "${TMPDIR:-/tmp}/release-setup-${CSID}/REPO_ROOT" 2>/dev/null || REPO_ROOT=""
+IFS= read -r BRANCH_REF < "${TMPDIR:-/tmp}/release-setup-${CSID}/BRANCH_REF" 2>/dev/null || BRANCH_REF=""
+IFS= read -r RANGE < "${TMPDIR:-/tmp}/release-range-${CSID}" 2>/dev/null || RANGE=""
+IFS= read -r GATHER_FILE < "${TMPDIR:-/tmp}/release-gather-file-${CSID}" 2>/dev/null || GATHER_FILE=""
+[ -n "$REPO_ROOT" ] && [ -n "$BRANCH_REF" ] || { echo "RECORD=none (no release run in this session)"; exit 0; }
+printf 'SESSION=%s\nREPO_ROOT=%s\nBRANCH_REF=%s\nRANGE=%s\nGATHER_FILE=%s\n' "$CSID" "$REPO_ROOT" "$BRANCH_REF" "$RANGE" "$GATHER_FILE"
+# from here, not from REPO_ROOT: the command can be typed in another checkout
+python -I "$PLUGIN_ROOT/bin/release_fix_plan.py" show --branch "$BRANCH_REF"  # timeout: 300000
+```
+
+Resume when all of this holds and the user did not ask to start over:
+
+- `RUN=session` equals `SESSION=`, `RUN=phase` is not `closed`, and `RUN=mode` is the mode under way or asked for.
+- `RUN=version` is the version asked for, a leading `v` ignored (`audit` without one: `next`).
+- `HERE=yes`: the run belongs to this checkout and branch. `RUN=gather_file`, when there, equals `GATHER_FILE`: another gather means that a later run replaced this run's evidence.
+
+Otherwise: the user typed the command → a new run. Context lost in the middle of a run:
+
+- `RUN=phase closed` with this `SESSION=` and without `RUN=without_record`, after `RECORD=none` too → this run has ended; only its final reply is due, from `RUN=report`.
+- **No record**, `RUN=without_record yes` included → the answers stand in the audit report; go on at the phase that was under way, skipping the blocks named next.
+- `HERE=no`, or no `HERE=` line (another repository) → name the printed checkout and branch and those of the run (`RUN=checkout`, `BRANCH_REF`), land nothing, and ask the user to go back.
+
+Resuming skips Mode Detection's block and Shared setup. The rest follows `RUN=phase`:
+
+- `begun` → this run has not pinned yet. Another command of the session may have replaced its values, so save them again as step 1 says, with `RUN=start`, two dots and the full commit id of the branch head as range, and `RUN=version` (an empty line for `next`) to `${TMPDIR:-/tmp}/release-rest-${CSID}`; in `prepare` run its setup block too. Then **Recorded fixes** of `modes/audit.md` and **Pin**. Step 4 below does not apply.
+- `pinned`, `proved` → skip the setup, **Recorded fixes** and **Pin** blocks too: a second `pin` would take back the answers of this run. `proved`: the Fix join is over and nothing lands any more.
+
+1. The working range is `RUN=range`, its end replaced by a `HEAD_SHA=` line that carries no mark. The printed `RANGE` differs → another mode overwrote it: with the Write tool, save the working range to `${TMPDIR:-/tmp}/release-range-${CSID}` and the mode to `${TMPDIR:-/tmp}/release-mode-${CSID}`, each ending in a newline.
+2. Bind `BASELINE_FILE` and the report path from `RUN=baseline_file` and `RUN=report`.
+3. Load the mode with its block below; with a `PACKAGE=` line, or a `next_step` that names a part of it, also the **Fix procedure**.
+4. Go on at `RUN=next_step`, the fixes by their `NEXT=` lines. An answer a `FINDING=` row, the header or a `NEXT=` reason (`decided for this run`) holds is not asked for again; never add a second set for the same answer or spawn a worker twice.
+
 ## Mode Detection
 
 | First token | MODE | Routing |
 | -- | -- | -- |
-| `prepare` | prepare | **Shared setup** first, then **Mode: prepare** |
-| `audit` | audit | **Shared setup** first, then **Mode: audit** |
+| `prepare` | prepare | **Resume** check above before the block below; new run → **Shared setup** first, then **Mode: prepare** |
+| `audit` | audit | **Resume** check above before the block below; new run → **Shared setup** first, then **Mode: audit** |
 | `demo` | demo | **Shared setup** first, then **Mode: demo** |
 | `notes` | notes | Strip `notes` token; parse flags and range from remainder (block below), then **Shared setup** |
 | *(bare range or flag)* | notes | Parse flags and range from full string (block below), then **Shared setup** |
@@ -207,7 +292,7 @@ if [ "$RELEASE_MODE" = notes ]; then
 fi
 ```
 
-**Agent Resolution** — `agent-resolution.md` (loaded above): foundry check + fallback table. Foundry not installed → at every spawn substitute `foundry:X` with `general-purpose` + the table's role prefix and model. Agents this skill dispatches: `foundry:sw-engineer` (gather, size-guard gather, adversarial review), `foundry:doc-scribe` (changelog audit, contributors), `oss:shepherd` (public-facing voice review), `general-purpose` (Codex audit wave runner, `modes/audit-codex.md` Phase 2a). The `foundry:humanizer` pass in `modes/release-draft-template.md` keeps its own availability rule. <!-- Inline fallback (if agent-resolution.md unreadable): foundry:sw-engineer → general-purpose, foundry:doc-scribe → general-purpose. -->
+**Agent Resolution** — `agent-resolution.md` (loaded above): foundry check + fallback table. Foundry not installed → at every spawn substitute `foundry:X` with `general-purpose` + the table's role prefix and model. Agents this skill dispatches: `foundry:sw-engineer` (gather, size-guard gather, adversarial review), `foundry:doc-scribe` (changelog audit, contributors), `oss:shepherd` (public-facing voice review), `general-purpose` (Codex audit wave runner, `modes/audit-codex.md` Phase 2a); release fix workers (`modes/resolve-findings.md`): `foundry:sw-engineer`, `foundry:doc-scribe` for docs-only and `oss:cicd-steward` for workflow-only packages. The `foundry:humanizer` pass in `modes/release-draft-template.md` keeps its own availability rule. <!-- Inline fallback (if agent-resolution.md unreadable): foundry:sw-engineer → general-purpose, foundry:doc-scribe → general-purpose. -->
 
 **Published baseline handoff** — `release_setup.py` prints `BASELINE_FILE=<path>` for this invocation. The file under the setup directory holds the full commit ID for the newest tag in `SHIPPED_ELSEWHERE_TAGS`, or `LAST_TAG` if that list is empty. It is empty when no published tag resolves. Keep the literal path from this setup output and bind it as `BASELINE_FILE` in every later shell that reads it, including after compaction or another release invocation in the same session.
 

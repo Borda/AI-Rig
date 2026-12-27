@@ -53,6 +53,7 @@ Rules installed into `~/.claude/rules/`, the `settings.json` keys merged by setu
 ### Progress tables and review loops
 
 - Progress tables come only from the ledger helper and include reconciliation of previous dispositions and current carried, repeat-route and new findings for all tiers and security.
+- A loop that continues in a linked run keeps one table: every round since the first one, numbered through.
 - Old means a known invariant, including closed history, rather than only previous-row carryover.
 - Reviews run before a ledger are disclosed as pre-ledger prose, never invented table rows.
 - Repeated review/fix requests, a second independent review of the same change, or a repeated skill review/fix cycle activate the full loop before the next reviewer dispatch, with its stop rules and round budget.

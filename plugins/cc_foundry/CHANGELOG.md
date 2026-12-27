@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.94.5
+
+- **One progress table for the whole review loop**: when a review loop continues in a linked run, the table now shows every round since the first one, numbered through, instead of starting again at round 1. Repeats of problems from earlier runs are counted as old, so a loop that keeps finding the same weak spots is visible.
+  - After every recorded round the reply has to show that table. If it is missing or incomplete, the turn continues once per round so that it is printed, also after a compaction or an interrupted turn.
+- **A review loop that no longer improves ends**: until now every continuation of a loop started its comparison again, so a loop could go on for many rounds although its score did not fall. Now all linked runs count as one series. When a full review of changed code scores the same or more, or falls by less than half twice in a row, the helper refuses another full review. You choose between removing the part that keeps failing, going back, or accepting the rest as limits.
+  - A redesign has to remove logic. When a later round names the same component again, more patches are no longer offered. The redesign question names at most the three heaviest components.
+  - A fresh reviewer checks each batch of fixes on its own before the next full review. A serious new defect in it means that the batch is taken back.
+  - The shares now also count defects that a fix brought back and older problems that a review had overlooked, so poor fixes are no longer hidden behind the repeat count.
+- **Repeating findings lead to a redesign question**: when repeats of earlier problems exceed 15% of the findings that were open in the last earlier round of the same scope, the review loop no longer goes on patching those components. It names them, gets a second opinion on a redesign when one is available, and asks you to decide. Before, that question came only when one finding was open for the third time.
+
 ## 0.94.4
 
 - **Audit checks no longer pass on files they cannot read**: the `/foundry:audit` checkers now name such a file and fail instead of counting it as clean, invalid UTF-8 no longer crashes three of them, and `check_spawn_prompt_vars.py --scan-dir` stays inside the given directory and also accepts a single plugin or `.claude`.

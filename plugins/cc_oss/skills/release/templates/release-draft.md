@@ -8,7 +8,7 @@
 > - Use one plain-language hook line of at most 25 words, one to five real win bullets of at most 20 words each, and one upgrade-call line.
 > - Order wins by impact; never pad—a one-fix patch gets one bullet. Bold at most one feature/API name per win.
 > - Describe user outcomes without copying Spotlight or Notable sentences. Keep PR references in Spotlights and Notable changes.
-> - Put breaking or removed items in the upgrade call, not the win bullets; a deprecation may add an optional heads-up clause there. State who should upgrade and what it costs, such as “Drop-in upgrade, no code changes” or “One rename to handle—see Migration guide.”
+> - Put breaking or removed items in the upgrade call, not the win bullets; a deprecation may add an optional heads-up clause there. State who should upgrade and what it costs, such as “Drop-in upgrade, no code changes” or “One rename to handle—see Migration guide.” While a regression or breaking defect of this release is open or waived, the call names it and never promises a drop-in upgrade.
 > - `--append` cycles re-fold this section and may add one `**New since last draft:**` pointer line after the upgrade call; it names new wins only and is outside the win count.
 
 [Release hook]
@@ -33,7 +33,7 @@
 
 ## 📝 Notable changes
 
-> Group significant changes by area or component; list all supporting PRs and commits.
+> Group significant changes by area or component; list all supporting PRs and commits. This is the full account, never a shortened one: every user-visible change stands here, also one the Summary or a Spotlight names. Each entry is written so that a user who reads nothing else understands what the problem or need was, how it is resolved, and every effect on them (`guidelines/writing-rules.md` “Notable changes entry”).
 
 [Notable changes]
 
@@ -42,42 +42,42 @@
 <details>
 <summary><b>🚀 Added</b></summary>
 
-- **Feature Name** — what it does and why it matters. (#PR or commit)
+- **Feature Name** — what users could not do or had to work around before. What they can do now and how to use it. Who benefits, defaults, limits and requirements. (#PR or commit)
 
 </details>
 
 <details>
 <summary><b>⚠️ Breaking Changes</b></summary>
 
-- **[Area]** — what changed and what callers must do to migrate. (#PR or commit)
+- **[Area]** — what worked before and why it had to change. What happens now on upgrade, and to whom. What callers must do to migrate. (#PR or commit)
 
 </details>
 
 <details>
 <summary><b>🌱 Changed</b></summary>
 
-- Behaviour change: old behaviour → new behaviour. (#PR or commit)
+- **[Area]** — the old behaviour and what was wrong with it for users. The new behaviour. What users will notice, in results, speed, defaults or output, and whether they have to do anything. (#PR or commit)
 
 </details>
 
 <details>
 <summary><b>🗑️ Deprecated</b></summary>
 
-- `OLD_NAME` deprecated in favour of `NEW_NAME`. (#PR or commit)
+- `OLD_NAME` deprecated in favour of `NEW_NAME` — why the old one is going away, what users see until then, and what to change. (#PR or commit)
 
 </details>
 
 <details>
 <summary><b>❌ Removed</b></summary>
 
-- `OLD_API` removed (deprecated since vX.Y). Migrate to `NEW_API`. (#PR or commit)
+- `OLD_API` removed (deprecated since vX.Y) — why it went, who is affected and what they see if they still use it. Migrate to `NEW_API`. (#PR or commit)
 
 </details>
 
 <details>
 <summary><b>🔧 Fixed</b></summary>
 
-- Fixed what was broken when condition. (#PR or commit)
+- **[Area]** — what went wrong, under which condition, and what it did to users (error, wrong result, lost data, slowdown). How it behaves now. Whether earlier results or workarounds need attention. (#PR or commit)
 
 </details>
 

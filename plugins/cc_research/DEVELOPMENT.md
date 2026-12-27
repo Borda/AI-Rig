@@ -32,9 +32,9 @@ Technical detail for contributors, maintainers and agents. User-facing documenta
 ## Review-loop and quality-gate behavior
 
 - Review gaps remain factual limitations. Any additional review beyond authorized scope requires one explicit, bounded user decision; declined requests do not return as findings or final action items.
-- Review loops fix feasible authorized findings, investigate repeated signatures, and continue whenever the weighted score decreases; structural labels alone do not stop remediation.
+- Review loops fix feasible authorized findings, and investigate repeated signatures; structural labels alone do not stop remediation.
 - Completion prompts ask only for a missing decision or authorization, regardless of report length, and already-authorized next steps continue. Concrete gates for fresh scope, paid execution, sensitive or destructive actions, and remote changes remain in force.
-- Independent challenge loops show the cumulative old/new table once after each newly validated challenge, before fixes or another review. Pending reviews and unrelated status updates do not repeat it; final handoffs retain their canonical Results table.
+- Independent challenge loops show the cumulative old/new table once per newly validated challenge, in the reply that ends that turn. Pending reviews and unrelated status updates do not repeat it; final handoffs retain their canonical Results table.
 - Each open finding needs a recorded fix, escalation, or justified deferral; chat table timing has no machine-readable delivery receipt.
 - Adversarial workflow reviews include unchanged downstream consumers and the next ordinary user action, checking whether local success establishes the promised outcome and recording untested handoffs.
 

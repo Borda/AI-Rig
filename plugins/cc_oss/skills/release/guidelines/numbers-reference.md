@@ -42,6 +42,42 @@ Source of truth for numeric limits in `release/SKILL.md`. Update when number cha
 | Gate | Demo must exit 0 within 10 min; if legitimately longer, redesign to use cached weights or smaller fixture |
 | If wrong | Do not reduce below 300000 (5 min); if timing out, diagnose network I/O or cold-start deps |
 
+### Release fix packages — 4
+
+| Field | Value |
+| -- | -- |
+| Location | `modes/resolve-findings.md` Start; enforced by `MAX_PACKAGES` in `bin/release_fix_plan.py` |
+| Current value | `4` per resolve answer (1 on the `one-pr` route) |
+| Evidence | `AskUserQuestion` takes at most 4 questions, so one call covers every push and one every PR; stays under the opus spawn ceiling of 5 |
+| If insufficient | Put more findings in a package; leftovers stay open for a rerun |
+
+### Fix PR branches offered — 2 besides the default and the release branch
+
+| Field | Value |
+| -- | -- |
+| Location | `_MAX_CLOSER` in `bin/release_fix_plan.py`; the question is in `modes/audit.md` Triage |
+| Current value | `2`; up to 12 more equally close branches are named in `MORE=`, any others counted |
+| Evidence | `AskUserQuestion` takes at most 4 options |
+| If insufficient | Nothing to raise: the question names the rest and the user types one |
+
+### Git for release fixes — 2.36
+
+| Field | Value |
+| -- | -- |
+| Location | `_GIT_VERSION` in `bin/release_fix_plan.py` |
+| Current value | `2.36` |
+| Evidence | First Git whose `git worktree list` takes `-z`, the only form every path survives |
+| If older | No record and no fixes; the audit and the release artifacts still run (`SKILL.md` §Release record, **No record**) |
+
+### Release fix worker deadline — `3600`
+
+| Field | Value |
+| -- | -- |
+| Location | `SKILL.md` Agent wait discipline, `fix-…` rows; about the worker of another session the user is asked, whatever its age |
+| Current value | `3600` s (60 min), twice the default `1800` |
+| Evidence | Unmeasured: a worker edits, writes tests and runs a suite, where the default covers read-only agents |
+| If wrong | Workers often `timed_out` with a sound partial result → split packages first, then raise |
+
 ## Count Guidance
 
 Design choices — adjust when release output feels too sparse or dense.

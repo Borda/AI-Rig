@@ -52,7 +52,7 @@ The loop rounds, progress table, attestation, Codex credit stop, planning and de
 
 ### Challenge-loop presentation
 
-- Independent challenge loops show the cumulative old/new table once after each newly validated challenge, before fixes or another review. Final handoffs retain their canonical Results table.
+- Independent challenge loops show the cumulative old/new table once per newly validated challenge, in the reply that ends that turn. Final handoffs retain their canonical Results table.
 - In the table, open and fixed-pending-verification signatures split into old and new, while verified-fixed and rejected findings stay excluded. Security and critical have separate columns, and empty rounds print no progress table.
 - A 1,500-output-token reviewer target is hard only when the runtime supports it; findings are never dropped to meet it.
 - Chat table timing has no machine-readable delivery receipt.
@@ -439,6 +439,10 @@ Decision (2026-12-19): GitHub integration is not extracted into one plugin. Two 
 - On Stop: keeps a turn going once per aggregate when its final reply (the text after the turn's last tool call) lacks the full Audit Report
 - a shown follow-up does not satisfy it.
 
+### `enforce-loop-table.js`
+
+Stop hook of the adversarial review loop. `adversarial_loop.py --append --progress` prints the progress table and a `Round N recorded` line. From that result on the table is owed until the last reply of a turn shows it, across a compaction, an interruption or a message of another agent; while it is owed, the hook continues the turn, once per recorded round. Only a direct call of the helper with `--append` counts, with its own result: a script that wraps the helper is not covered, and a saved log or a table that is looked at again asks for nothing. A round recorded more than 8 MiB of transcript ago is forgotten. It fails open, and only Claude Code with Foundry installed has it; elsewhere the printed line and the rule are the only reminder.
+
 ### `enforce-profile-header.js`
 
 - Blocks only the owning workflow follow-up until its report exists and the follow-up call's first question text is a short plain summary (report path, `Title`, `Outcome`/`Verdict`; at most 1,500 characters, no table)
@@ -671,6 +675,7 @@ Hook tests spawn `node <hook>.js` with JSON on stdin and check the output, exit 
 | `test_write_guard_js.py` | `write-guard.js` | 47 | Every protected class asks with its labelled reason (agent instructions, permission config, lint gate, package metadata). |
 | `test_enforce_audit_header_js.py` | `enforce-audit-header.js` | — | Current aggregate summary in the first question's text (summary path and Audit Report headline; option fields and reply text alone denied), 1,500-character cap, a shown follow-up never settling final-reply delivery, zero findings, missing/unreadable evidence, recovery questions, and sentinel lifecycle. |
 | `test_enforce_profile_header_js.py` | `enforce-profile-header.js` | — | Current report summary in the first question's text (report path, Title, Outcome; option fields and reply text alone denied), 1,500-character cap, a shown follow-up never settling final-reply delivery, recovery boundary, state-file parsing, and sentinel lifecycle. |
+| `test_enforce_loop_table_js.py` | `enforce-loop-table.js` | — | Missing table, missing rows or rows without their header continue the turn once per round, also after a compaction or an interruption; a full table ends it; a delivered table, a printed log or a repeated lookup asks for nothing. Fed with the real helper output. |
 | `test_report_header_table_js.py` | `report-header-table.js` | — | Question-time summary (report path, Title, Outcome or Verdict in the first question's text; later questions, option descriptions, previews, tables and HTML denied; 1,500-character cap; optional previews held to the host preview cap). |
 
 `run_hook` and `state_dir` are pytest fixtures in `conftest.py`. Jest is the right addition if the internal logic of a hook ever warrants unit tests.

@@ -36,6 +36,7 @@ _ARTIFACTS: tuple[str, ...] = (
     "MIGRATION.md",
     "demo.py",
     "waived-changes.md",
+    "open-findings.md",
 )
 
 

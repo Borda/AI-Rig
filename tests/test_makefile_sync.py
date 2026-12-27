@@ -168,9 +168,9 @@ class TestSyncRtkPreflight:
     """Every sync entrypoint requires RTK before any mutation, including GNU make's keep-going mode."""
 
     _STAGES = (
-        "migrate-marketplace uninstall-claude-plugins refresh-ext-marketplace update-ext-plugins "
+        "uninstall-claude-plugins refresh-ext-marketplace update-ext-plugins "
         "register-marketplace install-claude-plugins verify-claude-plugins prune-claude-cache "
-        "warn-stale-claude-sessions install-codex-plugins sync-codex-home-policy sync-codex-bridge-consent "
+        "warn-stale-claude-sessions install-codex-plugins mirror-codex-home-policy grant-codex-bridge-consent "
         "register-opencode-rig update-opencode-rig verify-opencode-rig install-opencode-agents setup-opencode"
     )
 
@@ -312,7 +312,7 @@ def _register_plugin_roots(home: Path, plugins: tuple[str, ...]) -> tuple[Path, 
 @_requires_gnu_make
 @pytest.mark.integration
 class TestInstallClaudePlugins:
-    """Bridge-purge guard and try-all-then-report contract for install-claude-plugins."""
+    """Setup roots and the try-all-then-report contract for install-claude-plugins."""
 
     @pytest.mark.skipif(JQ is None, reason="jq is required on this host")
     def test_setup_receives_each_installed_plugin_root(self, fake_claude: FakeClaude, sandbox_home: Path) -> None:
@@ -336,128 +336,23 @@ class TestInstallClaudePlugins:
         assert sum("/foundry:setup --approve" in line for line in calls) == 1
         assert sum("/oss:setup --approve" in line for line in calls) == 1
 
-    @pytest.mark.parametrize(
-        ("fail_bridge", "bridge_installed"),
-        [
-            pytest.param("false", True, id="bridge-install-succeeds"),
-            pytest.param("true", False, id="bridge-install-fails"),
-        ],
-    )
-    def test_legacy_codex_plugin_purge_follows_bridge_install(
-        self, fake_claude: FakeClaude, sandbox_home: Path, fail_bridge: str, bridge_installed: bool
+    @pytest.mark.parametrize("bridge_fails", [False, True])
+    def test_failed_install_still_tries_later_plugins(
+        self, fake_claude: FakeClaude, sandbox_home: Path, bridge_fails: bool
     ) -> None:
-        """The unconditional purge always runs; the legacy Codex plugin is purged only after a bridge install succeeds.
+        """One failed install neither stops the plugins after it nor passes as a clean run.
 
-        ``ponytail@ponytail`` is always purged; ``codex@openai-codex`` only when this run's bridge install succeeded,
-        per ``plugins/codex-rig/tests/test_sync_setup_dispatch.py``'s retired contract (the Claude-side half).
-        A failed bridge install also proves try-all-then-report: later plugins still install and the run exits nonzero.
+        ``bridge`` stands in for the failing plugin; ``colab-session`` and ``jobs-runner`` come after it in ``PLUGINS``.
         """
-        env = _claude_env(fake_claude, sandbox_home, FAIL_BRIDGE=fail_bridge)
+        env = _claude_env(fake_claude, sandbox_home, FAIL_BRIDGE=str(bridge_fails).lower())
         installed_plugins = sandbox_home / ".claude" / "plugins" / "installed_plugins.json"
 
         result = _run_make("install-claude-plugins", env=env, extra_vars={"INSTALLED_PLUGINS": str(installed_plugins)})
 
         calls = fake_claude.log.read_text(encoding="utf-8")
-        assert (result.returncode == 0) == bridge_installed, result.stdout + result.stderr
-        assert "claude plugin uninstall ponytail@ponytail" in calls
-        assert ("claude plugin uninstall codex@openai-codex" in calls) == bridge_installed
-        assert "codemap-py@" in calls  # plugins after the failed one still got installed
-
-
-def _write_crlf_jq_wrapper(directory: Path) -> None:
-    """Write a ``jq`` wrapper that re-ends the selector query's output with ``$JQ_SELECTOR_EOL``.
-
-    The wrapper delegates to ``$REAL_JQ``; only the output of the ``to_entries | map`` selector is re-ended, to prove
-    the recipe tolerates a carriage return before the newline that Bash ``read -r`` preserves.
-    """
-    program = (
-        "import os\n"
-        "import subprocess\n"
-        "import sys\n"
-        "result = subprocess.run([os.environ['REAL_JQ'], *sys.argv[1:]], capture_output=True, check=False)\n"
-        "if 'to_entries | map' in ' '.join(sys.argv[1:]):\n"
-        "    output = result.stdout.replace(b'\\r\\n', b'\\n').replace(b'\\n', os.environ['JQ_SELECTOR_EOL'].encode())\n"
-        "    sys.stdout.buffer.write(output)\n"
-        "else:\n"
-        "    sys.stdout.buffer.write(result.stdout)\n"
-        "sys.stderr.buffer.write(result.stderr)\n"
-        "raise SystemExit(result.returncode)\n"
-    )
-    directory.mkdir()
-    wrapper = directory / "jq"
-    wrapper.write_text(
-        f'#!/usr/bin/env bash\nexec {shlex.quote(Path(sys.executable).as_posix())} -c {shlex.quote(program)} "$@"\n',
-        encoding="utf-8",
-        newline="\n",
-    )
-    wrapper.chmod(0o755)
-
-
-@_requires_gnu_make_and_jq
-@pytest.mark.integration
-class TestMigrateMarketplace:
-    """Jq-driven registry rewrites for a stale marketplace registration."""
-
-    @pytest.mark.parametrize("jq_selector_line_ending", ["\n", "\r\n"])
-    def test_renames_stale_marketplace_across_all_three_registries(
-        self, tmp_path: Path, jq_selector_line_ending: str
-    ) -> None:
-        """A stale marketplace name is renamed everywhere, including nested string values.
-
-        Covers the cache directory rename plus all three jq mutations (known_marketplaces.json key rename,
-        installed_plugins.json key + nested-string rename via `walk`, and settings.json's extraKnownMarketplaces
-        deletion + nested-string rename). The selector's line ending is varied because Bash `read -r` preserves a
-        carriage return before its newline.
-        """
-        cache_dir = tmp_path / "cache"
-        (cache_dir / "old-name").mkdir(parents=True)
-        project_dir = tmp_path / "project"
-        project_dir.mkdir()
-        # GNU Make executes recipes through Bash.  Use its slash-delimited spelling
-        # on every host so the registry value and shell argument stay comparable.
-        project_path = project_dir.as_posix()
-        known_marketplaces = tmp_path / "known_marketplaces.json"
-        known_marketplaces.write_text(json.dumps({"old-name": {"source": {"path": project_path}}}), encoding="utf-8")
-        installed_plugins = tmp_path / "installed_plugins.json"
-        installed_plugins.write_text(
-            json.dumps({"plugins": {"foundry@old-name": [{"installPath": "old-name/foundry/1.0.0"}]}}),
-            encoding="utf-8",
-        )
-        settings = tmp_path / "settings.json"
-        settings.write_text(
-            json.dumps({"extraKnownMarketplaces": {"old-name": {}}, "enabledPlugins": {"foundry@old-name": True}}),
-            encoding="utf-8",
-        )
-        jq_bin_dir = tmp_path / "bin"
-        _write_crlf_jq_wrapper(jq_bin_dir)
-        env = os.environ.copy()
-        env["PATH"] = f"{jq_bin_dir}{os.pathsep}{env['PATH']}"
-        env["REAL_JQ"] = JQ
-        env["JQ_SELECTOR_EOL"] = jq_selector_line_ending
-
-        result = _run_make(
-            "migrate-marketplace",
-            env=env,
-            extra_vars={
-                "PROJECT_DIR": project_path,
-                "MARKETPLACE": "new-name",
-                "CACHE_DIR": str(cache_dir),
-                "KNOWN_MARKETPLACES": str(known_marketplaces),
-                "INSTALLED_PLUGINS": str(installed_plugins),
-                "SETTINGS": str(settings),
-            },
-        )
-
-        rewritten_settings = json.loads(settings.read_text(encoding="utf-8"))
-        assert result.returncode == 0, result.stdout + result.stderr
-        assert (cache_dir / "new-name").is_dir()
-        assert not (cache_dir / "old-name").exists()
-        assert json.loads(known_marketplaces.read_text(encoding="utf-8")) == {
-            "new-name": {"source": {"path": project_path}}
-        }
-        assert "foundry@new-name" in json.loads(installed_plugins.read_text(encoding="utf-8"))["plugins"]
-        assert rewritten_settings["extraKnownMarketplaces"] == {}
-        assert "foundry@new-name" in rewritten_settings["enabledPlugins"]
+        assert (result.returncode == 0) != bridge_fails, result.stdout + result.stderr
+        assert "claude plugin install colab-session@" in calls
+        assert "claude plugin install jobs-runner@" in calls
 
 
 class _Terminal(io.StringIO):
@@ -513,7 +408,7 @@ def _run_consent_sync(
         f"with open({str(dispatched_log)!r}, 'a', encoding='utf-8') as log: log.write(sys.argv[1] + '\\n')\n"
         "if sys.argv[1:] in (['sync-claude'], ['sync-opencode']): raise SystemExit(0)\n"
         "if sys.argv[1] not in ('sync-codex', 'install-codex-plugins', "
-        "'sync-codex-home-policy', 'sync-codex-bridge-consent'): raise SystemExit(2)\n"
+        "'mirror-codex-home-policy', 'grant-codex-bridge-consent'): raise SystemExit(2)\n"
         f"raise SystemExit(subprocess.call([{GNU_MAKE!r}, *sys.argv[1:]]))\n",
         encoding="utf-8",
     )
@@ -677,7 +572,7 @@ class TestCodexSyncTargets:
         env = {**os.environ, "CODEX_HOME": codex_home.as_posix()}
 
         result = _run_make(
-            "sync-codex-home-policy",
+            "mirror-codex-home-policy",
             env=env,
             extra_vars={"CODEX_HOME_SYNC_SCRIPT": str(fake_codex_home_sync_script.path)},
         )

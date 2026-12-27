@@ -84,6 +84,7 @@ Opt-ins and guards:
 | [`commit-guard.js`](../hooks/commit-guard.js) | Blocks force pushes; spends the single-use push token; `--check-grant` reports the local Git grant |
 | [`enforce-audit-header.js`](../hooks/enforce-audit-header.js) | Blocks audit's fix follow-up question until the Audit Report is delivered |
 | [`enforce-profile-header.js`](../hooks/enforce-profile-header.js) | Blocks the profile follow-up question until the report header is delivered |
+| [`enforce-loop-table.js`](../hooks/enforce-loop-table.js) | Continues a turn once when a review round was recorded but the reply lacks the full progress table |
 | [`gh-write-guard.js`](../hooks/gh-write-guard.js) | Blocks every `gh` write without a single-use approval of the exact command |
 | [`github-read-allow.js`](../hooks/github-read-allow.js) | Decision module: allows commands made only of allowlisted `gh` reads |
 | [`idle-worktrees.js`](../hooks/idle-worktrees.js) | SessionStart: names idle managed worktrees; removes nothing |

@@ -87,7 +87,7 @@ codex plugin add colab-session@borda-ai-rig
 codex plugin list
 ```
 
-- `codemap-py` and `bridge` are optional for direct installation. The repository synchronization path manages all three Codex plugins.
+- Every plugin except `codex-rig` is optional for direct installation. The repository synchronization path manages all five Codex plugins.
 - To receive reply guidance from a direct install, start a fresh Codex session with hooks enabled and trust the displayed Codex Rig hook definition. With hooks disabled or untrusted, you can still invoke the skills.
 - To pin an immutable marketplace revision, add it with `--ref <release-tag>` rather than relying on a copied "latest" tag.
 
@@ -433,7 +433,7 @@ Direct marketplace installation is the public path and leaves global/project ins
 
 From this source checkout, `make sync-codex` performs a broader managed restore:
 
-- Installs or updates Codex Rig, Codemap-py, and bridge_CC-Codex.
+- Installs or updates Codex Rig, Codemap-py, bridge_CC-Codex, colab-session, and jobs-runner.
 - Manages one authenticated Codex Rig block in `CODEX_HOME/AGENTS.md` plus the `local-workflow` and `github-read` permission profiles.
 - Projects selected repository model defaults (`model`, `review_model`) and personal policy.
 - Supplies no direct-script flags, so it has no opt-out for these managed surfaces. Read the [managed global instructions](#managed-global-instructions) before using it.
@@ -500,8 +500,7 @@ The current repository policy selects Sol/medium for normal parent sessions and 
 
 **What Claude sync does (for reference)**
 
-- Manages foundry, oss, develop, research, codemap-py, and `bridge`; it refreshes only the retained external caveman plugin.
-- After bridge installs successfully, removes any installed copy of the retired external Codex rescue plugin; a failed bridge install preserves it for recovery. The retired plugin and its marketplace are never installed or refreshed.
+- Manages foundry, oss, develop, research, codemap-py, `bridge`, colab-session, and jobs-runner; it refreshes only the retained external caveman plugin.
 
 **Global instructions and profiles**
 
@@ -513,7 +512,7 @@ The current repository policy selects Sol/medium for normal parent sessions and 
 
 **Teardown**
 
-- `make clear-codex` removes Codex Rig, Codemap-py, bridge_CC-Codex, the managed block, and the owned permission profile while preserving user-owned configuration; marketplace registrations remain.
+- `make clear-codex` removes Codex Rig, Codemap-py, bridge_CC-Codex, colab-session, jobs-runner, the managed block, and the owned permission profile while preserving user-owned configuration; marketplace registrations remain.
 - `make clear-all` also uninstalls this marketplace's Claude plugins when Claude scope is active; `make clear-claude` scopes the same teardown to Claude only. All leave repository model defaults, personal-policy state, marketplace registrations, and external plugins in place.
 - Direct `sync_codex.py clear` removes managed Codex plugins, strips only the authenticated Codex Rig block from `${CODEX_HOME:-$HOME/.codex}/AGENTS.md`, and clears the owned `github-read` profile.
 - Every lifecycle path keeps timestamped backups, preserves user-owned content byte-for-byte, and refuses to modify its own unverifiable managed content.

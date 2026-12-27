@@ -54,4 +54,13 @@ Report closure counts, per-finding status, changed paths, gate receipts, remaini
 
 For PR-backed remediation, inspect the bound source review and identify the PR in the opening handoff by linking its PR number to its canonical URL. Use the identity recorded for the reviewed head SHA. If an older review lacks it, use verified PR metadata for that head or disclose the missing identity. State the push status of the remediation changes. Publication is human-owned. For local changes, report that the workflow did not push and whether it created a local commit. If there were no changes, say there was nothing to push. Report fixes as pushed only when remote evidence confirms the fix commit on that PR.
 
+After the PR handoff, even when there was nothing to push, use final finding dispositions and the bound review evidence for this optional follow-up. Include supplied PR comments only when verified against the same PR and matched to a bound finding. Group findings by verified open review thread on this PR. Count each thread once. Exclude resolved threads, unknown thread state, standalone comments and findings without a thread. Leave a thread open if any concern lacks evidence or falls outside the outcomes below.
+
+If any threads qualify, ask once, “Would you like a checklist for resolving <count> open review threads on <PR subject>?” Use the actual PR subject and count, with singular wording for one thread. Offer **Show checklist** and **Skip**. Skip silently when none qualify or the user already declined. Only the user posts replies and resolves threads. Never treat a choice as GitHub write permission or proof of resolution.
+
+For **Show checklist**, link each thread or give its verified ID. Ask the user to check for new replies before acting. Combine all applicable steps for a thread and resolve it only once, after every concern is addressed.
+
+- **Implemented** (`fixed`) — ask the user to mark the thread resolved without a reply once the fix is verified on the PR. For local or unverified delivery, label it **Wait for publication** and leave it open.
+- **Rejected or not applicable** (`rejected` with counter-evidence, including inapplicability) — draft one short, courteous reply explaining the specific reason from the recorded evidence. Ask the user to post it before resolving. Omit private details and internal paths.
+
 Reviewer independence is instruction-enforced: the tools accept a reviewer identity string without authenticating its dispatch session, and `verified_by` is an unchecked string; `fixed` closure is instruction-enforced. Report the actual independent reviewer and any unavailable review; never present that string as session attestation.

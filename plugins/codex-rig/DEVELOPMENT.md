@@ -136,7 +136,7 @@ User-facing calibration steps are in [operations](docs/operations.md) and artifa
 - PR receipt validation accepts the collector's actual supported checkout route while retaining commit-identity and provenance checks.
 - GitHub host and repository identity comparisons ignore capitalization across collection, review, remediation and report lookup; malformed identities reject.
 - Branches, paths, commit IDs and recorded checkout evidence retain exact comparisons.
-- Adversarial-loop updates show the cumulative convergence table once after each newly validated challenge, not while a review is pending or before any round is validated; new final Results rows show carried + newly found counts and weighted score in every numeric cell.
+- Adversarial-loop updates show the cumulative convergence table once per newly validated challenge, in the reply that ends that turn, not while a review is pending or before any round is validated; new final Results rows show carried + newly found counts and weighted score in every numeric cell.
 - New assessed review candidates must include reviewer attribution and the aggregate summary before promotion, while historical report intake stays compatible.
 - Non-PR assessed candidates additionally need a `Review Snapshot` table whose Scope is the normalized review scope and whose Revision binds retained diff bytes; the collector does not structurally retain target or commit identity.
 - Current Code Review results use schema 3 for assessed, unavailable, and closed outcomes so the writer and final completion gate agree. Schema-2 reports and schema-3 reports without retained proof remain readable with `find-review-report.py --archive-result` as unverified data; only canonical current schema-3 reports can certify completion or feed remediation.
@@ -404,7 +404,7 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 
 - Before fixes, inventory requested paths, material consumers and interactions, and complete an initial challenge across admitted parts; unreviewed parts remain explicit coverage gaps.
 - For each current-source round, a fresh independent challenger returns structured findings; before scoring, the parent checks each failed invariant against every earlier validated signature, assigns severity separately, and dates first-reported findings as preexisting, introduced by remediation, scope-added, or unknown from frozen source evidence.
-- The parent records stable signatures in `loop-ledger.json`, shows the validated weighted table before fixes, and records schema-3 actions in `loop-actions.json` with invariant, original case, consumer, sibling route, and source-path evidence.
+- The parent records stable signatures in `loop-ledger.json`, reads the validated weighted table before fixes, and records schema-3 actions in `loop-actions.json` with invariant, original case, consumer, sibling route, and source-path evidence.
 - New ledgers use schema 3: every new, reopened or re-tiered open finding carries `found:` (what is wrong), `evidence:` (file, line or command output) and `why:` (the consequence) beside `invariant:`; missing entries fail with `finding-missing-found`, `finding-missing-evidence` or `finding-missing-why`.
   - An optional header link `prior_ledger` plus `prior_ledger_digest` lets a continuation ledger carry unchanged findings forward without re-stating them; a wrong digest fails with `prior-ledger-digest-mismatch` or `prior-ledger-digest-conflict`.
   - Schema 2 and 1 ledgers stay readable and validatable, and `chunk_diff.py` and `validate_evidence.py` accept schema 3.
@@ -429,7 +429,7 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 - A declared continuation pins its caller ledger and puts every earlier final-round signature, tier, structural flag, and counterexample into the frozen reviewer request; the current reviewer must assess each one.
 - A clean reviewer response declares inspected and uninspected source paths and its limits in structured form.
 - The validator checks that declaration against the frozen source inventory; the declaration cannot prove line-by-line inspection or detect an undeclared earlier run.
-- After each newly completed validated challenge, the skill stages that round in `loop-rounds.jsonl.rec`, invokes `shared/adversarial_loop.py --append --progress`, and shows its cumulative stderr table before any next fix, review or stop.
+- After each newly completed validated challenge, the skill stages that round in `loop-rounds.jsonl.rec`, invokes `shared/adversarial_loop.py --append --progress`, reads its cumulative stderr table before any next fix, review or stop, and shows it in the reply that ends the turn.
 - `shared/adversarial_loop.py --early-stop` prints `eligible` or `not-eligible` with its reason on stderr:
   - Eligible means a current-schema ledger whose latest independent round of the current snapshot has no open or pending security, critical, high or medium finding while a low or nit finding remains.
   - Run it with `--actions` so a recurrence or any other hard stop wins.
@@ -821,6 +821,10 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 - Readiness appears as `Check | Status | Evidence | Blocker / next action` in both the report and final handoff.
 - Passing versioned releases also require a machine receipt for exact Git candidates, published-tree subtraction, claims, identity-bound credits, changelog preservation, and actual artifact destinations.
 - Summaries and migrations have explicit section contracts; a selected changelog must be the complete canonical target excerpt.
+- `shared/release_fix_plan.py` keeps one private record of findings and fixes per release branch and prints the next step of every fix, which pull request counts and what landed. It also keeps how far the run came (`RUN=phase`, set by `begin`, `pin`, `landed` and `close`). The skill text follows its `NEXT=` and `GATE=` lines and decides no step itself.
+  - It imports `shared/_release_findings.py`, which holds the findings and renders the private and the public list.
+  - Both are synced copies: edit them in `plugins/cc_oss/bin/` and run `python plugins/cc_foundry/bin/propagate_shared.py --apply`.
+  - Here the script reads GitHub through `shared/github_read.py`, because that file ships beside it. That reader accepts only `github.com`, so pull request routes are refused for any other host.
 - The separate `shared/release_evidence.py record-demo` command records authorized local execution, script/output digests, failures and timeouts; validation never executes a demo implicitly.
 - Published-patch checks conservatively reject changed same-file tree entries.
 - Receipts do not prove prose truth, bot classification truth, remote PR discovery completeness, or hosted capacity; those limits stay visible in review.

@@ -1,6 +1,6 @@
 # 🔬 research — Claude Code Plugin
 
-I built `research` so a vague ML improvement idea can become a reviewable path: gather literature, write a measurable experiment contract, check the methodology, run bounded iterations, and inspect what changed. Experiment state and reports stay in your project, so the next maintainer can see what was tried.
+`research` turns a vague ML improvement idea into a reviewable path: gather literature, write a measurable experiment contract, check the methodology, run bounded iterations, and inspect what changed. Experiment state and reports stay in your project, so the next maintainer can see what was tried.
 
 [Changelog](CHANGELOG.md) records version-by-version changes, including the plugin's earlier directory history.
 

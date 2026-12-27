@@ -168,29 +168,30 @@ def test_leftover_gate_without_version_exits_apart_from_hit_code(tmp_path: Path)
 
 
 @pytest.mark.parametrize(
-    ("relative", "prefix", "asked", "deferred"),
+    ("relative", "prefix", "phrases"),
     [
         pytest.param(
             "modes/prepare.md",
-            "**Release-scope gate**",
-            "every open `critical` release-scope finding",
-            "its `high`, `medium` and `low` findings stay open",
+            "**Triage gate**",
+            ("before any write", "every open finding of both classes at every severity"),
             id="before-first-write",
+        ),
+        pytest.param(
+            "modes/prepare.md",
+            "**Release-scope stop question**",
+            ("the `critical` ones the Triage gate left", "It never lists a required gate failure"),
+            id="later-stop",
         ),
         pytest.param(
             "modes/adversarial-review.md",
             "4. **Open findings after the loop**",
-            "For the `critical` and `high` ones",
-            "`medium` and `low` ones are not asked here",
+            ("For the `critical` and `high` ones", "`medium` and `low` ones are not asked here"),
             id="draft-review",
         ),
     ],
 )
-def test_early_question_covers_only_what_already_stopped_run(
-    relative: str, prefix: str, asked: str, deferred: str
-) -> None:
-    """Lower severities no longer force a waiver before artifacts exist; the closing gate asks about them."""
+def test_question_before_closing_gate_keeps_scope(relative: str, prefix: str, phrases: tuple[str, ...]) -> None:
+    """Triage covers every finding known before the first write; later questions cover only what stops a step."""
     rule = _line(relative, prefix)
 
-    assert asked in rule
-    assert deferred in rule
+    assert [phrase for phrase in phrases if phrase not in rule] == []

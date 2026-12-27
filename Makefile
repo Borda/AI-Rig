@@ -5,21 +5,60 @@
 # delivery-principles instructions block through `setup`.
 # Remote installs use pushed state — commit and push before running.
 #
-# Run from the project root:
-#   make sync-all            # Claude + Codex + OpenCode scopes, plus standing Claude consent from an operator terminal or BRIDGE_OPERATOR_TOKEN (default target)
-#   make sync-all APPROVE_CLAUDE_CONSENT=0  # leave standing consent unchanged
-#   make sync-claude         # Claude scope only
-#   make sync-codex          # Codex scope only
-#   make sync-opencode       # OpenCode scope only
-#   make sync-opencode OPENCODE_ADOPT_CLAUDE_INSTRUCTIONS=1  # also copy ~/.claude/CLAUDE.md into the global block
-#   make preflight-sync     # check RTK availability without changing installations
-#   make sync-codex APPROVE_CLAUDE_CONSENT=1  # explicitly record standing Claude transfer consent
-#   make jobs-init           # jobs-runner providers: which are ready, and the commands to set up the others
-#   make sync-claude JOBS_INIT=0  # never offer that setup after a sync
-#   make clear-all           # teardown both scopes
-#   make clear-claude        # teardown Claude scope only
-#   make clear-codex         # teardown Codex scope only
-#   make rig-check           # opencode-rig typecheck, format, tests, version, and package checks
+# Run from the project root. An indented target is run by the one above it, in this order:
+#
+#   make sync-all                        # default target: all three scopes; one failing does not stop the next
+#   ├── preflight-sync                   # RTK is on PATH; changes nothing, and every sync runs it first
+#   ├── sync-claude                      # Claude Code
+#   │   ├── uninstall-claude-plugins
+#   │   ├── refresh-ext-marketplace      # external plugin: caveman
+#   │   ├── update-ext-plugins
+#   │   ├── register-marketplace
+#   │   ├── install-claude-plugins       # installs all of PLUGINS, then sets each one up:
+#   │   │   ├── foundry                  # /foundry:setup --approve
+#   │   │   ├── oss                      # /oss:setup --approve
+#   │   │   ├── develop                  # /develop:setup --approve
+#   │   │   ├── research                 # /research:setup --approve
+#   │   │   ├── codemap-py               # no setup needed
+#   │   │   ├── bridge                   # static diagnosis instead of its setup skill
+#   │   │   ├── colab-session            # /colab-session:setup --approve
+#   │   │   └── jobs-runner              # /jobs-runner:setup --approve
+#   │   ├── verify-claude-plugins
+#   │   ├── prune-claude-cache
+#   │   └── warn-stale-claude-sessions
+#   ├── sync-codex                       # Codex
+#   │   ├── install-codex-plugins        # runs no setup skill
+#   │   │   ├── codex-rig
+#   │   │   ├── codemap-py
+#   │   │   ├── bridge                   # static diagnosis
+#   │   │   ├── colab-session            # $colab-session:setup stays manual
+#   │   │   └── jobs-runner              # $jobs-runner:setup stays manual
+#   │   ├── mirror-codex-home-policy     # model defaults, approval policy and personal policy into $CODEX_HOME
+#   │   └── grant-codex-bridge-consent   # sync-all: on with operator proof; sync-codex alone: only when asked for
+#   ├── sync-opencode                    # OpenCode: opencode-rig
+#   │   ├── register-opencode-rig
+#   │   ├── update-opencode-rig
+#   │   ├── verify-opencode-rig
+#   │   ├── install-opencode-agents
+#   │   └── setup-opencode
+#   └── (offer of jobs-init)             # at a terminal with no provider ready; also ends sync-claude and sync-codex
+#
+#   make clear-all                       # OpenCode stays installed
+#   ├── clear-claude
+#   └── clear-codex
+#
+#   make jobs-init                       # jobs-runner providers: which are ready, and the commands to set up the others
+#   make rig-check                       # opencode-rig typecheck, format, tests, version, and package checks
+#   make prune-benchmarks                # list benchmark results older than DAYS=30
+#   make prune-benchmarks-apply          # delete them
+#
+# Options, given as `make <target> NAME=value`:
+#   APPROVE_CLAUDE_CONSENT=0|1             # sync-all, sync-codex: leave or record standing Claude transfer consent; recording
+#                                          # needs an operator terminal or BRIDGE_OPERATOR_TOKEN
+#   JOBS_INIT=0                            # any sync: never offer jobs-init
+#   ORPHAN_MIN_AGE_HOURS=24                # sync-claude: age at which a replaced plugin version is deleted
+#   OPENCODE_ADOPT_CLAUDE_INSTRUCTIONS=1   # sync-opencode: also copy ~/.claude/CLAUDE.md into the global block
+#   OPENCODE_RIG_UPGRADE_AGENTS=1          # sync-opencode: replace edited role agents
 #
 # Requires GNU make (verified against GNU Make 3.81, the version Apple ships as /usr/bin/make;
 # not BSD make). Every multi-statement recipe below is written the traditional portable way —
@@ -50,7 +89,6 @@ OPENCODE_RIG_UPGRADE_AGENTS ?= 0
 # global OpenCode instructions block instead.
 OPENCODE_ADOPT_CLAUDE_INSTRUCTIONS ?= 0
 MARKETPLACE := $(shell jq -r '.name' .claude-plugin/marketplace.json)
-SETTINGS := $(HOME)/.claude/settings.json
 KNOWN_MARKETPLACES := $(HOME)/.claude/plugins/known_marketplaces.json
 INSTALLED_PLUGINS := $(HOME)/.claude/plugins/installed_plugins.json
 CACHE_DIR := $(HOME)/.claude/plugins/cache
@@ -113,22 +151,21 @@ if [ "$(JOBS_INIT)" = 1 ] && [ -t 0 ] && [ -t 1 ]; then "$(JOBS_LAUNCHER)" -I "$
 endef
 
 .PHONY: sync-all sync-claude sync-codex sync-opencode clear-all clear-claude clear-codex \
-        migrate-marketplace uninstall-claude-plugins refresh-ext-marketplace \
+        uninstall-claude-plugins refresh-ext-marketplace \
         update-ext-plugins register-marketplace install-claude-plugins prune-claude-cache \
         verify-claude-plugins warn-stale-claude-sessions \
-        install-codex-plugins sync-codex-home-policy sync-codex-bridge-consent \
+        install-codex-plugins mirror-codex-home-policy grant-codex-bridge-consent \
         register-opencode-rig update-opencode-rig verify-opencode-rig install-opencode-agents setup-opencode \
         banner-claude banner-codex banner-opencode preflight-sync \
-        rig-install rig-typecheck rig-test rig-format rig-pack rig-check \
+        rig-check \
         prune-benchmarks prune-benchmarks-apply jobs-init
 
 ## Meta targets ---------------------------------------------------------------
 
 # Codex sync uses an explicit success chain, including under make -k; Claude stages
-# run only after preflight succeeds, with their existing order retained. sync-all deliberately runs both
-# phases regardless of either's outcome and aggregates the failure at the end,
-# instead of a codex-phase failure silently discarding an earlier claude-phase
-# failure count (which is what sync.sh's bare `set -e` does today).
+# run only after preflight succeeds, with their existing order retained. sync-all deliberately runs all
+# three scopes regardless of any one's outcome and aggregates the failure at the end,
+# so a later failure never hides an earlier one.
 #
 # One banner per section only. `banner-claude`/`banner-codex` are ordinary
 # prerequisites, not recipe lines, because a target's own recipe runs *after* its
@@ -165,14 +202,14 @@ sync-all: preflight-sync
 	exit $$status
 
 sync-claude: preflight-sync
-	@$(MAKE) banner-claude migrate-marketplace uninstall-claude-plugins refresh-ext-marketplace update-ext-plugins register-marketplace install-claude-plugins verify-claude-plugins prune-claude-cache warn-stale-claude-sessions && \
+	@$(MAKE) banner-claude uninstall-claude-plugins refresh-ext-marketplace update-ext-plugins register-marketplace install-claude-plugins verify-claude-plugins prune-claude-cache warn-stale-claude-sessions && \
 	echo "✓ Claude sync complete"
 	@$(call jobs_init_if_needed)
 
 sync-codex: preflight-sync banner-codex
 	@$(MAKE) install-codex-plugins && \
-	$(MAKE) sync-codex-home-policy && \
-	$(MAKE) sync-codex-bridge-consent && \
+	$(MAKE) mirror-codex-home-policy && \
+	$(MAKE) grant-codex-bridge-consent && \
 	echo "✓ Codex sync complete"
 	@$(call jobs_init_if_needed)
 
@@ -334,28 +371,6 @@ clear-claude:
 	done; \
 	echo "✓ Claude plugins cleared"
 
-migrate-marketplace:
-	@echo "Migrating stale marketplace registrations..."; \
-	while IFS= read -r stale; do \
-		stale="$${stale%$$'\r'}"; \
-		[[ -z "$$stale" ]] && continue; \
-		echo "Migrating marketplace '$$stale' → '$(MARKETPLACE)'..."; \
-		if [[ -d "$(CACHE_DIR)/$$stale" && ! -d "$(CACHE_DIR)/$(MARKETPLACE)" ]]; then \
-			mv "$(CACHE_DIR)/$$stale" "$(CACHE_DIR)/$(MARKETPLACE)"; \
-			echo "  ✓ cache dir renamed"; \
-		elif [[ -d "$(CACHE_DIR)/$$stale" ]]; then \
-			rm -rf "$(CACHE_DIR)/$$stale"; \
-			echo "  ✓ stale cache dir removed"; \
-		fi; \
-		tmp=$$(mktemp); \
-		jq --arg old "$$stale" --arg new "$(MARKETPLACE)" '.[$$new] = .[$$old] | del(.[$$old])' "$(KNOWN_MARKETPLACES)" > "$$tmp" && mv "$$tmp" "$(KNOWN_MARKETPLACES)"; \
-		tmp=$$(mktemp); \
-		jq --arg old "$$stale" --arg new "$(MARKETPLACE)" '.plugins = (.plugins | with_entries(.key |= gsub($$old; $$new)) | walk(if type == "string" then gsub($$old; $$new) else . end))' "$(INSTALLED_PLUGINS)" > "$$tmp" && mv "$$tmp" "$(INSTALLED_PLUGINS)"; \
-		tmp=$$(mktemp); \
-		jq --arg old "$$stale" --arg new "$(MARKETPLACE)" 'del(.extraKnownMarketplaces[$$old]) | walk(if type == "string" then gsub($$old; $$new) elif type == "object" then with_entries(.key |= gsub($$old; $$new)) else . end)' "$(SETTINGS)" > "$$tmp" && mv "$$tmp" "$(SETTINGS)"; \
-		echo "  ✓ registries updated ($$stale → $(MARKETPLACE))"; \
-	done < <(jq -r --arg path "$(PROJECT_DIR)" --arg new "$(MARKETPLACE)" 'to_entries | map(select(.value.source.path == $$path and .key != $$new)) | .[].key' "$(KNOWN_MARKETPLACES)")
-
 uninstall-claude-plugins:
 	@$(call stage,Uninstall existing plugins); \
 	for p in $(PLUGINS); do \
@@ -378,8 +393,7 @@ refresh-ext-marketplace:
 		fi; \
 	fi
 
-# Gate on marketplace-refresh success dropped intentionally (blueprint constraint 7,
-# no test coverage found) — always attempts reinstall regardless of refresh outcome.
+# Always attempts the reinstall, whatever the marketplace refresh above reported.
 update-ext-plugins:
 	@echo "Updating external plugins..."; \
 	for p in $(EXTERNAL_PLUGINS); do \
@@ -453,12 +467,10 @@ prune-claude-cache:
 	done; \
 	echo "  $$pruned orphaned version dir(s) removed"
 
-# Folds install + purge + setup-skills into one target (blueprint constraint 4) — one
-# shell invocation, so the bridge-purge guard (constraint 6) and the try-all-then-report
-# contract (constraint 3) both stay local bash state, no relay file needed.
+# Install and setup share one shell invocation, so the count of failed installs stays local bash state: every plugin is
+# tried and set up before a failed install fails the target.
 install-claude-plugins:
 	@$(call stage,Install marketplace plugins); \
-	BRIDGE_INSTALLED=false; \
 	FAILED_INSTALLS=0; \
 	for p in $(PLUGINS); do \
 		if claude plugin install "$$p@$(MARKETPLACE)"; then \
@@ -467,24 +479,9 @@ install-claude-plugins:
 			revision="$${identity#*$$'\t'}"; \
 			[[ "$$revision" != "unknown" ]] && revision="$${revision:0:12}"; \
 			echo "  ✓ $$p@$(MARKETPLACE): version $$version, revision $$revision"; \
-			if [[ "$$p" == "bridge" ]]; then \
-				BRIDGE_INSTALLED=true; \
-			fi; \
 		else \
 			echo "  ✗ $$p@$(MARKETPLACE) install failed"; \
 			FAILED_INSTALLS=$$((FAILED_INSTALLS + 1)); \
-		fi; \
-	done; \
-	PURGE_PLUGINS=(ponytail@ponytail); \
-	if $$BRIDGE_INSTALLED; then \
-		PURGE_PLUGINS+=(codex@openai-codex); \
-	fi; \
-	echo "Purging retired plugins..."; \
-	for p in "$${PURGE_PLUGINS[@]}"; do \
-		if claude plugin uninstall "$$p" 2>/dev/null; then \
-			echo "  ✓ purged $$p"; \
-		else \
-			echo "  – $$p not installed, nothing to purge"; \
 		fi; \
 	done; \
 	$(call stage,Initialize installed plugin setup skills); \
@@ -579,15 +576,14 @@ clear-codex:
 	python3 "$(CODEX_SYNC_SCRIPT)" clear; \
 	echo "✓ Codex plugins cleared"
 
-# --codex-ref/--no-clean/--no-codex-global-agents dropped (blueprint constraint 2):
-# always tracks the default branch, always cleans before reinstalling, always
-# installs the global-instructions block.
+# No flags are passed: this always tracks the default branch, cleans before reinstalling and installs the
+# global-instructions block. Call sync_codex.py directly for --codex-ref, --no-clean or --no-codex-global-agents.
 install-codex-plugins:
 	@# sync_codex.py uses a filtered sparse clone and migrates older full marketplace checkouts.
 	@$(call stage,Install Codex plugins from default branch); \
 	python3 "$(CODEX_SYNC_SCRIPT)" install
 
-sync-codex-home-policy:
+mirror-codex-home-policy:
 	@python3 "$(CODEX_HOME_SYNC_SCRIPT)" \
 		--source-config "$(PROJECT_DIR)/.codex/config.toml" \
 		--source-policy "$(PROJECT_DIR)/.codex/global-session-policy.md" \
@@ -599,7 +595,7 @@ sync-codex-home-policy:
 # APPROVE_CLAUDE_CONSENT=1 fails so a requested grant never silently does nothing. The terminal probe runs the helper's own
 # predicate through the launcher: bash `[ -t ]` can disagree with native Windows Python under mintty. Probe exit 3 =
 # no terminal; any other failure falls through so the grant reports it.
-sync-codex-bridge-consent:
+grant-codex-bridge-consent:
 	@if [ "$(APPROVE_CLAUDE_CONSENT)" = "0" ]; then \
 		echo "  – Claude transfer consent unchanged (opt in with APPROVE_CLAUDE_CONSENT=1)"; \
 		exit 0; \
@@ -626,21 +622,6 @@ OPENCODE_RIG_DIR := $(PROJECT_DIR)/plugins/opencode-rig
 # `opencode plugin update` installs a fresh timestamped copy here; the newest copy is what a new
 # session loads, so the verification reads it instead of the server's registry view.
 OPENCODE_CACHE_DIR ?= $(HOME)/.cache/opencode
-
-rig-install:
-	@npm --prefix "$(OPENCODE_RIG_DIR)" install --no-audit --no-fund
-
-rig-typecheck:
-	@npm --prefix "$(OPENCODE_RIG_DIR)" run typecheck
-
-rig-test:
-	@npm --prefix "$(OPENCODE_RIG_DIR)" test
-
-rig-format:
-	@npm --prefix "$(OPENCODE_RIG_DIR)" run format
-
-rig-pack:
-	@npm --prefix "$(OPENCODE_RIG_DIR)" run pack:check
 
 # Mirrors the package's CI gate: typecheck, formatting, Vitest suites, version sources,
 # and the published tarball contract.

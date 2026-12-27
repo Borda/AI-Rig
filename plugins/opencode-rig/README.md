@@ -1,10 +1,10 @@
 # opencode-rig
 
-Current version: `0.21.4`
+Current version: `0.21.5`
 
 Evidence-first delivery workflows for [OpenCode](https://opencode.ai): frozen plans, recorded gates, independent review, adversarial convergence, and Git guardrails that keep publication human-owned.
 
-I built `opencode-rig` so an agent's "done" comes with proof you can check, and so publishing stays your call.
+With `opencode-rig`, an agent's "done" comes with proof you can check, and publishing stays your call.
 
 It is a TypeScript plugin with no Python runtime. It is packaged for npm (not yet published; see Install), registers one small set of tools and skills, and writes every run to an auditable artifact directory. A run cannot report `completed` without the evidence its workflow requires.
 
@@ -80,7 +80,7 @@ Each workflow is a slash command with a matching skill. Run the command, or load
 | `/rig-research`    | `rig-research`    | Source-backed answers before a design, dependency, or evaluation decision | Labeled claims, implementation fit, contradictions, independent source check            |
 | `/rig-implement`   | `rig-implement`   | Executing a reviewed frozen plan or a trivial change with a mini-plan     | Passing gates, leaf checks, resolved challenge findings, converged loop, commit handoff |
 | `/code-review`     | `code-review`     | Reviewing a working tree, commit, or path                                 | Validated findings artifact with mandatory `correctness` axis and reviewer identity     |
-| `/code-remediate`  | `code-remediate`  | Closing findings from a review                                            | Every finding in a terminal bucket plus re-review                                       |
+| `/code-remediate`  | `code-remediate`  | Closing findings from a review                                            | Re-review, final dispositions and an optional PR thread checklist                       |
 | `/rig-challenge`   | `rig-challenge`   | Risky or security-sensitive changes                                       | Converged loop with no security or critical residue                                     |
 | `/rig-optimize`    | `rig-optimize`    | A concrete performance target with a configured benchmark gate            | Baseline spread, kept rounds, correctness gates                                         |
 | `/rig-distill`     | `rig-distill`     | Repeated friction across runs, instructions, or an external inventory     | Counted patterns, consolidation and prune proposals, accepted asset proposals           |

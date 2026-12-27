@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import itertools
 import json
 import os
 import shutil
@@ -789,8 +790,10 @@ def test_helper_past_time_limit_keeps_job_name(
     """A helper that hangs is ended, and what it said before still names the job for the next wait."""
     state = _quoted(tmp_path, provider)
     (provider / "jobs_run.py").write_text(_FOLLOWING, encoding="utf-8")
-    # The time limit passes once the helper has named its job, however slowly it started.
-    monkeypatch.setattr(jobs_call.time, "monotonic", lambda: 1e9 if (provider / "ready").exists() else 0.0)
+    # The time limit passes once the helper has named its job, however slowly it started. Each later look is 100 s on,
+    # because the limit itself may be set only after the helper is ready; a fixed late time would then never pass it.
+    ticks = itertools.count(100.0, 100.0)
+    monkeypatch.setattr(jobs_call.time, "monotonic", lambda: next(ticks) if (provider / "ready").exists() else 0.0)
 
     status, out, _, interrupted = jobs_call._run([sys.executable, str(provider / "jobs_run.py"), "launch", "ab12"], 60)
     calls = _script_helper(monkeypatch, (status, out.decode("utf-8"), interrupted), (0, "OPEN_COUNT=1\n", False))

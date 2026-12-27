@@ -13,6 +13,7 @@ Helper option schemas live in `--help`, not skills. In plugin, derive `PLUGIN_RO
 - `PLUGIN_ROOT/bin/python PLUGIN_ROOT/shared/create_run.py --help`
 - `PLUGIN_ROOT/bin/python PLUGIN_ROOT/shared/run_gates.py --help` — `--tool-cache <dir>` gives pre-commit and uv a writable cache outside the checkout
 - `PLUGIN_ROOT/bin/python PLUGIN_ROOT/shared/release_evidence.py --help` — explicit `record-demo` executes an authorized local demo and retains script/output receipts; ordinary release validation never executes it
+- `PLUGIN_ROOT/bin/python PLUGIN_ROOT/shared/release_fix_plan.py --help` — private record of release findings and their fixes across sessions, with the next step of each fix, its worktree, landing command and landing proof; never commits, merges or pushes; only `targets` and `show` without `--offline` read GitHub, through `github_read.py`; on the pull request routes `start` lists the branches of the Git remote
 - `PLUGIN_ROOT/bin/python PLUGIN_ROOT/shared/collect_diff.py --help`
 - `PLUGIN_ROOT/bin/python PLUGIN_ROOT/shared/github_read.py --help`
 - `PLUGIN_ROOT/bin/python PLUGIN_ROOT/shared/collect_pr.py --help`

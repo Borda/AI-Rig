@@ -388,6 +388,14 @@
             "type": "command"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "for n in node /opt/homebrew/bin/node /usr/local/bin/node; do command -v \"$n\" >/dev/null 2>&1 && exec \"$n\" \"${CLAUDE_PLUGIN_ROOT}/hooks/enforce-loop-table.js\"; done; exit 0",
+            "type": "command"
+          }
+        ]
       }
     ],
     "SubagentStart": [

@@ -34,7 +34,7 @@ printf '%s\n' "$AUDIT_OUT" | awk '/^## dependency CVE scan:$/ { section = NR; mi
 
 After the exit-2 rule, require both `audit-rc: 0` and the final `--- check: end ---` line in the helper output. Any other or missing exit code or a missing end marker → add a `Readiness data` row with `⚠ Incomplete`, give the reason and set the verdict to `BLOCKED`. With both signals present, each `check-incomplete:` line marks the affected check or subsection `⚠ Incomplete`. Record its reason and set the verdict to `BLOCKED` while any such row remains. Each `scan-partial:` line means a scan covered only part of its input: mark that row `⚠` with the reason, never `✓`; it blocks nothing on its own. Use completed sections as evidence for their own rows.
 
-**CI row**: the helper lists every run of the pinned end commit under `## release head <sha>:`, each marked `"gate":"required"` (`push`, `pull_request`, `pull_request_target` or `merge_group`, or an unreadable event) or `"gate":"optional"` (scheduled, manual and every other event), and the five newest branch runs under `## latest branch runs:`. A run is failing when its `conclusion` is `failure`, `timed_out` or `startup_failure`. `ci-head: no-runs`, or only unfinished required head runs → `⚠ No finished run on head`: judge the listed branch runs and optional head runs as usual and never block on the missing run. The head is listed once per required event and once unfiltered: a capped required listing prints `check-incomplete:`, while `scan-partial:` on the unfiltered one (optional runs may be missing) is a coverage gap like any other.
+**CI row**: the helper lists every run of the pinned end commit under `## release head <sha>:`, each marked `"gate":"required"` (`push`, `pull_request`, `pull_request_target` or `merge_group`, or an unreadable event) or `"gate":"optional"` (scheduled, manual and every other event), and the five newest branch runs under `## latest branch runs:`. A run is failing when its `conclusion` is `failure`, `timed_out` or `startup_failure`. A finding from failing required head runs names the workflow (`name` plus its ID from `gh run view <databaseId> --json workflowDatabaseId`) and `event` of each one, and closes only when every workflow and event it names has a finished, passing run on the final release head. `ci-head: no-runs`, or only unfinished required head runs → `⚠ No finished run on head`: judge the listed branch runs and optional head runs as usual and never block on the missing run. The head is listed once per required event and once unfiltered: a capped required listing prints `check-incomplete:`, while `scan-partial:` on the unfiltered one (optional runs may be missing) is a coverage gap like any other.
 
 `check-not-applicable: no git remotes` follows a successful, empty Git remote listing. CI, Blocking issues and Open PRs each read `— Not applicable` with detail `No Git remotes`. Continue interpreting the local checks. A failed remote listing produces `check-incomplete:`.
 
@@ -42,7 +42,7 @@ The helper runs version and code-signal scans from the Git worktree root. It ski
 
 ### Check 4a interpretation (after data is in `$AUDIT_OUT`)
 
-Read `README.md`: install/usage match current API, version refs not stale, deprecated APIs have notes. `docs/` exists → read all changed public API sections.
+Read `README.md`: install/usage match current API, version refs not stale, deprecated APIs have notes. `docs/` exists → read all changed public API sections. A public function, class, command or option that `$RANGE` adds and neither the README nor `docs/` mentions → README row `⚠` and a finding now, while the Triage can still offer to fix it.
 
 Check `CHANGELOG.md`: `[Unreleased]` or `$TARGET` section covers `$RANGE` commits?
 
@@ -85,8 +85,8 @@ The output starts with `scan-target: <what was scanned>`; copy it into the row d
 
 `bin/run_audit_checks.py` splits the scan by `$RANGE`: a vulnerable package with a recognized added requirement line or changed lock entry in the range's `pyproject.toml`, `uv.lock`, `poetry.lock`, `requirements*.txt`, `requirements/*.txt` or `setup.cfg` diff is **new**. Another vulnerable package is **pre-existing** only when the range start carries a stable release tag and the release changes no dependency: the declared runtime requirements (extras compared per group) and, with a `uv.lock`, every locked package are identical at that tag, at the pinned range end and in the checkout the scan reads, the project's own version ignored, and the range changes no `poetry.lock`, `requirements*.txt` or `setup.cfg`, a `setup.cfg` edit of any kind included. Everything else is **unclassified**. The scan line reads `N deps, M vulns | new: K [pkgs] | pre-existing: P [pkgs]`, plus `| unclassified: U [pkgs]` when any.
 
-- `new: K` with K > 0 → **red flag**: Dependency CVEs row `✗ K new vulns`, Findings summary `severity: critical` (release verdict `BLOCKED`), detail names the packages found vulnerable in the checkout and the range commits that changed their dependency entries. Fix or pin before release.
-- `new: 0`, `pre-existing: P` with P > 0 (shipped packages only) → **warning**: row `⚠ P pre-existing vulns`, detail names the packages. With complete range attribution (no `scan-partial:` attribution diagnostic), add each as a pre-existing finding, `severity: medium`, under `### Deferred pre-existing findings`: this is the explicit shipped-dependency CVE exception in `SKILL.md` §Release finding scope (published baseline, no dependency changed). Never blocks; the user may ship and track the upgrade separately. Any attribution gap → each such vulnerability is a `medium` release-scope finding (origin unproven), never deferred.
+- `new: K` with K > 0 → **red flag**: Dependency CVEs row `✗ K new vulns`, finding `severity: critical` (release verdict `BLOCKED`), detail names the packages found vulnerable in the checkout and the range commits that changed their dependency entries. Fix or pin before release.
+- `new: 0`, `pre-existing: P` with P > 0 (shipped packages only) → **warning**: row `⚠ P pre-existing vulns`, detail names the packages. With complete range attribution (no `scan-partial:` attribution diagnostic), add each as a pre-existing finding, `severity: medium`: this is the explicit shipped-dependency CVE exception in `SKILL.md` §Release finding scope (published baseline, no dependency changed). Never blocks; the user may ship and track the upgrade separately. Any attribution gap → each such vulnerability is a `medium` release-scope finding (origin unproven), never deferred.
 - Every bucket zero (`new`, `pre-existing` and `unclassified`) → `✓ Clean` only with a complete locked scan, complete range attribution (`| new:` and `| pre-existing:`), and no skipped packages or partial-scan diagnostic. An empty dependency report supports a clean result only when the helper verified an empty runtime set. Keep the unlocked warning for unlocked scans. `new` and `pre-existing` both non-zero → report the red flag first, then the warning on its own line.
 - `scan-partial: pip-audit returned no record for …` → note the missing locked packages as a coverage gap, and apply the new and pre-existing vulnerability rules to the results that were returned.
 - `| unclassified: U [pkgs]` with U > 0 → row `⚠ U unclassified vulns` unless `✗ new` applies; each is a `medium` release-scope finding (origin unproven), never deferred. `scan-partial: baseline dependency set unavailable` says no comparison was possible: the range does not start at a stable release tag, dependencies or extras are dynamic, or a dependency file could not be read or parsed at the tag, the range end or the checkout. It blocks nothing by itself. Without that line the release or the scanned checkout changed a dependency or a dependency manifest.
@@ -119,11 +119,13 @@ Print readiness report:
 > Template notes, not part of the report:
 >
 > - Release mode detail gives the pending cherry-pick subject count, or “—” for a linear release; this detail is informational and never blocks release by itself.
+> - Working tree: the changelog that `prepare` stamps and files under `releases/<version>/` which an earlier `prepare` left uncommitted are its own output, to be committed with the release. Name them in the detail with `✓`; only other files make the row `⚠` and a finding.
 > - Changelog scope detail names the commit SHA and non-PR merge SHA, or says “already released in” followed by the section name.
 > - Changelog evidence lists Unreleased bullets with no PR number and no commit sha in any form (`(#N)`, `([#N](url))`, `(sha7)`), taken from the changelog audit's "unsourced entry" rows.
 > - Doc proportionality names features lacking a dedicated section or example, or having thin coverage.
-> - Upstream review detail includes the report path and outcome from Phase 1b, and the count of published findings re-checked at the pinned head (each open one is its own finding row); Codex audit detail states Phase 2a coverage only. Both rows are coverage rows: their findings are listed by class in the Findings summary or the deferred section and counted in the `Findings` table.
-> - Next steps gives concrete ordered actions, such as resolving open PRs, rerunning the audit, and preparing the release.
+> - Upstream review detail includes the report path and outcome from Phase 1b, and the count of published findings re-checked at the pinned head (each open one is input to consolidation, one row per cause); Codex audit detail states Phase 2a coverage only. Both rows are coverage rows: their findings stand by class in the findings table and are counted in the `Findings` table.
+> - The findings table holds one row per root cause, release scope first, then by severity; Sources names every check or reviewer that found it (`SKILL.md` §Release finding scope, Consolidation). The record's `table` command renders it into its own file (`modes/audit.md` **Findings table**); never retype it into the report. No record → write it here.
+> - Next steps gives concrete ordered actions, such as resolving open PRs, rerunning the audit, and preparing the release. With a fix out or any open or deferred finding in `audit` mode, name `/oss:release prepare <version>`: it lands verified fixes, a fix PR once it is merged, and asks about the rest, waivers included.
 
 ```markdown
 ---
@@ -143,7 +145,7 @@ Date: [date] | Range: [last-tag]..HEAD ([N] commits)
 |------------------|--------|--------|
 | Release mode     | Linear / Stable-branch (cherry-pick) | [pending subject count or —] |
 | Working tree     | ✓ Clean / ⚠ N files | [filenames if dirty] |
-| CI (release head + last 5 branch runs) | ✓ Passing / ⚠ No finished run on head / ✗ N failing / — Not applicable | [failing job names, each marked release head required, release head optional or older commit; or No Git remotes] |
+| CI (release head + last 5 branch runs) | ✓ Passing / ⚠ No finished run on head / ✗ N failing / — Not applicable | [failing workflow and event names, each marked release head required, release head optional or older commit; or No Git remotes] |
 | Blocking issues  | ✓ None / ✗ N open / — Not applicable | [#N title or No Git remotes] |
 | Open PRs (default branch) | ✓ None / ⚠ N open / ⚠ Incomplete / — Not applicable | [PR titles, read error or No Git remotes] |
 | README aligned   | ✓ / ⚠ Review needed | [reason if flagged] |
@@ -159,20 +161,13 @@ Date: [date] | Range: [last-tag]..HEAD ([N] commits)
 | Codex adversarial audit | ✓ Completed / ⚠ not completed (<fault>) / — skipped (codex unavailable) | [groups reviewed; not completed: unreviewed groups and skipped paths, never verdict-blocking] |
 
 ### Findings summary
-| # | Issue | Location | Severity | State |
-|---|-------|----------|----------|-------|
-| R1 | [release-scope finding] | [file:line or section] | [critical/high/medium/low; a nit counts as low] | [open / required gate — fix only / user-waived: "<quoted answer>"] |
-
-### Deferred pre-existing findings
-| # | Issue | Location | Severity |
-|---|-------|----------|----------|
-| P1 | [pre-existing finding, or `None.`] | [file:line or section] | [critical/high/medium/low] |
+[N findings, release scope and pre-existing → <findings table file>; no record: the table itself, `| # | Class | Severity | Issue | Location | Sources | Evidence | State |`; none: `None.`]
 
 ### Findings
 | Scope | Findings (count by severity) | State | Next action |
 |-------|------------------------------|-------|-------------|
-| Release scope | [N (c critical, h high, m medium, l low)] | [r resolved, w user-waived, o open] | [fix each open one, or waive it when a `release-scope` question asks (`prepare`, `notes`); a required gate failure is fixed only; a pending version bump is fixed by the bump step; none when 0 open] |
-| Pre-existing | [N (same split)] | deferred | [later session or report; never blocks] |
+| Release scope | [N (c critical, h high, m medium, l low)] | [r resolved, w user-waived, o open] | [fix each open one (one under way lands with `prepare`), or waive it when a `release-scope` question asks (`prepare`, `notes`); a required gate failure is fixed only; a pending version bump is fixed by the bump step; none when 0 open] |
+| Pre-existing | [N (same split)] | [r resolved, d deferred, o open] | [later session or report; an open one: its fix under way, or the next triage; never blocks] |
 
 ### Verdict
 **READY** — every mandatory check complete (no `⚠ Incomplete` row) and no open release-scope finding. Run `/release prepare <version>` to write artifacts.
@@ -189,4 +184,4 @@ Date: [date] | Range: [last-tag]..HEAD ([N] commits)
 
 **Resolved findings read ✓** — a complete check whose findings are all resolved this run (fixed, or reviewed as false positive and accepted by the user) shows `✓`. A user-waived finding is not resolved: the row keeps its status and adds `user-waived` to its detail. Detail states the outcome, e.g. `2 fixed; 9 reviewed false positives accepted`. Preserve any incomplete or partial status until the missing coverage is established.
 
-**Terminal output** — after writing report file, print readiness check table (`| Check | Status | Detail |` rows only, no YAML header, no verdict prose), then the two-row `Findings` table, then `### Deferred pre-existing findings` (its rows, or `None.`), directly to terminal, inline in Claude response. Mandatory even when audit runs as sub-phase of `/release prepare` — never treat table as intermediate pipeline output or route only to report file; must appear in terminal before prepare proceeds to Phase 2.
+**Terminal output** — after writing report file, print readiness check table (`| Check | Status | Detail |` rows only, no YAML header, no verdict prose), then the two-row `Findings` table, then `### Deferred pre-existing findings` (ID, location and severity of each deferred or open one, an open one with its reason, or `None.`), directly to terminal, inline in Claude response. Mandatory even when audit runs as sub-phase of `/release prepare` — never treat table as intermediate pipeline output or route only to report file; must appear in terminal before prepare proceeds to Phase 2.

@@ -121,6 +121,8 @@ _POST_SELECTION_ASK_ALLOWLIST = (
     "4. Then invoke `AskUserQuestion` (actual tool call):",
     # Step 9, runs started with --sandbox only: whether the final lint and QA step still uses the sandbox
     "`final-gate=ask` (`--sandbox`)",
+    # Step 11, last act after the printed report: the run is finished, so an open question parks no work
+    "header `PR threads`",
 )
 #: Co-author trailer the commit helpers add when Codex implemented part of the committed change.
 _CODEX_TRAILER = "Co-authored-by: Codex <codex@openai.com>"

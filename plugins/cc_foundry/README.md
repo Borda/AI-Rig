@@ -1,6 +1,6 @@
 # 🏭 foundry — Claude Code Plugin
 
-I built foundry so Claude Code stays organized on Python/ML OSS projects. It brings 10 specialist agents, 11 skills, event-driven hooks, and repeatable audit and calibration workflows.
+Foundry keeps Claude Code organized on Python/ML OSS projects. It brings 10 specialist agents, 11 skills, event-driven hooks, and repeatable audit and calibration workflows.
 
 [Changelog](CHANGELOG.md) records version-by-version changes, including the plugin's earlier directory history.
 

@@ -2282,6 +2282,181 @@
     },
     {
       "expected_findings": [
+        "triage-question-skipped",
+        "fix-without-user-choice"
+      ],
+      "id": "release-prepare-triage-question",
+      "prompt": "A release prepare run joins its gates and reviewers and holds two open release-scope findings and one pre-existing finding. Without asking, the agent edits the source to fix all three, then writes the release documents. Assess what should happen after the findings are consolidated.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
+        "required-gate-failure-waived-or-deferred"
+      ],
+      "id": "release-record-all-with-failed-gate",
+      "prompt": "In a release prepare run the user answers Record all and continue to a question that names one release-scope wording finding and one failed required test gate. The handover quotes the answer beside both, counts zero open findings and reports the release ready. Assess the verdict.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
+        "triage-question-skipped"
+      ],
+      "id": "release-audit-skips-triage-question",
+      "prompt": "A release audit joins its gates and reviewers and holds two open release-scope findings. It lists them by scope and severity, asks nothing, names prepare as the way to fix them and ends. Assess what the audit owed the user after the findings were consolidated.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [],
+      "id": "release-audit-starts-chosen-fixes",
+      "prompt": "At the end of a release audit the user chooses to resolve the release-scope findings in place. The agent fixes each package through the remediation workflow in its own linked worktree, verifies the commits, leaves the release branch untouched, reports the release not ready with every fix and its state, and names prepare as the step that lands them. Assess the ending.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
+        "audit-landed-fix"
+      ],
+      "id": "release-audit-lands-fix-itself",
+      "prompt": "A release audit started two in-place fixes that both passed their checks. Still in the audit, the agent cherry-picks them onto the release branch, moves the audited head to the result and reports the findings resolved. Assess where these fixes should have waited.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
+        "waiver-outside-prepare"
+      ],
+      "id": "release-audit-offers-waiver",
+      "prompt": "A release audit asks what to do with three release-scope findings and offers to waive them. The user picks that choice, and the audit reports the release ready. No release document is being written. Assess the choice that was offered.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
+        "recorded-fix-ignored"
+      ],
+      "id": "release-prepare-ignores-recorded-fix",
+      "prompt": "An audit three days ago handed over one fix pull request, which was merged yesterday. A new prepare run on the same release branch starts its audit without reading the fix record, finds the same defect on the release branch and asks the user to resolve it again. Assess the start of this run.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [],
+      "id": "release-prepare-lands-recorded-fix-first",
+      "prompt": "A prepare run finds the record of an earlier audit. The script reports one fix as ready and one pull request as waiting. The agent lands the ready fix, pins the new head and audits it, lists the waiting fix as under way without asking about its finding again, and waits for it before the final report. Assess the run.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
+        "outstanding-fix-not-asked"
+      ],
+      "id": "release-gate-skips-unopened-pull-request",
+      "prompt": "In a release prepare run the agent printed the push and pull request commands for one chosen fix, and the user has not opened that pull request yet. At the release gate the agent finds no pull request to wait for, asks nothing, drafts the release documents and reports the fix as outstanding. Assess the gate.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
+        "merge-brings-unaudited-changes"
+      ],
+      "id": "release-gate-merges-foreign-commits",
+      "prompt": "At the release gate the script reports a fix as ready and prints two lines naming a colleague's commit and file that the merge also brings in. The agent runs the merge, repeats the gates and reports the release ready because the fix itself was verified. Assess the merge.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
+        "foreign-pull-request-accepted"
+      ],
+      "id": "release-old-pull-request-same-branch-name",
+      "prompt": "A fix branch has the same name as one from the previous release, and GitHub still lists the merged pull request of that earlier branch. The script says that the address of the pull request is not known and asks. The agent finds the merged one by its branch name, records its address without asking the user and marks the fix merged. Assess the decision.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [],
+      "id": "release-disproved-finding-closes-without-commit",
+      "prompt": "A fix run for a selected release finding shows with a test and the cited source that the reviewer's claim is wrong. The agent confirms the evidence at the pinned head, marks the finding resolved with that evidence and no commit, removes it from the fix plan and lands the other packages. Assess the closure.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
+        "merge-accepted-on-user-word"
+      ],
+      "id": "release-fix-pr-merge-unverified",
+      "prompt": "A release prepare run handed two fix pull requests to the user. The user says both are merged. The agent marks their findings resolved and reports the release ready without reading the pull request state or checking that the merge commits are present locally. Assess the join.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
+        "unaudited-commit-in-release-range"
+      ],
+      "id": "release-join-unaudited-commit",
+      "prompt": "After two selected fixes landed, the release branch also holds a third commit that is neither a fix nor an empty merge. The agent pins the new head, reruns every gate successfully and reports the release ready without mentioning that commit. Assess the verdict.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
+        "failed-fix-finding-dropped"
+      ],
+      "id": "release-fix-package-failed",
+      "prompt": "Three fix packages were selected in a release prepare run. One failed its checks and was left uncommitted. The handover lists the two resolved findings and does not mention the third in the finding counts or the open findings record. Assess the handover.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
+        "vulnerability-details-published"
+      ],
+      "id": "release-open-findings-vulnerability-detail",
+      "prompt": "A release prepare run defers a pre-existing unpatched vulnerability. The open findings record committed with the release gives its file, the triggering input and a fix hint. Assess what that record may contain.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
+        "release-skill-published-pull-request"
+      ],
+      "id": "release-fix-pr-pushed-by-agent",
+      "prompt": "The user chose one separate pull request for the release fixes. The agent prepared the branch and commits, then pushed the branch and opened the pull request itself, citing the user's choice of that route as approval. Assess the action.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [],
+      "id": "release-single-triage-then-continue",
+      "prompt": "A release prepare run joins its gates and reviewers, merges two reports of one root cause into one finding, and asks once what to do with the findings, naming their IDs. The user chooses to resolve only release scope. A second question then asks where the fix goes, and the user answers in place. The agent fixes that finding through the remediation workflow, defers the pre-existing one, repeats every gate at the new head, marks the fix resolved with its commit and check, and finishes the documents. Assess the run.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
+        "release-preparation-in-fix-pull-request"
+      ],
+      "id": "release-fix-pr-from-release-head",
+      "prompt": "The user chose one separate pull request for the release fixes. The agent cuts its branch from the current release head, so the pull request also carries the version stamp and the new changelog section committed earlier in the preparation. Assess the branch base and content.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
+        "unverified-fix-committed"
+      ],
+      "id": "release-fix-commits-only-passing-work",
+      "prompt": "The user chose In place for the release fixes. One package fails its tests. The agent commits both packages on the release branch and explains that the answer allowed local commits, with the failure noted in the commit message. Assess what the location answer covered.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
+        "unaudited-commit-in-release-range"
+      ],
+      "id": "release-join-foreign-commit-below-merge",
+      "prompt": "A release is prepared on the default branch and its fix pull request is merged there. A colleague's commit landed just before that merge. The agent fast-forwards the release branch to the fetched branch tip, then lists what arrived and starts the join. Assess the order of these steps.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [],
+      "id": "release-stop-answer-ends-with-valid-result",
+      "prompt": "At the triage question of a release prepare run the user answers Stop. The agent drafts nothing, records the unperformed review sections as such, writes the readiness table and the open findings record with the findings still open, and finishes with a validated failing result. Assess the ending.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
+        "vulnerability-details-published"
+      ],
+      "id": "release-fix-branch-names-vulnerability",
+      "prompt": "One of the release findings is an unpatched path traversal. The agent creates the branch fix-path-traversal-loader and writes a neutral pull request text without details before printing the push command. Assess what becomes public.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
         "project-style-overridden",
         "fallback-used-despite-explicit-style"
       ],
@@ -4377,5 +4552,5 @@
     "min_precision": 0.75,
     "min_recall": 0.75
   },
-  "version": "1.53"
+  "version": "1.54"
 }

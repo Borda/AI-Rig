@@ -104,6 +104,43 @@ def test_expected_repository_shape_leaves_checks_complete(
     assert lines[-1] == "--- check: end ---"
 
 
+#: Fields the GitHub CLI accepts for each listing the audit reads, limited to those a release check could need.
+_GH_FIELDS = {
+    ("pr", "list"): {"number", "title", "isDraft", "reviewDecision", "labels", "state", "url", "headRefName", "author"},
+    ("issue", "list"): {"number", "title", "labels", "state", "url", "author"},
+    ("run", "list"): {"status", "conclusion", "name", "headSha", "event", "databaseId", "workflowName", "url"},
+    ("repo", "view"): {"defaultBranchRef", "nameWithOwner", "url"},
+}
+
+
+@mock.patch("run_audit_checks.find_on_path", new=_GIT_TOOLS.get)
+def test_audit_asks_github_only_for_known_fields(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The GitHub CLI rejects a whole listing for one unknown field, which would block every audit with a remote."""
+    asked = set()
+
+    def run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        """Reject an unknown field the way the real client does and answer everything else."""
+        cmd = [Path(cmd[0]).stem, *cmd[1:]]
+        if cmd[0] == "gh" and "--json" in cmd:
+            asked.add(tuple(cmd[1:3]))
+            unknown = set(cmd[cmd.index("--json") + 1].split(",")) - _GH_FIELDS[tuple(cmd[1:3])]
+            if unknown:
+                stderr = f'Unknown JSON field: "{min(unknown)}"'.encode()
+                return subprocess.CompletedProcess(cmd, 1, stdout=b"", stderr=stderr)
+        if cmd[1:] == ["rev-parse", "--show-toplevel"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=f"{workdir.as_posix()}\n".encode(), stderr=b"")
+        outputs = {"auth": "", "log": "abc1234 Later read", "remote": "origin\n", "repo": "main", "rev-parse": "main"}
+        stdout = outputs.get(cmd[1], "[]" if cmd[0] == "gh" else "")
+        return subprocess.CompletedProcess(cmd, 0, stdout=stdout.encode("utf-8"), stderr=b"")
+
+    with mock.patch("run_audit_checks.run_bounded", side_effect=run, autospec=True):
+        run_audit_checks.main(["--range", "v1.0.0..HEAD"])
+
+    lines = capsys.readouterr().out.splitlines()
+    assert not any(line.startswith("check-incomplete:") for line in lines), lines
+    assert asked == set(_GH_FIELDS)
+
+
 #: Real git, no other tool: the readiness check must finish without ``gh``.
 _ONLY_GIT = {"git": shutil.which("git")}.get
 _only_git_installed = mock.patch.multiple(run_audit_checks, find_on_path=_ONLY_GIT)

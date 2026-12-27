@@ -832,6 +832,10 @@ def _round_append_errors(loaded: LoadedLedger, record: dict[str, Any]) -> list[s
     # may: judge the recorded rounds by today's stops. An empty log summarizes as unavailable, never as a stop.
     if not errors and rounds and _summary_from_valid(ledger, prior=loaded.prior)["status"] == "stopped":
         return ["round-after-stop"]
+    if not errors and record.get("scope") != "delta" and isinstance(loaded.prior, _BoundPrior):
+        over = _loop_over(_chain_rounds(ledger, len(rounds), _linked_runs(ledger, loaded.prior, ""))[0])
+        if over:
+            return [f"loop-over:{over}; {_LEFT}"]
     return errors or _prior_acceptance_errors(extended, loaded.prior)
 
 
@@ -859,7 +863,8 @@ def append_round(ledger_path: Path) -> list[str]:
     errors = _round_append_errors(loaded, record)
     if errors:
         return errors
-    warnings = _missing_origin_warnings(loaded.payload["rounds"], record)
+    before = _linked_prior_round(loaded.payload, loaded.prior)
+    warnings = _missing_origin_warnings(loaded.payload["rounds"] or ([before] if before else []), record)
     try:
         _append_line(log, record, max_bytes=_MAX_LEDGER_FILE_BYTES)
     except ValueError as error:
@@ -887,17 +892,24 @@ def _missing_origin_warnings(earlier_rounds: list[dict[str, Any]], record: dict[
     """
     if not earlier_rounds:
         return []
-    seen: set[str] = set()
-    for round_record in earlier_rounds:
-        for keys in _history_keys(round_record):
-            seen |= keys
+    still = _open_signatures(earlier_rounds[-1])
     return [
         f"round-{record['index']}-finding-origin-missing:{finding['signature']}"
         for finding in record["findings"]
         if finding["disposition"] in _OPEN_DISPOSITIONS
-        and not _identity_keys(finding["signature"], finding["evidence"]) & seen
+        and finding["signature"] not in still
         and not _origins(finding["evidence"])
     ]
+
+
+def _open_signatures(record: dict[str, Any]) -> set[str]:
+    """Name the findings that a round left open.
+
+    Examples:
+        >>> _open_signatures({"findings": [{"signature": "a", "disposition": "open"}]})
+        {'a'}
+    """
+    return {finding["signature"] for finding in record["findings"] if finding["disposition"] in _OPEN_DISPOSITIONS}
 
 
 def _origins(evidence: list[str]) -> set[str]:
@@ -1358,6 +1370,49 @@ def _reading(score: int, base: int | None, current: bool, scope: str | None = No
     return "slow" if 2 * score > base else "converging"
 
 
+def _loop_over(rounds: list[dict[str, Any]]) -> str:
+    """Name the first full review that shows a loop no longer improving, or return "" while it does.
+
+    The rounds of all linked runs count as one series, so a continuation never starts the comparison again. The loop is
+    over when a score rises, stays, or falls by less than half twice in a row. Only reviews after the latest clean one
+    count. A second look at the same bytes shows no effect of a fix, so it only replaces the score to compare with.
+
+    Examples:
+        >>> def review(index, count):
+        ...     found = [{"tier": "low", "disposition": "open"}] * count
+        ...     return {"index": index, "snapshot": {"diff_digest": index}, "findings": found}
+        >>> _loop_over([review(1, 8), review(2, 5), review(3, 6)])
+        'round 3 is nonconverging (10 to 12)'
+        >>> _loop_over([review(1, 8), review(2, 5), review(3, 2)])
+        ''
+
+        A review of a fix alone is not compared, and a clean review starts a new series.
+
+        >>> _loop_over([review(1, 8), {**review(2, 1), "scope": "delta"}, review(3, 2)])
+        ''
+        >>> _loop_over([review(1, 8), review(2, 7), {**review(3, 1), "scope": "delta"}, review(4, 6)])
+        'round 4 is plateau (14 to 12)'
+        >>> _loop_over([review(1, 5), review(2, 6), review(3, 0), review(4, 9)])
+        ''
+    """
+    full = [record for record in rounds if record.get("scope") != "delta"]
+    clean = max((number for number, record in enumerate(full, 1) if not _score(record)), default=0)
+    base, before, digest = None, "", None
+    for record in full[clean:]:
+        score = _score(record)
+        if digest == record["snapshot"]["diff_digest"]:
+            base = score
+            continue
+        digest = record["snapshot"]["diff_digest"]
+        reading = _reading(score, base, True)
+        if reading == before == "slow":
+            reading = "plateau"
+        if reading in ("nonconverging", "plateau"):
+            return f"round {record['index']} is {reading} ({base} to {score})"
+        base, before = score, reading
+    return ""
+
+
 def _linked_prior_round(payload: dict[str, Any], prior: Mapping[str, dict[str, Any]] | None) -> dict[str, Any] | None:
     """Return the bound prior's final findings as the round before a linked continuation's baseline.
 
@@ -1807,6 +1862,22 @@ def _connected_keys(keys: set[str], related_keys: Mapping[str, set[str]]) -> set
     return connected
 
 
+def _labelled(evidence: object) -> list[tuple[str, str]]:
+    """Return the ``name: value`` entries of an evidence list that have a value, blanks collapsed and case folded."""
+    pairs = [item.partition(":") for item in evidence if isinstance(item, str)] if isinstance(evidence, list) else []
+    return [(name.casefold(), text) for name, _, value in pairs if (text := " ".join(value.split()).casefold())]
+
+
+def _place_labels(evidence: object) -> dict[str, str]:
+    """Return the class and the component a finding names, either of them without the other too.
+
+    Examples:
+        >>> _place_labels(["component: Parser", "why: it fails"])
+        {'component': 'parser'}
+    """
+    return {name: text for name, text in _labelled(evidence) if name in {"class", "component"}}
+
+
 def _identity_keys(signature: str, evidence: object) -> set[str]:
     """Identify a finding by signature, each invariant and the optional class and component pair.
 
@@ -1821,17 +1892,10 @@ def _identity_keys(signature: str, evidence: object) -> set[str]:
         ['signature:route-a']
     """
     keys = {f"signature:{signature}"}
-    labels = {}
-    for item in evidence if isinstance(evidence, list) else []:
-        if not isinstance(item, str):
-            continue
-        name, _, value = item.partition(":")
-        name = name.casefold()
-        text = " ".join(value.split()).casefold()
-        if text and name == "invariant":
+    for name, text in _labelled(evidence):
+        if name == "invariant":
             keys.add(f"{_INVARIANT_PREFIX}{text}")
-        elif text and name in {"class", "component"}:
-            labels[name] = text
+    labels = _place_labels(evidence)
     if "class" in labels and "component" in labels:
         keys.add(f"pair:{labels['class']}@{labels['component']}")
     return keys
@@ -1931,9 +1995,28 @@ def long_unresolved(payload: dict[str, Any], prior: _BoundPrior | None, name: st
     return {"long_unresolved": found, "chain": {"ledgers": len(runs), "rounds": len(history), "oldest": runs[0][0]}}
 
 
+#: Percent of the findings open before that may repeat before a redesign is due.
+_OLD_LIMIT = 15
+#: Components a redesign line names at most; more than that is no priority.
+_DUE_COMPONENTS = 3
+#: What is left to do once a loop is over.
+_LEFT = (
+    "no further full review of this design. Left: remove the logic that keeps failing, revert to the best reviewed "
+    "state, or accept the open findings as documented limits. One independent check of that work is the last one"
+)
+_RUN_RULE = (
+    "The JSON summary and plateau kind use the last run only; "
+    "the end of the loop, repeats and third occurrences count across all runs."
+)
+
+
 @dataclass(frozen=True)
 class _OpenMix:
-    """Keep the regression trigger independent of the mutually exclusive share counts."""
+    """Keep the regression trigger independent of the share counts.
+
+    ``old`` counts repeats of a known problem. ``induced`` and ``missed`` count why a finding is open that was not open
+    in the round before, so a repeat that came back counts there as well.
+    """
 
     kind: str | None
     regression: bool
@@ -1969,7 +2052,7 @@ class _OpenMix:
         """
         shares = {"OLD": self.old, "INDUCED": self.induced, "MISSED": self.missed}
         parts = [f"{name} {count}/{previous} ({count / previous:.1%})" for name, count in shares.items()]
-        limits = {"OLD": 15, "INDUCED": 20, "MISSED": 15}
+        limits = {"OLD": _OLD_LIMIT, "INDUCED": 20, "MISSED": 15}
         tripped = [name for name, count in shares.items() if count * 100 > limits[name] * previous]
         if tripped:
             parts.append("above limit: " + ", ".join(tripped))
@@ -2017,6 +2100,7 @@ def _open_mix(record: dict[str, Any], seen: set[str], previous: dict[str, Any] |
         True
     """
     held = _held_regressions(previous)
+    still = _open_signatures(previous) if previous else set()
     repeated = set()
     regression = False
     old = induced = missed = unknown = excluded = 0
@@ -2029,15 +2113,14 @@ def _open_mix(record: dict[str, Any], seen: set[str], previous: dict[str, Any] |
         origins = _origins(evidence)
         if "resolver-edit" in origins:
             regression |= (finding["signature"], finding["tier"], finding["structural"]) not in held
-        if "original-change" in origins:
+            induced += finding["signature"] not in still
+        elif "original-change" in origins:
             excluded += 1
-        elif known:
-            old += 1
-        elif "resolver-edit" in origins:
-            induced += 1
-        else:
+            continue
+        elif finding["signature"] not in still:
             missed += 1
             unknown += origins != {"earlier-snapshot"}
+        old += known
     kind = None
     if record["index"] > 1 and repeated:
         kind = "stuck" if True in repeated else "whack-a-mole"
@@ -2098,6 +2181,22 @@ class _ProgressReconciliation:
         )
 
 
+def _omitted_signatures(previous: dict[str, Any], current: dict[str, Any]) -> list[str]:
+    """Name the findings open in one round that the next one does not mention.
+
+    Examples:
+        >>> held = {"findings": [{"signature": "a", "disposition": "open"}]}
+        >>> _omitted_signatures(held, {"findings": []})
+        ['a']
+    """
+    named = {finding["signature"] for finding in current["findings"]}
+    return [
+        finding["signature"]
+        for finding in previous["findings"]
+        if finding["disposition"] in _OPEN_DISPOSITIONS and finding["signature"] not in named
+    ]
+
+
 def _reconciliation_counts(
     previous: dict[str, Any], current: dict[str, Any], seen: set[str], tier: str | None = None
 ) -> _ProgressReconciliation:
@@ -2133,6 +2232,71 @@ def _reconciliation_counts(
     )
 
 
+def _comparable_round(rounds: list[dict[str, Any]], position: int) -> int | None:
+    """Return the position of the latest earlier round of the same review scope.
+
+    Examples:
+        >>> _comparable_round([{"scope": "full"}, {"scope": "delta"}, {"scope": "full"}], 2)
+        0
+    """
+    scope = rounds[position].get("scope")
+    return next((index for index in range(position - 1, -1, -1) if rounds[index].get("scope") == scope), None)
+
+
+def _redesign_due(
+    rounds: list[dict[str, Any]], position: int, seen: set[str], mix: _OpenMix, named: dict[str, list[int]]
+) -> str:
+    """Name the groups that need a redesign decision, or return "" while repeats stay within their limit.
+
+    Findings that repeat above the limit show that instance fixes do not reach the cause, whatever the score does.
+    The groups are the open repeats by component, the heaviest three only; one without a component stands alone. Repeats
+    of the original change are named too, although the shares leave them out: patching them one by one is the same
+    mistake. ``named`` collects the rounds that named a group, so one that is named again is marked.
+
+    Examples:
+        >>> evidence = ["component: parser", "class: bounds"]
+        >>> finding = {"signature": "s", "tier": "high", "disposition": "open", "evidence": evidence}
+        >>> rounds = [{"index": 1, "findings": [finding]}, {"index": 2, "findings": [finding]}]
+        >>> mix = _OpenMix(None, False, 1, 0, 0, 0, 0)
+        >>> _redesign_due(rounds, 1, {"pair:bounds@parser"}, mix, {}).splitlines()[-1]
+        '- parser: 1 open, weight 6 (bounds)'
+    """
+    base = _comparable_round(rounds, position)
+    if base is None:
+        return ""
+    before = sum(finding["disposition"] in _OPEN_DISPOSITIONS for finding in rounds[base]["findings"])
+    # Without an open finding before there is no share, so no limit is exceeded either.
+    if not before or mix.old * 100 <= _OLD_LIMIT * before:
+        return ""
+    groups: dict[str, list[tuple[int, str]]] = {}
+    for finding in rounds[position]["findings"]:
+        keys = _identity_keys(finding["signature"], finding["evidence"])
+        if finding["disposition"] not in _OPEN_DISPOSITIONS or not keys & seen:
+            continue
+        labels = _place_labels(finding["evidence"])
+        entry = (_TIERS[finding["tier"]], labels.get("class", ""))
+        groups.setdefault(labels.get("component") or f"{finding['signature']} (no component)", []).append(entry)
+    lines = []
+    weights = {name: sum(entry[0] for entry in entries) for name, entries in groups.items()}
+    for name in sorted(weights, key=lambda name: (-weights[name], name))[:_DUE_COMPONENTS]:
+        entries = groups[name]
+        kinds = ", ".join(sorted({entry[1] for entry in entries} - {""}))
+        text = f"- {name}: {len(entries)} open, weight {weights[name]}" + (f" ({kinds})" if kinds else "")
+        if name in named:
+            rounds_before = ", ".join(map(str, named[name]))
+            text += f"; named before in round {rounds_before}: remove or accept as a limit, no further patch"
+        named.setdefault(name, []).append(rounds[position]["index"])
+        lines.append(text)
+    return "\n".join(
+        [
+            f"Redesign due after round {rounds[position]['index']}: {mix.old} open repeats against {before} findings "
+            f"open before is above {_OLD_LIMIT}%; repeats of the original change are listed, not counted. "
+            "No further instance fix in these groups before the redesign consultation and the user's decision:",
+            *lines,
+        ]
+    )
+
+
 def _shares_line(rounds: list[dict[str, Any]], position: int, mix: _OpenMix) -> str:
     """Print a round's shares against the latest earlier round of its own review scope.
 
@@ -2146,7 +2310,7 @@ def _shares_line(rounds: list[dict[str, Any]], position: int, mix: _OpenMix) -> 
     """
     current = rounds[position]
     scope = current.get("scope")
-    base = next((index for index in range(position - 1, -1, -1) if rounds[index].get("scope") == scope), None)
+    base = _comparable_round(rounds, position)
     label = f"Shares round {current['index']}"
     if scope is not None:
         label += f" ({scope}, vs round {rounds[base]['index']})" if base is not None else f" ({scope})"
@@ -2158,17 +2322,64 @@ def _shares_line(rounds: list[dict[str, Any]], position: int, mix: _OpenMix) -> 
     return f"{label}: {mix.render(open_count)}"
 
 
-def _render_progress(payload: dict[str, Any], completed_rounds: int) -> str:
-    """Render validated completed history with separate old and new open totals."""
+def _completed_rounds(ledger: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the rounds of an earlier run up to the first one without an independent review, which completes nothing.
+
+    Examples:
+        >>> rounds = [{"reviewer": {"independent": True}}, {"reviewer": {"independent": False}}]
+        >>> len(_completed_rounds({"rounds": rounds}))
+        1
+    """
+    rounds = ledger["rounds"]
+    ends = (index for index, record in enumerate(rounds) if not record.get("reviewer", {}).get("independent", True))
+    return rounds[: next(ends, len(rounds))]
+
+
+def _chain_rounds(
+    payload: dict[str, Any], completed_rounds: int, runs: list[tuple[str, dict[str, Any]]]
+) -> tuple[list[dict[str, Any]], str]:
+    """Join the completed rounds of every linked run, numbered through, and name which run holds which rounds.
+
+    A round recorded before scopes existed reviewed the whole change, so beside rounds with a scope it is ``full``.
+
+    Examples:
+        >>> first = {"rounds": [{"index": 1, "findings": []}, {"index": 2, "findings": []}]}
+        >>> current = {"rounds": [{"index": 1, "findings": []}]}
+        >>> rounds, line = _chain_rounds(current, 1, [("a", first), ("b", current)])
+        >>> [record["index"] for record in rounds]
+        [1, 2, 3]
+        >>> line.partition('. ')[0]
+        'Linked runs, one table: a = 1-2, b = 3'
+    """
+    rounds: list[dict[str, Any]] = []
+    names = []
+    for name, ledger in [*runs[:-1], (runs[-1][0] if runs else "", payload)]:
+        own = ledger["rounds"][:completed_rounds] if ledger is payload else _completed_rounds(ledger)
+        if own:
+            first, last = len(rounds) + 1, len(rounds) + len(own)
+            names.append(f"{name} = {first}" + (f"-{last}" if last > first else ""))
+            rounds += [{**record, "index": number} for number, record in enumerate(own, first)]
+    if any(record.get("scope") for record in rounds):
+        rounds = [{**record, "scope": record.get("scope") or "full"} for record in rounds]
+    if len(names) < 2:
+        return rounds, ""
+    return rounds, f"Linked runs, one table: {', '.join(names)}. {_RUN_RULE}"
+
+
+def _render_progress(
+    payload: dict[str, Any], completed_rounds: int, runs: list[tuple[str, dict[str, Any]]] | None = None
+) -> str:
+    """Render validated completed history, that of linked earlier runs included, with old and new open totals."""
     if not completed_rounds:
         return ""
+    rounds, linked = _chain_rounds(payload, completed_rounds, runs or [])
     lines = [
         "| Iteration | Security | Critical | High | Medium | Low | Nits | Weighted score |",
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     seen: set[str] = set()
     reconciliation: list[str] = []
-    rounds = payload["rounds"][:completed_rounds]
+    due, named = "", {}
     for position, round_record in enumerate(rounds):
         counts = {tier: [0, 0] for tier in ("security", "critical", "high", "medium", "low", "nit")}
         weighted = [0, 0]
@@ -2181,12 +2392,21 @@ def _render_progress(payload: dict[str, Any], completed_rounds: int) -> str:
             weighted[bucket] += _TIERS[tier]
         cells = [str(round_record["index"]), *(f"{old} + {new}" for old, new in [*counts.values(), weighted])]
         lines.append("| " + " | ".join(cells) + " |")
+        left = _omitted_signatures(rounds[position - 1], round_record) if position else []
         if position:
+            mix = _open_mix(round_record, seen, rounds[position - 1])
+            reconciliation.append(_shares_line(rounds, position, mix))
+            due = _redesign_due(rounds, position, seen, mix, named)
+        if left:
+            # Only an older linked run can do this: within one ledger validation refuses an omitted signature.
+            reconciliation.append(
+                f"Reconciliation round {round_record['index']}: not possible, the run started without "
+                f"{len(left)} finding(s) its predecessor left open."
+            )
+        elif position:
             total = [sum(split[bucket] for split in counts.values()) for bucket in (0, 1)]
             counts_all = _reconciliation_counts(rounds[position - 1], round_record, seen)
             all_tiers = counts_all.render(*total)
-            mix = _open_mix(round_record, seen, rounds[position - 1])
-            reconciliation.append(_shares_line(rounds, position, mix))
             security = _reconciliation_counts(rounds[position - 1], round_record, seen, "security").render(
                 *counts["security"]
             )
@@ -2208,9 +2428,12 @@ def _render_progress(payload: dict[str, Any], completed_rounds: int) -> str:
     lines.append(
         "Shares use previous open count; a schema-4 round uses the latest earlier round of its own scope instead. "
         "OLD repeats (15%), INDUCED resolver edits (20%), MISSED coverage gaps (15%). "
+        "INDUCED and MISSED also count repeats that were not open in the round before. "
         "Limits trip only when exceeded. Baseline has no ratio."
     )
+    lines.extend([linked] if linked else [])
     lines.extend(reconciliation)
+    lines.extend([due] if due else [])
     return "\n".join(lines)
 
 
@@ -2333,13 +2556,25 @@ def _cli_validation_errors(args: argparse.Namespace, loaded: LoadedLedger) -> li
 def _report_ledger(args: argparse.Namespace, payload: dict[str, Any], prior: _BoundPrior | None) -> int:
     """Report a validated ledger and apply the requested clean exit status."""
     summary = summarize_ledger(payload, prior)
-    if args.progress and summary["rounds"]:
+    if args.progress:
         try:
-            progress = _render_progress(payload, len(summary["rounds"]))
+            runs = _linked_runs(payload, prior, args.ledger.resolve().parent.name)
+            progress = _render_progress(payload, len(summary["rounds"]), runs)
         except ValueError as error:
             print(str(error), file=sys.stderr)
             return 1
-        print(progress, file=sys.stderr)
+        if progress:
+            print(progress, file=sys.stderr)
+        over = _loop_over(_chain_rounds(payload, len(_completed_rounds(payload)), runs)[0])
+        if over:
+            print(f"Loop over: {over}; {_LEFT}.", file=sys.stderr)
+        if args.append and len(summary["rounds"]) == len(payload["rounds"]):
+            number = len(_chain_rounds(payload, len(summary["rounds"]), runs)[0])
+            print(
+                f"Round {number} recorded: show this whole table, every round included, "
+                "in the reply that ends the turn.",
+                file=sys.stderr,
+            )
     if args.plateau_kind or (args.progress and summary["rounds"]):
         completed = payload["rounds"][: len(summary["rounds"])]
         print(f"plateau-kind: {plateau_kind({'rounds': completed}) or 'none'}", file=sys.stderr)

@@ -39,13 +39,14 @@ Runs on full draft after adversarial review, before writing to disk. Check for e
 | **Impossible fix** | 🔧 Fixed entry whose subject was introduced in this same release (can't fix what was never shipped) | `IMPOSSIBLE-FIX: "<entry>" — feature added this release, can't be a fix` |
 | **Causation non sequitur** | "X: Y" where Y doesn't explain or follow from X | `NON-SEQUITUR: "<X>: <Y>" — Y doesn't explain X` |
 | **Contradictory claim** | Headline or first sentence asserts X; immediate caveat or next sentence denies X | `CONTRADICTION: "<headline>" contradicted by "<caveat>"` |
+| **Shortened entry** | Notable changes entry that leaves out the problem, how it is resolved or an effect on users that the diff, PR or issue shows; a user-visible change of the classified list that has no entry. An entry that says `details withheld` is complete as it stands: never flag it or add to it | `SHORTENED: "<entry>" — missing <problem / resolution / impact>` |
 | **Verbatim duplication** | Identical or near-identical sentence appearing in ≥2 sections (Summary, Spotlight, Notable changes, Migration guide) | `VERBATIM-DUP: "<sentence>" appears in <section A> and <section B>` |
 | **Misclassified scope** | Internal-only change (dead code removal, doc reformat, test-only, CI config) appearing in user-facing section | `SCOPE: "<entry>" is internal-only — move to Internal or remove` |
 | **GH-token misuse** | Bare `@word` that isn't a real GitHub user/org mention, or bare `#word`/`#N` that isn't a real PR/issue number (`guidelines/writing-rules.md`) | `GH-TOKEN: "<text>" — drop or reword the non-reference @/# per writing-rules` |
 
 For each finding: emit one flag line with location (`§<section-name>`, item text). Collect all findings before taking action — don't fix inline during scan.
 
-**After scan**: zero findings → proceed to Polish. Findings present → list all; fix each; re-scan once. Clean → proceed. Flags still present after the re-scan → each becomes an open release-scope finding with its next `R<n>` ID (`SKILL.md` §Release finding scope), carried to the closing release-scope gate; proceed to Polish.
+**After scan**: zero findings → proceed to Polish. Findings present → list all; fix each; re-scan once. Clean → proceed. Flags still present after the re-scan → each becomes an open release-scope finding with its ID (`SKILL.md` §Release finding scope **Finding ID**; with a record: `save`), carried to the closing release-scope gate; proceed to Polish.
 
 ### Polish and write to disk
 

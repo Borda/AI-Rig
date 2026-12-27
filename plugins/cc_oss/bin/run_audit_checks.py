@@ -478,7 +478,7 @@ def _check_open_issues_prs(gh: str, repo: str) -> None:
             "--limit",
             "20",
             "--json",
-            "number,title,draft,reviewDecision",
+            "number,title,isDraft,reviewDecision",
         ],
         require_output=True,
     )

@@ -56,7 +56,7 @@ For the explicitly invoked loop, never fork the implementing conversation for re
 
 <!-- policy-sibling: plugins/cc_foundry/skills/audit/modes/fix.md, plugins/cc_foundry/skills/audit/templates/audit-fix-prompt.md, plugins/cc_foundry/skills/distill/modes/executables.md, plugins/codex-rig/assets/AGENTS.md (loop decisions) -->
 
-After each validated round, print the progress table exactly: `| Iteration | Security | Critical | High | Medium | Low | Nits | Weighted score |`, all rows kept, each cell `old + new`; never reshape or reduce it. Generate it only with the ledger helper and show its legend, share breakdown, plateau kind and reconciliation lines; hand-built tables are invalid, and pre-ledger reviews are disclosed only in prose under the full rule.
+After each validated round print exactly this progress table: `| Iteration | Security | Critical | High | Medium | Low | Nits | Weighted score |`, all rows and linked runs in one table, each cell `old + new`. It goes into the turn's last reply. `Redesign due`: no fix in its components before the user decides. Only the ledger helper makes it; show its legend, shares, plateau kind and reconciliation; pre-ledger reviews prose only.
 
 ## Confidence Block (required on all analysis tasks)
 

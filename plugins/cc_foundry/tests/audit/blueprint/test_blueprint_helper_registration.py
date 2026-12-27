@@ -17,6 +17,9 @@ import pytest
             ' --jsonl "$RETRO_JSONL" --out-dir "$RUN_DIR" --direction lower --threshold 0.01',
             id="retro-threshold",
         ),
+        pytest.param(
+            "release_fix_plan.py", ' start --branch "$BRANCH_REF" --repo-root "$REPO_ROOT"', id="release-fix-worktrees"
+        ),
         pytest.param("run_config_command.py", ' --state-json "$STATE" --kind metric', id="configured-metric"),
         pytest.param(
             "run_config_command.py",

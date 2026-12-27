@@ -157,6 +157,7 @@ Applies review findings to the codebase. It reads live PR comments, a saved revi
    - Every selected item runs in one pass, so a large selection never needs a rerun.
    - After a review report is consumed, each finding's outcome (`fixed`, `self-resolved`, `rejected`, `skipped`, `pending`) is appended to `resolution.jsonl` beside it.
    - A later `/oss:review` of the PR re-checks earlier fixes and rejected findings.
+   - After the report, resolve offers a checklist when review threads of the PR are still open, even if nothing changed. You resolve threads with a published fix directly. For a rejected suggestion it drafts a short reply with the reason, which you post before resolving. Threads whose fix is not published yet stay open. Resolve never posts or resolves anything itself.
 
 **Item selection.** Between gathering and implementation, resolve lists every pending item as a plain `#<id> [<type>] <summary>` line in the bulk question's text, most severe first, within a 1,500-character budget.
 

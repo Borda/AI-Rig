@@ -22,6 +22,9 @@ def init_repo(path: Path) -> Path:
     """Create an empty repository at ``path``."""
     path.mkdir(parents=True, exist_ok=True)
     git(path, "init", "--quiet")
+    # Stored in the repository, because the code under test runs Git without the settings above: with the
+    # `core.autocrlf=true` of Git for Windows it would check out CRLF files that `commit` then records as changes.
+    git(path, "config", "core.autocrlf", "false")
     return path
 
 

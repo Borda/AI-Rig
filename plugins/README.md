@@ -38,7 +38,7 @@ Install plugin = consent to trust its bin/ scripts. Claude Code allow list enfor
 
 More trust boundaries to know:
 
-- **Integrity at install time only**: `claude plugin install` fetches code from marketplace. Nothing verifies marketplace authenticity or pins hash. Marketplace compromised at install time → installed bin/ scripts run without prompts. Accepted threat model for personal dev tool; not appropriate for multi-tenant environments.
+- **Integrity at install time only**: `claude plugin install` fetches code from marketplace. Nothing verifies marketplace authenticity or pins hash. Marketplace compromised at install time → installed bin/ scripts run without prompts. Accepted threat model for a developer tool each user installs for their own account; not appropriate for multi-tenant environments.
 - **Updates inherit prior consent**: plugin update ships new bin/\*.py code → runs without re-consent. `/foundry:setup` re-run syncs settings, not re-authorize.
 - **No auto-revocation on uninstall**: setup adds shipped permissions and removes explicitly retired exact entries, including identical user-added entries. Uninstall does not remove the remaining plugin allow entries; manual cleanup is required.
 

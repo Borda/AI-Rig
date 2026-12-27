@@ -1,6 +1,6 @@
 # 🌱 oss — Claude Code Plugin
 
-Maintaining an open-source project means switching between triage, review and release work all day. I built `oss` to take some of that switching cost off you.
+Maintaining an open-source project means switching between triage, review and release work all day. `oss` takes some of that switching cost off you.
 
 It is a workflow plugin for Python/ML open-source projects with four agents (two user-facing, two internal pipeline) and five slash-command skills: issue analysis, parallel code review, PR resolution, release artifacts/readiness, and post-install rule setup.
 
@@ -24,7 +24,7 @@ It is a workflow plugin for Python/ML open-source projects with four agents (two
 
 - Public actions stay maintainer-owned: replies, merges, pushes, tags, and releases are drafted or prepared here, never posted or published automatically.
 - Review reports carry the full reviewed PR commit SHA and separate source judgment from verification readiness.
-- Review → fix loops keep fixing feasible authorized findings while the weighted score decreases, and print the cumulative old/new progress table after each validated round.
+- Review → fix loops keep fixing feasible authorized findings, and print the cumulative old/new progress table after each validated round.
   - Completion prompts ask only for a missing decision or authorization.
 - Concrete gates for fresh scope, paid execution, sensitive or destructive actions, and remote changes always remain in force.
 

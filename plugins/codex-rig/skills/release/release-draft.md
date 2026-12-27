@@ -7,7 +7,7 @@
 > - Write an elevator pitch from one developer to another, readable at a glance. Keep paragraphs to at most two sentences; split or distill long lines.
 > - Use one hook line of at most 25 words, one to five win bullets of at most 20 words each, and one upgrade-call line.
 > - Order real user-facing wins by impact; never pad. Describe user outcomes without copying Highlights text.
-> - Put breaking or removed items in the upgrade call, not the win bullets; a deprecation may add an optional heads-up clause there. Keep PR references in Highlights and Notable changes.
+> - Put breaking or removed items in the upgrade call, not the win bullets; a deprecation may add an optional heads-up clause there. Keep PR references in Highlights and Notable changes. While a regression or breaking defect of this release is open or waived, the call names it and never promises a drop-in upgrade.
 > - Incremental cycles re-fold this section and may add one `New since last draft` pointer line after the upgrade call; it names new wins only and is outside the win count.
 
 [Release hook]
@@ -30,12 +30,14 @@
 
 ## Notable changes
 
+> The full account, never a shortened one: every user-visible change stands here, also one the Summary or a Highlight names. A user who reads only one entry understands the problem or need, how it is resolved and every effect on them.
+>
 > Each category is one collapsed `<details>` block, never a `###` heading: keep the bold `<summary>` label, the blank line after it and the one before `</details>`; an empty category drops its whole block.
 
 <details>
 <summary><b>[Change category]</b></summary>
 
-- **[Feature or affected area]** — [Specific effect and benefit]. [Supporting PR or commit links]
+- **[Feature or affected area]** — [Problem or need, and when it showed]. [How it is resolved, as users see it]. [Every impact on users: who, results, defaults, compatibility, limits, action or none]. [Supporting PR or commit links]
 
 </details>
 

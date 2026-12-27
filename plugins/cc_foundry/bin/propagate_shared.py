@@ -600,6 +600,17 @@ MANIFEST: list[dict[str, object]] = [
         ],
     },
     {
+        # Release fixes: record, worktrees, pull request identity and landing proof. The Codex release skill calls it
+        # instead of describing the same Git checks in prose; there it reads GitHub through its github_read.py.
+        "canonical": "plugins/cc_oss/bin/release_fix_plan.py",
+        "copies": ["plugins/codex-rig/shared/release_fix_plan.py"],
+    },
+    {
+        # The findings store the script above imports; it ships beside it.
+        "canonical": "plugins/cc_oss/bin/_release_findings.py",
+        "copies": ["plugins/codex-rig/shared/_release_findings.py"],
+    },
+    {
         # SemVer classification rules for the develop:fix breaking-change gate. develop
         # used to glob oss's newest cache dir for this file — a sibling reach-in that the
         # self-contained _shared rule forbids and that silently read a stale or orphaned

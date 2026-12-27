@@ -1,6 +1,7 @@
 ---
 name: setup
 description: 'Get this machine ready for the jobs-runner plugin: check the provider CLI and sign-in, show the install command for this OS, and ask before installing. TRIGGER when: user installed jobs-runner, asks to set up or sign in to Modal, RunPod or Vast.ai, or jobs-runner reports a missing CLI or sign-in. SKIP: running a job (use jobs-runner:run).'
+argument-hint: '[<provider>] [--approve]'
 allowed-tools: Read, Bash, AskUserQuestion
 effort: low
 ---
@@ -11,7 +12,31 @@ Make one provider usable without ever seeing its API key.
 
 </objective>
 
+<inputs>
+
+- **No arguments, or a provider name** (`modal`, `runpod`, `vast`): interactive; asks before installing anything or adding a permission rule.
+- **`--approve`**: non-interactive, used by `make sync-claude`. Ask nothing, install nothing, sign in to nothing: only add the permission rules and report.
+
+</inputs>
+
 <workflow>
+
+Any other `--<token>` than `--approve` → print `` ! Unknown flag(s): `--<token>`. Supported: `--approve`. `` and stop.
+
+## With `--approve`
+
+Do these three things and stop; the numbered steps below are for interactive setup only.
+
+- Run `jobs-runner init --status` and keep its output. Continue whatever it prints or returns.
+- Add both rule lists in one write:
+
+```bash
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/merge_settings_permissions.py" --allow "${CLAUDE_PLUGIN_ROOT}/.claude-plugin/permissions-allow.json" --deny "${CLAUDE_PLUGIN_ROOT}/.claude-plugin/permissions-deny.json"  # timeout: 15000
+```
+
+- Report in a few lines: each provider's state, a `WARN=` line unchanged, how many allow and deny rules were added, and `/jobs-runner:setup <provider>` for a provider that is not `ready`. A failed merge: show its message, and never create the settings file. The rules are user-wide and stay after the plugin is removed; renting still needs the approval question of `jobs-runner:run`.
+
+## Interactive setup
 
 1. Run `jobs-runner init --status`: one `PROVIDER=<name> STATE=<state>` line each; `ready` needs no setup. A `WARN=` about Node.js: tell the user first, since the secret guard is off without it. When the user named no provider:
    - Call `AskUserQuestion` once, `multiSelect` true, as a checklist of the providers that are not `ready`. Each option's description carries its state and, from `cat "${CLAUDE_PLUGIN_ROOT}/docs/accounts.md"` §Choose a provider, what it rents and how sign-in works. None chosen: stop. A single provider not ready: ask yes or no about it.

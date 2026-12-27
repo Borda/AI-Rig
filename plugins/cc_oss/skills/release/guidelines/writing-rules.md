@@ -16,6 +16,7 @@ Write for reader, not commit author.
 | Code examples | Real usage that demos a new capability or illustrates a change (before/after); not pseudocode, never filler. An unchanged API with unchanged behaviour gets none |
 | Tables | Use for option/preset comparisons; skip for single-item features. Exception: a significant measured performance gain on an unchanged API gets a before/after table (metric or workload, before, after, change) with its conditions, figures taken from a real measurement only |
 | Breaking changes | Rare — use sparingly; false alarms scare users more than change itself |
+| Notable changes entry (DRAFT.md) | Full version, never shortened, merged away or cut for length: a user who reads only this entry understands (1) the problem or need, with the condition it showed under, (2) how it is resolved, as behaviour they can observe, (3) every impact: who is affected, changed results, errors, speed, defaults, compatibility, limits, and what to do, or that nothing is needed. Plain sentences, as many as that takes; several effects → sub-bullets. No internal names, refactoring or code-path detail unless a user has to act on it. State only what the diff, PR or issue shows; an unknown cause or effect is left out, never guessed. An unpatched vulnerability keeps its withheld text. The CHANGELOG entry may stay one line |
 | Fix items | Say what was broken and under what condition — not just "fixed X" |
 | Changed items | Behaviour changes only — old behaviour → new behaviour |
 | Deprecated items | Name old API and replacement; omit removal version if unknown |
@@ -27,6 +28,7 @@ Bad/good examples:
 
 - Bad: `"refactor: extract UserService from monolith"` → Good: `"User management is now ~40% faster"`
 - Bad: `"Fix auth bug"` → Good: `"Fixed login failure for email addresses containing special characters"`
+- Notable changes, bad: `"Fixed CSV export encoding. (#12)"` → Good: `"**CSV export** — Names with accents were saved as unreadable characters when the export ran on Windows, so other programs could not match those rows. Exports are now written as UTF-8 on every system. Files exported earlier on Windows stay damaged: export them again. Nothing changes on Linux and macOS. (#12)"`
 
 **Contributors rules:**
 

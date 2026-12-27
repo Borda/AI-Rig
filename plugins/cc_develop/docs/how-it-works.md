@@ -39,7 +39,7 @@ Principles:
 
 | At a glance |  |
 | -- | -- |
-| Progress table | Cumulative old/new table, shown once after each newly validated challenge |
+| Progress table | Cumulative old/new table, shown in the reply after each newly validated challenge |
 | Score weights | `20/10/6/4/2/1` |
 | Round budget | A default of 4 review rounds after the baseline when none is stated; none for a request to repeat until clean or resolve all findings |
 | Early stop | Only low and nit findings open; outcome `converged-no-medium`, never clean |
@@ -57,7 +57,7 @@ Activation:
 
 Loop behaviour:
 
-- Review loops fix feasible authorized findings, investigate repeated signatures, and continue whenever the weighted score decreases; structural labels alone do not stop remediation.
+- Review loops fix feasible authorized findings, and investigate repeated signatures; structural labels alone do not stop remediation.
 - Completion prompts ask only for a missing decision or authorization, regardless of report length, and already-authorized next steps continue.
 - Concrete gates for fresh scope, paid execution, sensitive or destructive actions, and remote changes remain in force.
 
@@ -65,16 +65,17 @@ Each round:
 
 1. Challenges and collects findings.
 2. Reports the cumulative old/new table.
-3. Resolves feasible authorized findings and escalates unfixable `security`/`critical`/`high` findings.
-4. Checks for long-unresolved findings: findings of `medium` or above still open for a third round, counted across linked runs, are grouped by shared cause and their history goes to the advisor tool or Codex (requires `bridge` plugin), which weighs a redesign against more patches; the user decides.
+3. Checks for long-unresolved findings: findings of `medium` or above still open for a third round, counted across linked runs, are grouped by shared cause and their history goes to the advisor tool or Codex (requires `bridge` plugin), which weighs a redesign against more patches; the user decides. When the repeats of earlier findings exceed 15% of the findings that were open in the last earlier round of the same scope, the three components with the heaviest repeats go there at once and are not patched before that decision. A redesign has to remove logic; when a later round names the component again, only removal or a documented limit is left. The loop ends when a full review of changed code no longer improves the score enough: when it rises or stays, or falls by less than half twice in a row, counted over all linked runs. Another full review is refused then; you choose between removing the failing part, going back, or accepting the rest as limits, and one last check follows. Each batch of fixes is checked by a fresh reviewer on its own first.
+4. Resolves feasible authorized findings and escalates unfixable `security`/`critical`/`high` findings.
 5. Repeats until clean, plateau/non-convergence or an eligible early stop (only low and nit findings open; outcome `converged-no-medium`, never clean), subject to authority, evidence, recurrence, stricter caller budgets and the default 4-round budget (not applied to an until-clean or resolve-all request).
 
 The progress table:
 
 - The table is `Iteration | Security | Critical | High | Medium | Low | Nits | Weighted score`; open and fixed-pending-verification signatures split into old and new, while verified-fixed and rejected findings stay excluded.
 - Security and critical have separate columns; score weights remain `20/10/6/4/2/1`.
+- A loop that continues in a linked run keeps one table: every round since the first one, numbered through.
 - Before any completed round, no progress table is printed.
-- The cumulative table is shown once after each newly validated challenge, before fixes or another review.
+- The reply that ends a turn in which a round was validated shows the whole table; later replies without a new round do not.
 - Pending reviews and unrelated status updates do not repeat it; final handoffs retain their canonical Results table.
 - Each open finding needs a recorded fix, escalation, or justified deferral; chat table timing has no machine-readable delivery receipt.
 

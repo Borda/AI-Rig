@@ -272,7 +272,7 @@ python -I "$PLUGIN_ROOT/bin/gap_emit.py" append --dir "$_RUN_DIR"  # timeout: 10
 
 `GAP_LEDGER=refused` → correct the named records in the staged file once and rerun the block; refused again → one Confidence line `gap ledger refused: <first error>`, continue.
 
-**GitHub writes for you.** An item only a GitHub write can close (a PR description edit, a review-thread resolution, a code-scanning alert dismissal, a reply) is never done by this run and never asked about here. List each one in a `### GitHub writes for you` section: the item and what the write does, one table row each. Every write that GraphQL can carry (thread replies and resolutions, comments) goes into ONE combined `gh api graphql -f query='mutation { … }'` command printed under the table, ready for the user's own `gh-api` approval as a single approval, split into the fewest commands only when the batch passes the 1,500-character cap (`public-github.md` §One approval per request); never one command per item or per PR. Long text that needs `--body-file` goes to `<run dir>/gh-write-<id>.md` with the Write tool and keeps its own command. In the Action Items table such an item keeps `⊘` / `skipped`, never a failure; the section carries the handoff.
+**GitHub writes for you.** An item only a GitHub write can close (a PR description edit, a review-thread resolution, a code-scanning alert dismissal, a reply) is never done by this run and never asked about here. List each one in a `### GitHub writes for you` section: the item and what the write does, one table row each. Every write that GraphQL can carry (thread replies and resolutions, comments) goes into ONE combined `gh api graphql -f query='mutation { … }'` command printed under the table, ready for the user's own `gh-api` approval as a single approval, split into the fewest commands only when the batch passes the 1,500-character cap (`public-github.md` §One approval per request); never one command per item or per PR. Long text that needs `--body-file` goes to `<run dir>/gh-write-<id>.md` with the Write tool and keeps its own command. In the Action Items table such an item keeps `⊘` / `skipped`, never a failure; the section carries the handoff. A thread that qualifies for the review thread checklist below is offered there, not listed here.
 
 **Grouped-commit fallbacks.** Every `GROUP_REPLAY_FALLBACK=` line the remote-branch block printed goes into the Action Items summary as "committed with its group as a whole file".
 
@@ -353,3 +353,17 @@ python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --clear; _CLEAR_RC=$?  # ke
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "${TMPDIR:-/tmp}/oss-resolve-active-${CSID}" "${TMPDIR:-/tmp}/resolve-intake-gaps-${CSID}" "${TMPDIR:-/tmp}/resolve-intake-rerun-${CSID}" "${TMPDIR:-/tmp}/resolve-intake-degraded-${CSID}" "${TMPDIR:-/tmp}/resolve-gate-out-${CSID}" || exit $?  # timeout: 5000
 exit "$_CLEAR_RC"
 ```
+
+**Review thread checklist** — last act of the step, after the report is printed and the fences above ran, also when nothing changed or was pushed. `pr` and `pr+report` modes only. Never ask it again on a resume or after an answer.
+
+- Source: `[gh]` rows of the final Action Items table with `location: inline`. Match each item's `url` to its `source: inline` record in `$IMPL_DIR/pr-intel-raw.jsonl`; the thread is `in_reply_to_id`, or the record's own id without one. Count each thread once.
+- Exclude resolved threads, `location: discussion` items and findings without a thread. Header `resolved_threads_ok: false` → thread state unknown, no question.
+- Every finding of a thread needs an outcome below. A `skipped`, `UNVERIFIED` or unselected one in it → leave that thread open and out of the count.
+
+No thread qualifies → no question, no text. Otherwise one `AskUserQuestion`: header `PR threads`, `multiSelect` false, question `Would you like a checklist for resolving <count> open review threads on PR <PR_NUMBER>?` (singular for one). Options: **Show checklist** — what to post and resolve, per thread · **Skip** — end here. Unanswered = Skip. The answer is never a GitHub write approval; this run posts and resolves nothing.
+
+**Show checklist** → start with one line: check each thread for new replies first. Then one entry per thread, linked by its `url`, all steps of its findings combined, resolved once at the end:
+
+- **Fixed** (`implemented`, `self-resolved`, or `ALREADY_FIXED` with its fix evidence) and `_DELIVERY` printed `verified at …` → resolve without a reply. `self-resolved` → first post one sentence naming the different fix.
+- **Fixed, but the push is missing or unverified** → `Wait for publication`; leave the thread open. An `ALREADY_FIXED` revision already on the PR does not wait.
+- **Rejected** (`challenge-rejected`) → draft one short, courteous reply with the specific reason from the Challenge Log; post it, then resolve. No private details, run paths or internal labels.

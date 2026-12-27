@@ -966,7 +966,7 @@ class TestCliProgress:
         result = _cli(ledger_path, "--progress", "--plateau-kind")
         assert json.loads(result.stdout)["reason"] == "slow"
         assert "plateau-kind: mixed" in result.stderr
-        assert "OLD 1/2 (50.0%), INDUCED 0/2 (0.0%), MISSED 1/2 (50.0%)" in result.stderr
+        assert "OLD 1/2 (50.0%), INDUCED 0/2 (0.0%), MISSED 2/2 (100.0%)" in result.stderr
         assert "above limit: OLD, MISSED" in result.stderr
 
     def test_known_regression_stops_without_double_counting(self, ledger_path: Path) -> None:
@@ -1449,6 +1449,20 @@ class TestAppendRound:
             "warning: round-2-finding-origin-missing:finding-e",
         ]
         assert len(rounds_log.read_bytes().splitlines()) == 2
+
+    def test_returned_finding_is_asked_for_its_origin(self, ledger_path: Path) -> None:
+        """Ask why a closed finding is open again; one that stayed open needs no second answer."""
+        stayed, back = _finding("stayed"), _finding("back")
+        closed = _finding("back", disposition="verified-fixed")
+        _seed_rounds(ledger_path, _round(1, [stayed, back, _finding("other")]))
+        other = _finding("other", disposition="verified-fixed")
+        assert _append(ledger_path, _round(2, [stayed, closed, other])).returncode == 0
+
+        later = _append(ledger_path, _round(3, [stayed, back, other]))
+
+        assert later.returncode == 0, later.stderr
+        warned = [line for line in later.stderr.splitlines() if "origin-missing" in line]
+        assert warned == ["warning: round-3-finding-origin-missing:back"]
 
     def test_warning_escapes_a_newline_in_a_signature(self, ledger_path: Path) -> None:
         """Escape newlines in a signature so record text cannot forge extra warning lines."""

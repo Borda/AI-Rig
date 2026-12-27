@@ -331,7 +331,7 @@ Codemap is static AST evidence, not runtime proof. Dynamic dispatch, callbacks, 
 | `/jobs-runner:run`     | Prices one bounded job, asks you, runs it on Modal, RunPod or Vast.ai, and reports the result and the release.                                      |
 | `/jobs-runner:cleanup` | Removes what the plugin rented, across all sessions, and says what could not be proven gone; asks before removing jobs still within their deadline. |
 
-[The jobs-runner README](../plugins/jobs-runner/README.md) documents approval, the cost cap, release proof, and known limits.
+[The jobs-runner README](../plugins/jobs-runner/README.md) and the pages it links document approval, the cost cap, release proof, and known limits.
 
 ### bridge_CC-Codex: bounded cross-host work
 

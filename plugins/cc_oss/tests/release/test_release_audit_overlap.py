@@ -1014,6 +1014,26 @@ def test_missing_pinned_range_keeps_deprecation_scan_inconclusive(tmp_path: Path
 
 
 @_skip_shell_unavailable
+def test_branch_without_pr_is_complete_review_evidence(tmp_path: Path) -> None:
+    """A release branch whose PR is not open yet can pass the audit, and its branch review still counts."""
+    repo = init_repo(tmp_path / "repo")
+    git(repo, "remote", "add", "origin", str(tmp_path / "origin"))
+    state = tmp_path / "state"
+    _sentinel(state, "release-setup-overlap/BRANCH_REF", "release-branch")
+    report = repo / ".reports" / "review" / "branch" / "review-report.md"
+    report.parent.mkdir(parents=True)
+    report.write_text("Branch: release-branch\nOutcome: APPROVE\n", encoding="utf-8")
+    message = 'no pull requests found for branch "release-branch"'
+    block = f"gh() {{ echo '{message}' >&2; return 1; }}\n" + _block("modes/audit.md", "PR_NUM=")
+
+    completed = _run(block, repo, state)
+
+    assert completed.returncode == 0, completed.stderr
+    assert "incomplete" not in completed.stdout
+    assert "REVIEW_OUTCOME=APPROVE" in completed.stdout.splitlines()
+
+
+@_skip_shell_unavailable
 def test_failed_pr_lookup_retains_local_review_without_clean_result(tmp_path: Path) -> None:
     """A failed PR lookup leaves the branch report visible and marks upstream evidence incomplete."""
     repo = init_repo(tmp_path / "repo")

@@ -39,7 +39,7 @@ Code review reports include the full reviewed PR commit SHA and distinguish sour
 
 ### Challenge loops
 
-Independent challenge loops show the cumulative old/new table once after each newly validated challenge, before fixes or another review. Pending reviews and unrelated status updates do not repeat it; final handoffs retain their canonical Results table. Each open finding needs a recorded fix, escalation, or justified deferral; chat table timing has no machine-readable delivery receipt.
+Independent challenge loops show the cumulative old/new table once per newly validated challenge, in the reply that ends that turn. Pending reviews and unrelated status updates do not repeat it; final handoffs retain their canonical Results table. Each open finding needs a recorded fix, escalation, or justified deferral; chat table timing has no machine-readable delivery receipt.
 
 Adversarial workflow reviews include unchanged downstream consumers and the next ordinary user action, checking whether local success establishes the promised outcome and recording untested handoffs.
 
@@ -498,6 +498,8 @@ Details for the longer rows:
 | `parse_release_envelopes.py` | Validate the changelog-audit and contributors agent envelopes for `/oss:release`. |
 | `release_append_marker.py` | Persist and resolve the release `--append` baseline. |
 | `release_append_publish.py` | Stage, seal, publish, and recover checked plain and `--append` notes artifacts. |
+| `release_fix_plan.py` | Keep the private record of a release branch for `/oss:release audit` and `prepare`: findings, answers, run header and fixes, with the one next step of each fix. More below. |
+| `_release_findings.py` | Imported by `release_fix_plan.py`: the findings list and run header of that record, and their Markdown tables. |
 | `release_head_drift.py` | Warn, without stopping the run, when live `HEAD` is no longer the end commit of the range a release audit pinned (release `audit` and `prepare`); a `--timeout` that is not a finite number of seconds above zero exits 2. |
 | `release_setup.py` | Resolve shared setup values for release modes, including `SHIPPED_ELSEWHERE_TAGS` (newer stable tags cut off HEAD's ancestry); the sentinel directory is private (`0700`) and the helper exits 1 when it is a symlink or owned by another user. |
 | `release_shipped_elsewhere.py` | Find release-range commits an off-branch release tag (a maintenance branch's newer patch release) already shipped. More below. |
@@ -526,6 +528,15 @@ Details for the longer rows:
   - Native Windows ignores POSIX ownership bits and may refuse to remove a read-only file.
   - Exits 1 with `! BLOCKED — cannot write sentinel …` when the entry cannot be replaced, 2 on a bad command line.
   - Tests: `tests/common/test_write_sentinel.py`.
+- **`release_fix_plan.py`** and **`_release_findings.py`**
+  - One record per release branch, `.plans/active/release-fixes-<branch>-<hash>/` in the primary checkout, outside Git: `findings.json`, `run.json`, the audited head, the landing reports and one numbered directory per set of fixes.
+  - Findings: IDs are never reused and rows never removed. `table --public` renders `open-findings.md`; until a tag contains the fix of a recorded vulnerability it prints only safe fields. The list is output only: `pin` reserves its IDs and prints `OTHER_LIST=` when no record of this branch wrote it as it stands. A resolution is bound to the head it was judged at; at another head `pin` and `show` print `CHECK=` until the audit saves it again, and the record stays until a tag holds the fixes.
+  - Plan: one owner per finding and file, no release-preparation file, one worktree and branch per package.
+  - Fixes: `verify` accepts only the checked commit and keeps it under a private ref (`refs/release-fixes/`). Only verified commits get a landing command. Equal content proves a landing, never a commit or a pull request; everything the script cannot prove is `ask`, and `answer here` or `answer later` ends the question for that run.
+  - Run position: `begin`, `pin`, `landed` and `close` move `RUN=phase` through `begun`, `pinned`, `proved` and `closed`; the next step of every fix follows from it.
+  - `show` prints the one next step of each fix (`NEXT=`) and whether the release gate may pass (`GATE=`). `landed` proves that the release head holds the verified files and names what nobody audited.
+  - Needs Git 2.36 or newer. Never commits, merges, pushes or opens a pull request.
+  - Codex Rig ships the same two files.
 - **`release_shipped_elsewhere.py`**
   - `shipped` = patch-equivalent via `git cherry` with no release-side revert, `review` = same PR number or release-side revert only.
   - Writes a TSV for `--exclude-file`; exit 2 on any git failure.

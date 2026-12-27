@@ -31,4 +31,5 @@ Applies to human-facing pages: READMEs, `docs/`, `DEVELOPMENT.md`, `CONTRIBUTING
 ## Voice
 
 - Peer to peer, direct, specific; keep the author's first person. No marketing, filler or summaries that add nothing.
+- Present AI-Rig and its plugins as a professional rig shaped by open-source work, never as personal tooling. First person is for advice ("I'd start small"), not for introducing a product ("I built …").
 - A broad documentation revision ends with a developer-advocate read in the shepherd voice (`plugins/cc_oss/skills/_shared/shepherd-voice.md`).

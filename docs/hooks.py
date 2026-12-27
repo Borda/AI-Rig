@@ -306,14 +306,14 @@ _SCHEMA_JSON_LD = """\
         "@type": "Organization",
         "name": "AI-Rig by Borda",
         "url": "https://borda.github.io/AI-Rig/",
-        "description": "Six Claude Code plugins and Codex Rig for Python/ML OSS development.",
+        "description": "Claude Code, Codex and OpenCode plugins for Python/ML OSS development.",
         "sameAs": ["https://github.com/Borda/AI-Rig"]
       },
       {
         "@type": "WebSite",
         "name": "Borda's AI-Rig",
         "url": "https://borda.github.io/AI-Rig/",
-        "description": "Claude Code and OpenAI Codex plugin suite for Python/ML OSS development",
+        "description": "Professional Claude Code and OpenAI Codex agent rig for Python/ML OSS development",
         "potentialAction": {
           "@type": "SearchAction",
           "target": {

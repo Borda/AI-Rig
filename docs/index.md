@@ -4,7 +4,7 @@ description: Evidence-first Claude Code and Codex plugins for Python, ML, and op
 
 # Borda's AI-Rig
 
-I built AI-Rig to package recurring Python, ML, and open-source work as explicit Claude Code and Codex workflows. It helps you establish scope before editing, preserve evidence across specialist handoffs, and review the result against measurable gates.
+AI-Rig is a professional agent rig shaped by a decade of open-source contributions to Python and ML frameworks. It packages recurring Python, ML, and open-source work as explicit Claude Code and Codex workflows, and helps you establish scope before editing, preserve evidence across specialist handoffs, and review the result against measurable gates.
 
 A few terms you'll meet:
 
@@ -13,7 +13,7 @@ A few terms you'll meet:
 - a **rule** is a standing instruction the host loads,
 - a **hook** is a script the host runs on an event.
 
-I use the plugins daily in active development and maintenance, which gives their workflow contracts and recovery paths sustained operational exercise. Foundry and Codex Rig calibration (scoring how well instructions are followed) use synthetic instruction cases; operational use and synthetic calibration are complementary strengths, not guarantees that every model output is correct.
+The maintainer runs the plugins daily in active development and maintenance, which gives their workflow contracts and recovery paths sustained operational exercise. Foundry and Codex Rig calibration (scoring how well instructions are followed) use synthetic instruction cases; operational use and synthetic calibration are complementary strengths, not guarantees that every model output is correct.
 
 Ten packages serve three runtimes: eight marketplace plugins for Claude Code, five for Codex, and one npm plugin for OpenCode, with Codemap-py, bridge_CC-Codex, colab-session, and jobs-runner shared by Claude Code and Codex. Start with the smallest set that solves the task in front of you, then add more as you need them.
 

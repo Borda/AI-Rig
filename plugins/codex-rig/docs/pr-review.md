@@ -289,7 +289,8 @@ Reviews assess material improvement claims against revision-bound tests or measu
   - GitHub permissions determine whether you can publish to the contributor’s branch.
   - See [worktree lifecycle](../shared/native-skill-contract.md#worktree-lifecycle).
 - **Local snapshot:** if incomplete verification is the only remaining commit blocker, Codex offers to save the task-owned changes locally with the observed test or review limits. An affirmative choice authorizes the snapshot. The failed or timed-out result is retained.
-- **Publication:** after a remediation run in a worktree (`--worktree` or an existing PR worktree) that made a commit, Codex shows the handover and then asks to push as its final step; you can also ask to push in your own words, during remediation or afterward.
+- **Open review threads.** After delivery, Codex offers a checklist when eligible PR threads remain open, even if nothing changed. You resolve published fixes directly. For rejected or inapplicable suggestions, Codex drafts a short explanation for you to post before resolving. Keep unpublished fixes open.
+- **Publication:** after a remediation run in a worktree (`--worktree` or an existing PR worktree) that made a commit, Codex shows the handover and then asks to push; you can also ask to push in your own words, during remediation or afterward.
   - If the requested fixes are still unstaged and only eligible local quality checks failed, Codex resumes the commit checkpoint and asks for a local snapshot if commit consent is still needed.
   - After verified delivery, an eligible run-created worktree snapshot also reaches a separate push decision that discloses ordinary failed checks.
   - The snapshot stays in its worktree for continued verification.

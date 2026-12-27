@@ -22,6 +22,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import ModuleType
 from typing import Any
@@ -468,6 +469,7 @@ class TestContinuationOfStoppedPrior:
         log.with_name(f"{log.name}.rec").write_text(json.dumps(verification), encoding="utf-8")
 
         appended = _cli(ledger, "--append", "--progress")
+        assert "Round 4 recorded: " in appended.stderr
 
         assert baseline.returncode == 0, baseline.stderr
         assert (json.loads(baseline.stdout)["status"], json.loads(baseline.stdout)["reason"]) == ("active", "baseline")
@@ -476,7 +478,9 @@ class TestContinuationOfStoppedPrior:
             "active",
             "converging",
         )
-        assert "resolver-edit regression" not in appended.stderr
+        own = [line for line in appended.stderr.splitlines() if line.startswith(("Shares round 3", "Shares round 4"))]
+        assert len(own) == 2
+        assert not any("resolver-edit regression" in line for line in own)
 
     @pytest.mark.parametrize(
         "change",
@@ -1143,3 +1147,247 @@ class TestRepeatsAcrossLinkedRuns:
 
         assert result.returncode == 1
         assert f"{self._NEEDS_DECISION}leak" in result.stdout + result.stderr
+
+
+class TestLoopEnd:
+    """A loop that stopped improving ends, however many linked runs it is spread over."""
+
+    @staticmethod
+    def _runs(*scores: int) -> list[list[list[dict]]]:
+        """Build one run per score, each with that many new low findings and the ones of the run before closed."""
+        runs, before = [], []
+        for number, score in enumerate(scores):
+            fresh = [{**_finding(f"r{number}-{one}"), "tier": "low"} for one in range(score)]
+            runs.append([[*(_closed(one) for one in before), *fresh]])
+            before = [*(_closed(one) for one in before), *fresh]
+        return runs
+
+    @staticmethod
+    def _chain_of_snapshots(
+        tmp_path: Path, loop: ModuleType, runs: Sequence[list[list[dict]]], digests: Sequence[int] = range(9)
+    ) -> Path:
+        """Link the runs in order, each with a review of source that changed since the run before."""
+        link, path = None, tmp_path
+        for number, (findings,) in enumerate(runs):
+            snapshot = {"revision": f"r{number}", "diff_digest": f"{digests[number]:064x}"}
+            path = _write(tmp_path / f"run-{number}", [{**_round(1, findings), "snapshot": snapshot}], link=link)
+            header = json.loads(path.read_text(encoding="utf-8"))
+            path.write_text(json.dumps({**header, "current_snapshot": snapshot}), encoding="utf-8")
+            link = (f"../run-{number}/loop-ledger.json", loop.ledger_digest(path))
+        return path
+
+    def test_second_look_at_the_same_source_ends_nothing(self, tmp_path: Path, loop: ModuleType) -> None:
+        """Without a change in between, an equal score does not say that fixes fail, whatever the revision is called."""
+        runs = [[_finding("a")]], [[_finding("a")]]
+        path = self._chain_of_snapshots(tmp_path, loop, runs, digests=(7, 7))
+        result = _cli(path, "--progress")
+        assert (result.returncode, "Loop over: " in result.stderr) == (0, False), result.stderr
+
+    def test_continuation_without_a_round_shows_that_the_loop_ended(self, tmp_path: Path, loop: ModuleType) -> None:
+        """The end is visible before a review is paid for that the helper would refuse."""
+        prior = self._chain_of_snapshots(tmp_path, loop, self._runs(8, 8))
+        link = ("../" + prior.parent.name + "/loop-ledger.json", loop.ledger_digest(prior))
+        result = _cli(_write(tmp_path / "next", [], schema=4, link=link), "--progress")
+        assert "Loop over: round 2 is plateau (16 to 16)" in result.stderr
+
+    def test_round_without_independent_review_ends_nothing(self, tmp_path: Path, loop: ModuleType) -> None:
+        """Such a round completes nothing, so its score says nothing about the loop."""
+        (first,), (second,) = self._runs(5, 6)
+        rounds = [_round(1, first), {**_round(2, second), "reviewer": {"identity": "x", "independent": False}}]
+        for number, record in enumerate(rounds):
+            record["snapshot"] = {"revision": f"r{number}", "diff_digest": f"{number:064x}"}
+        result = _cli(_write(tmp_path / "run", rounds), "--progress")
+        assert ("| 1 | " in result.stderr, "Loop over: " in result.stderr) == (True, False), result.stderr
+
+    def test_returned_finding_is_asked_for_its_origin_across_a_link(self, tmp_path: Path, loop: ModuleType) -> None:
+        """The first round of a continuation has a round before it too."""
+        first = [_finding("back"), _finding("stayed")]
+        prior = _write(tmp_path / "prior-run", [_round(1, first), _round(2, [_closed(first[0]), first[1]])])
+        ledger = _write(tmp_path / "run", [], link=("../prior-run/loop-ledger.json", loop.ledger_digest(prior)))
+        ledger.with_name("loop-rounds.jsonl.rec").write_text(json.dumps(_round(1, first)), encoding="utf-8")
+        warned = [line for line in _cli(ledger, "--append").stderr.splitlines() if "origin-missing" in line]
+        assert warned == ["warning: round-1-finding-origin-missing:back"]
+
+    @pytest.mark.parametrize(
+        ("scores", "over"),
+        [
+            pytest.param((8, 5, 6), "round 3 is nonconverging (10 to 12)", id="rises"),
+            pytest.param((8, 8), "round 2 is plateau (16 to 16)", id="stays"),
+            pytest.param((8, 7, 6), "round 3 is plateau (14 to 12)", id="falls-too-slowly-twice"),
+            pytest.param((8, 5, 2), "", id="converges"),
+        ],
+    )
+    def test_no_full_review_follows_a_loop_that_ended(
+        self, tmp_path: Path, loop: ModuleType, scores: tuple[int, ...], over: str
+    ) -> None:
+        """A new linked run does not start the comparison again, but a check of the last change stays possible."""
+        *earlier, last = self._runs(*scores, 1)
+        prior = self._chain_of_snapshots(tmp_path, loop, earlier)
+        assert ("Loop over: " + over in _cli(prior, "--progress").stderr) is bool(over)
+        link = ("../" + prior.parent.name + "/loop-ledger.json", loop.ledger_digest(prior))
+        for scope, refused in (("full", bool(over)), ("delta", False)):
+            ledger = _write(tmp_path / scope, [], schema=4, link=link)
+            staged = json.dumps({**_round(1, last[0]), "scope": scope})
+            ledger.with_name("loop-rounds.jsonl.rec").write_text(staged, encoding="utf-8")
+            result = _cli(ledger, "--append")
+            assert ("loop-over:" in result.stderr, result.returncode) == (refused, int(refused)), result.stderr
+
+
+class TestLinkedProgress:
+    """What the progress output of a linked continuation tells about the whole chain."""
+
+    def test_one_table_numbers_every_linked_round(self, tmp_path: Path, loop: ModuleType) -> None:
+        """A continuation shows the rounds before it, and a finding carried over counts as old."""
+        ledger = _linked(tmp_path, loop, [_round(1, [_finding("carried"), _finding("fresh")])])
+        lines = _cli(ledger, "--progress").stderr.splitlines()
+        rows = [line for line in lines if line.startswith("| ") and line[2].isdigit()]
+        assert [row.split(" | ")[0] for row in rows] == ["| 1", "| 2"]
+        assert rows[1].split(" | ")[3] == "1 + 1"
+        assert sum(line.startswith("| Iteration ") for line in lines) == 1
+        assert any("prior-run = 1, run = 2" in line for line in lines)
+
+    def test_repeats_above_limit_name_components_due_for_redesign(self, tmp_path: Path, loop: ModuleType) -> None:
+        """The first round of a continuation triggers the redesign too, with no earlier round of its own."""
+        place = ["component: parser", "class: bounds"]
+        before, after = _finding("first route"), _finding("second route")
+        before["evidence"] += place
+        after["evidence"] += place
+        prior = _write(tmp_path / "prior-run", [_round(1, [before])])
+        link = ("../prior-run/loop-ledger.json", loop.ledger_digest(prior))
+        ledger = _write(tmp_path / "run", [_round(1, [_closed(before), after])], link=link)
+        lines = _cli(ledger, "--progress").stderr.splitlines()
+        assert any(line.startswith("Redesign due after round 2: ") for line in lines)
+        assert "- parser: 1 open, weight 6 (bounds)" in lines
+
+    def test_every_run_of_a_long_chain_is_shown(self, tmp_path: Path, loop: ModuleType) -> None:
+        """The third run shows the rounds of the first one too, with the numbers of all ledgers."""
+        names = ("a", "b", "c")
+        first = [[_finding(name) for name in names], [_finding("a"), _finding("b"), _closed(_finding("c"))]]
+        closed = [_closed(_finding(name)) for name in names[1:]]
+        ledger = _chain(tmp_path, loop, first, [[_finding("a"), *closed]], [[_finding("a"), *closed, _finding("d")]])
+        rows = [
+            line for line in _cli(ledger, "--progress").stderr.splitlines() if line[:3] in ("| 1", "| 2", "| 3", "| 4")
+        ]
+        high = [row.split(" | ")[3] for row in rows]
+        assert ([row.split(" | ")[0] for row in rows], high) == (
+            ["| 1", "| 2", "| 3", "| 4"],
+            ["0 + 3", "2 + 0", "1 + 0", "1 + 1"],
+        )
+
+    @pytest.mark.parametrize(
+        ("repeats", "due"), [pytest.param(6, False, id="at-the-limit"), pytest.param(7, True, id="above-the-limit")]
+    )
+    def test_repeat_limit_holds_across_a_link(self, tmp_path: Path, loop: ModuleType, repeats: int, due: bool) -> None:
+        """Six repeats of forty open findings are within 15%, seven are not."""
+        names = [f"finding-{number}" for number in range(40)]
+        after = [_finding(name) if number < repeats else _closed(_finding(name)) for number, name in enumerate(names)]
+        ledger = _chain(tmp_path, loop, [[_finding(name) for name in names]], [after])
+        result = _cli(ledger, "--progress")
+        assert (result.returncode, "Redesign due after round 2: " in result.stderr) == (0, due)
+
+    def test_first_repeat_after_a_clean_round_trips_no_limit(self, tmp_path: Path, loop: ModuleType) -> None:
+        """Nothing was open before, so there is no share that could be too large."""
+        ledger = _chain(tmp_path, loop, [[_finding("a")], [_closed(_finding("a"))]], [[_finding("a")]])
+        result = _cli(ledger, "--progress")
+        assert (result.returncode, "Redesign due" in result.stderr) == (0, False)
+        assert "no ratio, the comparable round had no open findings" in result.stderr
+
+    def test_component_without_class_names_its_group(self, tmp_path: Path, loop: ModuleType) -> None:
+        """Two repeats of one component are one group, whatever else the findings leave out."""
+        findings = [_finding("a"), _finding("b")]
+        for finding in findings:
+            finding["evidence"] = [*finding["evidence"], "component: Parser"]
+        ledger = _chain(tmp_path, loop, [findings], [findings])
+        lines = _cli(ledger, "--progress").stderr.splitlines()
+        assert [line for line in lines if line.startswith("- ")] == ["- parser: 2 open, weight 12"]
+
+    def test_every_repeating_component_is_named_heaviest_first(self, tmp_path: Path, loop: ModuleType) -> None:
+        """An old problem of the original change is named with the others, although no share counts it."""
+        findings = [_finding("a"), _finding("b"), _finding("c")]
+        findings[1]["tier"] = findings[2]["tier"] = "low"
+        for finding, place in zip(findings, ("parser", "writer", "writer"), strict=True):
+            finding["evidence"] = [*finding["evidence"], f"component: {place}"]
+        findings[1]["evidence"].append("origin: original-change (same text before)")
+        ledger = _chain(tmp_path, loop, [findings], [findings])
+        lines = _cli(ledger, "--progress").stderr.splitlines()
+        named = [line for line in lines if line.startswith("- ")]
+        assert named == ["- parser: 1 open, weight 6", "- writer: 2 open, weight 4"]
+
+    def test_full_round_is_compared_with_the_last_full_one(self, tmp_path: Path, loop: ModuleType) -> None:
+        """A small round over a part of the change in between does not become the base."""
+        names = [f"finding-{number}" for number in range(20)]
+        some = [_finding(name) if number < 2 else _closed(_finding(name)) for number, name in enumerate(names)]
+        rounds = [_round(1, [_finding(name) for name in names]), _round(2, some), _round(3, some)]
+        rounds = [{**one, "scope": scope} for one, scope in zip(rounds, ("full", "delta", "full"), strict=True)]
+        result = _cli(_write(tmp_path / "run", rounds, schema=4), "--progress")
+        assert result.returncode == 0, result.stderr
+        assert "Shares round 3 (full, vs round 1): OLD 2/20 (10.0%)" in result.stderr
+        assert "Redesign due" not in result.stderr
+
+    def test_component_due_again_is_marked(self, tmp_path: Path, loop: ModuleType) -> None:
+        """A component that is due again is not offered as if it were the first time."""
+        finding = _finding("a")
+        finding["evidence"] = [*finding["evidence"], "component: parser"]
+        ledger = _chain(tmp_path, loop, [[finding]], [[finding]], [[finding]])
+        lines = _cli(ledger, "--progress").stderr.splitlines()
+        assert [line for line in lines if line.startswith("- ")] == [
+            "- parser: 1 open, weight 6; named before in round 2: remove or accept as a limit, no further patch"
+        ]
+
+    def test_only_the_heaviest_components_are_due(self, tmp_path: Path, loop: ModuleType) -> None:
+        """A list of every component would name no priority."""
+        findings = [_finding(name) for name in "abcd"]
+        for finding, tier in zip(findings, ("low", "high", "medium", "critical"), strict=True):
+            finding |= {"tier": tier, "evidence": [*finding["evidence"], f"component: {tier}"]}
+        lines = _cli(_chain(tmp_path, loop, [findings], [findings]), "--progress").stderr.splitlines()
+        assert [line.split(":")[0] for line in lines if line.startswith("- ")] == ["- critical", "- high", "- medium"]
+
+    def test_defect_of_a_fix_counts_although_the_problem_is_known(self, tmp_path: Path, loop: ModuleType) -> None:
+        """A finding that a fix brought back is a repeat and a damage by a fix; one that stayed open is only a
+        repeat."""
+        origins = {
+            "back": "resolver-edit",
+            "back too": "resolver-edit",
+            "older": "earlier-snapshot",
+            "unexplained": None,
+            "stayed": "resolver-edit",
+        }
+        first = [_finding(name) for name in origins]
+        first[0]["evidence"] = [*first[0]["evidence"], "origin: original-change (proof)"]
+        second = [*(_closed(one) for one in first[:-1]), first[-1]]
+        third = [{**one, "evidence": [*one["evidence"]]} for one in first]
+        for finding, origin in zip(third, origins.values(), strict=True):
+            finding["evidence"] += [f"origin: {origin} (proof)"] if origin else []
+        result = _cli(_chain(tmp_path, loop, [first, second], [third]), "--progress")
+        assert "OLD 5/1 (500.0%), INDUCED 2/1 (200.0%), MISSED 2/1 (200.0%)" in result.stderr
+
+    def test_older_round_no_longer_asks_for_a_redesign(self, tmp_path: Path, loop: ModuleType) -> None:
+        """Only the newest round decides, and only its own append announces it."""
+        ledger = _chain(tmp_path, loop, [[_finding("a")]], [[_finding("a")], [_closed(_finding("a"))]])
+        result = _cli(ledger, "--progress")
+        assert (result.returncode, "Redesign due" in result.stderr) == (0, False)
+        assert " recorded: " not in result.stderr
+
+    def test_run_without_scopes_is_compared_as_full(self, tmp_path: Path, loop: ModuleType) -> None:
+        """A loop begun before review scopes existed still triggers the redesign when everything repeats."""
+        prior = _write(tmp_path / "prior-run", [_round(1, [_finding("a")])], schema=3)
+        link = ("../prior-run/loop-ledger.json", loop.ledger_digest(prior))
+        ledger = _write(tmp_path / "run", [{**_round(1, [_finding("a")]), "scope": "full"}], schema=4, link=link)
+        result = _cli(ledger, "--progress")
+        assert result.returncode == 0, result.stderr
+        assert "Redesign due after round 2: " in result.stderr
+
+    def test_new_findings_alone_need_no_redesign(self, tmp_path: Path, loop: ModuleType) -> None:
+        """A closed finding and an unrelated new one are no repeat."""
+        ledger = _linked(tmp_path, loop, [_round(1, [_closed(_finding("carried")), _finding("fresh")])])
+        result = _cli(ledger, "--progress")
+        assert (result.returncode, "Redesign due" in result.stderr) == (0, False)
+
+    def test_omitted_prior_finding_keeps_the_table(self, tmp_path: Path, loop: ModuleType) -> None:
+        """A run that dropped a finding of the run before still gets its table, with the gap named."""
+        ledger = _linked(tmp_path, loop, [_round(1, [_finding("fresh")])])
+        result = _cli(ledger, "--progress")
+        assert result.returncode == 0, result.stderr
+        assert "| 1 | " in result.stderr
+        assert "| 2 | " in result.stderr
+        assert "Reconciliation round 2: not possible" in result.stderr

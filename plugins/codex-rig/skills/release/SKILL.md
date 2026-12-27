@@ -9,7 +9,7 @@ description: Draft release notes, changelogs, contributor credits, migration gui
 
 > Task-size routing follows [Proportional Execution](../../shared/native-skill-contract.md#proportional-execution); this skill's specialized lifecycle and acceptance checks remain authoritative.
 
-Prepare substantial, source-grounded release communication and SemVer readiness evidence. Never tag, publish, upload, or force-push. Release documents serve users; the final workflow report serves maintainers and does not replace the release draft.
+Prepare substantial, source-grounded release communication and SemVer readiness evidence. Never tag, publish, upload, push, force-push, or open or merge a pull request. Release documents serve users; the final workflow report serves maintainers and does not replace the release draft.
 
 ## Input Schema
 
@@ -44,16 +44,18 @@ Select the release mode from the direct request. Local-only notes and checks rem
 
 - Default `notes`: write `DRAFT.md`; optional `--changelog`, `--summary`, `--migration`, `--append` map to the boolean fields above.
 - `prepare <version>`: readiness audit plus `DRAFT.md`, `CHANGELOG.md`, `SUMMARY.md`, `MIGRATION.md` in the established release directory (otherwise `releases/<version>/`); update the canonical changelog without replacing its history. A feature demo is optional and must be executed before inclusion.
-- `audit [version]`: evidence and readiness verdict only; no product or release-document edits. Infer an omitted version only from verified project metadata.
+- `audit [version]`: evidence, readiness verdict and the step 04 triage question. It writes its run directory and the private findings record, and after a resolve answer it creates local fix branches and worktrees. It never lands a fix, moves the release branch, waives a finding, stamps a version or writes a release document. Infer an omitted version only from verified project metadata.
 - `demo [range]`: write and execute a release demonstration using the project environment; a plan alone is incomplete. Never required for non-feature releases.
 
 Normalize `base->head` to `base..head`; retain both literal input and resolved commit IDs. Reject unknown flags, ambiguous ranges, symmetric `...` ranges, or incompatible mode/flag combinations before writing release docs. `--append` applies to notes only; other artifact flags apply to notes only. Reject `prepare --changelog`, `prepare --summary`, and `prepare --migration` as incompatible; prepare already includes those artifacts. A bare version supplies `target_version`, not a Git range. Read [release-evidence.md](release-evidence.md) for every mode; read [release-writing.md](release-writing.md) for notes, prepare, append, or demo.
 
-Record mode, authorized output paths, target version, working-tree baseline, and acceptance in the run plan. Existing user content is input to preserve. Preparation does not independently authorize source/API/dependency edits or version stamping; change project version files only when requested or required by the user's authorized project release workflow.
+Record mode, authorized output paths, target version, working-tree baseline, and acceptance in the run plan. Existing user content is input to preserve. Preparation does not independently authorize source/API/dependency edits or version stamping; change project version files only when requested or required by the user's authorized project release workflow. The one route to source fixes is the step 04 triage of `audit` and `prepare`: `code-remediate` makes the fixes the user selects, each in its own worktree, and only `prepare` lands them.
 
 ### 03: Collect release evidence
 
-Use [GitHub Reader Runtime Boundary](../../shared/native-skill-contract.md#github-reader-runtime-boundary) when the normal workflow calls `github_read.py`. Do not create or modify runtime approval rules files. Runtime denial stops the current attempt under the existing recovery policy. Remote publication, tagging, uploading, and other remote mutation remain forbidden; the PR worktree publication gate is not available to this skill.
+Use [GitHub Reader Runtime Boundary](../../shared/native-skill-contract.md#github-reader-runtime-boundary) when the normal workflow calls `github_read.py`. Do not create or modify runtime approval rules files. Runtime denial stops the current attempt under the existing recovery policy. Remote publication, tagging, uploading, and other remote mutation remain forbidden; the PR worktree publication gate is not available to this skill, triage fixes included.
+
+**Findings record** — In `audit` and `prepare` read [release-findings.md](release-findings.md) before pinning the head and follow [Earlier fixes](release-findings.md#earlier-fixes): it takes up the findings and fixes of earlier runs, then records the pinned head, which stays the audited end for the rest of the run. Its script `release_fix_plan.py` holds every finding and prints the next step of every fix. An `audit` or `prepare` that goes on after a compaction or an interruption, at whatever step, reads that file again and starts with [what it says about resuming](release-findings.md#resume). A detached checkout, or an explicit range whose head is not the tip of the checked-out branch, has no release branch to fix: follow [Run without a record](release-findings.md#run-without-a-record).
 
 Follow `release-evidence.md`: pin the release head, select a channel-appropriate baseline, inventory the release branch, and subtract changes already shipped to that release line using ancestry and patch evidence. A nearest tag, same subject, PR number, merge label, or default-branch listing alone cannot establish membership. Save the full candidate log to `<run-directory>/commits.txt` and the scope decision to `release-scope.md`. Initial releases include the root commit; empty or unavailable evidence is never a successful empty release.
 
@@ -65,12 +67,12 @@ Write `<run-directory>/change-table.md`: every candidate SHA, PR/source evidence
 
 #### Overlap long checks
 
-Once this step has pinned the release head and scope, start slow work that needs no draft, and continue steps 04 and 05 while it runs:
+Once this step has pinned the release head and scope, start slow work that needs no draft, and continue steps 04 and 05 while it runs (`prepare` continues step 04 up to its triage, `audit` step 05 up to the same triage):
 
 - The required gates of step 06, in a clean detached worktree or snapshot at the pinned head. `notes`, `prepare` and `demo` write into the caller checkout, so they never gate that checkout early.
-- Independent read-only specialist passes that need only the pinned scope: start each as soon as step 04 selects it under `../../shared/specialist-orchestration.md`. The `challenger` pass waits for the readiness conclusion it challenges.
+- Independent read-only specialist passes that need only the pinned scope: start each as soon as step 04 selects it under `../../shared/specialist-orchestration.md`. The `challenger` pass waits for the readiness conclusion it challenges; in `audit` and `prepare` that is the consolidated finding list.
 
-Join every early gate and specialist result before step 07; give no readiness verdict while one is outstanding. A moved release head or changed pinned scope invalidates the early run: rerun it under step 06. When the runtime cannot run work side by side, or existing authority does not allow the separate snapshot, run in step order and record that.
+Join every early gate and specialist result before step 07, and in `audit` and `prepare` before the step 04 triage, so one question covers every finding; give no readiness verdict while one is outstanding. A moved release head or changed pinned scope invalidates the early run: rerun it under step 06. When landed fixes moved the head, the [join](release-findings.md#join) says what to repeat. When the runtime cannot run work side by side, or existing authority does not allow the separate snapshot, run one item after another in step order and record that, with one exception: in `prepare` the step 06 source gates and the selected specialist passes still run before the triage, while the caller checkout holds no draft.
 
 ### 04: Verify release readiness
 
@@ -112,9 +114,57 @@ For `prepare`/`audit`, or `notes` when SemVer/migration impact is ambiguous, rea
 
 Single-agent for `notes` on narrow low-risk range unless SemVer/migration impact ambiguous.
 
+#### Consolidate findings
+
+In every mode, merge the findings of all sources into one row per root cause with ID, class, severity, finding, location, every source, scope evidence and disposition.
+
+- **`audit` and `prepare`**: [save](release-findings.md#findings) every row in the record before the triage question, whatever will be answered; the script gives the IDs. Add the recorded findings as [Earlier fixes](release-findings.md#earlier-fixes) says. Render `<run-directory>/findings.md` with `table --out`.
+- **`notes` and `demo`**: write `<run-directory>/findings.md` yourself, with `R<n>` for release scope and `P<n>` for pre-existing, from 1.
+- An ID never hints at the finding and stays when the class changes. A waiver from an earlier run is no answer in this one.
+
+Keep the highest severity any source gave and the strictest obligation. Only a failed required gate command keeps its own row, linked to the row of its cause: the validator counts one open finding per failed gate command, and an approval or waiver of the cause never covers the gate. Release scope wins unless baseline evidence proves the finding pre-existing. Sort by class, release scope first, then by severity.
+
+#### Triage in `audit` and `prepare`
+
+`notes` and `demo` never ask: they report the list and name `audit` or `prepare` as the route to fixes. `prepare` asks before step 05, `audit` after steps 05 and 06.
+
+1. `prepare` settles breaking-change approvals first under the rule above; an approval saves that finding as `resolved` with the quoted answer as its reason. `audit` leaves them open and names `prepare` for them.
+2. Leave out findings whose fix is under way and findings that a release document of `prepare` closes when step 05 writes it, such as a missing changelog entry. In `audit` the latter stay open with the reason "`prepare` writes it". That is a note, never an answer: it lets no step change anything but its own release documents.
+3. Nothing left: ask nothing.
+4. With a record, run `checkout --end <pinned head>` and, unless the request is local-only, `targets --end <pinned head>`. A failure removes no choice of this question: name each `! BLOCKED` reason of `checkout` in it with what the user has to clear before the fix can land, and keep a `targets` failure for the location question.
+5. Save the question and its IDs with `note`, or in `findings.md` without a record, show the rendered table once and ask one decision through User Questions, naming the finding IDs each choice covers.
+
+| Choice | `audit` | `prepare` |
+| -- | -- | -- |
+| `Resolve release scope`: recommend it while a release-scope finding is open | Fix those and defer the pre-existing ones | The same |
+| `Resolve all` | Fix the pre-existing ones too | The same |
+| `Record only` (`audit`), `Record all and continue` (`prepare`) | Waive nothing: release-scope findings stay open and `prepare` asks again; defer the pre-existing ones | Waive every release-scope finding named in the question, except a failed required gate, a breaking change and a version stamp, and defer the pre-existing ones |
+| `Leave open`: offered and recommended only when no resolve choice is left and a release-scope finding is open | Not offered | Waive nothing and write the documents: release-scope findings stay open, so the release is not ready; defer the pre-existing ones |
+| `Stop` | Not offered | End the run with a failing result, the release-scope findings open and the pre-existing ones deferred |
+
+Omit a resolve choice that covers nothing or repeats another. With only pre-existing findings to resolve, recommend `Record all and continue` in `prepare` and `Record only` in `audit`: they never block. A recorded no-commit instruction or a run without a record leaves no resolve choice. Both resolve choices state that they also authorize landing the verified fixes on the release branch, by this or a later `prepare`.
+
+The question also names what no fix run can close, with its owner and proof:
+
+| Finding | Owner | Proof |
+| -- | -- | -- |
+| Code, docs, CI or dependency file | A fix package | The cited behaviour is gone at the final release head |
+| A failed required gate caused by a file | The package or step that owns the file | Open until the same workflow and event pass on the final release head, whoever fixed it |
+| A failed required gate that needs only a rerun or that no package owns, a version stamp this run is not authorized to write, a release file no step writes, a review verdict without findings, a withheld vulnerability whose details are not on this machine | `your action` | The user; it stays open, or waived where a waiver is allowed |
+
+Because the question names the IDs, `Record all and continue` is the explicit waiver; quote it beside each finding. It never covers a failed required gate, an unavailable check, approval of a breaking change or a version stamp that still names another version: the stamp stays open until it is raised, and only an answer that names its ID waives it. The summary and the first next step then say that the package still builds as the old version. Silence waives nothing and starts no fix; when no answer can be obtained, continue with the release-scope findings open and the pre-existing ones deferred.
+
+Before acting on the answer save it literally with `note`, and with `save` the new state, answer and reason of every finding it waives or defers; without a record write both into `findings.md`. Reuse it in a resumed run. Ask this once per run. A release-scope finding first seen later stays open until it is fixed or waived by name; a pre-existing one is deferred.
+
+After the answer:
+
+- **Resolve**: follow [release-findings.md](release-findings.md) from [Build packages](release-findings.md#build-packages): it groups the fixes, asks where they go (in place, one separate PR or focused PRs) and runs them. `audit` then ends as it says.
+- **`Stop`**: skip all drafting and the release gate. Of step 05 write only `draft-review.md`, with every section it could not cover marked `not performed: stopped at triage`, then run steps 07 and 08, the open findings record included.
+- **Any answer but `Stop`, or no question, in `prepare`**: with a record, run the [release gate](release-findings.md#release-gate) before step 05, and after a resolve answer the [question about critical findings](release-findings.md#critical-findings-before-drafting).
+
 ### 05: Produce and review communication
 
-Apply `release-writing.md` and [release-draft.md](release-draft.md). Preserve substantial changelog detail, historical versions, existing contributor credits, and hand-authored additions. Produce each selected artifact; revalidate the final merged contents on append, including stale summaries and examples. Write `draft-review.md` with claim traceability, contributor coverage, changelog preservation, example validation, artifact paths, and unresolved limitations. Apply step 04 to all review findings, including draft corrections and append discrepancies. Audit records these checks without creating a draft. A failed readiness gate may leave clearly labeled reviewable drafts, never a release-ready claim.
+Apply `release-writing.md` and [release-draft.md](release-draft.md). Preserve substantial changelog detail, historical versions, existing contributor credits, and hand-authored additions. Produce each selected artifact; revalidate the final merged contents on append, including stale summaries and examples. Write `draft-review.md` with the sections `Claims` (traceability), `Contributors` (coverage), `Changelog preservation`, `Examples` (validation), `Deliverables` (artifact paths) and `Limits`; a failing result needs them too. Apply step 04 to all review findings, including draft corrections and append discrepancies. Audit records these checks without creating a draft. A failed readiness gate may leave clearly labeled reviewable drafts, never a release-ready claim.
 
 Before selecting a demo as complete, use the explicit `shared/release_evidence.py` recorder described in `release-evidence.md` after execution authorization. Bind its actual output and before/after script digests. Syntax checks, headings, arbitrary credit labels, and nonempty secondary files cannot replace the receipt's source/content/execution checks.
 
@@ -128,14 +178,14 @@ The clean snapshot excludes deliverables written to project destinations and any
 
 ### 07: Record findings and decide readiness
 
-Write `<run-directory>/release-readiness.md` from the joined gate results at the pinned release head and the completed communication checks. Include sections `SemVer`, `Migration`, `Checks`, and `Blockers`. Bind the `Verification` row to the joined gate receipts and scoped deliverable checks. Bind the `Artifacts` row to the deliverables and evidence required by the selected mode. If invalidated gates are rerun, rebuild the affected rows and blockers from their replacement results before rendering the final handoff.
+Write `<run-directory>/release-readiness.md` from the joined gate results at the pinned release head and the completed communication checks. Include sections `SemVer`, `Migration`, `Checks`, and `Blockers`. Bind the `Verification` row to the joined gate receipts and scoped deliverable checks. Bind the `Artifacts` row to the deliverables and evidence required by the selected mode. An `audit` with a fix outstanding reports it as [End of an audit](release-findings.md#end-of-an-audit) says. In `prepare`, first write and check the [open findings record](release-writing.md#open-findings-record), so the counts include a failure of its checks, and, with a record and unless `Stop` ended the triage, repeat the [release gate's last check](release-findings.md#release-gate); when it adds `RERUN=`, write and check the open findings record again. If invalidated gates are rerun, rebuild the affected rows and blockers from their replacement results before rendering the final handoff.
 
 Under `## Checks`, require a readiness table with exactly `Check | Status | Evidence | Blocker / next action`. Include rows `SemVer`, `Migration`, `Release scope`, `Release-scope findings`, `Pre-existing findings`, `Contributors`, `Changelog`, `Documentation`, `Verification`, and `Artifacts`. Add project-specific checks as needed. Reserve names containing `finding` for the two finding rows. Status is `pass`, `fail`, `warning`, `not-applicable`, or `unavailable`. Every row needs concrete evidence and either `None` or the owner and closure action. Not-applicable rows explain why. Mark missing required evidence `unavailable` and retain the table even in a failed run.
 
 Use exactly two finding rows. In each, give counts by severity and disposition in Evidence, including zeros, and the next action in the last column. Stop counting resolved or waived findings as failures or warnings. Report unavailable checks and failed required gates on their own rows. They still block even if the failure predates the release. Never list them as waived or deferred.
 
 - `Release-scope findings` lists resolved, waived and open counts by severity (critical, high, medium and low, where nits count as low). Evidence is exactly `resolved: C critical, H high, M medium, L low; waived: C critical, H high, M medium, L low; open: C critical, H high, M medium, L low` and nothing else; `open:` equals the result's `findings` totals. Use `fail` while any of them is above zero, otherwise `pass`. Record each finding, scope evidence, severity, resolution or quoted waiver, and any open blocker with its owner in the report.
-- `Pre-existing findings` lists deferred counts by severity (critical, high, medium and low, where nits count as low). Evidence is exactly `deferred: C critical, H high, M medium, L low` and nothing else. Use `not-applicable` exactly when all four are zero, otherwise `pass`. In `## Deferred`, list each with location, severity and baseline evidence for a later session. Never carry these into blockers or warnings on any row.
+- `Pre-existing findings` lists deferred counts by severity (critical, high, medium and low, where nits count as low). Evidence is exactly `deferred: C critical, H high, M medium, L low` and nothing else. Use `not-applicable` exactly when all four are zero, otherwise `pass`. In `## Deferred`, list each with location, severity and baseline evidence for a later session. List one fixed in this run as resolved in the report and do not count it as deferred. One that is `open` in the record, because its chosen fix has not landed, stays `open` in the report and the open findings record; this row has no other count, so include it in `deferred:` and name the fix in the last column. Never carry these into blockers or warnings on any row; an outstanding fix fails an audit because the release head will move, not because of its finding.
 
 Severity describes impact only. Follow [the severity map](../../shared/severity-map.md) and count nits as low.
 
@@ -146,9 +196,9 @@ Severity describes impact only. Follow [the severity map](../../shared/severity-
 
 ### 08: Decide gate result, write `result.candidate.json`, validate artifacts, and publish `.reports/codex/release/<timestamp>/result.json`
 
-Any open release-scope finding requires a failing result. Preserve timeouts. Count only open release-scope findings in the result's `findings` totals. Retain all dispositions in the readiness report. Apply required gates and artifact checks independently.
+Any open release-scope finding requires a failing result. So does a `RERUN=` line or an unproved landing at the release gate, which no waiver clears. Preserve timeouts. Count only open release-scope findings in the result's `findings` totals. Retain all dispositions in the readiness report. Apply required gates and artifact checks independently.
 
-Follow `../../shared/helper-cli-contract.md` and authoritative help. Write `RELEASE_METADATA` with `release_contract_version=2`, `mode`, `target_version`, resolved range, `release_head` (full lowercase 40- or 64-character commit SHA), `requested_artifacts` (names among `DRAFT.md`, `CHANGELOG.md`, `SUMMARY.md`, `MIGRATION.md`, `demo.py`), and the `release_evidence` receipt defined in `release-evidence.md`. Passing results require every executable gate's clean before/after receipt to match `release_head`. Save exact final copies of selected deliverables in `<run-directory>/deliverables/`; bind their actual project destinations and SHA-256 hashes in the receipt. Notes always requires the draft; prepare requires all four Markdown files (the zero-breaking-change carve-out for `MIGRATION.md` content, not the file itself, is in `release-writing.md`); demo requires the executed script and receipt. Audit has an empty artifact list but still binds scope, contributor, and changelog evidence. On fail/timeout retain the requested list and explain unfinished outputs; do not fabricate them or unavailable source receipts. Validate as `release`, promote only validated candidate. New candidates require v2. Retained `result.json` reports remain readable without a version or under historical v1. The v1 reader requires the original eight checks. Of the four severity counts, only critical findings block a v1 pass.
+Follow `../../shared/helper-cli-contract.md` and authoritative help. Write `RELEASE_METADATA` with `release_contract_version=2`, `mode`, `target_version`, resolved range, `release_head` (full lowercase 40- or 64-character commit SHA), `requested_artifacts` (names among `DRAFT.md`, `CHANGELOG.md`, `SUMMARY.md`, `MIGRATION.md`, `demo.py`), and the `release_evidence` receipt defined in `release-evidence.md`. Passing results require every executable gate's clean before/after receipt to match `release_head`. Save exact final copies of selected deliverables in `<run-directory>/deliverables/`; bind their actual project destinations and SHA-256 hashes in the receipt. Notes always requires the draft; prepare requires all four Markdown files (the zero-breaking-change carve-out for `MIGRATION.md` content, not the file itself, is in `release-writing.md`); demo requires the executed script and receipt. Audit has an empty artifact list but still binds scope, contributor, and changelog evidence. On fail/timeout retain the requested list and explain unfinished outputs; do not fabricate them or unavailable source receipts. In `audit` and `prepare` with a record [close the run](release-findings.md#report) before rendering the final handoff. Validate as `release`, promote only validated candidate. New candidates require v2. Retained `result.json` reports remain readable without a version or under historical v1. The v1 reader requires the original eight checks. Of the four severity counts, only critical findings block a v1 pass.
 
 ## Fail-Fast Rules
 
@@ -156,13 +206,14 @@ Follow `../../shared/helper-cli-contract.md` and authoritative help. Write `RELE
 02. Invalid SemVer target for prepare/audit => fail.
 03. Breaking change without migration decision => fail.
 04. Any unwaived open release-scope finding, a blocker presented as a warning, an unavailable required check, a failed required gate or a waiver used to bypass a required check => fail. Even baseline gate failures block readiness and cannot be waived or deferred.
-05. Publish/tag/upload action attempted by this skill => fail.
+05. Publish/tag/upload/push action, or opening or merging a pull request, attempted by this skill => fail. An `audit` that lands a fix or offers a waiver => fail.
 06. Missing `release-readiness.md` SemVer, Migration, Checks (including either finding row), or Blockers evidence => fail.
 07. Result artifact validator failure => fail.
 08. Result artifact missing => fail.
 09. Passing notes/prepare result without selected deliverables, complete human credits, claim traceability, or changelog preservation evidence => fail.
 10. Prior-release subtraction inferred from subjects alone, missing release-line decision, or claims about code absent from the pinned release head => fail.
 11. Append overwrites user content, drops history/detail without a verified correction, or advances its checkpoint before final validation => fail.
+12. A finding counted as resolved without proof on the release head (for a release-preparation file, on the final checked deliverable), a pull request taken as merged on the user's word or a matching branch name (the answer `It is on the branch` only hands content to the audit that follows), an unverified fix landed after the pin, a merge at the release gate that brings unaudited files or commits, except commits that change no file in the end, a recorded fix ignored, a fix whose `NEXT` is `ask` passed over at the release gate without a question, a landing that could not be proved at the release gate, or content on the release branch after the audit that differs from the verified fixes => fail.
 
 ## Quality Gates
 
@@ -174,7 +225,7 @@ Notes-only work may mark unrelated build/type/test gates not applicable with exp
 
 On SemVer, deprecation, changelog, or release-blocker policy change, update calibration:
 
-- behavioral cases: missing migration, wrong SemVer, unreleased API removal, artifact validator bypass, networked CLI owning-command approval, diverged release branch, released patch equivalence, same-title unrelated commits, contributor omissions, human noreply/coauthor attribution, changelog detail/history pruning, first release, append revert/pivot, draft versus readiness, open release-scope findings versus deferred pre-existing findings, valid named waivers, reviewer grouping, a predating required-gate failure, a vulnerability without baseline proof
+- behavioral cases: missing migration, wrong SemVer, unreleased API removal, artifact validator bypass, networked CLI owning-command approval, diverged release branch, released patch equivalence, same-title unrelated commits, contributor omissions, human noreply/coauthor attribution, changelog detail/history pruning, first release, append revert/pivot, draft versus readiness, open release-scope findings versus deferred pre-existing findings, valid named waivers, reviewer grouping, a predating required-gate failure, a vulnerability without baseline proof, the triage question of `audit` and `prepare`, fixes started by an audit, an audit that lands or waives, a recorded fix of an earlier run, fix routes, a disproved finding closed without a commit, a foreign pull request with the same branch name, a pull request nobody has opened at the release gate, a merge that brings unaudited commits, unaudited commits after a join, a failed fix package, an unpatched vulnerability in public text
 - benchmark patterns: `release`
 
 ## Output Contract

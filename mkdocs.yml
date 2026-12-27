@@ -1,5 +1,5 @@
 site_name: Borda's AI-Rig
-site_description: Claude Code and OpenAI Codex plugin suite for Python/ML OSS development
+site_description: Professional Claude Code and OpenAI Codex agent rig for Python/ML OSS development
 site_url: https://borda.github.io/AI-Rig/
 repo_url: https://github.com/Borda/AI-Rig
 repo_name: Borda/AI-Rig
@@ -172,6 +172,10 @@ nav:
       - Jobs-runner:
           - Overview: jobs-runner.md
           - Accounts, keys and provider choice: jobs-runner/accounts.md
+          - Files, secrets and warm machines: jobs-runner/options-and-files.md
+          - Session approval and cost cap: jobs-runner/approval-and-cost.md
+          - Teardown and state: jobs-runner/cleanup-and-state.md
+          - Limits: jobs-runner/limits.md
   - Examples:
       - Codemap-py on Flask: gallery/codemap-py.md
       - Bridge review: gallery/bridge-review.md

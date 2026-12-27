@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- **A sync now adds the permission rules**: `make sync-claude` runs `/jobs-runner:setup --approve`, which the skill did not know, so neither its allow rules nor the deny rules against renting around the plugin or reading a provider's key file reached your settings. With `--approve` it adds both lists, reports which providers are ready, and asks, installs and signs in to nothing. The rules are user-wide and stay after the plugin is removed.
+
 ## 0.2.1
 
 - **A revoked session approval stays revoked**: after `revoke` or a cleanup of everything, no earlier session approval counts again, even when the computer's clock was wrong at that moment, and one you give afterwards works at once. An empty or unreadable end mark counts as an end, so nothing starts on it.

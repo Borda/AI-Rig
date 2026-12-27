@@ -2965,7 +2965,7 @@ def _parse_markdown_table(path: Path, heading: str) -> tuple[list[str], list[lis
         parsed.append([cell.replace(r"\|", "|").strip() for cell in parts[1:-1]])
     headers = [header.casefold() for header in parsed[0]]
     separator = [cell.replace(" ", "") for cell in parsed[1]]
-    if len(headers) != len(separator) or not all(re.fullmatch(r":?-{3,}:?", cell) for cell in separator):
+    if len(headers) != len(separator) or not all(re.fullmatch(r":?-+:?", cell) for cell in separator):
         raise SystemExit("code-remediate-final-table-markdown-separator-invalid")
     rows = parsed[2:]
     if any(len(row) != len(headers) for row in rows):

@@ -1,5 +1,7 @@
 # Accounts, API keys and provider choice
 
+[📖 jobs-runner README](../README.md)
+
 How to create the key each provider needs, which permissions to give it, and how to hand it to the provider's command-line tool without it passing through your agent.
 
 > **Never paste a key into the chat with your agent, and never write one into a file of your project.** Run every sign-in command below in your own terminal. A key that was pasted anywhere should be revoked and replaced.

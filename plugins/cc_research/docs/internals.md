@@ -79,6 +79,7 @@ python -I "$PLUGIN_ROOT/bin/verify_blueprint_audit.py" prune --older-than 30 --d
 Progress tables:
 
 - They come only from the ledger helper and include reconciliation of previous dispositions and current carried, repeat-route and new findings for all tiers and security.
+- A loop that continues in a linked run keeps one table: every round since the first one, numbered through.
 - Old means a known invariant, including closed history, rather than only previous-row carryover.
 - Reviews run before a ledger are disclosed as pre-ledger prose, never invented table rows.
 
@@ -86,7 +87,7 @@ When the full loop activates:
 
 - Repeated review/fix requests, a second independent review of the same change, or a repeated skill review/fix cycle activate the full loop before the next reviewer dispatch, with its stop rules and round budget.
 - The round budget is a default of 4 review rounds after the baseline when none is stated, none for a request to repeat until clean or resolve all findings.
-- After each round, findings of `medium` or above still open for a third round, counted across linked runs, are grouped by shared cause and their history goes to the advisor tool or Codex (requires `bridge` plugin), which weighs a redesign against more patches; the user decides.
+- After each round, findings of `medium` or above still open for a third round, counted across linked runs, are grouped by shared cause and their history goes to the advisor tool or Codex (requires `bridge` plugin), which weighs a redesign against more patches; the user decides. When the repeats of earlier findings exceed 15% of the findings that were open in the last earlier round of the same scope, the three components with the heaviest repeats go there at once and are not patched before that decision. A redesign has to remove logic; when a later round names the component again, only removal or a documented limit is left. The loop ends when a full review of changed code no longer improves the score enough: when it rises or stays, or falls by less than half twice in a row, counted over all linked runs. Another full review is refused then; you choose between removing the failing part, going back, or accepting the rest as limits, and one last check follows. Each batch of fixes is checked by a fresh reviewer on its own first.
 
 `rules/quality-gates.md` defines and requires:
 

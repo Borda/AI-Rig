@@ -210,7 +210,7 @@ def build_release_run(tmp_path: Path, release_source_template: tuple[Path, str, 
     evidence = {
         "change-table.md": "Candidate fix mapped to source and public notes.",
         "release-readiness.md": "# Readiness\n## SemVer\nPatch.\n## Migration\nNone.\n## Checks\n"
-        "| Check | Status | Evidence | Blocker / next action |\n| --- | --- | --- | --- |\n"
+        "| Check | Status | Evidence | Blocker / next action |\n| -- | -- | -- | -- |\n"
         + "".join(
             f"| {name} | {'not-applicable' if name == 'Pre-existing findings' else 'pass'} "
             f"| {finding_evidence.get(name, 'Reviewed source')} | None |\n"
