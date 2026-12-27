@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.3
+
+- **A command split over lines is read as one**: the secret guard joins a line ending in `\` to the next, as the shell does. A recursive search written that way is no longer refused on native Windows for no reason, and on every system a search of your home folder or a secrets file name split across two lines is now caught.
+
 ## 0.5.2
 
 - **A session approval covers only what you saw**: after `Approve agent session`, a later request that adds a program scope entry, a tracked file whose name looks secret or an env key too short to redact now asks again instead of uploading without a question.

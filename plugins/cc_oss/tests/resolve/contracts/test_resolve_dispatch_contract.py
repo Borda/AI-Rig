@@ -2341,7 +2341,7 @@ class TestPush:
         assert "headRefOid" in _resolve_text("modes/pr-intelligence.md")
 
     def test_step_10_run_approval_asks_no_push_question(self) -> None:
-        """With ``PUSH_AUTH=push-run`` Step 10 asks nothing and pushes with the remote and branch written out.
+        """With ``PUSH_INTENT=push-run`` Step 10 asks nothing and pushes with the remote and branch written out.
 
         The guard covers a push that writes both out, so the run push never uses shell variables; the user is asked
         about pushing at Step 10 only when the guard refuses that push.
@@ -2399,7 +2399,7 @@ class TestPush:
         result = _run_shell(block, repo, env)
 
         assert result.returncode == 1
-        assert result.stdout.splitlines()[0] == f"PUSH_AUTH={expected}"
+        assert result.stdout.splitlines()[0] == f"PUSH_INTENT={expected}"
         assert "⛔ Step 10: FORK_REMOTE/HEAD_REF unresolved" in result.stdout
 
     @pytest.mark.parametrize(

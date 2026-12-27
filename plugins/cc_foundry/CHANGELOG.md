@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.94.6
+
+- **Advisor stays available after its turn-off date**: Claude Code retires the advisor tool from January 5, 2027. `/foundry:setup` now adds `CLAUDE_CODE_ENABLE_DEPRECATED_ADVISOR=1` to the `env` of your settings, so the review loop can still ask it for a redesign opinion. A value you set yourself is kept. It needs Claude Code 2.1.353 or later and a restart.
+- **`/foundry:audit` can run its command-rebind check again beside the secret guard**: with `jobs-runner` or `colab-session` installed, the check was refused as printing every environment variable, although it only searches plugin files.
+
 ## 0.94.5
 
 - **One progress table for the whole review loop**: when a review loop continues in a linked run, the table now shows every round since the first one, numbered through, instead of starting again at round 1. Repeats of problems from earlier runs are counted as old, so a loop that keeps finding the same weak spots is visible.

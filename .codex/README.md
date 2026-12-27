@@ -2,17 +2,36 @@
 
 ← [Back to the project overview](../README.md) · [Codex Rig reference](../plugins/codex-rig/README.md) · [Codemap-py reference](../plugins/codemap-py/README.md) · [bridge_CC-Codex reference](../plugins/bridge_cc-codex/README.md) · [OpenCode Rig reference](../plugins/opencode-rig/README.md)
 
-Welcome. This page is the guide to using AI-Rig with Codex: what you can install, how the pieces fit, and what to expect on first contact. AI-Rig gives Codex three independently installable products, so you can take one and leave the rest:
+Welcome. This page is the guide to using AI-Rig with Codex: what you can install, how the pieces fit, and what to expect on first contact. AI-Rig gives Codex five independently installable products, so you can take one and leave the rest:
 
 - **Codex Rig** turns common engineering work into evidence-first workflows with shared gates, specialist role cards, and comparable reports.
 - **Codemap-py** answers unresolved structural questions about Python imports, callers, coupling, renames, and affected tests from a local static index.
 - **bridge_CC-Codex** sends bounded implementation, advice, and review requests from Codex to Claude Code through a host-launched MCP transport.
+- **[colab-session](../plugins/colab-session/README.md)** runs GPU or TPU work on Google Colab when this machine has no accelerator, with your approval before allocation and a verified release.
+- **[jobs-runner](../plugins/jobs-runner/README.md)** runs one bounded job on Modal, RunPod or Vast.ai with a cost cap and your approval, and cleans up leftovers.
 
 A good starting setup is Codex Rig alone: it gives you a disciplined workflow with no extra moving parts. Add Codemap-py when Python structure is part of the uncertainty. Add bridge_CC-Codex when a task benefits from an independent Claude Code implementation, answer, or adversarial review. Keep what helps and change what doesn't.
 
 > Contributing or want internals? See [DEVELOPMENT.md](DEVELOPMENT.md) for package layout, full skill contracts, artifact lifecycle, and sync internals.
 
 **OpenCode Rig** is a separate npm package for [OpenCode](https://opencode.ai) (`@opencode/plugin`, Node 20+). It is not installed via `codex plugin add` — install it with `opencode plugin add opencode-rig@<version>` or from the repo as shown below. See the [OpenCode Rig reference](../plugins/opencode-rig/README.md) for full details.
+
+## 🚀 Quick install
+
+With a current Codex release that supports plugins, register the marketplace once and install Codex Rig:
+
+```bash
+codex plugin marketplace add Borda/AI-Rig
+codex plugin add codex-rig@borda-ai-rig
+```
+
+Start a fresh Codex session and run a check that writes nothing:
+
+```text
+$codex-rig:agent-shims doctor
+```
+
+[Install](#-install) covers hook trust, version pinning and the optional plugins; [First five minutes](#-first-five-minutes) has the next commands to try.
 
 ## 🛡️ Approval policy of this checkout
 
@@ -76,16 +95,18 @@ How the grant behaves in practice:
 
 ## 📦 Install
 
-Installing is a handful of commands, and each plugin stands alone, so start with `codex-rig` and add the others when you need them. You need a current Codex release with plugin support. The commands below match the [official Codex developer command reference](https://developers.openai.com/codex/cli/reference#codex-plugin).
+Each plugin stands alone, so start with `codex-rig` through the [quick install](#-quick-install) and add the others when you need them. You need a current Codex release with plugin support. The commands below match the [official Codex developer command reference](https://developers.openai.com/codex/cli/reference#codex-plugin).
 
-```bash
-codex plugin marketplace add Borda/AI-Rig
-codex plugin add codex-rig@borda-ai-rig
-codex plugin add codemap-py@borda-ai-rig
-codex plugin add bridge@borda-ai-rig
-codex plugin add colab-session@borda-ai-rig
-codex plugin list
-```
+Add another plugin only when you need it, then start a fresh session:
+
+| Plugin          | Add it when                                                                                     | Command                                       |
+| --------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `codemap-py`    | Unresolved Python structure is part of the task; skip it when the edit surface is already known | `codex plugin add codemap-py@borda-ai-rig`    |
+| `bridge`        | A task benefits from an independent Claude Code implementation, answer or review                | `codex plugin add bridge@borda-ai-rig`        |
+| `colab-session` | You need a GPU or TPU on Google Colab because this machine has no accelerator                   | `codex plugin add colab-session@borda-ai-rig` |
+| `jobs-runner`   | You want to run one bounded job on Modal, RunPod or Vast.ai                                     | `codex plugin add jobs-runner@borda-ai-rig`   |
+
+Run `codex plugin list` to see what is installed.
 
 - Every plugin except `codex-rig` is optional for direct installation. The repository synchronization path manages all five Codex plugins.
 - To receive reply guidance from a direct install, start a fresh Codex session with hooks enabled and trust the displayed Codex Rig hook definition. With hooks disabled or untrusted, you can still invoke the skills.
@@ -126,7 +147,7 @@ $codex-rig:code-review review the current diff with no prior assumptions
 $codex-rig:code-remediate close the selected findings
 ```
 
-Try Codemap-py on a Python project:
+If you added Codemap-py, try it on a Python project:
 
 ```text
 $codemap-py:scan-codebase
@@ -134,7 +155,7 @@ $codemap-py:query-code rdeps mypackage.auth
 $codemap-py:test-impact mypackage.auth::validate_token
 ```
 
-Check the reverse bridge before sending a request:
+If you added bridge_CC-Codex, check the reverse bridge before sending a request:
 
 ```text
 $bridge:setup
@@ -168,7 +189,7 @@ codex '$codemap-py:query-code rdeps mypackage.auth'
 
 ### Codex Rig skills
 
-Here is everything the three products install, so you can see what is on offer before you reach for it. Codex Rig installs 15 workflows and one lifecycle manager. Each workflow defines input, fail-fast, gate, artifact, and confidence contracts; full arguments and edge cases live in the owning [`SKILL.md` files](../plugins/codex-rig/skills/) and the [Codex Rig README](../plugins/codex-rig/README.md).
+Here is everything Codex Rig, Codemap-py and bridge_CC-Codex install, so you can see what is on offer before you reach for it. The [colab-session](../plugins/colab-session/README.md) and [jobs-runner](../plugins/jobs-runner/README.md) READMEs cover their own skills. Codex Rig installs 15 workflows and one lifecycle manager. Each workflow defines input, fail-fast, gate, artifact, and confidence contracts; full arguments and edge cases live in the owning [`SKILL.md` files](../plugins/codex-rig/skills/) and the [Codex Rig README](../plugins/codex-rig/README.md).
 
 <details>
 <summary><strong>Show the 16-skill contract map</strong></summary>
@@ -571,7 +592,7 @@ Legacy skill cleanup remains a separate reviewed user action; arbitrary custom s
 
 ## ⬆️ Update, remove, and cleanup
 
-`marketplace upgrade` refreshes configured Git marketplace sources. A configured local or other non-Git marketplace keeps its current snapshot and skips this step.
+`marketplace upgrade` refreshes configured Git marketplace sources. A configured local or other non-Git marketplace keeps its current snapshot and skips this step. Then run `codex plugin add` only for the plugins you use; the block lists the full set:
 
 ```bash
 codex plugin marketplace upgrade borda-ai-rig
@@ -579,6 +600,7 @@ codex plugin add codex-rig@borda-ai-rig
 codex plugin add codemap-py@borda-ai-rig
 codex plugin add bridge@borda-ai-rig
 codex plugin add colab-session@borda-ai-rig
+codex plugin add jobs-runner@borda-ai-rig
 ```
 
 - Direct plugin updates leave existing legacy GitHub allow rules untouched. The update commands above do not run profile migration. To migrate recognized plugin-owned grants and install the opt-in profile:

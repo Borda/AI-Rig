@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.3
+
+- **Deny rules for `uvx` now take effect**: the four rules against renting through `uvx … modal run`, `modal deploy`, `modal shell` and `vastai create instance` were written in a form Claude Code reads literally, so they blocked nothing and each start printed a warning. They are rewritten, and the plain `uvx modal run` spelling is covered too. `/jobs-runner:setup`, also as run by `make sync-claude`, removes the old four from your settings.
+- **A command split over lines is read as one**: the secret guard joins a line ending in `\` to the next, as the shell does. A recursive search written that way is no longer refused on native Windows for no reason, and on every system a search of your home folder or a secrets file name split across two lines is now caught.
+
 ## 0.2.2
 
 - **A sync now adds the permission rules**: `make sync-claude` runs `/jobs-runner:setup --approve`, which the skill did not know, so neither its allow rules nor the deny rules against renting around the plugin or reading a provider's key file reached your settings. With `--approve` it adds both lists, reports which providers are ready, and asks, installs and signs in to nothing. The rules are user-wide and stay after the plugin is removed.

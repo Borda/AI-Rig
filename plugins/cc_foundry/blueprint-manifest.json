@@ -536,10 +536,6 @@
       "src": "skills/distill/SKILL.md:115",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\npython -I \"$PLUGIN_ROOT/bin/load_mode.py\" distill modes default.md --fallback-source"
     },
-    "1b9b478f961c578fc61967f36d3d3c61942e0356dccce5c9ded72eb2bd6ecba2": {
-      "kind": "block",
-      "src": "skills/audit/templates/checks-skills-bash.md:119"
-    },
     "1c713f1812e8e2df22fe170dcdc9c09c1b8187762c33b5bfeaf2082c176b5575": {
       "kind": "command",
       "src": "skills/investigate/SKILL.md:171"
@@ -796,10 +792,6 @@
     "2943b9d2a19427f975898da1c3cb78d9dcbfcb6b652608fa5c7f079e567ae52c": {
       "kind": "command",
       "src": "agents/perf-optimizer.md:281"
-    },
-    "297ccd734b99ebb7ff9073ebd58740a4480a5cbc6095c17f9e429f026e832c9c": {
-      "kind": "command",
-      "src": "skills/audit/templates/checks-skills-bash.md:119"
     },
     "29817f696c9c32fdc73f42930c0112f047046055699aaa5e319d94f01b6f872f": {
       "kind": "block",
@@ -1976,6 +1968,10 @@
     "66d0b9825e68b069c8f5b261e9322edbc8fd6f831baac148931add1c41145730": {
       "kind": "command",
       "src": "skills/audit/templates/checks-skills-duplication.md:23"
+    },
+    "66daea7aee9186cdc89794724b1f539c97b8a4d2233cbb6a6f771c306c477bec": {
+      "kind": "command",
+      "src": "skills/audit/templates/checks-skills-bash.md:119"
     },
     "67299d3c983526768a2ccb8299d7bb5439a7ad37db432b79a8a2a55698345f62": {
       "kind": "command",
@@ -3344,6 +3340,10 @@
     "aa1fd6dda5b7a4410cf53e214cd0713393ab1294e53b6e86b8196dea307ebf6e": {
       "kind": "block",
       "src": "skills/audit/templates/checks-skills-deadfiles.md:41"
+    },
+    "aa251bd57d45e93feb2a695046f09dc7bad04d880e8d0eda5ee865f552bd0cbd": {
+      "kind": "block",
+      "src": "skills/audit/templates/checks-skills-bash.md:119"
     },
     "aa371b38cd8bba1402a2d4a0b9f336e8cfeb35a929229fbdf1d0a54a0b9a30c2": {
       "kind": "command",
@@ -4936,6 +4936,6 @@
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r LOCAL_MODE < \"${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode\" 2>/dev/null || LOCAL_MODE=\"false\"\npython -I \"$PLUGIN_ROOT/bin/list_audit_files.py\" $( [ \"$LOCAL_MODE\" = \"true\" ] && echo \"--local\" )"
     }
   },
-  "plugin": "cc_foundry@0.94.5",
+  "plugin": "cc_foundry@0.94.6",
   "schema": 2
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.77.1
+
+- **`/oss:release audit` and `/oss:resolve` no longer lose a step to the secret guard**: with `jobs-runner` or `colab-session` installed, the audit preflight and the push step were refused as printing a credential, because their status flags had credential-like names. The audit then could not tell whether the Codex pass was available.
+
 ## 0.77.0
 
 - **Release findings are triaged and can be fixed from the audit**: `/oss:release audit`, alone or inside `prepare`, merges the findings of its own checks, the upstream review and the Codex pass into one list, sorted by release scope or pre-existing and then by severity, and asks once whether to resolve the release-scope ones, resolve all, or only record them. In `prepare` `Waive and record all` also waives, and you can stop. Before, `audit` only reported and `prepare` asked only about `critical` findings at that point.

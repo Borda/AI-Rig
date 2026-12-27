@@ -22,12 +22,15 @@ def approve_section() -> str:
 
 
 def test_approve_block_merges_both_rule_lists(tmp_path: Path, approve_section: str) -> None:
-    """The documented command, run as written, adds every shipped rule and keeps the user's own."""
+    """The documented command, run as written, adds every shipped rule, keeps the user's own and drops retired ones."""
     [command] = approve_section.split("```bash\n", 1)[1].split("```", 1)[0].splitlines()
     argv = shlex.split(command.replace("${CLAUDE_PLUGIN_ROOT}", _PLUGIN.as_posix()), comments=True)
     settings = tmp_path / ".claude" / "settings.json"
     settings.parent.mkdir()
-    settings.write_text(json.dumps({"permissions": {"allow": ["Bash(mine:*)"]}}), encoding="utf-8")
+    settings.write_text(
+        json.dumps({"permissions": {"allow": ["Bash(mine:*)"], "deny": ["Bash(theirs:*)", "Bash(uvx * modal run:*)"]}}),
+        encoding="utf-8",
+    )
 
     done = subprocess.run(
         [sys.executable, *argv[1:]],
@@ -46,7 +49,7 @@ def test_approve_block_merges_both_rule_lists(tmp_path: Path, approve_section: s
     assert done.returncode == 0, done.stdout + done.stderr
     assert json.loads(settings.read_text(encoding="utf-8"))["permissions"] == {
         "allow": ["Bash(mine:*)", *shipped["allow"]],
-        "deny": shipped["deny"],
+        "deny": ["Bash(theirs:*)", *shipped["deny"]],
     }
 
 

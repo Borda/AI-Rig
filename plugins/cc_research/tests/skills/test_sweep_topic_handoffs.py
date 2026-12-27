@@ -199,7 +199,7 @@ def test_blocked_output_still_clears_sweep_state(tmp_path: Path, marker: str) ->
     assert blocked.is_dir()
     assert not contract.exists()
     assert not arguments.exists() or arguments.read_bytes() == b""
-    assert b"SWEEP_TOKEN=" not in result.stdout
+    assert b"SWEEP_RUN_ID=" not in result.stdout
     assert marker == "# sweep entry reset" or not token.exists()
     assert marker == "# sweep entry reset" or not contract.with_suffix(".owner").exists()
 
@@ -231,7 +231,7 @@ def test_entry_block_cleans_then_mints_token_and_resolves_agents(tmp_path: Path)
     assert result.returncode == 0, result.stderr
     assert not contract.exists()
     assert (tmp_path / "sweep-run-args-entry").read_text() == ""
-    token = next(line.split("=", 1)[1] for line in result.stdout.splitlines() if line.startswith("SWEEP_TOKEN="))
+    token = next(line.split("=", 1)[1] for line in result.stdout.splitlines() if line.startswith("SWEEP_RUN_ID="))
     assert (tmp_path / "sweep-active-token-entry").read_text().strip() == token
     assert (tmp_path / "research-shared-entry").read_text().strip().endswith("_shared")
 

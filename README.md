@@ -6,7 +6,9 @@
 
 [![CI manifests](https://github.com/Borda/AI-Rig/actions/workflows/ci-manifests.yml/badge.svg?event=push)](https://github.com/Borda/AI-Rig/actions/workflows/ci-manifests.yml) [![CI executables](https://github.com/Borda/AI-Rig/actions/workflows/ci-tests.yml/badge.svg?event=push)](https://github.com/Borda/AI-Rig/actions/workflows/ci-tests.yml) [![CI harness](https://github.com/Borda/AI-Rig/actions/workflows/ci-harness.yml/badge.svg)](https://github.com/Borda/AI-Rig/actions/workflows/ci-harness.yml) [![codecov](https://codecov.io/gh/Borda/AI-Rig/graph/badge.svg?token=NTJKY4o4es)](https://codecov.io/gh/Borda/AI-Rig) [![pre-commit.ci status](https://results.pre-commit.ci/badge/github/Borda/AI-Rig/main.svg)](https://results.pre-commit.ci/latest/github/Borda/AI-Rig/main)
 
-Practical agent workflows for Python, ML, and open-source maintenance. AI-Rig is a professional agent rig shaped by a decade of open-source contributions to Python and ML frameworks. It turns work that keeps coming back (scoping a change, reproducing a bug, reviewing a pull request, running an experiment, checking release readiness) into explicit workflows with specialist ownership, evidence gates, and reviewable artifacts.
+Practical agent workflows for Python developers who use Claude Code, Codex or OpenCode. Start with one plugin and [two install commands](#quick-install); add the open-source maintenance and ML research workflows when you need them.
+
+AI-Rig is a professional agent rig shaped by a decade of open-source contributions to Python and ML frameworks. It turns work that keeps coming back (scoping a change, reproducing a bug, reviewing a pull request, running an experiment, checking release readiness) into explicit workflows with specialist ownership, evidence gates, and reviewable artifacts.
 
 A few terms you'll meet:
 
@@ -49,6 +51,30 @@ Four principles guide every workflow:
 
 Start small: pick the one plugin that solves the job in front of you, and add others only if they earn their place. Every package installs independently; optional integrations add specialist depth or structural context without becoming hidden prerequisites.
 
+### Quick install
+
+I'd start with `codemap-py`, the smallest of them: it has no setup skill, needs no account of its own and changes no global Claude settings. It answers structural questions about a Python project, such as which modules import the one you're about to change. Its dispatcher needs CPython `>=3.11,<3.15`.
+
+In Claude Code (on native Windows, check the [version note](#-install-for-claude-code) first), register the marketplace once and install the plugin:
+
+```bash
+claude plugin marketplace add Borda/AI-Rig
+claude plugin install codemap-py@borda-ai-rig
+```
+
+Start a fresh Claude session or run `/reload-plugins`, then index the project and ask one structural question, with a module of your own in place of `mypackage.auth`:
+
+```text
+/codemap-py:scan-codebase
+/codemap-py:query-code rdeps mypackage.auth
+```
+
+The answer lists the importers and carries a freshness and coverage block. If that block reports the index stale or absent, rescan before trusting the list.
+
+On another host, go to [Install for Codex](#-install-for-codex) or [Install for OpenCode](#-install-for-opencode). For more Claude Code plugins, see [Install for Claude Code](#-install-for-claude-code).
+
+### Look before you install
+
 If you're curious but not ready to commit, two questions can be answered before you pick a host, grant access or spend money:
 
 **"If I change this module, what else should I read?"** Index a Python tree and list who imports one module. It runs locally with two commands, needs no account or API key, and from a source checkout looks like this (CPython 3.11–3.14 as `python`, run from the checkout root):
@@ -68,6 +94,8 @@ Open one listed importer and confirm it imports the module.
 
 - The [advice example](docs/gallery/bridge-advise.md) shows the same for a design question, and the [observed costs](docs/gallery/cost-envelopes.md) show what real calls took, with "not recorded" where a run kept no figure.
 - Reading these sends nothing anywhere. A fresh Bridge call sends the files you name to the other provider's account and can be billed; the [Bridge quick start](plugins/bridge_cc-codex/README.md#-quick-start) explains the direction, context and approvals first.
+
+### Choose a plugin
 
 | Need                                                                     | Runs in                                                                                                                                                                                                                                      | Start with                                                | What it gives you                                                                                                         |
 | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
@@ -183,21 +211,7 @@ Prerequisite: a current Claude Code release with plugin support. The commands be
 
 On native Windows, use Claude Code 2.1.340 or newer and leave `disableWindowsBashCommandSplit` off. Older releases can cut a long skill shell block short or change its backslashes.
 
-Register the marketplace once and install one plugin. I'd start with `codemap-py`, the smallest of them: it has no setup skill, needs no account and changes no global Claude settings. Its dispatcher needs CPython `>=3.11,<3.15`.
-
-```bash
-claude plugin marketplace add Borda/AI-Rig
-claude plugin install codemap-py@borda-ai-rig
-```
-
-Start a fresh Claude session or run `/reload-plugins`, then index the project and ask one structural question:
-
-```text
-/codemap-py:scan-codebase
-/codemap-py:query-code rdeps mypackage.auth
-```
-
-The answer lists the importers and carries a freshness and coverage block. If that block reports the index stale or absent, rescan before trusting the list.
+Begin with the [quick install](#quick-install): it registers the marketplace and installs `codemap-py`. To begin with a different plugin, run only its `claude plugin marketplace add` line, then the install command below.
 
 Add other plugins only when you need them, each with `claude plugin install <name>@borda-ai-rig`. Run a plugin's setup skill once after installing and again after an upgrade. Setup edits files outside the project, so please read this table first:
 
@@ -232,17 +246,15 @@ After the optional installs, one first command each:
 
 Prerequisite: a current Codex release with stable plugin commands. The commands below match the [official Codex developer command reference](https://developers.openai.com/codex/cli/reference#codex-plugin).
 
+Register the marketplace once and install one plugin. I'd start with `codex-rig`, which works on its own:
+
 ```bash
 codex plugin marketplace add Borda/AI-Rig --sparse .agents/plugins --sparse plugins/codex-rig --sparse plugins/codemap-py --sparse plugins/bridge_cc-codex --sparse plugins/colab-session --sparse plugins/jobs-runner
 codex plugin add codex-rig@borda-ai-rig
-codex plugin add codemap-py@borda-ai-rig
-codex plugin add bridge@borda-ai-rig
-codex plugin add colab-session@borda-ai-rig
-codex plugin add jobs-runner@borda-ai-rig
 codex plugin list
 ```
 
-`codemap-py` is optional. Install it when unresolved Python structure is part of the task; skip it for a fully localized edit. To pin reproducible marketplace bytes, add the marketplace with `--ref <release-tag>` rather than copying an old example tag.
+The `--sparse` paths make all five Codex plugins available from the marketplace; they install nothing by themselves. To pin reproducible marketplace bytes, add the marketplace with `--ref <release-tag>` rather than copying an old example tag.
 
 Start a fresh Codex session, then try:
 
@@ -251,6 +263,20 @@ $codex-rig:agent-shims doctor
 $codex-rig:investigate find the root cause of the failing test
 $codex-rig:implement apply the verified fix
 $codex-rig:code-review review the current diff
+```
+
+Add another plugin only when you need it, then start a fresh session:
+
+| Plugin          | Add it when                                                                         | Command                                       |
+| --------------- | ----------------------------------------------------------------------------------- | --------------------------------------------- |
+| `codemap-py`    | Unresolved Python structure is part of the task; skip it for a fully localized edit | `codex plugin add codemap-py@borda-ai-rig`    |
+| `bridge`        | A task benefits from an independent Claude Code implementation, answer or review    | `codex plugin add bridge@borda-ai-rig`        |
+| `colab-session` | You need a GPU or TPU on Google Colab because this machine has no accelerator       | `codex plugin add colab-session@borda-ai-rig` |
+| `jobs-runner`   | You want to run one bounded job on Modal, RunPod or Vast.ai                         | `codex plugin add jobs-runner@borda-ai-rig`   |
+
+With `codemap-py` added, index the project and ask one structural question:
+
+```text
 $codemap-py:scan-codebase
 $codemap-py:query-code rdeps mypackage.auth
 ```

@@ -100,7 +100,7 @@ def test_non_python_input_never_enters_file_profiling(shell: tuple[Path, dict[st
     (cwd / filename).write_text('__main__\nraise RuntimeError("document executed")\n', encoding="utf-8", newline="\n")
     env["ARGUMENTS"] = filename
 
-    result = _run(_block("plan", "NONFLAG_TOKEN_COUNT="), shell)
+    result = _run(_block("plan", "NONFLAG_ARG_COUNT="), shell)
 
     assert result.returncode == 0, result.stderr
     assert "FILE_EXISTS=false" in result.stdout
@@ -116,7 +116,7 @@ def test_python_input_retains_output_override(shell: tuple[Path, dict[str, str]]
     (cwd / "train.py").write_text('if __name__ == "__main__":\n    pass\n', encoding="utf-8", newline="\n")
     env["ARGUMENTS"] = "train.py result.md"
 
-    result = _run(_block("plan", "NONFLAG_TOKEN_COUNT="), shell)
+    result = _run(_block("plan", "NONFLAG_ARG_COUNT="), shell)
 
     assert result.returncode == 0, result.stderr
     assert "FILE_EXISTS=true OUT_ARG=result.md" in result.stdout

@@ -224,6 +224,22 @@ Start a fresh session or run `/reload-plugins`, then run `/jobs-runner:setup`. K
 - **Release.** Count a machine as released only when the output says `RELEASE=verified`. Ending a session only starts a background removal attempt, so check `jobs-runner status` before you close the computer.
 - **Computer on.** A RunPod or Vast.ai machine whose container never starts is removed only from your computer, so it must stay on.
 
+### Playwright
+
+The official Playwright plugin gives Claude a real browser through Microsoft's Playwright MCP server: open pages, click, fill in forms and take screenshots. It is useful for checking a web page, a docs site or a front-end change.
+
+```bash
+claude plugin marketplace add anthropics/claude-plugins-official
+claude plugin install playwright@claude-plugins-official
+```
+
+Start a fresh session or run `/reload-plugins`. Know these limits first:
+
+- **Node.js.** The server starts through `npx`, so Node.js must be installed.
+- **Version.** The plugin runs `@playwright/mcp@latest`, so the server version is not pinned.
+- **Untrusted pages.** Text on a web page is data, not instructions. Take care with pages where you are signed in.
+- **Independent.** No AI-Rig workflow requires it, and no AI-Rig setup skill installs it.
+
 ### Colab, Docker, Kaggle, and Codemap
 
 | Integration                      | Requirement                                                                                             |

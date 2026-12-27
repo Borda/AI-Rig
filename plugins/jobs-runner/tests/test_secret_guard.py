@@ -84,6 +84,17 @@ def project(tmp_path: Path) -> Path:
         pytest.param({"command": "echo $(<.env)"}, id="input-redirect-without-program"),
         pytest.param({"command": "awk '{print $1; print $2}' '.env'"}, id="quoted-path-after-quoted-program"),
         pytest.param({"command": ["bash", "-lc", "cat .env"]}, id="codex-argv-reads-env"),
+        pytest.param({"command": "cat .en\\\nv"}, id="name-split-over-lines"),
+        pytest.param({"command": "# note \\\nenv"}, id="command-after-comment-ending-in-backslash"),
+        pytest.param({"command": ': \\" # \\" \\\nenv'}, id="command-after-comment-between-escaped-quotes"),
+        pytest.param({"command": ": # note\rx\\\nenv"}, id="command-after-comment-holding-carriage-return"),
+        pytest.param({"command": ": \\\r\nenv"}, id="command-after-backslash-before-carriage-return"),
+        pytest.param({"command": "git \\\\\nbash -cm ':; env'"}, id="command-after-escaped-backslash"),
+        pytest.param(
+            {"command": "cat > a <<'EOF'\nx \\\nEOF\nenv\ncat <<'EOF'\ny\nEOF"}, id="command-after-written-backslash"
+        ),
+        pytest.param({"command": 'echo "a\\nx" # c "y \\\nenv'}, id="command-after-comment-following-open-quote"),
+        pytest.param({"command": ": `# c \\\nenv`"}, id="command-after-comment-following-backquote"),
     ],
 )
 def test_call_that_reveals_secret_is_blocked(project: Path, tool_input: dict[str, object]) -> None:
@@ -128,6 +139,10 @@ def test_call_that_reveals_secret_is_blocked(project: Path, tool_input: dict[str
         pytest.param({"command": "vastai --raw show instances"}, id="flag-before-harmless-subcommand"),
         pytest.param({"command": "git commit -m 'one; env' -m 'modal token new'"}, id="several-messages"),
         pytest.param({"command": "cat > notes.md <<'EOF'\nmodal token new\nEOF\nls"}, id="written-text"),
+        pytest.param({"command": "grep -rn key app.py 2>/dev/null \\\n  | grep -v x"}, id="search-over-lines"),
+        pytest.param({"command": "grep -rn key . \\\r\n  | grep -v x"}, id="search-over-windows-lines"),
+        pytest.param({"command": 'gh pr create \\\n  --body "see ~/.runpod/ setup"'}, id="body-on-next-line"),
+        pytest.param({"command": "git commit \\\n  -F - <<'EOF'\nmodal token new\nEOF"}, id="heredoc-on-next-line"),
     ],
 )
 def test_ordinary_call_passes(project: Path, tool_input: dict[str, object]) -> None:
@@ -399,6 +414,7 @@ class TestSearchFromHome:
             pytest.param("rg token -g work", id="option-value-names-folder"),
             pytest.param("ag work", id="pattern-names-folder"),
             pytest.param("rg token work .", id="second-root-is-home"),
+            pytest.param("grep -rn token \\\n  ~", id="root-on-next-line"),
         ],
     )
     def test_without_safe_root_is_blocked(self, home: Path, command: str) -> None:

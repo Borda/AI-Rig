@@ -702,11 +702,6 @@
       "kind": "command",
       "src": "skills/fortify/SKILL.md:423"
     },
-    "39557c64c5e8e2c2ef49f4eaf9aea2923ecb5ed310704a1afede8782bda1040b": {
-      "kind": "block",
-      "src": "skills/plan/SKILL.md:53",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\npython -I \"$PLUGIN_ROOT/bin/parse-skill-flags.py\" --flags team --keep-state research-plan --inlined -- \"$ARGUMENTS\" >/dev/null || exit 1\nIFS= read -r CLEAN_ARGS < \"${TMPDIR:-/tmp}/research-plan-clean-args-${CSID}\" 2>/dev/null || CLEAN_ARGS=\"\"\n\n_STRIPPED=$(printf '%s\\n' \"$CLEAN_ARGS\" | sed -E 's/^\"(.*)\"$/\\1/; s/^'\\''(.*)'\\''$/\\1/')\nNONFLAG_TOKEN_COUNT=$(printf '%s\\n' \"$_STRIPPED\" | tr ' ' '\\n' | grep -v '^--' | grep -v '^$' | wc -l | tr -d ' ')\nFILE_ARG=$(printf '%s\\n' \"$_STRIPPED\" | tr ' ' '\\n' | grep -v '^--' | grep -v '^$' | head -1)\nSECOND_ARG=$(printf '%s\\n' \"$_STRIPPED\" | tr ' ' '\\n' | grep -v '^--' | grep -v '^$' | sed -n '2p')\nprintf '%s\\n' \"$FILE_ARG\" | python -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/research-plan-file-arg-${CSID}\" - || exit $?\nOUT_ARG=\"\"; [ \"$NONFLAG_TOKEN_COUNT\" = \"2\" ] && case \"$FILE_ARG\" in *.py) [ -f \"$FILE_ARG\" ] && case \"$SECOND_ARG\" in *.md) OUT_ARG=\"$SECOND_ARG\";; esac ;; esac\nprintf '%s\\n' \"$OUT_ARG\" | python -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/research-plan-out-arg-${CSID}\" - || exit $?\nFILE_EXISTS=false; { [ \"$NONFLAG_TOKEN_COUNT\" = \"1\" ] || [ \"$NONFLAG_TOKEN_COUNT\" = \"2\" ]; } && case \"$FILE_ARG\" in *.py) [ -f \"$FILE_ARG\" ] && FILE_EXISTS=true ;; esac\necho \"NONFLAG_TOKEN_COUNT=$NONFLAG_TOKEN_COUNT FILE_ARG=$FILE_ARG FILE_EXISTS=$FILE_EXISTS OUT_ARG=$OUT_ARG\""
-    },
     "395bf1ccfae6cc07743cd722db123d69c188cd606f9212a94c457ce0ce23c353": {
       "kind": "command",
       "src": "skills/fortify/SKILL.md:402"
@@ -715,6 +710,11 @@
       "kind": "block",
       "src": "skills/fortify/SKILL.md:502",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r GUARD_CMD < \"${TMPDIR:-/tmp}/fortify-guard-cmd-${CSID}\" 2>/dev/null || GUARD_CMD=\"\"\n[ -z \"$GUARD_CMD\" ] && { echo \"fortify: BLOCKED \u2014 guard_cmd not initialized in F1\"; exit 1; }\nIFS= read -r ORIG_DIR < \"${TMPDIR:-/tmp}/fortify-orig-dir-${CSID}\" 2>/dev/null || ORIG_DIR=\"\"\nIFS= read -r _RUN_ID < \"${TMPDIR:-/tmp}/fortify-run-id-${CSID}\" 2>/dev/null || _RUN_ID=\"\"\n[ -n \"$ORIG_DIR\" ] && [ -n \"$_RUN_ID\" ] || { echo \"! BLOCKED \u2014 guard state sentinels missing\"; exit 1; }\n_STATE_BASE=\"${STATE_DIR_BASE:-.experiments/state}\"; case \"$_STATE_BASE\" in /*) ;; *) _STATE_BASE=\"$ORIG_DIR/$_STATE_BASE\";; esac\npython -I \"$PLUGIN_ROOT/bin/run_config_command.py\" --state-json \"$_STATE_BASE/$_RUN_ID/state.json\" --kind guard --command-override \"$GUARD_CMD\"; GUARD_EXIT=$?\necho \"GUARD_EXIT=$GUARD_EXIT\"\nexit \"$GUARD_EXIT\""
+    },
+    "3a27949066534e24d4458b66ea259a2a96fc750105bb488364362d9bc7629c52": {
+      "kind": "block",
+      "src": "skills/sweep/SKILL.md:41",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\n_RESET_STATUS=0\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/sweep-out-path-${CSID}\" || _RESET_STATUS=$?\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/sweep-run-args-${CSID}\" || _RESET_STATUS=$?\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/sweep-run-keep-${CSID}\" || _RESET_STATUS=$?\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/sweep-arguments-${CSID}\" || _RESET_STATUS=$?\npython -I \"$PLUGIN_ROOT/bin/extract-keep-flag.py\" sweep \"\" >/dev/null || exit $?\nTMPDIR=\"${TMPDIR:-/tmp}\"\nif [ -x /usr/bin/cygpath ]; then TMPDIR=$(python -I \"$PLUGIN_ROOT/bin/sweep_keep_path.py\" --shell-temp \"$TMPDIR\") || exit $?; fi\nexport TMPDIR\n[ \"$_RESET_STATUS\" -eq 0 ] || exit \"$_RESET_STATUS\"\nSWEEP_RUN_ID=$(python -I \"$PLUGIN_ROOT/bin/make_run_dir.py\" sweep .experiments) || exit 1\n\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/sweep-active-token-${CSID}\" \"$SWEEP_RUN_ID\" || { echo \"! BLOCKED \u2014 cannot store the sweep token\"; exit 1; }\necho \"SWEEP_RUN_ID=$SWEEP_RUN_ID\"\npython -I \"$PLUGIN_ROOT/bin/resolve_shared.py\" --persist research-shared --emit agent-resolution.md || exit 1"
     },
     "3a8892ca3f16c474d816a5ad4121b66773a668aed0c11168bc4f8963c59195c0": {
       "kind": "command",
@@ -1343,11 +1343,6 @@
       "kind": "command",
       "src": "skills/run/modes/colab-setup.md:169"
     },
-    "686180377338c1007805ae655c96894d673131de74cc627b62b589e555c38ca4": {
-      "kind": "block",
-      "src": "skills/sweep/SKILL.md:41",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\n_RESET_STATUS=0\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/sweep-out-path-${CSID}\" || _RESET_STATUS=$?\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/sweep-run-args-${CSID}\" || _RESET_STATUS=$?\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/sweep-run-keep-${CSID}\" || _RESET_STATUS=$?\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/sweep-arguments-${CSID}\" || _RESET_STATUS=$?\npython -I \"$PLUGIN_ROOT/bin/extract-keep-flag.py\" sweep \"\" >/dev/null || exit $?\nTMPDIR=\"${TMPDIR:-/tmp}\"\nif [ -x /usr/bin/cygpath ]; then TMPDIR=$(python -I \"$PLUGIN_ROOT/bin/sweep_keep_path.py\" --shell-temp \"$TMPDIR\") || exit $?; fi\nexport TMPDIR\n[ \"$_RESET_STATUS\" -eq 0 ] || exit \"$_RESET_STATUS\"\nSWEEP_TOKEN=$(python -I \"$PLUGIN_ROOT/bin/make_run_dir.py\" sweep .experiments) || exit 1\n\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/sweep-active-token-${CSID}\" \"$SWEEP_TOKEN\" || { echo \"! BLOCKED \u2014 cannot store the sweep token\"; exit 1; }\necho \"SWEEP_TOKEN=$SWEEP_TOKEN\"\npython -I \"$PLUGIN_ROOT/bin/resolve_shared.py\" --persist research-shared --emit agent-resolution.md || exit 1"
-    },
     "6875775cb0532f1c44337552d8e2bd2399c92468dcab1f51fd8896660edd3182": {
       "kind": "command",
       "src": "skills/judge/SKILL.md:272"
@@ -1410,6 +1405,10 @@
       "kind": "command",
       "src": "skills/run/modes/colab-setup.md:182"
     },
+    "6dfd8717fd922828e3ee635b2db2ec6f96589d0bc7484d7975f8bd28e19ff2d6": {
+      "kind": "command",
+      "src": "skills/sweep/SKILL.md:41"
+    },
     "6e0c2d70bff755934ff9856c3b3382068f36961867e469d5b9ce18031b88f74e": {
       "kind": "command",
       "src": "skills/judge/SKILL.md:311"
@@ -1418,13 +1417,13 @@
       "kind": "command",
       "src": "skills/run/SKILL.md:391"
     },
-    "6e32e7bd070ac316d67d839985afe02082098bdf37fbcab74130cc0821b7dd3e": {
-      "kind": "command",
-      "src": "skills/plan/SKILL.md:53"
-    },
     "6e6ea79e2abf0434ce0f93d73ceca3dd416709de4e4f73b0c088ffb7093c95e6": {
       "kind": "command",
       "src": "skills/run/modes/colab-setup.md:275"
+    },
+    "6e71d2bc07ebd40c53f1b248ff9635e23e2598d00b565f95703abbeff4eb4da6": {
+      "kind": "command",
+      "src": "skills/plan/SKILL.md:53"
     },
     "6e9c8d8cc3404be58ac4d191ce7db0c0ccce7f7469f1663627c281814c4ace0a": {
       "kind": "command",
@@ -1445,10 +1444,6 @@
     "6fa3c3dc511d27daee59e0b1187bb8da42b016dac9ab3983bd50e43a0703d52f": {
       "kind": "command",
       "src": "skills/_shared/agent-resolution.md:41"
-    },
-    "70b7d99290c9bea4c8d05ab1cf95362d3ede8aa51d5aad7388986d754c2866b4": {
-      "kind": "command",
-      "src": "skills/plan/SKILL.md:53"
     },
     "70ebc0cc633fae0b27abfff67524cbcf291e3dc59260c1610e85b59a3da4aa67": {
       "kind": "command",
@@ -1690,6 +1685,10 @@
       "kind": "command",
       "src": "skills/setup/SKILL.md:50"
     },
+    "808d689b13380748d3f489bf2c36775566b0914c66b33587e3accd258f57a1da": {
+      "kind": "command",
+      "src": "skills/plan/SKILL.md:53"
+    },
     "80a794ebefc27f758e6f4d2ca06f709ea2c44ec2bd3da726bfc9a79da5fe1c44": {
       "kind": "command",
       "src": "skills/judge/SKILL.md:47"
@@ -1712,6 +1711,10 @@
       "kind": "block",
       "src": "skills/run/modes/colab-setup.md:302",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_ID < \"${TMPDIR:-/tmp}/research-run-id-${CSID}\" 2>/dev/null || RUN_ID=\"\"\n[ -n \"$RUN_ID\" ] || { echo \"! BLOCKED \u2014 Colab pending: research run-id sentinel missing\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/colab_call.py\" --state-file \".experiments/state/$RUN_ID/state.json\" state pending rework"
+    },
+    "83a1040048c1e8684116209a95ca7068ba5875448e7de8e2ccbd665386afc7b5": {
+      "kind": "command",
+      "src": "skills/plan/SKILL.md:53"
     },
     "83efc7aaa21e91d730ce19a7707001a61539dc073770b6c2c3fc03d8098e80e3": {
       "kind": "command",
@@ -2199,6 +2202,10 @@
       "kind": "block",
       "src": "skills/run/SKILL.md:894"
     },
+    "a69a7eff09cdbdf401b4e6bc4476539cfe78bd3debe8dbdeca6b97bcc7836bbf": {
+      "kind": "command",
+      "src": "skills/plan/SKILL.md:53"
+    },
     "a71298280a740b90660abc4c9ec73e8e41ee0ba5dbfba0e97fce4fd73c108aaa": {
       "kind": "command",
       "src": "skills/run/modes/colab-setup.md:27"
@@ -2444,6 +2451,11 @@
     "b789caf5e45d397d405501613f4935ebb23bc0005007793f3192df9b5083c948": {
       "kind": "command",
       "src": "skills/plan/SKILL.md:96"
+    },
+    "b7b7a2d0dd2c98076450e1a06bf635984d2c3b601b32ca8485fa991abf77feb3": {
+      "kind": "block",
+      "src": "skills/plan/SKILL.md:53",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\npython -I \"$PLUGIN_ROOT/bin/parse-skill-flags.py\" --flags team --keep-state research-plan --inlined -- \"$ARGUMENTS\" >/dev/null || exit 1\nIFS= read -r CLEAN_ARGS < \"${TMPDIR:-/tmp}/research-plan-clean-args-${CSID}\" 2>/dev/null || CLEAN_ARGS=\"\"\n\n_STRIPPED=$(printf '%s\\n' \"$CLEAN_ARGS\" | sed -E 's/^\"(.*)\"$/\\1/; s/^'\\''(.*)'\\''$/\\1/')\nNONFLAG_ARG_COUNT=$(printf '%s\\n' \"$_STRIPPED\" | tr ' ' '\\n' | grep -v '^--' | grep -v '^$' | wc -l | tr -d ' ')\nFILE_ARG=$(printf '%s\\n' \"$_STRIPPED\" | tr ' ' '\\n' | grep -v '^--' | grep -v '^$' | head -1)\nSECOND_ARG=$(printf '%s\\n' \"$_STRIPPED\" | tr ' ' '\\n' | grep -v '^--' | grep -v '^$' | sed -n '2p')\nprintf '%s\\n' \"$FILE_ARG\" | python -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/research-plan-file-arg-${CSID}\" - || exit $?\nOUT_ARG=\"\"; [ \"$NONFLAG_ARG_COUNT\" = \"2\" ] && case \"$FILE_ARG\" in *.py) [ -f \"$FILE_ARG\" ] && case \"$SECOND_ARG\" in *.md) OUT_ARG=\"$SECOND_ARG\";; esac ;; esac\nprintf '%s\\n' \"$OUT_ARG\" | python -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/research-plan-out-arg-${CSID}\" - || exit $?\nFILE_EXISTS=false; { [ \"$NONFLAG_ARG_COUNT\" = \"1\" ] || [ \"$NONFLAG_ARG_COUNT\" = \"2\" ]; } && case \"$FILE_ARG\" in *.py) [ -f \"$FILE_ARG\" ] && FILE_EXISTS=true ;; esac\necho \"NONFLAG_ARG_COUNT=$NONFLAG_ARG_COUNT FILE_ARG=$FILE_ARG FILE_EXISTS=$FILE_EXISTS OUT_ARG=$OUT_ARG\""
     },
     "b819cb3e59c3ff77940b7d4a8012c75c350b64e935b8c2299b14fdc53ad7d65f": {
       "kind": "command",
@@ -2945,10 +2957,6 @@
       "kind": "command",
       "src": "skills/run/modes/colab-setup.md:290"
     },
-    "d9ca57a19124d49b2dad341f87ae18ecf90e3b22e4fa1ab6bbc2361d18e2d1f1": {
-      "kind": "command",
-      "src": "skills/plan/SKILL.md:53"
-    },
     "d9e71650eed62642657a17792299afb0eea704b959b7ed9893c503381bb432ce": {
       "kind": "block",
       "src": "skills/fortify/SKILL.md:849",
@@ -3151,10 +3159,6 @@
       "kind": "command",
       "src": "skills/judge/SKILL.md:311"
     },
-    "ea7abbf5f73cedbd0e775b4d53c0cc9b39c15c0eb04daf669b3bdb814e630d50": {
-      "kind": "command",
-      "src": "skills/sweep/SKILL.md:41"
-    },
     "eaa9b68062b2fda76ef7d806491866bf900dd35eded56be280302e19a7163341": {
       "kind": "command",
       "src": "skills/fortify/SKILL.md:589"
@@ -3355,10 +3359,6 @@
       "kind": "command",
       "src": "skills/run/SKILL.md:406"
     },
-    "f9b93ab26c761e6df6e6c3d6325fb432b81a6e20f17c26b754a05a45f8241c50": {
-      "kind": "command",
-      "src": "skills/plan/SKILL.md:53"
-    },
     "f9bb389f695450d954f04279574d668f7a24db819c4433fa1b641412b2eddc84": {
       "kind": "command",
       "src": "skills/run/SKILL.md:949"
@@ -3469,6 +3469,6 @@
       "src": "skills/verify/SKILL.md:87"
     }
   },
-  "plugin": "cc_research@0.42.3",
+  "plugin": "cc_research@0.42.4",
   "schema": 2
 }

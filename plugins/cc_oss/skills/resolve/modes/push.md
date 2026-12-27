@@ -33,14 +33,14 @@ echo "PUSH_AUTH_RESUMED=${_REC:-none}"
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-IFS= read -r PUSH_AUTH < "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}" 2>/dev/null || PUSH_AUTH="unset"
-echo "PUSH_AUTH=$PUSH_AUTH"
+IFS= read -r PUSH_INTENT < "${TMPDIR:-/tmp}/resolve-push-auth-${CSID}" 2>/dev/null || PUSH_INTENT="unset"
+echo "PUSH_INTENT=$PUSH_INTENT"
 # the push question can idle for hours: the run dir's report names this step meanwhile
 IFS= read -r _RUN_DIR < "${TMPDIR:-/tmp}/resolve-run-dir-${CSID}" 2>/dev/null || _RUN_DIR=""
 IFS= read -r _IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null || _IMPL_DIR=""
 IFS= read -r _PR_NUMBER < "${TMPDIR:-/tmp}/resolve-pr-number-${CSID}" 2>/dev/null || _PR_NUMBER="n/a"
-[ "$PUSH_AUTH" = skip ] || python -I "$PLUGIN_ROOT/bin/run_record.py" suite-tree --run-dir "$_IMPL_DIR" --phase push >/dev/null || { echo "! BLOCKED — Step 9 candidate does not match the commits to push"; exit 1; }  # timeout: 120000
-[ -z "$_RUN_DIR" ] || python -I "$PLUGIN_ROOT/bin/resolve_report_stub.py" mark --run-dir "$_RUN_DIR" --pr "$_PR_NUMBER" --impl-dir "$_IMPL_DIR" --step "Step 10 — push step reached (push intent $PUSH_AUTH)"  # timeout: 5000
+[ "$PUSH_INTENT" = skip ] || python -I "$PLUGIN_ROOT/bin/run_record.py" suite-tree --run-dir "$_IMPL_DIR" --phase push >/dev/null || { echo "! BLOCKED — Step 9 candidate does not match the commits to push"; exit 1; }  # timeout: 120000
+[ -z "$_RUN_DIR" ] || python -I "$PLUGIN_ROOT/bin/resolve_report_stub.py" mark --run-dir "$_RUN_DIR" --pr "$_PR_NUMBER" --impl-dir "$_IMPL_DIR" --step "Step 10 — push step reached (push intent $PUSH_INTENT)"  # timeout: 5000
 # fresh shell (Check 43) — unbound here → empty push scope
 IFS= read -r FORK_REMOTE < "${TMPDIR:-/tmp}/resolve-fork-remote-${CSID}" 2>/dev/null || FORK_REMOTE=""
 IFS= read -r HEAD_REF < "${TMPDIR:-/tmp}/resolve-remote-head-ref-${CSID}" 2>/dev/null || HEAD_REF=""
@@ -64,7 +64,7 @@ python -I "$PLUGIN_ROOT/bin/check_base_fresh.py" --base-ref "$BASE_REF"  # timeo
 python -I "$PLUGIN_ROOT/bin/derive_fork_remote.py" --fork-remote "$FORK_REMOTE" --head-ref "$HEAD_REF" --base-ref "$BASE_REF" --fork-repo "$FORK_REPO" --cross-repo "$IS_CROSS_REPO"  # timeout: 315000
 ```
 
-The block exits non-zero (`! BLOCKED` — uncommitted changes or stale suite pass, fork remote or head ref unresolved, a remote that pushes to another repository than the PR head's or could not be read or added, push scope not computable) → never push and never ask about an unknown scope; record `not-attempted` (**Record the push outcome** below, which retires the run approval) and continue to Step 11. If the current local branch differs from the remote `HEAD_REF`, use the explicit-refspec manual-push hand-off below without attempting plain `git push`; the alias must never become a new remote branch. Otherwise note the printed `BASE_FRESH` for the push confirmation and the printed `WT_PUSH`, then branch on the printed `PUSH_AUTH`.
+The block exits non-zero (`! BLOCKED` — uncommitted changes or stale suite pass, fork remote or head ref unresolved, a remote that pushes to another repository than the PR head's or could not be read or added, push scope not computable) → never push and never ask about an unknown scope; record `not-attempted` (**Record the push outcome** below, which retires the run approval) and continue to Step 11. If the current local branch differs from the remote `HEAD_REF`, use the explicit-refspec manual-push hand-off below without attempting plain `git push`; the alias must never become a new remote branch. Otherwise note the printed `BASE_FRESH` for the push confirmation and the printed `WT_PUSH`, then branch on the printed `PUSH_INTENT`.
 
 **Recheck the candidate before pushing.** In the same checkout as the scope block, run this after any approval or drift question and immediately before every push command below, including the fallback after a blocked run push. A refusal records `not-attempted` and continues to Step 11.
 
@@ -75,9 +75,9 @@ IFS= read -r IMPL_DIR < "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" 2>/dev/null |
 python -I "$PLUGIN_ROOT/bin/run_record.py" suite-tree --run-dir "$IMPL_DIR" --phase push >/dev/null || { echo "! BLOCKED — candidate changed after push scope was computed"; exit 1; }  # timeout: 120000
 ```
 
-**`WT_PUSH`** — the push spelling for the rest of this step. `none` → `git push …` as written below. A path → the run works in the session worktree, so every push, push question and guard-refusal retry below is written `git -C <WT_PUSH> push <remote> <branch>` (the path as literal words, unquoted) and each question's first line reads `Push <branch> from worktree <WT_PUSH> (not this session's checkout) to <remote>?`; a plain `git push` there is refused by the guard, and the approval from Step 3d covers only that spelling. `unusable` → never push and never ask, since no approval can cover that path: use the explicit-refspec manual-push hand-off below and record `blocked-needs-manual-push`, unless `PUSH_AUTH` is `skip`.
+**`WT_PUSH`** — the push spelling for the rest of this step. `none` → `git push …` as written below. A path → the run works in the session worktree, so every push, push question and guard-refusal retry below is written `git -C <WT_PUSH> push <remote> <branch>` (the path as literal words, unquoted) and each question's first line reads `Push <branch> from worktree <WT_PUSH> (not this session's checkout) to <remote>?`; a plain `git push` there is refused by the guard, and the approval from Step 3d covers only that spelling. `unusable` → never push and never ask, since no approval can cover that path: use the explicit-refspec manual-push hand-off below and record `blocked-needs-manual-push`, unless `PUSH_INTENT` is `skip`.
 
-Branch on the printed `PUSH_AUTH`:
+Branch on the printed `PUSH_INTENT`:
 
 - `skip` → the user explicitly chose "don't push" at Step 3d: print `` → Push skipped (Step 3d answer) — run `git push` manually when ready. ``, record `skipped-by-user`, and jump to Step 11; the post-PR answer still applies there. No question.
 - `push-run` → the user approved this push at Step 3d with the `git-push-run` question, so no push question here — never ask the user again to push. Print the scope that question could not show, `→ Pushing $PUSH_COUNT commits ($PUSH_STAT) to $FORK_REMOTE/$HEAD_REF — last: "$LAST_SUBJECT"`, with the drift line beside it when `BASE_FRESH` is not `yes`; with `BASE_FRESH=no` ask the **drift question** below first (an unanswered one means no push), then run the **run push** below. Q1 is asked only if the guard refuses that push (**Blocked by a push guard**).
@@ -91,7 +91,7 @@ Branch on the printed `PUSH_AUTH`:
 - (a) **Re-sync target first** — run Step 9 again from its drift gate (9.0 re-merges, then lint/QA), then return to the top of Step 10 with the new scope. Not counted against 9.0's 2-re-sync cap — the user chose it.
 - (b) **Continue to the push** — keep the current merge; the push confirmation (or, after a Step 3d run approval, the scope line) shows the drift line.
 
-Unanswered → (b) when the push still needs its own `Approve` (`PUSH_AUTH` `push` or `unset`). `PUSH_AUTH=push-run` and unanswered → no push: the user never saw this drift and the run approval did not name it; record `not-attempted`, print `` → Push not attempted — the target moved and the drift question went unanswered; run `git push` manually when ready. ``, and continue to Step 11. `BASE_FRESH` `yes` or `unknown` → no drift question.
+Unanswered → (b) when the push still needs its own `Approve` (`PUSH_INTENT` `push` or `unset`). `PUSH_INTENT=push-run` and unanswered → no push: the user never saw this drift and the run approval did not name it; record `not-attempted`, print `` → Push not attempted — the target moved and the drift question went unanswered; run `git push` manually when ready. ``, and continue to Step 11. `BASE_FRESH` `yes` or `unknown` → no drift question.
 
 **Push confirmation — one `AskUserQuestion` call.** When Step 10 needs a separate confirmation, ask the `git-push` question from `git-commit.md` before running the push. The user's `Approve` lets foundry's approval hook record a single-use token for this branch at this HEAD to the remote shown in the question. Second-longest idle window (measured up to 11 h). Put the `/compact` hint inside Q1 just before the final ask. The Boundary-2 contract already names every file Step 11 needs, and 5.5-family models may return reply text written before a tool call as an empty progress update.
 
@@ -113,7 +113,7 @@ Options: exactly these two labels.
 - **Approve** — this push, once. Use the option description `one push of this branch at this HEAD to this remote; token valid 15 minutes; up to eight pending approvals per scope`.
 - **Decline** — skip this push and cancel only a pending approval for this same question in this session.
 
-`PUSH_AUTH=skip` with `BASE_FRESH=no` → still print the drift line beside the skip message, so the manual push is not made blind.
+`PUSH_INTENT=skip` with `BASE_FRESH=no` → still print the drift line beside the skip message, so the manual push is not made blind.
 
 Q2 — `unset` intent only — after the final report: (a) **Open PR in browser** (`gh pr view <PR_NUMBER> --web`) · (b) **Skip**. Run the matching Step 3d post-PR block (`open` or `skip`) — never edit a block's value.
 
@@ -131,7 +131,7 @@ With a `WT_PUSH` path, the push after the Q1 `Approve` is exactly the span the q
 git -C <WT_PUSH> push <FORK_REMOTE> <HEAD_REF> # timeout: 30000
 ```
 
-**Run push** (`PUSH_AUTH=push-run`) — the guard covers a push that writes its remote and branch out, so the command carries the printed `$FORK_REMOTE` and `$HEAD_REF` as literal words, never as shell variables; the question named exactly this push:
+**Run push** (`PUSH_INTENT=push-run`) — the guard covers a push that writes its remote and branch out, so the command carries the printed `$FORK_REMOTE` and `$HEAD_REF` as literal words, never as shell variables; the question named exactly this push:
 
 ```bash
 git push <FORK_REMOTE> <HEAD_REF> # timeout: 30000
@@ -147,7 +147,7 @@ Any other spelling is refused by the guard. Unsubstituted `<…>` text is a redi
 
 An authorized push still stops on its own failures — never retried in a loop, never forced, never re-asked. The push guard and the absent `git push` allow rule are deliberate user safety controls: never weaken, bypass, or work around either, and never create, touch, or edit a guard's authorization file yourself.
 
-- **Blocked by a push guard on the run push** (`PUSH_AUTH=push-run`: the token expired, the session restarted, or HEAD is not on the line of the PR head the question named) → print the guard's reason verbatim and ask the **push confirmation** (Q1, `git-push`) once; on `Approve` push with plain `git push`, or the `git -C <WT_PUSH>` spelling when `WT_PUSH` is a path; any further guard refusal follows the next bullet. This is the only path where a `push-run` run asks about pushing at Step 10.
+- **Blocked by a push guard on the run push** (`PUSH_INTENT=push-run`: the token expired, the session restarted, or HEAD is not on the line of the PR head the question named) → print the guard's reason verbatim and ask the **push confirmation** (Q1, `git-push`) once; on `Approve` push with plain `git push`, or the `git -C <WT_PUSH>` spelling when `WT_PUSH` is a path; any further guard refusal follows the next bullet. This is the only path where a `push-run` run asks about pushing at Step 10.
 - **Blocked by a push guard** (a hook rejects the call and asks for the `git-push` question: no `Approve` on record, the token expired, or HEAD moved since the answer) → print the guard's reason verbatim, do not retry, record `blocked-guard`, and write the push command it refused — copied character for character, no paraphrase — with the Write tool, ending in a newline, to `$IMPL_DIR/push-unblock.txt`, so the user can run it from their own shell or approve a new `git-push` question in a later run. Continue to Step 11.
 - **Blocked by a denied permission** (the harness permission prompt for `git push` was refused) → do not retry, record `blocked-permission`, and write the exact push command that was denied (`git push`) with the Write tool, ending in a newline, to `$IMPL_DIR/push-unblock.txt`. Continue to Step 11.
 - **Rejected as non-fast-forward** (the PR branch moved on the remote) → no force and no retry. Print `! BLOCKED — Push rejected (non-fast-forward) — the PR branch moved; merge the remote branch, then push manually.`, record `rejected-non-ff`, and continue to Step 11.

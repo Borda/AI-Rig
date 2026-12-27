@@ -18,7 +18,7 @@ NOT for: interactive planning (use `/research:plan`); methodology review only (u
 <compaction>
 
 - Key boundaries: end of S2 — program.md written and confirmed; end of S3 — judge+refinement verdict settled.
-- Preserve through S5 in the conversation summary before J4 and before every compaction: original sweep arguments, GOAL, S2 program path, the entry transcript's `SWEEP_TOKEN` and S1's `SWEEP_ARGUMENTS_SHA256`. Never reconstruct them from session files, a contract or command output after J4. Missing evidence or disagreement → stop with `! BLOCKED — sweep invocation cannot be verified`.
+- Preserve through S5 in the conversation summary before J4 and before every compaction: original sweep arguments, GOAL, S2 program path, the entry transcript's `SWEEP_RUN_ID` and S1's `SWEEP_ARGUMENTS_SHA256`. Never reconstruct them from session files, a contract or command output after J4. Missing evidence or disagreement → stop with `! BLOCKED — sweep invocation cannot be verified`.
 - Mid-loop refresh: after each S3 fix-apply the contract is rewritten with refine-iter/no-fixes-iter/last-verdict (placed after fixes so the "fixes applied" claim is true) — a mid-loop compaction resumes at the current iteration instead of restarting REFINE_ITER=0.
 - Preserve at S3: judge verdict, JUDGE_REPORT path, program-path, GOAL.
 - Clear at sweep entry (stale prior run) and every terminal exit, including stops before S5.
@@ -30,7 +30,7 @@ NOT for: interactive planning (use `/research:plan`); methodology review only (u
 
 Before every terminal exit (completion, abort, blocked, unresolved stop, load/validation/tool failure, or a stop inside an inlined skill), execute the S5 exit cleanup block below before printing the final reply. This applies to every stop instruction in S1–S5 and the loaded plan, judge and run steps. Pausing for an answer or compaction is not a terminal exit: keep the active sweep state until it resumes or terminates.
 
-Before executing any loaded judge or run block or writing a sweep compaction contract, substitute this invocation's printed `SWEEP_TOKEN` for `<active-sweep-token>`. Every sweep contract's preserve field must include `sweep-token=<active-sweep-token>` with that literal value substituted, so a resumed sweep retains its invocation identity. Never derive that trusted substitution from a pre-existing sentinel; standalone judge/run leave the placeholder unset. The sentinel is only the equality check against the active invocation's token.
+Before executing any loaded judge or run block or writing a sweep compaction contract, substitute this invocation's printed `SWEEP_RUN_ID` for `<active-sweep-token>`. Every sweep contract's preserve field must include `sweep-token=<active-sweep-token>` with that literal value substituted, so a resumed sweep retains its invocation identity. Never derive that trusted substitution from a pre-existing sentinel; standalone judge/run leave the placeholder unset. The sentinel is only the equality check against the active invocation's token.
 
 ## Agent Resolution
 
@@ -53,10 +53,10 @@ TMPDIR="${TMPDIR:-/tmp}"
 if [ -x /usr/bin/cygpath ]; then TMPDIR=$(python -I "$PLUGIN_ROOT/bin/sweep_keep_path.py" --shell-temp "$TMPDIR") || exit $?; fi
 export TMPDIR
 [ "$_RESET_STATUS" -eq 0 ] || exit "$_RESET_STATUS"
-SWEEP_TOKEN=$(python -I "$PLUGIN_ROOT/bin/make_run_dir.py" sweep .experiments) || exit 1  # timeout: 5000
+SWEEP_RUN_ID=$(python -I "$PLUGIN_ROOT/bin/make_run_dir.py" sweep .experiments) || exit 1  # timeout: 5000
 # judge and run trust this token to recognise the sweep: without it they would replace its contract and ignore its arguments
-python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/sweep-active-token-${CSID}" "$SWEEP_TOKEN" || { echo "! BLOCKED — cannot store the sweep token"; exit 1; }
-echo "SWEEP_TOKEN=$SWEEP_TOKEN"
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/sweep-active-token-${CSID}" "$SWEEP_RUN_ID" || { echo "! BLOCKED — cannot store the sweep token"; exit 1; }
+echo "SWEEP_RUN_ID=$SWEEP_RUN_ID"
 python -I "$PLUGIN_ROOT/bin/resolve_shared.py" --persist research-shared --emit agent-resolution.md || exit 1  # timeout: 5000 — cold resolve; every later site (including the judge/run steps this skill runs inline) reads the research-shared sentinel
 ```
 

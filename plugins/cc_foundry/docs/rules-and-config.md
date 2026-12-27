@@ -116,6 +116,7 @@ Here are the review and evidence expectations in the shipped `rules/quality-gate
 | `enabledPlugins["bridge@borda-ai-rig"]` | Enables an installed bridge for Codex review only after explicit opt-in; skipped under `--approve` |
 | `advisorModel` | Promotes a project-pinned model globally only after explicit opt-in; preserves the global value under `--approve` |
 | `env.CLAUDE_CODE_ENABLE_TODO_TOOLS` | Re-enables the task tools (`TaskCreate`/`TaskList`/`TaskUpdate`/`TaskGet`), off by default |
+| `env.CLAUDE_CODE_ENABLE_DEPRECATED_ADVISOR` | Keeps the deprecated advisor tool after Claude Code turns it off (from January 5, 2027); needs Claude Code 2.1.353 or later. `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1` turns the advisor off entirely |
 
 Env defaults ship in `.claude-plugin/env-defaults.json` and merge per key with `settings_json.py` — a key already present in `~/.claude/settings.json` keeps the user's value, including a deliberate `"0"`. All setup JSON reads, probes and writes use Python; writes replace a complete temporary file atomically without a Write-tool prompt.
 

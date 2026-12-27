@@ -4,6 +4,8 @@ description: Evidence-first Claude Code and Codex plugins for Python, ML, and op
 
 # Borda's AI-Rig
 
+Practical agent workflows for Python developers who use Claude Code, Codex or OpenCode. Start with one plugin and [two install commands](#quick-install); add the open-source maintenance and ML research workflows when you need them.
+
 AI-Rig is a professional agent rig shaped by a decade of open-source contributions to Python and ML frameworks. It packages recurring Python, ML, and open-source work as explicit Claude Code and Codex workflows, and helps you establish scope before editing, preserve evidence across specialist handoffs, and review the result against measurable gates.
 
 A few terms you'll meet:
@@ -18,6 +20,28 @@ The maintainer runs the plugins daily in active development and maintenance, whi
 Ten packages serve three runtimes: eight marketplace plugins for Claude Code, five for Codex, and one npm plugin for OpenCode, with Codemap-py, bridge_CC-Codex, colab-session, and jobs-runner shared by Claude Code and Codex. Start with the smallest set that solves the task in front of you, then add more as you need them.
 
 ![AI-Rig: ten packages across the Claude Code, Codex and OpenCode runtimes (animated)](assets/images/rig-architecture.svg)
+
+## Quick install
+
+I'd start with `codemap-py`, the smallest of them: it has no setup skill, needs no account of its own and changes no global Claude settings. It answers structural questions about a Python project, such as which modules import the one you're about to change. Its dispatcher needs CPython `>=3.11,<3.15`.
+
+In Claude Code, register the marketplace once and install the plugin. On native Windows, use Claude Code 2.1.340 or newer and leave `disableWindowsBashCommandSplit` off.
+
+```bash
+claude plugin marketplace add Borda/AI-Rig
+claude plugin install codemap-py@borda-ai-rig
+```
+
+Start a fresh Claude session or run `/reload-plugins`, then index the project and ask one structural question, with a module of your own in place of `mypackage.auth`:
+
+```text
+/codemap-py:scan-codebase
+/codemap-py:query-code rdeps mypackage.auth
+```
+
+The answer lists the importers and carries a freshness and coverage block. If that block reports the index stale or absent, rescan before trusting the list.
+
+On another host, go to [Install for Codex](#install-for-codex) or the [OpenCode Rig guide](opencode-rig.md). For more Claude Code plugins, see [Install for Claude Code](#install-for-claude-code).
 
 ## Two answers you can check first
 
@@ -65,19 +89,15 @@ The package pages document every skill's arguments, prerequisites, outputs, stop
 
 ## Install for Claude Code
 
-Use a current Claude Code release with plugin support. Register the marketplace once, then install only the packages you need; the block below lists all eight, but one is a fine start:
+Use a current Claude Code release with plugin support. Begin with the [quick install](#quick-install): it registers the marketplace and installs `codemap-py`. To begin with a different plugin, run only its `claude plugin marketplace add` line, then the install command below.
+
+Add other plugins only when you need them, each with its own command:
 
 ```bash
-claude plugin marketplace add Borda/AI-Rig
-claude plugin install foundry@borda-ai-rig
-claude plugin install oss@borda-ai-rig
-claude plugin install develop@borda-ai-rig
-claude plugin install research@borda-ai-rig
-claude plugin install codemap-py@borda-ai-rig
-claude plugin install bridge@borda-ai-rig
-claude plugin install colab-session@borda-ai-rig
-claude plugin install jobs-runner@borda-ai-rig
+claude plugin install <name>@borda-ai-rig
 ```
+
+The eight names are `foundry`, `oss`, `develop`, `research`, `codemap-py`, `bridge`, `colab-session` and `jobs-runner`.
 
 Start a new session or run `/reload-plugins`. Then run setup for each installed plugin that ships rules:
 
@@ -109,20 +129,17 @@ Useful first commands:
 
 ## Install for Codex
 
-Use a current Codex release with plugin support:
+Use a current Codex release with plugin support. Register the marketplace once and install one plugin. I'd start with `codex-rig`, which works on its own:
 
 ```bash
 codex plugin marketplace add Borda/AI-Rig
 codex plugin add codex-rig@borda-ai-rig
-codex plugin add codemap-py@borda-ai-rig
-codex plugin add bridge@borda-ai-rig
-codex plugin add colab-session@borda-ai-rig
 codex plugin list
 ```
 
-Codemap-py is optional. Install it when Python structure is unresolved; skip it when the edit surface is already known. To pin reproducible marketplace bytes, add the marketplace with `--ref <release-tag>`.
+To pin reproducible marketplace bytes, add the marketplace with `--ref <release-tag>`.
 
-Try the investigation-to-review loop:
+Start a fresh Codex session, then try the investigation-to-review loop:
 
 ```text
 $codex-rig:agent-shims doctor
@@ -130,6 +147,15 @@ $codex-rig:investigate find the root cause of the failing test
 $codex-rig:implement apply the verified fix
 $codex-rig:code-review review the current diff
 ```
+
+Add another plugin only when you need it, then start a fresh session:
+
+| Plugin          | Add it when                                                                                     | Command                                       |
+| --------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `codemap-py`    | Unresolved Python structure is part of the task; skip it when the edit surface is already known | `codex plugin add codemap-py@borda-ai-rig`    |
+| `bridge`        | A task benefits from an independent Claude Code implementation, answer or review                | `codex plugin add bridge@borda-ai-rig`        |
+| `colab-session` | You need a GPU or TPU on Google Colab because this machine has no accelerator                   | `codex plugin add colab-session@borda-ai-rig` |
+| `jobs-runner`   | You want to run one bounded job on Modal, RunPod or Vast.ai                                     | `codex plugin add jobs-runner@borda-ai-rig`   |
 
 Quote `$codex-rig:...` and `$codemap-py:...` when passing an invocation through a shell so `$` is not expanded.
 

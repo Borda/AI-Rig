@@ -1,6 +1,6 @@
 <!-- file: audit-codex.md — consumers: oss skills/release/modes/audit.md (Phase 2a) -->
 
-`CODEX_AVAILABLE=1` with either `GH_AUTH=1` or `GH_AUTH=not-applicable` → run the run-path block once. It makes a fresh workspace directory per invocation and persists it to `release-codex-run-${CSID}`, reading it back before it prints any path; a `! BLOCKED` line means nothing was persisted: spawn no runner and report the Codex row as `⚠ not completed (run-dir-unsaved)`. The printed paths stay fixed for this invocation's continuation runners and ⏱ path (after a compaction, the `audit.md` Phase 2a reload block prints them again from that sentinel) and never collide with a runner left from an earlier run:
+`CODEX_AVAILABLE=1` with either `GH_STATE=1` or `GH_STATE=not-applicable` → run the run-path block once. It makes a fresh workspace directory per invocation and persists it to `release-codex-run-${CSID}`, reading it back before it prints any path; a `! BLOCKED` line means nothing was persisted: spawn no runner and report the Codex row as `⚠ not completed (run-dir-unsaved)`. The printed paths stay fixed for this invocation's continuation runners and ⏱ path (after a compaction, the `audit.md` Phase 2a reload block prints them again from that sentinel) and never collide with a runner left from an earlier run:
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT

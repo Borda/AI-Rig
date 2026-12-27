@@ -59,18 +59,18 @@ IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/research-plan-clean-args-${CSID}" 2>/
 # CLEAN_ARGS has flags and --keep "<items>" removed; sed pair still strips user's own
 # wrapping quotes — no flag parser touches those
 _STRIPPED=$(printf '%s\n' "$CLEAN_ARGS" | sed -E 's/^"(.*)"$/\1/; s/^'\''(.*)'\''$/\1/')  # timeout: 5000
-NONFLAG_TOKEN_COUNT=$(printf '%s\n' "$_STRIPPED" | tr ' ' '\n' | grep -v '^--' | grep -v '^$' | wc -l | tr -d ' ')  # timeout: 5000
+NONFLAG_ARG_COUNT=$(printf '%s\n' "$_STRIPPED" | tr ' ' '\n' | grep -v '^--' | grep -v '^$' | wc -l | tr -d ' ')  # timeout: 5000
 FILE_ARG=$(printf '%s\n' "$_STRIPPED" | tr ' ' '\n' | grep -v '^--' | grep -v '^$' | head -1)  # timeout: 5000
 SECOND_ARG=$(printf '%s\n' "$_STRIPPED" | tr ' ' '\n' | grep -v '^--' | grep -v '^$' | sed -n '2p')  # timeout: 5000
 printf '%s\n' "$FILE_ARG" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-plan-file-arg-${CSID}" - || exit $?  # stdin: a user token starting with - is never an option
-OUT_ARG=""; [ "$NONFLAG_TOKEN_COUNT" = "2" ] && case "$FILE_ARG" in *.py) [ -f "$FILE_ARG" ] && case "$SECOND_ARG" in *.md) OUT_ARG="$SECOND_ARG";; esac ;; esac
+OUT_ARG=""; [ "$NONFLAG_ARG_COUNT" = "2" ] && case "$FILE_ARG" in *.py) [ -f "$FILE_ARG" ] && case "$SECOND_ARG" in *.md) OUT_ARG="$SECOND_ARG";; esac ;; esac
 printf '%s\n' "$OUT_ARG" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/research-plan-out-arg-${CSID}" - || exit $?  # empty = no override, P-P2b defaults to program.md
-FILE_EXISTS=false; { [ "$NONFLAG_TOKEN_COUNT" = "1" ] || [ "$NONFLAG_TOKEN_COUNT" = "2" ]; } && case "$FILE_ARG" in *.py) [ -f "$FILE_ARG" ] && FILE_EXISTS=true ;; esac  # 3+ tokens are goal text: never test -f
-echo "NONFLAG_TOKEN_COUNT=$NONFLAG_TOKEN_COUNT FILE_ARG=$FILE_ARG FILE_EXISTS=$FILE_EXISTS OUT_ARG=$OUT_ARG"  # classification rules below read these values
+FILE_EXISTS=false; { [ "$NONFLAG_ARG_COUNT" = "1" ] || [ "$NONFLAG_ARG_COUNT" = "2" ]; } && case "$FILE_ARG" in *.py) [ -f "$FILE_ARG" ] && FILE_EXISTS=true ;; esac  # 3+ tokens are goal text: never test -f
+echo "NONFLAG_ARG_COUNT=$NONFLAG_ARG_COUNT FILE_ARG=$FILE_ARG FILE_EXISTS=$FILE_EXISTS OUT_ARG=$OUT_ARG"  # classification rules below read these values
 ```
 
-1. `NONFLAG_TOKEN_COUNT == 1` AND `FILE_ARG` matches `*.py` AND `test -f "$FILE_ARG"` succeeds → **file path**, default output (`program.md`). Enter profiling flow.
-2. `NONFLAG_TOKEN_COUNT == 2` AND `FILE_ARG` matches `*.py` AND `test -f "$FILE_ARG"` succeeds AND second token matches `*.md` → **file path**, output path = second token (persisted above as `OUT_ARG`). Enter profiling flow.
+1. `NONFLAG_ARG_COUNT == 1` AND `FILE_ARG` matches `*.py` AND `test -f "$FILE_ARG"` succeeds → **file path**, default output (`program.md`). Enter profiling flow.
+2. `NONFLAG_ARG_COUNT == 2` AND `FILE_ARG` matches `*.py` AND `test -f "$FILE_ARG"` succeeds AND second token matches `*.md` → **file path**, output path = second token (persisted above as `OUT_ARG`). Enter profiling flow.
 3. Otherwise (non-Python file, 3+ tokens, first token not on disk, or 2-token where second isn't `.md`) → **goal string**. Use `$_STRIPPED` (minus flags — not raw `$ARGUMENTS`) as `<goal>`. Skip to Step P-P1.
 
 **Profiling flow** (file path detected):

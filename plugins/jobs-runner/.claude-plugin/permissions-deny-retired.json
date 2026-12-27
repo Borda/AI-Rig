@@ -1,0 +1,6 @@
+[
+  "Bash(uvx * modal run:*)",
+  "Bash(uvx * modal deploy:*)",
+  "Bash(uvx * modal shell:*)",
+  "Bash(uvx * vastai create instance:*)"
+]

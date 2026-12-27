@@ -97,8 +97,8 @@ Slow work runs side by side. Phase headings below name the work; this list fixes
 7. **Triage**: one question, once the report is on disk.
 
 - Consume an agent's result only after its own completion notification carries its envelope. An `agent_watch.py` `done` row for an agent that has not notified yet is still running: a file may be half written.
-- `GH_AUTH=0` in the preflight → spawn nothing. Run the data-gathering block alone; it reports `audit-rc: 2` and the verdict is `BLOCKED`. Follow the **Final HEAD check** before replying.
-- `GH_AUTH=not-applicable` in the preflight → continue the fan-out using local evidence. In the gather prompt, replace GitHub PR discovery, association and body reads with classification from the pinned range's Git commits and diffs. Keep the off-branch subtraction, Truth check and waiver gate. In Phases 5–6, keep the changelog audit and use Git authors/coauthors for contributors with GitHub enrichment marked not applicable.
+- `GH_STATE=0` in the preflight → spawn nothing. Run the data-gathering block alone; it reports `audit-rc: 2` and the verdict is `BLOCKED`. Follow the **Final HEAD check** before replying.
+- `GH_STATE=not-applicable` in the preflight → continue the fan-out using local evidence. In the gather prompt, replace GitHub PR discovery, association and body reads with classification from the pinned range's Git commits and diffs. Keep the off-branch subtraction, Truth check and waiver gate. In Phases 5–6, keep the changelog audit and use Git authors/coauthors for contributors with GitHub enrichment marked not applicable.
 - The run stops early (waiver gate aborted, gather failed, or the data-gathering block reported `audit-rc: 2` after a passing preflight) → spawn no further agents or waves. If the Codex runner is still outstanding, `SendMessage` its current name (`codex-audit-waves` or `codex-audit-waves-<next_wave>`) to stop after its current wave. A send resumes a runner that already notified, so only message an outstanding runner. A host without `SendMessage` still joins the runner. For every early stop, follow **Join before the verdict**: wait for every spawned agent, including the current Codex runner, to notify completion or reach its documented timeout. Then `close` an audit on its own, run the **Final HEAD check** and report the early-stop verdict; no triage.
 
 **Pinned-head check** — commit lists, changed-file and dependency diffs, and the Codex partition use the pinned range. Python deprecation markers, scheduled-symbol definitions and the Codex source reads use `END_SHA`. Gather's classification and truth check also consult live HEAD. Checkout reads include working-tree status, version declarations, code signals, docs and Unreleased leftovers, changelog audit and removal schedule, and the CVE scan's dependency manifests and lockfiles. The CVE scan uses the pinned dependency diff only to classify changes. Upstream review, CI, issues and PR checks use current reports and service state. The block warns if HEAD differs from `END_SHA` or if the range sentinel is missing. Its result has no effect on the verdict, the pinned range or whether the run continues.
@@ -310,26 +310,26 @@ Checklist checks above (version/docs/CVE/deprecation) are static and can't catch
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
-GH_AUTH=0
+GH_STATE=0
 if REMOTES=$(git remote 2>/dev/null) && [ -z "$REMOTES" ]; then
-    GH_AUTH=not-applicable
+    GH_STATE=not-applicable
 elif gh auth status >/dev/null 2>&1; then  # timeout: 15000
-    GH_AUTH=1
+    GH_STATE=1
 fi
 CODEX_STATUS=$(python -I "$PLUGIN_ROOT/bin/check_bridge.py" --status 2>/dev/null || echo "absent")  # timeout: 5000
 _CR=$'\r'; CODEX_STATUS=${CODEX_STATUS%$_CR}  # native Windows Python ends the line with CR, which command substitution keeps
 if [ "$CODEX_STATUS" = "available" ]; then CODEX_AVAILABLE=1; echo "bridge@borda-ai-rig available"; else CODEX_AVAILABLE=0; echo "⚠ bridge@borda-ai-rig is ${CODEX_STATUS} — skipping adversarial audit pass"; fi
-echo "GH_AUTH=$GH_AUTH CODEX_AVAILABLE=$CODEX_AVAILABLE"
+echo "GH_STATE=$GH_STATE CODEX_AVAILABLE=$CODEX_AVAILABLE"
 IFS= read -r SKILL_DIR < "${TMPDIR:-/tmp}/release-setup-${CSID}/SKILL_DIR" 2>/dev/null || SKILL_DIR=""
 # Codex procedure loads only when the pass can run; if, not &&: block exits 0 when it skips
-if [ "$CODEX_AVAILABLE" = 1 ] && [ "$GH_AUTH" != 0 ]; then python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$SKILL_DIR/modes/audit-codex.md"; fi  # timeout: 5000
+if [ "$CODEX_AVAILABLE" = 1 ] && [ "$GH_STATE" != 0 ]; then python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$SKILL_DIR/modes/audit-codex.md"; fi  # timeout: 5000
 ```
 
 > loads: modes/audit-codex.md
 
 `CODEX_AVAILABLE=0` → skip this phase entirely, no finding added.
 
-`CODEX_AVAILABLE=1` with either `GH_AUTH=1` or `GH_AUTH=not-applicable` → the block above has just printed `modes/audit-codex.md` (run-path block, partition brief, runner spawn, runner-result handling, Provider stop record, findings merge): follow it. `GH_AUTH=0` prints nothing and spawns nothing (Execution order).
+`CODEX_AVAILABLE=1` with either `GH_STATE=1` or `GH_STATE=not-applicable` → the block above has just printed `modes/audit-codex.md` (run-path block, partition brief, runner spawn, runner-result handling, Provider stop record, findings merge): follow it. `GH_STATE=0` prints nothing and spawns nothing (Execution order).
 
 The procedure left context before the join (a compaction) → what to run depends on whether this invocation already spawned a Codex wave runner:
 

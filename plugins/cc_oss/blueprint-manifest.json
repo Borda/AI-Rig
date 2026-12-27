@@ -1571,6 +1571,10 @@
       "kind": "command",
       "src": "skills/release/modes/delegation-strategy.md:44"
     },
+    "2bc0e09d2f967845fcdec2fbb32a3492403536037cd44ad986d5c52d05bbbf31": {
+      "kind": "command",
+      "src": "skills/release/modes/audit.md:310"
+    },
     "2c0db93e6385c976c850ce28365c7b994e0c83c56496f601e2c172a60d30dba8": {
       "kind": "block",
       "src": "skills/analyse/SKILL.md:68",
@@ -2259,6 +2263,10 @@
       "src": "skills/resolve/modes/dispatch-phase2.md:175",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n[ -f \"${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}\" ] && IFS= read -r IMPL_DIR < \"${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}\" || IMPL_DIR=\"\"\n[ -n \"$IMPL_DIR\" ] || { echo \"! BLOCKED \u2014 IMPL_DIR sentinel missing; prelude never ran\"; exit 1; }\n_GROUPS=\"$IMPL_DIR/phase2-groups.tsv\"\n[ -s \"$_GROUPS\" ] || { echo \"! BLOCKED \u2014 $_GROUPS missing; create it once with the Write tool (tag<TAB>link<TAB>item ids, one row per link) before the first spawn\"; exit 1; }\nawk -F'\\t' '{sub(/\\r$/, \"\")} NF != 3 || $1 !~ /^[a-z0-9-]+$/ || $2 !~ /^[1-9][0-9]*$/ || $3 !~ /^[0-9]+( [0-9]+)*$/ {bad = 1} END {exit bad}' \"$_GROUPS\" || { echo \"! BLOCKED \u2014 $_GROUPS has a malformed row; want tag<TAB>link<TAB>space-separated item ids\"; exit 1; }\n\n_GROUPS_ERR=$(awk -F'\\t' '{sub(/\\r$/, \"\")} seen[$1 FS $2]++ {e = \"group \" $1 \" link \" $2 \" is listed twice\"; exit} {n[$1]++; if ($2 + 0 > m[$1]) m[$1] = $2 + 0; c = split($3, ids, \" \"); for (i = 1; i <= c; i++) if (item[ids[i]]++) {e = \"item \" ids[i] \" sits in two rows\"; exit}} END {if (e == \"\") for (t in n) if (n[t] != m[t]) {e = \"group \" t \" skips a link number (want links 1..\" m[t] \", each once)\"; break}; if (e != \"\") print e}' \"$_GROUPS\")\n[ -z \"$_GROUPS_ERR\" ] || { echo \"! BLOCKED \u2014 $_GROUPS: $_GROUPS_ERR; rewrite it with the Write tool before any spawn \u2014 one row per (tag, link), links 1..K per tag, each item in one row\"; exit 1; }\n\n[ -s \"$IMPL_DIR/phase2-base-sha\" ] || git rev-parse HEAD 2>/dev/null | python -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"$IMPL_DIR/phase2-base-sha\" -;\nIFS= read -r _BASE_SHA < \"$IMPL_DIR/phase2-base-sha\" 2>/dev/null || _BASE_SHA=\"\"\ncase \"$_BASE_SHA\" in ''|*[!0-9a-f]*) echo \"! BLOCKED \u2014 phase2-base-sha missing or invalid; Phase 2 worktrees cannot be pinned\"; exit 1 ;; esac\n_SPAWN_NOW=\"$IMPL_DIR/phase2-spawn-now.txt\"\n[ -s \"$_SPAWN_NOW\" ] || { echo \"! BLOCKED \u2014 $_SPAWN_NOW missing; create it with the Write tool (this spawn's group tags, space-separated) before running this block\"; exit 1; }\n_GROUP_TAGS=$(tr '\\r\\n\\t' '   ' < \"$_SPAWN_NOW\")\n\nmv \"$_SPAWN_NOW\" \"$_SPAWN_NOW.done\"\ncase \"$_GROUP_TAGS\" in\n    *[!a-z0-9\\ -]*) echo \"! BLOCKED \u2014 $_SPAWN_NOW holds an invalid group tag; take tags from phase2-groups.tsv\"; exit 1 ;;\n    *[a-z0-9]*) ;;\n    *) echo \"! BLOCKED \u2014 $_SPAWN_NOW names no group tag\"; exit 1 ;;\nesac\n\n_SPAWNED=\"$IMPL_DIR/phase2-spawned.tsv\"\n\nfor _TAG in $(printf '%s\\n' \"$_GROUP_TAGS\"); do\n    awk -F'\\t' -v t=\"$_TAG\" '$1 == t {f = 1} END {exit !f}' \"$_GROUPS\" || { echo \"! BLOCKED \u2014 group tag $_TAG not in phase2-groups.tsv; take tags from that file, never re-derive them\"; exit 1; }\n    _CHAIN=\"$IMPL_DIR/chain-${_TAG}.tsv\"\n    _LINK=1; _BASE=\"$_BASE_SHA\"\n    [ -s \"$_CHAIN\" ] && _LINK=$(( $(wc -l < \"$_CHAIN\") + 1 )) && _BASE=$(tail -n 1 \"$_CHAIN\" | cut -f2)\n    _ITEMS=$(awk -F'\\t' -v t=\"$_TAG\" -v k=\"$_LINK\" '{sub(/\\r$/, \"\")} $1 == t && $2 == k {print $3}' \"$_GROUPS\")\n    _ENVELOPE=\"$IMPL_DIR/phase2-envelope-${_TAG}.json\"\n    [ \"$_LINK\" -le 1 ] || _ENVELOPE=\"$IMPL_DIR/phase2-envelope-${_TAG}.link${_LINK}.json\"\n    if [ \"$_BASE\" = end ]; then echo \"\u26a0 $_TAG: lineage ended at link $((_LINK - 1)) \u2014 spawn nothing; its remaining items stay pending\"\n    elif [ -z \"$_ITEMS\" ]; then echo \"\u2713 $_TAG: all $((_LINK - 1)) link(s) recorded \u2014 spawn nothing\"\n    elif awk -F'\\t' -v t=\"$_TAG\" -v k=\"$_LINK\" '{sub(/\\r$/, \"\")} $1 == t && $2 == k {f = 1} END {exit !f}' \"$_SPAWNED\" 2>/dev/null; then\n\n        _WATCH=\"$IMPL_DIR/agent-watch-impl-${_TAG}.link${_LINK}.tsv\"\n        _AGENT=\"impl-$_TAG\"\n        [ \"$_LINK\" -le 1 ] || _AGENT=\"impl-${_TAG}-link${_LINK}\"\n        if [ -s \"$_ENVELOPE\" ]; then echo \"\u23f3 $_TAG link $_LINK: envelope persisted, fences not run \u2014 run both envelope fences; spawn nothing\"\n        elif cat \"$IMPL_DIR/agent-watch-impl.tsv\" \"$_WATCH\" 2>/dev/null | awk -F'\\t' -v a=\"$_AGENT\" '{sub(/\\r$/, \"\")} $1 == a {f = 1} END {exit !f}'; then\n            echo \"\u23f3 $_TAG link $_LINK: spawned, no envelope persisted yet \u2014 run agent_watch.py: pending \u2192 wait for its notification, timed_out \u2192 mark it \u23f1; spawn nothing\"\n        else\n            printf '%s\\t%s\\t0\\n' \"$_AGENT\" \"$_ENVELOPE\" | python -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"$_WATCH\" - || { echo \"! BLOCKED \u2014 cannot record the timed-out watch row\"; exit 1; }\n            echo \"\u26a0 $_TAG link $_LINK: recorded but no watch row \u2014 never launched (compaction before its Agent call) or its wave's watch file was rewritten; armed as timed out in $_WATCH \u2014 mark it \u23f1 and do not wait: its items stay pending for the Step 8 straggler gate; spawn nothing\"\n        fi\n    else\n        printf '%s\\t%s\\n' \"$_TAG\" \"$_LINK\" >> \"$_SPAWNED\";\n        echo \"\u2192 spawn $_TAG link $_LINK base $_BASE items $_ITEMS\"\n    fi\ndone"
     },
+    "3fa5ededfafaca6d8ac5a7fb4ade3a92829f63756629a98db8ff8c945e9407c7": {
+      "kind": "command",
+      "src": "skills/resolve/modes/push.md:33"
+    },
     "3fb4f8778596d3f33581405cfa00edcdc2d286f7c7e87aba6add8427368c0a82": {
       "kind": "command",
       "src": "skills/resolve/modes/dispatch-phase2.md:175"
@@ -2887,6 +2895,11 @@
     "5008c49d05522b45999f6809b089c71ce3d68d124c06c4c74cfeaddeefe1f557": {
       "kind": "command",
       "src": "skills/review/modes/preflight.md:30"
+    },
+    "500c5340451a977f2fcd92f5c41eb36f0c2965ea020dd87a4a08fcc0f074c697": {
+      "kind": "block",
+      "src": "skills/release/modes/audit.md:310",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nGH_STATE=0\nif REMOTES=$(git remote 2>/dev/null) && [ -z \"$REMOTES\" ]; then\n    GH_STATE=not-applicable\nelif gh auth status >/dev/null 2>&1; then\n    GH_STATE=1\nfi\nCODEX_STATUS=$(python -I \"$PLUGIN_ROOT/bin/check_bridge.py\" --status 2>/dev/null || echo \"absent\")\n_CR=$'\\r'; CODEX_STATUS=${CODEX_STATUS%$_CR}\nif [ \"$CODEX_STATUS\" = \"available\" ]; then CODEX_AVAILABLE=1; echo \"bridge@borda-ai-rig available\"; else CODEX_AVAILABLE=0; echo \"\u26a0 bridge@borda-ai-rig is ${CODEX_STATUS} \u2014 skipping adversarial audit pass\"; fi\necho \"GH_STATE=$GH_STATE CODEX_AVAILABLE=$CODEX_AVAILABLE\"\nIFS= read -r SKILL_DIR < \"${TMPDIR:-/tmp}/release-setup-${CSID}/SKILL_DIR\" 2>/dev/null || SKILL_DIR=\"\"\n\nif [ \"$CODEX_AVAILABLE\" = 1 ] && [ \"$GH_STATE\" != 0 ]; then python -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$SKILL_DIR/modes/audit-codex.md\"; fi"
     },
     "500f0c2e92a5aa1d1b35b39cadc80d3b6905f62ae4b61ee2916e46fab26c6357": {
       "kind": "block",
@@ -3574,6 +3587,10 @@
       "kind": "command",
       "src": "skills/resolve/modes/dispatch-prelude.md:123"
     },
+    "6351c440558ffdace91f30ec60b6a0c82e80e8e8be34e681cb2ea0753ffe6924": {
+      "kind": "command",
+      "src": "skills/resolve/modes/push.md:33"
+    },
     "6361927bc5b481ed3499ac14ae1fbfb735eb72f15f8c9a40d20804ab9b58cf99": {
       "kind": "command",
       "src": "skills/analyse/SKILL.md:329"
@@ -4181,10 +4198,6 @@
       "kind": "command",
       "src": "skills/release/modes/gather-changes.md:11"
     },
-    "71a814762db1d4caa1d6d5ce942c7cd43dca9d9aad6f67838b57ddb8aff48934": {
-      "kind": "command",
-      "src": "skills/resolve/modes/push.md:33"
-    },
     "71e42442e98c8b0cb0b95e4196baecbbd90842ace37b8f2dec4cdcd5d68197c4": {
       "kind": "command",
       "src": "skills/resolve/modes/preflight.md:80",
@@ -4298,10 +4311,6 @@
     "73b5e2477ab180e00e201dd73810d97f0d1dada7e42d4fa182e7b29550e0bddd": {
       "kind": "block",
       "src": "skills/resolve/modes/push.md:160"
-    },
-    "73bdf65bb6d05e3c2249a3d999a93c8f210aeeafee8c245945020d10cd004361": {
-      "kind": "command",
-      "src": "skills/release/modes/audit.md:310"
     },
     "73c59012e1870e531ecb460b6a67283e69415318b0179291022cca9ef82afd86": {
       "kind": "block",
@@ -4460,10 +4469,6 @@
       "kind": "block",
       "src": "skills/review/modes/codemap-context.md:243",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RUN_DIR < \"${TMPDIR:-/tmp}/oss-review-run-dir-${CSID}\" 2>/dev/null || RUN_DIR=\"\"\n[ -n \"$RUN_DIR\" ] || { echo \"! BLOCKED \u2014 run-dir sentinel empty; codemap state not recorded\"; exit 1; }\nIFS= read -r CLEAN_ARGS < \"${TMPDIR:-/tmp}/oss-review-pr-tag-${CSID}\" 2>/dev/null || CLEAN_ARGS=\"\"\nIFS= read -r CODEMAP_ENABLED 2>/dev/null < \"${TMPDIR:-/tmp}/review-codemap-enabled-${CSID}\" || CODEMAP_ENABLED=\"false\"\nIFS= read -r CODEMAP_CURRENCY 2>/dev/null < \"${TMPDIR:-/tmp}/review-codemap-currency-${CSID}\" || CODEMAP_CURRENCY=\"no_index\"\nIFS= read -r codemap_available < \"${TMPDIR:-/tmp}/oss-review-codemap-available-${CLEAN_ARGS}-${CSID}\" 2>/dev/null || codemap_available=\"false\"\nIFS= read -r IMPACT_LINE < \"${TMPDIR:-/tmp}/oss-review-impact-${CLEAN_ARGS}-${CSID}\" 2>/dev/null || IMPACT_LINE=\"FULL \u00b7 impact unknown: codemap unavailable\"\n_QA=false; _DOCS=false\ngrep -q '^### QA queries' \"$RUN_DIR/codemap-context.md\" 2>/dev/null && _QA=true\ngrep -q '^### Docs queries' \"$RUN_DIR/codemap-context.md\" 2>/dev/null && _DOCS=true\njq -bcn --arg enabled \"$CODEMAP_ENABLED\" --arg currency \"$CODEMAP_CURRENCY\" --arg available \"$codemap_available\" --arg impact \"$IMPACT_LINE\" --argjson qa \"$_QA\" --argjson docs \"$_DOCS\" '{enabled: ($enabled == \"true\"), currency: $currency, available: ($available == \"true\"), impact_tier: ($impact | split(\" \") | .[0]), impact: $impact, supplement_qa: $qa, supplement_docs: $docs}' |\n    python -I \"$PLUGIN_ROOT/bin/run_record.py\" set --run-dir \"$RUN_DIR\" --decision codemap-context --step codemap-context --value-stdin || exit $?"
-    },
-    "7750c856283f0e5825d23d5dfb3ace18764f0e229b6adf30743de14f3b7e454f": {
-      "kind": "command",
-      "src": "skills/resolve/modes/push.md:33"
     },
     "7765fc2ca29d74bf5053015945ae3eafaab3b2bd7c1a52029e0e9b5adbab6b4c": {
       "kind": "command",
@@ -4708,6 +4713,10 @@
       "kind": "command",
       "src": "skills/review/modes/agent-launch.md:17"
     },
+    "7e28882b142fa5b3d314a301e7aeddccf5182318af1b55e11ba04b4e3d80b407": {
+      "kind": "command",
+      "src": "skills/release/modes/audit.md:310"
+    },
     "7e52e4761170a0e940c168be980a9c85ddc616172783cabb9e00fb50c781a13e": {
       "kind": "command",
       "src": "skills/resolve/modes/lint-qa-gate.md:171"
@@ -4876,6 +4885,10 @@
     "83a777b4f9685fe764ef76d8bc714ad4a78a7f327c056b65c97b9c825316bd87": {
       "kind": "command",
       "src": "skills/release/modes/audit.md:185"
+    },
+    "83ea56cec25365c42b7956cd83f7438a87bfdde54c14c9c3847ddda139f84f1d": {
+      "kind": "command",
+      "src": "skills/release/modes/audit.md:310"
     },
     "83ea9f28463276b16fbed7e658540ba0e5d967341ba581ecbddd959c20c37261": {
       "kind": "command",
@@ -5483,6 +5496,10 @@
     "92cae81c16104b1df84fec00952a05d87f26af9e13018e592623967773b2e089": {
       "kind": "command",
       "src": "agents/shepherd.md:56"
+    },
+    "92e238b9629288f44f07664782aaf06849e0ed126236c70546664a0c3aa1b028": {
+      "kind": "command",
+      "src": "skills/release/modes/audit.md:310"
     },
     "92e7cdd6d54b215f57b898f9d24737d6af12bf3e0088066bd5403883caa2076a": {
       "kind": "command",
@@ -7084,11 +7101,6 @@
       "kind": "command",
       "src": "skills/resolve/modes/exec-approval.md:202"
     },
-    "be179e135c0824d830643724db5a71a38ed204fcd3a12e3492deeea717f0c39f": {
-      "kind": "block",
-      "src": "skills/release/modes/audit.md:310",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nGH_AUTH=0\nif REMOTES=$(git remote 2>/dev/null) && [ -z \"$REMOTES\" ]; then\n    GH_AUTH=not-applicable\nelif gh auth status >/dev/null 2>&1; then\n    GH_AUTH=1\nfi\nCODEX_STATUS=$(python -I \"$PLUGIN_ROOT/bin/check_bridge.py\" --status 2>/dev/null || echo \"absent\")\n_CR=$'\\r'; CODEX_STATUS=${CODEX_STATUS%$_CR}\nif [ \"$CODEX_STATUS\" = \"available\" ]; then CODEX_AVAILABLE=1; echo \"bridge@borda-ai-rig available\"; else CODEX_AVAILABLE=0; echo \"\u26a0 bridge@borda-ai-rig is ${CODEX_STATUS} \u2014 skipping adversarial audit pass\"; fi\necho \"GH_AUTH=$GH_AUTH CODEX_AVAILABLE=$CODEX_AVAILABLE\"\nIFS= read -r SKILL_DIR < \"${TMPDIR:-/tmp}/release-setup-${CSID}/SKILL_DIR\" 2>/dev/null || SKILL_DIR=\"\"\n\nif [ \"$CODEX_AVAILABLE\" = 1 ] && [ \"$GH_AUTH\" != 0 ]; then python -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$SKILL_DIR/modes/audit-codex.md\"; fi"
-    },
     "be26f0cc8d3d2a05a2a5bb9f522d9f5c2e474995350778b0c16f7ae7fb71ce1c": {
       "kind": "command",
       "src": "skills/release/SKILL.md:222"
@@ -8088,10 +8100,6 @@
       "kind": "command",
       "src": "skills/review/modes/scope-context.md:17"
     },
-    "d86d4f0810ea5792b46ddc9c752224965bddb3e74cdac2227ef1d7bd7ad5610c": {
-      "kind": "command",
-      "src": "skills/release/modes/audit.md:310"
-    },
     "d872ff3be98b2ec2aefb5e7e1c7786ba77d831faa2cc5004c5acf5ab591dd05f": {
       "kind": "command",
       "src": "skills/analyse/modes/vitality.md:94"
@@ -8337,10 +8345,6 @@
       "kind": "block",
       "src": "skills/release/SKILL.md:164",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\n_OSS_RELEASE=\"$PLUGIN_ROOT/skills/release\"\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$_OSS_RELEASE/modes/delegation-strategy.md\""
-    },
-    "dd50598775e953dab3081eb8ba82df1923fb3c255cd9ccd4ae805463beccb204": {
-      "kind": "command",
-      "src": "skills/release/modes/audit.md:310"
     },
     "dd8bded4038121f7a65989bd043a866bdf9e7bb12f0af075345b374c0098fcbd": {
       "kind": "command",
@@ -8896,10 +8900,6 @@
     "edafc5e76470ce0109d4706b686295a57d00afd3cb6b9bf47fc96bf38159051a": {
       "kind": "command",
       "src": "skills/review/modes/preflight.md:30"
-    },
-    "edd965295a1a52a537bff9958d73bf14bdcf9d5801419a6bb33c42e7b49600dc": {
-      "kind": "command",
-      "src": "skills/release/modes/audit.md:310"
     },
     "ee26cbaf666ecca131ad3848b8dcd0b15fb7ad9126806bf587a72db52d1dd1a7": {
       "kind": "command",
@@ -9501,6 +9501,6 @@
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\n_OSS_RELEASE=\"$PLUGIN_ROOT/skills/release\"\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$_OSS_RELEASE/modes/changelog-contributors.md\""
     }
   },
-  "plugin": "cc_oss@0.77.0",
+  "plugin": "cc_oss@0.77.1",
   "schema": 2
 }

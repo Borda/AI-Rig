@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.42.4
+
+- **`/research:plan` and `/research:sweep` no longer lose a step to the secret guard**: with `jobs-runner` or `colab-session` installed, their argument parsing and sweep start were refused as printing a credential, because status values had credential-like names.
+
 ## 0.42.3
 
 - **One progress table for the whole review loop**: when a review loop continues in a linked run, the table now shows every round since the first one, numbered through, instead of starting again at round 1. Repeats of problems from earlier runs are counted as old, so a loop that keeps finding the same weak spots is visible.

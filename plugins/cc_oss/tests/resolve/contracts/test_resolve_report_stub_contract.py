@@ -25,7 +25,7 @@ pytestmark = pytest.mark.skipif(_BASH is None or shutil.which("git") is None, re
 #: Line unique to each shipped block the tests run.
 _STEP_9_MARK = '--step "Step 9 — lint and QA gate started"'
 _SUITE_SKIP = "--phase skip"
-_STEP_10_MARK = '--step "Step 10 — push step reached (push intent $PUSH_AUTH)"'
+_STEP_10_MARK = '--step "Step 10 — push step reached (push intent $PUSH_INTENT)"'
 _STEP_11_MARK = '--step "Step 11 — final report being written (push status $PUSH_STATUS)"'
 _STEP_11_STATUS = 'resolve_report_stub.py" status --run-dir "$_RUN_DIR"'
 

@@ -335,6 +335,36 @@ const HEREDOC_OPENS = /<<-?[ \t]*(['"])([A-Za-z_]\w*)\1/g;
 const HEREDOC_ENDS = /^[ \t]*([A-Za-z_]\w*)(?=\)|$)/;
 const TEXT_PROGRAMS = new Set(["git", "gh", "cat", "tee"]);
 
+// A backslash at the end of a line joins it to the next one, so it is neither a word nor the end of a command. Left in,
+// it reads as the root of a drive on Windows. The line still ends where the shell ends it: before a carriage return,
+// after a `#` that could open a comment and in a quoted here-document. Where that is unsure the line ends, which only judges more on its own.
+const CONTINUATION = /(?<!\\)((?:\\\\)*)\\(\r?)$/;
+const COMMENT = /(?:^|[\s;&|()`])#/;
+
+function joinedLines(command) {
+  const lines = command.split("\n");
+  // The tags of the quoted here-documents that are still open, and the start of a command that goes on.
+  let tags = [];
+  let started = "";
+  let joined = "";
+  lines.forEach((line, at) => {
+    const newline = at < lines.length - 1 ? "\n" : "";
+    if (tags.length) {
+      if (HEREDOC_ENDS.exec(line)?.[1] === tags[0]) tags.shift();
+      joined += line + newline;
+      return;
+    }
+    const found = newline && CONTINUATION.exec(line);
+    const text = found ? line.slice(0, found.index) + found[1] : line;
+    started += text;
+    if (found && !found[2] && !COMMENT.test(line)) return;
+    tags = [...started.matchAll(HEREDOC_OPENS)].map((opener) => opener[2]);
+    joined += text === started ? text + newline : started + newline;
+    started = "";
+  });
+  return joined + started;
+}
+
 // A commit message or a comment body is text too. Double quotes count only when nothing in them is expanded. The line is
 // read once from left to right: a message counts after a `git` or `gh` that no separator has ended.
 const MESSAGE =
@@ -479,7 +509,7 @@ function commandReason(command, start) {
   const place = { ...start, entered: new Set(start.entered) };
   const outer = [];
   // Every second piece is the separator that ended the piece before it.
-  const pieces = withoutQuotedSeparators(withoutText(script)).split(/(&&|\|\||[;|\n&()`]|\$\()/);
+  const pieces = withoutQuotedSeparators(withoutText(joinedLines(script))).split(/(&&|\|\||[;|\n&()`]|\$\()/);
   for (let at = 0; at < pieces.length; at += 2) {
     const separator = pieces[at + 1];
     const reason = segmentReason(pieces[at], place);

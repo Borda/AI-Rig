@@ -917,7 +917,7 @@ def test_unparsable_removal_candidate_takes_precedence_and_retains_definition(tm
     ("relative", "fence", "marker"),
     [
         pytest.param("SKILL.md", "already-published release", "Mode: audit", id="published-release"),
-        pytest.param("modes/audit.md", "GH_AUTH=0\n", "GH_AUTH=not-applicable", id="auth-preflight"),
+        pytest.param("modes/audit.md", "GH_STATE=0\n", "GH_STATE=not-applicable", id="auth-preflight"),
     ],
 )
 def test_audit_preflight_bypasses_gh_without_remotes(tmp_path: Path, relative: str, fence: str, marker: str) -> None:
@@ -963,10 +963,10 @@ def test_codex_procedure_renders_only_when_pass_can_run(
         f"gh() {{ return {gh_status}; }}\n"
     )
 
-    completed = _run(stubs + _block("modes/audit.md", "GH_AUTH=0\n"), repo, state)
+    completed = _run(stubs + _block("modes/audit.md", "GH_STATE=0\n"), repo, state)
 
     assert completed.returncode == 0, completed.stderr
-    assert f"GH_AUTH={expected_auth} CODEX_AVAILABLE={int(bridge == 'available')}" in completed.stdout.splitlines()
+    assert f"GH_STATE={expected_auth} CODEX_AVAILABLE={int(bridge == 'available')}" in completed.stdout.splitlines()
     assert (_CODEX_PROCEDURE in completed.stdout) is rendered, completed.stdout
 
 

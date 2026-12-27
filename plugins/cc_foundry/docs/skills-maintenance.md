@@ -48,7 +48,7 @@ Setup touches your global Claude config, so here is exactly what it does:
   - The `Bash(gh api repos/*)`, `Bash(gh api graphql:*)` and `Bash(gh api search/*)` entries earlier foundry versions shipped (a settings allow applies before the write guard and the read lane, and those globs also matched writes, `--hostname <host>` and `-F key=@file`).
   - The broad `Bash(claude:*)`, `Bash(find:*)`, `Bash(node:*)`, `Bash(sed:*)` and `Bash(eval:*)` allow entries (`permissions-allow-retired.json`).
   - The retired deny entries (gh writes, local branch/tag deletion; `permissions-deny-retired.json`).
-- Merges shipped `env` defaults from `.claude-plugin/env-defaults.json` — currently `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`, without which Claude Code keeps the task tools disabled and every skill that mandates task tracking silently no-ops; existing values are never overwritten
+- Merges shipped `env` defaults from `.claude-plugin/env-defaults.json` — currently `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`, without which Claude Code keeps the task tools disabled and every skill that mandates task tracking silently no-ops, and `CLAUDE_CODE_ENABLE_DEPRECATED_ADVISOR=1`, which keeps the deprecated advisor tool after Claude Code turns it off; existing values are never overwritten
 - Copies `permissions-guide.md` to `.claude/` at a git repository root (only if absent — preserves project-local edits); skips this copy elsewhere and continues global setup
 - Symlinks all `plugins/cc_foundry/rules/*.md` into `~/.claude/rules/` as `foundry-<name>.md`, plus `TEAM_PROTOCOL.md` into `~/.claude/`.
   - On upgrade, auto-replaces stale foundry symlinks.

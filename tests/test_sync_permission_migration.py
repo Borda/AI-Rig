@@ -2,7 +2,7 @@
 
 Two migrations run against isolated settings: the allow merge removes each plugin's exact retired allow rules, and the
 Foundry deny merge removes the exact retired gh write deny entries (``permissions-deny-retired.json``), which would
-otherwise defeat its gh write guard's one-time approval. Other plugins merge denies additively.
+otherwise defeat its gh write guard's one-time approval. The other plugins tested here merge denies additively.
 """
 
 from __future__ import annotations
@@ -331,6 +331,19 @@ class TestShippedAllowRules:
         assert NEW_RULE not in rules
         assert OLD_RULE not in rules
         assert [rule for rule in rules if rule.endswith(":*)") and "*" in rule[:-3]] == []
+
+    def test_deny_rules_never_mix_wildcard_and_prefix_syntax(self) -> None:
+        """No shipped ``:*`` deny holds an earlier ``*``, which Claude Code would read literally and so deny nothing."""
+        sources = sorted((ROOT / "plugins").glob("*/.claude-plugin/permissions-deny.json"))
+        inert = [
+            (path.parents[1].name, rule)
+            for path in sources
+            for rule in json.loads(path.read_text(encoding="utf-8"))
+            if rule.endswith(":*)") and "*" in rule[:-3]
+        ]
+
+        assert sources
+        assert inert == []
 
     @pytest.mark.parametrize("plugin", TRIMMED_ALLOW_PLUGINS)
     def test_trimmed_siblings_omit_write_capable_allows(self, plugin: str) -> None:

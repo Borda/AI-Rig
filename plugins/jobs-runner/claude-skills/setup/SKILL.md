@@ -28,13 +28,13 @@ Any other `--<token>` than `--approve` → print `` ! Unknown flag(s): `--<token
 Do these three things and stop; the numbered steps below are for interactive setup only.
 
 - Run `jobs-runner init --status` and keep its output. Continue whatever it prints or returns.
-- Add both rule lists in one write:
+- Add both rule lists in one write; it also removes the exact deny rules an earlier version shipped in a form that blocked nothing (`permissions-deny-retired.json`):
 
 ```bash
-python -I "${CLAUDE_PLUGIN_ROOT}/bin/merge_settings_permissions.py" --allow "${CLAUDE_PLUGIN_ROOT}/.claude-plugin/permissions-allow.json" --deny "${CLAUDE_PLUGIN_ROOT}/.claude-plugin/permissions-deny.json"  # timeout: 15000
+python -I "${CLAUDE_PLUGIN_ROOT}/bin/merge_settings_permissions.py" --allow "${CLAUDE_PLUGIN_ROOT}/.claude-plugin/permissions-allow.json" --deny "${CLAUDE_PLUGIN_ROOT}/.claude-plugin/permissions-deny.json" --retire-deny-file "${CLAUDE_PLUGIN_ROOT}/.claude-plugin/permissions-deny-retired.json"  # timeout: 15000
 ```
 
-- Report in a few lines: each provider's state, a `WARN=` line unchanged, how many allow and deny rules were added, and `/jobs-runner:setup <provider>` for a provider that is not `ready`. A failed merge: show its message, and never create the settings file. The rules are user-wide and stay after the plugin is removed; renting still needs the approval question of `jobs-runner:run`.
+- Report in a few lines: each provider's state, a `WARN=` line unchanged, how many allow and deny rules were added and how many deny rules were retired, and `/jobs-runner:setup <provider>` for a provider that is not `ready`. A failed merge: show its message, and never create the settings file. The rules are user-wide and stay after the plugin is removed; renting still needs the approval question of `jobs-runner:run`.
 
 ## Interactive setup
 
@@ -51,7 +51,7 @@ python -I "${CLAUDE_PLUGIN_ROOT}/bin/merge_settings_permissions.py" --allow "${C
    - A RunPod key needs pod read and write, catalog and account read, and access in the GraphQL API section.
 6. Verify with `jobs-runner doctor <provider>`. Not `AUTH=ok` after two tries: report the `reason=` and stop. `ACCOUNT=unreadable` after `AUTH=ok`: the account could not be read, so no quote can pass. Run `doctor` once more; if it repeats, the key most likely lacks account read (RunPod) or user read (Vast.ai) permission: show that permission row of the table and stop.
 7. Permission rules are user-wide and stay after the plugin is removed, so ask once before adding any, naming both lists in the question. Allow rules: every helper subcommand except `cleanup`, which can stop any session's machine in bulk and so keeps its prompt (`stop` and `remove` only remove, never rent). Deny rules: no `modal run|deploy|shell`, `runpodctl pod create` or `runpodctl create`, or `vastai create instance` around the plugin, also through `uvx`; and no reading of `~/.modal.toml`, `~/.runpod/`, `~/.config/vastai/`, `~/.vast_api_key`, `~/.config/colab-cli/`, `~/.config/gcloud/`, any `.env` or any `kaggle.json`. Listing and stopping stay allowed.
-8. Add only what the user agreed to: allow with `python -I "${CLAUDE_PLUGIN_ROOT}/bin/merge_settings_permissions.py" --allow "${CLAUDE_PLUGIN_ROOT}/.claude-plugin/permissions-allow.json"`, deny with the same helper and `--deny "${CLAUDE_PLUGIN_ROOT}/.claude-plugin/permissions-deny.json"`. If the helper says the settings file is not found, ask the user whether to create it with `{}`, and on a yes create it and run the helper again.
+8. Add only what the user agreed to: allow with `python -I "${CLAUDE_PLUGIN_ROOT}/bin/merge_settings_permissions.py" --allow "${CLAUDE_PLUGIN_ROOT}/.claude-plugin/permissions-allow.json"`, deny with the same helper and `--deny "${CLAUDE_PLUGIN_ROOT}/.claude-plugin/permissions-deny.json" --retire-deny-file "${CLAUDE_PLUGIN_ROOT}/.claude-plugin/permissions-deny-retired.json"`, which also removes the exact broken deny rules an earlier version added. If the helper says the settings file is not found, ask the user whether to create it with `{}`, and on a yes create it and run the helper again.
 9. Advise a prepaid balance or a workspace spend limit on the provider: it is the last bound if every other control fails.
 
 ## Keys and secrets

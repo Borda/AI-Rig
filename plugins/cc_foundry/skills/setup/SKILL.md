@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Post-install setup for foundry plugin. Run once after installing on a new machine, or after a plugin version upgrade to sync settings and symlinks. Merges statusLine, permissions.allow, enabledPlugins, advisorModel, and env defaults (CLAUDE_CODE_ENABLE_TODO_TOOLS) into ~/.claude/settings.json; symlinks rules and TEAM_PROTOCOL.md into ~/.claude/; offers the shipped CLAUDE.md while preserving existing user content by default; purges orphaned plugin cache versions.
+description: Post-install setup for foundry plugin. Run once after installing on a new machine, or after a plugin version upgrade to sync settings and symlinks. Merges statusLine, permissions.allow, enabledPlugins, advisorModel, and env defaults (CLAUDE_CODE_ENABLE_TODO_TOOLS, CLAUDE_CODE_ENABLE_DEPRECATED_ADVISOR) into ~/.claude/settings.json; symlinks rules and TEAM_PROTOCOL.md into ~/.claude/; offers the shipped CLAUDE.md while preserving existing user content by default; purges orphaned plugin cache versions.
 argument-hint: '[--approve]'
 allowed-tools: Read, Write, Bash, AskUserQuestion
 effort: low
@@ -234,7 +234,7 @@ python -I "$PLUGIN_ROOT/bin/settings_json.py" enable-plugin ~/.claude/settings.j
 
 Writeback happens in-bash above (`settings_json.py` atomic rename).
 
-Then merge `$PLUGIN_ROOT/.claude-plugin/env-defaults.json` into the `env` object in `~/.claude/settings.json`. Claude Code ships task tools (`TaskCreate`/`TaskList`/`TaskUpdate`/`TaskGet`) **disabled** unless `CLAUDE_CODE_ENABLE_TODO_TOOLS` is set, so without this key every skill mandating task tracking silently no-ops outside a project that sets the var itself. The merge runs first in the single block under Step 8 below, after any bridge decision above; a failed merge stops that block before the advisor read. Writeback happens in-bash (`settings_json.py` atomic rename). Report: `  env: N default(s) added (M already set)`. Existing values never overwritten — a key already present keeps user's value, including a deliberate `"0"`.
+Then merge `$PLUGIN_ROOT/.claude-plugin/env-defaults.json` into the `env` object in `~/.claude/settings.json`. Claude Code ships task tools (`TaskCreate`/`TaskList`/`TaskUpdate`/`TaskGet`) **disabled** unless `CLAUDE_CODE_ENABLE_TODO_TOOLS` is set, so without this key every skill mandating task tracking silently no-ops outside a project that sets the var itself. It also retires the advisor tool from January 5, 2027; `CLAUDE_CODE_ENABLE_DEPRECATED_ADVISOR=1` (Claude Code ≥ 2.1.353) keeps it for the redesign consultation of the review loop. The merge runs first in the single block under Step 8 below, after any bridge decision above; a failed merge stops that block before the advisor read. Writeback happens in-bash (`settings_json.py` atomic rename). Report: `  env: N default(s) added (M already set)`. Existing values never overwritten — a key already present keeps user's value, including a deliberate `"0"`.
 
 ## Step 8: Merge advisorModel (from project settings)
 
