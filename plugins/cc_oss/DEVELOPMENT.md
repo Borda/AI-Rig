@@ -408,6 +408,7 @@ These helpers are installed workflow support and maintainer surfaces, not additi
 | `check_oss_pr_signals.py` | Collect read-only OSS signals from a pull-request diff; secret matches print `path:line: kind` only, never the value, and a `--latest-tag` starting with `-` exits 1. |
 | `gh_batch_query.py` | Batch per-item GitHub lookups into a few GraphQL requests. More below. |
 | `fetch_pr_intel.py` | Fetch a PR's conversation comments, reviews, inline comments (with resolved-thread flag), commits and linked issues into one deduplicated `pr-intel-raw.jsonl`; `/oss:resolve` Step 3b reads it instead of running the fetch commands through a model. |
+| `build_review_payload.py` | Turn the `--reply` draft of `/oss:review` or `/oss:analyse` (PR) into one GitHub review: findings on diff lines become inline comments while the PR head is the commit the report names, the rest a list in the review body. |
 | `classify_breaking.py` | Label changed public symbols as Breaking or internal. |
 | `classify_pr_scope.py` | Classify a pull request as CHORE, FIX, REFACTOR, FEATURE, or MIXED. |
 | `codemap_batch.py` | Run the per-module codemap supplement queries of `/oss:review`. More below. |

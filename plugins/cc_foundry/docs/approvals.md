@@ -19,6 +19,7 @@ Foundry alone ships the git/gh guards, approval records and one-time tokens. Eac
 ### Inspection limits
 
 - Commands naming git or gh that cannot be inspected within the parser's size, nesting or time bounds ask for permission. This includes lexer failures and dynamically built command words.
+- A command naming neither also asks when its program word cannot be read, as in `${x:=ls} -l`.
 - Readable force pushes are blocked; the accepted limit is a slow-host branch-substitution inspection deadline that can downgrade that block to an ask.
 - Alias-of-config inspection uses the same bounds.
 - `gh config set` requires approval, and browser/watch flags are excluded from automatic read approval.
@@ -77,6 +78,7 @@ Token handling:
 Checking and spending:
 
 - `commit-guard.js` checks your transcript answer and spends one matching token.
+- Only the session in which you gave a single-use approval, push or `gh`, can spend it; a fork of that session or any other session has to ask you again.
 - A push with no remote operand must resolve to the configured remote in the question.
 - If one call gets delivered twice, replay uses the same claim across the one-off and run scopes.
 - Only one of two parallel calls can spend a given token, and spawned agents cannot spend it.
@@ -105,7 +107,7 @@ Exceptions and cleanup:
   - Every other rule above still holds.
   - A run approval may name a worktree in its push span, as `git -C <absolute worktree path> push <remote> <branch>`; `/oss:resolve` itself pushes from the lead's own checkout and names none.
 - A dry run (`--dry-run`) needs no approval. Force pushes stay forbidden even with a token.
-- SessionStart and `/clear` remove only the pending tokens and spent claims owned by the hook's session. If the scope's reservation is busy, cleanup leaves those records in place.
+- SessionStart and `/clear` remove only the pending tokens and spent claims owned by the hook's session. A compaction, automatic or typed as `/compact`, removes nothing: the session goes on, so a run approval and any pending token keep their own expiry. If the scope's reservation is busy, cleanup leaves those records in place.
 
 ### GitHub writes through `gh`
 

@@ -198,7 +198,7 @@ All run dirs use this timestamp.
 **Large fan-out gate** — after target list resolves (and before any task creation or pipeline spawn), when `--skip-gate` not passed:
 
 - **Skip entirely** in pure-apply mode (`--apply` without a pace flag) — zero pipelines spawn in this mode (routes straight to Step 6), so no confirmation needed.
-- **Mode-category scopes** (`all`, `agents`, `skills`, `plugins`) — target list here is mode categories, not yet expanded to individual agent/skill files (expansion happens inside Step 2's mode files, per mode-file table below). An exact spawn count isn't knowable at this point — these scopes routinely expand to dozens of agent/skill pipelines. Gate **always fires** whenever a benchmark will run (any invocation except pure apply mode, default `--fast` pace included), independent of any count.
+- **Mode-category scopes** (`all`, `agents`, `skills`, `plugins`, `rules`) — target list here is mode categories, not yet expanded to individual agent/skill/rule files (expansion happens inside Step 2's mode files, per mode-file table below). An exact spawn count isn't knowable at this point — these scopes routinely expand to dozens of pipelines (`rules`: one per rule file). Gate **always fires** whenever a benchmark will run (any invocation except pure apply mode, default `--fast` pace included), independent of any count. `routing` and `communication` alone stay ungated: each is one pipeline.
 - **Tier-2 plugin scopes** (`<plugin-name>`) — count files under Step 1's actual resolved plugin root using its `PLUGIN_LAYOUT:` directories: `SPAWN_ESTIMATE = (agent files in the declared agents directory + SKILL.md files in the declared skills directory) × (FULL_N if --full else FAST_N)`. Use that same inventory for Step 2 dispatch. The skill term is an upper bound — `modes/skills.md` excludes some — so the estimate over-counts, which fires the gate more often, never less; keep it that way rather than "correcting" it. Gate fires only when `SPAWN_ESTIMATE > SPAWN_GATE_THRESHOLD`.
 - **Tier-3 single-target scopes** (`<agent-name>`, `<skill-name>`) — target list is already a concrete file (or small union of files), so count is exact here: `SPAWN_ESTIMATE = <resolved-target-count> × (FULL_N if --full else FAST_N)`. Gate fires only when `SPAWN_ESTIMATE > SPAWN_GATE_THRESHOLD`.
 
@@ -206,10 +206,10 @@ When gated (either branch), fire **even when `--apply` is set together with a pa
 
 Call `AskUserQuestion`:
 
-- Mode-category scopes: question: "`<scope>` expands to dozens of agent/skill pipelines × `<N_PROBLEMS>` problems each — potentially 100+ spawns. Proceed?"
+- Mode-category scopes: question: "`<scope>` expands to dozens of agent/skill/rule pipelines × `<N_PROBLEMS>` problems each — potentially 100+ spawns. Proceed?" (`rules`: `<N_PROBLEMS>` is per directive, 3 fast / 5 full)
 - Counted scopes (tier-2 `<plugin-name>`, tier-3 `<agent-name>`/`<skill-name>`): question: "This run resolves to `<N>` targets × `<N_PROBLEMS>` problems ≈ `<SPAWN_ESTIMATE>` pipeline spawns. Proceed?"
 - (a) label: `Proceed` — description: run as specified
-- (b) label: `Switch to --fast` — description: re-run with `--fast` instead of `--full` (lowers spawn count ~3.3×) — **omit this option when pace is already `--fast`/default**; two-option menu (Proceed / Abort) in that case
+- (b) label: `Switch to --fast` — description: re-run with `--fast` instead of `--full` (lowers spawn count ~3.3×; `rules` ~1.7×) — **omit this option when pace is already `--fast`/default**; two-option menu (Proceed / Abort) in that case
 - (c) label: `Abort` — description: stop; narrow scope and re-invoke
 
 On Abort: stop immediately — no tasks created, no spawns. On Switch to --fast: replace pace flag with `--fast` (mode-category scopes still always-fire at `--fast`; tier-2 and tier-3 recompute `SPAWN_ESTIMATE`, and a recomputed estimate at or below `SPAWN_GATE_THRESHOLD` proceeds without re-asking), continue to task creation.

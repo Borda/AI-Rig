@@ -68,15 +68,15 @@ def test_rerouting_preserves_input_and_host_permission(tmp_path: Path) -> None:
 
 @_node_available
 @pytest.mark.parametrize(
-    ("provider", "event", "opt_in"),
+    ("provider", "opt_in"),
     [
-        pytest.param("OPENAI_API_KEY", "SessionStart", False, id="embedding-default-local"),
-        pytest.param("OPENAI_API_KEY", "SessionStart", True, id="embedding-opted-in"),
-        pytest.param("ANTHROPIC_API_KEY", "PreToolUse", False, id="llm-default-local"),
-        pytest.param("ANTHROPIC_API_KEY", "PreToolUse", True, id="llm-opted-in"),
+        pytest.param("OPENAI_API_KEY", False, id="embedding-default-local"),
+        pytest.param("OPENAI_API_KEY", True, id="embedding-opted-in"),
+        pytest.param("ANTHROPIC_API_KEY", False, id="llm-default-local"),
+        pytest.param("ANTHROPIC_API_KEY", True, id="llm-opted-in"),
     ],
 )
-def test_external_routing_requires_opt_in(tmp_path: Path, provider: str, event: str, opt_in: bool) -> None:
+def test_external_routing_requires_opt_in(tmp_path: Path, provider: str, opt_in: bool) -> None:
     """Configured provider credentials do not opt local agent descriptions into external routing."""
     agents = tmp_path / ".claude" / "agents"
     agents.mkdir(parents=True)
@@ -92,7 +92,7 @@ def test_external_routing_requires_opt_in(tmp_path: Path, provider: str, event: 
         ["node", "--require", str(preload), str(HOOKS / "agent-router.js")],
         input=json.dumps(
             {
-                "hook_event_name": event,
+                "hook_event_name": "PreToolUse",
                 "session_id": "api-opt-in",
                 "tool_name": "Agent",
                 "tool_input": {"subagent_type": "missing:agent", "prompt": "private request"},

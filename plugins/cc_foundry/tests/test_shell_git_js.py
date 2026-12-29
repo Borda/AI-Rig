@@ -2755,6 +2755,16 @@ class TestUnmodeledProgramOptionsFailClosed:
             pytest.param("sed -n '$=' <(git log --oneline)", id="sed-line-count-of-a-git-read"),
             pytest.param("sed -n '$!p' <(git log --oneline)", id="sed-negated-last-line-print"),
             pytest.param("sed 's/a/b/g' <(git show HEAD:src/a.py)", id="sed-plain-substitution-without-an-option"),
+            pytest.param(
+                r"sed -n '/^## \[Unreleased/,/^## \[0/p' <(git -C /repo show origin/main:CHANGELOG.md)",
+                id="sed-regex-range-print-of-git-read",
+            ),
+            pytest.param("sed -n '/^def main/,40p' <(git show HEAD:src/a.py)", id="sed-regex-to-line-range"),
+            pytest.param(r"sed -n '/src\/a/p' <(git diff)", id="sed-regex-with-escaped-delimiter"),
+            pytest.param("sed '/[/,/]x/d' <(git diff)", id="sed-delimiters-inside-bracket-expression"),
+            pytest.param("sed -n '/git status/,/^$/p' notes.md", id="sed-regex-naming-git"),
+            pytest.param("find git -name '*.md' -exec sed -n 1,5p {} +", id="sed-line-range-behind-find-exec"),
+            pytest.param("grep -rl git docs | xargs sed 's/git/x/'", id="sed-plain-substitution-behind-xargs"),
             pytest.param('find . -type f -newermt "$(git log -1 --format=%cI)"', id="find-predicate"),
             pytest.param('basename -s .git "$(git rev-parse --show-toplevel)"', id="basename-suffix-option"),
             pytest.param("rtk err -- git log -1", id="options-after-the-target-program-belong-to-it"),
@@ -2867,6 +2877,8 @@ class TestDataProgramsWithLetterOptions:
             pytest.param('chmod +x "$(git rev-parse --show-toplevel)/x.sh"', id="chmod-plus-x"),
             pytest.param('chmod -R u+x "$(git rev-parse --show-toplevel)/bin"', id="chmod-recursive"),
             pytest.param('chown -R me "$(git rev-parse --show-toplevel)/bin"', id="chown-recursive"),
+            pytest.param("comm -12 <(git diff --name-only a b | sort) <(git ls-files | sort)", id="comm-column-flags"),
+            pytest.param("nl -ba <(git show HEAD:src/a.py)", id="nl-body-numbering"),
         ],
     )
     def test_a_letter_option_of_a_data_program_does_not_stop_the_guard(self, command: str) -> None:
@@ -2874,6 +2886,28 @@ class TestDataProgramsWithLetterOptions:
         reading = _analyse(command, "git")
         assert reading.unreadable is False
         assert reading.invocations, "the git call inside the path argument must still surface as an invocation"
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param("pgrep -fl 'git '", id="pgrep-pattern"),
+            pytest.param("which -a bash git", id="which-all"),
+        ],
+    )
+    def test_lookup_program_naming_git_stays_quiet(self, command: str) -> None:
+        """A process or path lookup takes program names as text and runs none of them."""
+        assert _analyse(command, "git").unreadable is False
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param("sed -n '/a/,/b/p' <(git push origin main)", id="sed-regex-range"),
+            pytest.param("comm -12 <(git push origin main) f", id="comm"),
+        ],
+    )
+    def test_push_inside_process_substitution_of_cleared_reader_is_read(self, command: str) -> None:
+        """Clearing the reader leaves the substitution judged as a command of its own."""
+        assert ["git", "push", "origin", "main"] in (_analyse(command, "git").invocations or [])
 
     def test_a_push_inside_a_data_programs_argument_is_still_read(self) -> None:
         """The exemption only clears the code-option check; a substitution holding a push is still judged."""
@@ -2901,6 +2935,17 @@ class TestDataProgramsWithLetterOptions:
             pytest.param("sed 's/a/b/e' <(git status)", id="sed-substitution-with-the-execute-flag"),
             pytest.param("sed 's/a/b/w out' <(git status)", id="sed-substitution-with-the-write-flag"),
             pytest.param("sed -n $p <(git status)", id="sed-unquoted-script-is-run-time-text"),
+            pytest.param("sed '/a/,/b/e git push' f", id="sed-execute-after-regex-range"),
+            pytest.param(r"sed '/a\/,/e git push/p' f", id="sed-escaped-delimiter-exposes-execute"),
+            pytest.param("sed -n '/a/,/b\n1e git push\n/p' f", id="sed-newline-inside-regex-exposes-execute"),
+            pytest.param("sed -n '/a/w out' <(git status)", id="sed-write-after-regex"),
+            pytest.param("sed -n '/a/p' -e '1e git push' f", id="sed-expression-after-cleared-script"),
+            pytest.param('sed -n "/$X/p" <(git status)', id="sed-regex-with-run-time-text"),
+            pytest.param("sed -n /a[bc]/p <(git status)", id="sed-unquoted-regex-is-glob"),
+            pytest.param("xargs -I{} sed -n '/git {}/p' notes.md", id="sed-regex-completed-by-xargs"),
+            pytest.param("xargs -I X sed '/X/p' git", id="sed-regex-completed-by-xargs-named-marker"),
+            pytest.param("parallel sed -n '/git {}/p' notes.md", id="sed-regex-completed-by-parallel"),
+            pytest.param("find . -exec sed '/{}/p' git ';'", id="sed-regex-completed-by-find-exec"),
             pytest.param("rsync -e \"ssh -o ProxyCommand='git push'\" a b", id="rsync-e-remote-shell"),
             pytest.param('make -E "\\$(shell git push)"', id="make-eval"),
             pytest.param('psql -c "\\\\! git push"', id="psql-c"),

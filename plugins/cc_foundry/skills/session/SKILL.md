@@ -101,11 +101,14 @@ This one call also gathers the Substep 1c file evidence, the Substep 1d artifact
 
 ### Substep 1b: Sweep for unlanded work
 
-Run **Step 5 / Mode: sweep** detection only — collect its rows; skip its `unlanded.md` Write, its `AskUserQuestion` and any parking (the doc's `## Outstanding` carries the items). `dump` takes the parked items from the `--- parked items ---` section of the Substep 1a bundle, with no separate read. Union becomes doc's `## Outstanding` section. Nothing found and no parked items: omit section. The block below is the standalone parked-items read (absent entry skipped silently) that `park`, `drop` and `status` use.
+Run **Step 5 / Mode: sweep** detection only — collect its rows; skip its `unlanded.md` Write, its `AskUserQuestion` and any parking (the doc's `## Outstanding` carries the items). `dump` takes the parked items from the `--- parked items ---` section of the Substep 1a bundle, with no separate read. Union becomes doc's `## Outstanding` section. Nothing found and no parked items: omit section. The block below is the standalone parked-items read that `park` and `status` use. It prints `CSID=`, then the SHA-256 digest of the stored text, then the text; an absent entry prints only `CSID=`.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-python -I "$PLUGIN_ROOT/bin/session_store.py" get session/PARKED.md  # timeout: 5000
+CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+case "$CSID" in ""|*[!A-Za-z0-9_-]*) echo "! BLOCKED — invalid session ID"; exit 1;; esac
+printf 'CSID=%s\n' "$CSID"
+python -I "$PLUGIN_ROOT/bin/session_store.py" get session/PARKED.md --with-sha256  # timeout: 5000
 ```
 
 ### Substep 1c: Gather file evidence
@@ -117,7 +120,7 @@ Evidence comes from the Substep 1a call: `git diff --stat HEAD`, then candidate 
 1. **Conversation history — authoritative.** Every `Edit`/`Write` of this session is visible to this skill; that's the touched-file list, and the only source that also knows *what* each change was (`Change`) and whether it landed (`State`).
 2. `git diff --stat HEAD` → `Ref` column (`+N/-M`). A file with no diff entry and no commit is `Ref: uncommitted-new`, or dropped when it was temp scratch.
 3. `git log --name-only --since=…` → candidate committed files no longer appearing in `git diff HEAD`; include only when conversation evidence confirms they belong to this session.
-4. `session-context.md` in the checkout's state store → `## Files Modified This Session` — **fallback only**. `task-log.js` writes that section from its PreCompact branch, firing only when auto-compact triggers (`autoCompactThreshold`, 0.7 in foundry's guidance); a session dumping before any compaction has no such section, or a stale one from a prior session. When sources 1–3 come up empty, Read `session-context.md` directly inside the directory printed under `--- store path ---` in the Substep 1a bundle, if present.
+4. `session-context.md` in the checkout's state store → `## Files Modified This Session` — **fallback only**. `task-log.js` writes that section from its PreCompact branch, so only a compaction produces it: typed `/compact`, or auto-compaction (`autoCompactEnabled`, `autoCompactWindow`, `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`); a session dumping before any compaction has no such section, or a stale one from a prior session. When sources 1–3 come up empty, Read `session-context.md` directly inside the directory printed under `--- store path ---` in the Substep 1a bundle, if present.
 
 **Column rules**: `Change` ≤6 words, what changed, never why (why belongs in `## Decisions`). `State` ∈ `done` / `wip` / `needs-test` / `reverted`. Cap 25 rows — over that, group by directory, state elided count explicitly, never silently truncate (`quality-gates.md`). Scratchpad and `.temp/` paths are never rows; belong in `## Artifacts`.
 
@@ -348,8 +351,8 @@ Render from the rows and the parked text printed by Substep 3a — no per-handov
 
 ### Parked ([open item count])
 
-- [ ] **retry-backoff** — revisit exponential vs linear. Raised: 2026-08-10.
-- [ ] ⚠ stale **split-ratio** — 80/20 vs 70/30 never settled. Raised: 2026-07-20.
+- **retry-backoff** — revisit exponential vs linear. Raised: 2026-08-10.
+- ⚠ stale **split-ratio** — 80/20 vs 70/30 never settled. Raised: 2026-07-20.
 
 → /foundry:session recall <slug> to print a handover back into context
 → /foundry:session drop <item> to close a parked item
@@ -363,7 +366,7 @@ End with a `## Confidence` block per `quality-gates.md` — score on: the store 
 
 Payload is everything after `park ` in `$ARGUMENTS`. Empty payload: run **Mode: sweep** instead, offer its findings as parking candidates, rather than asking for text conversation already holds.
 
-Derive a short kebab slug from payload, then use the Substep 1b read block. If the entry is absent, start with the `# Parked items` heading. Keep the existing text and append a bullet at the end.
+Derive a short kebab slug from payload, then run the Substep 1b read block, once per write: a digest from before the last write is stale. If the entry is absent, start with the `# Parked items` heading. Keep the existing text and append a bullet at the end.
 
 ```markdown
 # Parked items
@@ -373,14 +376,35 @@ Derive a short kebab slug from payload, then use the Substep 1b read block. If t
 
 > Keep each summary to one line and each Why to one sentence. Next states what to ask or do when revisiting.
 
-Date from `date -u +%Y-%m-%d` (fold into any bash call this step already makes). Slug already present: update that bullet rather than adding a near-duplicate, say so.
+Date from `date -u +%Y-%m-%d`, its own Bash call beside the read block. Slug already present: update that bullet rather than adding a near-duplicate, say so.
 
-Use the Write tool to stage the complete text at `.temp/state/session-stage-PARKED.md`, then run this block.
+Stage two files with the Write tool, then run this block unchanged:
+
+- `.temp/state/session-stage-PARKED-<CSID>.md`: the complete text, without the `CSID=` and digest lines.
+- `.temp/state/session-stage-PARKED-<CSID>.sha256`: one line, the digest that read printed, or `absent` when it printed none. Every run consumes this file.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-python -I "$PLUGIN_ROOT/bin/session_store.py" put session/PARKED.md --from .temp/state/session-stage-PARKED.md  # timeout: 5000
+CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+case "$CSID" in ""|*[!A-Za-z0-9_-]*) echo "! BLOCKED — invalid session ID"; exit 1;; esac
+# same checkout root as session_store.py, so a call from a subdirectory reads the staged digest
+CHECKOUT=$(python -I "$PLUGIN_ROOT/bin/session_store.py" checkout) || exit $?
+DIGEST_FILE="$CHECKOUT/.temp/state/session-stage-PARKED-$CSID.sha256"
+PARKED_SHA256=""; _CR=$'\r'; DIGEST_RE='^[0-9a-f]{64}$'
+[ -f "$DIGEST_FILE" ] && IFS= read -r PARKED_SHA256 < "$DIGEST_FILE"
+PARKED_SHA256=${PARKED_SHA256%$_CR}  # Write-tool file: may end in CRLF
+# one digest, one write: a leftover never vouches for a later park
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" --remove "$DIGEST_FILE" || exit $?
+if [ "$PARKED_SHA256" = absent ]; then
+    python -I "$PLUGIN_ROOT/bin/session_store.py" put session/PARKED.md --create-only --from ".temp/state/session-stage-PARKED-$CSID.md" || exit $?
+elif [[ "$PARKED_SHA256" =~ $DIGEST_RE ]]; then
+    python -I "$PLUGIN_ROOT/bin/session_store.py" put session/PARKED.md --if-sha256 "$PARKED_SHA256" --from ".temp/state/session-stage-PARKED-$CSID.md" || exit $?
+else
+    echo "! BLOCKED — digest of the parked-items read missing or malformed"; exit 1
+fi  # timeout: 10000
 ```
+
+`changed since inspection` or `already exists`: another session changed the parked items after the read. Nothing was written. Rerun the read block, apply the same edit to the new text, stage both files again and rerun this block. Third refusal: stop and report the item as not parked.
 
 Print one line: `Parked: [slug]` plus current open count. Terminal only.
 
@@ -398,7 +422,7 @@ Read the **conversation**, not the filesystem. Nothing to run — history alread
 
 Call `TaskList` read-only for the fourth row, never `TaskUpdate`; a task that looks done or orphaned stays a row, with its suggested action. Detection stays **behavioural** — a new top-level request without an answer to prior question — never semantic-similarity scoring. Commits held only by a checkout's private refs count as unlanded.
 
-Build the Unlanded table and Write it to `.temp/session/unlanded.md` first:
+Build the Unlanded table and Write it to `.temp/session/unlanded.md` first (Read it first if it exists, then replace it whole):
 
 ```markdown
 ## Unlanded — [item count] items
@@ -420,18 +444,21 @@ End with a `## Confidence` block per `quality-gates.md` — score on: every row 
 
 ### Substep 6a: Fuzzy-match the target
 
-Read the parked items with this block (read-only):
+Read the parked items with this block (read-only). Output as in Substep 1b:
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-python -I "$PLUGIN_ROOT/bin/session_store.py" get session/PARKED.md || true  # timeout: 5000
+CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+case "$CSID" in ""|*[!A-Za-z0-9_-]*) echo "! BLOCKED — invalid session ID"; exit 1;; esac
+printf 'CSID=%s\n' "$CSID"
+python -I "$PLUGIN_ROOT/bin/session_store.py" get session/PARKED.md --with-sha256 || true  # timeout: 5000
 ```
 
 Match everything after `drop ` against the slugs and summaries. Ambiguous (2+ equally close): `AskUserQuestion` to disambiguate, one option per candidate (closest 4; label = slug, description = its summary). After that answer run the block above again and use its output: another session may have parked an item while the question waited. No match: render parked list, stop.
 
 ### Substep 6b: Remove the bullet and log the closure
 
-Use the Write tool to stage the complete parked-items text at `.temp/state/session-stage-PARKED.md` with only the matched bullet removed. Prepend a shell-quoted `ITEM` assignment with the validated slug to this block. It builds the audit record itself (`ts`, `item`, `action`), stamped and appended only after the parked rewrite was stored.
+Use the Write tool to stage the complete parked-items text, without the `CSID=` and digest lines, at `.temp/state/session-stage-PARKED-<CSID>.md` with only the matched bullet removed. Prepend shell-quoted assignments to this block: `ITEM` with the validated slug and `READ_SHA256` with the digest from the last Substep 6a read. It builds the audit record itself (`ts`, `item`, `action`), stamped and appended only after the parked rewrite was stored.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
@@ -439,16 +466,19 @@ CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 case "$CSID" in ""|*[!A-Za-z0-9_-]*) echo "! BLOCKED — invalid session ID"; exit 1;; esac
 SLUG_RE='^[a-z0-9]+(-[a-z0-9]+)*$'
 [[ "$ITEM" =~ $SLUG_RE ]] || { echo "! BLOCKED — resolve the matched slug before logging"; exit 1; }
+case "$READ_SHA256" in [0-9a-f]*) ;; *) echo "! BLOCKED — digest of the parked-items read missing"; exit 1;; esac
 # same checkout root as session_store.py, so a call from a subdirectory stages where the helper reads
 CHECKOUT=$(python -I "$PLUGIN_ROOT/bin/session_store.py" checkout) || exit $?
 RECORD="$CHECKOUT/.temp/state/session-stage-dropped-$CSID.jsonl"
-python -I "$PLUGIN_ROOT/bin/session_store.py" put session/PARKED.md --from .temp/state/session-stage-PARKED.md || exit $?
+python -I "$PLUGIN_ROOT/bin/session_store.py" put session/PARKED.md --if-sha256 "$READ_SHA256" --from ".temp/state/session-stage-PARKED-$CSID.md" || exit $?
 # ts after the removal: the closure is never dated before it happened
 STAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ) || exit $?
 [ -n "$STAMP" ] || { echo "! BLOCKED — closure timestamp unavailable"; exit 1; }
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$RECORD" '{"ts":"'"$STAMP"'","item":"'"$ITEM"'","action":"dropped"}' || exit $?
 python -I "$PLUGIN_ROOT/bin/session_store.py" append session/dropped.jsonl --from ".temp/state/session-stage-dropped-$CSID.jsonl"  # timeout: 10000
 ```
+
+`changed since inspection`: another session changed the parked items after the read. Nothing was written or logged. Rerun the Substep 6a block: bullet still there → stage and run this block again with the new digest; bullet gone → another session closed it, say so and log nothing. Third refusal: stop and report the item as still parked.
 
 Print `Dropped: [slug]` plus remaining open count. Terminal only.
 

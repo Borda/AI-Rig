@@ -73,8 +73,9 @@
   - [security and privacy](https://borda.github.io/AI-Rig/bridge_cc-codex/security/): Authority boundaries, sandbox, data flow, result integrity, workspace binding, provider consent
   - [development](https://borda.github.io/AI-Rig/bridge_cc-codex/development/): Source layout, local checks, behavioral and release verification
 - [OpenCode Rig](https://borda.github.io/AI-Rig/opencode-rig/): 11 workflow skills, tools and role agents for OpenCode as a TypeScript package; not yet published to npm, installed from the repository
-- [colab-session](https://borda.github.io/AI-Rig/colab-session/): 3 skills for Claude Code and Codex covering setup, read-only status, and GPU or TPU runs with approval before allocation and verified release
-- [jobs-runner](https://borda.github.io/AI-Rig/jobs-runner/): 3 skills for Claude Code and Codex that set up, clean up after, and run one bounded job on Modal, RunPod or Vast.ai with a price cap, approval and verified teardown
+- [colab-session](https://borda.github.io/AI-Rig/colab-session/): 3 skills for Claude Code and Codex covering setup, read-only status, and GPU or TPU runs with approval before allocation and verified release; runs whole notebooks, brings files back up to 2 GiB, and the plugin itself reads and sends no keys
+  - [what you can do with it](https://borda.github.io/AI-Rig/colab-session/showcase/): Practical tasks, what stays on your machine, recorded runs
+- [jobs-runner](https://borda.github.io/AI-Rig/jobs-runner/): 3 skills for Claude Code and Codex that set up, clean up after, and run one bounded job on Modal, RunPod or Vast.ai with approval, a price cap (Modal) or prepaid credit, and verified teardown; compares live prices, sends local code and data, and keeps known credential files at home
   - [what you can do with it](https://borda.github.io/AI-Rig/jobs-runner/showcase/): Practical tasks, the commands behind them, recorded runs
   - [the life of a job](https://borda.github.io/AI-Rig/jobs-runner/lifecycle/): Every stage from quote to proven removal, what differs at Modal, RunPod and Vast.ai, record states
   - [accounts and keys](https://borda.github.io/AI-Rig/jobs-runner/accounts/): Choosing a provider, creating each account and key

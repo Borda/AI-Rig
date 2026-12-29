@@ -16,7 +16,7 @@
 //      skips anything outside the project or outside .reports/ or .temp/,
 //      and anything not a .md file — this hook only judges prose artifacts.
 //   3. Reads the file's on-disk size (already written by the time
-//      PostToolUse fires) and estimates tokens via bytes/4.
+//      PostToolUse fires) and estimates tokens via bytes/3.
 //   4. Cap is a soft compression target, not a truncation trigger — see
 //      quality-gates.md §Prose Compression. Over-cap feedback asks the
 //      agent to cut filler/duplication first; it never tells the agent to
@@ -42,7 +42,7 @@ const TOKEN_CAP = 10000;
 const ARTICLE_DENSITY_THRESHOLD_PCT = 4;
 
 function estimateTokens(byteLength) {
-  return Math.ceil(byteLength / 4);
+  return Math.ceil(byteLength / 3);
 }
 
 function articleDensityPct(text) {

@@ -42,7 +42,7 @@ fi
 
 **Approved prune actions** — applies to both standard and eager flows, only after approval of the listed file paths and actions, including removals for Drop and Convert to rule. Before any memory mutation, create the snapshot directory with Bash `mkdir -p -- ".temp/distill/prune/pre/<slug>"`, then copy each selected memory file and its project's `MEMORY.md` with Bash `cp -p -- "<source-path>" "<snapshot-path>"` into that directory, using unique snapshot names and recording the source-to-snapshot mapping. Substitute concrete paths before each command; any failed directory creation or snapshot stops that project's writes. Drop: delete only the approved memory file with Bash `rm -- "<approved-memory-file>"`, then remove its matching index link(s) with Edit; a failed deletion leaves the index unchanged. A failed index edit restores the file from its snapshot and stops that project's apply. Trim: Edit the memory file body, preserve frontmatter, and update its index summary only if meaning changed. Convert to rule: Write the proposed rule draft first; only after that Write succeeds, remove the selected memory file and index link(s) using the same approved Drop procedure. After applying, compare each surviving target with its snapshot, list deletions, and verify every retained index link resolves and every retained memory stays discoverable. Unexpected changes stop for review; never restore unrelated user edits.
 
-**Parallel analysis across projects** — working sets with 2+ projects: spawn one analysis agent per project simultaneously. Single-project working sets: run P1–P2 inline (no spawn).
+**Parallel analysis across projects** (`$EAGER == false` only) — everything from here to the Prune open items paragraph is skipped when `$EAGER == true`: no analysis spawn, no `agent-watch-analysis.tsv`; eager runs spawn only at P-eager-1 (which reads the same files) and P-eager-3. Working sets with 2+ projects: spawn one analysis agent per project simultaneously. Single-project working sets: run P1–P2 inline (no spawn).
 
 Spawn one `Agent(subagent_type="general-purpose", model="sonnet", name="prune-analysis-<slug>", description="Classify project memory files", prompt="<analysis prompt below>")` per project (mechanical Drop/Trim/Keep classification — no reasoning tier needed; no schema — returns text analysis):
 
@@ -80,7 +80,9 @@ Return ONLY (one TSV line per memory file, no prose):
 PROJECT:<slug>  #:<n>  File:<exact path>  IndexLinks:<matching links or unlinked>  Usage:<tier>  Impact:<tier>  Tier:P<n>  Action:<keep|drop|trim|→ rule>
 ```
 
-Collect responses from all projects. Assign sequential `#` IDs across all projects. Build one consolidated scored table (all projects, `#` as primary sort) with the legend below; save and print it at P-eager-2:
+Working sets with 2+ projects: in the spawn response Write `.temp/distill/prune/agent-watch-score.tsv` — one row per project, `prune-score-<slug>\t-\t600` (envelope-only) — then end the turn; never `ScheduleWakeup`, `ListAgents`, `Monitor`, a filler call, a "waiting" line, or a sleep (`_shared/agent-spawn-protocol.md` §Deadlines). On each notification run `python -I "${CLAUDE_PLUGIN_ROOT}/bin/agent_watch.py" --state-dir ".temp/distill/prune"` once; a project whose notification carried no scores is ⏱ `timed_out` — list it as not analysed. A row settled here stays settled when a later check reprints it.
+
+After every row is settled (single project: after the inline scoring), collect responses from all projects. Assign sequential `#` IDs across all projects. Build one consolidated scored table (all projects, `#` as primary sort) with the legend below; save and print it at P-eager-2:
 
 - **Usage likelihood**: High = needed every session · Moderate = occasional · Low = rare/one-off
 - **Impact if missing**: High = wrong behavior without it · Moderate = degraded output · Low = no effect

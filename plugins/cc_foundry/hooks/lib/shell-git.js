@@ -378,6 +378,10 @@ const CODE_WORD = /^eval$/;
 // sqlite3 `-cmd` and `-init` (runs `.shell`) stay unlisted. rtk's own global flags are listed; any other asks.
 // An entry may also carry a `pattern` for a flag family (`-v`, `-vv`, …).
 const RTK_OWN_FLAG = /^(?:-v+|--verbose|--skip-env)$/;
+// A sed address: a line number, `$`, or a `/regex/` read with its backslash pairs, so `\/` never ends it and the text
+// after the closing slash is the command sed runs (`/a\/,/e cmd/p` runs `e`, and is no match here). BSD sed also skips a
+// `/` inside `[…]`; that only moves a delimiter within the matched text, the last slash still precedes the command.
+const SED_ADDRESS = String.raw`(?:\d+|\$|\/(?:[^\/\\\r\n]|\\[^\r\n])*\/)`;
 const NON_CODE_OPTION_WORDS = new Map([
   [
     "sqlite3",
@@ -392,18 +396,21 @@ const NON_CODE_OPTION_WORDS = new Map([
   ],
   ["rtk", { words: new Set(), pattern: RTK_OWN_FLAG }],
   // sed reads and prints. Only the output-selection options clear, and only with a literal line-range print, delete,
-  // quit or line-number script (`440,455p`, `$p`) or a plain `s/text/text/` with no `e`/`w` flag: any other script may
-  // hold `e` (runs a command) or `w` (writes a file), and `-e`, `-f`, `-i` and `--expression` stay unlisted. The script is
-  // the first word that is no option, judged whether or not an option is present. getopt reads a one-dash word letter by
-  // letter (`-silent` is `-s -i lent`, `-regexp-extended` is `-r -e gexp-extended`), so `exact` keeps the long names
-  // two-dash only and a one-dash word clears only as a cluster of the listed short letters.
+  // quit or line-number script on a line or `/regex/` range (`440,455p`, `$p`, `/^## A/,/^## B/p`) or a plain
+  // `s/text/text/` with no `e`/`w` flag: any other script may hold `e` (runs a command) or `w` (writes a file), and
+  // `-e`, `-f`, `-i` and `--expression` stay unlisted. The script is the first word that is no option, judged whether
+  // or not an option is present. getopt reads a one-dash word letter by letter (`-silent` is `-s -i lent`,
+  // `-regexp-extended` is `-r -e gexp-extended`), so `exact` keeps the long names two-dash only and a one-dash word
+  // clears only as a cluster of the listed short letters.
   [
     "sed",
     {
       exact: true,
       words: new Set("-n -s -E -r -z --quiet --silent --separate --regexp-extended --null-data".split(" ")),
       pattern: /^-[nsErz]+$/,
-      script: /^(?:(?:\d+|\$)(?:,(?:\d+|\$))?!?[pdq=]|s\/[\w .,:@-]*\/[\w .,:@-]*\/[gpI]*)$/,
+      script: new RegExp(
+        String.raw`^(?:${SED_ADDRESS}(?:,${SED_ADDRESS})?!?[pdq=]|s\/[\w .,:@-]*\/[\w .,:@-]*\/[gpI]*)$`,
+      ),
     },
   ],
   // `pre-commit run` options select files, hooks or output: none takes code. The hooks it runs come from the project's
@@ -456,7 +463,7 @@ function requiredOptionMissing(key, own) {
 // code-running option stay out: rsync (`-e` remote shell), make (`-E` eval), psql (`-c` runs SQL with `\!`), tar
 // (`--to-command`, `-I`). A `PATH` or `hash` rebinding of a listed name is a pre-existing-script residual, see LIMITS.
 const LETTER_OPTION_DATA_PROGRAMS = new Set(
-  "ls cp mv rm ln touch mkdir chmod chown chgrp stat date cat head tail wc uniq cut du diff cmp test [ [[ jq column od xxd file readlink realpath basename dirname tr tac rev sha256sum shasum md5sum find".split(
+  "ls cp mv rm ln touch mkdir chmod chown chgrp stat date cat head tail wc uniq cut du diff cmp test [ [[ jq column od xxd file readlink realpath basename dirname tr tac rev sha256sum shasum md5sum find comm nl pgrep which".split(
     " ",
   ),
 );
@@ -2077,11 +2084,16 @@ function collectWords(words, found, depth, target, scripts = new Set(), facts = 
     ];
     const judged = new Set(args);
     // A table program with a script form (sed) clears only a literal script word of that form; the first word that is no
-    // option is the script, an option or not. A word with run-time text (`$p` unquoted) is never the cleared script.
+    // option is the script, an option or not. A word with run-time text (`$p` unquoted) is never the cleared script. Nor
+    // is a `/regex/` script behind xargs, parallel or find: they put input text or a path into it (`xargs -I{} sed
+    // '/{}/p'`), and a `/` in that text ends the regex, so what follows it becomes the command.
     const scriptForm = NON_CODE_OPTION_WORDS.get(key)?.script;
     const scriptAt = scriptForm ? all.findIndex((word) => !word.startsWith("-")) : -1;
     const scriptCleared =
-      scriptAt >= 0 && Boolean(facts?.[at + 1 + scriptAt] & WORD_LITERAL) && scriptForm.test(all[scriptAt]);
+      scriptAt >= 0 &&
+      Boolean(facts?.[at + 1 + scriptAt] & WORD_LITERAL) &&
+      scriptForm.test(all[scriptAt]) &&
+      !(/^[^s]*\//.test(all[scriptAt]) && behindReplacementWrapper(words, at));
     // The candidate's own word is part of the text it is judged by: an attached option value (`ssh -oProxyCommand=git …`)
     // lives in it. An unmodeled shell runs its positional argument too (`powershell 'git …'`), so every word counts.
     const text = [...(OPTION_WORD.test(words[at]) ? [words[at]] : []), ...all].join(" ");

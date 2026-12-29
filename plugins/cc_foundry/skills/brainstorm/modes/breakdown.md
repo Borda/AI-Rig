@@ -24,9 +24,10 @@ Ask up to **5 distillation questions** to narrow open branches into single direc
 
 Start with these (adapt based on tree content):
 
-1. "Which open branch best captures the core direction you want to pursue?" — at most 4 options (AskUserQuestion cap): ≤4 open branches → one lettered option each; more → the 3 strongest branches as options plus `Another branch` (user replies with its number — branch numbers are in the printed tree and question text), never one option per branch. Note: if tree was saved and this branch doesn't already have ✓ status in file, update it to `resolved — chosen in distillation` in tree file; do not re-save file here — spec file written in D3 will reflect accepted direction.
+1. "Which open branch best captures the core direction you want to pursue?" — at most 4 options (AskUserQuestion cap): ≤4 open branches → one lettered option each; more → the 3 strongest branches as options plus `Another branch` (user replies with its number — branch numbers are in the printed tree and question text), never one option per branch. Leave the tree file unchanged; the D3 spec records the choice.
 2. "Should any remaining open branches be combined with chosen direction, or are they separate concerns?"
-3. "What is the single most important success criterion for this idea?" 4–5. Ask additional questions based on gaps in open threads section or unresolved tensions between branches
+3. "What is the single most important success criterion for this idea?"
+4. Questions 4–5: ask additional questions based on gaps in open threads section or unresolved tensions between branches
 
 After questions, briefly restate distilled direction in 2–3 sentences — synthesis of what was just decided.
 

@@ -251,6 +251,7 @@ def _push_token() -> Callable[..., Path]:
             "branch": branch,
             "head": _git_line(repo, "rev-parse", "HEAD"),
             "expires_at": _iso(now + timedelta(minutes=15)),
+            "session_id": "sess-grant",
             **overrides,
         }
         token = repo / ".git" / "claude-push-approval.json"
@@ -360,6 +361,7 @@ def _write_gh_token(repo: Path, approved: str, header: str, lead: str, overrides
         "command": approved,
         "files_sha256": _file_digest(approved, repo),
         "expires_at": _iso(now + timedelta(minutes=15)),
+        "session_id": "sess-grant",
         **overrides,
     }
     token = repo / ".git" / f"claude-{header}-approval.json"

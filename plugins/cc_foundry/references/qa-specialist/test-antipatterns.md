@@ -15,7 +15,7 @@
 - **Repeated inline fixture scaffold**: 3+ tests each repeat the same N-field dict (≥6 fields) changing only 1–2 fields — extract a module-level factory function using **Factory default = most common shape**
 - **Verbatim fixture duplicate**: two or more test functions copy-paste identical inline dict — extract to a module-level constant and reference it; copy-paste creates silent divergence when one copy is updated
 - **New test when existing could expand**: apply **Expand-first**
-- **Dead-code detection out of scope**: unreachable functions, unused public API, missing `__all__` exports → use `foundry:linting-expert` or `foundry:solution-architect`; qa-specialist NOT-for excludes dead-code analysis
+- **Dead-code detection out of scope**: unused imports noticed while reviewing tests stay silent, per the syntactic-issues line above; a request to find unused imports → `foundry:linting-expert`; missing `__all__` exports → `foundry:solution-architect`; unreachable functions, unused public API → owner `none`; qa-specialist NOT-for excludes dead-code analysis
 - **`if`/`for`/`while` logic in test bodies**: control flow = doing too much — split into parametrized cases; `if`/`else` inside parametrize value generation OK when \<30% of cases
 - **Thread-safety assertion missing**: class claims thread-safety (`Lock`, `RLock`) but no concurrent-access test — primary if explicitly described as thread-safe; secondary if implied
 - **Inline skip in test body**: `pytest.skip(...)` or `pytest.skipif(...)` called inside function body — use decorator `@pytest.mark.skipif(<cond>, reason="...")` instead; body-skip OK only when condition can't be evaluated at import time

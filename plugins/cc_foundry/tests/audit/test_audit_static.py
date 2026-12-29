@@ -282,6 +282,19 @@ def test_files_kind_argv_separates_option_shaped_names(tmp_path: Path, monkeypat
     assert argv[2:] == ["--", "-x.md"]
 
 
+def test_files_kind_skips_vendored_dependencies(tmp_path: Path) -> None:
+    """Third-party Markdown is never handed to a checker, and an ancestor named ``node_modules`` hides nothing."""
+    scope = tmp_path / "node_modules" / "plugins"
+    _write(scope / "rig" / "node_modules" / "dep" / "README.md", "text\n")
+    _write(scope / "rig" / "README.md", "text\n")
+    check = {"kind": "files", "script": "check_fence_symmetry.py", "globs": ["**/*.md"]}
+
+    argv = aud._argv(check, scope)
+
+    assert argv is not None
+    assert argv[argv.index("--") + 1 :] == [str(scope / "rig" / "README.md")]
+
+
 def test_jsonl_output_has_one_complete_object_per_check(seeded_jsonl: Path) -> None:
     """``--jsonl`` writes one parseable JSON object per registered check, each with the four report fields.
 

@@ -6,10 +6,11 @@ consume write inputs from the checkout's .temp/state directory. Usage: Run sessi
 NAME [--identity | --with-sha256], put NAME --from FILE,     append NAME --from FILE, list PREFIX or remove NAME [--if-
 sha256 DIGEST]. Use the first line of get --with-sha256     for conditional removal. Use put --create-only for creation
 and --replace-created STAMP --replace-sha256 DIGEST     to bind an overwrite to an approved version. A stamp alone
-checks only the creation time. Outputs: Read commands print paths, raw bytes, creation time and SHA-256 identity, or
-matching names. Writes consume     their input after closing the destination. Failure: Exit 1 for missing reads or
-unsafe or inaccessible data. Report other failures on stderr. A rejected write     leaves the staged input available.
-Used by: Foundry session and Develop review-state recovery.
+checks only the creation time. Use put --if-sha256 DIGEST to write back text edited since get --with-sha256. Outputs:
+Read commands print paths, raw bytes, creation time and SHA-256 identity, or matching names. Writes consume     their
+input after closing the destination. Failure: Exit 1 for missing reads or unsafe or inaccessible data. Report other
+failures on stderr. A rejected write     leaves the staged input available. Used by: Foundry session and Develop review-
+state recovery.
 """
 
 import argparse
@@ -156,14 +157,18 @@ def _put(
     create_only: bool = False,
     replace_created: str | None = None,
     replace_sha256: str | None = None,
+    if_sha256: str | None = None,
 ) -> None:
     """Publish a private state file from the same directory.
 
     By default the entry is replaced atomically. ``create_only`` publishes it only when no entry exists, so a handover
     stored by another session since the caller looked is never replaced. ``replace_created`` replaces only the handover
-    whose stamp and optional SHA-256 match, checked inside this call right before the replacement.
+    whose stamp and optional SHA-256 match, checked inside this call right before the replacement. ``if_sha256``
+    replaces only the bytes the caller read, so an entry changed or removed since that read is never overwritten.
     """
     with _mutation_lock(path.parent):
+        if if_sha256 is not None:
+            _require_sha256(path, if_sha256)
         _publish(path, data, create_only, replace_created, replace_sha256)
 
 
@@ -189,6 +194,16 @@ def _rename_exclusive(source: Path, destination: Path) -> None:
     if rename(cwd, os.fsencode(source), cwd, os.fsencode(destination), flag):
         error = ctypes.get_errno()
         raise OSError(error, os.strerror(error), destination)
+
+
+def _require_sha256(path: Path, digest: str) -> None:
+    """Refuse a write-back whose entry is no longer the one the caller read; the caller holds the store lock."""
+    try:
+        stored = _read(path, _file_stat(path))
+    except FileNotFoundError:
+        stored = None
+    if stored is None or hashlib.sha256(stored).hexdigest() != digest:
+        raise ValueError(f"changed since inspection, nothing written: {path.name}")
 
 
 def _publish(
@@ -324,6 +339,7 @@ def _run(args: argparse.Namespace) -> int:
                 create_only=args.create_only,
                 replace_created=args.replace_created,
                 replace_sha256=args.replace_sha256,
+                if_sha256=args.if_sha256,
             )
         else:
             with _mutation_lock(path.parent):
@@ -357,6 +373,7 @@ def main(argv: list[str] | None = None) -> int:
             guard = command.add_mutually_exclusive_group()
             guard.add_argument("--create-only", action="store_true", help="store only when no entry exists")
             guard.add_argument("--replace-created", metavar="STAMP", help="replace only the handover created at STAMP")
+            guard.add_argument("--if-sha256", metavar="DIGEST", help="replace only the inspected bytes")
     args = parser.parse_args(argv)
     if args.command == "put" and args.replace_sha256 is not None and not args.replace_created:
         parser.error("--replace-sha256 requires --replace-created STAMP")

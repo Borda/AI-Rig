@@ -1,5 +1,6 @@
 """Exercise the shipped store with an isolated home and checkout."""
 
+import hashlib
 import os
 import stat
 import subprocess
@@ -297,15 +298,55 @@ def test_replace_created_put_refuses_a_missing_handover(checkout: Path) -> None:
     assert b"no stored handover" in done.stderr
 
 
-def test_concurrent_replacements_consume_approval_once(tmp_path, monkeypatch):
-    """Hold the first writer after its stamp read while another writer attempts the same replacement.
+@pytest.mark.parametrize(
+    "stored",
+    [pytest.param(b"read\nplus another item\n", id="changed"), pytest.param(None, id="missing")],
+)
+def test_if_sha256_put_refuses_entry_changed_since_read(checkout: Path, stored: bytes | None) -> None:
+    """A write-back made from older bytes leaves the store and its own stage untouched."""
+    entry = project_state_dir(checkout) / "session" / "PARKED.md"
+    if stored is not None:
+        entry.parent.mkdir(parents=True)
+        entry.write_bytes(stored)
+    digest = hashlib.sha256(b"read\n").hexdigest()
+    staged = _stage(checkout, "parked", b"rewritten\n")
+    result = _run(checkout, "put", "session/PARKED.md", "--if-sha256", digest, "--from", staged)
+    assert result.returncode == 1
+    assert b"changed since inspection, nothing written: PARKED.md" in result.stderr
+    assert (entry.read_bytes() if entry.exists() else None) == stored
+    assert (checkout / staged).read_bytes() == b"rewritten\n"
+
+
+def test_if_sha256_put_replaces_bytes_of_read(checkout: Path) -> None:
+    """The digest line of a read authorizes the write-back of the text read with it."""
+    first = _run(checkout, "put", "session/PARKED.md", "--from", _stage(checkout, "one", b"read\r\n\xff"))
+    assert first.returncode == 0, first.stderr
+    digest = _run(checkout, "get", "session/PARKED.md", "--with-sha256").stdout.split(b"\n", 1)[0].decode()
+    staged = _stage(checkout, "two", b"rewritten\n")
+    result = _run(checkout, "put", "session/PARKED.md", "--if-sha256", digest, "--from", staged)
+    assert result.returncode == 0, result.stderr
+    assert _run(checkout, "get", "session/PARKED.md").stdout == b"rewritten\n"
+    assert not (checkout / staged).exists()
+
+
+@pytest.mark.parametrize(
+    ("guard", "refusal"),
+    [
+        pytest.param({"replace_created": "old"}, "changed since approval", id="approved-stamp"),
+        pytest.param(
+            {"if_sha256": hashlib.sha256(b"created: old\n").hexdigest()}, "changed since inspection", id="read-digest"
+        ),
+    ],
+)
+def test_concurrent_replacements_consume_approval_once(tmp_path, monkeypatch, guard, refusal):
+    """Hold the first writer after its guarded read while another writer attempts the same replacement.
 
     The first writer goes on only after the second has asked for the lock. The short wait after that can only run out
     while the lock works; it gives a second writer that got past the lock the chance to publish and fail the test.
     """
     path = tmp_path / "demo.md"
     path.write_bytes(b"created: old\n")
-    read_stamp = session_store._created_stamp
+    read_stored = session_store._read
     lock = session_store._mutation_lock
     first_read = Event()
     second_asks = Event()
@@ -319,24 +360,24 @@ def test_concurrent_replacements_consume_approval_once(tmp_path, monkeypatch):
         with lock(directory):
             yield
 
-    def pause_first(target):
+    def pause_first(target, expected):
         """Let an unguarded competitor publish before the first writer resumes."""
-        stamp = read_stamp(target)
+        stored = read_stored(target, expected)
         if not first_read.is_set():
             first_read.set()
             assert second_asks.wait(timeout=HANG_LIMIT)
             second_done.wait(timeout=1)
-        return stamp
+        return stored
 
     monkeypatch.setattr(session_store, "_mutation_lock", reported_lock)
-    monkeypatch.setattr(session_store, "_created_stamp", pause_first)
+    monkeypatch.setattr(session_store, "_read", pause_first)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        first = pool.submit(session_store._put, path, b"created: first\n", replace_created="old")
+        first = pool.submit(session_store._put, path, b"created: first\n", **guard)
         assert first_read.wait(timeout=HANG_LIMIT)
-        second = pool.submit(session_store._put, path, b"created: second\n", replace_created="old")
+        second = pool.submit(session_store._put, path, b"created: second\n", **guard)
         second.add_done_callback(lambda future: second_done.set())
         first.result()
-        with pytest.raises(ValueError, match="changed since approval"):
+        with pytest.raises(ValueError, match=refusal):
             second.result()
     assert path.read_bytes() == b"created: first\n"
 

@@ -287,13 +287,19 @@ def test_report_allocation_failure_stops_before_publishing(snapshot: Path, tmp_p
 
 
 @_skip_no_bash
-def test_reply_gate_reads_frozen_output_path(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "header",
+    [
+        pytest.param("| Importance | Confidence | File | Line | Comment |\n", id="plain-header"),
+        pytest.param("| **Importance** | **Confidence** | **File** | **Line** | **Comment** |\n", id="bold-header"),
+    ],
+)
+def test_reply_gate_reads_frozen_output_path(tmp_path: Path, header: str) -> None:
     """Validate the settled reply attempt and promote it to the path frozen before dispatch."""
     init_repo(tmp_path)
     reply = tmp_path / ".temp" / "reply with spaces.md"
     reply.parent.mkdir()
     attempt = reply.with_name(f"attempt-2--{reply.name}")
-    header = "| Importance | Confidence | File | Line | Comment |\n"
     stale_reply = f"Earlier reply\n{header}"
     reply.write_text(stale_reply, encoding="utf-8", newline="\n")
     (tmp_path / "oss-review-reply-out-safety").write_text(bash_path(reply) + "\n", encoding="utf-8", newline="\n")

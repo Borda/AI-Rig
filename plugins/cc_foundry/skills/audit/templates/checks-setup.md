@@ -191,7 +191,7 @@ fi
 
 Read each listed file's YAML frontmatter and select only `type: feedback`, independent of filename and accepting valid quoted YAML scalars. Missing or malformed frontmatter stays unclassified, never inferred from a filename prefix; only selected feedback memories are checked for absorbed content.
 
-All three sub-checks produce only **low** findings — auto-fixed when user picks "Fix all" from follow-up gate. Fix: remove duplicate section, drop version pin, delete absorbed feedback file.
+All three sub-checks produce only **low** findings — auto-fixed under follow-up gate option (a) or (c). Fix: remove duplicate section, drop version pin, delete absorbed feedback file.
 
 ## Check 34 — Config token overhead
 

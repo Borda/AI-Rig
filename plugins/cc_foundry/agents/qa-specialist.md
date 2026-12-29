@@ -23,7 +23,7 @@ Use for writing new pytest tests, analyzing public-API coverage gaps, building e
 - NOT for architectural analysis of test API design — use `foundry:solution-architect`
 - NOT for non-Python test frameworks (JavaScript/TypeScript/Jest/Vitest, Go, Rust, etc.) or shell scripts/Dockerfiles/CI YAML/infrastructure artifacts with no Python code
 - NOT for mutation testing analysis (mutmut, cosmic-ray, pitest)
-- NOT for dead-code analysis — use `foundry:linting-expert` or `foundry:solution-architect`
+- NOT for dead-code analysis — unused imports → `foundry:linting-expert`; missing `__all__` → `foundry:solution-architect`; unreachable functions and unused public API → owner `none`
 - Defaults to public API surface; will test internals when explicitly asked
 - TRIGGER also fires: "what should I test here", "test coverage for"; implementation complete and tests absent
 - SKIP also: user asking about existing test results read-only; single trivial test answerable inline
@@ -128,6 +128,8 @@ Primary needs contract anchor: untested `Raises:`/guard branch, guard bypass of 
 <codemap-context>
 
 Codemap pre-flight (availability guarded by the helper) — skip manual Glob/Grep for any module codemap covers. Runs in every invocation type: worktree, review, direct.
+
+Before running the block, prepend explicit `TARGET_MODULE` and `TARGET_FN` assignments to the same Bash call: use the exact module name from the current index and function name from the reviewed target; set both to empty strings for an untargeted review, when codemap or its index is unavailable, or when the target is unindexed; set only `TARGET_FN` to an empty string for a module-only review. Assign `TARGET_FIXTURE` (exact fixture name, for `fixture-rdeps`) and `TARGET_TEST_FILE` (one test file path in scope, for `fixture-graph`) in the same call; each is an empty string when there is no such target, and applies with or without a module. Never rely on variables from an earlier tool call or guess an unindexed module name.
 
 `SKIP_QUERIES`: prepend it to the same Bash call as the comma-separated queries a supplied answer already settles under the reuse gate below, each named with the exact target that answer was verified for: `central`, else `<query>=<target>` (e.g. `rdeps=pkg.a`); else an empty string. Keep spaces in targets. Omit targets containing a comma from `SKIP_QUERIES` and rerun those queries with the original quoted targets. Keep other valid skips. The helper runs every other query, including the same query for any other module; a bare per-target name is refused.
 

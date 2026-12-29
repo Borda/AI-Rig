@@ -88,7 +88,7 @@ text.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-
 <text class="mono" x="56" y="406" font-size="10.5" fill="#a86f00" font-weight="700" text-anchor="start">MAINTAINER GATE · EVERY PUBLIC ACTION</text>
 <text x="56" y="424" font-size="14.5" fill="#1c2150" font-weight="700" text-anchor="start">Drafted or prepared here, never posted or published automatically</text>
 <text x="56" y="442" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">replies</tspan> · <tspan font-weight="700" fill="#1c2150">merges</tspan> · pushes · tags · releases</text>
-<text x="56" y="458" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">you post, merge, push, tag and publish</tspan></text>
+<text x="56" y="458" font-size="12" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-style="italic">you approve or post replies; you merge, push, tag and publish</tspan></text>
 <use href="#gate" x="884" y="394"/>
 </g>
 <g class="fi" style="--d:1.7s">

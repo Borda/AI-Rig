@@ -37,6 +37,19 @@ RunPod and Vast.ai work almost alike. Modal differs most, because it runs a Func
 
 All sizes: [limits](limits.md#sizes). What removes a machine when something fails: [teardown and state](cleanup-and-state.md#how-nothing-gets-left-behind).
 
+## What protects your keys and files on the way
+
+| Stage | What the plugin does |
+| -- | -- |
+| Quote | refuses a command that holds the value of a credential variable; keeps known credential files here; the question says what is left out |
+| Approval | sends private files to RunPod or Vast.ai only when you approve that, or say that they are not private |
+| Files to the machine | over SSH, a key made for this one job can only copy the job's files, and a machine with another host key is not talked to |
+| Your command | shows the values of credential variables on the machine as `[REDACTED]` in the output |
+| Results | does not send back a file that holds such a value, nor a link; checks the archive against its digest |
+| Removal | deletes the job's one-time key and the files on their way once the removal is proven |
+
+These stops catch mistakes. They do not hide your files from whoever runs the machine, and a secret under a name of its own is not recognised: [what may leave this machine](approval-and-cost.md#what-may-leave-this-machine).
+
 ## How long a machine may live
 
 The deadline is fixed at the launch and is part of the machine's name, `airig-<deadline>-<random>`. It adds up from:

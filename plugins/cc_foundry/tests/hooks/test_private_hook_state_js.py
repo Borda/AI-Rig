@@ -22,15 +22,15 @@ _bash = pytest.mark.skipif(not _bash_runs_posix_script(), reason="requires POSIX
 _rtk = pytest.mark.skipif(shutil.which("rtk") is None, reason="requires rtk")
 
 
-def _run(hook: str, root: Path, payload: dict) -> str:
-    """Run one real hook with private temporary storage and home."""
+def _run(hook: str, root: Path, payload: dict, env: dict[str, str] | None = None) -> str:
+    """Run one real hook with private temporary storage and home, plus any extra ``env`` entries."""
     return subprocess.run(
         ["node", str(HOOKS / hook)],
         input=json.dumps(payload),
         encoding="utf-8",
         capture_output=True,
         cwd=root,
-        env={**os.environ, "TMPDIR": str(root), "HOME": str(root), "USERPROFILE": str(root)},
+        env={**os.environ, "TMPDIR": str(root), "HOME": str(root), "USERPROFILE": str(root), **(env or {})},
         timeout=HANG_LIMIT,
         check=True,
     ).stdout
@@ -54,7 +54,15 @@ def test_repository_contract_body_has_fresh_untrusted_boundary(tmp_path: Path) -
 @pytest.mark.parametrize("hook", ["task-log.js", "batch-nudge.js", "agent-router.js"])
 def test_missing_session_id_does_not_create_shared_state(tmp_path: Path, hook: str) -> None:
     """Absent session identities never write a common default or unknown session."""
-    _run(hook, tmp_path, {"hook_event_name": "SessionStart" if hook == "agent-router.js" else "UserPromptSubmit"})
+    payload = {"hook_event_name": "UserPromptSubmit"}
+    env: dict[str, str] = {}
+    if hook == "agent-router.js":
+        unknown_agent = {"subagent_type": "absent:agent"}
+        payload = {"hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_input": unknown_agent}
+        # The router saves only with the external-routing opt-in; with no local agent it sends no request.
+        env = {"AGENT_ROUTER_ALLOW_EXTERNAL": "1", "OPENAI_API_KEY": "k", "ANTHROPIC_API_KEY": ""}
+    _run(hook, tmp_path, payload, env)
+    assert list(tmp_path.rglob("agent-router-index-*")) == []
     assert list(tmp_path.rglob("*default*")) == []
     assert list(tmp_path.rglob("*unknown*")) == []
 

@@ -26,7 +26,7 @@ NOT for implementing PR action items (use /oss:resolve). NOT for **code-quality 
   - `vitality [<owner>/<repo> | <github-url>]` — repo vitality overview with 9-axis health scorecard, duplicate detection. Optional repo argument accepts `owner/repo` shorthand or full `https://github.com/owner/repo` URL. Omitted → auto-detected from git upstream. Non-GitHub remotes (GitLab, Bitbucket, etc.) stop with warning.
   - `ecosystem` — downstream consumer impact analysis for library maintainers
   - `evolution [<owner>/<repo> | <url>] [v1->v2]` — release evolution: feature × fix association matrix (which features each fix repairs), fix-lineage flow coloured by origin age, feature/fix burn-up with approximate open bugs. Durable store under `.evolution/<host>/<owner>/<repo>/`: reruns resume, extend and rescore; user corrections in its `overrides.csv`. Flags (evolution only, ignored elsewhere): `--full` rebuild the store (keeps clone, overrides, saved LLM verdicts) · `--break-lock` remove a lock the run cannot prove stale, after confirmation · `--adjudicate` LLM step for ambiguous rows (off by default until hand-labelled evaluation via `evolution_eval.py` passes) · `--bug-labels "<a,b>"` replace the default bug label set · `--tag-prefix "<p>"` scan one package of a monorepo whose tags carry that prefix (`pkg-v1.2.0` → `pkg-v`), with its own store and report
-  - `--reply` — only valid with `N` or a direct report path; spawns shepherd to draft contributor-facing reply after thread analysis. Silently ignored for other modes.
+  - `--reply` — only valid with `N` or a direct report path; spawns shepherd to draft contributor-facing reply after thread analysis; for a PR, then offers to post it as one GitHub review with inline comments (one `gh-api` approval, nothing posted without it). Silently ignored for other modes.
   - `--quick` — only meaningful with `vitality`; fast daily-scorecard path skipping Codex independent review (Step 5) and mandatory adversarial rework loop (Step 6), reduces spawns to core 4 (gh-scraper + 3 axis scorers). Full mode (all quality passes) stays default. Silently ignored for `N`, `ecosystem`, report-path modes.
   - `path/to/report.md` — path to existing report file; only valid combined with `--reply`; skips all analysis, spawns shepherd directly using provided file
 
@@ -113,6 +113,8 @@ python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/analyse-comments
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/analyse-thread-title-${CSID}" || exit $?
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/analyse-fetch-started-${CSID}" || exit $?
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/analyse-reply-repo-${CSID}" || exit $?
+# a filled reply target means "frozen in this run" to modes/reply.md
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/analyse-reply-target-${CSID}" || exit $?
 python -I "$PLUGIN_ROOT/bin/parse_analyse_args.py" --args "$CLEAN_ARGS"  # timeout: 75000
 ```
 
@@ -351,7 +353,7 @@ python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --keep-sentinel analyse-kee
 
 ### 6a — Final reply: report and follow-up suggestions
 
-**No follow-up question.** Analyse ends with the report and plain-text suggestions: never call `AskUserQuestion` after the report, never offer a review, resolve or reply as a menu. The user starts any follow-up by typing it.
+**No follow-up question.** Analyse ends with the report and plain-text suggestions: never call `AskUserQuestion` after the report, never offer a review, resolve or reply as a menu. The user starts any follow-up by typing it. One exception: the single posting approval of a PR `--reply` run (Step 7), which the user asked for with the flag.
 
 **Hook-enforced**: on `Stop`, `hooks/enforce-analyse-header.js` keeps a turn going once per report when its final reply lacks the matching full header table.
 
@@ -387,7 +389,7 @@ python -I "$PLUGIN_ROOT/bin/write_skill_contract.py" --clear || exit $?  # keep 
 
 ## Step 7: Draft contributor reply (only when --reply, thread mode only)
 
-Only when `REPLY_MODE=true` (the Step 5 contract's `reply-mode=true` counts after a compaction): run the block below. Its sentinel can only skip the step by reading exactly `false`; a missing or cut one still loads the procedure, with a `⚠` line. Malformed complete lines or extra data block delivery. It prints the Step 7 procedure (`modes/reply.md`: report check, direct-report binding, shepherd spawn, output check), which you then follow. Run it here whatever Step 2 loaded: Step 5's boundary can compact the earlier output away. Health monitoring, the `## Confidence` line and the skill-contract clear below stay in this file and apply after it.
+Only when `REPLY_MODE=true` (the Step 5 contract's `reply-mode=true` counts after a compaction): run the block below. Its sentinel can only skip the step by reading exactly `false`; a missing or cut one still loads the procedure, with a `⚠` line. Malformed complete lines or extra data block delivery. It prints the Step 7 procedure (`modes/reply.md`: report check, direct-report binding, shepherd spawn, output check, PR review post), which you then follow. Run it here whatever Step 2 loaded: Step 5's boundary can compact the earlier output away. Health monitoring, the `## Confidence` line and the skill-contract clear below stay in this file and apply after it.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
@@ -454,7 +456,7 @@ Scenarios:
   - Flag then stop; flag then analyze = precision cost with no recall benefit. Producing any partial review before the redirect (even framed as "quick notes") is itself the violation — the redirect must be the entire response for that content, not a preamble to it.
   - **Does not apply to content that IS the thread's own subject** — a PR diff (review mode), or an issue's reproduction script that `modes/thread.md`'s Reproduction Check (R1-R4) analyses and, only after explicit approval of the exact snippet and command, executes in the project environment and scores — that content stays in scope and gets analyzed normally; the guard targets unrelated material riding along with in-scope input, not the input itself.
 - **Inline context**: skill runs in the caller's session, never `context: fork` — a fork runs as a hidden background agent, so its phase tasks are invisible to the caller's `TaskList` and its progress is not shown. `Agent` is declared in `allowed-tools` — do NOT skip the vitality adversarial review (`modes/vitality.md` Steps 5–6) assuming Agent unavailable; those steps are mandatory in full mode.
-- **`--reply` drafts only** — shepherd produces draft file; does NOT auto-post to GitHub. User posts manually. Write access to repo not required for `--reply`; required only if user subsequently posts draft via `gh issue comment` or `gh pr comment`.
+- **`--reply` never posts on its own** — shepherd only drafts. PR: the orchestrator posts the draft as one review with inline comments, only after the user's `gh-api` approval. Issue or discussion: draft file only; the user posts it (`gh issue comment`).
 - Follow-up chains:
   - Issue with confirmed bug → `/develop:fix` to diagnose, reproduce with test, apply targeted fix (requires `develop` plugin)
   - Issue is feature request → `/develop:feature` for TDD-first implementation (requires `develop` plugin)

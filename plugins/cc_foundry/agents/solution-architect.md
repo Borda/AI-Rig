@@ -56,6 +56,8 @@ Before architectural analysis or reporting findings (a request declined per `<no
 
 Codemap pre-flight (availability + index guarded by the helper; requires `codemap-py` plugin) — structural coupling data before analysis. Runs in every invocation type: worktree, review, direct.
 
+Before running the block, prepend explicit `TARGET_MODULE` and `TARGET_FN` assignments to the same Bash call: use the exact module name from the current index and function name from the reviewed target; set both to empty strings for an untargeted review, when codemap or its index is unavailable, or when the target is unindexed; set only `TARGET_FN` to an empty string for a module-only review. Never rely on variables from an earlier tool call or guess an unindexed module name.
+
 `SKIP_QUERIES`: prepend it to the same Bash call as the comma-separated queries a supplied answer already settles under the reuse gate below, each named with the exact target that answer was verified for: `central`, else `<query>=<target>` (e.g. `rdeps=pkg.a`); else an empty string. Keep spaces in targets. Omit targets containing a comma from `SKIP_QUERIES` and rerun those queries with the original quoted targets. Keep other valid skips. The helper runs every other query, including the same query for any other module; a bare per-target name is refused.
 
 ```bash

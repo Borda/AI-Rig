@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.43.1
+
+- **Agent routing sends descriptions less often**: with OpenAI routing turned on, agent descriptions go to OpenAI only when a requested agent is missing, and saved embeddings are reused for the rest of the session, instead of being requested on every spawn of a non-built-in agent (unmeasured).
+- **Narrower `git remote` allow rule**: `/research:setup` replaces the shipped `Bash(git remote:*)` entry, which also matched `set-url` and `add`, with four read-only forms (`git remote`, `git remote -v`, `git remote get-url`, `git remote show`). A `git remote` command that changes a remote then prompts unless another rule allows it. An identical entry you added yourself is removed too.
+
 ## 0.43.0
 
 - **! BREAKING: Colab runs get no secrets**: `colab_env_file` in a program is ignored with a warning, because `colab-session` no longer uploads keys. A metric or setup command that needs a key fails on Colab; run such a program locally.

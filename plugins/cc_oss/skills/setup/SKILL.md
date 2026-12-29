@@ -112,7 +112,7 @@ The merge removes exactly the retired allow entries listed in `permissions-allow
 - `Bash(gh api repos/*:*)` — nothing replaces it; the broad repository API allow entry is no longer shipped.
 - `Bash(gh api search/*)` — nothing replaces it. Its `*` also matched `--hostname <host>` and `-F key=@file`, which send a request to another host or local file contents; with foundry installed its read lane frees plain `gh api search/` reads (requires `foundry` plugin), without it they prompt.
 - `Bash(uv pip install:*)` — nothing replaces it. It auto-approved every `uv pip install`, including the review overlay's support check and wheel fetch, which must each reach their own permission prompt, and project-environment installs or source builds the overlay forbids.
-- The broad `Bash(claude:*)`, `Bash(find:*)`, `Bash(node:*)`, `Bash(sed:*)` and `Bash(eval:*)` shell grants — nothing replaces them.
+- The broad `Bash(claude:*)`, `Bash(find:*)`, `Bash(node:*)`, `Bash(sed:*)`, `Bash(eval:*)` and `Bash(xargs:*)` shell grants — nothing replaces them. The broad `Bash(git remote:*)`, which also matched `set-url` and `add` — four read forms (`git remote`, `-v`, `get-url`, `show`) replace it.
 - The `Bash(sed -nE '…' "$REVIEW_FILE")` PR-number grep — its regex `*` characters read as wildcards, so it approved other `sed` commands; `bin/extract_review_pr.py` replaces it.
 
 Retirement matches the rule text exactly, without tracking who added it. An identical user-authored entry, such as `Bash(find:*)`, is removed too. Preserve every other user allow entry, all deny entries, and unrelated settings.

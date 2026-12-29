@@ -323,11 +323,18 @@ def session_plugin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Pat
     return checkout, {"CLAUDE_CODE_SESSION_ID": "first", "CLAUDE_PLUGIN_ROOT": root.as_posix()}
 
 
+_PARKED = "# Parked items\n\n- **retry-backoff** — revisit.\n- **other-item** — still open.\n".encode()
+_READ = {"READ_SHA256": hashlib.sha256(_PARKED).hexdigest()}
+
+
 def _stage_drop(project: Path) -> tuple[Path, Path]:
-    """Simulate the Write tool staging the rewritten parked items; return it with the block's own record path."""
+    """Store the parked items a session read and stage their rewrite; return it with the block's own record path."""
+    store = project_state_dir(project) / "session"
+    store.mkdir(parents=True)
+    (store / "PARKED.md").write_bytes(_PARKED)
     stage = project / ".temp" / "state"
     stage.mkdir(parents=True)
-    parked = stage / "session-stage-PARKED.md"
+    parked = stage / "session-stage-PARKED-first.md"
     parked.write_text("# Parked items\n\n- **other-item** — still open.\n", encoding="utf-8")
     return parked, stage / "session-stage-dropped-first.jsonl"
 
@@ -340,29 +347,32 @@ def test_session_drop_rejects_unresolved_placeholder(session_plugin: tuple[Path,
     """A copied drop recipe cannot rewrite the parked items or log the literal placeholder as a closure."""
     checkout, env = session_plugin
     parked, record = _stage_drop(checkout)
-    result = _run(_bash_block("session/SKILL.md", _DROP_WRITE), checkout, **env)
+    result = _run(_bash_block("session/SKILL.md", _DROP_WRITE), checkout, **_READ, **env)
     assert result.returncode != 0
     assert parked.is_file()
     assert not record.exists()
-    assert not (project_state_dir(checkout) / "session").exists()
+    store = project_state_dir(checkout) / "session"
+    assert (store / "PARKED.md").read_bytes() == _PARKED
+    assert not (store / "dropped.jsonl").exists()
 
 
 @_BASH
 def test_session_drop_stores_parked_rewrite_before_audit_line(
     session_plugin: tuple[Path, dict[str, str]],
 ) -> None:
-    """One block rewrites the parked items first and appends the closure only afterwards, creating a missing store."""
+    """One block rewrites the parked items first and appends the closure only afterwards."""
     checkout, env = session_plugin
     parked, record = _stage_drop(checkout)
     script = _bash_block("session/SKILL.md", _DROP_WRITE)
     subdirectory = checkout / "src"
     subdirectory.mkdir()
-    result = _run(script, subdirectory, ITEM="retry-backoff", **env)
+    result = _run(script, subdirectory, ITEM="retry-backoff", **_READ, **env)
     assert result.returncode == 0, result.stderr
     assert not parked.exists()
     assert not record.exists()
     store = project_state_dir(checkout) / "session"
     assert "other-item" in (store / "PARKED.md").read_text(encoding="utf-8")
+    assert "retry-backoff" not in (store / "PARKED.md").read_text(encoding="utf-8")
     row = json.loads((store / "dropped.jsonl").read_text(encoding="utf-8"))
     assert row["item"] == "retry-backoff"
     assert row["action"] == "dropped"
@@ -375,8 +385,8 @@ def test_drop_uses_checkout_despite_inherited_git_root(session_plugin: tuple[Pat
     _stage_drop(checkout)
     other = checkout / "other"
     (other / ".temp/state").mkdir(parents=True)
-    script = "ITEM=retry-backoff\n" + _bash_block("session/SKILL.md", _DROP_WRITE)
-    result = _run('git() { echo "$GIT_WORK_TREE"; }\n' + script, checkout, GIT_WORK_TREE=other.as_posix(), **env)
+    script = 'git() { echo "$GIT_WORK_TREE"; }\nITEM=retry-backoff\n' + _bash_block("session/SKILL.md", _DROP_WRITE)
+    result = _run(script, checkout, GIT_WORK_TREE=other.as_posix(), **_READ, **env)
     assert result.returncode == 0, result.stderr
     assert not list((other / ".temp/state").iterdir())
     rows = (project_state_dir(checkout) / "session/dropped.jsonl").read_bytes().splitlines()
@@ -390,7 +400,7 @@ def test_drop_reports_failed_clock_without_empty_audit_timestamp(session_plugin:
     checkout, env = session_plugin
     _stage_drop(checkout)
     script = "ITEM=retry-backoff\n" + _bash_block("session/SKILL.md", _DROP_WRITE)
-    result = _run("date() { return 7; }\n" + script, checkout, **env)
+    result = _run("date() { return 7; }\n" + script, checkout, **_READ, **env)
     assert result.returncode == 7
     assert not (project_state_dir(checkout) / "session/dropped.jsonl").exists()
 
@@ -404,7 +414,7 @@ def test_session_drop_skips_audit_line_when_parked_rewrite_fails(
     parked, record = _stage_drop(checkout)
     parked.unlink()
     script = "ITEM=retry-backoff\n" + _bash_block("session/SKILL.md", _DROP_WRITE)
-    result = _run(script, checkout, **env)
+    result = _run(script, checkout, **_READ, **env)
     assert result.returncode != 0
     assert not record.exists()
     assert not (project_state_dir(checkout) / "session" / "dropped.jsonl").exists()
@@ -420,8 +430,8 @@ def test_session_drop_stamps_closure_after_parked_rewrite(session_plugin: tuple[
     _stage_drop(checkout)
     store = project_state_dir(checkout) / "session"
     script = "ITEM=retry-backoff\n" + _bash_block("session/SKILL.md", _DROP_WRITE)
-    probe = 'date() { [ -f "$STORED_PARKED" ] && echo after-removal || echo before-removal; }\n'
-    result = _run(probe + script, checkout, STORED_PARKED=(store / "PARKED.md").as_posix(), **env)
+    probe = 'date() { grep -q retry-backoff "$STORED_PARKED" && echo before-removal || echo after-removal; }\n'
+    result = _run(probe + script, checkout, STORED_PARKED=(store / "PARKED.md").as_posix(), **_READ, **env)
     assert result.returncode == 0, result.stderr
     assert json.loads((store / "dropped.jsonl").read_text(encoding="utf-8"))["ts"] == "after-removal"
 
@@ -439,7 +449,7 @@ def test_session_drop_replaces_linked_record(
     victim.write_text("keep", encoding="utf-8")
     plant_link(victim, record)
     script = "ITEM=retry-backoff\n" + _bash_block("session/SKILL.md", _DROP_WRITE)
-    result = _run(script, checkout, **env)
+    result = _run(script, checkout, **_READ, **env)
     assert result.returncode == 0, result.stderr
     assert victim.read_text(encoding="utf-8") == "keep"
     store = project_state_dir(checkout) / "session"
@@ -448,16 +458,154 @@ def test_session_drop_replaces_linked_record(
 
 @_BASH
 def test_session_drop_read_block_prints_parked_items(session_plugin: tuple[Path, dict[str, str]]) -> None:
-    """The read block prints the parked text alone; a question after it triggers a second read."""
+    """The read block prints the session ID, the digest and the parked text; a question after it needs a second read."""
     checkout, env = session_plugin
     store = project_state_dir(checkout) / "session"
     store.mkdir(parents=True)
     (store / "PARKED.md").write_text("# Parked items\n\n- **retry-backoff** — revisit.\n", encoding="utf-8")
     result = _run(_bash_block("session/SKILL.md", "### Substep 6a: Fuzzy-match the target"), checkout, **env)
     assert result.returncode == 0, result.stderr
+    digest = hashlib.sha256((store / "PARKED.md").read_bytes()).hexdigest()
+    assert result.stdout.splitlines()[:2] == ["CSID=first", digest]
     assert result.stdout.splitlines()[-1] == "- **retry-backoff** — revisit."
     match = next(line for line in _lines("session/SKILL.md") if line.startswith("Match everything after `drop `"))
     assert "run the block above again" in match
+
+
+@_BASH
+def test_session_drop_keeps_item_parked_after_read(session_plugin: tuple[Path, dict[str, str]]) -> None:
+    """An item another session parks between the read and the write survives, and no closure is logged."""
+    checkout, env = session_plugin
+    parked, _ = _stage_drop(checkout)
+    store = project_state_dir(checkout) / "session"
+    newer = _PARKED + "- **late-item** — parked elsewhere.\n".encode()
+    (store / "PARKED.md").write_bytes(newer)
+    result = _run(_bash_block("session/SKILL.md", _DROP_WRITE), checkout, ITEM="retry-backoff", **_READ, **env)
+    assert result.returncode == 1
+    assert "changed since inspection" in result.stderr
+    assert (store / "PARKED.md").read_bytes() == newer
+    assert parked.is_file()
+    assert not (store / "dropped.jsonl").exists()
+
+
+_PARK_WRITE = "## Step 4 / Mode: park"
+
+
+def _stage_park(checkout: Path, env: dict[str, str], digest: bytes, text: bytes) -> Path:
+    """Stage ``text`` and the digest line as the session in ``env`` would; return the digest file."""
+    stage = checkout / ".temp" / "state"
+    stage.mkdir(parents=True, exist_ok=True)
+    session = env["CLAUDE_CODE_SESSION_ID"]
+    (stage / f"session-stage-PARKED-{session}.md").write_bytes(text)
+    staged_digest = stage / f"session-stage-PARKED-{session}.sha256"
+    staged_digest.write_bytes(digest)
+    return staged_digest
+
+
+def _park(checkout: Path, env: dict[str, str], digest: str, text: bytes) -> subprocess.CompletedProcess[str]:
+    """Stage both files as the session in ``env`` would and run the park block exactly as shipped."""
+    _stage_park(checkout, env, f"{digest}\n".encode(), text)
+    return _run(_bash_block("session/SKILL.md", _PARK_WRITE), checkout, **env)
+
+
+@_BASH
+@pytest.mark.parametrize(
+    ("before", "refusal"),
+    [
+        pytest.param(None, "already exists", id="absent-at-read"),
+        pytest.param(b"# Parked items\n", "changed since inspection", id="stored-at-read"),
+    ],
+)
+def test_session_park_keeps_item_of_other_session(
+    session_plugin: tuple[Path, dict[str, str]], before: bytes | None, refusal: str
+) -> None:
+    """Two sessions read the same parked items; the second write is refused and succeeds after a new read."""
+    checkout, first = session_plugin
+    second = {**first, "CLAUDE_CODE_SESSION_ID": "second"}
+    parked = project_state_dir(checkout) / "session" / "PARKED.md"
+    if before is not None:
+        parked.parent.mkdir(parents=True)
+        parked.write_bytes(before)
+    digest = "absent" if before is None else hashlib.sha256(before).hexdigest()
+    head = before or b"# Parked items\n"
+    done = _park(checkout, second, digest, head + b"- **b**\n")
+    assert done.returncode == 0, done.stderr
+    refused = _park(checkout, first, digest, head + b"- **a**\n")
+    assert refused.returncode == 1
+    assert refusal in refused.stderr
+    assert parked.read_bytes() == head + b"- **b**\n"
+    read = _run(_bash_block("session/SKILL.md", "### Substep 1b: Sweep for unlanded work"), checkout, **first)
+    assert read.returncode == 0, read.stderr
+    retried = _park(checkout, first, read.stdout.splitlines()[1], parked.read_bytes() + b"- **a**\n")
+    assert retried.returncode == 0, retried.stderr
+    assert parked.read_bytes() == head + b"- **b**\n- **a**\n"
+
+
+_NO_DIGEST = "! BLOCKED — digest of the parked-items read missing or malformed"
+
+
+@_BASH
+@pytest.mark.parametrize(
+    "digest",
+    [
+        pytest.param("", id="empty"),
+        pytest.param("absent ", id="trailing-blank"),
+        pytest.param("0" * 63, id="truncated"),
+        pytest.param(f"CSID=first {'0' * 64}", id="other-text-on-line"),
+    ],
+)
+def test_session_park_blocks_malformed_digest(session_plugin: tuple[Path, dict[str, str]], digest: str) -> None:
+    """A digest line that is neither ``absent`` nor one full SHA-256 stores nothing."""
+    checkout, env = session_plugin
+    result = _park(checkout, env, digest, b"# Parked items\n")
+    assert result.returncode == 1
+    assert result.stdout.splitlines() == [_NO_DIGEST]
+    assert not (project_state_dir(checkout) / "session").exists()
+
+
+@_BASH
+def test_session_park_blocks_missing_digest_file(session_plugin: tuple[Path, dict[str, str]]) -> None:
+    """Without the staged digest file nothing is stored, even when the shell inherits a usable ``PARKED_SHA256``."""
+    checkout, env = session_plugin
+    _stage_park(checkout, env, b"absent\n", b"# Parked items\n").unlink()
+    result = _run(_bash_block("session/SKILL.md", _PARK_WRITE), checkout, PARKED_SHA256="absent", **env)
+    assert result.returncode == 1
+    assert result.stdout.splitlines() == [_NO_DIGEST]
+    assert not (project_state_dir(checkout) / "session").exists()
+
+
+@_BASH
+@pytest.mark.parametrize("ending", [pytest.param(b"\r\n", id="crlf"), pytest.param(b"", id="no-final-newline")])
+def test_session_park_reads_digest_file_from_subdirectory(
+    session_plugin: tuple[Path, dict[str, str]], ending: bytes
+) -> None:
+    """A first write and a rewrite both accept their digest line however it ends, from any checkout directory."""
+    checkout, env = session_plugin
+    nested = checkout / "nested"
+    nested.mkdir()
+    block = _bash_block("session/SKILL.md", _PARK_WRITE)
+    _stage_park(checkout, env, b"absent" + ending, _PARKED)
+    created = _run(block, nested, **env)
+    assert created.returncode == 0, created.stdout + created.stderr
+    _stage_park(checkout, env, hashlib.sha256(_PARKED).hexdigest().encode() + ending, _PARKED + b"- **new**\n")
+    rewritten = _run(block, nested, **env)
+    assert rewritten.returncode == 0, rewritten.stdout + rewritten.stderr
+    assert (project_state_dir(checkout) / "session" / "PARKED.md").read_bytes() == _PARKED + b"- **new**\n"
+
+
+@_BASH
+def test_session_park_consumes_digest_with_its_run(session_plugin: tuple[Path, dict[str, str]]) -> None:
+    """A second park that stages no digest of its own is blocked instead of reusing the one before it."""
+    checkout, env = session_plugin
+    parked = project_state_dir(checkout) / "session" / "PARKED.md"
+    first = _park(checkout, env, "absent", b"# Parked items\n- **a**\n")
+    assert first.returncode == 0, first.stderr
+    staged = checkout / ".temp" / "state" / "session-stage-PARKED-first.md"
+    staged.write_bytes(b"# Parked items\n- **b**\n")
+    second = _run(_bash_block("session/SKILL.md", _PARK_WRITE), checkout, **env)
+    assert second.returncode == 1
+    assert second.stdout.splitlines() == [_NO_DIGEST]
+    assert parked.read_bytes() == b"# Parked items\n- **a**\n"
 
 
 _DUMP_WRITE = "### Substep 1f: Write the doc and the pointer"
@@ -1413,9 +1561,12 @@ def test_session_status_counts_unstaged_edits_in_ignored_submodule(tmp_path: Pat
     assert _row(dirty, "uncommitted files, this checkout:") == "--- uncommitted files, this checkout: 1 ---"
 
 
-def test_session_status_evidence_block_is_covered_by_blueprint() -> None:
-    """Default session mode runs without a permission prompt only while its evidence block earns a blueprint entry."""
-    normalized = blueprint.normalize(_bash_block("session/SKILL.md", _STATUS_EVIDENCE))
+@pytest.mark.parametrize(
+    "heading", [pytest.param(_STATUS_EVIDENCE, id="status-evidence"), pytest.param(_PARK_WRITE, id="park-write")]
+)
+def test_session_block_is_covered_by_blueprint(heading: str) -> None:
+    """A block the model runs unchanged skips the permission prompt only while it earns a blueprint entry."""
+    normalized = blueprint.normalize(_bash_block("session/SKILL.md", heading))
 
     entries, _ = blueprint.block_entries(normalized, "skills/session/SKILL.md")
 

@@ -207,13 +207,13 @@ Mark "A/B test capability proposals" completed only after recording an acceptanc
 ### Capability Changes
 | # | Feature | Target | Δrecall | ΔF1 | Result |
 |---|---------|--------|---------|-----|--------|
-| 1 | ... | agents/curator.md | +0.04 | +0.02 | ✓ accepted |
+| 1 | ... | agents/curator.md | +0.06 | +0.02 | ✓ accepted |
 | 2 | ... | agents/sw-engineer.md | −0.02 | +0.01 | ✗ reverted |
 
 ### Next Steps
 - Accepted plugin-source edits reach `~/.claude/` only via plugin update/reinstall; `/foundry:setup` afterwards re-merges plugin settings/rules only
 - `/foundry:audit` — confirm clean baseline after upgrades
-- Reverted items: run `/foundry:calibrate <agent> full` for deeper A/B signal (N=10 vs N=3 used here)
+- Reverted items: run `/foundry:calibrate <agent> --full` for deeper A/B signal (N=10 vs N=3 used here)
 ```
 
 Propose reinstall after upgrade completes — no auto-execute. Print: `` → Update/reinstall the plugin to deliver accepted changes to ~/.claude/, then run `/foundry:setup` to re-merge plugin settings/rules ``

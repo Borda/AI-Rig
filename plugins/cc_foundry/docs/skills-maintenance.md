@@ -46,7 +46,9 @@ Setup touches your global Claude config, so here is exactly what it does:
 - Removes these entries, while preserving all other existing allow and deny entries:
   - The obsolete `Bash(gh api repos/*:*)` allow entry.
   - The `Bash(gh api repos/*)`, `Bash(gh api graphql:*)` and `Bash(gh api search/*)` entries earlier foundry versions shipped (a settings allow applies before the write guard and the read lane, and those globs also matched writes, `--hostname <host>` and `-F key=@file`).
-  - The broad `Bash(claude:*)`, `Bash(find:*)`, `Bash(node:*)`, `Bash(sed:*)` and `Bash(eval:*)` allow entries (`permissions-allow-retired.json`).
+  - The broad `Bash(claude:*)`, `Bash(find:*)`, `Bash(node:*)`, `Bash(sed:*)`, `Bash(eval:*)` and `Bash(xargs:*)` allow entries.
+  - The broad `Bash(git remote:*)` entry, which also matched `git remote set-url` and `add`, replaced by the read forms `git remote`, `-v`, `get-url` and `show`; a `git remote` command that changes a remote then prompts unless another allow rule covers it.
+  - The unused `Skill(calibrate)` entry and 36 `rtk` mirrors of commands the rewrite hook no longer routes; `Bash(rtk git status:*)` stays. All retired allow entries are listed in `permissions-allow-retired.json`.
   - The retired deny entries (gh writes, local branch/tag deletion; `permissions-deny-retired.json`).
 - Merges shipped `env` defaults from `.claude-plugin/env-defaults.json` — currently `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`, without which Claude Code keeps the task tools disabled and every skill that mandates task tracking silently no-ops, and `CLAUDE_CODE_ENABLE_DEPRECATED_ADVISOR=1`, which keeps the deprecated advisor tool after Claude Code turns it off; existing values are never overwritten
 - Copies `permissions-guide.md` to `.claude/` at a git repository root (only if absent — preserves project-local edits); skips this copy elsewhere and continues global setup
@@ -242,7 +244,7 @@ With `--ab-test`, each target also runs against a `general-purpose` baseline and
 
 **Large fan-out gate**:
 
-- Broad scopes (`all`, `agents`, `skills`, `plugins`, `<plugin-name>`) always confirm via `AskUserQuestion` before spawning — they expand to dozens of agent/skill pipelines only inside Step 2, so no exact count is known upfront.
+- Broad scopes (`all`, `agents`, `skills`, `plugins`, `rules`, `<plugin-name>`) always confirm via `AskUserQuestion` before spawning — they expand to dozens of agent/skill/rule pipelines only inside Step 2, so no exact count is known upfront. `routing` and `communication` are one pipeline each and are not gated.
 - Narrow scopes (single agent/skill) confirm only when exact spawn count exceeds 50.
 - `--apply` no longer bypasses the gate alone; only `--skip-gate` does.
 
@@ -295,7 +297,7 @@ Create, update, or delete agents, skills, and rules; update or delete hooks. Ful
 | -- | -- |
 | Use when | You create, rename, edit or delete agents, skills, rules or hooks, or change permissions |
 | Invocation | `/foundry:manage create\|update\|delete\|add perm\|remove perm ...` |
-| Follow-up | `/foundry:calibrate routing --fast` after any create or update |
+| Follow-up | `/foundry:calibrate routing --fast` after a create or update that changes the routing surface |
 
 Resolution uses the current project’s `.claude/` configuration by default.
 
@@ -328,7 +330,7 @@ Resolution uses the current project’s `.claude/` configuration by default.
 - **Delete**: confirms the target and affected references before removal, cleans broken references across `.claude/`, updates README; hooks are deregistered from project settings before their file is removed.
 - **Permissions**: `add perm` / `remove perm` update both `settings.json` and `permissions-guide.md` atomically — never one without other; shipping an added permission in the plugin source list requires a separate choice when that list exists.
 
-After any create or update: `/foundry:calibrate routing --fast` to confirm routing accuracy unaffected.
+After a create or update that changes the routing surface: `/foundry:calibrate routing --fast` to confirm routing accuracy unaffected.
 
 <a id="foundry-distill"></a>
 

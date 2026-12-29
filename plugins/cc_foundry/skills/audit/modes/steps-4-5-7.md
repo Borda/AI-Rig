@@ -3,20 +3,26 @@
 ## Step 4: System-wide checks
 
 > **Full implementation instructions** are split across scope files in `$AUDIT_TPL/` (resolved in Pre-flight). Load only the file(s) for the active scope at the start of this step through `load_mode.py audit templates` after the foundry guarded resolver prologue; pass each selected literal basename and the persisted local-mode flag, never use raw cat or the Read tool — do not read every file unless running a full sweep. `checks-skills.md` is a hub: its checks live in the skill-check groups listed below the scope table — read the hub plus only the groups the scope dispatches.
->
-> | Scope | File(s) to read |
-> | -- | -- |
-> | `setup` | `checks-setup.md` (Checks 1–11, 39) + `checks-install.md` (I1–I3) + `checks-security.md` (Check 37) |
-> | `plugin` | `checks-setup.md` (Checks 7, 8 only) |
-> | `plugins` | `checks-setup.md` (7, 8) + `checks-agents.md` + `checks-skills.md` + every skill-check group + `checks-shared.md` (14a, 14b, 15, 17, 12, 13, 25, 26, 29, 41, 45) + checks 32, 32d, 33, 38, 40 + `checks-install.md` (R1–R5 — LOCAL_MODE) + `checks-security.md` (35, 36, 37) |
-> | `plugins <name>` | same as `plugins` — scoped to one plugin directory |
-> | `agents` | `checks-agents.md` (19, 20, 46) + `checks-shared.md` (run only: 14a, 14b, 15, 17, 12, 13, 25, 26, 29, 41, 45) + `checks-skills.md` + `checks-skills-gaps.md` (22, 40 only) + `checks-security.md` (35, 36) |
-> | `skills` | `checks-skills.md` + groups gaps, bash, contract, crossplugin, deadfiles, duplication (22–24, 27, 28, 30, 31, 32, 33, 38, 40) + `checks-shared.md` (run only: 14a, 14b, 15, 17, 12, 13, 25, 26, 29, 41, 45) + `checks-security.md` (35–37) |
-> | `rules` | `checks-shared.md` (run only: 18, 12, 13, 29, 41, 45) + `checks-skills.md` + `checks-skills-deadfiles.md` (32c only) |
-> | `communication` | `checks-shared.md` (run only: 15, 16, 12, 13, 29, 45) |
-> | No scope (full) | every file above, incl. every skill-check group |
->
-> **Skill-check groups** (read with hub `checks-skills.md`; check IDs per group: its §Check groups): `checks-skills-gaps.md` · `checks-skills-bash.md` · `checks-skills-contract.md` · `checks-skills-crossplugin.md` · `checks-skills-deadfiles.md` (`rules` runs 32c only) · `checks-skills-duplication.md` · `checks-skills-sweep.md` (loaded by `plugins` and full sweeps only; no scope list dispatches its checks — 42 and 43 are driver-run in Step 1b).
+
+**Scope table — the only per-scope check list.** `$SCOPE` set → run only the IDs in its row, from the files in that row; skip all others silently.
+
+> Checks 42, 43, 14a–14e, 32d, cli-flag-drift and R3 run in Step 1b on every invocation regardless of scope, so no row lists them; SKILL.md §Step 1b: Layer-1 deterministic static pass forbids prose re-derivation.
+
+| Scope | Check IDs | Template files | Targets and Step 3 |
+| -- | -- | -- | -- |
+| `setup` | 1–11, 30, 34, 37, 39, I1–I3 | `checks-setup.md`, `checks-install.md`, `checks-security.md`, `checks-skills.md`, `checks-skills-bash.md` | one foundry:curator spawn for `setup` SKILL.md only; I1–I3 read `~/.claude/` |
+| `plugin` | 7, 8 | `checks-setup.md` | one foundry:curator spawn for `${CLAUDE_PLUGIN_ROOT}/skills/setup/SKILL.md` only |
+| `plugins`, `plugins <name>`, `<plugin-name>` | 7, 8, 12, 13, 14, 15, 16, 17, 19, 20, 22–33, 35–41, 45, 46, R1, R2, R4, R5 | `checks-setup.md`, `checks-agents.md`, `checks-shared.md`, `checks-skills.md` + every skill-check group, `checks-install.md`, `checks-security.md` | all `plugins/*/agents/*.md` + `plugins/*/skills/*/SKILL.md` (named: that `plugins/<name>/` only); curator batches for all plugin agents, skills, each plugin's setup SKILL.md; R1–R5 and 32d LOCAL_MODE only, skip otherwise |
+| `agents` | 12, 13, 15, 16, 17, 19, 20, 22, 25, 26, 29, 35, 36, 40, 41, 45, 46 | `checks-agents.md`, `checks-shared.md`, `checks-skills.md`, `checks-skills-gaps.md`, `checks-security.md` | `.claude/agents/*.md` + `plugins/*/agents/*.md` |
+| `skills` | 12, 13, 15, 16, 17, 22–33, 35–38, 40, 41, 45 | `checks-shared.md`, `checks-skills.md`, `checks-skills-gaps.md`, `checks-skills-bash.md`, `checks-skills-contract.md`, `checks-skills-crossplugin.md`, `checks-skills-deadfiles.md`, `checks-skills-duplication.md`, `checks-security.md` | `.claude/skills/*/SKILL.md` + `plugins/*/skills/*/SKILL.md` |
+| `rules` | 12, 13, 18, 29, 32c, 41, 45 | `checks-shared.md`, `checks-skills.md`, `checks-skills-deadfiles.md` | rule files |
+| `communication` | 12, 13, 15, 16, 29, 45 | `checks-shared.md` | communication files |
+| `<agent-name>` | 12, 13, 14, 15, 16, 17, 19, 20, 22, 25, 26, 29, 35, 36, 40, 41 | `checks-agents.md`, `checks-shared.md`, `checks-skills.md`, `checks-skills-gaps.md`, `checks-security.md` | one file only; no cross-plugin 7/8 |
+| `<skill-name>` | 12, 13, 14, 15, 16, 17, 22–32, 33a, 35–38, 40, 41 | as `skills` | one file only |
+
+Several scope tokens → union of their rows, each check once against the union file set. No scope → every check in every file, including 14f, C32, C35 and 44, which no row names. Check 14 (orphaned follow-up references) has no `checks-*` spec: judge it from its `checks-index.md` row.
+
+> **Skill-check groups** (read with hub `checks-skills.md`; check IDs per group: its §Check groups): `checks-skills-gaps.md` · `checks-skills-bash.md` · `checks-skills-contract.md` · `checks-skills-crossplugin.md` · `checks-skills-deadfiles.md` (`rules` runs 32c only) · `checks-skills-duplication.md` · `checks-skills-sweep.md` (loaded by `plugins` and full sweeps only; no scope row dispatches its checks — 42 and 43 are driver-run in Step 1b).
 
 **Delegation for full-sweep runs**: for full-sweep (no scope), spawn dedicated `foundry:curator` per scope group, passing template file path and RUN_DIR:
 
@@ -48,23 +54,6 @@ Don't leave overlap findings as vague "potential duplication." Audit must state 
 
 - `✓ Check N — <one-line result>` (pass)
 - `⚠ Check N — N findings` (issues)
-
-**Scope filter**: when `$SCOPE` is set, run only checks listed for that scope; skip all others silently.
-
-> Checks 42, 43 (and 14a/14b/14c/14d/14e, 32d, cli-flag-drift, R3) run in Step 1b on every invocation regardless of scope — never list them here; SKILL.md §Step 1b: Layer-1 deterministic static pass forbids prose re-derivation.
-
-- `agents` — Checks 14a, 14b, 15, 16, 19, 20, 17, 12, 13, 25, 22, 26, 29, 35, 36, 40, 41 (files: `.claude/agents/*.md` + `plugins/*/agents/*.md`)
-- `skills` — Checks 14a, 14b, 15, 16, 17, 12, 23, 22, 13, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 35, 36, 37, 38, 40, 41 (files: `.claude/skills/*/SKILL.md` + `plugins/*/skills/*/SKILL.md`)
-- `rules` — Checks 18, 12, 13, 29, 32c, 41 (32d skipped — no plugin bin/ in rules scope)
-- `communication` — Checks 15, 16, 12, 13, 29
-- `setup` — Checks 1, 2, 3, 4, 5, 9, 10, 11, 7, 6, 8, 30, 37, 39, I1, I2, I3 (Step 3: one foundry:curator spawn for `setup` SKILL.md only; I1–I3 read `~/.claude/`)
-- `plugin` — Checks 7, 8 (Step 3: one foundry:curator spawn for `${CLAUDE_PLUGIN_ROOT}/skills/setup/SKILL.md` only)
-- `plugins` — Checks 7, 8, 14, 14b, 15, 16, 19, 20, 17, 12, 13, 25, 22, 26, 23, 24, 27, 28, 29, 30, 31, 32, 32d, 33, 35, 36, 37, 38, 39, 40, 41, R1, R2, R3, R4, R5 (files: all `plugins/*/agents/*.md` + `plugins/*/skills/*/SKILL.md`; Step 3: foundry:curator batches for all plugin agents + skills + each plugin's setup SKILL.md; 32d, R1–R5 always LOCAL_MODE — skip in non-local)
-- `plugins <name>` or `<plugin-name>` (tier 2) — same check list as `plugins`, scoped to `plugins/<name>/` only
-- `<agent-name>` (tier 3) — Checks 14, 14b, 15, 16, 19, 20, 17, 12, 13, 25, 22, 26, 29, 35, 36, 40, 41 (one file only; no cross-plugin Checks 7/8)
-- `<skill-name>` (tier 3) — Checks 14, 14b, 15, 16, 17, 12, 23, 22, 13, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33a, 35, 36, 37, 38, 40, 41 (one file only)
-- Multiple scope tokens — union of check lists for all resolved scope types; de-duplicate; run each check once against union file set
-- No scope argument — run all checks
 
 ### Check summary
 

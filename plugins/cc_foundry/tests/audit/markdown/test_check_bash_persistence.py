@@ -408,6 +408,19 @@ class TestMain:
         target.write_text(_md("FOO=1", "echo $FOO"), encoding="utf-8")
         assert cbp.main(["--scan-dir", str(tmp_path)]) == 0
 
+    def test_scan_dir_skips_vendored_dependencies(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        """Nested ``node_modules`` is skipped; a scan root that itself sits below such a folder is still read."""
+        root = tmp_path / "node_modules" / "plugins"
+        for folder in ("rig/skills/own", "rig/node_modules/dep/skills/vendored"):
+            target = root / folder / "SKILL.md"
+            target.parent.mkdir(parents=True)
+            target.write_text(_md("FOO=1", "echo $FOO"), encoding="utf-8")
+
+        assert cbp.main(["--scan-dir", str(root)]) == 1
+        out = capsys.readouterr().out.replace("\\", "/")
+        assert "skills/own" in out
+        assert "skills/vendored" not in out
+
     def test_explicit_file_argument_is_checked(self, tmp_path: Path) -> None:
         """An explicit file path argument is checked and its cross-block loss exits 1.
 

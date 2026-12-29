@@ -205,7 +205,7 @@ text.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-
 <text class="lab" style="--w:2.00s" x="690" y="789.5" font-size="10.5" fill="#b83a2b" font-weight="700" text-anchor="middle">not confirmed</text>
 <g class="fi" style="--d:2.00s">
 <rect x="40" y="944" width="880" height="28" rx="2" fill="#e3e6f7" stroke="#c8ccf2"/>
-<text x="52" y="962" font-size="11" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">hooks</tspan> · agent starts: told how to hand GPU work back · session ends <tspan font-style="italic">(Codex: also turn ends, once per change)</tspan>: runtimes still assigned named</text>
+<text x="52" y="962" font-size="11" fill="#363d75" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#1c2150">hooks</tspan> · agent starts: told how to hand GPU work back · a turn ends <tspan font-style="italic">(once per change)</tspan>: runtimes still assigned named</text>
 </g>
 <text x="40" y="996" font-size="11" fill="#6b72a8" font-weight="400" text-anchor="start">Diagram only, non-normative — claude-skills/run/SKILL.md is normative; update both with any step or gate change.</text>
 <circle class="pkt" r="2.2" fill="#5b66b3" opacity="0"><animateMotion id="pk" dur="1.6s" begin="3.00s;pk.end+7.4s" path="M 700,284 L 700,404 L 175,404 L 175,458"/><set attributeName="opacity" to="1" begin="pk.begin" end="pk.end"/></circle>

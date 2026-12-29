@@ -233,6 +233,19 @@ class TestMain:
         _file(tmp_path, "no fences\n")
         assert cspv.main(["--scan-dir", str(tmp_path), "--timeout", "10"]) == 0
 
+    def test_scan_dir_skips_vendored_dependencies(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        """Nested ``node_modules`` is skipped; a scan root that itself sits below such a folder is still read."""
+        root = tmp_path / "node_modules" / "plugins"
+        for folder in ("rig/skills/own", "rig/node_modules/dep/skills/vendored"):
+            target = root / folder / "SKILL.md"
+            target.parent.mkdir(parents=True)
+            target.write_text("```markdown\nRead $_FOUNDRY_SHARED/foo.md\n```\n", encoding="utf-8")
+
+        assert cspv.main(["--scan-dir", str(root)]) == 1
+        out = capsys.readouterr().out.replace("\\", "/")
+        assert "skills/own" in out
+        assert "skills/vendored" not in out
+
     @mock.patch.object(Path, "read_text", autospec=True, side_effect=PermissionError(errno.EACCES, "denied"))
     def test_unreadable_file_is_a_finding(
         self, mock_read: mock.MagicMock, tmp_path: Path, capsys: pytest.CaptureFixture[str]

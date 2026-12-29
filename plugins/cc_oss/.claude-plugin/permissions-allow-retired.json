@@ -1,11 +1,13 @@
 [
   "Bash(gh api repos/*:*)",
   "Bash(gh api search/*)",
+  "Bash(git remote:*)",
   "Bash(uv pip install:*)",
   "Bash(claude:*)",
   "Bash(find:*)",
   "Bash(node:*)",
   "Bash(sed:*)",
   "Bash(eval:*)",
+  "Bash(xargs:*)",
   "Bash(sed -nE 's/^(PR:[[:space:]]*|## Code Review: (PR )?)#?([1-9][0-9]*)([[:space:]].*)?$/\\3/p' \"$REVIEW_FILE\")"
 ]

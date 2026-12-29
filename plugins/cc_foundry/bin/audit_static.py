@@ -8,7 +8,7 @@ pre-commit/CI, so the LLM audit rarely re-discovers a mechanical defect.
 
 Each registered check is one of three kinds:
 - ``scan``  — invoked as ``<script> --scan-dir <scope>``
-- ``files`` — invoked with a globbed list of files under <scope> (skipped if none)
+- ``files`` — invoked with a globbed list of files under <scope>, ``node_modules`` excluded (skipped if none)
 - ``whole`` — invoked with no scope (the checker walks the repo itself)
 
 A check "fails" when its subprocess exits non-zero; its finding lines are the
@@ -107,7 +107,7 @@ def _argv(check: dict[str, object], scope: Path) -> list[str] | None:
         pattern = str(pattern)
         if single_plugin and pattern.startswith("*/"):
             pattern = pattern[2:]
-        files.extend(str(p) for p in sorted(scope.glob(pattern)))
+        files.extend(str(p) for p in sorted(scope.glob(pattern)) if "node_modules" not in p.relative_to(scope).parts)
     # `--` first: with scope `.` a top-level `-x.md` globs to a bare `-x.md`, which argparse reads as an option.
     return [sys.executable, script, "--", *files] if files else None
 

@@ -20,9 +20,24 @@ Tell your agent what you need. The `run` skill picks a machine, writes the quest
 
 You see one question before anything is rented. It holds the machine, the price, the balance or cap, every file or its folder with a digest, and every command in full.
 
+## What stays with you
+
+Your code and data travel, your keys do not. Each row is a stop the plugin makes by itself.
+
+| What could go wrong | What the plugin does |
+| -- | -- |
+| `--upload .` in a project with a `.env` or a `*.pem` file | leaves the file out and says so in the question |
+| a private key saved under an ordinary name | keeps the file here when its first 4 KB show the key |
+| your shell puts a token into the command | refuses the command and names only the variable |
+| the code is private | sends it to RunPod or Vast.ai only when you approve that, or say that it is not private |
+| the job prints a credential variable of the machine | shows `[REDACTED]` instead |
+| a result file holds such a value | does not send it back |
+
+A secret stored under a name of its own, or rewritten by the job, is not recognised. The rules: [what may leave this machine](approval-and-cost.md#what-may-leave-this-machine) and [files and secrets](options-and-files.md#files-secrets-and-several-jobs).
+
 ## From question to checkpoint
 
-These are the commands behind the first three rows. Your agent runs them; you can too.
+These are the commands behind the first three rows of the list of tasks above. Your agent runs them; you can too.
 
 1. Compare. Nothing is rented:
 

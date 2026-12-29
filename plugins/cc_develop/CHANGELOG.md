@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.59.8
+
+- **Agent routing sends descriptions less often**: with OpenAI routing turned on, agent descriptions go to OpenAI only when a requested agent is missing, and saved embeddings are reused for the rest of the session, instead of being requested on every spawn of a non-built-in agent (unmeasured).
+- **`xargs` commands ask first**: `/develop:setup` removes the shipped `Bash(xargs:*)` allow entry. `xargs` starts any program, so the entry also approved commands that ask on their own, such as `echo remove origin | xargs git remote`. Expect a prompt when an `xargs` command is run outside a pre-approved skill step. An identical entry you added yourself is removed too.
+- **Narrower `git remote` allow rule**: `/develop:setup` replaces the shipped `Bash(git remote:*)` entry, which also matched `set-url` and `add`, with four read-only forms (`git remote`, `git remote -v`, `git remote get-url`, `git remote show`). A `git remote` command that changes a remote then prompts unless another rule allows it. An identical entry you added yourself is removed too.
+
 ## 0.59.7
 
 - **One progress table for the whole review loop**: when a review loop continues in a linked run, the table now shows every round since the first one, numbered through, instead of starting again at round 1. Repeats of problems from earlier runs are counted as old, so a loop that keeps finding the same weak spots is visible.

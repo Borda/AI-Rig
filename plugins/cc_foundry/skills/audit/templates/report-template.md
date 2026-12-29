@@ -10,7 +10,7 @@ Agents:   foundry:curator, foundry:challenger (adversarial mode only)
 Outcome:  CLEAN | NEEDS_ATTENTION | BLOCKED
 Findings: [N] security · [N] critical · [N] high · [N] medium · [N] low
 Confidence: [aggregate of agent Confidence-block scores]
-Next steps: /foundry:setup (sync clean config) | fix findings → re-run /foundry:audit
+Next steps: fix findings → re-run /foundry:audit; plugin-source edits: update/reinstall, then /foundry:setup
 Path:       → .reports/audit/[report timestamp]/report.md
 ---
 
@@ -39,7 +39,7 @@ Path:       → .reports/audit/[report timestamp]/report.md
 | Severity | ID | File | Finding | Fix |
 |---|---|---|---|---|
 | `security/critical` | C37-1 | `hooks/foo.js` | Hardcoded API key on line 12 | Remove; use env var `$MY_KEY` |
-| `security/high` | C35-1 | `skills/bar/SKILL.md` | Unquoted `$ARGUMENTS` in bash block | Route via parse_scan_args.py |
+| `security/high` | C35-1 | `skills/bar/SKILL.md` | Unquoted `$ARGUMENTS` in bash block | Route via bin/parse-skill-flags.py |
 
 **Required action before any `/foundry:setup` or merge**: resolve all security findings — they are not deferred to "fix all" queue.
 
@@ -50,7 +50,7 @@ Path:       → .reports/audit/[report timestamp]/report.md
 | critical | N | N | 0 |
 | high | N | N | 0 |
 | medium | N | N | 0 |
-| low | N | N ("Fix all" only) | N |
+| low | N | N (options a and c) | N |
 
 **Fix convergence**: Converged in N pass(es) — 0 fixable findings remain.
 ```
@@ -70,7 +70,7 @@ Or if limit hit:
 | --- | --- |
 | agents/foo.md | Replaced broken ref `old-agent` → `correct-agent` |
 
-### Remaining (low/nits — auto-fixed only with 'fix all'; otherwise manual review optional)
+### Remaining (low/nits not fixed in this run; manual review optional)
 
 - [low findings that were not auto-fixed]
 - [any infinite loops flagged for user decision]
@@ -102,6 +102,6 @@ Low-confidence files re-audited: N | Still uncertain after retry: N (see gaps ab
 
 ### Next Step
 
-Run `/foundry:setup` to propagate clean config to ~/.claude/
+Plugin-source edits reach `~/.claude/` only via plugin update or reinstall; `/foundry:setup` afterwards merges plugin settings/rules only, it does not copy project `.claude/` edits.
 
 ```

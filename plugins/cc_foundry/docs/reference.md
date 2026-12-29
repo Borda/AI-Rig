@@ -23,7 +23,7 @@ plugins/cc_foundry/
 └── permissions-guide.md  annotated allow/deny reference (copied to .claude/ by /foundry:setup)
 ```
 
-Hooks register through [`hooks/hooks.json`](../hooks/hooks.json) (`${CLAUDE_PLUGIN_ROOT}` paths). All hooks fail open unless noted: a hook that crashes grants nothing and falls back to normal permission handling.
+Hooks register through [`hooks/hooks.json`](../hooks/hooks.json) (`${CLAUDE_PLUGIN_ROOT}` paths). All hooks fail open unless noted: a hook that crashes grants nothing and falls back to normal permission handling. The push guard (`commit-guard.js`) and the GitHub write guard (`gh-write-guard.js`) are the exception: on Claude Code 2.1.295 or later, a Bash or Monitor call is blocked when one of them crashes or times out. Without Node.js neither guard runs, so nothing is blocked; the plugin reports the missing Node.js at session start.
 
 ### Hook state and cleanup
 
@@ -75,7 +75,7 @@ Opt-ins and guards:
 | -- | -- |
 | [`agent-router.js`](../hooks/agent-router.js) | PreToolUse `Agent`: 3-tier fallback routing when an agent name does not resolve |
 | [`agent-spend-guard.js`](../hooks/agent-spend-guard.js) | PreToolUse: denies an `Agent()` spawn without `subagent_type`; gives each spawned agent a tool-call budget (default 400, `FOUNDRY_AGENT_CALL_CAP`) and denies all tools but `Write`/`SendMessage` past it |
-| [`allow-dispatch.js`](../hooks/allow-dispatch.js) | PreToolUse Bash: the one registered auto-allow hook; asks the decision modules in rank order and logs the verdicts |
+| [`allow-dispatch.js`](../hooks/allow-dispatch.js) | PreToolUse Bash/Monitor: the one registered auto-allow hook; asks the decision modules in rank order and logs the verdicts |
 | [`approval-guard.js`](../hooks/approval-guard.js) | Records your Approve answers as grants/tokens; blocks agent writes to approval records |
 | [`artifact-guard.js`](../hooks/artifact-guard.js) | Feedback on `.reports/` and `.temp/` Markdown size and density; never blocks |
 | [`audit-close.js`](../hooks/audit-close.js) | Appends completion and session-boundary rows to the auto-allow audit log |
@@ -154,7 +154,7 @@ Classifier behaviour:
 
 `allow-dispatch.js` and `audit-close.js` append one JSON line each per Bash call to `~/.claude/logs/audit/`: one file per session (`s-<key>.jsonl`, the key being a hash of the session id) plus a shared `_no-session.jsonl` for calls that arrive without one.
 
-- A record names the deciding plugin and hook, the session and tool-call ids, the working directory, the effective decision with its lane and provenance, and both decision modules' own verdicts.
+- A record names the deciding plugin and hook, the session and tool-call ids, the working directory, the effective decision with its lane and provenance, and all three decision modules' own verdicts.
 - Command text is never written — only a digest, and for a provenance allow the manifest `src` it matched.
   - The limit: `task-log.js` already writes the first 200 characters of every Bash command into `timings.jsonl` under the same `tool_use_id`.
   - That text is masked first (env assignments, credential-named values and flags, URL credentials, Bearer values, well-known token prefixes), and `task-log.js` tightens the log directory to `0700` and log files to `0600`.

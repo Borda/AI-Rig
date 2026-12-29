@@ -20,7 +20,7 @@
 //   its work tree, bound to CLAUDE_PROJECT_DIR when set), a regular non-linked
 //   file named exactly so, version 1, scope `local-git-non-destructive`, answer
 //   `Approve always`. Otherwise prints `no grant: <reason>` and exits 1. Foundry
-//   only: the grant is consumed here, while the writer ships in every plugin.
+//   only, like the writer (approval-guard.js).
 //
 // PUSH AUTHORIZATION (hook-enforced)
 //   Force-push is forbidden on every branch, always — a hard, unconditional
@@ -61,9 +61,10 @@
 //   `$'…'` escapes, bash 5.3's `${ cmd; }`, a spliced backslash-newline;
 //   lib/shell-git.js step 5) may hide
 //   the push itself, so a
-//   command naming git and holding it requests ordinary permission with its own message. If the library itself
-//   cannot load, throws, or reaches its size, command, word, invocation, time or nesting limit, every command naming
-//   git requests permission. An unrelated unreadable command produces no guard verdict.
+//   command holding it that names git, or whose program word cannot be read, requests ordinary permission with
+//   its own message. If the library itself cannot load, every command requests permission; if it throws or
+//   reaches its size, command, word, invocation, time or nesting limit, every command naming git does. Any
+//   other unreadable command produces no guard verdict.
 //   LIMITS: a push assembled at run time — via a variable (`git push
 //   "$FLAGS"`), an alias or include from a config file, or a script on disk —
 //   is beyond what any string inspection can see, and some string-visible
@@ -145,7 +146,8 @@
 //   approving question and the user's `Approve` in the session transcript. A
 //   failed push therefore needs a new approval; an expired token is deleted
 //   when found. Any exception on this path exits 2 (an exit 1 would be a
-//   non-blocking error). There is no auto-arm: a "push"-mentioning prompt never
+//   non-blocking error), except a thrown inspection deadline, which asks for
+//   permission (exit 0). There is no auto-arm: a "push"-mentioning prompt never
 //   creates a token, and the former /tmp/claude-push-auth-* sentinel is no
 //   longer read.
 //   LIMITS: what git reads from config at run time is unseen — a remote
@@ -163,13 +165,14 @@
 //   worktree of the project is checked against its own branch and HEAD. The shape checks read text: a repeat or second push
 //   assembled at run time (an alias or function defined elsewhere, `eval "$X"`)
 //   is beyond them, and a commit message naming git push beside a real push
-//   reads as a second push (a false block only). SessionStart wipes the new
-//   session's own pending push, gh write, gh run and gh api tokens in the
-//   project's common dir; a token of another session stays and is spendable only
-//   with that session's transcript proof.
+//   reads as a second push (a false block only). SessionStart, except after a
+//   compaction (`source` is `compact`), wipes the session's own pending push,
+//   push run, gh write, gh run and gh api tokens in the project's common dir; a
+//   token of another session stays and is spendable only by that session, never
+//   by a fork of it (lib/approval-grants.js SESSION BINDING).
 //
 // HOW IT WORKS
-//   1. PreToolUse(Bash): acts only on commands holding a `git push`,
+//   1. PreToolUse(Bash|Monitor): acts only on commands holding a `git push`,
 //      `git send-pack`, `git http-push`, `git subtree … push`, `git lfs … push`
 //      or a `git remote-<transport>` helper.
 //      Force-push forbidden unconditionally (exit 2 before any token
@@ -178,17 +181,23 @@
 //      or exits 2 with the git-push question advice.
 //   2. SessionStart: deletes the push, push-run, gh write, gh run and gh api tokens (with their
 //      spent claims, lib/approval-grants.js `removeRecord`), so prior-session
-//      approval never carries over, and this repository's leftover
-//      /tmp/claude-push-auth-<repo-slug>-* sentinels of the former mechanism.
+//      approval never carries over. A compaction (`source` is `compact`) continues the same
+//      session, so its tokens stay until they expire; a missing or unknown source deletes. Every
+//      start also deletes this repository's leftover /tmp/claude-push-auth-<repo-slug>-* sentinels
+//      of the former mechanism.
 //   3. UserPromptSubmit: /clear → deletes the same five tokens with their claims.
 //
 // EXIT CODES
-//   0  Allow (a matching push token was spent, a dry run, or command isn't a
-//      push); `--check-grant`: a valid grant.
+//   0  No block: SessionStart, UserPromptSubmit, a command that is not a push, a dry run, or a
+//      push whose matching token was spent; `--check-grant`: a valid grant. With
+//      `permissionDecision: "ask"` on stdout: a command naming git, or whose program word cannot be
+//      read, that cannot be read exactly (quoting, a size, time or nesting limit, a lexer error) and
+//      holds no push this guard blocks, an inspection deadline thrown while a push is checked, or
+//      any command when the lexer or the classifier in hooks/lib cannot load.
 //   1  `--check-grant`: no grant.
 //   2  Block — force-push (unconditionally), a push no approval covers, no
-//      matching push token, a spawned agent's call, or an exception while
-//      checking; stderr shown to Claude.
+//      matching push token, a spawned agent's call, or any other exception while
+//      a push is checked; stderr shown to Claude.
 
 "use strict";
 
@@ -203,7 +212,7 @@ let gitSubcommandArgs = null;
 let programInvocations = null;
 let coarseGitSubcommandArgs = null;
 let inspectionNow = Date.now;
-// Library unavailable: ask on every Bash command rather than guessing program names.
+// Library unavailable: ask on every Bash or Monitor command rather than guessing program names.
 let namesProgram = () => true;
 // Push, force and dry-run classification, shared with the other guards (lib/command-classifier.js). Loaded first in
 // the same block: without it the parser stays unset too, so every git command asks instead of crashing.
@@ -583,6 +592,7 @@ function tokenProblem(grants, here, data, reading, remotes) {
     kind: "push",
     cwd: data.cwd,
     callId: data.tool_use_id,
+    sessionId: data.session_id,
     checkout: here.checkout,
     transcriptPath: data.transcript_path,
     push: {
@@ -740,9 +750,9 @@ function handlePayload() {
 
   const { hook_event_name, tool_name, tool_input } = data;
 
-  // --- SessionStart: no push approval carries over from a prior session ---
+  // --- SessionStart: no approval carries over from a prior session; a compaction continues the same session ---
   if (hook_event_name === "SessionStart") {
-    wipeTokens(data);
+    if (data.source !== "compact") wipeTokens(data);
     wipeLegacySentinels(data.cwd);
     process.exit(0);
   }
@@ -790,13 +800,15 @@ function handlePayload() {
       (exact.length && !approximate.length && exactVerdicts.every(({ dryRun }) => dryRun))
     ) {
       // The lexer adds a synthetic force reading for syntax it cannot read exactly, so this branch also catches commands
-      // naming no git at all (`echo ${(U)HOME}`): ask only when the command names git, never apply a synthetic force ban.
+      // naming no git at all (`echo ${(U)HOME}`): ask only when the command names git or its program word is
+      // unreadable, never apply a synthetic force ban.
       if (info.unreadable)
         askInspection(command, info.unreadableReason || "unreadable shell syntax", info.unreadableExecutable);
       process.exit(0);
     }
 
-    // Any exception from here on exits 2: exit 1 is a non-blocking error, which would let the push run.
+    // Any exception from here on exits 2, a thrown inspection deadline excepted (it asks): exit 1 is a non-blocking
+    // error, which would let the push run.
     let verdict;
     try {
       verdict = pushVerdict(command, data, info);

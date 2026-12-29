@@ -353,7 +353,7 @@ For targeted check of only affected file, spawn **foundry:curator** directly:
 Substitute the concrete affected paths and requested checks from the operation list above. Spawn sequentially with the normal deadline protocol; in the spawn response Write `.temp/manage/agent-watch-manage.tsv` = `manage-targeted-audit\t.temp/manage/targeted-audit.md\t900`.
 
 ```text
-Agent(subagent_type="foundry:curator", name="manage-targeted-audit", description="Audit affected manage configuration", prompt="Read-only validation of <affected concrete paths> within <SOURCE_ROOT>. Check <operation-specific checks above>, structural completeness, cross-reference validity and content quality. Do not edit files or invoke manage. Write full findings with severity, file:line and suggested action to .temp/manage/targeted-audit.md. Return ONLY: {\"status\":\"done\",\"file\":\".temp/manage/targeted-audit.md\",\"findings\":N,\"critical\":N,\"confidence\":0.N}")
+Agent(subagent_type="foundry:curator", name="manage-targeted-audit", description="Audit affected manage configuration", prompt="Read-only validation of <affected concrete paths> within <SOURCE_ROOT>. Check <operation-specific checks above>, structural completeness, cross-reference validity and content quality. Do not edit files or invoke manage. Write full findings with severity, file:line and suggested action to .temp/manage/targeted-audit.md. Return ONLY: {\"status\":\"done\",\"file\":\".temp/manage/targeted-audit.md\",\"findings\":N,\"critical\":N,\"confidence\":0.N,\"summary\":\"<one-line>\"}")
 ```
 
 Include audit findings in Step 10. If any `critical` findings remain, mark the operation incomplete and stop after the Step 10 report, before the challenger gate. Otherwise print as a REQUIRED user-run step: `/foundry:audit --skip-gate` (requires `foundry` plugin; add `--local` for a plugin-source edit) — full-sweep validation without the interactive follow-up gate.
@@ -390,7 +390,7 @@ AskUserQuestion: "Run foundry:challenger to adversarially review the changes jus
 On **(b)**: spawn `foundry:challenger` — background like every spawn; in the same response Write `.temp/manage/agent-watch-manage.tsv` = `challenger\t.temp/manage-challenger-<YYYY-MM-DD>.md\t900`, end the turn, and on its notification run the `<constants>` deadline check block once (⏱ `timed_out` → report it in place of the findings):
 
 ```text
-Agent(subagent_type="foundry:challenger", name="challenge-manage-edits", description="Challenge manage edits", prompt="Adversarially review the changes just made to <list modified file paths>. Challenge: correctness of design decisions, completeness, potential regressions, and whether the stated goal was achieved. Read-only. Write full findings to .temp/manage-challenger-<YYYY-MM-DD>.md using the Write tool. Return ONLY: {\"status\":\"done\",\"file\":\".temp/manage-challenger-<YYYY-MM-DD>.md\",\"findings\":N,\"confidence\":0.N}")
+Agent(subagent_type="foundry:challenger", name="challenge-manage-edits", description="Challenge manage edits", prompt="Adversarially review the changes just made to <list modified file paths>. Challenge: correctness of design decisions, completeness, potential regressions, and whether the stated goal was achieved. Read-only. Write full findings to .temp/manage-challenger-<YYYY-MM-DD>.md using the Write tool. Return ONLY: {\"status\":\"done\",\"file\":\".temp/manage-challenger-<YYYY-MM-DD>.md\",\"findings\":N,\"confidence\":0.N,\"summary\":\"<one-line>\"}")
 ```
 
 Print challenger's `findings` count and confidence; note any HIGH findings warranting a follow-up `/foundry:manage update` pass. On **(a)**: print `→ Done.`, stop.
@@ -410,7 +410,7 @@ Print challenger's `findings` count and confidence; note any HIGH findings warra
 - **Cycle detection**: sub-tasks spawned by manage (foundry:sw-engineer, foundry:curator) must not invoke manage again. Circular dispatch — manage→sw-engineer→curator→manage — causes infinite loops. A sub-task needs manage capabilities: surface the need back to orchestrator; never chain manage from inside a manage-spawned sub-agent.
 - Follow-up chains:
   - create or non-trivial update of agent/skill → print user-run `/foundry:audit --skip-gate` → `/foundry:calibrate <name>` (mandatory when routing surface changed) → `/foundry:calibrate routing --fast`
-  - trivial update or rename or delete → print user-run `/foundry:audit --skip-gate` → `/foundry:calibrate routing --fast` (if description changed)
+  - trivial update or rename or delete → print user-run `/foundry:audit --skip-gate`
   - add/remove perm → confirm both files updated and report scope; only an explicitly selected plugin source `permissions-allow.json` edit reaches `~/.claude/` after plugin update/reinstall plus `/foundry:setup`
 
 </notes>

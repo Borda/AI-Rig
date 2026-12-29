@@ -11,9 +11,6 @@ The router implements three-tier fallback for ``Agent()`` calls:
 * **Tier 3** — no fit → reroute to ``general-purpose`` via a JSON
   ``hookSpecificOutput`` block on stdout.
 
-A separate ``SessionStart`` event builds the in-tmp routing index;
-that is also exercised here.
-
 The tier-2B request builder and response parser are pure helpers, exercised
 by requiring the hook as a module under ``node -e`` — no network, no API key.
 """
@@ -24,6 +21,7 @@ import json
 import os
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -73,16 +71,6 @@ def _pre_agent(subagent_type: str, session_id: str) -> dict:
     }
 
 
-def _session_start(session_id: str) -> dict:
-    """Build a ``SessionStart`` payload.
-
-    Examples:
-        >>> _session_start("s") == {"hook_event_name": "SessionStart", "session_id": "s"}
-        True
-    """
-    return {"hook_event_name": "SessionStart", "session_id": session_id}
-
-
 # ── Tests ─────────────────────────────────────────────────────────────────────
 
 
@@ -122,28 +110,105 @@ class TestAgentRouting:
         updated = envelope["hookSpecificOutput"]["updatedInput"]
         assert updated["subagent_type"] == "general-purpose"
 
-    def test_session_start_builds_index(self, sid: str, tmp_home: Path, run_hook) -> None:
-        """SessionStart writes agent-router-index.json with plugin agents enumerated.
 
-        The stubbed home holds one plugin agent; the index written at session start must list it so later calls can
-        resolve it without rescanning the cache.
+# ── Saved description embeddings ──────────────────────────────────────────────
+
+#: Preload answering every embedding request at once and logging one character per request; nothing reaches the network.
+_STUB_EMBEDDINGS = (
+    "require('https').request=(o,cb)=>({on(){},setTimeout(){},write(){},destroy(){},end(){"
+    "require('fs').appendFileSync(process.env.REQUESTS,'x');"
+    "const r=new (require('events'))();cb(r);"
+    "r.emit('data',JSON.stringify({data:[{embedding:[1,0]}]}));r.emit('end');}});"
+)
+
+
+@pytest.fixture(name="routed")
+def _routed(sid: str, tmp_path: Path, tmp_home: Path, run_hook) -> tuple[Callable, Path]:
+    """Return a call routing one agent name with opted-in, stubbed embeddings, plus the request log.
+
+    The home holds one local agent, ``local``, which the stubbed vectors always match.
+    """
+    (tmp_home / ".claude" / "agents" / "local.md").write_text("---\ndescription: local helper\n---\n", encoding="utf-8")
+    preload = tmp_path / "preload.js"
+    preload.write_text(_STUB_EMBEDDINGS, encoding="utf-8")
+    requests = tmp_path / "requests"
+    env = {
+        "AGENT_ROUTER_ALLOW_EXTERNAL": "1",
+        "OPENAI_API_KEY": "k",
+        "TMPDIR": str(tmp_path),
+        "REQUESTS": str(requests),
+    }
+
+    def _route(subagent_type: str) -> subprocess.CompletedProcess:
+        """Run the hook once for one requested agent name."""
+        return run_hook(
+            "agent-router.js",
+            _pre_agent(subagent_type, sid),
+            home=tmp_home,
+            env_extra=env,
+            node_args=("--require", str(preload)),
+        )
+
+    return _route, requests
+
+
+def _rerouted_to(result: subprocess.CompletedProcess) -> str:
+    """Return the ``subagent_type`` the hook rewrote the call to."""
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)["hookSpecificOutput"]["updatedInput"]["subagent_type"]
+
+
+@_skip_node_unavailable
+class TestSavedEmbeddings:
+    """Only description embeddings are saved between calls; agent names are read from disk on every call."""
+
+    def test_saved_embeddings_spare_repeat_requests(self, routed: tuple[Callable, Path], tmp_path: Path) -> None:
+        """A second unmatched call embeds the query only, not the local descriptions again.
+
+        The first call requests one description and one query embedding, the second only the query. The saved file holds
+        the local agents alone: plugin agent names come from disk on every call, so a saved list is never read.
         """
-        result = run_hook("agent-router.js", _session_start(sid), home=tmp_home, env_extra={"TMPDIR": str(tmp_home)})
+        route, requests = routed
+
+        first = route("absent:agent")
+        after_first = requests.read_text(encoding="utf-8")
+        second = route("absent:agent")
+
+        assert (len(after_first), len(requests.read_text(encoding="utf-8"))) == (2, 3)
+        assert (_rerouted_to(first), _rerouted_to(second)) == ("local", "local")
+        [saved] = tmp_path.rglob("agent-router-index-*.json")
+        assert list(json.loads(saved.read_text(encoding="utf-8"))) == ["local_agents"]
+
+    def test_agent_added_after_save_passes_through(self, routed: tuple[Callable, Path], tmp_home: Path) -> None:
+        """An agent written after the first call is found on disk, so it is neither rerouted nor embedded."""
+        route, requests = routed
+        route("absent:agent")
+        before = requests.read_text(encoding="utf-8")
+        (tmp_home / ".claude" / "agents" / "late.md").write_text(
+            "---\ndescription: added mid-session\n---\n", encoding="utf-8"
+        )
+
+        result = route("late")
 
         assert result.returncode == 0, result.stderr
-        cache_dir = Path(
-            _node_call(
-                "privateCacheDir",
-                {"TMPDIR": str(tmp_home)},
-                env={"HOME": str(tmp_home), "USERPROFILE": str(tmp_home)},
-            )["ok"]
-        )
-        index_path = cache_dir / f"agent-router-index-{sid}.json"
-        assert index_path.exists()
-        index = json.loads(index_path.read_text(encoding="utf-8"))
-        assert "plugin_agents" in index
-        assert "local_agents" in index
-        assert "foundry:sw-engineer" in index["plugin_agents"]
+        assert result.stdout == ""
+        assert requests.read_text(encoding="utf-8") == before
+
+    def test_unwritable_cache_still_reroutes(
+        self, routed: tuple[Callable, Path], tmp_path: Path, tmp_home: Path
+    ) -> None:
+        """A cache directory that cannot be used costs a repeat request, never the reroute."""
+        route, _ = routed
+        cache_dir = _node_call(
+            "privateCacheDir",
+            {"TMPDIR": str(tmp_path)},
+            env={"HOME": str(tmp_home), "USERPROFILE": str(tmp_home)},
+        )["ok"]
+        Path(cache_dir).write_text("not a directory", encoding="utf-8")
+
+        result = route("absent:agent")
+
+        assert _rerouted_to(result) == "local"
 
 
 # ── Tier-2B LLM pick helpers ──────────────────────────────────────────────────

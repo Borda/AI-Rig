@@ -78,8 +78,10 @@ Bridge hands bounded `implement`, `advise` and `review` requests between Claude 
 
 Colab Session runs a task on Google Colab when it needs a CUDA GPU or a TPU that the machine lacks, without a browser. It checks that Colab is usable, asks before anything is billed, uploads the code, runs the job, downloads the result and reports whether the runtime was released.
 
+- **Good for.** Running a whole notebook as it is, training on a GPU and getting the weights back up to 2 GiB, or several runs under one session approval that share its minutes and units. [Tasks and recorded runs](../../plugins/colab-session/docs/showcase.md).
 - **Install on either host** (Claude Code or Codex), then run `/colab-session:setup` (Codex: `$colab-session:setup`) once per machine. It needs `uv` and a Google account sign-in; Linux and macOS are supported, native Windows is refused.
 - **Account and cost.** A free Google account works as best effort; paid compute units unlock larger GPUs. Nothing is uploaded or billed until you answer the approval question that shows the hardware, balance, rate and files.
+- **Keys stay with you.** The plugin itself reads and sends none, and it refuses a command in which it recognises one and an include with a credential file. [What stops a leak, and what does not](../../plugins/colab-session/README.md#keys-and-secrets).
 - **Skip it** when the machine already has a CUDA GPU or the job needs none. Apple MPS and ROCm do not count as CUDA, and a CPU runtime is used only when you ask for one.
 
 [Read the Colab Session reference.](../../plugins/colab-session/README.md)
@@ -91,7 +93,9 @@ See also: [AI-Rig — practical workflow sequences](workflows.md) · [AI-Rig —
 jobs-runner runs one bounded GPU or CPU job on Modal, RunPod or Vast.ai from your own machine. It compares the providers, asks you before anything is rented, runs your bash command, saves its output and removes what it rented.
 
 - **Good for.** Training or testing on the code and data on your disk, uncommitted files included, and getting a checkpoint of up to 2 GiB back from RunPod or Vast.ai. [Tasks and recorded runs](../../plugins/jobs-runner/docs/showcase.md).
+- **Choosing a machine.** `compare` lists live prices, stock and speed scores beside your balances and rents nothing.
 - **Account and cost.** You need your own account with at least one provider, and that provider bills what runs. Create keys and sign in yourself, in your own terminal; your agent never needs to see a key.
+- **Keys and private files.** Known credential files never go to a rented machine, values of credential variables are redacted from a job's output, and private code goes to RunPod or Vast.ai only with your approval. [What stops a leak, and what does not](../../plugins/jobs-runner/README.md#keys-and-secrets).
 - **Needs.** [uv](https://docs.astral.sh/uv/getting-started/installation/) for Modal and Vast.ai, `runpodctl` for RunPod, Python 3.10 or newer, and Node.js for the session hooks and the secret guard. `/jobs-runner:setup` names what is missing.
 - **Before you close the machine.** Ending a session only starts removal as a background attempt, so run `status`; `cleanup` removes everything the plugin rented.
 - **Skip it** when you want a held runtime on Google Colab; use Colab Session.

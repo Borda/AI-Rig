@@ -47,8 +47,9 @@ Merging the files:
 - The sibling `cc_*` plugins each merge their own pair from their `/<plugin>:setup` skill; this plugin ships no setup skill, so the merge is manual.
 - On upgrade, the allow command below removes:
   - the obsolete `Bash(gh api repos/*:*)` entry, the `Bash(gh api repos/*)`, `Bash(gh api graphql:*)` and `Bash(gh api search/*)` entries earlier versions merged;
-  - the broad `Bash(find:*)`, `Bash(node:*)`, `Bash(claude:*)`, `Bash(sed:*)`, and `Bash(eval:*)` entries, including identical user-added entries.
-- Other allow entries are preserved. Ad-hoc commands in those five families now prompt unless a narrower rule covers them.
+  - the broad `Bash(find:*)`, `Bash(node:*)`, `Bash(claude:*)`, `Bash(sed:*)`, `Bash(eval:*)`, and `Bash(xargs:*)` entries, including identical user-added entries;
+  - the broad `Bash(git remote:*)` entry, which also matched `git remote set-url` and `add`; the read forms `git remote`, `-v`, `get-url` and `show` replace it.
+- Other allow entries are preserved. Ad-hoc commands in those six shell families, and `git remote` commands that change a remote, now prompt unless a narrower rule covers them.
 - A broad `python` allow remains for plugin helpers, flag parsing, and `python -m` recipes; no shipped skill runs `eval`.
 - The deny merge is additive; stale gh write and local branch/tag deletion denies from earlier installs remain until you run `/foundry:setup` (requires `foundry` plugin).
 - The merges are idempotent — the `reduce` dedupe keeps the first occurrence of each rule, so existing entries neither duplicate nor get re-sorted:
@@ -60,7 +61,7 @@ PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plu
 [ -f ~/.claude/settings.json ] || printf '{}\n' > ~/.claude/settings.json
 cp ~/.claude/settings.json ~/.claude/settings.json.bak
 jq --slurpfile perms "$PLUGIN_ROOT/.claude-plugin/permissions-allow.json" \
-    '.permissions.allow = (((.permissions.allow // []) | map(select(. != "Bash(gh api repos/*:*)" and . != "Bash(gh api repos/*)" and . != "Bash(gh api graphql:*)" and . != "Bash(gh api search/*)" and . != "Bash(claude:*)" and . != "Bash(find:*)" and . != "Bash(node:*)" and . != "Bash(sed:*)" and . != "Bash(eval:*)"))) + $perms[0] | reduce .[] as $x ([]; if index($x) == null then . + [$x] else . end))' \
+    '.permissions.allow = (((.permissions.allow // []) | map(select(. != "Bash(gh api repos/*:*)" and . != "Bash(gh api repos/*)" and . != "Bash(gh api graphql:*)" and . != "Bash(gh api search/*)" and . != "Bash(git remote:*)" and . != "Bash(claude:*)" and . != "Bash(find:*)" and . != "Bash(node:*)" and . != "Bash(sed:*)" and . != "Bash(eval:*)" and . != "Bash(xargs:*)"))) + $perms[0] | reduce .[] as $x ([]; if index($x) == null then . + [$x] else . end))' \
     ~/.claude/settings.json > ~/.claude/settings.json.tmp && mv ~/.claude/settings.json.tmp ~/.claude/settings.json
 jq --slurpfile deny "$PLUGIN_ROOT/.claude-plugin/permissions-deny.json" \
     '.permissions.deny = (((.permissions.deny // []) + $deny[0]) | reduce .[] as $x ([]; if index($x) == null then . + [$x] else . end))' \

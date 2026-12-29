@@ -27,7 +27,14 @@ _TRIMMED_ALLOWS = {
     "Bash(git tag:*)",
 }
 
-RETIRED_SHELL_ALLOWS = {"Bash(find:*)", "Bash(node:*)", "Bash(claude:*)", "Bash(sed:*)", "Bash(eval:*)"}
+RETIRED_SHELL_ALLOWS = {
+    "Bash(find:*)",
+    "Bash(node:*)",
+    "Bash(claude:*)",
+    "Bash(sed:*)",
+    "Bash(eval:*)",
+    "Bash(xargs:*)",
+}
 
 _EXPECTED_HOOKS = {
     "agent-router.js",

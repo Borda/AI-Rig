@@ -168,7 +168,9 @@ nav:
           - Operations: bridge_cc-codex/operations.md
           - Security and privacy: bridge_cc-codex/security.md
           - Development: bridge_cc-codex/development.md
-      - Colab-session: colab-session.md
+      - Colab-session:
+          - Overview: colab-session.md
+          - What you can do with it: colab-session/showcase.md
       - Jobs-runner:
           - Overview: jobs-runner.md
           - What you can do with it: jobs-runner/showcase.md

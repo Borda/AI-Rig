@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.48.6
+
+- **`xargs` commands ask first**: the settings merge in `docs/configuration.md` removes the shipped `Bash(xargs:*)` allow entry. `xargs` starts any program, so the entry also approved commands that ask on their own, such as `echo remove origin | xargs git remote`. Such commands now prompt unless a rule of your own allows them. An identical entry you added yourself is removed too.
+- **Narrower `git remote` allow rule**: the settings merge in `docs/configuration.md` replaces the shipped `Bash(git remote:*)` entry, which also matched `set-url` and `add`, with four read-only forms (`git remote`, `git remote -v`, `git remote get-url`, `git remote show`). A `git remote` command that changes a remote then prompts unless another rule allows it. An identical entry you added yourself is removed too.
+
 ## 0.48.5
 
 - **`context --out` writes only its own file**: it no longer follows a link planted beside the output file, two runs that write the same file no longer break each other, and the bytes are the same on Windows as elsewhere.

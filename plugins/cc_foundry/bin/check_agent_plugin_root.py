@@ -97,6 +97,8 @@ def _is_live_document(path: Path) -> bool:
 def collect(scan_dir: Path | None, files: list[str]) -> list[Path]:
     """Collect explicit Markdown files and executable document scopes under the scan directory.
 
+    Anything under a ``node_modules`` folder below ``scan_dir`` is skipped.
+
     Args:
         scan_dir: Directory searched recursively for executable plugin Markdown, or None.
         files: Explicit Markdown file paths.
@@ -109,7 +111,10 @@ def collect(scan_dir: Path | None, files: list[str]) -> list[Path]:
         found.update(
             p
             for p in scan_dir.rglob("*.md")
-            if p.is_file() and _is_live_document(p) and _DOCUMENT_DIRS.intersection(p.parts)
+            if p.is_file()
+            and "node_modules" not in p.relative_to(scan_dir).parts
+            and _is_live_document(p)
+            and _DOCUMENT_DIRS.intersection(p.parts)
         )
     return sorted(found)
 

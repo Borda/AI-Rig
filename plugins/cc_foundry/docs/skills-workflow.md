@@ -101,7 +101,7 @@ Output always includes: confirmed root cause (or narrowed suspects), key evidenc
 | Produces | A report under `.reports/profile/<UTC-timestamp>-<suffix>/` |
 | Not for | Per-line Python perf, known failure diagnosis, billing statements |
 
-- Buckets session **clock time** from `~/.claude/logs/{timings,invocations}.jsonl` into local-tool, agent-spawn, Skill, AskUserQuestion idle, and main-loop reasoning residual.
+- Buckets session **clock time** from `~/.claude/logs/{timings,invocations}.jsonl` into local-tool, agent-spawn, Skill, AskUserQuestion idle, and unattributed time (gaps between recorded calls, excluded from compute time).
 - It also reports session **tokens/cost** from Claude Code transcripts (`~/.claude/projects/**`, main-loop + subagent files), split into main vs subagent spend by model tier — merged into one report.
 - Pure log/transcript read — no instrumentation, no LLM calls, no skill edits.
 
@@ -115,7 +115,7 @@ Output always includes: confirmed root cause (or narrowed suspects), key evidenc
 
 **Covers**:
 
-- Per-session clock breakdown (local% / agent% / skill% / reasoning% / idle).
+- Per-session clock breakdown (local% / agent% / skill% / unattributed / idle).
 - Per-skill clock rollup (runs, total, mean, median, p90).
 - Top-N longest single calls.
 - Headline split over window.
@@ -276,7 +276,7 @@ Strips AI-writing tells from human-facing prose — docs, PR/commit bodies, repo
 
 Primarily model-initiated self-review pass: foundry may invoke before finalizing substantial prose artifact drafted during task.
 
-Best-effort, not guaranteed intercept. Skips code, config, machine-parsed envelopes, inter-agent handover files. Commit-message edits preserve the commit rules, including omission of a scope that repeats the type.
+Best-effort, not guaranteed intercept. Skips code, config, machine-parsed envelopes, inter-agent handover files. Commit-message edits preserve the commit rules, including omission of a scope that repeats the type. PR-body edits keep headings, bullet structure and any existing footer verbatim and change wording only.
 
 Ordinary document frontmatter is preserved verbatim while the prose body is edited. `check` remains read-only; confidence and findings stay in the response rather than being inserted into the target artifact.
 

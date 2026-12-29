@@ -46,6 +46,7 @@ Scope notes:
 - Bug-finding reviews remain in scope and leave source, tests, configuration and the index unchanged.
 - Compatibility review of the project's own public API belongs to `foundry:solution-architect`.
 - Implementation handoffs to QA and lint review are recommendations the caller may decline; lint fix mode needs explicit authorization.
+- Scaffolds a new agent or skill file only when `/foundry:manage create` dispatches it; editing existing config stays with `foundry:curator`.
 
 Working tree and isolation:
 

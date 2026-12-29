@@ -1,6 +1,7 @@
 [
   "Bash(gh api repos/*:*)",
   "Bash(gh api search/*)",
+  "Bash(git remote:*)",
   "Bash(claude:*)",
   "Bash(find:*)",
   "Bash(node:*)",

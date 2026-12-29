@@ -176,9 +176,11 @@ def check_file(path: Path) -> list[str]:
 def _prompt_files(root: Path) -> list[Path]:
     """Return every SKILL.md and skill template below ``root``, the files that can hold a spawn prompt.
 
-    ``root`` may be a directory of plugins, one plugin or ``.claude``, whose ``skills/`` sits directly in it.
+    ``root`` may be a directory of plugins, one plugin or ``.claude``, whose ``skills/`` sits directly in it. Anything
+    under a ``node_modules`` folder below ``root`` is skipped.
     """
-    return [*root.rglob("skills/*/SKILL.md"), *root.rglob("skills/*/templates/*.md")]
+    found = [*root.rglob("skills/*/SKILL.md"), *root.rglob("skills/*/templates/*.md")]
+    return [path for path in found if "node_modules" not in path.relative_to(root).parts]
 
 
 def main(argv: list[str] | None = None) -> int:

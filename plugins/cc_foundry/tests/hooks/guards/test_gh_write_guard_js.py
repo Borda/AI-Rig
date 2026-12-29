@@ -1434,8 +1434,11 @@ def _checkout(tmp_path: Path, new_checkout: Callable[[Path], Path]) -> Path:
 
 
 def _call(command: str, checkout: Path, call_id: str | None = "toolu_call", **extra: object) -> dict:
-    """Build the ``PreToolUse(Bash)`` payload of one tool call in ``checkout``; ``call_id`` None leaves it out."""
-    payload = {**_bash(command), "cwd": str(checkout), **extra}
+    """Build the ``PreToolUse(Bash)`` payload of one tool call in ``checkout``; ``call_id`` None leaves it out.
+
+    The calling session is the one the token fixtures record approvals for, unless ``extra`` names another.
+    """
+    payload = {**_bash(command), "cwd": str(checkout), "session_id": "sess-grant", **extra}
     return payload if call_id is None else {**payload, "tool_use_id": call_id}
 
 
@@ -1547,15 +1550,20 @@ class TestOneTimeApproval:
         [
             pytest.param({"agent_id": "agent-7"}, "toolu_call", "spawned agent", id="spawned-agent"),
             pytest.param({}, None, "tool_use_id", id="no-call-id"),
+            pytest.param(
+                {"session_id": "another-session"}, "toolu_call", "not given in this session", id="other-session"
+            ),
+            pytest.param({"session_id": None}, "toolu_call", "no session_id", id="no-session-id"),
         ],
     )
     def test_call_that_cannot_spend_keeps_the_token(
         self, guard, gh_write_token, checkout: Path, extra: dict, call_id: str | None, reason: str
     ) -> None:
-        """A spawned agent's call, or one without a ``tool_use_id`` to key the spend, is blocked.
+        """A call of a spawned agent or another session, or one without a call or session ID, is blocked.
 
-        Scenario: a valid token and the exact approved text, but the call comes from a subagent or carries no call id;
-        only the lead's identified call may spend the approval, so the token stays.
+        Scenario: a valid token and the exact approved text, but the call comes from a subagent or another session, or
+        carries no call or session ID; only the approving session's identified call may spend the approval, so the
+        token stays.
         """
         token = gh_write_token(checkout, APPROVED)
         result = guard(_call(APPROVED, checkout, call_id, **extra))

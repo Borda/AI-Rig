@@ -1,4 +1,4 @@
-"""Session end names Colab runtimes still recorded in the registry, once per session, and never acts on them."""
+"""A turn or session end names Colab runtimes still recorded in the registry, once, and never acts on them."""
 
 from __future__ import annotations
 
@@ -356,11 +356,11 @@ def test_endpoint_outside_narrower_pin_is_counted_not_printed(project: Path, tmp
     [
         pytest.param("SessionStart", (), id="session-start"),
         pytest.param("SessionStart", ("codex",), id="codex-session-start"),
-        pytest.param("Stop", (), id="claude-turn-end"),
+        pytest.param("SubagentStop", (), id="subagent-stop"),
     ],
 )
 def test_other_events_are_ignored(project: Path, event: str, args: tuple[str, ...]) -> None:
-    """Only SessionEnd, and on Codex the turn end, can warn; other events print nothing, whatever the registry holds."""
+    """Only a turn end or a session end can warn; other events print nothing, whatever the registry holds."""
     _entry(project, "airig-run1-2", state="active", endpoint="ep-def")
     assert _run(_payload(project, "wrong-event", event=event), project, *args) == ""
     assert not list((project / ".temp" / "colab").glob("orphans-warned-*"))
@@ -529,8 +529,12 @@ def test_every_command_line_is_command_alone(project: Path) -> None:
     assert "airig-run1-2:\n    Candidate (ownership unproven):" in message
 
 
-def test_hook_is_registered_on_session_end_only_with_its_own_timeout() -> None:
-    """The hook runs at session end, nowhere else, and carries a 10 second timeout."""
+def test_hook_is_registered_on_turn_end_only_with_its_own_timeout() -> None:
+    """Claude Code runs the hook at turn end, nowhere else, with a 10 second timeout.
+
+    It discards what a ``SessionEnd`` hook prints and cancels a plugin's one after 1.5 s, so a warning registered there
+    never reaches the user.
+    """
     hooks = json.loads(_HOOKS_JSON.read_text(encoding="utf-8"))["hooks"]
     registered = [
         (event, hook["timeout"])
@@ -539,7 +543,7 @@ def test_hook_is_registered_on_session_end_only_with_its_own_timeout() -> None:
         for hook in group["hooks"]
         if "/hooks/colab-orphans.js" in hook["command"]
     ]
-    assert registered == [("SessionEnd", 10)]
+    assert registered == [("Stop", 10)]
 
 
 @pytest.mark.parametrize(
@@ -672,7 +676,7 @@ def test_slow_filesystem_ends_scan_at_time_budget_with_incomplete_notice(
 
 
 def _turn_end(project: Path, session: str = "s1") -> dict:
-    """Build the Codex turn-end payload: the fields its ``Stop`` schema requires that the hook reads."""
+    """Build a turn-end payload: the ``Stop`` fields of either host that the hook reads."""
     return {
         **_payload(project, session, event="Stop"),
         "stop_hook_active": False,
@@ -681,18 +685,19 @@ def _turn_end(project: Path, session: str = "s1") -> dict:
     }
 
 
-def test_codex_turn_end_warns_once_per_session_while_runtime_held(project: Path) -> None:
-    """Codex shows a turn-end ``systemMessage``, so the held runtime is named there once per session, never blocking.
+@pytest.mark.parametrize("args", [pytest.param((), id="claude"), pytest.param(("codex",), id="codex")])
+def test_turn_end_warns_once_per_session_while_runtime_held(project: Path, args: tuple[str, ...]) -> None:
+    """Both hosts show a turn-end ``systemMessage``: the held runtime is named there once per session, never blocking.
 
     The output carries only ``systemMessage``: no ``decision`` or ``continue``, so the turn ends as it would anyway. The
     session-end warning keeps its own marker and still runs.
     """
     _entry(project, "airig-run1-1", state="active", endpoint="ep-live")
 
-    first = _run(_turn_end(project), project, "codex")
-    second = _run(_turn_end(project), project, "codex")
-    other_session = _run(_turn_end(project, "s2"), project, "codex")
-    session_end = _warning(_payload(project), project, "codex")
+    first = _run(_turn_end(project), project, *args)
+    second = _run(_turn_end(project), project, *args)
+    other_session = _run(_turn_end(project, "s2"), project, *args)
+    session_end = _warning(_payload(project), project, *args)
 
     assert list(json.loads(first)) == ["systemMessage"]
     assert f"{_STOP} ep-live" in json.loads(first)["systemMessage"]

@@ -43,10 +43,12 @@ Behavioural areas covered:
   beside it pass; a second push, a loop, function, ``watch``, or another git
   command that can move HEAD or a branch before the push is blocked and the
   token kept.
-* **Fail closed** — an exception anywhere on the push path exits 2, never 1.
-* **Wipe** — SessionStart and ``/clear`` delete the token; SessionStart also
-  deletes this repository's leftover sentinels of the former mechanism,
-  which no longer authorize anything.
+* **Fail closed** — an exception anywhere on the push path exits 2, never 1; a
+  thrown inspection deadline asks for permission instead.
+* **Wipe** — SessionStart and ``/clear`` delete the token, except after a
+  compaction, which continues the session; every SessionStart also deletes this
+  repository's leftover sentinels of the former mechanism, which no longer
+  authorize anything.
 """
 
 from __future__ import annotations
@@ -148,11 +150,13 @@ def _legacy_sentinel(git_repo: Path) -> Iterator[Path]:
 def _push_payload(command: str, here: Path, **fields: object) -> dict:
     """Return a PreToolUse(Bash) payload as the harness sends it: a fresh ``tool_use_id`` per call.
 
-    ``fields`` add or replace payload keys (``agent_id``, ``transcript_path``); a value of ``None`` removes the key, so
-    a case can send a call that carries no ``tool_use_id``.
+    The calling session is the one the token fixtures record approvals for. ``fields`` add or replace payload keys
+    (``agent_id``, ``transcript_path``); a value of ``None`` removes the key, so a case can send a call that carries no
+    ``tool_use_id``.
     """
     payload = {
         "hook_event_name": "PreToolUse",
+        "session_id": "sess-grant",
         "tool_name": "Bash",
         "tool_input": {"command": command},
         "cwd": str(here),
@@ -549,6 +553,31 @@ class TestCommitGuard:
 
         assert result.returncode == 0, result.stderr
         assert not token.exists()
+
+    @pytest.mark.parametrize(
+        ("source", "kept"),
+        [
+            pytest.param("startup", False, id="startup"),
+            pytest.param("resume", False, id="resume"),
+            pytest.param("clear", False, id="clear"),
+            pytest.param("compact", True, id="compact"),
+        ],
+    )
+    def test_session_start_keeps_push_token_only_after_compaction(
+        self, run_hook: Callable, git_repo: Path, push_token: Callable, source: str, kept: bool
+    ) -> None:
+        """A compaction continues the session, so its pending push token stays; every other start deletes it."""
+        token = push_token(git_repo, session_id="owner")
+
+        result = _event(
+            run_hook,
+            git_repo,
+            {"hook_event_name": "SessionStart", "source": source, "session_id": "owner"},
+            CLAUDE_CODE_SESSION_ID="",
+        )
+
+        assert result.returncode == 0, result.stderr
+        assert token.exists() == kept
 
     @pytest.mark.parametrize("token_fixture", ["gh_write_token", "gh_run_token", "gh_api_token"])
     def test_session_start_deletes_gh_tokens(
@@ -1152,15 +1181,19 @@ class TestSpendBoundaries:
         [
             pytest.param({"question_id": "toolu_never_asked"}, {}, id="question-not-in-transcript"),
             pytest.param({}, {"transcript_path": None}, id="call-names-no-transcript"),
+            pytest.param({"session_id": "another-session"}, {}, id="approved-in-another-session"),
+            pytest.param({"session_id": None}, {}, id="token-names-no-session"),
+            pytest.param({}, {"session_id": None}, id="call-names-no-session"),
         ],
     )
     def test_unproven_token_never_spends(
         self, guard: Callable, git_repo: Path, push_token: Callable, token_fields: dict, call_fields: dict
     ) -> None:
-        """A token the session transcript does not prove — a question never asked, or no transcript named — is kept.
+        """A token this session's user is not proven to have approved is kept.
 
-        The spend checks that the user answered ``Approve`` to the very question the token names, so a token written by
-        any other means than the writer buys nothing.
+        The spend checks that the user answered ``Approve`` to the very question the token names, in the transcript of
+        the calling session, and that the token names that session. A question never asked, no transcript, another
+        session or no session on either side buys nothing.
         """
         token = push_token(git_repo, **token_fields)
 

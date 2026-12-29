@@ -144,7 +144,7 @@ A good way to start small: install foundry, run `/foundry:setup` and `/foundry:a
 - Foundry manages Claude Code configuration and workflow guidance; it does not implement application code or provide release-management and ML-research workflows. For those workflows, install `develop` (requires the `develop` plugin), `oss` (requires the `oss` plugin), or `research` (requires the `research` plugin).
 - Calibration uses synthetic problems with quasi-ground-truth. It is an instruction-quality signal, not a production benchmark or guarantee of agent correctness.
 - Hooks are event-driven and depend on Claude Code loading the enabled plugin plus Node.js. Most report or nudge; selected guards intentionally gate unsafe pushes, direct agent self-grants of an approval record, or incomplete follow-up prompts.
-- Setup intentionally leaves some state behind on uninstall: merged settings, `foundry-*.md` rule links, and `TEAM_PROTOCOL.md` need manual review or removal; see [Uninstall](#uninstall).
+- Setup intentionally leaves some state behind on uninstall: merged settings, `foundry-*.md` rule links, `TEAM_PROTOCOL.md`, and any `~/.claude/CLAUDE.md` or `~/.claude/CLAUDE.src.md` setup wrote need manual review or removal; see [Uninstall](#uninstall).
 - Profile cost output is best-effort and uses public list rates, not an account billing statement; when transcripts are unavailable, the clock report can still run without the cost section.
 
 These are current boundaries of the shipped plugin, not promises about future support.
@@ -231,6 +231,7 @@ Claude Code runs no cleanup hook on uninstall, so nothing `/foundry:setup` creat
 
 - Settings keys merged into `~/.claude/settings.json` (`statusLine`, `permissions.allow`, `permissions.deny`, `enabledPlugins`, `advisorModel`, `env`), if desired.
 - The `~/.claude/rules/foundry-*.md` symlinks and `~/.claude/TEAM_PROTOCOL.md`, which dangle once the plugin cache version is gone.
+- `~/.claude/CLAUDE.md` and `~/.claude/CLAUDE.src.md`, if setup wrote them. A shipped `CLAUDE.md` stays active, so review it first: it may be your own file or hold your edits, and `CLAUDE.md.bak-<timestamp>` is the version that setup replaced.
 
 ## 📝 Related articles
 

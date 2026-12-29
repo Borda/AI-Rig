@@ -157,7 +157,7 @@ Finding count ≤ 10 and user picked option (b) "Fix SECURITY + CRITICAL + HIGH"
 
 **Findings that bypass fix-agent delegation:**
 
-**NON_AUTO_FIXABLE** (authoritative set — referenced by bypass list and option (d)): Check 3 (settings.json missing permission), Check 5 critical/high (permission safety), Check 19 (model tier mismatch), CLAUDE.md contradiction, dead loop in follow-up chains.
+**NON_AUTO_FIXABLE** (authoritative set — referenced by bypass list and option (c)): Check 3 (settings.json missing permission), Check 5 critical/high (permission safety), Check 19 (model tier mismatch), CLAUDE.md contradiction, dead loop in follow-up chains.
 
 Default (options a–b): report only — no Edit or Write tool calls for NON_AUTO_FIXABLE findings.
 
@@ -173,7 +173,7 @@ Default (options a–b): report only — no Edit or Write tool calls for NON_AUT
    - Include every `auto_fixable:false` row and every NON_AUTO_FIXABLE id, grouped by category, including advisory and unknown-eligibility categories.
    - Write every id, source path, exclusion reason and exact proposed resolution to `<RUN_DIR>/fix-decisions.md`.
    - Present all groups through `AskUserQuestion` before dispatch; never silently omit a group or severity.
-   - Honor `communication.md` limits of 4 questions per call and 4 calls total: pack groups into decision bundles when needed, referencing every bundled id and its proposed edit in the decision file.
+   - Honor `communication.md` §Interactive Questions (max 4 questions per call; total calls not capped): pack groups into decision bundles when needed, referencing every bundled id and its proposed edit in the decision file.
    - Options: (a) Apply listed resolutions · (b) Supply individual resolutions · (c) Skip bundle.
    - A uniform category may share a resolution; non-uniform rows require their own explicitly approved edits.
    - Persist each id's approved edit or skip in `RESOLUTIONS`; unanswered rows remain ineligible.

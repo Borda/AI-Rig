@@ -16,7 +16,7 @@ Spawn `general-purpose` subagent with that template, target agent name, domain, 
 
 **Step b — Apply change**: Edit target agent source file (`plugins/<plugin>/agents/<name>.md`) per proposal spec, then run the Proposal snapshots block with `action=record-edited` immediately.
 
-**Step c — Post calibration**: Before dispatch, copy the baseline's fixed problems and ground truth with the block below. Spawn the same pipeline subagent with LOCAL_MODE=true and identical target, TARGET_SOURCE_PATH, domain, N, MODE, AB_MODE, TIMESTAMP, TARGET_LABEL and PROBLEM_SET_VERSION, but RUN_SLUG=`upgrade-<proposal>-after`. After its pre-flight resolves the same edited TARGET_FILE, start at Phase 2, skipping Phases 1a–1c entirely; consume the copied problems.json without regeneration or reselection. Record the edited source digest. An unresolved target, failed copy, incomplete verdict or nonnumeric metric rejects the proposal and restores the snapshot under Step d's restoration rule. Capture `recall_after` and `f1_after`.
+**Step c — Post calibration**: Before dispatch, copy the baseline's fixed problems and ground truth with the block below. Spawn the same pipeline subagent with LOCAL_MODE=true and identical target, TARGET_SOURCE_PATH, domain, N, MODE, AB_MODE, TIMESTAMP, TARGET_LABEL and PROBLEM_SET_VERSION, but RUN_SLUG=`upgrade-<proposal>-after`, plus the caller inputs START_PHASE=2 and PROBLEMS_PATH=`<before_dir>/problems.json` as a literal path. After its pre-flight resolves the same edited TARGET_FILE, start at Phase 2, skipping Phases 1a–1c entirely: the template restages and revalidates that set over the copied problems.json (same records, bytes may differ), without regeneration or reselection. Record the edited source digest. An unresolved target, failed copy, incomplete verdict or nonnumeric metric rejects the proposal and restores the snapshot under Step d's restoration rule. Capture `recall_after` and `f1_after`.
 
 Write `<RUN_DIR>/upgrade/calibration-state.json` with literal `before_dir` = `.reports/calibrate/<TIMESTAMP>/upgrade-<proposal>-before/` and `after_dir` = `.reports/calibrate/<TIMESTAMP>/upgrade-<proposal>-after/`, then run:
 
@@ -46,6 +46,6 @@ PY
 
 - `Δrecall = recall_after − recall_before`
 - `ΔF1 = f1_after − f1_before`
-- Noise floor 0.05 — calibrate's `none` band (`templates/pipeline-prompt.md` A/B verdict); one N=3 baseline cannot separate a smaller delta from run-to-run noise
+- Noise floor 0.05 — calibrate's `no-lift` band (`templates/pipeline-prompt.md` A/B verdict); one N=3 baseline cannot separate a smaller delta from run-to-run noise
 - **Accept** (✓) if Δrecall ≥ 0 AND ΔF1 ≥ 0 AND (Δrecall ≥ 0.05 OR ΔF1 ≥ 0.05) → keep change
 - **Revert** (✗) if either delta negative, or both below the noise floor (`no measurable lift`) → run the Proposal snapshots block with `action=restore`, record deltas. Restore only while the source still equals this proposal's post-edit bytes; concurrent changes require reconciliation, never overwrite them.

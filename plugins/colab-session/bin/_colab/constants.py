@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from enum import Enum, IntEnum
 from pathlib import Path, PurePosixPath
 
-#: Shipped file holding the CLI pin and the endpoint pattern. The ``SessionEnd`` hook (``hooks/colab-orphans.js``)
+#: Shipped file holding the CLI pin and the endpoint pattern. The turn-end hook (``hooks/colab-orphans.js``)
 #: reads the same file, so the helper and the hook can never print different commands.
 CLI_PIN_FILE = Path(__file__).resolve().with_name("cli-pin.json")
 
@@ -364,9 +364,9 @@ _ABSENT = "Download failed: File or directory not found"
 _IS_FOLDER = "Download failed: Cannot download a directory"
 
 
-#: Files this helper and its ``SessionEnd`` orphan hook write under ``.temp/colab/`` (records, their atomic-write
+#: Files this helper and its orphan warning hook write under ``.temp/colab/`` (records, their atomic-write
 #: temporaries, the runtime leases, the run lock and its holder name, the logs, fetch, cells and staging trees of a run,
-#: and the hook's session-end and Codex turn-end warning markers). These are local-only and exempt from the
+#: and the hook's session-end and turn-end warning markers). These are local-only and exempt from the
 #: untracked-file refusal.
 _HELPER_ARTIFACT = re.compile(
     r"\.temp/colab/(?:registry(?:/.*)?|orphans-warned-[^/]+"

@@ -295,6 +295,6 @@ Decline delivery: when the spawn prompt names a deliverable or output file, firs
 
 **Scope**: web-explorer owns fetching, parsing, distilling external docs + web content; redirects and exceptions live in `<routing-boundaries>`.
 
-**Incoming handoffs**: called by `/research:topic` (requires `research` plugin) (parallel codebase check phase), `/foundry:audit` (Claude Code docs freshness check), `/foundry:manage` (agent/skill frontmatter schema validation).
+**Incoming handoffs**: called by `/research:topic` (requires `research` plugin) (literature search, Step 2a), `/foundry:audit` (Claude Code docs freshness check), `/foundry:manage` (agent/skill frontmatter schema validation).
 
 </notes>

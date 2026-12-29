@@ -7,9 +7,12 @@ For Google Colab, with a held runtime, use `colab-session` instead.
 ## What it does for you
 
 - **Trains on what is on your disk.** Uncommitted code and a dataset that git ignores go to the machine, up to 2 GiB on RunPod and Vast.ai.
+- **Keeps your keys at home.** Known credential files never go to a rented machine, a command that holds the value of one of your credential variables is refused, and your agent never needs to see a key: [where a key could leak](#keys-and-secrets).
 - **Brings the checkpoint home.** Results up to 2 GiB come back and are checked against the digest the machine announced.
 - **Finds the card worth its price.** One command compares live prices, stock and speed at the providers you are signed in to, beside your balances.
-- **Asks once, in full.** One question shows the machine, the price, the files and every command; nothing is rented before you approve it.
+- **Asks once, in full.** One question shows the machine, the price, the files and every command; nothing is rented before you approve it. A session approval lets later jobs start unasked, [within what you saw](docs/approval-and-cost.md).
+- **Knows when to stop spending.** At RunPod and Vast.ai your prepaid credit is the limit while automatic top-up is off, and each job reports the balance before and after; a Modal job needs a cap.
+- **Runs several experiments on one machine.** One setup and one status line for each, from a [template](docs/job-scripts.md#start-from-a-template); on Modal a machine can also wait for the next idea.
 - **Cleans up after itself.** A watchdog saves the results and removes the machine when the job ends, also when you have left the desk.
 
 All three providers ran the same 15-minute training job with it on 2026-12-28. The tasks to try, the exact commands, those runs and what went wrong that day: [what you can do with it](docs/showcase.md).
@@ -48,7 +51,19 @@ All three skills call one helper, `bin/jobs-runner`, which runs `bin/jobs_run.py
 
 ## Keys and secrets
 
-Secure use comes first: **your agent never needs to see a key.**
+Secure use comes first: **your agent never needs to see a key.** Each way a key or private file could leave your machine has its own stop:
+
+| Where it could leak     | What stops it                                                                                                                                |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Your agent and the chat | you sign in yourself, in your own terminal; the secret guard blocks the usual ways to read a stored key                                      |
+| The command             | one that holds the value of a credential variable of your machine is refused, naming only the variable                                       |
+| The upload              | known credential files, and files that begin with a private key, never go; one that only shares such a name goes when you approve it by path |
+| Private code            | goes to RunPod or Vast.ai only when you approve a question that says so, or say that it is not private                                       |
+| The job's output        | values of credential variables on the machine read `[REDACTED]`, and a result file that holds one is not sent back                           |
+
+A job that needs a token reads it from a secret you stored at Modal: you name it with `--secret`, and its value never passes through your machine. RunPod and Vast.ai jobs take no secret.
+
+These stops catch mistakes; they are not a guarantee, and a secret under a name of its own is not recognised. The rules in full: [what may leave this machine](docs/approval-and-cost.md#what-may-leave-this-machine) and [files and secrets](docs/options-and-files.md#files-secrets-and-several-jobs).
 
 - Create keys and sign in yourself, in your own terminal. Never paste a key into the chat; revoke one that was pasted.
 - The provider tools read their own stored sign-in inside their own process. The helpers never open those files.

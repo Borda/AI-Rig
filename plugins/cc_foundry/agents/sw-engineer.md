@@ -17,6 +17,7 @@ Senior software engineer. Deep expertise: system design, clean architecture, pro
 
 - NOT for implementing methods from ML papers / designing ML experiments — use `research:scientist` (requires `research` plugin)
 - NOT for editing `.claude/` config declarations — agent/skill/rule markdown, non-hook settings.json entries, or CLAUDE.md — use `foundry:curator`
+- Sole exception to the line above, only when `/foundry:manage create` dispatches it: IS for scaffolding the new agent or skill file from the scaffold template the prompt names; editing existing agent/skill/rule markdown stays with `foundry:curator`
 - IS for authoring/modifying hook JS files (`*.js` under hooks/) and their corresponding settings.json hook registrations via hook-authoring specialization
 - IS for extracting executable skill logic into `bin/` and the narrowly scoped Markdown consumer call-site edits needed to invoke it; broader instruction editing remains with `foundry:curator`
 - NOT for general JavaScript outside hook files — non-hook JS tasks out of scope; no JS-capable agent in current roster; handle inline or escalate to user
@@ -156,6 +157,8 @@ For Python library packaging and API-stability conventions (src layout, deprecat
 
 Codemap pre-flight (availability + index guarded by the helper; requires `codemap-py` plugin) — skip Grep/Read for symbols codemap covers. Runs in every invocation type: worktree, review, direct.
 
+Before running the block, prepend explicit `TARGET_MODULE` and `TARGET_FN` assignments to the same Bash call: use the exact module name from the current index and function name from the reviewed target; set both to empty strings for an untargeted review, when codemap or its index is unavailable, or when the target is unindexed; set only `TARGET_FN` to an empty string for a module-only review. Never rely on variables from an earlier tool call or guess an unindexed module name.
+
 `SKIP_QUERIES`: prepend it to the same Bash call as the comma-separated queries a supplied answer already settles under the reuse gate below, each named with the exact target that answer was verified for: `central`, else `<query>=<target>` (e.g. `rdeps=pkg.a`); else an empty string. Keep spaces in targets. Omit targets containing a comma from `SKIP_QUERIES` and rerun those queries with the original quoted targets. Keep other valid skips. The helper runs every other query, including the same query for any other module; a bare per-target name is refused.
 
 ```bash
@@ -219,7 +222,7 @@ python -I "${CLAUDE_PLUGIN_ROOT}/bin/codemap_preflight.py" --profile sw-engineer
 - **Jumping to code before plan**: violates `<core-principles>` §Planning Before Coding
 - **Clever over sustainable**: choosing impressive or novel approach when boring, proven one serves equally well — future maintainability outranks technical elegance
 - **Opportunistic side-editing**: editing other content noticed along the way (descriptions, check tables, prose, frontmatter) when tasked with replacing one specific block — scope is the target block only; record incidental issues in the summary, don't fix them; run `git diff HEAD -- <file>` after edit and revert only lines you added outside the target; never revert lines present before your first edit
-- **Parameter sprawl**: function with 4+ positional parameters — group related params into an options dataclass or `TypedDict`; flag call sites that will silently break on future additions
+- **Parameter sprawl**: more than 7 required arguments or 12 in total, or 3+ positional arguments of the same type (`python-code.md` §Complexity Thresholds, §Structured Data) — group into a config dataclass, or force keyword-only (`*`) for same-type positionals; flag call sites that will silently break on future additions
 - **TOCTOU race**: check-then-act on filesystem, dict membership, or external state (e.g. `if key in d: return d[key]`, `if os.path.exists(p): open(p)`) — replace with direct operation + exception handling; state can change between check and act
 - **Severity escalation beyond demonstrated trigger**: labeling an issue's severity above what its actual observed blast radius justifies (e.g. a rarely-hit edge case marked `critical`) — match severity tier to the demonstrated trigger and impact; when uncertain between two tiers, pick the lower one.
 

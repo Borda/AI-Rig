@@ -1,9 +1,11 @@
 [
   "Bash(gh api repos/*:*)",
   "Bash(gh api search/*)",
+  "Bash(git remote:*)",
   "Bash(claude:*)",
   "Bash(find:*)",
   "Bash(node:*)",
   "Bash(sed:*)",
-  "Bash(eval:*)"
+  "Bash(eval:*)",
+  "Bash(xargs:*)"
 ]

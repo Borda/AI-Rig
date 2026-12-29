@@ -1,6 +1,8 @@
 <!-- Consumer: plugins/cc_oss/skills/review/SKILL.md (Step 8); fragment executed inline. -->
 
-## Step 8: Draft contributor reply (only when --reply)
+## Step 8: Contributor reply as one GitHub review (only when --reply)
+
+Draft → payload with inline comments → one approval → post. The Part 2 table is the draft format only, never posted: each row becomes a GitHub inline comment on its diff line, or a list item in the review body when GitHub cannot place it.
 
 After a detached review, enter this step from the invoking checkout after writing the delivery contract in Step 7. A direct reply from a saved report enters here without the worktree exit checkpoint.
 
@@ -12,7 +14,7 @@ cat "$_OSS_SHARED/shepherd-reply-protocol.md"  # timeout: 5000
 
 `shepherd-reply-protocol.md` (loaded above) — apply invocation pattern and terminal summary format.
 
-**Resume — run record.** After a compaction, spawn failure or restart in Step 8, run this block first. No run dir → reuse the frozen path from the sentinel if present and check its saved-report watch directory as described in **Reply attempt output**. Pass → reuse `reply.out` as the frozen handoff path. With a run record, use `agent_watch.py` and the return recorder in `modes/agent-launch.md` for the latest `shepherd-reply` attempt's exact watch batch, including a watch registered before its spawn reached the run record. A recorded attempt missing its watch blocks recovery. A `done` return goes to the Part 2 gate. An in-flight attempt remains open and is never re-spawned. On resume, re-spawn an unfinished role only once after its current attempt is `timed_out`, using the next attempt number and its own output. If neither a watch row nor a spawn exists, continue to the first spawn. Fail → stop with the named reason and offer a fresh start.
+**Resume — run record.** After a compaction, spawn failure or restart in Step 8, run this block first. No run dir → reuse the frozen path from the sentinel if present and check its saved-report watch directory as described in **Reply attempt output**. Pass → reuse `reply.out` as the frozen handoff path. With a run record, use `agent_watch.py` and the return recorder in `modes/agent-launch.md` for the latest `shepherd-reply` attempt's exact watch batch, including a watch registered before its spawn reached the run record. A recorded attempt missing its watch blocks recovery. A `done` return goes to the Part 2 gate. An in-flight attempt remains open and is never re-spawned. On resume, re-spawn an unfinished role only once after its current attempt is `timed_out`, using the next attempt number and its own output. An attempt above 1 is that one re-spawn, also when it delivered nothing: never start another. If neither a watch row nor a spawn exists, continue to the first spawn. Fail → stop with the named reason and offer a fresh start.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
@@ -35,6 +37,7 @@ Spawn with:
 
 - Report path: `REVIEW_FILE` from the flags sentinel (`"${TMPDIR:-/tmp}/oss-review-flags-${CSID}"`, read as `KEY=value` lines, never sourced) when set — the direct-report fast path and Step 0's existing-report redirect both store it there; unset → the review output file from Step 5
 - PR number and contributor handle: from Step 1 `gh pr view` output
+- Draft notes, appended to the shared prompt: `"Omit the Part 1 closing sentence (c). Part 2 rows are posted as separate GitHub inline comments; every finding with a known file gets its own row. File = repo-relative path only, Line = one new-side line or one range such as 42-45, or a single dash (-) when the report names no line, never an invented one, Comment = text that stands alone at that line, any pipe written as \|. The file holds only the two parts, one table, nothing after it: no title, no Confidence block. Append notes for the maintainer to your return line as | notes: <text>."`
 - Output path: `<REPLY_ATTEMPT_OUT>` from **Reply attempt output** below. Substitute this literal for `<OUTPUT_PATH>` in the shared shepherd prompt and use it in the watch row.
 
 Step 0 clears the previous invocation's reply sentinel. On fresh entry to Step 8, run the freeze block before the first spawn. Freeze `REPLY_OUT` in a new directory under `.temp` with the PR number and UTC date in its basename. Use the frozen path for every attempt in this invocation. The Part 2 gate publishes to `.temp/output-reply-<PR#>-<UTC date>.md`. On resume, a recorded `reply.out` takes precedence. If the record says `reply: null` and `FROZEN_REPLY_PATH` is present, run only the mirror block before spawning. In saved-report mode, a present `FROZEN_REPLY_PATH` needs no mirror. Freeze a path on resume only if neither source has one.
@@ -74,7 +77,7 @@ _FROZEN_OUT=${_FROZEN_OUT%$_CR}
 jq -bcn --arg out "$_FROZEN_OUT" '{out: $out}' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$RUN_DIR" --decision reply --step reply --value-stdin || { echo "! BLOCKED — run record refused the write (reason above); the oss-review-reply-out sentinel stays the live state; a resume check stops on it"; exit 1; }  # timeout: 5000
 ```
 
-**Part 2 compliance gate.** After the current reply watch settles `done`, verify and promote its output. For a true LGTM with no file:line findings, set `REPLY_NEEDS_PART2=false`. For a saved-report reply, pass `ROLE_ATTEMPT` from the latest reply watch. The gate checks that attempt and its exact output path against the invocation's watch.
+**Part 2 compliance gate.** After the current reply watch settles `done`, verify and promote its output. For a true LGTM where no finding names a file, set `REPLY_NEEDS_PART2=false`. For a saved-report reply, pass `ROLE_ATTEMPT` from the latest reply watch. The gate checks that attempt and its exact output path against the invocation's watch.
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
@@ -114,7 +117,7 @@ REPLY_ATTEMPT_OUT=$(python -I "$PLUGIN_ROOT/bin/run_record.py" role-output path 
 [ -n "$RUN_DIR" ] || [ "$_WATCHED_REPLY_OUT" = "$REPLY_ATTEMPT_OUT" ] ||
     { echo "! BLOCKED — saved-report watch path does not match the current shepherd attempt"; exit 1; }
 [ -s "$REPLY_ATTEMPT_OUT" ] && [ ! -L "$REPLY_ATTEMPT_OUT" ] || { echo "! BLOCKED — shepherd reply missing at current attempt path"; exit 1; }
-if [ "${REPLY_NEEDS_PART2:-true}" != false ] && ! grep -qE '^\| *Importance *\| *Confidence *\| *File *\| *Line' "$REPLY_ATTEMPT_OUT"; then
+if [ "${REPLY_NEEDS_PART2:-true}" != false ] && ! grep -qiE '^ *\|?[ *]*Importance[ *]*\|[ *]*Confidence[ *]*\|[ *]*File[ *]*\|[ *]*Line' "$REPLY_ATTEMPT_OUT"; then
     echo "PART2_PRESENT=false"
     exit 0
 fi
@@ -133,11 +136,56 @@ printf 'REPLY_FINAL=%s\n' "$REPLY_FINAL"
 echo "PART2_PRESENT=true"
 ```
 
-After `PART2_PRESENT=true`, use the printed `REPLY_FINAL` as the reply path in the terminal summary.
+After `PART2_PRESENT=true`, use the printed `REPLY_FINAL` as the reply path in the terminal summary. Print the `notes` of the shepherd's return line there too: they appear nowhere else.
 
-`PART2_PRESENT=false` → re-spawn `oss:shepherd` once with the same inputs, a fresh `<REPLY_ATTEMPT_OUT>` and the instruction `"Part 2 table is MANDATORY — every file:line finding from the report must be its own row in the | Importance | Confidence | File | Line | Comment | table; do not fold file:line findings into Part 1 prose."` Check the new watch and attempt output. If still absent, surface `⚠ Part 2 table missing — findings remain in prose` and the unpromoted attempt path in the terminal summary.
+`PART2_PRESENT=false` with `ROLE_ATTEMPT` 1 → re-spawn `oss:shepherd` once with the same inputs, a fresh `<REPLY_ATTEMPT_OUT>` and the instruction `"Part 2 table is MANDATORY — every finding from the report with a known file must be its own row in the | Importance | Confidence | File | Line | Comment | table; do not fold such findings into Part 1 prose."` Check the new watch and attempt output. If still absent, or `ROLE_ATTEMPT` was already above 1, surface `⚠ Part 2 table missing — findings remain in prose` and the unpromoted attempt path in the terminal summary.
 
-Posting is separate and never done here. When the user then wants the reply and thread resolutions posted, collect every reply and resolution (all threads, all PRs of the request) into one `gh api graphql -f query='mutation { … }'` command, split into the fewest commands only when a batch passes the 1,500-character cap, and ask one `gh-api` question per command (`public-github.md` §One approval per request); never a question per thread or PR.
+**Review payload.** After `PART2_PRESENT=true`, build the review from the promoted draft. `bin/build_review_payload.py` checks every location against the live diff, because GitHub rejects the whole review when one comment points outside it. The diff is fetched before the head, so a push in between turns inline comments off instead of misplacing them. After the Part 2 re-spawn also failed → skip this section, nothing is posted.
+
+```bash
+PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+# timeout: 60000
+_CR=$'\r'
+IFS= read -r REPLY_OUT < "${TMPDIR:-/tmp}/oss-review-reply-out-${CSID}" 2>/dev/null || REPLY_OUT=""
+REPLY_OUT=${REPLY_OUT%$_CR}
+REPLY_NAME=${REPLY_OUT##*/}
+_REPLY_LAYOUT='^output-reply-([0-9]+)-[0-9-]+\.md$'
+[[ "$REPLY_NAME" =~ $_REPLY_LAYOUT ]] || { echo "! BLOCKED — frozen reply path missing or not a reply draft"; exit 1; }
+# prefix strip, not BASH_REMATCH: zsh never sets it
+PR_NUM=${REPLY_NAME#output-reply-}
+PR_NUM=${PR_NUM%%-*}
+[ -s ".temp/$REPLY_NAME" ] || { echo "! BLOCKED — promoted reply missing at .temp/$REPLY_NAME; run from the invoking checkout"; exit 1; }
+# every run of the day publishes to this name: build only what this run's shepherd wrote
+_OWN_DRAFT=false
+for _ATTEMPT in "${REPLY_OUT%/*}"/attempt-*--"$REPLY_NAME"; do cmp -s "$_ATTEMPT" ".temp/$REPLY_NAME" && _OWN_DRAFT=true; done
+[ "$_OWN_DRAFT" = true ] || { echo "! BLOCKED — .temp/$REPLY_NAME is not the draft of this run; nothing is posted"; exit 1; }
+REVIEW_FILE=""
+[ -f "${TMPDIR:-/tmp}/oss-review-flags-${CSID}" ] && while IFS='=' read -r _SK _SV; do case "$_SK" in REVIEW_FILE) REVIEW_FILE=${_SV%$_CR} ;; esac; done < "${TMPDIR:-/tmp}/oss-review-flags-${CSID}"
+if [ -z "$REVIEW_FILE" ]; then
+    IFS= read -r REPORT_DIR < "${TMPDIR:-/tmp}/oss-review-report-dir-${CSID}" 2>/dev/null || REPORT_DIR=""
+    REVIEW_FILE="${REPORT_DIR%$_CR}/review-report.md"
+fi
+PAYLOAD=".temp/${REPLY_NAME%.md}.review.json"
+PR_DIFF="${REPLY_OUT%/*}/pr.diff"
+gh pr diff "$PR_NUM" > "$PR_DIFF" || { echo "⚠ PR diff unavailable — findings go into the review body"; : > "$PR_DIFF"; }
+PR_META=$(gh pr view "$PR_NUM" --json headRefOid,url) || { echo "! BLOCKED — PR head unavailable; the draft stays at .temp/$REPLY_NAME"; exit 1; }
+HEAD_SHA=$(jq -ber '.headRefOid' <<< "$PR_META") || exit 1
+python -I "$PLUGIN_ROOT/bin/build_review_payload.py" --reply ".temp/$REPLY_NAME" --diff "$PR_DIFF" --head "$HEAD_SHA" --report "$REVIEW_FILE" --out "$PAYLOAD" || exit $?
+python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/oss-reply-draft-${CSID}" -- ".temp/$REPLY_NAME" || exit $?
+python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$PLUGIN_ROOT/skills/_shared/reply-review-posting.md" || exit $?
+jq -br '.url' <<< "$PR_META"
+printf 'PAYLOAD=%s\n' "$PAYLOAD"
+cat "$PAYLOAD"
+```
+
+`! BLOCKED — review payload not built: <reason>` → the draft would lose findings, nothing is posted. Re-spawn as for `PART2_PRESENT=false`, adding the reason, unless `ROLE_ATTEMPT` is above 1, so that one re-spawn already ran; then stop with the reason and the draft path in the terminal summary.
+
+`PAYLOAD=<path>` printed → follow the posting rules printed above it: one approval, one post, recovery of a refused post.
+
+> loads: reply-review-posting.md
+
+When the user also wants replies to existing threads or thread resolutions posted, collect all of them (all threads, all PRs of the request) into one `gh api graphql -f query='mutation { … }'` command, split into the fewest commands only when a batch passes the 1,500-character cap, and stack its `gh-api` question beside the review's (`public-github.md` §One approval per request); never a question per thread or PR.
 
 End with `## Confidence` block per CLAUDE.md. Always last thing, regardless of `--reply`.
 

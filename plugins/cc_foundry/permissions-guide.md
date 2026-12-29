@@ -2,7 +2,7 @@
 
 Annotated companion to `.claude-plugin/permissions-allow.json` (allow list) and `.claude-plugin/permissions-deny.json` (deny list) — canonical sources merged into `~/.claude/settings.json` by `/foundry:setup`. Working copy at `.claude/permissions-guide.md`, kept in sync by `/audit` (Check 4 drift check) and `/manage add perm` / `/manage remove perm`.
 
-**Force and mirror pushes explicitly denied** — see Deny List below; local Git, branch and tag deletion included, runs freely. Deny rules evaluated before allow rules; matching deny always blocks regardless of any allow entry. Force-push (`git push --force`/`-f`/`--force-with-lease`/`--force-if-includes`/`--mirror`) denied unconditionally via `.claude/settings.json` `deny` — no override, any branch. The deny list is a literal-prefix backstop only (no path, wrapper, `sh -c` or abbreviation forms); `commit-guard.js` is the primary guard. Regular `git push` and every other remote write (`subtree push`, `send-pack`, `http-push`, `lfs push`) not settings.json-denied; gated by `commit-guard.js` single-use push token — each push requires a fresh `git-push` `AskUserQuestion`, whose `Approve` lets `approval-guard.js` record the token (no auto-arm); the former `/tmp` sentinel no longer authorizes anything. `git remote` not denied — prompt user for approval.
+**Force and mirror pushes explicitly denied** — see Deny List below; local Git, branch and tag deletion included, runs freely. Deny rules evaluated before allow rules; matching deny always blocks regardless of any allow entry. Force-push (`git push --force`/`-f`/`--force-with-lease`/`--force-if-includes`/`--mirror`) denied unconditionally via `.claude/settings.json` `deny` — no override, any branch. The deny list is a literal-prefix backstop only (no path, wrapper, `sh -c` or abbreviation forms); `commit-guard.js` is the primary guard. Regular `git push` and every other remote write (`subtree push`, `send-pack`, `http-push`, `lfs push`) not settings.json-denied; gated by `commit-guard.js` single-use push token — each push requires a fresh `git-push` `AskUserQuestion`, whose `Approve` lets `approval-guard.js` record the token (no auto-arm); the former `/tmp` sentinel no longer authorizes anything. Foundry's allow list covers only the read forms of `git remote` (bare, `-v`, `get-url`, `show`); forms that change a remote (`add`, `set-url`, `remove`) have no Foundry allow entry, so they prompt unless another allow rule covers them.
 
 ## Deny List — always blocked
 
@@ -14,29 +14,34 @@ Annotated companion to `.claude-plugin/permissions-allow.json` (allow list) and 
 | `Bash(sudo:*)` | Privilege escalation | Agents must not gain root access |
 | `Bash(curl -X DELETE:*)` | HTTP DELETE requests | Destructive external state mutation |
 | `Bash(curl --request DELETE:*)` | HTTP DELETE requests (alternate form) | Destructive external state mutation |
+| `Bash(curl -X POST:*)` | HTTP POST requests | External state mutation |
+| `Bash(curl --request POST:*)` | HTTP POST requests (alternate form) | External state mutation |
+| `Bash(curl -X PATCH:*)` | HTTP PATCH requests | External state mutation |
+| `Bash(curl --request PATCH:*)` | HTTP PATCH requests (alternate form) | External state mutation |
+| `Bash(curl -X PUT:*)` | HTTP PUT requests | External state mutation |
+| `Bash(curl --request PUT:*)` | HTTP PUT requests (alternate form) | External state mutation |
+| `Bash(git push --force:*)` | Force push | Rewrites remote history; `commit-guard.js` is the primary guard |
+| `Bash(git push -f:*)` | Force push (short form) | Rewrites remote history; `commit-guard.js` is the primary guard |
+| `Bash(git push --force-with-lease:*)` | Force push with a lease check | Rewrites remote history; `commit-guard.js` is the primary guard |
+| `Bash(git push --force-if-includes:*)` | Force push with an includes check | Rewrites remote history; `commit-guard.js` is the primary guard |
+| `Bash(git push --mirror:*)` | Mirror push | Overwrites and deletes remote refs; `commit-guard.js` is the primary guard |
+| `Bash(claude --dangerously-skip-permissions:*)` | Start Claude Code in `bypassPermissions` mode | That mode drops routine permission prompts; deny rules and ask rules still apply |
 
 **GitHub writes through `gh` are not denied here.** `hooks/gh-write-guard.js` blocks every gh write unless the user approved that exact command: a `gh-write` `AskUserQuestion` answered `Approve` records a single-use token (`claude-gh-write-approval.json` in the git common dir, 15 min) and the guard spends it with a PreToolUse `allow`. CI run actions (`gh workflow run`, `gh run rerun`, `gh run cancel`) use the separate `gh-run` question and token (`claude-gh-run-approval.json`); `gh api` writes (a method other than GET, fields without an explicit GET, `--input`, a GraphQL mutation) use a third question, `gh-api`, and token (`claude-gh-api-approval.json`; a spelling that hides the command word behind an unknown flag, `gh --x api …`, keeps its `gh-write` question, as does `gh -X POST api …`) while `gh api` reads stay free (a `-F` GraphQL query holding a gh placeholder is no read and no approvable write: gh expands it before it sends, so it is blocked like a force update); no token covers another's commands. A gh force update to remote history (`gh repo sync --force`, `gh pr update-branch --rebase`, a `gh api` `force` field, a GraphQL `force:` argument) is blocked with no approval path, the same as the git force-push ban. A settings deny rule still applies after a hook `allow`, so a gh write deny entry would deny the approved command; the plugins ship none. Local `git branch -D`/`-d` and `git tag -d` are no longer denied either: local Git runs freely. Stale gh deny entries are scrubbed only by `/foundry:setup`, which removes exactly the retired entries of both kinds listed in `.claude-plugin/permissions-deny-retired.json`.
 
 ## Built-in tool permissions
 
-Pre-authorize `Read`, `Glob`, `Grep`, `Write` on dirs skills and teammates access frequently as own config or runtime state. Without these, agents prompted to confirm accessing own config files or writing output to skill run dirs.
+Pre-authorize `Read`, `Grep` and `Edit` on dirs skills and teammates access frequently as own config or runtime state. Without these, agents prompted to confirm accessing own config files or writing output to skill run dirs.
 
 | Permission | Description | Typical use case |
 | -- | -- | -- |
 | `Read(.claude/*.md)` | Read top-level `.claude/` markdown files | Agents read CLAUDE.md, permissions-guide.md, TEAM_PROTOCOL.md at spawn |
 | `Read(.claude/**/*.md)` | Read any nested `.claude/` markdown file | Agents and skills read own agent/skill/rule files; curator reads config files for audit |
-| `Read(.claude/logs/**)` | Read log files under legacy `.claude/logs/` | Legacy fallback reads — `/calibrate` and `/session` merge pre-relocation entries alongside `.notes/logs/` for historical context; logs now write to `.notes/logs/` (see `Write(.notes/**)`) |
+| `Read(.claude/logs/**)` | Read log files under legacy `.claude/logs/` | Legacy fallback reads — `/calibrate` and `/session` merge pre-relocation entries alongside `.notes/logs/` for historical context; logs now write to `.notes/logs/` (see `Edit(.notes/**)`) |
 | `Read(./**)` | Read any file in project root | Teammates read `TEAM_PROTOCOL.md` and agent files at spawn; skills read own SKILL.md files |
-| `Glob(./**)` | Glob-match any file in project | `/audit` and `/manage` enumerate agents, skills, hooks, source files without shell `find` |
 | `Grep(./**)` | Search content in any project file | `/audit` checks cross-references; `/calibrate` locates skill keyword patterns |
 | `Read(/tmp/**)` | Read temporary files under `/tmp/` | `/calibrate` reads checkpoint files for background agent health monitoring; skill temp output files |
-| `Write(.plans/**)` | Write plan and blueprint files to `.plans/` | `/brainstorm` writes spec and tree files to `.plans/blueprint/`; `/develop:plan` writes plans to `.plans/active/` |
-| `Write(.notes/**)` | Write notes and lessons to `.notes/` | Skills write lessons, diary entries, guides to `.notes/` |
-| `Write(.reports/**)` | Write files into `.reports/` skill run dirs | Skills and Codex write timestamped run artifacts (result.jsonl, analysis files) to `.reports/<skill>/` |
-| `Write(.temp/**)` | Write prose output files to `.temp/` | Quality-gates long output; research, review, resolve, session, other skills write findings to `.temp/output-<slug>-<date>.md` |
-| `Write(.cache/**)`, `Write(.developments/**)`, `Write(.experiments/**)` | Write to remaining artifact root dirs | `/analyse` GitHub API cache; `/develop` review-cycle runs; `/optimize` experiment runs |
-| `Edit(.temp/**)`, `Edit(.reports/**)`, `Edit(.plans/**)`, `Edit(.notes/**)`, `Edit(.cache/**)`, `Edit(.developments/**)`, `Edit(.experiments/**)` | Create/edit files in artifact dirs without prompting | **File creation is gated on `Edit(...)` entries, not `Write(...)`** — without these, every new `.temp/`/`.reports/` file raises a create prompt in subagents even though the matching `Write(...)` rule exists |
-| `Glob(~/.claude/**)` | Glob-match files in home `.claude/` directory | `/foundry:setup link` checks for existing symlinks/files before linking; `/investigate` probes verify agent/skill/config files exist in `~/.claude/`; scoped to `.claude/` only to avoid broad home-dir timeout |
+| `Edit(.temp/**)`, `Edit(.reports/**)`, `Edit(.plans/**)`, `Edit(.notes/**)`, `Edit(.cache/**)`, `Edit(.developments/**)`, `Edit(.experiments/**)` | Create/edit files in artifact dirs without prompting | **File creation is gated on `Edit(...)` entries, not `Write(...)`** — without these, every new file there raises a create prompt in subagents; a `Write(...)` entry would not prevent it, so the list ships none. Long output and handover files (`.temp/`), run artifacts (`.reports/`), specs and plans (`.plans/`), lessons (`.notes/`), GitHub API cache (`.cache/`), review-cycle and experiment runs |
 | `Read(~/.claude/**)` | Read files in home `.claude/` directory | `/foundry:setup` reads `~/.claude/settings.json` for merging; `/investigate` probes read `~/.claude/settings.json` during environment checks |
 
 ### Known limitation — sensitive-file gate on `.claude/`
@@ -50,7 +55,7 @@ Claude Code applies an additional, undocumented "sensitive file" classifier to t
 
 ### Known limitation — "Contains expansion" gate on `$(...)`
 
-Bash commands containing command substitution `$(...)` (also backticks and process substitution) make prefix allow-rules fail-closed — the permission prompt shows reason "Contains expansion" no matter what the allow list says. Two-part mitigation shipped in plugins: (1) skill files use `IFS= read -r VAR < file` instead of `VAR=$(cat file)` for sentinel reads (see `rules/claude-config.md` §TMPDIR Sentinel Scoping); (2) every plugin except `codemap-py` (Python-only hooks by contract) registers one Bash `PreToolUse` auto-allow hook, `hooks/allow-dispatch.js`, and ships three decision modules behind it.
+Bash commands containing command substitution `$(...)` (also backticks and process substitution) make prefix allow-rules fail-closed — the permission prompt shows reason "Contains expansion" no matter what the allow list says. Two-part mitigation shipped in plugins: (1) skill files use `IFS= read -r VAR < file` instead of `VAR=$(cat file)` for sentinel reads (see `rules/claude-config.md` §TMPDIR Sentinel Scoping); (2) `foundry`, `oss`, `develop` and `research` each register one Bash `PreToolUse` auto-allow hook, `hooks/allow-dispatch.js`, with two decision modules behind it, `sentinel-read-allow.js` and `blueprint-allow.js`; foundry adds a third, `github-read-allow.js`. `codemap-py` ships none (Python-only hooks by contract).
 
 `sentinel-read-allow.js` decides by **shape**: it auto-allows commands whose only substitutions are the blueprint idioms (`$(cat "${TMPDIR:-/tmp}/…")` sentinel reads, `$(date -u +FMT)` stamps) — or that contain the substitution-free `IFS= read -r VAR < sentinel` form, which no prefix allow-rule can match (first token is the `IFS=` assignment) — and whose every segment starts with a read-only whitelisted token; anything else falls through to the normal prompt.
 
@@ -101,9 +106,11 @@ Both hooks were validated against *committed text* — the share of shipped blue
 
 ## Accepted risks — broad shell entries
 
-Some shipped entries approve one command word with any arguments, so they pre-approve more than a single skill needs. They are kept on purpose, and this section is the record of why. The Foundry and OSS lists carry `curl`, `rsync`, `tee`, `cp`, `ln`, `awk`, `xargs` and `git commit`; Develop carries `cp`, `ln`, `awk`, `xargs`, `tee` and `git commit`; Research carries `cp`, `ln`, `awk`, `tee` and `git commit`; all four also carry `python`.
+Some shipped entries approve one command word with any arguments, so they pre-approve more than a single skill needs. They are kept on purpose, and this section is the record of why. The Foundry and OSS lists carry `curl`, `rsync`, `tee`, `cp`, `ln`, `awk` and `git commit`; Develop carries `cp`, `ln`, `awk`, `tee` and `git commit`; Research carries `cp`, `ln`, `awk`, `tee` and `git commit`; all four also carry `python`.
 
-**Measurement.** In the maintainer's own Claude Code transcripts for the 14 days from 2026-12-06 to 2026-12-19, joined by tool-call id to the dispatcher's audit records, 8,418 shell calls started a segment with one of the eight words and 8,485 started one with `python`. A hook lane approved 21 of the 8,418 and 344 of the `python` calls, 96 and 95 had no audit record, and every other call passed through all hook lanes and ran without a prompt only because a settings allow entry covered it. Removing an entry would therefore turn those calls into permission prompts. The figures come from one person's machine and are a lower bound on how widely the entries are used.
+**Measurement.** In the maintainer's own Claude Code transcripts for the 14 days from 2026-12-06 to 2026-12-19, joined by tool-call id to the dispatcher's audit records, 8,418 shell calls started a segment with one of eight words (the seven listed below and `xargs`) and 8,485 started one with `python`. A hook lane approved 21 of the 8,418 and 344 of the `python` calls, 96 and 95 had no audit record, and every other call passed through all hook lanes and ran without a prompt only because a settings allow entry covered it. Removing an entry would therefore turn those calls into permission prompts. The figures come from one person's machine and are a lower bound on how widely the entries are used.
+
+The lists no longer carry `Bash(xargs:*)`, which accounted for 470 of those calls: `xargs` starts any program it is given, so the entry also approved commands that would ask on their own, such as `echo remove origin | xargs git remote`.
 
 | Entry | Calls in 14 days | Passed through every hook lane, so ran on the settings allow entry |
 | -- | -- | -- |
@@ -111,7 +118,6 @@ Some shipped entries approve one command word with any arguments, so they pre-ap
 | `Bash(cp:*)` | 1,992 | 1,937 |
 | `Bash(git commit:*)` | 1,887 | 1,876 |
 | `Bash(curl:*)` | 898 | 897 |
-| `Bash(xargs:*)` | 470 | 470 |
 | `Bash(tee:*)` | 190 | 189 |
 | `Bash(ln:*)` | 94 | 90 |
 | `Bash(rsync:*)` | 50 | 50 |
@@ -133,7 +139,6 @@ Some shipped entries approve one command word with any arguments, so they pre-ap
 | -- | -- | -- |
 | `Bash(curl:*)` | HTTP requests and file downloads | Hit REST API, download file, fetch raw URLs for link verification |
 | `Bash(echo:*)` | Print strings to stdout | Pipe content into another command, emit simple diagnostics |
-| `Bash(find:*)` | Locate files by name, type, or modification time | Discover files matching pattern across directory tree |
 | `Bash(find .cache*)` | Locate files inside `.cache/` (GitHub API cache) | `/analyse` GitHub API response cache inspection and TTL cleanup |
 | `Bash(find .experiments*)` | Locate files inside `.experiments/` skill run dirs | `/optimize` run iteration inspection and TTL cleanup |
 | `Bash(find .developments*)` | Locate files inside `.developments/` skill run dirs | `/develop` review-cycle artifact inspection and TTL cleanup |
@@ -141,6 +146,14 @@ Some shipped entries approve one command word with any arguments, so they pre-ap
 | `Bash(find .plans*)` | Locate files inside `.plans/` | Blueprint spec TTL cleanup; plan file inspection |
 | `Bash(find .reports*)` | Locate files inside `.reports/` (skill runs) | `/analyse`, `/calibrate`, `/audit`, `/resolve` artifact inspection and TTL cleanup |
 | `Bash(find .temp*)` | Locate files inside `.temp/` (prose output) | Quality-gates long output inspection and TTL cleanup |
+| `Bash(find "$INDEX" -mmin +60 -print)` | Print an index file older than 60 minutes | Index staleness probe; no shipped foundry skill runs this exact text today |
+| `Bash(find "$_ROOT" -path "*/agents/*.md")` | List agent files under a plugin root | `/foundry:audit` skill and agent checks |
+| `Bash(find "$_ROOT" -path "*/rules/*.md")` | List rule files under a plugin root | `/foundry:audit` dead-file check |
+| `Bash(find "$_ROOT" -path "*skills/*/SKILL.md")` | List skill files under a plugin root | `/foundry:audit` skill checks |
+| `Bash(find "${CLAUDE_PLUGIN_ROOT:-plugins/cc_foundry}" -maxdepth 5 -path "*/calibrate/modes/skills.md")` | Locate the calibrate skills-mode file | Calibration fixture lookup; no shipped foundry skill runs this exact text today |
+| `Bash(find -path "*/agents/*.md")` | List agent files below the current directory | Ad-hoc agent listing |
+| `Bash(find plugins -path "*/skills/*/SKILL.md")` | List skill files in a plugin source tree | Ad-hoc skill listing in a source checkout |
+| `Bash(find ~/.claude/plugins/cache -name "*" -type d)` | Find a directory by name in the plugin cache | Check whether an optional plugin is installed before dispatching its agents |
 | `Bash(grep:*)` | Search file content by regex pattern | Filter command output, find usages across codebase |
 | `Bash(head:*)` | Read first N lines of file | Inspect file headers, preview log beginnings |
 | `Bash(tail:*)` | Read last N lines of file | Follow live logs with `-f`, inspect recent entries |
@@ -148,7 +161,7 @@ Some shipped entries approve one command word with any arguments, so they pre-ap
 | `Bash(wc:*)` | Count lines, words, or bytes | Measure file count, line budget checks |
 | `Bash(diff:*)` | Compare two files line-by-line | Confirm patch outcome, spot drift between config files |
 | `Bash(cp:*)` | Copy files | `/foundry:setup` uses this to copy rules and settings to `~/.claude/` |
-| `Bash(ln:*)` | Create symlinks | `/foundry:setup link` symlinks agents, skills, rules into `~/.claude/` |
+| `Bash(ln:*)` | Create symlinks | Ad-hoc links; `/foundry:setup` links rules and `TEAM_PROTOCOL.md` through its own Python helper, never agents or skills |
 | `Bash(mkdir:*)` | Create directories | Ensure target paths exist before writing |
 | `Bash(mkdir -p .cache/*)` | Create subdirs inside `.cache/` | `/analyse` creates `.cache/gh/` for GitHub API response caching |
 | `Bash(mkdir -p .notes/)` | Create `.notes/` directory | Skills write lessons, diary entries, guides to `.notes/` |
@@ -167,14 +180,13 @@ Some shipped entries approve one command word with any arguments, so they pre-ap
 | `Bash(mkdir -p .temp/)` | Create `.temp/` prose output directory | Skills write quality-gates prose output (research, review, resolve, session) to `.temp/` |
 | `Bash(time:*)` | Measure wall-clock execution time | Establish baseline before optimisation pass |
 | `Bash(rsync:*)` | Efficient file sync between directories | File mirroring and drift detection; `--dry-run` for preview, no `--delete` ever |
-| `Bash(sed:*)` | Stream editor for text transformation | Rewrite paths, strip comments, process file content in pipelines |
+| `Bash(sed 's/.*\.bak-//')` | Strip everything up to `.bak-` | `/foundry:setup` Step 9 reads the backup timestamp when it restores `settings.json` |
 | `Bash(awk:*)` | Column-oriented text processing | Extract fields, compute sums, reformat tabular output |
 | `Bash(cat:*)` | Concatenate and print file contents | Pipe multi-file content into command; display small files |
 | `Bash(sort:*)` | Sort lines of text | Deduplicate sorted output, produce ordered lists for diffing |
 | `Bash(uniq:*)` | Filter adjacent duplicate lines | Count occurrences, collapse repeated log lines |
 | `Bash(cut:*)` | Extract fixed columns or delimited fields | Pull specific CSV/TSV columns, trim output fields |
 | `Bash(tr:*)` | Translate or delete characters | Normalise line endings, uppercase/lowercase transforms |
-| `Bash(xargs:*)` | Build and execute commands from stdin | Batch-apply command to list of files or arguments |
 | `Bash(tee:*)` | Write stdin to stdout and file simultaneously | Capture command output while still piping downstream |
 | `Bash(jq:*)` | Query and transform JSON | Parse API responses, inspect settings.json, filter JSONL logs |
 | `Bash(date:*)` | Print or format current date/time | Timestamp log entries, generate dated filenames |
@@ -187,6 +199,10 @@ Some shipped entries approve one command word with any arguments, so they pre-ap
 | `Bash(dirname:*)` | Extract directory component from file path | Compute parent directory of file path in shell pipelines |
 | `Bash(node --check:*)` | Validate Node.js script syntax without running | `/audit upgrade` correctness check for hook JS files after applying config changes |
 | `Bash(cd:*)` | Directory navigation | Change working directory before running commands in subdirectory (split from compound cd&&cmd patterns) |
+| `Bash(printenv AI_RIG_FOOTER)` | Print one environment variable | Pull request footer opt-out check before drafting a PR body |
+| `Bash(rtk git status:*)` | `git status` through the optional `rtk` output filter | `rtk-rewrite.js` rewrites `git status` to this form when `rtk` is installed |
+| `Bash(codemap-py:*)` | Codemap structural index CLI | Dependency and caller queries before edits and reviews (requires `codemap-py` plugin) |
+| `Bash(scan-query:*)` | Compatibility alias of `codemap-py query` | Older call sites (requires `codemap-py` plugin) |
 
 ## GitHub CLI — primarily read-only
 
@@ -221,6 +237,10 @@ Some shipped entries approve one command word with any arguments, so they pre-ap
 | `Bash(git ls-files:*)` | List tracked files in index | `/audit` and `/manage` enumerate tracked config files |
 | `Bash(git branch:*)` | List or inspect local branches | Check active branch; list branches without touching remote |
 | `Bash(git tag:*)` | List or inspect local tags | Find latest release tag without pushing |
+| `Bash(git remote)` | List remote names | Check whether the repository has a remote |
+| `Bash(git remote -v)` | List remote names with their addresses | Match a remote to a repository. Exact on purpose: Git accepts a changing subcommand after `-v` |
+| `Bash(git remote get-url:*)` | Print the address of one remote | Read the `origin` address for links or a fork check |
+| `Bash(git remote show:*)` | Show one remote, its branches and default branch | Detect the default branch when `origin/HEAD` is not set |
 | `Bash(git status:*)` | Show working-tree state: staged, unstaged, untracked | Pre-commit check, verifying clean state before release |
 
 ## Git — local write
@@ -253,6 +273,7 @@ Some shipped entries approve one command word with any arguments, so they pre-ap
 | `Bash(pip list:*)` | List all installed packages and versions | Dependency audit, environment snapshot |
 | `Bash(pip index:*)` | Query PyPI for available versions of package | Check whether newer release available |
 | `Bash(pip-audit:*)` | Scan installed packages for known CVEs | Pre-release dependency CVE scan |
+| `Bash(python:*)` | Run any Python command | Plugin `bin/*.py` helpers; broad on purpose, see Accepted risks |
 | `Bash(uv run pytest:*)` | Run tests via uv-managed pytest | Same as `pytest:*` but uses project's uv-managed environment |
 | `Bash(uv run python -m pytest:*)` | Run tests via uv python module interface | Environment-safe pytest invocation through uv |
 | `Bash(uv run python -m doctest:*)` | Execute doctests via uv python | Validate inline usage examples via uv-managed interpreter |
@@ -270,8 +291,7 @@ Some shipped entries approve one command word with any arguments, so they pre-ap
 
 | Permission | Description | Typical use case |
 | -- | -- | -- |
-| `Bash(claude:*)` | Invoke Claude Code CLI | SessionStart hook runs `claude auth status` to cache plan info |
-| `Bash(node:*)` | Run Node.js scripts | Hooks (`task-log.js`, `statusline.js`) are Node scripts executed by Claude Code |
+| `Bash(claude plugin validate)` | Run the plugin validator with no path | Covers only the bare command, which the CLI rejects for lack of a path; `/foundry:audit` runs the validator through its own script |
 
 ## WebFetch — allowed domains
 
@@ -298,11 +318,7 @@ Some shipped entries approve one command word with any arguments, so they pre-ap
 
 ## Skills — pre-approved invocations
 
-Only skills invoked **programmatically** (by another skill, hook, or automated workflow) need `Skill()` entry. Skills invoked directly by user (`/audit`, `/oss:review`, `/develop:feature`, etc.) never need pre-authorization — user's own invocation is approval. Adding all 14 skills to allow list = noise.
-
-| Permission | Description | Why programmatic (not user-invoked) |
-| -- | -- | -- |
-| `Skill(calibrate)` | Invoke `/calibrate` skill without confirmation | Post-fix quality gate in `/develop` and CLAUDE.md self-improvement loop; runs without user at prompt |
+Foundry ships no `Skill()` allow entry. A skill the user types (`/foundry:audit`, `/oss:review`) needs none: the invocation is the approval. `/foundry:calibrate` sets `disable-model-invocation: true`, so only the user can start it and an allow entry would have no effect.
 
 ## Top-level `settings.json` keys
 
@@ -310,10 +326,12 @@ Non-permission top-level keys in `settings.json` controlling Claude Code behavio
 
 | Key | Value in this project | Description |
 | -- | -- | -- |
-| `autoCompactThreshold` | `0.7` | Fraction of context capacity triggering automatic compaction. `0.7` = compact at 70% full. Lower = compact earlier (safer for long sessions); higher = use more context before compacting. |
+| `autoCompactEnabled` | not set (default `true`) | Turns automatic compaction on or off. `/compact` works either way. |
+| `autoCompactWindow` | not set | Tokens (`100000` or more, capped at the model's context window) that set how full the context gets before automatic compaction. Unset = a window tuned for the model; current native 1M models use 400K and compact at about 367K tokens. |
+| `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` (in `env`) | `"85"` | Percentage (1-100) of the auto-compact window at which compaction starts; lower = earlier. Applies only in sessions that compact before the model's context limit. On native 1M models outside cloud sessions it also makes the default window 1M, so `"85"` means 85% of 1M there. |
 | `ordering` | `"auto"` | Controls tool-call ordering. `"auto"` lets Claude Code choose optimal execution order. Undocumented in public docs as of 2026-04-07 — re-check quarterly; keep as `"auto"` unless release notes document other values. |
-| `teammateMode` | `"in-process"` | Controls how agent teammates spawn. `"in-process"` runs teammates in same process (low overhead, shared memory); alternative `"subprocess"` for full isolation. Required alongside `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` in `env`. |
-| `model` | `"opusplan"` | Default model for session. `"opusplan"` = hybrid alias — Opus in plan mode, Sonnet in execution. Other aliases (Anthropic API; other providers and older Claude Code builds lag, e.g. `haiku`→Haiku 4.5): `opus`→Opus 5.5, `sonnet`→Sonnet 5.5, `haiku`→Haiku 5.5, `fable`→Fable 5.1, `best`→latest Fable else opus, `opus[1m]`/`sonnet[1m]`→1M-context variants. |
-| `effortLevel` | `"high"` | Default effort level for all tasks. Omitting it leaves each model's own default — `medium` for the 5.5 models in Claude Code, `high` at the raw API — so `"high"` here raises effort on those models. Accepts `low`, `medium`, `high`, `xhigh`; `max` is interactive-only (`/effort`, `--effort`). Per-model override via `modelSettings.<model-id>.effortLevel`. Manual extended thinking is removed on the 5 family — effort steers adaptive thinking instead. |
+| `teammateMode` | `"in-process"` | Where agent-team teammates are shown. `"in-process"` (default) = inside the main terminal pane; `"auto"` = split panes inside tmux or a supported iTerm2, in-process otherwise; `"tmux"` = split panes through tmux or iTerm2; `"iterm2"` = iTerm2 native split panes. Agent teams themselves need `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` in `env`. |
+| `model` | `"opusplan"` | Default model for session. `"opusplan"` = hybrid alias — Opus in plan mode, Sonnet in execution. Other aliases (Anthropic API; other providers and older Claude Code builds lag, e.g. `haiku`→Haiku 4.5): `opus`→Opus 5.6, `sonnet`→Sonnet 5.6, `haiku`→Haiku 5.5, `fable`→Fable 5.2, `best`→same model as `opus`, `opus[1m]`/`sonnet[1m]`→1M-context variants. |
+| `effortLevel` | `"high"` | Default effort level for all tasks. Omitting it leaves each model's own default — `medium` for Fable 5.2, Opus 5.5 and later, Sonnet 5.5 and later, and Haiku 5.5 in Claude Code, `high` at the raw API — so `"high"` here raises effort on those models. Accepts `low`, `medium`, `high`, `xhigh`; `max` is interactive-only (`/effort`, `--effort`). Per-model override via `modelSettings.<model-id>.effortLevel`. Manual extended thinking is removed on the 5 family — effort steers adaptive thinking instead. |
 | `autoUpdatesChannel` | `"stable"` | Release channel for auto-updates. `"stable"` = released versions only; `"beta"` includes pre-release builds. |
 | `fastModePerSessionOptIn` | `false` | Whether fast mode enabled per-session (opt-in). `false` = normal mode by default; user must explicitly toggle `/fast` to enable. |

@@ -62,9 +62,11 @@ function ghBinding(command, cwd) {
  *
  * Kinds:
  *   * `grant` — the standing local Git grant (`cwd`): `{ok: true, line}` names the record line the rule prints.
- *   * `push` — one push (`cwd`, `callId`, `transcriptPath`, `checkout`, and `push`: `cwd`, `branch`, `head`, `remote`,
- *     `operand`, `runProblem`). The exact `push-once` token is tried with the `push-run` token.
- *   * `gh` — one gh command (`scope`, `command`, `cwd`, `callId`, `transcriptPath`).
+ *   * `push` — one push (`cwd`, `callId`, `sessionId`, `transcriptPath`, `checkout`, and `push`: `cwd`, `branch`,
+ *     `head`, `remote`, `operand`, `runProblem`). The exact `push-once` token is tried with the `push-run` token.
+ *   * `gh` — one gh command (`scope`, `command`, `cwd`, `callId`, `sessionId`, `transcriptPath`).
+ *
+ * `sessionId` is the calling session: a single-use token is spent only by the session whose user approved it.
  *
  * Never throws: a failure refuses with its reason (fail closed).
  *
@@ -79,6 +81,7 @@ function covers(action) {
       return backend.spendPushToken({
         cwd: action.cwd,
         callId: action.callId,
+        sessionId: action.sessionId,
         checkout: action.checkout,
         transcriptPath: action.transcriptPath,
         push: {
@@ -95,6 +98,7 @@ function covers(action) {
       return backend.spendToken(action.scope, {
         cwd: action.cwd,
         callId: action.callId,
+        sessionId: action.sessionId,
         transcriptPath: action.transcriptPath,
         expected: ghBinding(command, action.cwd),
       });

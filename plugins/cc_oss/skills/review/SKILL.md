@@ -30,7 +30,7 @@ Conclude supported, contradicted or unverified per claim, with provenance, teste
 
 - **$ARGUMENTS**: PR number or report path.
   - Number given (e.g. `42` or `#42`): review PR diff
-  - `--reply`: spawn oss:shepherd to draft contributor-facing PR comment. Path ending in `.md` → spawn oss:shepherd from that report, skip new review.
+  - `--reply`: spawn oss:shepherd to draft the contributor reply, then offer to post it as one GitHub review with inline comments (one `gh-api` approval, nothing posted without it). Path ending in `.md` → reply from that report, skip new review.
   - **Scope**: Python source, documentation (Markdown/RST) and GitHub Actions/CI config. Any other language or file type alone → state out of scope, suggest tool, no findings.
   - **Local files**: use `/develop:review` (requires `develop` plugin) for local files or current git diff.
   - `--codemap`: strict mode — stop, report if codemap not installed (on by default when installed; use `--no-codemap` to opt out; requires codemap plugin installed)
@@ -122,7 +122,7 @@ Create these tasks **before** starting Step 1 (in order, all at once), in the sa
 - **"Step 5b: Print report header"** — created **blockedBy** "Step 5: Consolidate findings"; TaskUpdate(in_progress) immediately after the consolidator returns. Read the report and build the header table and question summary now; keep it `in_progress` through the question. TaskUpdate(completed) only in the response that delivers the table in the final reply after the answer (or on a no-question path), beside the last tool calls immediately before that output, never merely when queued/intended.
   - The consolidator's one-liner (`verdict=... | findings=N | file=<path>`) is NOT this table — it is a routing signal for the orchestrator, never a substitute for reading `$REPORT_DIR/review-report.md` and rendering its header.
   - **The follow-up `AskUserQuestion` must not fire until the current report has been read and its header table and plain summary are built** — the dedicated task tracks final delivery separately; issuing the question does not complete it.
-- **"Step 8: Contributor reply draft"** — create only when REPLY_MODE=true, before spawning oss:shepherd; TaskUpdate(in_progress) immediately after creation; TaskUpdate(completed) when shepherd output written
+- **"Step 8: Contributor reply draft"** — create only when REPLY_MODE=true, before spawning oss:shepherd; TaskUpdate(in_progress) immediately after creation; TaskUpdate(completed) once the review is posted, declined or blocked
 
 ## Step 0: Parse flags and content-type pre-classification
 
@@ -213,7 +213,7 @@ IFS= read -r REVIEW_SKILL_DIR < "${TMPDIR:-/tmp}/review-skill-dir-${CSID}" 2>/de
 python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$REVIEW_SKILL_DIR/modes/post-agent.md"  # timeout: 5000
 ```
 
-## Step 8: Draft contributor reply (only when --reply)
+## Step 8: Contributor reply as one GitHub review (only when --reply)
 
 <!-- loads: modes/reply.md -->
 
@@ -271,6 +271,6 @@ Scenarios:
   - Structural or quality issues → `/develop:refactor` (requires `develop` plugin) for test-first improvements
   - Security findings in auth/input/deps → run `pip-audit` on the PR's exported or pinned requirements for dep CVEs (bare `pip-audit` audits installed packages); address OWASP issues via `/develop:fix` (requires `develop` plugin)
   - Mechanical issues, docstrings, type annotations, renames → `/oss:resolve $CLEAN_ARGS`; findings tagged `codex_eligible` route to Codex there when the bridge is available (Step 6). Review itself never implements.
-  - PR feedback for contributor → `--reply` to auto-draft via oss:shepherd, or invoke oss:shepherd manually for custom framing
+  - PR feedback for contributor → `--reply` to draft via oss:shepherd and post as inline comments after approval, or invoke oss:shepherd manually for custom framing
 
 </notes>

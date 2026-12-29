@@ -16,7 +16,14 @@ from _develop_text import flat
 PLUGIN = Path(__file__).resolve().parents[2]
 TRIMMED_ALLOWS = {"Bash(gh api repos/*)", "Bash(gh api graphql:*)", "Bash(git branch:*)", "Bash(git tag:*)"}
 
-RETIRED_SHELL_ALLOWS = {"Bash(find:*)", "Bash(node:*)", "Bash(claude:*)", "Bash(sed:*)", "Bash(eval:*)"}
+RETIRED_SHELL_ALLOWS = {
+    "Bash(find:*)",
+    "Bash(node:*)",
+    "Bash(claude:*)",
+    "Bash(sed:*)",
+    "Bash(eval:*)",
+    "Bash(xargs:*)",
+}
 #: Allow entry whose ``*`` also matched ``--hostname <host>`` and ``-F key=@file``; setup removes it and foundry's read
 #: lane replaces it.
 SEARCH_ALLOW = "Bash(gh api search/*)"

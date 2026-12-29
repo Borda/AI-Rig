@@ -4,6 +4,18 @@ Some tasks need a real CUDA GPU or a TPU that your machine does not have. This p
 
 Runs in: [![Claude Code](https://img.shields.io/badge/Claude_Code-plugins-D97757)](https://code.claude.com/docs/en/discover-plugins) [![Codex](https://img.shields.io/badge/Codex-plugins-10A37F)](https://developers.openai.com/codex/cli/reference)
 
+## What it does for you
+
+- **Keeps your keys at home.** The plugin itself reads and sends none, refuses a command in which it recognises one and an include with a credential file, and your agent never needs to see a key: [where a key could leak](#keys-and-secrets).
+- **Runs your notebook as it is.** A whole `.ipynb` runs until done within the minutes you approved, `%pip`, `!cmd` and plots included, and [comes back executed](#run-a-notebook), also after a failing cell.
+- **Brings the weights home.** A file you name comes back whole, up to 2 GiB; what travels in parts is checked against its digest.
+- **Survives an interruption.** After a lost connection, a lapsed sign-in or a full local disk, the same call goes on where it ended while approved minutes are left.
+- **Asks once, then stays within it.** One question shows the hardware, the commands, the upload and the limits. A session approval covers later runs too, and all of them share [one total](#what-you-approve).
+- **Ends only what it started.** A release counts as verified when Colab's own list no longer shows the runtime, and one whose owner cannot be proven is never stopped automatically.
+- **Steps in when your machine has no accelerator.** A task that needs CUDA or a TPU gets a Colab proposal by itself, and every spawned agent knows how to hand such work back.
+
+The tasks to try, what stays on your machine and two recorded runs: [what you can do with it](docs/showcase.md).
+
 ## Install
 
 ```bash
@@ -175,7 +187,20 @@ Executed code and output are logged under `~/.config/colab-cli/history/` on your
 
 ## Keys and secrets
 
-Secure use comes first: **your agent never needs to see a key.**
+Secure use comes first: **your agent never needs to see a key.** Each way a key could leave your machine has its own stop:
+
+| Where a key could leak  | What stops it                                                                                                      |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Your agent and the chat | you sign in yourself, in your own terminal; the secret guard blocks the usual ways to read a stored key            |
+| The command             | one in which a key is recognised is refused before anything is written                                             |
+| The upload              | an include that is or holds a credential file is refused; the question names tracked files whose names look secret |
+| The runtime             | the plugin hands it no key, and `userdata.get` in a notebook fails at once                                         |
+
+> [!NOTE]
+>
+> Tried live on 2026-12-30 on a Colab CPU runtime: a made-up key stood in three variables of the helper's environment and in a file Git ignores. It turned up in no process environment and in none of the 34,575 files searched on the runtime, nor in any file the plugin wrote here. The Colab CLI's own history folder was not searched.
+
+These stops catch mistakes; they are not a guarantee. What they do in detail, and what passes them:
 
 - Create keys and sign in yourself, in your own terminal. Never paste a key into the chat; revoke one that was pasted.
 - The plugin reads, stores and sends no key. The Google Colab CLI alone holds your Google sign-in, and the helper never opens its files.
@@ -209,15 +234,15 @@ Secure use comes first: **your agent never needs to see a key.**
   - Remove only an entry named for this exact run (`airig-<run>-<number>` with an optional `-x` suffix of exactly six lowercase hex digits before `.json`) or one whose name matches no allocation. Leave other runs' entries in place.
 - A runtime whose owner cannot be proven is reported with its stop command and never stopped automatically. All runtimes are never stopped at once.
 - A device is not guaranteed and allocation can take minutes. After a capacity refusal the plugin waits and retries up to 10 minutes by default. It never swaps to other hardware on its own.
-- A session-end warning reports active registry entries and shows stop commands for known endpoints.
+- A warning at the end of a turn reports active registry entries and shows stop commands for known endpoints, once per session for each change in what it reports.
+  - It appears at the end of a turn and not when you quit, because neither Claude Code nor Codex shows what a session-end hook prints. A runtime that a turn cut short left behind is named at the end of the first turn of your next session in that checkout.
+  - It appears once per session for each change in what it reports (an allocation, an endpoint, a candidate's state, or whether the check was complete), so a runtime left after an earlier warning, or an attempt that later records its runtime, is still named with its stop command, and it never blocks or continues the turn.
   - Unreadable entries are named with the check command.
   - The hook never stops a runtime.
   - It uses the helper's pinned CLI from `bin/_colab/cli-pin.json`.
   - With `COLAB_AUTH=adc`, the helper and hook put `--auth adc` right after `colab` in stop and check commands.
   - If the warning reaches its time budget, it reports an incomplete check.
 - Codex asks you to trust the plugin's hooks before they run.
-  - Codex 0.175.0 defines no output format for a session-end hook, so on Codex the same warning also appears at the end of a turn while an unresolved registry entry exists or the registry check is incomplete.
-  - It appears once per session for each change in what it reports (an allocation, an endpoint, a candidate's state, or whether the check was complete), so a runtime left after an earlier warning, or an attempt that later records its runtime, is still named with its stop command, and it never blocks or continues the turn.
   - Without Node.js the hooks cannot run, and both hosts say so at session start.
   - The Codex turn-end warning and start message were checked against the hook output schemas in the Codex 0.175.0 binary, not in a live Codex session.
 
@@ -228,9 +253,9 @@ This plugin is young, so here is what is and is not proven yet.
 Platforms and testing:
 
 - Native Windows is refused.
-- Live runs covered only macOS under Claude Code on a `T4`, before the last changes to locking, release and stopping. Those changes are covered only by tests against a fake CLI.
+- Live runs covered only macOS under Claude Code: a `T4` before the last changes to locking, release and stopping, and a CPU runtime on 2026-12-30 with the current code (a notebook, 20 MB of weights, a second run under the same session approval, both releases verified).
 - A full `/research:run --colab` campaign, TPU and Linux have not been run live.
-- The warning hook was run against a held runtime, but not by a real session end or Codex turn.
+- The warning hook was run against a held runtime and, with a test entry, by a real Claude Code turn, but not by a real Codex turn.
 - The approval check is not a security boundary; see [What you approve](#what-you-approve).
 - Capacity varies by account and by time. High-end types (`A100`, `H100`, `G4`) may be refused for as long as you retry.
   - `up` waits and retries clean capacity refusals within `--wait-minutes` and prints `REFUSED_IN_ROW=<n> hw=<types> since=<UTC time>` when it gives up.
@@ -257,7 +282,7 @@ Edge cases found by reading the code, with no test that reproduces them:
 - Give the same answer for a missing state file with and without this plugin.
 - Fix the three edge cases above and cover each with a test.
 - Add a command that removes the records and results of released runs.
-- Run live on the current code: a `T4`, a TPU, a full Research campaign, Linux and a real session end.
+- Run live on the current code: a `T4`, a TPU, a full Research campaign, Linux and a real Codex turn.
 
 ## What is inside
 
@@ -270,10 +295,10 @@ Edge cases found by reading the code, with no test that reproduces them:
 | `codex-skills/status/SKILL.md`  | check the account and checkout through the Codex launcher                                           |
 | `bin/colab_run.py`              | the only caller of the pinned [`google-colab-cli`](https://github.com/googlecolab/google-colab-cli) |
 | `bin/_colab/`                   | the helper's code, one module per concern; `colab_run.py` is the entry point                        |
-| `bin/_colab/cli-pin.json`       | the pinned CLI command and endpoint pattern, shared by the helper and the session-end warning       |
+| `bin/_colab/cli-pin.json`       | the pinned CLI command and endpoint pattern, shared by the helper and the turn-end warning          |
 | `bin/codex_approval.py`         | reads your answer from a Codex thread's record                                                      |
 | `bin/colab_vm_runner.py`        | runs on the Colab VM: executes jobs, writes the result                                              |
-| `hooks/colab-orphans.js`        | session-end warning; on Codex also the turn-end warning, once per change in what it reports         |
+| `hooks/colab-orphans.js`        | turn-end warning about runtimes still assigned, once per change in what it reports                  |
 | `hooks/colab-announce.js`       | tells each spawned agent how to reach Colab                                                         |
 | `references/perf-profiling.md`  | handoff between a spawned agent and its lead                                                        |
 | `references/gpu-tests.md`       | choosing and reporting a repository's GPU tests                                                     |

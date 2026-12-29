@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1
+
+- **The warning about a runtime left allocated is now visible in Claude Code**: it ran when you quit, where Claude Code shows nothing a hook prints and stops it after 1.5 s, so nobody saw it. It now appears at the end of a turn, as on Codex, once per session for each change in what it reports, with the stop command. A runtime that a turn cut short left behind is named after the first turn of your next session there.
+
 ## 0.6.0
 
 - **Notebooks run as they are**: `request --notebook` and `batch --notebook` run a whole `.ipynb` in a Jupyter kernel on the runtime, until done within the approved runtime minutes instead of the 480 s of a command, and say which cell is running. The executed notebook comes back, also after a failing cell or one that fills the runtime's disk. `userdata.get`, `files.upload_file` and `output.eval_js` wait for a browser that is not there, so they fail at their cell instead of billing until the time is up. A runtime whose runner died or never started is released at once.

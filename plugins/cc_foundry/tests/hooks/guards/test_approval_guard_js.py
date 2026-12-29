@@ -63,6 +63,10 @@ ALWAYS_DESCRIPTION = (
     f"task-scoped non-destructive local Git operations (push still asks); revoke with {REVOKE}"
 )
 TOOL_USE_ID = "toolu_01GrantFixture"
+#: The session every answered question and every guarded call belongs to unless a case names another.
+SESSION = "sess-grant"
+#: A fork of ``SESSION``: a new session ID on a copy of the transcript.
+FORK_SESSION = "sess-fork"
 #: Bytes the writer scans from the transcript tail before giving up (TRANSCRIPT_MAX_BYTES in the module).
 TRANSCRIPT_MAX_BYTES = 16 * 1024 * 1024
 LONG_S = "\N{LATIN SMALL LETTER LONG S}"
@@ -2961,11 +2965,14 @@ def _guard_push(
     *,
     hook: Path = COMMIT_GUARD,
     node_args: tuple[str, ...] = (),
+    session_id: str = SESSION,
+    transcript: Path | None = None,
 ) -> subprocess.CompletedProcess:
     """Run commit-guard on one Bash command the way the harness does, in session project ``checkout``.
 
-    Each run is a new tool call with its own ``tool_use_id`` (or the given ``call_id``, to replay one call) and the
-    session transcript the ``answered`` fixture records answers in, as the harness sends both with every call.
+    Each run is a new tool call with its own ``tool_use_id`` (or the given ``call_id``, to replay one call), the calling
+    session's ID and the session transcript the ``answered`` fixture records answers in (or the given ``transcript``),
+    as the harness sends them with every call.
     """
     here = cwd or checkout
     payload = {
@@ -2973,7 +2980,8 @@ def _guard_push(
         "tool_name": "Bash",
         "tool_input": {"command": command},
         "tool_use_id": call_id or f"toolu_{uuid.uuid4().hex[:24]}",
-        "transcript_path": str(_session_transcript(checkout)),
+        "session_id": session_id,
+        "transcript_path": str(transcript or _session_transcript(checkout)),
     }
     return subprocess.run(
         ["node", *node_args, str(hook)],
@@ -3100,6 +3108,7 @@ class TestPushTokenRealCase:
                 "tool_name": "Bash",
                 "tool_input": {"command": PUSH_COMMAND},
                 "tool_use_id": "toolu_shared_push",
+                "session_id": SESSION,
                 "transcript_path": str(_session_transcript(checkout)),
                 "cwd": str(checkout),
             }
@@ -3173,6 +3182,43 @@ class TestPushTokenRealCase:
         )
         assert proc.returncode == 0, proc.stderr
         assert _names_with(checkout / ".git", PUSH_RECORD) == []
+
+    @pytest.mark.parametrize(
+        ("start", "kept"),
+        [
+            pytest.param({"source": "compact"}, True, id="compact-keeps"),
+            pytest.param({"source": "startup"}, False, id="startup-deletes"),
+            pytest.param({"source": "resume"}, False, id="resume-deletes"),
+            pytest.param({"source": "clear"}, False, id="clear-deletes"),
+            pytest.param({"source": "later-release"}, False, id="unknown-source-deletes"),
+            pytest.param({}, False, id="missing-source-deletes"),
+        ],
+    )
+    def test_only_a_compaction_start_keeps_the_sessions_tokens(
+        self, run_hook: Callable, checkout: Path, remote: Path, start: dict[str, str], kept: bool
+    ) -> None:
+        """A compaction keeps every pending token of its session; any other SessionStart source deletes them all.
+
+        Starting state: one pending token of each single-use scope. A compaction continues the same session on the same
+        transcript, so the answers still stand; a source the guard does not know counts as a new session.
+        """
+        asked = [_push_question(), _push_run_question(_rev(checkout)), _gh_write_question(), _gh_run_question()]
+        _approve_together(run_hook, checkout, asked)
+        _approve_together(run_hook, checkout, [_gh_api_question()])
+        tokens = [token(checkout) for token in (_push_token, _push_run_token, _gh_write_token, _gh_run_token)]
+        tokens.append(_gh_api_token(checkout))
+        assert all(token.exists() for token in tokens)
+
+        proc = _run_hook(
+            {"hook_event_name": "SessionStart", "cwd": str(checkout), "session_id": "sess-grant", **start},
+            hook=COMMIT_GUARD,
+            CLAUDE_PROJECT_DIR=str(checkout),
+            CLAUDE_CODE_SESSION_ID="",
+        )
+
+        assert (proc.returncode, proc.stdout) == (0, ""), proc.stderr
+        assert [token.exists() for token in tokens] == [kept] * len(tokens)
+        assert _guard_push(checkout, PUSH_COMMAND).returncode == (0 if kept else 2)
 
     def test_one_approval_lands_exactly_one_push(self, approve: Callable, checkout: Path, remote: Path) -> None:
         """Approve → the guard allows and spends the token → the push lands → the same push again is blocked.
@@ -3728,6 +3774,20 @@ class TestPushRunTokenRealCase:
         assert not _push_token(checkout).exists()
         assert _push_run_token(checkout).exists()
 
+    def test_run_approval_survives_compaction(self, approve_run: Callable, checkout: Path, remote: Path) -> None:
+        """A compaction between the run approval and the push keeps the approval, so the push needs no new question."""
+        approve_run()
+        payload = {
+            "hook_event_name": "SessionStart",
+            "source": "compact",
+            "cwd": str(checkout),
+            "session_id": "sess-grant",
+        }
+        compacted = _run_hook(payload, hook=COMMIT_GUARD, CLAUDE_PROJECT_DIR=str(checkout), CLAUDE_CODE_SESSION_ID="")
+        assert compacted.returncode == 0, compacted.stderr
+        allowed = _guard_push(checkout, PUSH_COMMAND)
+        assert allowed.returncode == 0, allowed.stderr
+
     def test_session_start_preserves_a_sibling_worktree_run_token(
         self, approve_run: Callable, checkout: Path, tmp_path: Path
     ) -> None:
@@ -3777,26 +3837,36 @@ def _fake_gh(tmp_path: Path) -> dict[str, str]:
     return {"PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}", "GH_TOKEN": "dummy", "GH_HOST": "x.invalid"}
 
 
-def _gh_guard_payload(checkout: Path, command: str, call_id: str) -> str:
+def _gh_guard_payload(
+    checkout: Path, command: str, call_id: str, session_id: str = SESSION, transcript: Path | None = None
+) -> str:
     """Return the PreToolUse(Bash) payload of one tool call, as the harness sends it, as JSON text."""
     payload = {
         "hook_event_name": "PreToolUse",
         "tool_name": "Bash",
         "tool_input": {"command": command},
         "tool_use_id": call_id,
-        "transcript_path": str(_session_transcript(checkout)),
+        "session_id": session_id,
+        "transcript_path": str(transcript or _session_transcript(checkout)),
         "cwd": str(checkout),
     }
     return json.dumps(payload)
 
 
 def _guard_gh(
-    checkout: Path, command: str, call_id: str, env: dict[str, str], *, node_args: tuple[str, ...] = ()
+    checkout: Path,
+    command: str,
+    call_id: str,
+    env: dict[str, str],
+    *,
+    node_args: tuple[str, ...] = (),
+    session_id: str = SESSION,
+    transcript: Path | None = None,
 ) -> subprocess.CompletedProcess:
-    """Run gh-write-guard on one Bash call in session project ``checkout``."""
+    """Run gh-write-guard on one Bash call of session ``session_id`` in session project ``checkout``."""
     return subprocess.run(
         ["node", *node_args, str(GH_WRITE_GUARD)],
-        input=_gh_guard_payload(checkout, command, call_id),
+        input=_gh_guard_payload(checkout, command, call_id, session_id, transcript),
         cwd=checkout,
         capture_output=True,
         encoding="utf-8",
@@ -3967,6 +4037,7 @@ try {
     cwd: checkout,
     env: { ...process.env, CLAUDE_PROJECT_DIR: checkout },
     callId,
+    sessionId: "sess-grant",
     transcriptPath: transcript,
     expected: { command, files_sha256: files.digest },
   });
@@ -4443,6 +4514,117 @@ class TestPushTokenRemoteBinding:
         _push_token(checkout).write_text(json.dumps(historical), encoding="utf-8")
         assert _guard_push(checkout, "git push upstream main").returncode == 2
         assert _guard_push(checkout, PUSH_COMMAND).returncode == 0
+
+
+def _start_session(checkout: Path, source: str, session_id: str) -> None:
+    """Run commit-guard's ``SessionStart`` cleanup for session ``session_id`` in project ``checkout``."""
+    payload = {"hook_event_name": "SessionStart", "source": source, "cwd": str(checkout), "session_id": session_id}
+    proc = _run_hook(payload, hook=COMMIT_GUARD, CLAUDE_PROJECT_DIR=str(checkout), CLAUDE_CODE_SESSION_ID="")
+    assert proc.returncode == 0, proc.stderr
+
+
+def _spend(
+    checkout: Path, command: str, session_id: str = SESSION, transcript: Path | None = None
+) -> subprocess.CompletedProcess:
+    """Run the guard that decides ``command`` on one new tool call of session ``session_id``."""
+    if command.startswith("gh "):
+        call_id = f"toolu_{uuid.uuid4().hex[:24]}"
+        return _guard_gh(checkout, command, call_id, {}, session_id=session_id, transcript=transcript)
+    return _guard_push(checkout, command, session_id=session_id, transcript=transcript)
+
+
+@_skip_node_or_git_unavailable
+@pytest.mark.parametrize(
+    ("record", "question_for", "command"),
+    [
+        pytest.param(PUSH_RECORD, _push_question, PUSH_COMMAND, id="push"),
+        pytest.param(PUSH_RUN_RECORD, None, PUSH_COMMAND, id="push-run"),
+        pytest.param(GH_WRITE_RECORD, _gh_write_question, GH_COMMAND, id="gh-write"),
+        pytest.param(GH_RUN_RECORD, _gh_run_question, GH_RUN_COMMAND, id="gh-run"),
+        pytest.param(GH_API_RECORD, _gh_api_question, GH_API_COMMAND, id="gh-api"),
+    ],
+)
+class TestSessionBinding:
+    """Only the session whose user gave a single-use approval spends it, in every scope."""
+
+    def test_writer_binds_token_to_answering_session(
+        self,
+        run_hook: Callable,
+        answered: Callable,
+        checkout: Path,
+        remote: Path,
+        record: str,
+        question_for: Callable[[], dict] | None,
+        command: str,
+    ) -> None:
+        """The writer stores the answering call's session ID, and records nothing for an answer that carries none.
+
+        A token naming no session could never be spent, so the refusal is reported when the user answers.
+        """
+        question = _push_run_question(_rev(checkout)) if question_for is None else question_for()
+        token = checkout / ".git" / record
+
+        unbound = run_hook(answered(checkout, "Approve", question, session_id=None), CLAUDE_PROJECT_DIR=str(checkout))
+        assert "no session_id" in _context(unbound)
+        assert not token.exists()
+
+        run_hook(answered(checkout, "Approve", question, session_id=FORK_SESSION), CLAUDE_PROJECT_DIR=str(checkout))
+        assert _load(token)["session_id"] == FORK_SESSION
+
+    @pytest.mark.parametrize(
+        "compacted", [pytest.param(True, id="after-compaction"), pytest.param(False, id="without-compaction")]
+    )
+    def test_fork_is_refused_and_original_session_still_spends(
+        self,
+        run_hook: Callable,
+        checkout: Path,
+        remote: Path,
+        tmp_path: Path,
+        record: str,
+        question_for: Callable[[], dict] | None,
+        command: str,
+        compacted: bool,
+    ) -> None:
+        """A fork is refused although its transcript holds the approval; the approving session still spends it once.
+
+        Starting state: the user approved in ``SESSION``, which a compaction may have continued. The fork starts under
+        a new session ID on a copy of that transcript, so the transcript proof alone would let it spend the token.
+        """
+        question = _push_run_question(_rev(checkout)) if question_for is None else question_for()
+        _approve_together(run_hook, checkout, [question])
+        token = checkout / ".git" / record
+        approved = token.read_bytes()
+        if compacted:
+            _start_session(checkout, "compact", SESSION)
+        fork_log = Path(shutil.copy(_session_transcript(checkout), tmp_path / "fork-session.jsonl"))
+        _start_session(checkout, "fork", FORK_SESSION)
+
+        forked = _spend(checkout, command, FORK_SESSION, fork_log)
+
+        assert forked.returncode == 2, "the fork spent the approval of the session it was forked from"
+        assert "not given in this session" in forked.stderr
+        assert "ask the approval question again" in forked.stderr
+        assert token.read_bytes() == approved
+        assert [_spend(checkout, command).returncode for _ in range(2)] == [0, 2]
+
+    def test_compacted_session_spends_once(
+        self,
+        run_hook: Callable,
+        checkout: Path,
+        remote: Path,
+        record: str,
+        question_for: Callable[[], dict] | None,
+        command: str,
+    ) -> None:
+        """A compaction continues the approving session, so its approval still allows one call and no second one."""
+        question = _push_run_question(_rev(checkout)) if question_for is None else question_for()
+        _approve_together(run_hook, checkout, [question])
+        _start_session(checkout, "compact", SESSION)
+
+        spent = [_spend(checkout, command).returncode for _ in range(2)]
+
+        assert spent == [0, 2]
+        assert not (checkout / ".git" / record).exists()
 
 
 def _pending_push_tokens(checkout: Path) -> list[str]:

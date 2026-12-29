@@ -67,8 +67,8 @@ If you're curious but not ready to commit, both of these work before you pick a 
 | Run evidence-first engineering workflows in Codex                              | [![Codex](https://img.shields.io/badge/Codex-plugins-10A37F)](https://developers.openai.com/codex/cli/reference)                                                                                                                             | [🤖 Codex Rig](codex-rig.md)             | 15 workflow skills, 1 lifecycle manager, and 15 role cards                                                            |
 | Run evidence-first workflows, gates, and Git guardrails in OpenCode            | [![OpenCode](https://img.shields.io/badge/OpenCode-plugin-111827)](https://opencode.ai)                                                                                                                                                      | [⚡ OpenCode Rig](opencode-rig.md)       | 11 workflow skills, 12 tools, 8 role agents, an adversarial loop, and an npm-installable TypeScript package           |
 | Hand bounded implement, advise, and review calls between Claude Code and Codex | [![Claude Code](https://img.shields.io/badge/Claude_Code-plugins-D97757)](https://code.claude.com/docs/en/discover-plugins) [![Codex](https://img.shields.io/badge/Codex-plugins-10A37F)](https://developers.openai.com/codex/cli/reference) | [🌉 bridge_CC-Codex](bridge_cc-codex.md) | 3 bridge verbs in both directions with explicit models, budgets, compact envelopes, and recursion safety              |
-| Run GPU or TPU work on Google Colab when this machine has no accelerator       | [![Claude Code](https://img.shields.io/badge/Claude_Code-plugins-D97757)](https://code.claude.com/docs/en/discover-plugins) [![Codex](https://img.shields.io/badge/Codex-plugins-10A37F)](https://developers.openai.com/codex/cli/reference) | [☁️ colab-session](colab-session.md)     | 3 skills for setup, read-only status and approved runs with verified release                                          |
-| Run one bounded job on Modal, RunPod or Vast.ai and leave nothing rented       | Claude Code, Codex                                                                                                                                                                                                                           | [🧾 jobs-runner](jobs-runner.md)         | 3 skills: setup, runs on your local code and data with your approval, and cleanup                                     |
+| Run GPU or TPU work on Google Colab when this machine has no accelerator       | [![Claude Code](https://img.shields.io/badge/Claude_Code-plugins-D97757)](https://code.claude.com/docs/en/discover-plugins) [![Codex](https://img.shields.io/badge/Codex-plugins-10A37F)](https://developers.openai.com/codex/cli/reference) | [☁️ colab-session](colab-session.md)     | 3 skills for setup, read-only status and approved runs with verified release; reads and sends no keys itself          |
+| Run one bounded job on Modal, RunPod or Vast.ai and leave nothing rented       | Claude Code, Codex                                                                                                                                                                                                                           | [🧾 jobs-runner](jobs-runner.md)         | 3 skills: setup, runs on your local code and data with your approval, and cleanup; known credential files never go    |
 
 ## Complete skill inventory
 
@@ -206,7 +206,25 @@ It does not install or authenticate either CLI, retry write-capable work automat
 
 ### ☁️ Colab Session
 
-Colab Session checks local readiness for GPU and TPU work on Google Colab. The run skill asks for approval before allocation or upload, downloads results, and verifies runtime release. [Read the full Colab Session reference.](colab-session.md)
+Colab Session checks local readiness for GPU and TPU work on Google Colab. The run skill asks for approval before allocation or upload, downloads results, and verifies runtime release.
+
+- **Keys stay with you.** The plugin itself reads and sends no key, and it refuses a command in which it recognises one and an include with a credential file.
+- **Whole notebooks.** An `.ipynb` runs as it is within the approved minutes and comes back executed, also after a failing cell.
+- **Whole results.** A named file, such as trained weights, comes back up to 2 GiB, and an interrupted download goes on where it ended.
+- **One approval, one total.** A session approval covers later runs, which share its minutes and units.
+
+The stops for keys catch mistakes and are no guarantee. [Read the full Colab Session reference.](colab-session.md)
+
+### 🧾 jobs-runner
+
+jobs-runner runs one bounded GPU or CPU job on Modal, RunPod or Vast.ai from your own machine, asks before anything is rented, and removes what it rented.
+
+- **Keys and private files stay with you.** Known credential files never go to a rented machine, and private code goes to RunPod or Vast.ai only with your approval.
+- **The right card for the money.** One command compares live prices, stock and speed beside your balances and rents nothing.
+- **What is on your disk.** Uncommitted code and a dataset that git ignores go along when you allow it, up to 2 GiB on RunPod and Vast.ai, and results up to 2 GiB come back checked against their digest.
+- **An end to the spending.** Prepaid credit is the limit at RunPod and Vast.ai while automatic top-up is off, a cap at Modal, and a watchdog removes the machine when the job ends.
+
+The stops for keys catch mistakes and are no guarantee. [Read the full jobs-runner reference.](jobs-runner.md)
 
 ## Practical sequences
 

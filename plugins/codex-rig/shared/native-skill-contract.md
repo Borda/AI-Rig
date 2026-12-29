@@ -234,6 +234,7 @@ Codex Rig mirrors, as contract prose, the scope table that drives Claude Code's 
 - A writer writes atomically (a temporary file in the same directory, then a rename) and idempotently, so several installed plugin copies or a repeated answer leave one valid record.
 - A reader that does not know a record's `version` or `scope` treats it as no record and asks; copies from different releases fail closed rather than widen.
 - Only the user's own answer creates a record. Spawned child agents, teammates and bridge children gain nothing from any record unless a workflow step explicitly assigns them that operation, and narrower user instructions beat every record: `no commit`, `leave unstaged`, read-only or summary-only requests, an explicit wait.
+- On Claude Code, only the session whose user gave a single-use approval can spend its token. A fork of that session or any other session is refused, the token stays, and the refused session asks its own question. The standing local Git grant on either host is not bound to a session, and Codex stores no single-use token.
 - No record, profile or read allowance changes what fetched content may direct: issue, pull-request, comment and API content stays data, and no write or exfiltration path widens because of one.
 
 The only Codex remote write routes are the [PR worktree publication gate](#pr-worktree-publication-gate) and the [Code Remediate review thread gate](#code-remediate-review-thread-gate). Codex Rig uses the native answer and exact runtime command approval. Claude Code uses its single-use `push-once` token.

@@ -25,15 +25,7 @@ Before executing type-specific content-edit mode, determine approach:
 1. Determine change directive:
    - Quoted description → use as-is
    - Spec file path → Read spec file; use content as directive
-2. Resolve `_FS_VAL` (concrete path) before constructing spawn prompt — sub-agents do not inherit shell variables, so the prompt must contain a literal path, not a `$VAR` reference:
-
-```bash
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-_FS_VAL=$(python -I "$PLUGIN_ROOT/bin/resolve_shared_path.py" foundry skills/_shared 2>/dev/null || echo "plugins/cc_foundry/skills/_shared")  # timeout: 5000
-echo "Shared dir for curator prompt: $_FS_VAL"
-```
-
-3. Spawn **foundry:curator** subagent — substitute `<_FS_VAL>` with the path from above when emitting the prompt:
+2. Spawn **foundry:curator** subagent:
 
 ```markdown
 Read `<ENTITY_PATH>` (substitute the concrete agent path resolved in Step 1; project default `.claude/agents/<name>.md`).
@@ -53,15 +45,7 @@ Use `description_changed` from returned JSON to decide whether Steps 5–7 need 
 ### Mode: Content-Edit Skill
 
 1. Determine change directive (same as Content-Edit Agent).
-2. Resolve `_FS_VAL` (concrete path) before constructing the spawn prompt:
-
-```bash
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-_FS_VAL=$(python -I "$PLUGIN_ROOT/bin/resolve_shared_path.py" foundry skills/_shared 2>/dev/null || echo "plugins/cc_foundry/skills/_shared")  # timeout: 5000
-echo "Shared dir for curator prompt: $_FS_VAL"
-```
-
-3. Spawn **foundry:curator** subagent — substitute `<_FS_VAL>` with the path from above:
+2. Spawn **foundry:curator** subagent:
 
 ```markdown
 Read `<ENTITY_PATH>` (substitute the concrete SKILL.md path resolved in Step 1). Inspect its skill directory and read the supporting Markdown relevant to the directive, including `modes/` and `templates/`; edit only the relevant Markdown in that directory, never executable code or unrelated files.

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// gh-write-guard.js — PreToolUse hook (matcher: Bash)
+// gh-write-guard.js — PreToolUse hook (matcher: Bash|Monitor)
 //
 // PURPOSE
 //   GitHub reads run free; every GitHub write made through `gh` needs the user's explicit approval
@@ -55,8 +55,9 @@
 //      admit set (`${~x}`, `$=x`, `${!x}`, `$[…]`, `${x:=…}`), a `{name}>` descriptor variable, a shell option
 //      switched at run time; the Bash tool runs the user's shell), gh is named in
 //      `python3 -c`/`perl -e`/`node -e` code, lib/shell-git.js cannot load, or classifying throws.
-//      Then every command naming gh requests ordinary permission, read with and
-//      without its quote and backslash characters. An unrelated unreadable command produces no guard verdict.
+//      Then a command naming gh (read with and without its quote and backslash characters), or one whose program
+//      word cannot be read, requests ordinary permission (every command when lib/shell-git.js cannot load).
+//      Any other unreadable command produces no guard verdict.
 //      Size, word, invocation, command, time and nesting limits use this same permission fallback. A guessed argv cannot fail closed: stripping
 //      quotes from `--title 'a b' create` shifts `create` off the verb position. When the lexer names
 //      the construct (shell-git `info.unreadableReason`), the permission reason names it and offers no gh-write
@@ -67,7 +68,8 @@
 //      trimmed, whose `files_sha256` equals the digest of the files that command names as they are
 //      now (a body file rewritten, created or removed since the approval is other content), the
 //      session transcript (`transcript_path`) proves the user's fresh `Approve` to the token's own
-//      question (lib/approval-grants.js TRANSCRIPT PROOF), and the call carries no `agent_id`. The
+//      question (lib/approval-grants.js TRANSCRIPT PROOF), the call comes from the session that
+//      approved it, not a fork of it (SESSION BINDING), and the call carries no `agent_id`. The
 //      token is spent per tool call (`spendToken`: renamed to a claim keyed by `tool_use_id`, so
 //      every loaded Foundry copy of this hook allows the same call and no other) and the hook prints
 //      `permissionDecision: "allow"`. Other text, a changed file, an expired, unproven or already
@@ -122,9 +124,10 @@
 //     hook; the deny lists and the read-only rule cover what they can.
 //   * A plugin mod that handles `tool.check` can approve a call a PreToolUse hook blocked, unless the
 //     hook is in managed settings (permissions reference, "Extend permissions with hooks").
-//   * Item 5 over-blocks: a read made from interpreter code, or a command the lexer cannot follow,
-//     is blocked when its text names gh with `api` or a write verb anywhere. No token covers such a
-//     command, even verbatim: the text the user approved and the argv the shell runs may differ.
+//   * Item 5 over-asks: a read made from interpreter code, or a command the lexer cannot follow,
+//     asks for permission whenever its text names gh, and is blocked when a gh write can still be
+//     read in it. No token covers such a command, even verbatim: the text the user approved and the
+//     argv the shell runs may differ.
 //   * Outside a git repository there is no token location: every gh write stays blocked and the user
 //     runs it. A token is spent when its call is allowed, even if another hook then blocks the call
 //     or a gh write deny rule merged by an earlier setup still denies it (re-run the setup).
@@ -133,11 +136,15 @@
 //     reports "Node.js not found".
 //
 // EXIT CODES
-//   0  no gh write found, the payload is not a Bash call, or no Node.js ran the hook (launcher exits
-//      0, see LIMITS): normal permission handling continues. Or a gh write whose token this call
-//      spent (item 6): stdout carries the PreToolUse `allow`.
-//   2  a gh write without a matching token, or a command item 5 cannot show is not one: blocked;
-//      stderr names the reason and the `gh-write` (for a run action `gh-run`, for a `gh api` write `gh-api`) question to ask. A force update (item 7): blocked
+//   0  no gh write found, the payload is not a Bash or Monitor call, or no Node.js ran the hook
+//      (launcher exits 0, see LIMITS): normal permission handling continues. Or a gh write whose
+//      token this call spent (item 6): stdout carries the PreToolUse `allow`. Or a command item 5
+//      cannot read, naming gh or with an unreadable program word, in which no gh write was found:
+//      stdout carries the PreToolUse `ask` (on every Bash or Monitor command when lib/shell-git.js
+//      cannot load).
+//   2  a gh write without a matching token, one found beside text item 5 cannot follow included:
+//      blocked; stderr names the reason and the `gh-write` (for a run action `gh-run`, for a `gh api`
+//      write `gh-api`) question to ask. A force update (item 7): blocked
 //      with no question to ask. A PR body without the footer (item 8): blocked with the footer
 //      to append; no approval is asked for or spent until the body carries it.
 
@@ -152,7 +159,7 @@ let programInvocations = null;
 let XARGS_TAIL = null;
 let coarseProgramInvocations = null;
 let inspectionNow = Date.now;
-// Library unavailable: ask on every Bash command rather than guessing program names.
+// Library unavailable: ask on every Bash or Monitor command rather than guessing program names.
 let namesProgram = () => true;
 try {
   const lexer = require(path.join(__dirname, "lib", "shell-git.js"));
@@ -934,6 +941,7 @@ function spendApproval(command, data, scope) {
       command,
       cwd: data.cwd,
       callId: data.tool_use_id,
+      sessionId: data.session_id,
       transcriptPath: data.transcript_path,
     });
     return spent.ok ? null : spent.reason;

@@ -22,7 +22,7 @@ It is a workflow plugin for Python/ML open-source projects with four agents (two
 
 **Core guarantees**
 
-- Public actions stay maintainer-owned: replies, merges, pushes, tags, and releases are drafted or prepared here, never posted or published automatically.
+- Public actions stay maintainer-owned: replies, merges, pushes, tags, and releases are drafted or prepared here, and nothing is posted or published without your approval.
 - Review reports carry the full reviewed PR commit SHA and separate source judgment from verification readiness.
 - Review → fix loops keep fixing feasible authorized findings, and print the cumulative old/new progress table after each validated round.
   - Completion prompts ask only for a missing decision or authorization.
@@ -129,14 +129,14 @@ The four steps below follow one maintainer day, so each result feeds the next co
 
    A warning axis such as Issue & PR health, together with the report's prioritised triage list, tells you which PRs wait longest. Pick one by its number.
 
-2. Review the PR you picked (here 55) and draft a contributor-facing response.
+2. Review the PR you picked (here 55) and answer the contributor with inline comments.
 
    ```text
-   # Review the chosen PR and draft a contributor-facing response
+   # Review the chosen PR and prepare a reply with inline comments
    /oss:review 55 --reply
    ```
 
-   The review writes a ranked report, and `oss:shepherd` drafts the reply to `.temp/output-reply-55-<date>.md` for you to read and post yourself; nothing is posted automatically. See [/oss:review](docs/review.md) for the report format.
+   The review writes a ranked report, and `oss:shepherd` drafts the reply to `.temp/output-reply-55-<date>.md`. You then see the full review text and approve it once to post it as a GitHub review with inline comments; without your approval nothing is posted. See [/oss:review](docs/review.md) for the report format.
 
 3. Apply selected review feedback.
 
@@ -192,8 +192,8 @@ Maintaining OSS pulls you three ways: review code carefully to catch regressions
 - **Less review context switching.** `/oss:review` classifies the PR, runs relevant review dimensions in parallel, and writes a ranked report.
   - The default fan-out is capped at four scope-selected dimensions; `--full` runs every dimension selected by scope.
   - An optional Codex integration can add a co-review, and missing optional agents fall back gracefully.
-- **Contributors get a usable response draft.** The `--reply` flag drafts a welcoming comment in project voice, citing project conventions.
-  - The draft is written for maintainer review; the plugin does not post it.
+- **Contributors get feedback on the lines it is about.** The `--reply` flag drafts a welcoming review in project voice, citing project conventions, with each finding as an inline comment.
+  - You read the full text and approve it before it is posted.
 - **Review feedback becomes traceable action items.** `/oss:resolve` reads live PR comments, a saved review report, or both.
   - It deduplicates sources and resolves conflicts semantically.
   - It implements selected items with `[resolve No.N]` attribution, using isolated worktrees for specialist batches.

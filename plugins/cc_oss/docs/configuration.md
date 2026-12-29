@@ -112,7 +112,8 @@ ______________________________________________________________________
 - `/oss:setup` (Step 5) merges both files into `~/.claude/settings.json` additively and idempotently.
   - It also removes allow entries earlier oss versions shipped (listed in `.claude-plugin/permissions-allow-retired.json`, applied through `--drop-allow-file`):
     - `Bash(gh api repos/*:*)`, `Bash(gh api search/*)`, `Bash(uv pip install:*)`;
-    - the broad `Bash(claude:*)`, `Bash(find:*)`, `Bash(node:*)`, `Bash(sed:*)` and `Bash(eval:*)`;
+    - the broad `Bash(claude:*)`, `Bash(find:*)`, `Bash(node:*)`, `Bash(sed:*)`, `Bash(eval:*)` and `Bash(xargs:*)`;
+    - the broad `Bash(git remote:*)`, which also matched `git remote set-url` and `add`; the read forms `git remote`, `-v`, `get-url` and `show` replace it;
     - the former PR-number `sed -nE` grant whose regex `*` read as wildcards (`bin/extract_review_pr.py` replaces it).
   - Retirement matches exact rule text, so an identical user-authored entry is removed too.
   - Every other existing allow and deny entry is preserved.
@@ -243,7 +244,7 @@ The plugin ships deterministic helpers in `bin/`. They are installed workflow su
 | Group | What the helpers cover | Examples |
 | -- | -- | -- |
 | Analysis and vitality | GitHub data fetching, vitality assembly/scoring, thread-type and PR-scope classification, codemap detection and batching | `fetch_gh_data_group1.py`, `assemble_vitality_scores.py`, `classify_pr_scope.py` |
-| Review and resolve | PR intel fetch, finding ids, action-item merge, commits, fork/remote handling, test planning, grouped-commit replay, end-of-run remote and leftover checks, report stub, worktree cleanup, git state | `fetch_pr_intel.py`, `merge_action_items.py`, `resolve_test_plan.py`, `git_state_snapshot.py`, `resolve_group_replay.py`, `resolve_remote_state.py`, `resolve_leftovers.py`, `resolve_report_stub.py` |
+| Review and resolve | PR intel fetch, finding ids, action-item merge, commits, fork/remote handling, test planning, grouped-commit replay, end-of-run remote and leftover checks, report stub, worktree cleanup, git state, inline-comment reviews | `fetch_pr_intel.py`, `build_review_payload.py`, `merge_action_items.py`, `resolve_test_plan.py`, `git_state_snapshot.py`, `resolve_group_replay.py`, `resolve_remote_state.py`, `resolve_leftovers.py`, `resolve_report_stub.py` |
 | Release and install | Range/contributor extraction, release directory and marker handling, audit evidence, unreleased-leftover doc scan, rule-link install, permission merge | `release_append_publish.py`, `run_audit_checks.py`, `scan_unreleased_leftovers.py`, `sync_rules.py` |
 | Loop and session support | Review → fix loop ledgers, append-only ledgers, compaction contracts, agent deadline checks, auto-allow audit verification | `adversarial_loop.py`, `append_ledger.py`, `agent_watch.py`, `verify_blueprint_audit.py` |
 | Untrusted code | Contributor-code scan, approval binding and the contained runner for PR tests and issue snippets | `untrusted_code_guard.py` |

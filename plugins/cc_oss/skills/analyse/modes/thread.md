@@ -69,7 +69,7 @@ PR metadata (cache miss only):
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name oss) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 IFS= read -r NUMBER < "${TMPDIR:-/tmp}/analyse-clean-args-${CSID}" 2>/dev/null || NUMBER=""
-_ITEM_JSON=$(gh pr view $NUMBER --json number,title,body,labels,statusCheckRollup,files,additions,deletions,commits,author,url); _ITEM_RC=$?  # timeout: 6000
+_ITEM_JSON=$(gh pr view $NUMBER --json number,title,body,labels,statusCheckRollup,files,additions,deletions,commits,author,url,headRefOid); _ITEM_RC=$?  # timeout: 6000
 [ "$_ITEM_RC" -eq 0 ] && [[ "$_ITEM_JSON" =~ [^[:space:]] ]] || { echo "⚠ PR metadata fetch failed — analysis incomplete"; exit 1; }
 printf '%s\n' "$_ITEM_JSON" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/analyse-item-${CSID}" - || exit $?
 printf '%s\n' "$_ITEM_JSON"
@@ -283,6 +283,7 @@ Produce:
 Thread #[number] — [title]
 Type:        [Issue / Pull Request / Discussion]
 Link:        [full https URL, bare so the header table is clickable: item JSON `url` for issue/PR, else `https://github.com/<REPO>/pull/<N>` or `.../issues/<N>` (a cache from an older run has no `url`); `https://github.com/<REPO>/discussions/<N>` for a discussion]
+Commit SHA:  [item JSON `headRefOid`, all 40 characters, from the cached item on a cache hit; absent → `unavailable`. Never a later head: `--reply` places inline comments only while this commit is the PR head]  ← PR only; omit otherwise
 Repro:       [✓ Reproduced | ✗ Could Not Reproduce | ⚠ Partial | ? No Example | ⏭ Skipped (PR)]
 Sensitive:   [✗ Found: <comma-separated flag names, no values> | ✓ None]
 Vitality:    [ALIVE / REVIVE-MINOR / REVIVE-MAJOR / SUPERSEDED / OBSOLETE / UNCLEAR — one-line reason; `n/a — PR is merged|closed` for a non-open PR]  ← PR only; omit otherwise
@@ -421,7 +422,7 @@ IFS= read -r _OSS_SHARED < "${TMPDIR:-/tmp}/analyse-oss-shared-${CSID}" 2>/dev/n
 cat "$_OSS_SHARED/terminal-summaries.md"  # timeout: 5000
 ```
 
-Compact terminal summary template (loaded above). File absent → warn: "run /foundry:setup — printing plain terminal output instead." Use **Issue Summary** template. Replace `[skill-specific path]` with `$REPORT_FILE`; block opens `---` own line, entity line next, `→ saved to <path>` at end, closes `---`. Build delivery block: read '---' header from report file (lines 1–7 incl. closing '---'), render as `Field | Value` table, append '→ saved to <path>'. Report already has block — no separate prepend. Not printed here — delivered once in the final reply after the answer per SKILL.md Step 6a (`REPLY_MODE=true` → final reply after Step 7's last tool call).
+Compact terminal summary template (loaded above). File absent → warn: "run /foundry:setup — printing plain terminal output instead." Use **Issue Summary** template. Replace `[skill-specific path]` with `$REPORT_FILE`; block opens `---` own line, entity line next, `→ saved to <path>` at end, closes `---`. Build delivery block: read '---' header from report file (every line up to the closing '---'), render as `Field | Value` table, append '→ saved to <path>'. Report already has block — no separate prepend. Not printed here — delivered once in the final reply after the answer per SKILL.md Step 6a (`REPLY_MODE=true` → final reply after Step 7's last tool call).
 
 **⛔ DO NOT STOP — `REPLY_MODE=true`**: Skip Confidence block here — emitted in SKILL.md Step 6 after reply, or as last step of SKILL.md if not in reply mode. Proceed **immediately** to "Draft contributor reply" section in SKILL.md (Step 7). Response not complete until shepherd spawned and reply file written.
 

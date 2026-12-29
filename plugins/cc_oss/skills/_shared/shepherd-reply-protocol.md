@@ -38,7 +38,7 @@ Agent(subagent_type="oss:shepherd", name="shepherd-reply", description="Draft co
 | Caller | Output path |
 | -- | -- |
 | `/oss:review` | `.temp/output-reply-<PR#>-<date>.md` |
-| `/oss:analyse` | `.reports/analyse/thread/output-reply-thread-<N>-<date>.md` |
+| `/oss:analyse` | `.reports/analyse/thread/reply-run-*/output-reply-thread-<N>-<date>.md`, one folder per run |
 
 ## Terminal summary
 

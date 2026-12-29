@@ -66,7 +66,7 @@ Analyse GitHub threads + repo vitality + release evolution. Accepts issue/PR num
 
 | Flag | Effect |
 | -- | -- |
-| `--reply` | Draft contributor-facing response after analysis (routed through `oss:shepherd` for voice consistency) |
+| `--reply` | Draft a contributor-facing response after analysis (routed through `oss:shepherd` for voice consistency). For a PR it can be posted as one GitHub review with inline comments after you approve it. |
 | `--quick` | Vitality only: fast daily scorecard — skips Codex independent review + adversarial rework loop, reduces to 4 spawns. Full (reviewed) mode = default; confidence is lower in quick mode |
 | `--full` | Evolution only: rebuild the scan store from scratch; keeps the clone, your `overrides.csv` and saved LLM verdicts |
 | `--break-lock` | Evolution only: remove a store lock the run cannot prove stale (another host, or native Windows), after you confirm |
@@ -91,6 +91,14 @@ Flag parsing, shared by analyse, review, and resolve:
     - The verdict is `ALIVE`, `REVIVE-MINOR`, `REVIVE-MAJOR` (push forward only with named rework), `SUPERSEDED`, `OBSOLETE` or `UNCLEAR`, each citing its evidence.
     - A fresh, undrifted PR gets a one-line `ALIVE`.
     - `SUPERSEDED` and `OBSOLETE` verdicts offer a close-with-thanks reply instead of review.
+  - PR mode with `--reply` turns the draft into one GitHub review, as [`/oss:review --reply`](review.md) does.
+    - Each finding about a line in the diff becomes an inline comment there; every other finding is listed in the review text.
+    - The report header names the commit it was written for. If the PR has new commits since, or a saved report names no commit, every finding is listed in the review text. The approval question says so, also for a reply without findings.
+    - Findings another reviewer already posted inline are left out and named in the terminal summary.
+    - A draft whose findings cannot all be read is written once more. If that fails too, nothing is posted and you get the reason and the draft path.
+    - You see the full text and approve it once. If you decline, nothing is posted and the draft stays in its run's own folder under `.reports/analyse/thread/`.
+    - The review only comments: it never approves, closes or requests changes.
+  - For an issue or a discussion, `--reply` writes a draft for you to post yourself.
   - PR mode reads review bodies and inline code comments, expands findings a bot collapsed into a `<details>` block, and merges the same finding when it recurs across review rounds.
   - The duplicate search works in steps:
     1. It reads a 400-character body snippet of every candidate, so a duplicate call rests on the reported failure rather than title words.

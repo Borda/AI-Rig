@@ -316,6 +316,8 @@ def silent_timeouts(paths: list[Path]) -> list[Finding]:
 def collect(scan_dir: Path | None, files: list[str]) -> list[Path]:
     """Return the Markdown files to check: explicit paths, or every skill/agent file under ``scan_dir``.
 
+    Anything under a ``node_modules`` folder below ``scan_dir`` is skipped.
+
     Args:
         scan_dir: Directory whose ``skills/**`` and ``agents/*`` Markdown is scanned, or None.
         files: Explicit file paths.
@@ -326,7 +328,9 @@ def collect(scan_dir: Path | None, files: list[str]) -> list[Path]:
     found = {Path(f) for f in files if f.endswith(".md")}
     if scan_dir is not None:
         for pattern in _SCAN_GLOBS:
-            found.update(p for p in scan_dir.glob(pattern) if p.is_file())
+            found.update(
+                p for p in scan_dir.glob(pattern) if p.is_file() and "node_modules" not in p.relative_to(scan_dir).parts
+            )
     return sorted(found)
 
 

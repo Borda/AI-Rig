@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// colab-orphans.js — SessionEnd hook (and, on Codex, a turn-end Stop hook)
+// colab-orphans.js — turn-end Stop hook (and, on Codex, a SessionEnd hook)
 //
 // PURPOSE
-//   Warn when the session ends while a Colab runtime may still be allocated. The Colab helper
+//   Warn when a turn ends while a Colab runtime may still be allocated. The Colab helper
 //   (bin/colab_run.py) records every allocation attempt under .temp/colab/registry/ and keeps the
 //   entry until the runtime is verified released. This hook only reads that registry and reports;
 //   it never calls the network or the Colab CLI and never stops anything.
@@ -23,12 +23,14 @@
 //   names are listed and the warning says the check is incomplete.
 //
 // HOSTS
-//   Claude Code runs it from claude-hooks.json (10 s timeout). Codex runs it from codex-hooks.json
-//   with the argument "codex": Codex caps SessionEnd hooks at 3 s, so the scan budget is shorter.
-//   Codex 0.175.0 defines no output schema for SessionEnd, so the same hook also runs on Codex's
-//   Stop event (end of each turn), whose output schema carries systemMessage. There it prints the
-//   same warning, scan gaps included, once per session for each set of holdings, and never blocks or
+//   Both hosts run it on Stop (end of each turn), whose systemMessage reaches the user. It prints the
+//   warning, scan gaps included, once per session for each set of holdings, and never blocks or
 //   continues the turn (the output is {"systemMessage": ...} and nothing else).
+//   Claude Code runs it from claude-hooks.json (10 s timeout), on Stop only. SessionEnd cannot carry the
+//   warning there: Claude Code discards a SessionEnd hook's systemMessage, 2.1.358 showed no stderr of
+//   one on /exit either, and it cancels a plugin's SessionEnd hook after 1.5 s whatever its timeout.
+//   Codex runs it from codex-hooks.json with the argument "codex", on Stop and on SessionEnd: Codex caps
+//   SessionEnd hooks at 3 s, so the scan budget is shorter, and defines no output schema for them (0.175.0).
 //
 // BOUNDED SCAN
 //   Locate and list the active registry within MAX_SCAN_MS. Inspect up to MAX_LISTED names and
@@ -41,14 +43,14 @@
 //     systemMessage   shown to the user: each endpoint's note on one line and its stop command
 //                     alone on the next, so pasting the command line runs exactly that command
 //   Otherwise no stdout. Allocation names shown come from their file names.
-//   A Codex turn end reports the same as session end, scan gaps included: Codex displays nothing a
+//   A turn end reports the same as a session end, scan gaps included: neither host displays what a
 //   SessionEnd hook prints, so the turn end is the only channel that reaches the user.
 //
 // ONE WARNING PER SESSION
 //   After listing the registry, the first run to create .temp/colab/orphans-warned-<session id>
 //   (exclusive create, so parallel runs cannot both win) prints; a later one stays silent. Incomplete
 //   discovery and session-end payloads without a usable session id warn without a marker.
-//   The Codex turn end claims its own marker, orphans-warned-<session id>.stop-<holdings digest>
+//   The turn end claims its own marker, orphans-warned-<session id>.stop-<holdings digest>
 //   ("." never occurs in a session key, so it never silences the session-end warning). The digest
 //   covers the names in the listing, displayed endpoint guidance, and whether discovery failed.
 //   A new holding or stop command can prompt another warning in the same session. The marker
@@ -331,7 +333,7 @@ function claimTurnEnd(discovery, sessionId, holdings) {
 /** Return the systemMessage for one payload, or "" when this run stays silent. */
 function warning(data) {
   const event = data?.hook_event_name;
-  const turnEnd = CODEX && event === "Stop";
+  const turnEnd = event === "Stop";
   if (event !== "SessionEnd" && !turnEnd) return "";
   // A turn end that cannot be deduplicated would repeat at every turn.
   if (turnEnd && markerKey(data.session_id) === null) return "";
@@ -366,7 +368,7 @@ process.stdin.on("end", () => {
   try {
     systemMessage = warning(data);
   } catch (_) {
-    // Exit 0 whatever failed: a non-zero Stop exit can keep a Codex turn going. Session end still gets a notice.
+    // Exit 0 whatever failed: a non-zero Stop exit can keep a turn going. Session end still gets a notice.
     systemMessage =
       data?.hook_event_name === "SessionEnd"
         ? "Registry check incomplete: the colab-session check failed; a Colab runtime may still be allocated"

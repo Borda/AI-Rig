@@ -1,16 +1,16 @@
 #!/usr/bin/env node
-// agent-router.js — SessionStart + PreToolUse hook
+// agent-router.js — PreToolUse(Agent) hook
 //
 // PURPOSE
 //   3-tier fallback routing for Agent() tool calls when a requested agent is absent.
 //   Tier 1: Exact match — agent in plugin cache or user agents dir → passthrough
-//   Tier 2: No match → semantic similarity against session-cached agent index → reroute
+//   Tier 2: No match → semantic similarity against local agent descriptions → reroute
 //   Tier 3: No fit → reroute to general-purpose with routing context in prompt
 //
 // TIER 2 STRATEGIES (AGENT_ROUTER_ALLOW_EXTERNAL=1 required, in priority order):
 //   A. OpenAI cosine (OPENAI_API_KEY set):
-//      SessionStart: embed each local agent description via text-embedding-3-small
-//      PreToolUse:   embed query → cosine similarity → best agent above threshold
+//      PreToolUse: embed local descriptions (saved per session, reused while unchanged),
+//                  then query → cosine → best above threshold
 //
 //   B. Anthropic LLM pick (ANTHROPIC_API_KEY set — absent under subscription/OAuth login):
 //      PreToolUse:   pass agent list + query to the newest Haiku → pick best name or "none"
@@ -18,20 +18,14 @@
 //      file → GET /v1/models (first entry with line "haiku") → logged constant fallback
 //      5-second timeout via Promise.race; non-2xx, error body, missing text block or
 //      timeout → logged to stderr, falls through to tier 3 (fail open, never blocks)
-//      No SessionStart work needed for this path
 //
 // HOW IT WORKS
-//   SessionStart:
-//     1. Enumerate plugin agents (full cache) → tier-1 presence set
-//     2. Enumerate local agents (~/.claude/agents/, .claude/agents/)
-//     3. Embed descriptions only with explicit external-routing opt-in and OPENAI_API_KEY
-//     4. Merge into an owner-validated, private per-user temporary cache
-//        (additive — never overwrites existing entries)
-//
 //   PreToolUse(Agent):
-//     1. Skip built-ins; read session index (build on-demand if missing)
+//     1. Skip built-ins; scan the plugin cache, ~/.claude/agents/ and .claude/agents/ (every call)
 //     2. Tier 1: check plugin_agents set or bare name in local_agents
-//     3. Tier 2A: cosine similarity (OpenAI embeddings) if available
+//     3. Tier 2A: cosine similarity (OpenAI embeddings) if available; only this tier, with the
+//        external-routing opt-in, reuses or requests description embeddings and saves them in an
+//        owner-validated, private per-user temporary cache
 //     3. Tier 2B: LLM pick (Anthropic) if no embeddings
 //     4. Above threshold / valid pick → reroute; else tier 3 → general-purpose
 //
@@ -398,7 +392,7 @@ async function askLlm(agents, query, apiKey, log) {
 
 // ── Index build ───────────────────────────────────────────────────────────────
 
-async function buildIndex(cwd, openaiKey) {
+function buildIndex(cwd) {
   const globalDir = path.join(os.homedir(), ".claude", "agents");
   const projectDir = path.join(cwd, ".claude", "agents");
 
@@ -414,22 +408,33 @@ async function buildIndex(cwd, openaiKey) {
   }
   localAgents.reverse();
 
-  if (openaiKey) {
-    await Promise.all(
-      localAgents.map(async (a) => {
-        try {
-          a.embedding = await getEmbedding(a.description, openaiKey);
-        } catch (_) {
-          a.embedding = null;
-        }
-      }),
-    );
-  }
-
   return {
     plugin_agents: [...collectPluginAgents()],
     local_agents: localAgents,
   };
+}
+
+// Embeddings are the only costly part: reuse saved ones for an unchanged name and description,
+// request the rest, save. A read or write failure costs a repeat request, never routing.
+async function addEmbeddings(index, indexPath, apiKey) {
+  let saved = new Map();
+  try {
+    const previous = JSON.parse(readCache(indexPath)).local_agents;
+    saved = new Map(previous.map((a) => [`${a.name}\n${a.description}`, a.embedding]));
+  } catch (_) {}
+  await Promise.all(
+    index.local_agents.map(async (a) => {
+      const known = saved.get(`${a.name}\n${a.description}`);
+      try {
+        a.embedding = Array.isArray(known) ? known : await getEmbedding(a.description, apiKey);
+      } catch (_) {
+        a.embedding = null;
+      }
+    }),
+  );
+  try {
+    atomicWrite(indexPath, JSON.stringify({ local_agents: index.local_agents }));
+  } catch (_) {}
 }
 
 // ── Exports (test-only; no-op when run as a hook) ───────────────────────────────
@@ -469,30 +474,6 @@ if (require.main === module) {
       const openaiKey = externalRouting ? process.env.OPENAI_API_KEY || null : null;
       const anthropicKey = externalRouting ? process.env.ANTHROPIC_API_KEY || null : null;
 
-      // ── SessionStart: build or merge into shared routing index ───────────────
-      if (event === "SessionStart") {
-        try {
-          ensureCacheDir(stateDir);
-          const fresh = await buildIndex(cwd, openaiKey);
-          let index;
-          if (fs.existsSync(indexPath)) {
-            index = JSON.parse(readCache(indexPath));
-            const knownPlugins = new Set(index.plugin_agents);
-            for (const a of fresh.plugin_agents) {
-              if (!knownPlugins.has(a)) index.plugin_agents.push(a);
-            }
-            const knownLocals = new Set(index.local_agents.map((a) => a.name));
-            for (const a of fresh.local_agents) {
-              if (!knownLocals.has(a.name)) index.local_agents.push(a);
-            }
-          } else {
-            index = fresh;
-          }
-          atomicWrite(indexPath, JSON.stringify(index));
-        } catch (_) {}
-        process.exit(0);
-      }
-
       // ── PreToolUse: route Agent() calls ──────────────────────────────────────
       if (event !== "PreToolUse" || data.tool_name !== "Agent") process.exit(0);
 
@@ -502,18 +483,15 @@ if (require.main === module) {
 
       if (BUILT_INS.has(subagentType)) process.exit(0);
 
-      // Load or build index on-demand
-      let index;
-      try {
-        index = JSON.parse(readCache(indexPath));
-      } catch (_) {
-        index = await buildIndex(cwd, openaiKey);
-      }
+      // Disk on every call: a saved list would miss an agent added later or a changed cwd.
+      const index = buildIndex(cwd);
 
       // Tier 1: exact match
       if (new Set(index.plugin_agents).has(subagentType)) process.exit(0);
       if (!subagentType.includes(":") && new Set(index.local_agents.map((a) => a.name)).has(subagentType))
         process.exit(0);
+
+      if (openaiKey) await addEmbeddings(index, indexPath, openaiKey);
 
       // Tier 2: semantic match
       const queryText = `${subagentType.replace(/[:\-_]/g, " ")} ${prompt.slice(0, 300)}`;

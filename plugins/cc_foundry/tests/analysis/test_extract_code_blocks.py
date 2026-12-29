@@ -56,20 +56,20 @@ class TestNormalizeLang:
 
 
 class TestEstimateTokens:
-    """estimate_tokens: 4-chars/token heuristic, minimum 1 for non-empty content."""
+    """estimate_tokens: 3-chars/token heuristic, minimum 1 for non-empty content."""
 
     @pytest.mark.parametrize(
         ("text", "expected"),
         [
             pytest.param("", 0, id="empty-is-zero"),
             pytest.param("x", 1, id="single-char-minimum-one"),
-            pytest.param("a" * 40, 10, id="proportional-to-length"),
+            pytest.param("a" * 40, 13, id="proportional-to-length"),
         ],
     )
     def test_token_estimate(self, text: str, expected: int) -> None:
-        """The estimate is 0 for empty text, at least 1 otherwise, and one token per 4 characters.
+        """The estimate is 0 for empty text, at least 1 otherwise, and one token per 3 characters.
 
-        Scenario: empty string has no tokens; any non-empty content has a minimum of 1; 40 characters scale to 10
+        Scenario: empty string has no tokens; any non-empty content has a minimum of 1; 40 characters scale to 13
         tokens.
         """
         assert ecb.estimate_tokens(text) == expected

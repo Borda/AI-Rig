@@ -40,12 +40,21 @@ LOCAL_GIT_RULES = {"Bash(git branch:*)", "Bash(git tag:*)"}
 GUARDED_ALLOW_RULES = GH_API_RULES | LOCAL_GIT_RULES
 #: Exact allow rules each plugin's setup removes from user settings before merging its own list.
 RETIRED_SHELL_RULES = {"Bash(find:*)", "Bash(node:*)", "Bash(claude:*)", "Bash(sed:*)", "Bash(eval:*)"}
-RETIRED_RULES = {plugin: {OLD_RULE, *RETIRED_SHELL_RULES} for plugin in PLUGINS}
+#: Broad remote prefix every plugin shipped; it also allowed ``set-url`` and ``add``.
+REMOTE_RULE = "Bash(git remote:*)"
+RETIRED_RULES = {plugin: {OLD_RULE, REMOTE_RULE, *RETIRED_SHELL_RULES} for plugin in PLUGINS}
 RETIRED_RULES["cc_oss"].add(OVERLAY_INSTALL_RULE)
 for _plugin in ("cc_oss", "cc_develop", "cc_research"):
     RETIRED_RULES[_plugin].add(SEARCH_RULE)
 for _plugin in ("cc_foundry", "codemap-py"):
     RETIRED_RULES[_plugin] |= GH_API_RULES
+#: ``xargs`` starts any program, so its allow also approved commands that ask on their own. Research never shipped it.
+XARGS_RULE = "Bash(xargs:*)"
+for _plugin in ("cc_foundry", "cc_oss", "cc_develop", "codemap-py"):
+    RETIRED_RULES[_plugin].add(XARGS_RULE)
+#: Skill allow only Foundry shipped; no model call can use it.
+CALIBRATE_RULE = "Skill(calibrate)"
+RETIRED_RULES["cc_foundry"].add(CALIBRATE_RULE)
 NARROWED_SHELL_RULES = {
     "cc_foundry": [
         "Bash(claude plugin validate)",
@@ -380,7 +389,7 @@ class TestShippedAllowRules:
             rule for rule in rules if "sed -i" in rule or ("find " in rule and ("-delete" in rule or "-exec" in rule))
         ]
 
-        assert rules.isdisjoint(RETIRED_SHELL_RULES)
+        assert rules.isdisjoint(RETIRED_SHELL_RULES | {XARGS_RULE})
         assert scoped == set(NARROWED_SHELL_RULES[plugin])
         assert {"Bash(python:*)", "Bash(node --check:*)", "Bash(find .temp*)"} <= rules
         assert mutating == []
@@ -536,6 +545,7 @@ class TestAllowMigration:
                         "allow": [
                             *sorted(RETIRED_SHELL_RULES),
                             *sorted(RETIRED_SHELL_RULES),
+                            XARGS_RULE,
                             "Bash(find .temp*)",
                             "Bash(node --check:*)",
                             "Bash(sed -n custom)",
@@ -582,6 +592,29 @@ class TestAllowMigration:
         assert (NEW_RULE in migrated["permissions"]["allow"]) is keeps_user_copy
         assert again == migrated
         assert migrated == expected
+
+    @pytest.mark.integration
+    @_requires_jq
+    @pytest.mark.parametrize("plugin", PLUGINS)
+    def test_remote_prefix_gives_way_to_read_forms(self, plugin: str, tmp_path: Path) -> None:
+        """Setup drops the broad remote allow, so remote reads stay allowed and a command that changes one prompts.
+
+        A user's own narrower remote rule and Foundry's namespaced skill rule stay. ``git remote -v`` is exact because
+        Git accepts a changing subcommand after ``-v``.
+        """
+        kept = ["Bash(git remote update)", "Skill(foundry:calibrate)"]
+        settings = {"permissions": {"allow": [REMOTE_RULE, CALIBRATE_RULE, *kept]}}
+
+        migrated, again = _apply_setup_merge(plugin, settings, "allow", tmp_path)
+
+        allow = migrated["permissions"]["allow"]
+        reads = ["git remote", "git remote -v", "git remote get-url origin", "git remote show origin"]
+        writes = ["git remote set-url origin x", "git remote add fork x", "git remote -v remove origin"]
+        allowed = [command for command in reads + writes if any(_bash_rule_matches(rule, command) for rule in allow)]
+        assert allowed == reads
+        assert set(kept) <= set(allow)
+        assert (CALIBRATE_RULE in allow) is (plugin != "cc_foundry")
+        assert again == migrated
 
 
 class TestDenyLists:

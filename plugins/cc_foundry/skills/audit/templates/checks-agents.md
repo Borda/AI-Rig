@@ -72,7 +72,7 @@ Fix reference: run `/foundry:calibrate routing` to verify description overlap tr
 
 Holistic roster-level analysis. Subsumes former `/foundry:distill review` mode. Run as part of `foundry:audit agents`.
 
-**46a — Per-pair overlap scan**: for every agent pair, compute scope overlap from descriptions + NOT-for clauses. Default threshold: **>50%** shared scope → flag. With `--eager`: threshold drops to **>30%**; any single shared named capability also flags as boundary issue.
+**46a — Per-pair overlap scan**: for every agent pair, compute scope overlap from descriptions + NOT-for clauses. Threshold: **>50%** shared scope → flag.
 
 ```bash
 # Extract all agent descriptions for model reasoning
@@ -95,7 +95,7 @@ Examples of coverage gap signals:
 - "Who handles X?" produces no confident agent → gap
 - Two agents exclude a domain ("NOT for Y") but no agent includes it → gap
 
-**46c — Sharpen Boundary section** (always include when ≥1 overlap pair found; required when `--eager`):
+**46c — Sharpen Boundary section** (always include when ≥1 overlap pair found):
 
 ```markdown
 ### Sharpen Boundary
@@ -110,7 +110,7 @@ Examples of coverage gap signals:
 ```markdown
 ## Check 46 — Roster Boundary Alignment
 
-### Overlap Findings (threshold: >50% [or >30% with --eager])
+### Overlap Findings (threshold: >50%)
 - **agent-a / agent-b** — overlap: ~N% — <shared domain> — decision: keep|sharpen|merge-prune
 
 ### Coverage Gaps
@@ -120,4 +120,4 @@ Examples of coverage gap signals:
 | Pair | Shared capability | Recommended split |
 ```
 
-Severity: **medium** per overlap pair above threshold; **low** per coverage gap; **medium** per missing Sharpen entry when `--eager`.
+Severity: **medium** per overlap pair above threshold; **low** per coverage gap.

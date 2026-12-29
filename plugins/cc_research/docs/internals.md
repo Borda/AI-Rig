@@ -122,7 +122,7 @@ Before changing rule links, setup validates every source rule: a non-empty regul
 
 - Allow rules shipped by earlier versions are listed in `permissions-allow-retired.json`; setup removes exactly those.
 - The deny list keeps destructive shell and git commands denied (`rm -rf`, `sudo`, `ssh`, `chmod 777`, force-push, `claude --dangerously-skip-permissions`). Deny entries are prefix matches, so they stop the documented command forms rather than every possible flag ordering.
-- Setup removes only the obsolete `Bash(gh api repos/*:*)` and `Bash(gh api search/*)` allow entries and the broad `Bash(claude:*)`, `Bash(find:*)`, `Bash(node:*)`, `Bash(sed:*)` and `Bash(eval:*)` entries; nothing replaces them. Every other existing allow and deny entry is preserved.
+- Setup removes only the obsolete `Bash(gh api repos/*:*)` and `Bash(gh api search/*)` allow entries and the broad `Bash(claude:*)`, `Bash(find:*)`, `Bash(node:*)`, `Bash(sed:*)` and `Bash(eval:*)` entries, which nothing replaces, and the broad `Bash(git remote:*)`, which also matched `git remote set-url` and `add`; the read forms `git remote`, `-v`, `get-url` and `show` replace it. Every other existing allow and deny entry is preserved.
 
 Research ships no git/gh guard; foundry provides it when installed. For new installs:
 

@@ -535,20 +535,26 @@ def test_foundry_setup_passes_the_retirement_flags() -> None:
     retired = json.loads(
         (plugin_root / ".claude-plugin" / "permissions-allow-retired.json").read_text(encoding="utf-8")
     )
-    assert retired[:9] == [
+    assert retired[:12] == [
         _OLD_RULE,
         "Bash(claude:*)",
         "Bash(find:*)",
         "Bash(node:*)",
         "Bash(sed:*)",
         "Bash(eval:*)",
+        # starts any program, so it approved commands that ask on their own
+        "Bash(xargs:*)",
         # globs that also matched writes, ``--hostname <host>`` and ``-F key=@file`` ahead of the guard and read lane
         "Bash(gh api graphql:*)",
         "Bash(gh api repos/*)",
         "Bash(gh api search/*)",
+        # prefix that also matched ``set-url`` and ``add``; four read-only forms replace it
+        "Bash(git remote:*)",
+        # calibrate sets ``disable-model-invocation``, so the model can never use the entry
+        "Skill(calibrate)",
     ]
     # the remainder is the rtk mirrors a release dropped, pinned in full by the rtk-rewrite hook tests
-    assert all(rule.startswith("Bash(rtk ") for rule in retired[9:])
+    assert all(rule.startswith("Bash(rtk ") for rule in retired[12:])
     assert '--retire-deny-file "$PLUGIN_ROOT/.claude-plugin/permissions-deny-retired.json"' in calls[0]
 
 

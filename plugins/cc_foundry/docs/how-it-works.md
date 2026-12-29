@@ -113,7 +113,7 @@ The agents form a directed pipeline, not a flat pool, so each one knows where it
 
 Agent and skill frontmatter uses aliases only, never a pinned model ID, so each follows the newest release.
 
-- On the Anthropic API the aliases resolve to the 5.5 family (`opus`→Opus 5.5, `sonnet`→Sonnet 5.5, `haiku`→Haiku 5.5).
+- On the Anthropic API the aliases resolve to `opus`→Opus 5.6, `sonnet`→Sonnet 5.6 and `haiku`→Haiku 5.5.
 - Third-party providers map `haiku` to Haiku 4.5.
 - Haiku 5.5 accepts `effort`.
 - `opusplan` as subagent frontmatter runs `sonnet` (subagents never enter plan mode) — use `opus` or `sonnet` explicitly.

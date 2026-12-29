@@ -60,7 +60,7 @@ More on these two manifests:
 
 The merge is otherwise additive and idempotent:
 
-- Setup removes the obsolete `Bash(gh api repos/*:*)` and `Bash(gh api search/*)` allow entries and the broad `Bash(claude:*)`, `Bash(find:*)`, `Bash(node:*)`, `Bash(sed:*)` and `Bash(eval:*)` entries, while preserving every other existing allow and deny entry.
+- Setup removes the obsolete `Bash(gh api repos/*:*)` and `Bash(gh api search/*)` allow entries and the broad `Bash(claude:*)`, `Bash(find:*)`, `Bash(node:*)`, `Bash(sed:*)`, `Bash(eval:*)` and `Bash(xargs:*)` entries. It also removes the broad `Bash(git remote:*)`, which also matched `git remote set-url` and `add`; the read forms `git remote`, `-v`, `get-url` and `show` replace it. Every other existing allow and deny entry is preserved.
 - Deny entries are prefix matches, so they stop the documented command forms rather than every possible flag ordering.
 
 > [!IMPORTANT]

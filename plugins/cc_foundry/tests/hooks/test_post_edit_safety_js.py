@@ -94,6 +94,32 @@ def _lint_project(tmp_path: Path) -> tuple[Path, Path, Path]:
 
 
 @_node
+@pytest.mark.parametrize(
+    ("size", "code", "warning"),
+    [
+        pytest.param(30000, 0, "", id="at-cap"),
+        pytest.param(30001, 2, ".reports/r.md: ~10001 tokens", id="over-cap"),
+    ],
+)
+def test_report_size_cap_counts_three_bytes_per_token(tmp_path: Path, size: int, code: int, warning: str) -> None:
+    """A report is flagged once its bytes divided by three, rounded up, pass 10000 tokens.
+
+    The project path is resolved because the hook compares it with ``process.cwd()``, which a linked temp directory
+    would not match; ``.reports/`` keeps the ``.temp/`` prose check out of the exit code.
+    """
+    project = tmp_path.resolve()
+    report = project / ".reports" / "r.md"
+    report.parent.mkdir()
+    report.write_bytes(b"x" * size)
+    payload = {"hook_event_name": "PostToolUse", "tool_name": "Write", "tool_input": {"file_path": str(report)}}
+
+    result = _invoke("artifact-guard.js", project, payload, project)
+
+    assert result.returncode == code, result.stderr
+    assert result.stderr.partition(", ")[0] == warning
+
+
+@_node
 def test_missing_session_does_not_share_lint_deduplication(lint_project: tuple[Path, Path, Path]) -> None:
     """Calls without session identities retain checks rather than sharing a default dedup lock."""
     project, temp, config = lint_project

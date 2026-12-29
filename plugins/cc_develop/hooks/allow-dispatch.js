@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// allow-dispatch.js — PreToolUse hook (matcher: Bash)
+// allow-dispatch.js — PreToolUse hook (matcher: Bash; Foundry registers Bash|Monitor)
 //
 // PURPOSE
 //   The single registered auto-allow hook for this plugin. It asks the required

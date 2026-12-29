@@ -30,20 +30,20 @@ Full-sweep audit of `.claude/` config + all `plugins/*/` files: agents, skills, 
 
   **Legacy positional tokens** (`fix`, `upgrade`, `adversarial`, `challenge`, `ab`, `apply`, `fast`, `full`) — **hard error**: print migration hint and stop. Example: "`fix medium` removed — run `/foundry:audit` and pick fix level from gate, or pass `--upgrade` / `--adversarial` as flags."
 
-  **Scope tokens** (positional, space-separated — resolve each token before Step 2):
+  **Scope tokens** (positional, space-separated — resolve each token before Step 2): Check IDs per scope: only the scope table in `modes/steps-4-5-7.md` §Step 4.
 
   - No scope: full sweep — sources per `--local`: **without `--local`** covers `.claude/agents/`, `.claude/skills/`, `.claude/rules/`, hooks, settings — installed plugin cache (`~/.claude/plugins/cache/`) never scanned; audit plugin sources with `--local` in their checkout; **with `--local`** covers `plugins/*/agents/`, `plugins/*/skills/` + `.claude/` secondary
   - `agents` — restrict sweep to agent files only
   - `skills` — restrict sweep to skill files only
   - `rules` — restrict sweep to rule files only
   - `communication` — restrict sweep to communication governance files: `rules/communication.md`, `rules/quality-gates.md`, `TEAM_PROTOCOL.md`, `skills/_shared/file-handoff-protocol.md`
-  - `setup` — restrict to system-config files: `settings.json`, `permissions-guide.md`, hooks, `MEMORY.md`, `README.md`, plugin integration, post-install user state (Checks 1–11, 30, I1, I2, I3); Step 3: `setup` SKILL.md only (one foundry:curator spawn); Checks I1–I3 read `~/.claude/` not `.claude/`
+  - `setup` — restrict to system-config files: `settings.json`, `permissions-guide.md`, hooks, `MEMORY.md`, `README.md`, plugin integration, post-install user state; Step 3: `setup` SKILL.md only (one foundry:curator spawn); Checks I1–I3 read `~/.claude/` not `.claude/`
   - `plugin` — plugin integration only: codex plugin (Check 7), foundry plugin + init validation (Check 8, including 8g); Step 3: `setup` SKILL.md only (one foundry:curator spawn)
   - `plugins` — full audit of all plugins: per-file audit of every `plugins/*/agents/*.md` and `plugins/*/skills/*/SKILL.md` + integration checks (7, 8) per plugin
   - `plugins <name>` — same as `plugins` scoped to one plugin: resolve `plugins/<name>/` first, then `plugins/cc_<name>/`, then a plugin root whose manifest `name` matches (e.g. `bridge` → `plugins/bridge_cc-codex/`); collect its manifest-declared agents and skills + integration checks (e.g. `plugins foundry`, `plugins oss`, `plugins research`)
   - `<plugin-name>` — **tier 2 shorthand**: plugin name or directory name (e.g. `oss`, `foundry`, `research`, `develop`, `codemap-py`) resolved in the same order as `plugins <name>`; equivalent to that scope; no `plugins` prefix needed
-  - `<agent-name>` — **tier 3**: name matches `.claude/agents/<name>.md` in setup mode, or `plugins/*/agents/<name>.md` in local mode with `.claude/agents/<name>.md` as fallback; runs agent checks only (Checks 14a, 14b, 15, 19, 20, 17, 12, 13, 25, 22, 26, 29); one file in Step 3
-  - `<skill-name>` — **tier 3**: name matches `.claude/skills/<name>/SKILL.md` in setup mode, or `<skills-dir>/<name>/SKILL.md` under a plugin's `PLUGIN_LAYOUT:` root (from `plugin_layout.py`, Step 2) in local mode with `.claude/skills/<name>/SKILL.md` as fallback; runs skill checks only (Checks 14a, 14b, 15, 17, 12, 23, 22, 13, 24, 25, 26, 27, 28, 29); union all matches in the active source, never silently choose one plugin
+  - `<agent-name>` — **tier 3**: name matches `.claude/agents/<name>.md` in setup mode, or `plugins/*/agents/<name>.md` in local mode with `.claude/agents/<name>.md` as fallback; runs agent checks only; one file in Step 3
+  - `<skill-name>` — **tier 3**: name matches `.claude/skills/<name>/SKILL.md` in setup mode, or `<skills-dir>/<name>/SKILL.md` under a plugin's `PLUGIN_LAYOUT:` root (from `plugin_layout.py`, Step 2) in local mode with `.claude/skills/<name>/SKILL.md` as fallback; runs skill checks only; union all matches in the active source, never silently choose one plugin
   - Multiple scope tokens — space-separated, any combo; scope = union of resolved file sets: `agents skills`, `oss research`, `shepherd curator`, `review resolve`; check list = union (de-duplicated)
 
   **Scope token resolution** (each remaining token after flag-strip), in this order:
@@ -605,7 +605,7 @@ An already-authorized fix scope requires an explicit user instruction in this se
 **Mandatory options (when a fix-scope question is required, never omit)**:
 
 - (a) label: `Fix auto-fixable (Recommended)` — auto-fix security, critical, high, medium, and low findings (skip NON_AUTO_FIXABLE systemic issues)
-- (c) label: `Fix ALL` — collect all NON_AUTO_FIXABLE decisions upfront (max 4 `AskUserQuestion` calls), then run one integrated fix pass covering auto-fixable + resolved systemic items + lows; most thorough option
+- (c) label: `Fix ALL` — collect all NON_AUTO_FIXABLE decisions upfront (max 4 questions per `AskUserQuestion` call), then run one integrated fix pass covering auto-fixable + resolved systemic items + lows; most thorough option
 - (d) label: `Skip` — decline path; present in every layout, never replaced
 
 **Conditional options (include when condition met)**:
@@ -680,7 +680,7 @@ After completing `--upgrade`, `--adversarial`, or `--efficiency`: apply the same
 
   - Audit clean → plugin-source edits reach `~/.claude/` only via plugin update/reinstall; `/foundry:setup` afterwards merges plugin settings/rules only, it does not copy project `.claude/` edits
   - Audit found structural issues → review flagged files manually before syncing; pick fix level from gate
-  - Audit found many low items → pick "Fix all" from gate, or run `/develop:refactor` (requires `develop` plugin) for targeted cleanup
+  - Audit found many low items → pick "Fix ALL" from gate, or run `/develop:refactor` (requires `develop` plugin) for targeted cleanup
   - After fixing agent instructions (from audit gate) → `/foundry:calibrate <agent>` to verify fix improved recall and confidence calibration
   - Audit Check 20 found description overlap → `/foundry:calibrate routing` to verify behavioral routing impact; update descriptions for confused pairs based on routing report
   - Audit surfaced upgrade proposals → run `/foundry:audit --upgrade` separately to apply (not a gate option — use Other slot or run the command directly after gate)

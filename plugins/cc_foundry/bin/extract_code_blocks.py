@@ -228,7 +228,7 @@ def normalize_lang(marker: str) -> str:
 
 
 def estimate_tokens(content: str) -> int:
-    """Estimate token count using a 4-chars-per-token heuristic.
+    """Estimate token count using a 3-chars-per-token heuristic.
 
     Args:
         content: Raw block content (excluding fence lines).
@@ -240,15 +240,15 @@ def estimate_tokens(content: str) -> int:
         >>> estimate_tokens("")
         0
         >>> estimate_tokens("echo hello")
-        2
+        3
         >>> estimate_tokens("a" * 40)
-        10
+        13
         >>> estimate_tokens("x")
         1
     """
     if not content:
         return 0
-    return max(1, len(content) // 4)
+    return max(1, len(content) // 3)
 
 
 def classify_block(lang_marker: str, content: str) -> bool:

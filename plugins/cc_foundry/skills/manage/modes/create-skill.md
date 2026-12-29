@@ -28,15 +28,7 @@ MANAGE_TPL=$(python -I "$PLUGIN_ROOT/bin/resolve_skill_subdir.py" manage templat
 echo "Template dir: $MANAGE_TPL"
 ```
 
-3. Resolve `$_FOUNDRY_SHARED` before spawning — sub-agents do not inherit shell variables:
-
-```bash
-PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
-_FOUNDRY_SHARED=$(python -I "$PLUGIN_ROOT/bin/resolve_shared_path.py" foundry skills/_shared 2>/dev/null || echo "plugins/cc_foundry/skills/_shared")  # timeout: 5000
-echo "Shared dir: $_FOUNDRY_SHARED"
-```
-
-Spawn **foundry:sw-engineer** subagent to create directory and scaffold the skill file (`foundry:curator` is the wrong delegate: its NOT-for excludes scaffolding new agents/skills; it only reviews and edits existing config):
+3. Spawn **foundry:sw-engineer** subagent to create directory and scaffold the skill file (`foundry:curator` is the wrong delegate: its NOT-for excludes scaffolding new agents/skills; it only reviews and edits existing config):
 
 ```markdown
 Run: `mkdir -p .claude/skills/<name>` using the Bash tool.

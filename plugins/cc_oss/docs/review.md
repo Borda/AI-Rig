@@ -2,7 +2,7 @@
 
 [📖 OSS README](../README.md)
 
-Reference for `/oss:review`, which reviews a pull request with several agents in parallel and backs each finding with evidence. It can also draft a contributor reply for you to read and post yourself.
+Reference for `/oss:review`, which reviews a pull request with several agents in parallel and backs each finding with evidence. It can also draft a contributor reply and, once you approve it, post it as a GitHub review with inline comments.
 
 | At a glance |  |
 | -- | -- |
@@ -44,7 +44,7 @@ Scope-aware parallel review of a GitHub PR. Input is a PR number or a saved revi
 
 ```text
 /oss:review 55                # scope-aware review — saves findings report
-/oss:review 55 --reply        # review + draft contributor-facing comment
+/oss:review 55 --reply        # review + contributor reply with inline comments, posted once you approve
 ```
 
 > [!NOTE]
@@ -132,7 +132,13 @@ How the verdict is decided:
 5. **Consolidation** — the selected consolidator merges findings into a ranked report.
    - A sw-engineer consolidator (code PRs) spawns on sonnet at high effort and is re-spawned once on opus at high effort if the publication gate (or, in a fill-gaps run, the carry check) rejects its report.
    - Doc-scribe and qa-specialist consolidators keep their defaults.
-6. **`--reply`** — `oss:shepherd` drafts the contributor-facing comment from the consolidated report (written to `.temp/`; you post it).
+6. **`--reply`** — `oss:shepherd` drafts the contributor reply from the consolidated report, and the skill turns it into one GitHub review.
+   - Each finding becomes an inline comment on its own line of the diff, and the summary becomes the review text.
+   - A finding on a line GitHub cannot comment on, such as one outside the diff, is listed in the review text instead.
+   - If the PR has new commits since the review, every finding is listed there, because the line numbers may no longer match. The approval question says so, also for a reply without findings.
+   - A draft whose findings cannot all be read is written once more. If that fails too, nothing is posted and you get the reason and the draft path.
+   - You see the full text and approve it once before anything is posted. The review only comments: it never approves the PR or requests changes.
+   - If you decline, nothing is posted and the draft stays in `.temp/`.
 
 **Before the final follow-up gate**
 
@@ -226,13 +232,13 @@ When a reviewer needs to run a claim and the PR's declared dependency (for examp
 - Consolidated report: `.reports/review/pr-<N>/run-<NNN>/review-report.md`
 - Code safety record for `/oss:resolve`: `code-safety.json` beside the report records the scanned PR head, the scan verdict and risk level (or `same-repo` / not scanned), so resolve can tell whether the same head was already scanned clean. It is evidence only and never approves running code.
 - Structured findings for `/oss:resolve`: `findings.jsonl` beside the report — one record per finding with a stable id (section slug plus a hash of file and title, so it survives line drift), the reviewer's evidence file and any verifier verdict
-- Reply draft (with `--reply`): `.temp/output-reply-<PR#>-<date>.md`
+- Reply draft (with `--reply`): `.temp/output-reply-<PR#>-<date>.md`, and the review built from it: `.temp/output-reply-<PR#>-<date>.review.json`
 
 **Flags:**
 
 | Flag | Effect |
 | -- | -- |
-| `--reply` | After consolidation, `oss:shepherd` drafts a welcoming two-part PR comment (positive framing first, then specific actionable asks) |
+| `--reply` | After consolidation, `oss:shepherd` drafts a welcoming reply (positive framing first, then specific actionable asks), posted as one GitHub review with inline comments after you approve it |
 | `--no-challenge` | Skip the adversarial challenge pass |
 | `--sandbox` | Enforce the sandbox for every run of fork-PR code: no unsandboxed run and no **Run without sandbox** option, no question while the scan's risk level is `none` or `borderline`, and a host without a sandbox reports an execution gap |
 | `--codemap` / `--no-codemap` | Require or disable codemap structural context; default is automatic when available |

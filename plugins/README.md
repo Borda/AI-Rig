@@ -57,7 +57,7 @@ All entries merged from `plugins/cc_foundry/.claude-plugin/permissions-allow.jso
 
 </details>
 
-Ad-hoc `find`, `node`, `claude`, `sed`, and `eval` commands outside shipped blueprint blocks prompt unless a scoped read-only rule covers them.
+Ad-hoc `find`, `node`, `claude`, `sed`, `eval`, and `xargs` commands outside shipped blueprint blocks prompt unless a scoped read-only rule covers them.
 
 No shipped skill runs `eval`:
 
@@ -65,7 +65,7 @@ No shipped skill runs `eval`:
 - test commands go through `dev_run_tests.py`,
 - script output reaches later blocks through per-session sentinel files read with `IFS= read -r`.
 
-Setup retires the five former broad entries, including identical rules added by hand; Codemap provides the equivalent manual merge in its README.
+Setup retires the former broad entries (the six above and `Bash(git remote:*)`), including identical rules added by hand; Codemap documents the equivalent manual merge in [its configuration page](codemap-py/docs/configuration.md).
 
 ### What deliberately prompts
 

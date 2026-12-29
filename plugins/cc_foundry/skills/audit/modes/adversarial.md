@@ -31,7 +31,7 @@ For each file in scope (Step 2 inventory; default all agents + skills if no expl
 > - `<file-slug>` is the plugin-prefixed slug assigned above or retained from SKILL.md Step 3; preserve the source-path-to-slug mapping, including agent/skill disambiguation.
 > - Never use bare `challenger-SKILL.md`.
 > - Envelope severity mapping from your Blocker/Concern/Nitpick sections: each Blocker → `critical`, each Concern → `high`, each Nitpick → `low`; a Blocker or Concern from the Security Risks dimension → `security` instead; `medium` stays 0.
-> - Return ONLY: `{"status":"done","file":"<path>","findings":N,"severity":{"security":N,"critical":N,"high":N,"medium":N,"low":N},"confidence":0.N}`
+> - Return ONLY: `{"status":"done","file":"<path>","findings":N,"severity":{"security":N,"critical":N,"high":N,"medium":N,"low":N},"confidence":0.N,"summary":"<one-line>"}`
 
 Use `ADVERSARIAL_BATCH_SIZE` (default 2) for grouping — smaller batches than Step 3 (`BATCH_SIZE_MIN`) to maximise per-file attention depth. Same plugin-aware batching algorithm; substitute `ADVERSARIAL_BATCH_SIZE` for `BATCH_SIZE_MIN`.
 
@@ -51,7 +51,7 @@ For each file in scope, spawn **foundry:curator** with no scope constraint — r
 
 > "Audit this file. Run `cat "<CURATOR_PROMPT_PATH>"` via the Bash tool, use as baseline checklist — apply all those checks. Then go beyond: report ANY additional issue outside the explicit checklist. Look especially for: execution continuing after a confirmed failure path with no `exit 1`; incomplete specs leaving an agent uncertain at a branch point; undocumented implicit dependencies (env vars, files, network) not declared in inputs; workflow logic self-consistent but silently producing wrong results on a valid non-happy-path input. No scope constraint — senior-engineer judgment applies."
 >
-> Write full findings to `<RUN_DIR>/adversarial/deep-curator-<file-slug>.md` using same `<file-slug>` convention as Phase A. Return ONLY: `{"status":"done","file":"<path>","findings":N,"severity":{"security":N,"critical":N,"high":N,"medium":N,"low":N},"confidence":0.N}`
+> Write full findings to `<RUN_DIR>/adversarial/deep-curator-<file-slug>.md` using same `<file-slug>` convention as Phase A. Return ONLY: `{"status":"done","file":"<path>","findings":N,"severity":{"security":N,"critical":N,"high":N,"medium":N,"low":N},"confidence":0.N,"summary":"<one-line>"}`
 
 Use `ADVERSARIAL_BATCH_SIZE` grouping. Phase C deduplicates Phase A-prime findings against `summary.jsonl` from Steps 3–6 in SAME RUN_DIR only — not against prior runs. Adversarial-only mode (no same-run standard audit): all Phase A-prime findings carried forward.
 
@@ -103,7 +103,7 @@ Per-plugin security sweep — for each plugin in scope with bin/ scripts, spawn 
 >   - (4) hardcoded secrets — API keys, tokens, passwords in source
 >   - (5) uncontrolled resource consumption — unbounded loops or file reads without size check.
 > - Write full findings per file to `<RUN_DIR>/adversarial/security-<plugin-name>-<batch>.md`.
-> - Return ONLY: `{\"status\":\"done\",\"file\":\"<path>\",\"scripts_reviewed\":N,\"findings\":N,\"severity\":{\"security\":N,\"critical\":N,\"high\":N,\"medium\":N,\"low\":N},\"confidence\":0.N}`"
+> - Return ONLY: `{\"status\":\"done\",\"file\":\"<path>\",\"scripts_reviewed\":N,\"findings\":N,\"severity\":{\"security\":N,\"critical\":N,\"high\":N,\"medium\":N,\"low\":N},\"confidence\":0.N,\"summary\":\"<one-line>\"}`"
 
 Use `BATCH_SIZE_MIN` (not `ADVERSARIAL_BATCH_SIZE`) for Phase D — bin/ scripts shorter, security checks deterministic; BATCH_SIZE_MIN fine here. Plugin with ≤5 bin/ scripts: one foundry:qa-specialist spawn covers all; larger sets batch by 5.
 
@@ -142,7 +142,7 @@ Canonical write and return:
 
 - After standard aggregation (if any) and both active modes complete, this consolidator runs `python -I "${CLAUDE_PLUGIN_ROOT}/bin/append_ledger.py" "<RUN_DIR>/summary.jsonl" --run-root "<RUN_DIR>"`, consuming both stages, then renders canonical `<RUN_DIR>/aggregate.md` from all current same-run rows, retaining standard findings and ending with a Confidence block before returning its envelope.
 - Zero findings: stage an empty `.rec` so the same helper creates empty canonical `summary.jsonl`, and write a non-empty no-findings `aggregate.md`.
-- Return: `{"status":"done","new_findings":N,"overlapping":N,"severity":{"security":N,"critical":N,"high":N,"medium":N,"low":N}}`
+- Return: `{"status":"done","new_findings":N,"overlapping":N,"severity":{"security":N,"critical":N,"high":N,"medium":N,"low":N},"summary":"<one-line>"}`
 
 **Report format**:
 

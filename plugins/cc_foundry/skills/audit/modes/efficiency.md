@@ -28,6 +28,8 @@ echo "Run dir: $RUN_DIR"
 
 This RUN_DIR replaces Step 3 setup (skipped in efficiency mode) — unless a prior mode in the same combined invocation (e.g. `--adversarial --efficiency`) already minted one; then it is reused, never clobbered.
 
+For every Agent spawn below (Phases A, B2, C), Write `<RUN_DIR>/agent-watch-efficiency-<phase>-<wave>.tsv` at the run root in the spawn response, one `<unique-agent-name>\t<output-file-or-dash>\t900` row per agent; use `-` for multi-file batches. Follow SKILL.md Step 3 notification/deadline handling.
+
 **Phase A — Per-file efficiency audit** (parallel foundry:curator spawns, same batching rule as Step 3 (`EFFECTIVE_BATCH`) — efficiency skips Step 3, so recompute the value here):
 
 Spawn **foundry:curator** per file with efficiency-specific prompt:
@@ -85,7 +87,7 @@ Spawn **foundry:curator** per file with efficiency-specific prompt:
 >
 >     Report `export CSID` occurrences as the block-count proxy. **Never flag a split that carries a model decision** — a value the model picks between the blocks, an `AskUserQuestion`, a pause or offer-to-build gate, or a branch on an earlier block's output: merging past one of those runs the second block with the wrong state, which is a correctness bug, not a saving. State the decision point in the finding when declining to flag. Severity: medium for (a) and (c), low for (b) and (d). Fix: one merged block per setup phase, commands and sentinels preserved verbatim. For each E10 finding include columns: `check` (E10), `location` (line range), `issue` (one-line), `impact` (turns removed), `suggested merge`.
 >
-> Return ONLY: `{"status":"done","file":"<path>","issues":N,"severity":{"critical":N,"high":N,"medium":N,"low":N},"top_issue":"<one-line>","cheapest_viable_model":"<model or unchanged>","e8_complexity":N,"e9_noise":N,"e10_ceremony":N,"confidence":0.N}`
+> Return ONLY: `{"status":"done","file":"<path>","issues":N,"severity":{"critical":N,"high":N,"medium":N,"low":N},"top_issue":"<one-line>","cheapest_viable_model":"<model or unchanged>","e8_complexity":N,"e9_noise":N,"e10_ceremony":N,"confidence":0.N,"summary":"<one-line>"}`
 
 **Phase B — System-wide spawn pattern + duplication scan** (parallel with Phase A):
 
@@ -183,7 +185,7 @@ Spawn **foundry:curator** per plugin with this prompt:
 >
 > **Severity**: DUPLICATE cluster (max-sim ≥ 0.90) → **high** regardless of gate/score; HIGH verdict → **medium**; MEDIUM verdict → **low**; LOW or HOLD → Table 2 only (not a finding). Python blocks with HIGH verdict → medium; note approval-prompt impact only for capture forms (`VAR=$(python …)`), never bare `python` (allow-listed).
 >
-> Write to `<RUN_DIR>/efficiency/efficiency-check33-<plugin>.md`. Return ONLY: `{"status":"done","file":"<path>","clusters":N,"findings":N,"severity":{"high":N,"medium":N,"low":N},"confidence":0.N}`
+> Write to `<RUN_DIR>/efficiency/efficiency-check33-<plugin>.md`. Return ONLY: `{"status":"done","file":"<path>","clusters":N,"findings":N,"severity":{"high":N,"medium":N,"low":N},"confidence":0.N,"summary":"<one-line>"}`
 
 **Phase B3 — Measured evidence for inline `model:` pins**: only with `--measured`. The steps live in `efficiency-measured.md`, loaded here so a plain `--efficiency` run does not carry them; run after the Phase B scan block.
 
@@ -237,7 +239,7 @@ Spawn **foundry:curator** consolidator to merge all findings:
 >
 > Stage the selected rows in `<RUN_DIR>/summary.jsonl.efficiency.rec` in every mode. Standalone `--efficiency`: append the stage with `python -I "${CLAUDE_PLUGIN_ROOT}/bin/append_ledger.py" "<RUN_DIR>/summary.jsonl" --run-root "<RUN_DIR>"`, then write the audit gate inputs. With `--adversarial`, leave the stage for adversarial Phase C, the sole canonical writer, and return there before any gate. The canonical inputs are `<RUN_DIR>/aggregate.md` (non-empty, findings grouped by severity) and `<RUN_DIR>/summary.jsonl` — one compact JSON object per line, one row per P1–P4 plan item (P-HOLD excluded) plus one row per finding outside the plan (e.g. section 8 E8/E9 rows, section 9 E10 rows): `{"id":"P1-1","sev":"critical|high|medium|low","file":"<repo-relative path>","category":"<model-tier|token-bloat|bin-extraction|duplication|instruction-quality|ceremony|…>","auto_fixable":true,"one_line":"<finding description>"}`. `sev` and a non-empty `one_line` are mandatory on every row — the audit follow-up gate and `Stop` hook block without `aggregate.md` and `summary.jsonl`, and reject a row missing either field. `auto_fixable` is also false for model-tier findings and every systemic/advisory exclusion from `fix.md`; it is `false` for E8/E9 rows (NON_AUTO_FIXABLE, section 8) and for any E10 merge crossing a model decision point (section 9). Zero findings: `aggregate.md` carries a one-line no-findings note, stage an empty `summary.jsonl.efficiency.rec` and append it through the same helper to create empty `summary.jsonl`.
 >
-> Return ONLY: `{"status":"done","file":"<RUN_DIR>/efficiency/efficiency-report.md","critical":N,"high":N,"medium":N,"low":N,"total_issues":N,"clusters":N,"extract_count":N,"recommended_count":N,"e8_complexity":N,"e9_noise":N,"e10_ceremony":N,"top_saving":"<description>","findings":N,"summary_file":"<RUN_DIR>/summary.jsonl","confidence":0.N}` — `findings` = selected staged row count; combined-mode canonical counts are computed only after adversarial Phase C merges the stage.
+> Return ONLY: `{"status":"done","file":"<RUN_DIR>/efficiency/efficiency-report.md","critical":N,"high":N,"medium":N,"low":N,"total_issues":N,"clusters":N,"extract_count":N,"recommended_count":N,"e8_complexity":N,"e9_noise":N,"e10_ceremony":N,"top_saving":"<description>","findings":N,"summary_file":"<RUN_DIR>/summary.jsonl","confidence":0.N,"summary":"<one-line>"}` — `findings` = selected staged row count; combined-mode canonical counts are computed only after adversarial Phase C merges the stage.
 
 **Report format** (terminal summary):
 

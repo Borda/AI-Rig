@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.78.0
+
+- **Contributor replies are GitHub inline comments**: `/oss:review --reply`, and `/oss:analyse --reply` for a PR, post their findings as one GitHub review, each on its own line of the diff, instead of leaving you a table to paste. You see the full text and approve it once; if you decline, nothing is posted and the draft file stays.
+  - A finding GitHub cannot place on a diff line is listed in the review text. When the PR has new commits since it was read, or a saved `/oss:analyse` report does not name the commit it read, all of them are, and the approval question says why. It says so for a reply without findings too.
+  - A draft whose findings cannot all be read is written once more; if that fails too, nothing is posted and you see the reason.
+  - The review only comments; it never approves the PR or requests changes.
+- **Agent routing sends descriptions less often**: with OpenAI routing turned on, agent descriptions go to OpenAI only when a requested agent is missing, and saved embeddings are reused for the rest of the session, instead of being requested on every spawn of a non-built-in agent (unmeasured).
+- **`xargs` commands ask first**: `/oss:setup` removes the shipped `Bash(xargs:*)` allow entry. `xargs` starts any program, so the entry also approved commands that ask on their own, such as `echo remove origin | xargs git remote`. Expect a prompt when an `xargs` command is run outside a pre-approved skill step. An identical entry you added yourself is removed too.
+- **Narrower `git remote` allow rule**: `/oss:setup` replaces the shipped `Bash(git remote:*)` entry, which also matched `set-url` and `add`, with four read-only forms (`git remote`, `git remote -v`, `git remote get-url`, `git remote show`). A `git remote` command that changes a remote then prompts unless another rule allows it. An identical entry you added yourself is removed too.
+
 ## 0.77.2
 
 - **Release preparation is no longer reported as findings**: `/oss:release audit` and `prepare` list a pending version bump, missing changelog entries and docs that still say "unreleased" under `Release preparation`; `prepare` names the section of your own migration guide in its next steps. These items do not change the verdict, are not part of the question about fixes and never go into a fix PR, so no part of a release becomes public before it.

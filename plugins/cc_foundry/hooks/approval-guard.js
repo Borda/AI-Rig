@@ -20,7 +20,7 @@
 //      reported as additionalContext and writes nothing. Of the copies answering one question, only
 //      the copy that wrote reports it: the temp file is named after the answer's call id and created
 //      exclusively, and a later copy finds the record already holding the answer.
-//   2. PreToolUse(Bash|Write|Edit|MultiEdit|NotebookEdit): a direct self-grant exits 2 — a Bash
+//   2. PreToolUse(Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit): a direct self-grant exits 2 — a shell
 //      command naming a record as a write target (redirection, output option, or an operand of
 //      anything but an exact read, delete, print or git mention), naming the git common dir as a
 //      whole in anything but a read, delete or print, or able to execute this writer, and a

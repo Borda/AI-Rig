@@ -51,13 +51,14 @@ One block: flag parsing, stale-ledger clear, and the run directory Step 2 needs.
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
 export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 python -I "$PLUGIN_ROOT/bin/parse-skill-flags.py" --flags fast --keep-state investigate -- "$ARGUMENTS" >/dev/null;  # timeout: 5000 — no eval; investigate-{fast,clean-args,keep-items}-${CSID}, clears stale contract
-IFS= read -r ARGUMENTS < "${TMPDIR:-/tmp}/investigate-clean-args-${CSID}" 2>/dev/null || ARGUMENTS=""
+IFS= read -r CLEAN_ARGS < "${TMPDIR:-/tmp}/investigate-clean-args-${CSID}" 2>/dev/null || CLEAN_ARGS=""
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/investigate-verdicts-${CSID}" || exit $?  # reset probe ledger  # timeout: 3000
 INVESTIGATE_RUN=".temp/investigate/$(date -u +%Y-%m-%dT%H-%M-%SZ)"
 mkdir -p "$INVESTIGATE_RUN"
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/investigate-run-path-${CSID}" "$INVESTIGATE_RUN" || exit $?  # persist; re-read in later steps
 echo "INVESTIGATE_RUN=$INVESTIGATE_RUN"  # bash vars don't persist; read from stdout
-printf '%s\n' "$ARGUMENTS" | tr ' ' '\n' | grep -E '^--' | sed 's/^/UNKNOWN_FLAG=/'  # feeds unsupported-flag check
+printf 'STATE_DIR='; python -I "$PLUGIN_ROOT/bin/project_state_dir.py" 2>/dev/null || echo  # timeout: 5000 — hook-errors.jsonl lives here; Step 2 Logs
+printf '%s\n' "$CLEAN_ARGS" | tr ' ' '\n' | grep -E '^--' | sed 's/^/UNKNOWN_FLAG=/'  # feeds unsupported-flag check
 ```
 
 From $ARGUMENTS extract:
@@ -101,7 +102,7 @@ jq "$_CONFIG_FILTER" ~/.claude/settings.json  # timeout: 5000
 
 **Logs** (when symptom involves skill run, background agent, or hook):
 
-Use Grep with pattern `ERROR|WARN|failed|not found|exit` across `.notes/logs/`, `.claude/logs/` (legacy fallback), `/tmp/`, or relevant `.reports/<skill>/` run dirs to return file paths only, never raw matching lines. Inspect at most the last 50 relevant lines through local credential redaction before emitting excerpts; redact URL userinfo, tokens, passwords, authorization headers, and credential-bearing command arguments.
+Use Grep, case-insensitive, with pattern `ERROR|WARN|failed|not found|exit` across `<STATE_DIR>/hook-errors.jsonl` (`STATE_DIR=` line of the Step 1 output; empty → skip), `~/.claude/logs/` (not `audit/`: `glob="!**/audit/**"`), `~/.claude/logs/audit/` (one file per session: newest only), `.notes/logs/`, `.claude/logs/` (legacy fallback), `/tmp/`, or relevant `.reports/<skill>/` run dirs to return file paths only, never raw matching lines. Inspect at most the last 50 relevant lines through local credential redaction before emitting excerpts; redact URL userinfo, tokens, passwords, authorization headers, and credential-bearing command arguments.
 
 Capture all sanitized output before Step 3. Never write credentials to `signals.md`, `symptom.txt`, `hypotheses.md`, review prompts, probe ledgers, contracts, or reports; redact sensitive portions of user-supplied symptoms before persisting them. Keep diagnostic names and presence indicators instead of secret values. Before Step 4, check the persisted evidence for credentials and sanitize it before either review route reads it.
 
@@ -112,7 +113,7 @@ After gathering evidence, capture top signals as working notes for Step 4 spawn 
 
 Use Write tool (NOT `echo > $INVESTIGATE_RUN/...` heredoc, which loses bash variable state across tool calls) to write captured values to disk so Step 4 spawn prompts can instruct subagents to Read them rather than relying on inline interpolation:
 
-- `Write(file_path="<INVESTIGATE_RUN>/symptom.txt", content=<SYMPTOM_DESCRIPTION>)` — substitute `<INVESTIGATE_RUN>` with the path printed in the Step 2 bash output above
+- `Write(file_path="<INVESTIGATE_RUN>/symptom.txt", content=<SYMPTOM_DESCRIPTION>)` — substitute `<INVESTIGATE_RUN>` with the path printed in the Step 1 bash output above
 - `Write(file_path="<INVESTIGATE_RUN>/signals.md", content=<KEY_SIGNALS>)`
 
 Step 4 spawn prompts must instruct subagent to Read these files (not rely on inline `${SYMPTOM_DESCRIPTION}` interpolation, which LLM can paraphrase or truncate under context pressure).
@@ -259,7 +260,16 @@ Stop when one hypothesis confirmed with clear evidence, or top-3 all ruled out (
 
 ## Step 6: Report findings
 
-Re-resolve `$INVESTIGATE_RUN` from persisted path file (`cat "${TMPDIR:-/tmp}/investigate-run-path-${CSID}"`). Guard each read with `[ -f <path> ]`: `$INVESTIGATE_RUN/codex-review.md` exists, read it; `$INVESTIGATE_RUN/challenger-review.md` exists, read it. Either or both may be absent (Step 4 skipped via `--fast`, or spawned agent failed silently). Incorporate new hypotheses or blindspots from existing files into Evidence section below; skip read entirely if neither file present — do NOT block on missing review files.
+Re-resolve `$INVESTIGATE_RUN` from persisted path file:
+
+```bash
+export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
+IFS= read -r INVESTIGATE_RUN < "${TMPDIR:-/tmp}/investigate-run-path-${CSID}" 2>/dev/null || INVESTIGATE_RUN=""
+[ -n "$INVESTIGATE_RUN" ] || echo "⚠ investigate run-dir sentinel missing — review files not read; say so in Evidence"
+echo "INVESTIGATE_RUN=$INVESTIGATE_RUN"  # timeout: 3000
+```
+
+Guard each read with `[ -f <path> ]`: `$INVESTIGATE_RUN/codex-review.md` exists, read it; `$INVESTIGATE_RUN/challenger-review.md` exists, read it. Either or both may be absent (Step 4 skipped via `--fast`, or spawned agent failed silently). Incorporate new hypotheses or blindspots from existing files into Evidence section below; skip read entirely if neither file present — do NOT block on missing review files.
 
 ```markdown
 ## Investigation: [symptom]

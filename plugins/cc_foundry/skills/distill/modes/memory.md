@@ -2,7 +2,7 @@
 
 # Mode: Memory Distillation
 
-Triggered when `$ARGUMENTS == "memory"`. Read accumulated lessons and feedback, identify patterns to promote into durable governance — rule files, agent instruction updates, or skill workflow changes.
+Triggered when the first normalized argument token is `memory`. Read accumulated lessons and feedback, identify patterns to promote into durable governance — rule files, agent instruction updates, or skill workflow changes.
 
 ## Step L1: Collect raw material
 

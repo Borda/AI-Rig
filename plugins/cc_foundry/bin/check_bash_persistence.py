@@ -449,7 +449,8 @@ def scan_paths(root: Path) -> list[Path]:
 
     That is a skill's ``SKILL.md`` and everything it loads (``modes/``, ``_shared/``, ``templates/``), each agent
     prompt, and Claude-side bridge skills. A mode file's blocks are executed as their own Bash calls exactly like
-    the entry point's, so the same fresh-shell loss applies to them.
+    the entry point's, so the same fresh-shell loss applies to them. Anything under a ``node_modules`` folder below
+    ``root`` is skipped.
 
     Args:
         root: Directory searched recursively.
@@ -457,7 +458,12 @@ def scan_paths(root: Path) -> list[Path]:
     Returns:
         Matching paths, possibly with duplicates when patterns overlap (callers de-duplicate).
     """
-    return [path for pattern in _SCAN_GLOBS for path in root.rglob(pattern)]
+    return [
+        path
+        for pattern in _SCAN_GLOBS
+        for path in root.rglob(pattern)
+        if "node_modules" not in path.relative_to(root).parts
+    ]
 
 
 def check_file(path: Path) -> list[str]:

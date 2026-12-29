@@ -15,8 +15,8 @@
 //   shared/native-skill-contract.md §Approval records.
 //
 //   Every row is written (RECORD_BUILDERS). commit-guard.js reads the local Git grant, spends
-//   the push tokens and wipes every token at SessionStart and `/clear`; hooks/gh-write-guard.js
-//   spends the gh write, gh run and gh api tokens.
+//   the push tokens and wipes every token at SessionStart (except after a compaction) and `/clear`;
+//   hooks/gh-write-guard.js spends the gh write, gh run and gh api tokens.
 //
 // PUSH TOKEN — scope `push-once`: one non-force push of the approved branch at this HEAD
 //   The `git-push` question shows the user the push it asks about (the branch, target, what is
@@ -116,8 +116,15 @@
 //   checks. Another call, even with the same command text, finds no claim of its own and is
 //   refused. A token renamed between this copy's checks reads as unreadable, never a throw, so the
 //   claim decides; `spendToken` never throws (a guard exiting 1 would let the call through). A
-//   spend removes the scope's claims older than the token lifetime; `removeRecord` (SessionStart,
-//   `/clear`) removes only the provided session's tokens and claims under the same reservation.
+//   spend removes the scope's claims older than the token lifetime; `removeRecord` (SessionStart
+//   except after a compaction, `/clear`) removes only the provided session's tokens and claims under
+//   the same reservation.
+//
+// SESSION BINDING — a single-use token is spent only by the session whose user approved it
+//   The writer records the answering call's `session_id` and records nothing without one; `sessionProblem` refuses a
+//   spend, and keeps the token, unless the spending call carries that same id. A fork holds a copy of the transcript
+//   under a new id, so the transcript proof below does not tell it apart. A compaction keeps the id. The standing
+//   local Git grant is bound to the project, not to a session.
 //
 // TRANSCRIPT PROOF — a token allows nothing the transcript does not show the user approving
 //   Before the rename, `spendToken` reads the spending call's `transcript_path` tail-first: the
@@ -2355,8 +2362,13 @@ function applyVerdict(verdict, data, { now, env }) {
   if (problem) return refused(problem);
   const built = RECORD_BUILDERS[row.id](data, verdict, { now, env });
   if (built.reason) return refused(built.reason);
-  if (row.singleUse && typeof data.session_id === "string" && data.session_id)
+  if (row.singleUse) {
+    // Only the session named here may spend the token, so one naming none could never be spent.
+    if (typeof data.session_id !== "string" || data.session_id === "") {
+      return refused("the payload carries no session_id to bind the approval to");
+    }
     built.fields.session_id = data.session_id;
+  }
   const record = buildRecord(row.id, verdict.question, verdict.answer, now, built.fields);
   const held = slotStatuses(where.dir, row, now);
   if (held.some(({ status }) => status.ok && sameRecord(status.record, record))) return null;
@@ -2636,14 +2648,34 @@ function questionPushRemote(question, branch) {
 }
 
 /**
+ * Why the calling session may not spend this token, or null: only the session whose user answered it may.
+ *
+ * A fork starts on a copy of the approving session's transcript, so the transcript proof alone would pass there. A
+ * token or a call naming no session is refused too: nothing ties the two together.
+ *
+ * @param {object} record Token record.
+ * @param {unknown} sessionId The spending call's `session_id`.
+ * @returns {string|null} Reasons never echo either id.
+ */
+function sessionProblem(record, sessionId) {
+  if (typeof sessionId !== "string" || sessionId === "") {
+    return "the payload carries no session_id to match the approval to";
+  }
+  return record.session_id === sessionId
+    ? null
+    : "the approval was not given in this session (a fork or another session never spends it); ask the approval " +
+        "question again";
+}
+
+/**
  * Why a token (or this call's claim of it) does not allow this call, or null.
  *
  * @param {object} scope Scope row, call claim, expected fields and optional shape refusal.
  * @param {object} record Token record.
- * @param {object} spend Spend context including the transcript and any push checkout.
+ * @param {object} spend Spend context including the calling session, the transcript and any push checkout.
  * @returns {string|null}
  */
-function spendProblem(scope, record, { dir, transcriptPath, now, checkout, push }) {
+function spendProblem(scope, record, { dir, sessionId, transcriptPath, now, checkout, push }) {
   const { row, claim, problem } = scope;
   // A historical record binds only the fields its version has; the checks below still bind the rest.
   const bound = recordFields(row, record.version) || [];
@@ -2658,6 +2690,8 @@ function spendProblem(scope, record, { dir, transcriptPath, now, checkout, push 
   if (field === "remote" && push) return "the push's remote is not the remote the push was approved for";
   if (field) return `${recordLabel(row)} ${MISMATCH_REASONS[field] || `approves another ${field}`}`;
   if (problem) return problem;
+  const foreign = sessionProblem(record, sessionId);
+  if (foreign) return foreign;
   if (row.id === "push-once" && push) {
     if (!record.question.includes(record.branch)) {
       return "the approving question does not name the token's branch";
@@ -2682,18 +2716,18 @@ function spendProblem(scope, record, { dir, transcriptPath, now, checkout, push 
 /**
  * Spend a single-use token for one tool call, once across every loaded Foundry copy of the spending guard.
  *
- * The valid token whose `expected` fields match, proven by the session transcript (`approvalProofProblem`) and not
- * already spent by another call (`answerSpentElsewhere`), is renamed to this call's claim under the scope reservation
- * shared with the writer. A copy that finds no token (another copy of this same call renamed it) accepts the claim its
+ * The valid token whose `expected` fields match, approved in the calling session (`sessionProblem`), proven by its
+ * transcript (`approvalProofProblem`) and not already spent by another call (`answerSpentElsewhere`), is renamed to
+ * this call's claim under the scope reservation shared with the writer. A copy that finds no token (another copy of this same call renamed it) accepts the claim its
  * own call id names after the same checks. Validation refusals keep the token: another text or file, an expired,
  * invalid or unproven token, a foreign project. Cleanup failure after the rename may deny with the token already
  * consumed, requiring a new approval. A spend prunes the row's old claims (`pruneClaims`). Never throws: any failure
  * refuses (fail closed), since a throw would exit a guard 1 and let the call through.
  *
  * @param {string} scopeId A single-use scope id.
- * @param {{cwd?: string, env?: object, now?: Date, callId?: string, transcriptPath?: string, expected: object}}
- *   options Session directory, environment, time, the call's `tool_use_id`, the call's `transcript_path`, and the
- *   fields the token must hold exactly.
+ * @param {{cwd?: string, env?: object, now?: Date, callId?: string, sessionId?: string, transcriptPath?: string,
+ *   expected: object}} options Session directory, environment, time, the call's `tool_use_id`, `session_id` and
+ *   `transcript_path`, and the fields the token must hold exactly.
  * @returns {{ok: true}|{ok: false, reason: string}} Reasons never echo token values.
  */
 function spendToken(scopeId, options) {
@@ -2723,7 +2757,7 @@ function spendPushToken(options) {
  */
 function spendUnguarded(
   scopeId,
-  { cwd, env = process.env, now = new Date(), callId, transcriptPath, expected, checkout, push },
+  { cwd, env = process.env, now = new Date(), callId, sessionId, transcriptPath, expected, checkout, push },
 ) {
   const ids = Array.isArray(scopeId) ? scopeId : [scopeId];
   const rows = ids.map(scopeById);
@@ -2740,7 +2774,7 @@ function spendUnguarded(
     expected: push ? push.expected[row.id] : expected || {},
     problem: row.id === "push-run" && push ? push.runProblem : null,
   }));
-  const spend = { dir, transcriptPath, now, checkout, push };
+  const spend = { dir, sessionId, transcriptPath, now, checkout, push };
   for (let attempt = 0; attempt <= MAX_SLOTS * scopes.length + 1; attempt += 1) {
     const own = ownSpendClaim(scopes);
     const candidate = own
