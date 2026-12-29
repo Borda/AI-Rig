@@ -2,33 +2,43 @@
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import json
+import math
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import ROUND_FLOOR, Decimal
 from pathlib import Path
 from typing import Any
 
-from .constants import _SESSION_ID, ANSWER_ONCE, ANSWER_SESSION, QUESTION_HEADER, QUESTION_OPTIONS
+from .constants import _SESSION_ID, ANSWER_ONCE, ANSWER_SESSION, QUESTION_HEADER, QUESTION_OPTIONS, EntryState
 from .constants import in_codex as _in_codex
 from .context import Ctx, _require_run, _require_supported
 from .errors import Refused
 from .host import Host
-from .limits import spend
-from .records import StateFile, _read_json, _write_text
+from .limits import Room, room, with_shares
+from .records import Entry, StateFile, _write_text
+from .registry import _own_records, _save_if_current
 from .scope import (
     Request,
+    Scope,
+    _asked_request,
+    _named_request,
     _newest_request,
     _question_path,
     _request_lines,
-    _request_numbers,
     _require_recorded,
     _secret_like,
+    _show_units,
+    _shown_repo,
     render_question,
 )
-from .text import _field_text
+from .text import _field_text, visible_name
+
+#: Answers that approve; any other one is a no.
+_APPROVALS = (ANSWER_ONCE, ANSWER_SESSION)
 
 
 @dataclass
@@ -202,11 +212,14 @@ def _codex_reader() -> Any:
     return module
 
 
-def check_transcript(host: Host, text: str) -> None:
+def check_transcript(host: Host, text: str) -> str:
     """Require the newest main-conversation answer to exactly this question to be ``Approve once`` or ``Approve
     session``.
 
     The record read is the host's own: the Claude Code session transcript, or in a Codex thread its rollout.
+
+    Returns:
+        The approving answer; a Codex ``Approve`` is ``Approve once``, since Codex has no session approval.
 
     Raises:
         Refused: With ``APPROVAL=missing|invalid|declined|no-session|no-transcript`` and the reason.
@@ -215,7 +228,7 @@ def check_transcript(host: Host, text: str) -> None:
         answer = _codex_reader().read_answer(host.environ, host.home, text)
         if answer.state.value != "approved":
             raise Refused(answer.reason, f"APPROVAL={answer.state.value}")
-        return
+        return ANSWER_ONCE
     calls = _calls(_transcript(host))
     answered = [call for call in calls if call.answers is not None and _asked(call, text) is not None]
     if not answered:
@@ -227,105 +240,197 @@ def check_transcript(host: Host, text: str) -> None:
     answer = (newest.answers or {}).get(text)
     if answer is None:
         raise Refused("the transcript records no answer for this question", "APPROVAL=invalid")
-    if answer not in (ANSWER_ONCE, ANSWER_SESSION):
+    if answer not in _APPROVALS:
         raise Refused(f"the user answered {answer!r}", "APPROVAL=declined")
     if newest.doubtful:
         raise Refused(
             "a later line of the session transcript cannot be read and may hold a newer answer", "APPROVAL=invalid"
         )
+    return answer
 
 
-def _session_texts(calls: Sequence[_Call]) -> set[str]:
-    """Return the question texts whose newest well-formed answer is ``Approve agent session``; a later answer revokes,
-    and so does a later line that cannot be read and may hold one."""
-    newest: dict[str, tuple[int, str]] = {}
-    for call in calls:
-        if call.answers is None:
-            continue
+def _answers(calls: Sequence[_Call]) -> dict[str, tuple[int, str]]:
+    """Return the newest answer that counts to each question, with its line in the transcript, the oldest first.
+
+    A no counts in any form. An approval counts only for a question of the exact form, and only while no later line that
+    cannot be read may hold a newer answer.
+    """
+    found: dict[str, tuple[int, str]] = {}
+    for call in sorted(calls, key=lambda call: call.answer_order):
         for item in _questions(call):
-            text = item.get("question")
-            answer = call.answers.get(text) if isinstance(text, str) else None
-            if answer is None or call.doubtful or _call_problem(call, item) is not None:
-                continue
-            if text not in newest or call.answer_order > newest[text][0]:
-                newest[text] = (call.answer_order, answer)
-    return {text for text, (_, answer) in newest.items() if answer == ANSWER_SESSION}
+            text = str(item.get("question"))
+            answer = (call.answers or {}).get(text)
+            unfit = call.doubtful or _call_problem(call, item) is not None
+            if answer is not None and not (unfit and answer in _APPROVALS):
+                found.pop(text, None)
+                found[text] = (call.answer_order, answer)
+    return found
+
+
+def _declined_at(answers: Mapping[str, tuple[int, str]], scope: Scope) -> int:
+    """Return the line of the user's no when that is the newest answer about this run of this checkout, else -1."""
+    about = [
+        answer
+        for text, answer in answers.items()
+        if (named := _named_request(text)) and named["run"] == scope.run and _shown_repo(scope) in text
+    ]
+    order, value = about[-1] if about else (-1, ANSWER_ONCE)
+    return -1 if value in _APPROVALS else order
 
 
 def _fits_grant(grant: Request, ask: Request) -> bool:
     """Return whether a later request asks for nothing the granting request did not show.
 
-    Same run, repository and hardware; limits no larger; the same or a narrower upload (an upload of uncommitted changes
-    needs a grant that showed it, includes and the env file must already be in the grant). Program scope entries, names
-    that look secret and env keys too short to redact must be among those the granting question showed or counted.
-    Commands may differ: that is what a session grant is for.
+    The same run unless the granting question named every run (repository and hardware match already); limits no larger;
+    the same or a narrower upload (an upload of uncommitted changes needs a grant that showed it, includes must already
+    be in the grant). A grant that showed one commit covers that commit only; one that showed committed files covers any
+    commit. Program scope entries and names that look secret must be among those the granting question showed or
+    counted. Commands may differ: that is what a session grant is for.
     """
     g, a = grant.scope, ask.scope
     gl, al = g.limits, a.limits
     return (
-        (a.run, a.repo, a.hw) == (g.run, g.repo, g.hw)
+        (a.run == g.run or grant.shown.all_runs)
         and (gl.max_units is None or (al.max_units is not None and al.max_units <= gl.max_units))
         and al.max_runtime_minutes <= gl.max_runtime_minutes
         and (gl.keep_runtime or not al.keep_runtime)
-        and (a.env_file is None or a.env_file == g.env_file)
-        and set(a.short_env_keys) <= set(g.short_env_keys)
         and set(a.includes) <= set(g.includes)
         and set(a.patterns) <= set(g.patterns)
         and set(_secret_like((*a.paths, *a.patterns))) <= set(_secret_like((*g.paths, *g.patterns)))
         and a.byte_cap <= g.byte_cap
         and (grant.shown.worktree or not ask.shown.worktree)
+        and grant.shown.commit in (None, ask.shown.commit)
     )
 
 
-def _within_total(ctx: Ctx, state: StateFile, grant: Request, ask: Request) -> bool:
-    """Return whether the run's spend before ``ask`` plus ``ask``'s own limits stays inside the grant's limits.
-
-    The grant caps the run's total, not each request: what earlier requests of this run used counts, and ``ask`` may
-    only spend what is left. Unreadable allocation time counts as spent, as it does for every other limit.
-    """
-    used = spend(ctx, state, ctx.host.clock())
-    if used.runtime_unknown:
-        return False
-    before_ms = used.run_runtime_ms - used.runtime_ms
-    if before_ms + ask.scope.limits.max_runtime_minutes * 60_000 > grant.scope.limits.max_runtime_minutes * 60_000:
-        return False
-    cap = grant.scope.limits.max_units
-    if cap is None:
-        return True
-    before_units = used.run_units - (used.units or Decimal(0))
-    return before_units + Decimal(str(ask.scope.limits.max_units)) <= Decimal(str(cap))
+def _has_share(record: Entry, grant: Request, request: Request) -> bool:
+    """Return whether an allocation record holds the share a request takes from a session approval."""
+    return (grant.digest, request.digest) in [(share.grant, share.request) for share in record.shares]
 
 
-def session_covers(ctx: Ctx, state: StateFile, request: Request) -> bool:
-    """Return whether an earlier ``Approve agent session`` of this run covers ``request``; Codex has no session grant.
+def _covered(ctx: Ctx, request: Request, record: Entry) -> Request | None:
+    """Return the request with the session approvals it counts in, or None when no ``Approve agent session`` covers it.
 
-    The grant is read from the session transcript like every approval: the question the user answered must match a
-    request file of this run, written no later than ``request``, byte for byte.
+    Codex has no session approval. The question the user answered must match a request file of this checkout, written no
+    later than ``request``, byte for byte. A no about this run name ends every older approval for it. The newest one for
+    every run name says that all later runs stay within its limits, so the request counts in that one too when an older
+    one covers it. An approval the held ``record`` already has this request's share of goes on.
     """
     if _in_codex(ctx.host.environ):
-        return False
+        return None
     try:
-        texts = _session_texts(_calls(_transcript(ctx.host)))
+        answers = _answers(_calls(_transcript(ctx.host)))
     except Refused:
-        return False
-    if not texts:
-        return False
-    run_dir = ctx.run_dir(request.scope.run)
-    for number in sorted((n for n in _request_numbers(run_dir) if n < request.number), reverse=True):
-        try:
-            grant = Request.from_json(_read_json(run_dir / f"request-{number}.json"), f"request-{number}.json")
-            granted = render_question(grant) in texts
-        except Refused:
-            continue
-        if granted and _fits_grant(grant, request) and _within_total(ctx, state, grant, request):
-            return True
-    return False
+        return None
+    earlier = [
+        (grant, order)
+        for text, (order, value) in answers.items()
+        if value == ANSWER_SESSION
+        and (grant := _asked_request(ctx, text)) is not None
+        and grant.created_at <= request.created_at
+        and (grant.scope.repo, grant.scope.hw) == (request.scope.repo, request.scope.hw)
+    ]
+    earlier.sort(key=lambda item: (_has_share(record, item[0], request), item[0].created_at, item[0].digest))
+    declined = _declined_at(answers, request.scope)
+    cap = cover = None
+    for grant, order in earlier:
+        if grant.shown.all_runs:
+            cap = grant
+        if order > declined and _fits_grant(grant, request):
+            cover = grant
+    if cover is None:
+        return None
+    return dataclasses.replace(request, approvals=(cover,) if cap in (None, cover) else (cap, cover))
+
+
+def _held_record(ctx: Ctx, state: StateFile) -> Entry:
+    """Return the record of what the run holds, or of an attempt that may have left something; else a nameless one."""
+    name = state.block.runtime.name if state.block.runtime is not None else None
+    held = [entry for entry in _own_records(ctx, state, name)[0] if entry.ended_at is None]
+    return max(held, key=lambda entry: entry.created_at, default=Entry("", EntryState.OPEN.value, [], "", math.inf, ""))
+
+
+def _claim(ctx: Ctx, state: StateFile, request: Request, record: Entry) -> Request:
+    """Take the request's share of its session approvals on what the run holds; without a holding, only look.
+
+    A share already on record keeps its room until the release, so nothing another run does stops running work. Two runs
+    can ask at the same moment, each holding only its own run lock, so the total is computed once more after the write:
+    the call that writes second finds the other share and takes its own back. ``up`` does the same (``lost_room``). The
+    share names the request only after that second look, so when this call dies before it, the next one looks again.
+    """
+    if _has_share(record, request.approvals[-1], request):
+        return request
+    now = ctx.host.clock()
+    found = room(ctx, state, request, record, now)
+    if found.fits and record.name:
+        claimed = with_shares(ctx, state, request, record, now)
+        unsettled = dataclasses.replace(
+            claimed,
+            shares=[
+                dataclasses.replace(share, request="") if share.request == request.digest else share
+                for share in claimed.shares
+            ],
+        )
+        _save_if_current(ctx, record, unsettled)
+        found = room(ctx, state, request, record, now)
+        _save_if_current(ctx, unsettled, claimed if found.fits else record)
+    if not found.fits:
+        raise _no_room(ctx, request, found)
+    return request
+
+
+def _room_lines(found: Room) -> list[str]:
+    """Say what the session approvals have left for a request that does not fit, or which record hides it."""
+    if found.unread:
+        paths = ", ".join(visible_name(f".temp/colab/{path}") for path in found.unread)
+        why = "so what the session approval has left is unknown; Approve once works without it"
+        return [f"WARN={paths} cannot be read, {why}, unless it is this run's own record or names no run"]
+    minutes, units = max(0, found.left.runtime_ms) // 60_000, max(Decimal(0), found.left.units)
+    if found.left.held_ms and not (minutes and units):
+        return ["SESSION_LEFT=0 min; the runtimes still held take all of it"]
+    if units.is_infinite():
+        return [f"SESSION_LEFT={minutes} min"]
+    return [f"SESSION_LEFT={minutes} min, {_show_units(float(units.quantize(Decimal('0.01'), ROUND_FLOOR)))} units"]
 
 
 def covered_lines(ctx: Ctx, state: StateFile, request: Request) -> list[str]:
     """Return ``APPROVAL=session`` when an earlier ``Approve agent session`` covers the request, so no question is
-    asked."""
-    return ["APPROVAL=session"] if session_covers(ctx, state, request) else []
+    asked, or what is left of one that covers everything but the limits."""
+    record = _held_record(ctx, state)
+    covered = _covered(ctx, request, record)
+    if covered is None:
+        return []
+    found = room(ctx, state, covered, record, ctx.host.clock())
+    return ["APPROVAL=session"] if found.fits else _room_lines(found)
+
+
+#: Why a request without room is refused, by the ``APPROVAL=`` value that chooses the next action.
+_NO_ROOM = {
+    "missing": "this question has no answer, and an earlier session approval has no room left for the request",
+    "changed": "other runs used part of this session approval; run request again with limits that fit what is left",
+    "invalid": "what other runs used of this session approval cannot be read; ask the same question again",
+}
+
+
+def _ask_lines(ctx: Ctx, request: Request) -> list[str]:
+    """Write the question with the text the gate checks, also after an upgrade, and say how to ask it."""
+    _write_text(_question_path(ctx, request), render_question(request))
+    return _request_lines(ctx, request)
+
+
+def _no_room(ctx: Ctx, request: Request, found: Room) -> Refused:
+    """Build the refusal of a request that does not fit its session approvals."""
+    answered = request.approvals[-1].digest == request.digest
+    value = "missing" if not answered else "invalid" if found.unread else "changed"
+    return Refused(_NO_ROOM[value], f"APPROVAL={value}", *_ask_lines(ctx, request), *_room_lines(found))
+
+
+def lost_room(ctx: Ctx, state: StateFile, request: Request, record: Entry) -> Refused | None:
+    """Return the refusal of a start that no longer fits now that its record is written, or None to go on."""
+    if not request.approvals:
+        return None
+    found = room(ctx, state, request, record, record.created_at)
+    return None if found.fits else _no_room(ctx, request, found)
 
 
 def _gate(ctx: Ctx, state: StateFile) -> Request:
@@ -341,14 +446,15 @@ def _gate(ctx: Ctx, state: StateFile) -> Request:
     if request.scope.repo != ctx.root.as_posix():
         raise Refused("the request names another repository", "APPROVAL=changed", *_request_lines(ctx, request))
     _require_recorded(state, request, file_number)
-    question = render_question(request)
+    record = _held_record(ctx, state)
     try:
-        check_transcript(ctx.host, question)
+        answer = check_transcript(ctx.host, render_question(request))
     except Refused as error:
-        if "APPROVAL=missing" in error.lines and session_covers(ctx, state, request):
-            return request
-        if "APPROVAL=missing" in error.lines or "APPROVAL=invalid" in error.lines:
-            # The next question must use the same text the gate checks, including after an upgrade.
-            _write_text(_question_path(ctx, request), question)
-        raise Refused(error.message, *error.lines, *_request_lines(ctx, request)) from error
+        covered = _covered(ctx, request, record) if "APPROVAL=missing" in error.lines else None
+        if covered is not None:
+            return _claim(ctx, state, covered, record)
+        asks = {"APPROVAL=missing", "APPROVAL=invalid"}.intersection(error.lines)
+        raise Refused(error.message, *error.lines, *(_ask_lines if asks else _request_lines)(ctx, request)) from error
+    if answer == ANSWER_SESSION:
+        return _claim(ctx, state, dataclasses.replace(request, approvals=(request,)), record)
     return request

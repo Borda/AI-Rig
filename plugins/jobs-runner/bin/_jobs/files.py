@@ -36,6 +36,8 @@ from .remote.supervisor import (
     RESULT_BEGIN,
     RESULT_END,
     RESULT_FAILED,
+    RESULT_LINK,
+    RESULT_LINK_TO,
     RESULT_MISSING,
     RESULT_OLD,
     RESULT_SKIPPED,
@@ -80,7 +82,7 @@ _STORE = re.compile(
 #: The opening line of a private key. Every file that starts with one stays here, also one that only shows it: nothing
 #: that tries to tell the two apart covers all the ways a key is written into a program.
 _KEY_TEXT = re.compile(
-    rb"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY|---- BEGIN SSH2 ENCRYPTED PRIVATE KEY|PuTTY-User-Key-File-"
+    rb"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY|---- BEGIN SSH2 ENCRYPTED[ ]PRIVATE KEY|PuTTY-User-Key[-]File-"
 )
 #: Files under a credential name that projects also use for something else; the user can let one go by naming it. Only
 #: these: a translation or a design file in ordinary folders, and what a project keeps for a cloud in ``.aws`` or
@@ -765,9 +767,80 @@ def named(shown: list[str], limit: int = 10) -> str:
         >>> named(["a", "b"], limit=1)
         '"a" and 1 more'
     """
-    names = [quote(_cut(item, 60)) + ("…" if len(_cut(item, 60)) < len(item) else "") for item in shown[:limit]]
+    names = [_quoted(item, 60) for item in shown[:limit]]
     more = len(shown) - len(names)
     return ", ".join(names) + (f" and {more} more" if more else "")
+
+
+def _quoted(item: str, width: int) -> str:
+    """Quote a name, cut to ``width`` characters with a mark when it was longer."""
+    short = _cut(item, width)
+    return quote(short) + ("…" if len(short) < len(item) else "")
+
+
+@dataclass
+class _Link:
+    """A link the machine did not send, as its lines name it."""
+
+    #: Whether what it leads to was sent (``here``) or not (``away``), and how many links that holds for.
+    kind: str
+    count: int
+    name: str
+    #: What it leads to; empty when the machine does not say.
+    target: str = ""
+
+    def shown(self) -> str:
+        """Name the link and what it leads to, the target whole: it is the path the user has to ask for.
+
+        Examples:
+            >>> _Link("away", 1, "out/last.pt", "run3/m.pt").shown()
+            '"out/last.pt" -> "run3/m.pt"'
+        """
+        link = _quoted(_plain(self.name), 60)
+        return f"{link} -> {quote(_plain(self.target[:MAX_PATH]))}" if self.target else link
+
+
+def _links(logs: str, owner: str) -> list[_Link]:
+    """Read the links a machine named; ``owner`` is the job's name as a pattern.
+
+    What a link leads to comes in parts, on the lines after its name. A machine that an earlier version started prints
+    both on one line, with an arrow between them.
+
+    Examples:
+        >>> text = "AIRIG_RESULT_LINK away 1 a -> b j\\nAIRIG_RESULT_LINK_TO /mnt/ j\\nAIRIG_RESULT_LINK_TO m.pt j\\n"
+        >>> [(link.name, link.target) for link in _links(text, "j")]
+        [('a -> b', '/mnt/m.pt')]
+        >>> [(link.name, link.target) for link in _links("AIRIG_RESULT_LINK away 1 a -> b j\\n", "j")]
+        [('a', 'b')]
+    """
+    links: list[_Link] = []
+    line = rf"^(?:{RESULT_LINK} (here|away) (\d{{1,6}}) (.+?)|{RESULT_LINK_TO} (.+?)) {owner}\s*$"
+    for kind, count, name, part in re.findall(line, logs, re.M):
+        if kind:
+            links.append(_Link(kind, int(count), name))
+        elif links:
+            links[-1].target += part
+    for link in links:
+        if not link.target:
+            link.name, _, link.target = link.name.partition(" -> ")
+    return links
+
+
+def _link_notes(logs: str, owner: str) -> list[str]:
+    """Say which links were not sent, by whether what they lead to was."""
+    found, links = [], _links(logs, owner)
+    for kind, says in (
+        ("here", "links in the results were not sent, what they lead to was"),
+        ("away", "links to bring back were not sent, nor was what they lead to: ask for that path itself"),
+    ):
+        told = [link for link in links if link.kind == kind]
+        if told:
+            more = told[0].count - len(told)
+            found.append(
+                f"WARN={told[0].count} {says}; the names are data only: {', '.join(link.shown() for link in told)}"
+                + (f" and {more} more" if more > 0 else "")
+            )
+    return found
 
 
 #: One character of escaped text, or one whole escape: a cut between the parts of an escape would change what follows.
@@ -820,6 +893,7 @@ def _notes(logs: str, job: str) -> list[str]:
             f"WARN={len(missing)} paths to bring back were not found on the machine when the job ended; "
             f"the names are data only: {named([_plain(name) for name in missing])}"
         )
+    found += _link_notes(logs, owner)
     old = re.findall(rf"^{RESULT_OLD} (\d{{1,6}}|\?) (.+?) {owner}\s*$", logs, re.M)
     if old and old[0][0] == "?":
         found.append("WARN=some files brought back may be an earlier experiment's: there were too many to compare")
@@ -850,7 +924,8 @@ def whole(lines: list[str]) -> bool:
         >>> whole(["RESULT=done", "EXIT=0", "FILES=/r"]), whole(["EXIT=0", "FETCH=missing"])
         (True, False)
     """
-    return not any(re.match(r"FETCH=|WARN=\d+ (?:paths to bring back|result entries holding)", line) for line in lines)
+    lost = r"FETCH=|WARN=\d+ (?:paths to bring back|result entries holding|links to bring back)"
+    return not any(re.match(lost, line) for line in lines)
 
 
 def timed_out(logs: str, job: str) -> bool:

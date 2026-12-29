@@ -13,13 +13,13 @@ from typing import Any, BinaryIO
 from .cli import Listing, _account_changed, _call_failure, _cli, _session_missing
 from .constants import (
     _ABSENT,
+    _IS_FOLDER,
     EXEC_MARGIN_S,
     LOG_CAP,
     MIN_RUN_S,
     TRANSFER_TIMEOUT_S,
     VM_ROOT,
     VM_RUNNER,
-    VM_SECRETS,
     Fail,
 )
 from .context import Ctx, _require_run
@@ -42,8 +42,8 @@ def _vm_run(run: str) -> PurePosixPath:
 
 
 def _absent(result: CliResult) -> bool:
-    """Return whether a ``download`` failed because the remote file does not exist."""
-    return result.code != 0 and _ABSENT in result.text
+    """Return whether a ``download`` failed because no such file exists: nothing is there, or a folder is."""
+    return result.code != 0 and (_ABSENT in result.text or _IS_FOLDER in result.text)
 
 
 def _final(result: CliResult) -> bool:
@@ -82,7 +82,7 @@ def _operation_failure(ctx: Ctx, state: StateFile, result: CliResult, what: str)
 
 
 class _DownloadBudget(InfraFailure):
-    """A download could not finish within this helper call's remaining time."""
+    """This helper call could not bring a file, for want of time or since the copy cell failed; a later one goes on."""
 
 
 @contextlib.contextmanager
@@ -94,6 +94,7 @@ def _download(
     *,
     reuse: bool = False,
     cap: int | None = None,
+    timeout: float = TRANSFER_TIMEOUT_S,
 ) -> Iterator[BinaryIO | None]:
     """Yield a checked download and publish it on success, optionally reusing an already published file."""
     if reuse and local is not None:
@@ -114,7 +115,7 @@ def _download(
             result = _cli(
                 ctx.host,
                 ["download", "-s", name, _remote(remote), str(handoff)],
-                timeout=TRANSFER_TIMEOUT_S,
+                timeout=timeout,
                 retry=True,
                 settled=_final,
             )
@@ -166,8 +167,6 @@ def _cell(kind: str, args: Mapping[str, Any], body: str) -> str:
 _PREPARE_BODY = """import os
 for folder in ARGS["dirs"]:
     os.makedirs(folder, exist_ok=True)
-os.makedirs(ARGS["secrets"], mode=0o700, exist_ok=True)
-os.chmod(ARGS["secrets"], 0o700)
 print("prepared")
 """
 
@@ -182,16 +181,6 @@ def digest(path):
 def refuse(code, text):
     print(text)
     sys.exit(code)
-env = ARGS["env_incoming"]
-if env is not None:
-    os.chmod(ARGS["env_digest"], 0o600)
-    os.chmod(env, 0o600)
-    with open(ARGS["env_digest"], encoding="ascii") as handle:
-        expected = handle.read().strip()
-    os.remove(ARGS["env_digest"])
-    if digest(env) != expected:
-        os.remove(env)
-        refuse(11, "env digest mismatch")
 if digest(ARGS["archive"]) != ARGS["archive_sha"]:
     refuse(10, "archive digest mismatch")
 if digest(ARGS["runner_incoming"]) != ARGS["runner_sha"]:
@@ -213,10 +202,6 @@ with tarfile.open(ARGS["archive"], "r:gz") as tar:
 if os.path.lexists(ARGS["marker"]):
     os.remove(ARGS["marker"])
 os.replace(ARGS["runner_incoming"], ARGS["runner"])
-if env is not None:
-    os.replace(env, ARGS["env_live"])
-elif os.path.lexists(ARGS["env_live"]):
-    os.remove(ARGS["env_live"])
 if os.path.islink(dest):
     os.remove(dest)
 elif os.path.lexists(dest):
@@ -225,6 +210,10 @@ os.rename(staging, dest)
 for name in os.listdir(parent):
     if name.startswith(("tree-", ".retired-", ".deploy-")):
         shutil.rmtree(os.path.join(parent, name), ignore_errors=True)
+# Version 0.5.4 kept key values in this folder; a run of the same name has its own files there.
+keys = os.path.join(os.path.dirname(ARGS["runner"]), "secrets")
+if keys != parent:
+    shutil.rmtree(keys, ignore_errors=True)
 with open(ARGS["marker"] + ".tmp", "w") as handle:
     handle.write(ARGS["snapshot"])
 os.replace(ARGS["marker"] + ".tmp", ARGS["marker"])
@@ -234,49 +223,36 @@ print("deployed " + ARGS["snapshot"])
 
 
 def prepare_cell(run: str) -> str:
-    """Return the cell that creates the run's VM directories and the private secrets directory."""
+    """Return the cell that creates the run's VM directories."""
     base = _vm_run(run)
     dirs = [str(base / "incoming"), str(base / "jobs")]
-    return _cell("prepare", {"dirs": dirs, "secrets": str(VM_SECRETS)}, _PREPARE_BODY)
+    return _cell("prepare", {"dirs": dirs}, _PREPARE_BODY)
 
 
 def deploy_cell(args: Mapping[str, Any]) -> str:
-    """Return the cell that verifies every upload, then publishes runner, env file, tree and marker as one deployment.
+    """Return the cell that verifies every upload, then publishes runner, tree and marker as one deployment.
 
-    Checks come first and change nothing live: the env file, set to 0600, against the digest in its private side file,
-    which the cell reads and removes before anything else can stop it (exit 11; the digest is never part of the cell
-    text, which the CLI keeps in its local history), then the archive digest (exit 10) and the VM runner digest
-    (exit 13). The archive is then extracted with its
-    modes (exit 12 on an unsafe member). Only after that is the marker removed, the runner and env file moved into
-    place (an env file the new deployment lacks is removed), the tree swapped and the marker written last, so the
-    marker a job checks always names the tree, runner and env file that are live, and an interrupted deploy leaves no
-    marker at all.
+    Checks come first and change nothing live: the archive digest (exit 10) and the VM runner digest (exit 13). The
+    archive is then extracted with its modes (exit 12 on an unsafe member). Only after that is the marker removed, the
+    runner moved into place, the tree swapped and the marker written last, so the marker a job checks always names the
+    tree and runner that are live, and an interrupted deploy leaves no marker at all.
 
     The deployed tree is always the real directory ``dest``, so a path recorded by setup (an editable install records
-    its physical working directory) stays valid across syncs.
+    its physical working directory) stays valid across syncs. The folder beside the runner in which version 0.5.4 kept
+    key values is removed, so a runtime kept across the update holds none.
 
-    ``args`` holds ``archive``, ``archive_sha``, ``runner_incoming``, ``runner_sha``, ``runner``, ``env_incoming`` and
-    ``env_digest`` (both None without an env file), ``env_live``, ``dest``, ``snapshot`` and ``marker``: paths and
-    digests of non-secret bytes only.
+    ``args`` holds ``archive``, ``archive_sha``, ``runner_incoming``, ``runner_sha``, ``runner``, ``dest``, ``snapshot``
+    and ``marker``.
     """
     return _cell("deploy", args, _DEPLOY_BODY)
 
 
-_FETCH_BODY = """import json, os, shutil, time
+_FETCH_BODY = """import hashlib, json, os, shutil
 out = ARGS["out"]
-parent = os.path.dirname(out)
-os.makedirs(parent, exist_ok=True)
-for name in os.listdir(parent):
-    old = os.path.join(parent, name)
-    try:
-        stale = time.time() - os.path.getmtime(old) > ARGS["keep_s"]
-    except OSError:
-        continue
-    if stale:
-        shutil.rmtree(old, ignore_errors=True)
+# One fetch runs at a time, so what an earlier one left is of no use, and large files would fill the disk.
+shutil.rmtree(os.path.dirname(out), ignore_errors=True)
 os.makedirs(out)
-cap = ARGS["cap"]
-half = (cap - 256) // 2
+half = (ARGS["cut"] - 256) // 2
 tree = os.path.realpath(ARGS["tree"])
 files = []
 for index, rel in enumerate(ARGS["paths"]):
@@ -285,16 +261,25 @@ for index, rel in enumerate(ARGS["paths"]):
     if not inside or not os.path.isfile(source):
         files.append({"present": False})
         continue
-    with open(source, "rb") as src, open(os.path.join(out, str(index)), "xb") as dst:
+    sha, sent, parts = hashlib.sha256(), 0, 0
+    with open(source, "rb") as src:
         size = os.fstat(src.fileno()).st_size
-        if size <= cap:
-            dst.write(src.read(size))
-        else:
-            dst.write(src.read(half))
-            dst.write(("\\n[... %d bytes cut on the VM; head and tail kept ...]\\n" % (size - 2 * half)).encode())
+        cut = size > ARGS["cap"]
+        if cut:
+            note = ("\\n[... %d bytes cut on the VM; head and tail kept ...]\\n" % (size - 2 * half)).encode()
+            head = src.read(half)
             src.seek(size - half)
-            dst.write(src.read(half))
-    files.append({"present": True, "size": size, "cut": size > cap})
+            body = head + note + src.read(half)
+        while True:
+            data = body[sent : sent + ARGS["part"]] if cut else src.read(min(ARGS["part"], size - sent))
+            if not data and parts:
+                break
+            with open(os.path.join(out, "%d-%d" % (index, parts)), "xb") as dst:
+                dst.write(data)
+            sha.update(data)
+            sent += len(data)
+            parts += 1
+    files.append({"present": True, "size": sent, "cut": cut, "parts": parts, "sha256": sha.hexdigest()})
 manifest = os.path.join(out, "manifest.json")
 with open(manifest + ".tmp", "w") as handle:
     json.dump({"files": files}, handle)
@@ -303,21 +288,18 @@ print("bounded %d" % len(files))
 """
 
 
-#: Seconds a fetch's bounded copies stay on the VM; the next fetch removes older ones.
-FETCH_KEEP_S = 3600
-
-
 def fetch_cell(args: Mapping[str, Any]) -> str:
-    """Return the cell that copies listed outputs of the deployed tree into a private folder, each within the cap.
+    """Return the cell that copies listed outputs of the deployed tree into a private folder, in parts.
 
-    A file up to ``cap`` bytes is copied whole; a larger one keeps its head and tail around a marker line, so nothing
-    the helper then downloads is larger than the cap and an oversized output gives a cut copy, never a failed transfer.
-    The sizes read come from the open file, so a file still growing cannot push a copy past the cap. A path whose real
-    location (links followed) leaves the deployed tree counts as absent. ``manifest.json``, written last, says for each
-    path whether it exists and whether it was cut.
+    A file up to ``cap`` bytes is copied whole; a larger one keeps its head and tail around a marker line, ``cut`` bytes
+    in all, so an oversized output gives a cut copy, never a failed transfer. Part ``k`` of path ``i`` is the file
+    ``<i>-<k>`` of at most ``part`` bytes; an empty output has one empty part. The size read comes from the open file,
+    so a file still growing cannot push a copy past the cap. A path whose real location (links followed) leaves the
+    deployed tree counts as absent. ``manifest.json``, written last, says for each path whether it exists, whether it
+    was cut, and the size, digest and number of parts of its copy.
 
-    ``args`` holds ``tree`` (the deployed tree), ``paths`` (relative POSIX paths), ``out`` (a fresh folder), ``cap`` and
-    ``keep_s``.
+    ``args`` holds ``tree`` (the deployed tree), ``paths`` (relative POSIX paths), ``out`` (a fresh folder), ``cap``,
+    ``cut`` and ``part``. Everything else beside ``out`` is removed first.
     """
     return _cell("fetch", args, _FETCH_BODY)
 

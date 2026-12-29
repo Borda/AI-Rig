@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import errno
-import hashlib
 import json
 import os
 import platform
@@ -25,6 +25,7 @@ from _colab import job as colab_job
 from _colab import pack as colab_pack
 from _colab import records as colab_records
 from _colab import sync as colab_sync
+from _colab.errors import InfraFailure
 from _colab_env import _keeps_exec_bits, _symlinks_supported
 from _colab_fakes import (
     GUARD_CMD,
@@ -34,12 +35,14 @@ from _colab_fakes import (
     Harness,
     Killed,
     Outcome,
+    break_fetch_cell,
     busy_kernel,
     deliver,
     deploy_end_unseen,
     git,
     other_live_call,
     record_handlers,
+    rewrite_notebooks,
 )
 
 _SYMLINKS = pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
@@ -200,84 +203,6 @@ class TestSync:
         assert (synced.code, outstanding) == (0, None)
         assert (fresh.code, fresh.value("JOB") != killed.value("JOB")) == (0, True)
 
-    @pytest.mark.parametrize(
-        "data", [pytest.param(b"TOKEN=abcdefghijkl\n", id="lf"), pytest.param(b"TOKEN=abcdefghijkl\r\n", id="crlf")]
-    )
-    def test_env_file_uploaded_to_private_path(self, harness: Harness, data: bytes) -> None:
-        """The env file goes to the secrets directory on the VM, never into the deployed tree or a command."""
-        (harness.repo / ".env.colab").write_bytes(data)
-        harness.ready("--env-file", ".env.colab")
-        assert harness.fake.remote["/content/airig/secrets/demo.env"] == data
-        assert "abcdefghijkl" not in harness.fake.argv_text()
-
-    def test_failed_deploy_keeps_previous_env_file(self, harness: Harness) -> None:
-        """A sync whose deploy cell fails leaves the runtime's live env file as the last complete deployment had it.
-
-        The marker a job checks must name the tree and the env file that are live, so new credentials never pair with
-        old code.
-        """
-        env = harness.repo / ".env.colab"
-        env.write_text("TOKEN=first-value-1234\n", encoding="utf-8", newline="\n")
-        harness.ready("--env-file", ".env.colab")
-        env.write_text("TOKEN=second-value-123\n", encoding="utf-8", newline="\n")
-        harness.fake.deploy_exit = 10
-        outcome = harness.call("sync")
-        assert outcome.code == colab_run.Exit.INFRA, outcome.text
-        assert harness.fake.remote["/content/airig/secrets/demo.env"] == b"TOKEN=first-value-1234\n"
-
-    def test_deploy_cell_holds_no_env_digest(self, harness: Harness) -> None:
-        """The deploy cell names only paths; the env file's digest travels in a private side file the cell removes.
-
-        Cell text is kept in the CLI's local history, and a digest of a short secrets file can be brute-forced.
-        """
-        data = b"TOKEN=abcdefghijkl\n"
-        (harness.repo / ".env.colab").write_bytes(data)
-        harness.ready("--env-file", ".env.colab")
-        assert harness.call("job", "--kind", "metric", "--command", METRIC_CMD).code == 0
-        cells = harness.repo / ".temp/colab/demo/cells"
-        assert sorted(path.name.split("-")[0] for path in cells.glob("*.py")) == ["deploy.py", "job", "prepare.py"]
-        assert all(b"abcdefghijkl" not in path.read_bytes() for path in cells.glob("*.py"))
-        cell = (cells / "deploy.py").read_text(encoding="utf-8")
-        assert hashlib.sha256(data).hexdigest() not in cell
-        assert "/content/airig/secrets/demo.env.sha256" in cell
-        assert "/content/airig/secrets/demo.env.sha256" not in harness.fake.remote
-
-    def test_utf8_bom_env_file_uses_runner_rules(self, harness: Harness) -> None:
-        """A BOM before the first key is accepted and the env bytes reach the runner intact."""
-        data = b"\xef\xbb\xbfTOKEN=abcdefghijkl\r\n"
-        (harness.repo / ".env.colab").write_bytes(data)
-        harness.ready("--env-file", ".env.colab")
-
-        assert harness.fake.remote["/content/airig/secrets/demo.env"] == data
-        assert colab_vm_runner.read_env_file(harness.repo / ".env.colab") == {"TOKEN": "abcdefghijkl"}
-
-    def test_env_replacement_does_not_hide_include_hardlink(
-        self, harness: Harness, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Replacing the env path after the include read cannot publish the old secrets as a tree file."""
-        source = harness.repo / ".env.colab"
-        source.write_bytes(b"TOKEN=old-secret-value\n")
-        alias = harness.repo / "inputs" / "config"
-        alias.parent.mkdir()
-        os.link(source, alias)
-        replacement = harness.repo / ".env.next"
-        replacement.write_bytes(b"TOKEN=new-secret-value\n")
-        read = colab_run.read_contained
-
-        def read_then_replace(root: Path, path: Path, limit: int) -> tuple[bytes, os.stat_result]:
-            """Swap in the new env immediately after reading the alias to the old one."""
-            result = read(root, path, limit)
-            if path == alias:
-                replacement.replace(source)
-            return result
-
-        monkeypatch.setattr(colab_pack, "read_contained", read_then_replace)
-        outcome = harness.call("preflight", "--include", "inputs", "--env-file", ".env.colab")
-
-        assert source.read_bytes() == b"TOKEN=new-secret-value\n"
-        assert (outcome.code, outcome.value("REFUSED")) == (colab_run.Exit.REFUSED, "include")
-        assert "inputs/config" in outcome.text
-
     def test_runner_digest_mismatch_never_reported_as_setup_failure(self, harness: Harness) -> None:
         """A deploy cell that keeps refusing the uploaded VM runner fails sync as ``transport``, never as ``setup``.
 
@@ -306,36 +231,18 @@ class TestSync:
         assert harness.fake.remote["/content/airig/demo/snapshot.txt"] == (outcome.value("SNAPSHOT") or "").encode()
         assert len([call for call in harness.fake.commands("exec") if call[4].endswith("deploy.py")]) == 2
 
-    def test_env_value_turned_short_writes_new_request(self, harness: Harness) -> None:
-        """An env value that became too short to redact needs a new answer whose question names its key."""
-        env = harness.repo / ".env.colab"
-        env.write_text("TOKEN=abcdefghijkl\n", encoding="utf-8", newline="\n")
-        harness.ready("--env-file", ".env.colab")
-        env.write_text("TOKEN=abc\n", encoding="utf-8", newline="\n")
-        outcome = harness.call("sync")
-        assert (outcome.code, outcome.value("APPROVAL")) == (colab_run.Exit.REFUSED, "needed")
-        assert Path(outcome.value("QUESTION") or "").is_file()
-        assert outcome.values("NEXT") == ["ask"]
-        assert "too short to redact: TOKEN" in harness.question_line("Env file:")
+    def test_dotenv_put_into_approved_include_is_never_sent(self, harness: Harness) -> None:
+        """A folder approved without an env file does not carry one that appears in it later."""
+        inputs = harness.repo / "inputs"
+        inputs.mkdir()
+        (inputs / "data.txt").write_bytes(b"rows\n")
+        harness.ready("--include", "inputs")
+        (inputs / ".env").write_bytes(b"TOKEN=abcdefghijkl\n")
 
-    def test_include_covering_env_file_refused(self, harness: Harness) -> None:
-        """An include directory holding the env file is refused, so the secrets never travel in the archive."""
-        folder = harness.repo / ".temp" / "colab" / "demo" / "sec"
-        folder.mkdir(parents=True)
-        (folder / "local.env").write_text("TOKEN=abcdefghijkl\n", encoding="utf-8")
-        (folder / "tool.py").write_text("print(1)\n", encoding="utf-8")
-        outcome = harness.call(
-            "request",
-            "--run",
-            "demo",
-            "--hw",
-            "T4",
-            "--include",
-            ".temp/colab/demo/sec",
-            "--env-file",
-            ".temp/colab/demo/sec/local.env",
-        )
-        assert (outcome.code, outcome.value("REFUSED")) == (colab_run.Exit.REFUSED, "include")
+        outcome = harness.call("sync")
+
+        assert (outcome.code, outcome.value("REFUSED")) == (colab_run.Exit.REFUSED, "include"), outcome.text
+        assert not any(path.endswith("/.env") for path in harness.fake.remote)
 
     def test_file_include_replaced_by_directory_writes_new_request(self, harness: Harness) -> None:
         """An approved file include covers that one file; a directory put in its place needs a new answer."""
@@ -388,7 +295,7 @@ class TestSync:
     def test_include_link_to_ignored_secret_refused(self, harness: Harness) -> None:
         """A link inside an approved include directory never deploys another in-repository file under its name.
 
-        An ignored secret file aliased into an include would reach the VM tree outside the secrets channel.
+        An ignored secret file aliased into an include would otherwise be uploaded under an approved name.
         """
         (harness.repo / ".env.colab").write_text("TOKEN=supersecretvalue\n", encoding="utf-8")
         folder = harness.repo / ".temp" / "colab" / "demo" / "harness"
@@ -406,12 +313,11 @@ class TestSync:
         """Upload staging creates fresh private files, so a link planted in the staging directory is never followed."""
         victim = tmp_path / "victim.txt"
         victim.write_text("keep", encoding="utf-8")
-        (harness.repo / ".env.colab").write_text("TOKEN=abcdefghijkl\n", encoding="utf-8")
-        harness.approve("--env-file", ".env.colab")
+        harness.approve()
         harness.call("up")
         staging = harness.repo / ".temp" / "colab" / "demo" / "staging"
         staging.mkdir(parents=True, exist_ok=True)
-        (staging / "env").symlink_to(victim)
+        (staging / "colab_vm_runner.py").symlink_to(victim)
         harness.call("sync")
         assert victim.read_text(encoding="utf-8") == "keep"
 
@@ -496,16 +402,37 @@ class TestPreflight:
         git(harness.repo, "commit", "-q", "-m", "blob")
         assert "REFUSED=size" in harness.call("preflight").lines
 
-    def test_refuses_tracked_env_file(self, harness: Harness) -> None:
-        """An env file Git tracks is refused even when its name is ignored."""
-        (harness.repo / ".env.colab").write_text("TOKEN=abcdefghij\n", encoding="utf-8")
-        git(harness.repo, "add", "-f", ".env.colab")
-        assert "REFUSED=env-tracked" in harness.call("preflight", "--env-file", ".env.colab").lines
+    @pytest.mark.parametrize("mode", [pytest.param((), id="commit"), pytest.param(("--worktree",), id="worktree")])
+    @pytest.mark.parametrize(
+        ("path", "include"),
+        [
+            pytest.param(".env", ".env", id="file"),
+            pytest.param(".env.local", ".env.local", id="file-with-suffix"),
+            pytest.param("app/.ENV", "app/.ENV", id="other-letter-case"),
+            pytest.param("app/deep/.env", "app", id="inside-folder"),
+            pytest.param("app/.env.prod", "app/", id="suffix-inside-folder"),
+        ],
+    )
+    def test_refuses_include_holding_dotenv(
+        self, harness: Harness, path: str, include: str, mode: tuple[str, ...]
+    ) -> None:
+        """An include never carries an env file, named itself or lying in a folder, and no question is written."""
+        target = harness.repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"TOKEN=abcdefghijkl\n")
 
-    def test_refuses_env_file_not_ignored(self, harness: Harness) -> None:
-        """An env file Git would pick up as a new file is refused."""
-        (harness.repo / "plain.env").write_text("TOKEN=abcdefghij\n", encoding="utf-8")
-        assert "REFUSED=env-not-ignored" in harness.call("preflight", "--env-file", "plain.env").lines
+        outcome = harness.call("request", "--run", "demo", "--hw", "T4", "--include", include, *mode)
+
+        assert (outcome.code, outcome.value("REFUSED")) == (colab_run.Exit.REFUSED, "include"), outcome.text
+        assert f"include {path} is refused: the plugin sends no env files" in outcome.text
+        assert not list((harness.repo / ".temp" / "colab" / "demo").glob("question-*.txt"))
+
+    @pytest.mark.parametrize("name", [".env.example", ".env.sample", ".env.template"])
+    def test_accepts_include_holding_dotenv_template(self, harness: Harness, name: str) -> None:
+        """A template names variables without values, so a folder holding one is still an include."""
+        (harness.repo / "app").mkdir()
+        (harness.repo / "app" / name).write_bytes(b"TOKEN=\n")
+        assert harness.call("preflight", "--include", "app").value("PREFLIGHT") == "ok"
 
     def test_refuses_include_outside_repository(self, harness: Harness, tmp_path: Path) -> None:
         """An include path outside the repository is refused."""
@@ -666,73 +593,34 @@ class TestPackReads:
             locked.chmod(0o755)
         assert (outcome.code, outcome.value("REFUSED")) == (colab_run.Exit.REFUSED, "unreadable")
 
-    def test_snapshot_id_separates_env_channel_and_ignores_env_file_mode(self) -> None:
-        """A tree file can never stand for the env file, and the env file's local mode does not change the id.
-
-        The VM always sets the env file to 0600, so its local mode is not part of what is deployed.
-        """
-        data, key = b"TOKEN=abcdefghij\n", bytes(range(32))
-        as_tree = colab_run.Pack((colab_run.Member("env:.env.colab", 0o600, data),), None, "commit", None)
-        as_env = colab_run.Pack((), colab_run.Member(".env.colab", 0o600, data), "commit", None)
-        plain = colab_run.Pack((), colab_run.Member(".env.colab", 0o644, data), "commit", None)
-        executable = colab_run.Pack((), colab_run.Member(".env.colab", 0o755, data), "commit", None)
-        assert as_tree.snapshot_id() != as_env.snapshot_id(key)
-        assert plain.snapshot_id(key) == executable.snapshot_id(key)
-
     @pytest.mark.parametrize(
         "mode", [pytest.param(("--commit", "HEAD"), id="commit"), pytest.param(("--worktree",), id="worktree")]
     )
     def test_broad_include_keeps_helper_artifacts_local(self, harness: Harness, mode: tuple[str, ...]) -> None:
-        """Repeated sync includes user files beside helper artifacts without deploying the env key or state."""
+        """Repeated sync includes user files beside helper artifacts without deploying a key file or state.
+
+        An earlier version of the helper left ``env-key`` in the run directory.
+        """
         folder = harness.repo / ".temp/colab/demo"
         folder.mkdir(parents=True)
         (folder / "input.txt").write_bytes(b"input\n")
-        (harness.repo / ".env.colab").write_bytes(b"TOKEN=abcdefghij\n")
-        harness.ready("--worktree", "--include", ".temp/colab", "--env-file", ".env.colab")
-        assert (folder / "env-key").is_file()
+        (folder / "env-key").write_bytes(bytes(32))
+        harness.ready("--worktree", "--include", ".temp/colab")
         resynced = harness.call("sync", *mode)
 
         assert resynced.code == colab_run.Exit.OK, resynced.text
         tree = _tree(harness, resynced.value("SNAPSHOT") or "")
         assert sorted(path for path in tree if path.startswith(".temp/colab/")) == [".temp/colab/demo/input.txt"]
 
-    @pytest.mark.parametrize("option", ["--include", "--env-file"])
-    def test_explicit_helper_key_refused(self, harness: Harness, option: str) -> None:
-        """A caller cannot name a local helper artifact as either an include or a separate env upload."""
+    def test_explicit_helper_key_refused(self, harness: Harness) -> None:
+        """A caller cannot name a local helper artifact as an include."""
         key = harness.repo / ".temp/colab/demo/env-key"
         key.parent.mkdir(parents=True)
         key.write_bytes(b"TOKEN=abcdefghij\n")
 
-        outcome = harness.call("preflight", option, key.relative_to(harness.repo).as_posix())
+        outcome = harness.call("preflight", "--include", key.relative_to(harness.repo).as_posix())
 
         assert (outcome.code, outcome.value("REFUSED")) == (colab_run.Exit.REFUSED, "local-artifact")
-
-    def test_env_file_guess_never_reproduces_snapshot_id(self, harness: Harness) -> None:
-        """The public snapshot id lets nobody test a guessed env file, yet still changes when the env file does.
-
-        The id sits in the deploy cell, the CLI's local history and every ``SNAPSHOT=`` line; with the tree known, an
-        unkeyed digest of the env file would confirm a guessed secret offline.
-        """
-        env = harness.repo / ".env.colab"
-        env.write_bytes(b"PASSWORD=hunter2hunter2\n")
-        harness.ready("--env-file", ".env.colab")
-        first = harness.block()["snapshot"]["id"]
-        prefix = "/content/airig/demo/repo/"
-        rows = [
-            json.dumps(
-                ["tree", path[len(prefix) :], f"{mode:o}", hashlib.sha256(harness.fake.remote[path]).hexdigest()]
-            )
-            for path, mode in harness.fake.modes.items()
-            if path.startswith(prefix)
-        ]
-        guessed = [*rows, json.dumps(["env", ".env.colab", "600", hashlib.sha256(env.read_bytes()).hexdigest()])]
-        offline = hashlib.sha256("\n".join(sorted(guessed)).encode("utf-8")).hexdigest()[:24]
-        env.write_bytes(b"PASSWORD=another-secret-1\n")
-        second = harness.call("sync").value("SNAPSHOT")
-
-        assert offline != first
-        assert second not in (None, first)
-        assert harness.fake.remote["/content/airig/demo/snapshot.txt"] == (second or "").encode()
 
 
 class TestJob:
@@ -1917,7 +1805,7 @@ class TestFetch:
 
     def test_refuses_path_leaving_tree(self, ready: Harness) -> None:
         """A fetch path with ``..`` is refused."""
-        assert ready.call("fetch", "--path", "../secrets/demo.env").code == colab_run.Exit.ERROR
+        assert ready.call("fetch", "--path", "../snapshot.txt").code == colab_run.Exit.ERROR
 
     def test_fetch_waits_on_running_job_instead_of_queueing_cell(self, ready: Harness) -> None:
         """A fetch while a job's cell runs exits 3 without running its own cell; after the job it fetches.
@@ -1961,11 +1849,328 @@ class TestFetch:
         assert (ready.repo / "train.py").read_text(encoding="utf-8") == "print('metric: 1.0')\n"
         assert list(outside.iterdir()) == []
 
-    def test_output_over_cap_cut_on_vm_before_transfer(self, ready: Harness) -> None:
-        """An output larger than the cap arrives as a cut copy made on the VM; no transfer carries more than the cap.
+    def _weights(self, ready: Harness, monkeypatch: pytest.MonkeyPatch) -> bytes:
+        """Place an output of four parts on the runtime."""
+        monkeypatch.setattr(colab_job, "FETCH_PART", 1000)
+        data = bytes(number % 251 for number in range(3500))
+        ready.fake.remote["/content/airig/demo/repo/best.pt"] = data
+        return data
 
-        A profiler trace past what the CLI can move would otherwise end as a transport failure after four tries.
-        """
+    def test_file_that_changed_between_calls_starts_anew(self, ready: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Parts of two versions are never joined, and nothing of the old one stays here."""
+        self._weights(ready, monkeypatch)
+        ready.fake.failing_downloads = {"0-2"}
+        ready.call("fetch", "--path", "best.pt")
+        ready.fake.failing_downloads = set()
+        ready.fake.remote["/content/airig/demo/repo/best.pt"] = b"new" * 900
+
+        outcome = ready.call("fetch", "--path", "best.pt")
+
+        local = Path(outcome.value("FETCHED"))
+        assert local.read_bytes() == b"new" * 900
+        assert [path.name for path in local.parent.iterdir()] == ["best.pt"]
+
+    def test_part_cut_off_while_it_was_written_is_fetched_again(
+        self, ready: Harness, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A process killed in the middle of a write leaves half a part, which no later call builds on."""
+        data = self._weights(ready, monkeypatch)
+        ready.fake.failing_downloads = {"0-2"}
+        ready.call("fetch", "--path", "best.pt")
+        ready.fake.failing_downloads = set()
+        growing = next(path for path in ready.repo.rglob("*.part"))
+        growing.write_bytes(growing.read_bytes()[:1500])
+
+        assert Path(ready.call("fetch", "--path", "best.pt").value("FETCHED")).read_bytes() == data
+
+    def test_fetch_ends_with_the_approved_minutes(self, ready: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Downloads are billed time as well."""
+        self._weights(ready, monkeypatch)
+        ready.fake.slow_downloads = {f"0-{part}": 100 for part in range(4)}
+        started = ready.clock.now
+        ready.clock.now += 120 * 60 - 250
+
+        outcome = ready.call("fetch", "--path", "best.pt")
+
+        assert outcome.value("NEXT") == "retry"
+        # The part under way at the end still arrives, and none is begun after it.
+        assert ready.clock.now < started + 120 * 60 + 100
+        assert "0-3" not in [PurePosixPath(remote).name for remote, _size in ready.fake.transfers]
+
+    def test_small_output_begun_in_the_last_seconds_arrives(self, ready: Harness) -> None:
+        """A command that ran up to its approval still hands over what it wrote."""
+        ready.fake.remote["/content/airig/demo/repo/more.json"] = b"{}"
+        ready.fake.slow_downloads = {"snapshot.txt": 2, "manifest.json": 2, "0-0": 2, "1-0": 2}
+        ready.clock.now += 120 * 60 - 3
+
+        outcome = ready.call("fetch", "--path", "train.py", "--path", "more.json")
+
+        assert outcome.code == 0, outcome.text
+        assert len(outcome.values("FETCHED")) == 2
+
+    def test_small_output_listed_after_a_large_one_arrives_at_the_end(
+        self, ready: Harness, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """What fits in the last seconds arrives, whatever its place in the list."""
+        self._weights(ready, monkeypatch)
+        ready.fake.slow_downloads = {"snapshot.txt": 2, "manifest.json": 2, "0-0": 2, "1-0": 2}
+        ready.clock.now += 120 * 60 - 3
+
+        outcome = ready.call("fetch", "--path", "best.pt", "--path", "train.py")
+
+        assert outcome.value("NEXT") == "retry"
+        assert outcome.value("FETCHED").endswith("train.py")
+
+    def test_release_removes_unfinished_downloads(self, ready: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Half a file nobody can finish does not fill the checkout, and nothing else is touched."""
+        self._weights(ready, monkeypatch)
+        ready.fake.failing_downloads = {"0-2"}
+        ready.call("fetch", "--path", "best.pt")
+        growing = next(ready.repo.rglob("*.part"))
+        own = growing.with_name("mine.part")
+        own.write_bytes(b"mine")
+
+        assert ready.call("down").lines[-1] == "RELEASE=verified"
+        assert not growing.exists()
+        assert own.read_bytes() == b"mine"
+
+    @pytest.mark.skipif(os.name == "nt", reason="Windows limits names by characters, which this name does not reach")
+    def test_long_name_in_a_wide_script_arrives(self, ready: Harness) -> None:
+        """A name the file system can hold is never made longer than it can."""
+        name = "\u6a21" * 80 + ".pt"
+        ready.fake.remote[f"/content/airig/demo/repo/{name}"] = b"weights"
+
+        outcome = ready.call("fetch", "--path", name)
+
+        assert outcome.code == 0, outcome.text
+        assert Path(outcome.value("FETCHED")).read_bytes() == b"weights"
+
+    @pytest.mark.parametrize("change", ["sync", "job"])
+    def test_new_work_voids_what_arrived_before(
+        self, ready: Harness, monkeypatch: pytest.MonkeyPatch, change: str
+    ) -> None:
+        """A file fetched before a new deployment or job is never named beside newer ones."""
+        base = "/content/airig/demo/repo/"
+        ready.fake.remote |= {f"{base}a.pt": b"old", f"{base}b.pt": b"old"}
+        ready.fake.failing_downloads = {"b.pt"}
+        monkeypatch.setattr(ready.fake, "_fetch", lambda _args: colab_run.CliResult(1, "", "kernel died\n"))
+        args = ("fetch", "--path", "a.pt", "--path", "b.pt")
+        held = [ready.call(*args) for _ in range(3)]
+        ready.fake.failing_downloads = set()
+        assert [call.value("NEXT") for call in held[:2]] == ["retry", "retry"]
+        if change == "sync":
+            assert ready.call("sync").code == 0
+        else:
+            assert ready.call("job", "--kind", "profile", "--command", PROFILE_CMD).code == 0
+        ready.fake.remote |= {f"{base}a.pt": b"new", f"{base}b.pt": b"new"}
+
+        done = [ready.call(*args) for _ in range(3)][-1]
+
+        assert [Path(path).read_bytes() for path in done.values("FETCHED")] == [b"new", b"new"]
+
+    def test_file_that_arrived_in_one_piece_is_not_downloaded_again(
+        self, ready: Harness, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Standalone ``fetch`` has no batch to remember which files are here, so two slow ones still both arrive."""
+        base = "/content/airig/demo/repo/"
+        ready.fake.remote |= {f"{base}a.pt": b"A", f"{base}b.pt": b"B"}
+        ready.fake.slow_downloads = {"a.pt": 400, "b.pt": 400}
+        monkeypatch.setattr(ready.fake, "_fetch", lambda _args: colab_run.CliResult(1, "", "kernel died\n"))
+        args = ("fetch", "--path", "a.pt", "--path", "b.pt")
+
+        calls = [ready.call(*args) for _ in range(4)]
+
+        assert calls[-1].code == 0, calls[-1].text
+        assert [Path(path).read_bytes() for path in calls[-1].values("FETCHED")] == [b"A", b"B"]
+        assert sum(call[3].endswith("/a.pt") for call in ready.fake.commands("download")) == 1
+
+    def test_exact_file_stays_when_the_cell_fails_later(self, ready: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+        """What came in parts is not downloaded again in one piece, which costs billed time and the exact bytes."""
+        base = "/content/airig/demo/repo/"
+        ready.fake.remote |= {f"{base}{name}": name.encode() for name in ("out.ipynb", "a.pt", "b.pt")}
+        ready.fake.slow_downloads = {"a.pt": 400, "b.pt": 400}
+        rewrite_notebooks(ready, monkeypatch)
+        args = ("fetch", "--path", "out.ipynb", "--path", "a.pt", "--path", "b.pt")
+        ready.call(*args)
+        break_fetch_cell(ready, monkeypatch)
+
+        calls = [ready.call(*args) for _ in range(3)]
+
+        assert calls[-1].code == 0, calls[-1].text
+        assert [Path(path).read_bytes() for path in calls[-1].values("FETCHED")] == [b"out.ipynb", b"a.pt", b"b.pt"]
+        whole = [call[3].rsplit("/", 1)[1] for call in ready.fake.commands("download") if "/repo/" in call[3]]
+        assert whole == ["b.pt"]
+
+    def test_file_deleted_here_is_brought_again(self, ready: Harness) -> None:
+        """Having been here once is not enough for a file to be named."""
+        ready.fake.remote["/content/airig/demo/repo/more.json"] = b"{}"
+        ready.fake.failing_downloads = {"more.json"}
+        args = ("fetch", "--path", "train.py", "--path", "more.json")
+        local = Path(ready.call(*args).value("FETCHED"))
+        local.unlink()
+        ready.fake.failing_downloads = set()
+
+        again = ready.call(*args)
+
+        assert again.code == 0, again.text
+        assert local.read_text(encoding="utf-8") == "print('metric: 1.0')\n"
+
+    def test_cut_file_asks_for_another_call_beside_a_refused_one(self, ready: Harness) -> None:
+        """The rest of a large file is worth coming back for, whatever happened to the other one."""
+        ready.fake.remote["/content/airig/demo/repo/more.json"] = b"{}"
+        ready.fake.failing_downloads = {"train.py"}
+        ready.fake.slow_downloads = {"more.json": 9999}
+
+        held = ready.call("fetch", "--path", "train.py", "--path", "more.json")
+
+        assert (held.code, held.value("NEXT")) == (colab_run.Exit.RUNNING, "retry"), held.text
+
+    def test_failed_cell_shows_its_output(self, ready: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The caller is asked to come back and reads what went wrong."""
+        break_fetch_cell(ready, monkeypatch)
+
+        held = ready.call("fetch", "--path", "train.py")
+
+        assert (held.code, held.value("NEXT")) == (colab_run.Exit.RUNNING, "retry")
+        assert "RuntimeError: kernel died" in held.text
+
+    @pytest.mark.parametrize(
+        "damaged",
+        [
+            pytest.param(b"", id="empty"),
+            pytest.param(b"[]", id="list"),
+            pytest.param(b'{"failed": Infinity, "here": {}, "cut": []}', id="no-number"),
+            pytest.param(b'{"failed": 0, "here": {"train.py": ["x"]}, "cut": [[], 1]}', id="wrong-types"),
+            pytest.param(b'{"failed": 0, "here": {"train.py": "FETCHED=/etc/hosts"}, "cut": []}', id="other-file"),
+        ],
+    )
+    def test_damaged_record_only_starts_over(self, ready: Harness, damaged: bytes) -> None:
+        """No content of the record stops a fetch or is printed as a result."""
+        ready.call("fetch", "--path", "train.py")
+        (folder,) = [path for path in (ready.repo / ".temp/colab/demo/fetch").iterdir() if path.is_dir()]
+        folder.with_name(f"{folder.name}.whole").write_bytes(damaged)
+
+        outcome = ready.call("fetch", "--path", "train.py")
+
+        assert outcome.code == 0, outcome.text
+        assert Path(outcome.value("FETCHED")) == folder / "train.py"
+
+    def test_weights_past_the_log_cap_come_back_whole(self, ready: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Trained weights arrive byte for byte, in transfers no larger than a part, and leave no parts behind."""
+        data = self._weights(ready, monkeypatch)
+
+        outcome = ready.call("fetch", "--path", "best.pt")
+
+        assert outcome.code == 0, outcome.text
+        assert Path(outcome.value("FETCHED")).read_bytes() == data
+        assert [size for remote, size in ready.fake.transfers if "/outgoing/" in remote][-4:] == [1000, 1000, 1000, 500]
+        assert not list(ready.repo.rglob("*.part"))
+
+    def test_retry_goes_on_after_the_parts_that_arrived(self, ready: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A download that broke off is not started again from its first byte."""
+        data = self._weights(ready, monkeypatch)
+        ready.fake.failing_downloads = {"0-2"}
+        broken = ready.call("fetch", "--path", "best.pt")
+        ready.fake.failing_downloads = set()
+        ready.fake.transfers.clear()
+
+        outcome = ready.call("fetch", "--path", "best.pt")
+        moved = [PurePosixPath(remote).name for remote, _size in ready.fake.transfers]
+        ready.fake.transfers.clear()
+        again = ready.call("fetch", "--path", "best.pt")
+
+        assert (broken.code, broken.value("NEXT")) == (colab_run.Exit.RUNNING, "retry")
+        assert Path(outcome.value("FETCHED")).read_bytes() == data
+        assert [name for name in moved if name.startswith("0-")] == ["0-2", "0-3"]
+        assert again.value("FETCHED") == outcome.value("FETCHED")
+        assert not [remote for remote, _size in ready.fake.transfers if "/0-" in remote]
+
+    def test_call_without_time_for_all_parts_asks_to_be_repeated(
+        self, ready: Harness, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A large output takes several calls, and none of them reads as a failure."""
+        self._weights(ready, monkeypatch)
+        download = colab_job._download
+
+        @contextlib.contextmanager
+        def slow(ctx: object, state: object, remote: PurePosixPath, *args: object, **kwargs: object) -> Iterator:
+            if remote.name == "0-2":
+                raise colab_job._DownloadBudget(colab_run.Fail.TRANSPORT, "not enough time in this call")
+            with download(ctx, state, remote, *args, **kwargs) as handle:
+                yield handle
+
+        monkeypatch.setattr(colab_job, "_download", slow)
+
+        outcome = ready.call("fetch", "--path", "best.pt")
+
+        assert (outcome.code, outcome.value("NEXT")) == (colab_run.Exit.RUNNING, "retry")
+        assert "2 of 4 parts" in outcome.text
+
+    def test_balance_that_cannot_be_read_asks_for_the_same_call_again(self, harness: Harness) -> None:
+        """With a unit limit the balance is read first; when Colab is away, that read fails as the files would."""
+        harness.ready("--max-units", "5")
+        harness.fake.remote["/content/airig/demo/repo/best.pt"] = b"weights"
+        harness.fake.usage_failures = ["[colab] Warning: 503 Server Error: Service Unavailable\n"] * 40
+        held = harness.call("fetch", "--path", "best.pt")
+        harness.fake.usage_failures = []
+
+        done = harness.call("fetch", "--path", "best.pt")
+
+        assert (held.code, held.value("NEXT")) == (colab_run.Exit.RUNNING, "retry"), held.text
+        assert Path(done.value("FETCHED")).read_bytes() == b"weights"
+
+    def test_failed_stop_at_the_limit_is_not_an_outage(self, ready: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Once the release began, the same call could not go on, so the answer must not ask for it."""
+        limits = colab_job._check_limits
+
+        def cut_off(ctx: object, *args: object) -> None:
+            """Let the connection drop after the stop at the limit was sent."""
+            with pytest.raises(InfraFailure):
+                limits(ctx, *args)
+            raise InfraFailure(colab_run.Fail.TRANSPORT, "the connection was lost")
+
+        monkeypatch.setattr(colab_job, "_check_limits", cut_off)
+        ready.clock.now += 24 * 3600
+
+        outcome = ready.call("fetch", "--path", "best.pt")
+
+        assert outcome.code == colab_run.Exit.INFRA, outcome.text
+        assert outcome.value("NEXT") != "retry"
+
+    @pytest.mark.parametrize("name", ["snapshot.txt", "manifest.json", "0-0"])
+    def test_outage_asks_for_the_same_call_again(self, ready: Harness, name: str) -> None:
+        """The runtime may hold the only copy, so half a minute without the file service must not end in a release."""
+        ready.fake.remote["/content/airig/demo/repo/best.pt"] = b"weights"
+        ready.fake.failing_downloads = {name}
+        held = ready.call("fetch", "--path", "best.pt")
+        ready.fake.failing_downloads = set()
+
+        done = ready.call("fetch", "--path", "best.pt")
+
+        assert (held.code, held.value("NEXT")) == (colab_run.Exit.RUNNING, "retry"), held.text
+        assert Path(done.value("FETCHED")).read_bytes() == b"weights"
+
+    def test_damaged_part_is_never_published(self, ready: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Weights whose bytes changed on the way are refused, and the next call fetches them anew."""
+        data = self._weights(ready, monkeypatch)
+        play = ready.fake._fetch
+
+        def damage(args: dict) -> object:
+            result = play(args)
+            ready.fake.remote[f"{args['out']}/0-1"] = b"x" * 1000
+            return result
+
+        monkeypatch.setattr(ready.fake, "_fetch", damage)
+        broken = ready.call("fetch", "--path", "best.pt")
+        monkeypatch.setattr(ready.fake, "_fetch", play)
+
+        assert (broken.code, broken.value("NEXT")) == (colab_run.Exit.RUNNING, "retry")
+        assert "FETCHED" not in broken.text
+        assert Path(ready.call("fetch", "--path", "best.pt").value("FETCHED")).read_bytes() == data
+
+    def test_output_over_cap_cut_on_vm_before_transfer(self, ready: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+        """An output larger than the cap arrives as a cut copy made on the VM, no larger than a log."""
+        monkeypatch.setattr(colab_job, "FETCH_CAP", colab_run.LOG_CAP)
         big = b"head-" + b"x" * (colab_run.LOG_CAP + 4096) + b"-tail"
         ready.fake.remote["/content/airig/demo/repo/trace.json"] = big
         ready.fake.remote["/content/airig/demo/repo/small.txt"] = b"small"

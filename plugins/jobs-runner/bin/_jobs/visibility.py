@@ -6,9 +6,7 @@ another party. Files of any other project may, once the user says so.
 
 from __future__ import annotations
 
-import ipaddress
 import re
-import socket
 import subprocess
 import urllib.error
 import urllib.parse
@@ -20,7 +18,8 @@ from .model import JobsError
 
 #: Seconds the repository host may take to answer.
 ASK_TIMEOUT_S = 15
-#: Hosts anyone can reach. Another one may answer without a sign-in only because this computer is inside its network.
+#: Hosts anyone can reach. Any other may answer without a sign-in only because this computer is inside its network, and
+#: nothing seen from here tells the two apart: a company's server can have a public address and still be closed.
 _OPEN_HOSTS = frozenset(("github.com", "gitlab.com", "bitbucket.org", "codeberg.org", "huggingface.co", "git.sr.ht"))
 #: What git writes for a remote: ``git@host:owner/name``, or a URL with an optional user part and port.
 _SHORT = re.compile(r"(?:[^@/\s]+@)?(?P<host>[A-Za-z0-9.-]+):(?!//)(?P<path>[^\s?#]+)")
@@ -56,20 +55,6 @@ def _server(url: str) -> tuple[str, str | None, int]:
     return parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
 
 
-def _on_internet(host: str) -> bool:
-    """Say whether a host is one the whole internet reaches: a well-known one, or one with public addresses only."""
-    if host.lower() in _OPEN_HOSTS:
-        return True
-    # Behind a proxy it is the proxy that resolves the name, so nothing here says where the host is.
-    if urllib.request.getproxies().get("https") and not urllib.request.proxy_bypass(host):
-        return False
-    try:
-        found = {item[4][0] for item in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)}
-        return bool(found) and all(ipaddress.ip_address(str(item).split("%")[0]).is_global for item in found)
-    except (OSError, ValueError):
-        return False
-
-
 def is_public(checkout: Path) -> bool:
     """Say whether anyone can read the repository ``origin`` names; anything that is not proven is not public."""
     try:
@@ -83,7 +68,7 @@ def is_public(checkout: Path) -> bool:
         return False
     url = public_url(done.stdout.decode("utf-8", "replace").strip()) if done.returncode == 0 else None
     host = urllib.parse.urlsplit(url).hostname if url else None
-    if url is None or host is None or not _on_internet(host):
+    if url is None or host is None or host.lower() not in _OPEN_HOSTS:
         return False
     # The question a clone asks first. No sign-in goes along, so a private repository answers with a refusal.
     asked = urllib.request.Request(  # noqa: S310 - the address always starts with https

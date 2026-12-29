@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import ast
+import errno
 import gzip
 import importlib.util
 import io
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest import mock
@@ -30,6 +33,19 @@ _NEEDS_LINUX_TOOLS = pytest.mark.skipif(
 )
 
 
+def _can_link() -> bool:
+    """Say whether this host lets a test make a symbolic link; Windows asks for a right first."""
+    with tempfile.TemporaryDirectory() as folder:
+        try:
+            os.symlink(folder, os.path.join(folder, "link"))
+        except OSError:
+            return False
+    return True
+
+
+_NEEDS_LINKS = pytest.mark.skipif(not _can_link(), reason="this host does not allow making a symbolic link")
+
+
 def _run(
     cwd: Path,
     script: str,
@@ -40,14 +56,18 @@ def _run(
 ) -> str:
     """Run one whole machine program and return what it printed."""
     spec = Spec(JOB, "T4", timeout_s, script, outputs=outputs)
-    done = subprocess.run(
-        [shutil.which("bash"), "-c", job_program(spec), "bash", *seconds_left],
-        cwd=cwd,
-        env={**os.environ, **env},
-        capture_output=True,
-        timeout=60,
-        check=True,
-    )
+    # From a file beside the job's folder, not in it: the program is longer than Windows takes as an argument.
+    with tempfile.TemporaryDirectory() as folder:
+        program = Path(folder) / "program.sh"
+        program.write_text(job_program(spec), encoding="utf-8", newline="\n")
+        done = subprocess.run(
+            [shutil.which("bash"), str(program), *seconds_left],
+            cwd=cwd,
+            env={**os.environ, **env},
+            capture_output=True,
+            timeout=60,
+            check=True,
+        )
     return done.stdout.decode("utf-8")
 
 
@@ -539,8 +559,214 @@ def test_link_to_secret_is_withheld(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
     written, _ = files.unpack(text, tmp_path / "back", JOB)
     assert written == ["out/ok"]
-    assert f"{supervisor.RESULT_WITHHELD} out/link {JOB}" in text
+    assert f"{supervisor.RESULT_LINK} away 1 ? {JOB}" in text
+    assert "abcdefgh12345" not in text
     assert b"abcdefgh12345" not in gzip.decompress(files.archive_path(tmp_path / "back").read_bytes())
+
+
+@pytest.mark.skipif(os.name == "nt", reason="creating a symlink needs a privilege on Windows")
+@pytest.mark.parametrize("copied", [pytest.param(True, id="copied"), pytest.param(False, id="in-output")])
+def test_link_is_named_with_what_it_leads_to(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, copied: bool) -> None:
+    """On both ways back no link is packed, and only one whose file did not come either makes the result incomplete."""
+    (tmp_path / "out" / "run3").mkdir(parents=True)
+    (tmp_path / "out" / "run3" / "m.pt").write_text("1", encoding="utf-8")
+    (tmp_path / "other").write_text("2", encoding="utf-8")
+    os.symlink("run3/m.pt", tmp_path / "out" / "last.pt")
+    os.symlink("run3", tmp_path / "out" / "latest")
+    monkeypatch.chdir(tmp_path)
+
+    def sent(back: str) -> list[str]:
+        log, stream = _log([])
+        if copied:
+            supervisor.leave_results(["out"], log, str(tmp_path / "r.tgz"))
+        else:
+            supervisor.send_results(["out"], log)
+        text = stream.getvalue().decode("utf-8")
+        found = files.unpack(text, tmp_path / back, JOB, arrived=tmp_path / "r.tgz" if copied else None)
+        assert found == (["out/run3/m.pt"], [])
+        return files.notes(text, JOB)
+
+    inside = sent("first")
+    os.symlink("../other", tmp_path / "out" / "away")
+    os.symlink("gone", tmp_path / "out" / "broken")
+    outside = sent("second")
+
+    assert len(inside) == 1
+    assert inside[0].endswith('"out/last.pt" -> "run3/m.pt", "out/latest" -> "run3"')
+    assert files.whole(inside)
+    assert outside[1].endswith('"out/away" -> "../other", "out/broken" -> "gone"')
+    assert not files.whole(outside)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the supervisor runs on the rented Linux machine")
+@pytest.mark.parametrize("copied", [pytest.param(True, id="copied"), pytest.param(False, id="in-output")])
+def test_link_to_what_was_held_back_counts_as_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, copied: bool
+) -> None:
+    """A file that held a secret did not come back, so neither did what a link to it or to its folder leads to."""
+    (tmp_path / "out" / "run").mkdir(parents=True)
+    (tmp_path / "out" / "empty").mkdir()
+    (tmp_path / "out" / "run" / "env.txt").write_text("hunter2-hunter2", encoding="utf-8")
+    for name, target in (("file", "run/env.txt"), ("folder", "run"), ("nothing", "empty")):
+        os.symlink(target, tmp_path / "out" / name)
+    monkeypatch.chdir(tmp_path)
+    log, stream = _log([b"hunter2-hunter2"])
+
+    if copied:
+        supervisor.leave_results(["out"], log, str(tmp_path / "r.tgz"))
+    else:
+        supervisor.send_results(["out"], log)
+
+    said = files.notes(stream.getvalue().decode("utf-8"), JOB)
+    assert not [line for line in said if "what they lead to was;" in line]
+    assert [line for line in said if line.startswith("WARN=3 links to bring back")]
+    assert not files.whole(said)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the supervisor runs on the rented Linux machine")
+def test_link_to_folder_fetched_in_part_counts_as_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Files of that folder nobody asked for stay on the machine, so the link does not lead to what came back."""
+    (tmp_path / "out" / "run3").mkdir(parents=True)
+    for name in ("best.pt", "optimizer.pt"):
+        (tmp_path / "out" / "run3" / name).write_text("1", encoding="utf-8")
+    os.symlink("run3", tmp_path / "out" / "latest")
+    monkeypatch.chdir(tmp_path)
+    log, stream = _log([])
+
+    supervisor.send_results(["out/latest", "out/run3/best.pt"], log)
+
+    assert not files.whole(files.notes(stream.getvalue().decode("utf-8"), JOB))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the supervisor runs on the rented Linux machine")
+def test_link_is_named_when_result_is_too_large(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The user still learns where the link led, with long names on both sides."""
+    link, target = "out/" + "l" * 150, "/elsewhere/" + "t" * 160 + "/m.pt"
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "big").write_bytes(os.urandom(5000))
+    os.symlink(target, tmp_path / link)
+    monkeypatch.chdir(tmp_path)
+    log, stream = _log([])
+
+    supervisor.send_results(["out"], log, limit=1000)
+
+    assert target in files.notes(stream.getvalue().decode("utf-8"), JOB)[0]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the supervisor runs on the rented Linux machine")
+@pytest.mark.parametrize("copied", [pytest.param(True, id="copied"), pytest.param(False, id="in-output")])
+def test_link_that_leads_nowhere_counts_as_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, copied: bool
+) -> None:
+    """Its target only looks like the file that came back: on the way there is a folder that does not exist."""
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "model.pt").write_text("1", encoding="utf-8")
+    os.symlink("missing/../model.pt", tmp_path / "out" / "latest")
+    monkeypatch.chdir(tmp_path)
+    log, stream = _log([])
+
+    if copied:
+        supervisor.leave_results(["out"], log, str(tmp_path / "r.tgz"))
+    else:
+        supervisor.send_results(["out"], log)
+
+    said = files.notes(stream.getvalue().decode("utf-8"), JOB)
+    assert [line for line in said if line.startswith("WARN=1 links to bring back")]
+    assert not files.whole(said)
+
+
+@_NEEDS_LINKS
+def test_link_is_not_called_delivered_when_archive_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """On a full disk the archive never gets its final name, so nothing is said to have come back."""
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "m.pt").write_text("1", encoding="utf-8")
+    os.symlink("m.pt", tmp_path / "out" / "last.pt")
+    monkeypatch.chdir(tmp_path)
+    log, stream = _log([])
+
+    with mock.patch.object(supervisor.os, "replace", side_effect=OSError(errno.ENOSPC, "No space left on device")):
+        supervisor.leave_results(["out"], log, str(tmp_path / "r.tgz"))
+
+    text = stream.getvalue().decode("utf-8")
+    assert f"{supervisor.RESULT_FAILED} OSError {JOB}" in text
+    assert files.notes(text, JOB) == []
+
+
+def _links_said(links: dict[str, str], secrets: list[bytes], sent: tuple[str, ...] = ()) -> str:
+    """Return what the machine prints for links that lead nowhere; none is made, so this runs on every host."""
+    log, stream = _log(secrets)
+    entries = [(link, SimpleNamespace(st_mode=stat.S_IFLNK)) for link in links]
+    with mock.patch.object(supervisor.os, "readlink", side_effect=links.__getitem__):
+        supervisor._name_links(entries, list(sent), log)
+    return stream.getvalue().decode("utf-8")
+
+
+def test_path_of_a_sent_file_does_not_make_a_broken_link_delivered() -> None:
+    """The path worked out for the link is that of a file that went, but nothing can be opened there."""
+    text = _links_said({"out/latest": "missing/../model.pt"}, [], sent=("out/latest",))
+
+    assert not files.whole(files.notes(text, JOB))
+
+
+#: As long as a path can be on Linux; cut into lines, one part of it starts with a blank and one ends with one.
+_LONGEST = ("/mnt/my data/" * 400)[:4095]
+
+
+@pytest.mark.parametrize(
+    ("link", "target"),
+    [
+        pytest.param("out/last.pt", _LONGEST, id="longest-path"),
+        pytest.param("out/last.pt", "/mnt/" + "\u00fc" * 2000, id="long-path-shown-escaped"),
+        pytest.param("out/a -> b", "run -> 3/m.pt", id="arrow-in-both-names"),
+    ],
+)
+def test_link_and_its_whole_target_reach_the_user(link: str, target: str) -> None:
+    """The target is the path to ask for, so all of it arrives, also where a log cuts lines at 500 bytes."""
+    text = _links_said({link: target}, [])
+
+    assert max(len(line.encode("utf-8")) for line in text.splitlines()) < 500
+    assert files.notes(text, JOB)[0].endswith(f'data only: "{link}" -> "{files.plain(target)}"')
+
+
+def test_secret_value_in_long_link_target_never_leaves() -> None:
+    """The value may lie where a long target is cut into lines; the link beside it is still named in full."""
+    value = "hunter2-hunter2"
+    held = {f"out/{size}": "/" + "d" * size + value + "/m.pt" for size in range(287, 296)}
+
+    text = _links_said({**held, "out/last.pt": _LONGEST}, [value.encode()])
+
+    assert "hunter2" not in text
+    assert text.count(f"{supervisor.RESULT_LINK} away 10 ? {JOB}") == 9
+    assert files.notes(text, JOB)[0].endswith(f'"?", "out/last.pt" -> "{_LONGEST}"')
+
+
+def test_link_whose_first_lines_are_lost_is_still_counted() -> None:
+    """A provider keeps only the end of a long output: what is left of a target is not taken for another link's."""
+    lines = _links_said({"out/a": _LONGEST, "out/b": "run3/m.pt"}, []).splitlines()
+    start = next(at for at, line in enumerate(lines) if line.startswith(f"{supervisor.RESULT_LINK_TO} "))
+
+    said = files.notes("\n".join(lines[start:]) + "\n", JOB)
+
+    assert said[0].startswith("WARN=2 links to bring back")
+    assert said[0].endswith('data only: "out/b" -> "run3/m.pt" and 1 more')
+    assert not files.whole(said)
+
+
+def test_long_link_still_names_the_path_to_ask_for() -> None:
+    """A machine started by an earlier version names both on one line; the target, to be asked for, is not cut."""
+    link, target = "out/checkpoints/run-2026-12-29T14-10-00Z/last.safetensors", "/mnt/scratch/" + "x" * 90 + "/m.pt"
+
+    said = files.notes(f"{supervisor.RESULT_LINK} away 1 {link} -> {target} {JOB}\n", JOB)
+
+    assert f'"{target}"' in said[0]
+
+
+def test_many_links_are_counted(tmp_path: Path) -> None:
+    """A folder full of links names a few of them and says how many there are."""
+    text = "".join(f"{supervisor.RESULT_LINK} here 40 out/{number} -> x {JOB}\n" for number in range(10))
+
+    assert files.notes(text, JOB)[0].startswith("WARN=40 links")
+    assert files.notes(text, JOB)[0].endswith(" and 30 more")
 
 
 def test_oversized_result_says_limit_met(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

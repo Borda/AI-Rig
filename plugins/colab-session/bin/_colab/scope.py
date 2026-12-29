@@ -7,6 +7,7 @@ import fnmatch
 import hashlib
 import json
 import math
+import re
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -14,16 +15,16 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .constants import (
-    _ENV_KEY,
     _REQUEST_FILE,
+    _RUN_ID,
     _SECRET_NAMES,
+    ANSWER_SESSION,
     GRANTED_SCOPES,
     HISTORY_DIR,
     LIST_SHOWN,
     NAME_SHOWN,
     QUESTION_CAP,
     QUESTION_HEADER,
-    REDACT_MIN_LEN,
     REQUEST_SCHEMA,
     SCHEMA,
     STEP_CAP_S,
@@ -32,7 +33,7 @@ from .constants import (
     question_options,
 )
 from .context import Ctx, _check_state_run
-from .errors import Refused, UsageError
+from .errors import ColabError, Refused, UsageError
 from .records import Block, LimitBase, StateFile, _balance_drop, _read_json, _record, _write_json, _write_text
 from .registry import _bind_state
 from .text import _clip, _field_text, _sha, visible_name
@@ -70,6 +71,8 @@ class ScopeLimits:
             Kind.GUARD: (1, self.guard_timeout_s),
             Kind.SETUP: (1, self.setup_timeout_s),
             Kind.PROFILE: (1, self.profile_timeout_s),
+            # Bounded by the runtime minutes alone, as a notebook in the browser is by its runtime.
+            Kind.NOTEBOOK: (1, self.max_runtime_minutes * 60),
         }
         return shapes[kind]
 
@@ -84,14 +87,20 @@ class ScopeLimits:
             )
 
 
+#: Request file version a run in flight during an update may still hold. Its scope also has these fields, and its
+#: question an env file line; only a request that named no env file is read.
+EARLIER_REQUEST_SCHEMA = 2
+_EARLIER_FIELDS: Mapping[str, Any] = {"env_file": None, "env_keys": (), "short_env_keys": ()}
+
+
 @dataclass(frozen=True)
 class Scope:
     """What an approval covers; digested together with the identity of the request.
 
-    ``paths`` are the files tracked when the request was written, ``patterns`` the program's ``scope_files`` entries
-    (globs or directories, matched as the research scope gate matches them), ``includes`` the extra paths with their
-    kind (``path`` for one file, ``path/`` for a directory) and ``short_env_keys`` the env keys whose values are too
-    short to redact, all of which the question names.
+    ``paths`` are the files tracked when the request was written and those of the commit it packed, ``patterns`` the
+    program's ``scope_files`` entries (globs or directories, matched as the research scope gate matches them) and
+    ``includes`` the extra paths with their kind (``path`` for one file, ``path/`` for a directory), all of which the
+    question names.
     """
 
     run: str
@@ -100,16 +109,15 @@ class Scope:
     paths: tuple[str, ...]
     patterns: tuple[str, ...]
     includes: tuple[str, ...]
-    env_file: str | None
-    env_keys: tuple[str, ...]
-    short_env_keys: tuple[str, ...]
     byte_cap: int
     commands: Mapping[str, tuple[str, ...]]
     limits: ScopeLimits
 
-    def digest(self, request_id: str | None = None) -> str:
-        """Bind the scope to one request while retaining the digest of existing requests."""
+    def digest(self, request_id: str | None = None, *, schema: int = REQUEST_SCHEMA) -> str:
+        """Bind the scope to one request, over the fields a request file of version ``schema`` holds."""
         payload = dataclasses.asdict(self)
+        if schema == EARLIER_REQUEST_SCHEMA:
+            payload.update(_EARLIER_FIELDS)
         if request_id is not None:
             payload["request_id"] = request_id
         canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
@@ -126,9 +134,6 @@ class Scope:
                 paths=tuple(raw["paths"]),
                 patterns=tuple(raw["patterns"]),
                 includes=tuple(raw["includes"]),
-                env_file=raw["env_file"],
-                env_keys=tuple(raw["env_keys"]),
-                short_env_keys=tuple(raw["short_env_keys"]),
                 byte_cap=raw["byte_cap"],
                 commands={key: tuple(value) for key, value in raw["commands"].items()},
                 limits=ScopeLimits(**raw["limits"]),
@@ -151,7 +156,13 @@ class Figures:
 
 
 #: Question label per approved command kind, in the order the lines appear.
-_COMMAND_LABELS = ((Kind.SETUP, "Setup"), (Kind.PROFILE, "Run"), (Kind.METRIC, "Metric"), (Kind.GUARD, "Guard"))
+_COMMAND_LABELS = (
+    (Kind.SETUP, "Setup"),
+    (Kind.NOTEBOOK, "Notebook (runs until done)"),
+    (Kind.PROFILE, "Run"),
+    (Kind.METRIC, "Metric"),
+    (Kind.GUARD, "Guard"),
+)
 
 
 @dataclass(frozen=True)
@@ -160,16 +171,24 @@ class Shown:
 
     ``commands`` holds the approved commands by kind; the scope digest binds their hashes, and a request that approves
     commands without holding their text is refused, so nothing runs unseen. ``worktree`` says the upload is the working
-    tree with uncommitted tracked changes rather than a commit.
+    tree with uncommitted tracked changes rather than a commit, ``commit`` the one commit asked for instead of the
+    newest at each sync. ``all_runs`` says a session approval also covers other run names, all within one total; a
+    question of an earlier version and one for Codex, which has no session approval, do not say it.
     """
 
     commands: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     worktree: bool = False
+    commit: str | None = None
+    all_runs: bool = False
 
 
 @dataclass(frozen=True)
 class Request:
-    """One approval request: scope, saved figures and the digest the question ends with."""
+    """One approval request: scope, saved figures and the digest the question ends with.
+
+    ``approvals`` are the session approvals its use counts in, the one that covers it last; none when it was approved
+    once. Every gated call finds them in the transcript again, and they are never written to the request file.
+    """
 
     number: int
     scope: Scope
@@ -178,6 +197,8 @@ class Request:
     created_at: float
     request_id: str | None = None
     shown: Shown = field(default_factory=Shown)
+    schema: int = REQUEST_SCHEMA
+    approvals: tuple[Request, ...] = ()
 
     @property
     def lists_name(self) -> str:
@@ -187,7 +208,7 @@ class Request:
     def to_json(self) -> dict[str, Any]:
         """Serialize the request file."""
         return {
-            "schema": REQUEST_SCHEMA,
+            "schema": self.schema,
             "number": self.number,
             "scope": dataclasses.asdict(self.scope),
             "figures": dataclasses.asdict(self.figures),
@@ -196,6 +217,8 @@ class Request:
             "request_id": self.request_id,
             "command_text": {kind: list(commands) for kind, commands in self.shown.commands.items()},
             "worktree": self.shown.worktree,
+            "commit": self.shown.commit,
+            "all_runs": self.shown.all_runs,
         }
 
     @classmethod
@@ -204,10 +227,15 @@ class Request:
         schema = raw.get("schema") if isinstance(raw, dict) else None
         if schema == SCHEMA and not isinstance(schema, bool):
             raise Refused(f"{origin} was written by an earlier version; run request again", "APPROVAL=changed")
-        if schema != REQUEST_SCHEMA:
+        if schema not in (EARLIER_REQUEST_SCHEMA, REQUEST_SCHEMA):
             raise Refused(f"{origin} has an unsupported schema; only {REQUEST_SCHEMA} is read", "REFUSED=schema")
         record = _record({**raw, "schema": SCHEMA}, origin)
-        scope = Scope.from_json(record.get("scope") or {})
+        raw_scope = record.get("scope") or {}
+        scope = Scope.from_json(raw_scope)
+        if schema == EARLIER_REQUEST_SCHEMA and any(raw_scope.get(name) for name in _EARLIER_FIELDS):
+            raise Refused(
+                f"{origin} names an env file, and env files are no longer sent; run request again", "APPROVAL=changed"
+            )
         try:
             figures = Figures(**record["figures"])
             request_id = record.get("request_id")
@@ -223,11 +251,17 @@ class Request:
                 str(record["digest"]),
                 float(record["created_at"]),
                 request_id,
-                Shown(text, record.get("worktree") is True),
+                Shown(
+                    text,
+                    record.get("worktree") is True,
+                    _commit_id(record.get("commit")),
+                    record.get("all_runs") is True,
+                ),
+                schema,
             )
         except (KeyError, TypeError, ValueError, AttributeError) as error:
             raise Refused(f"malformed request file {origin}: {error}", "REFUSED=schema") from error
-        if scope.digest(request.request_id) != request.digest:
+        if scope.digest(request.request_id, schema=schema) != request.digest:
             raise Refused(f"{origin} changed after it was written; run request again", "APPROVAL=changed")
         # Older requests may have been approved before the bounds existed.
         for flag, (field_name, _, _, _, _) in _NUMERIC_LIMITS.items():
@@ -236,6 +270,15 @@ class Request:
                 _limit_value(flag, value)
         scope.limits.require_metric_budget()
         return request
+
+
+def _commit_id(raw: object) -> str | None:
+    """Return the full id of the commit a request chose, None when it chose none."""
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", raw):
+        raise ValueError("commit must be a full commit id")
+    return raw
 
 
 def _approved_hashes(commands: Mapping[str, Sequence[str]]) -> dict[str, list[str]]:
@@ -292,20 +335,26 @@ def _question_lines(request: Request, shown: int, commands: Sequence[str]) -> li
         else "requested for this run"
     )
     units = f"{_show_units(limits.max_units)} units" if limits.max_units is not None else "no unit limit"
-    metered = " Units are checked between jobs." if limits.max_units is not None else ""
+    # A notebook can run for hours over many calls, and each of them checks the units first.
+    notebook = request.shown.commands.get(Kind.NOTEBOOK.value)
+    during = " and during a notebook, which a reached limit ends" if notebook else ""
+    metered = f" Units are checked between jobs{during}." if limits.max_units is not None else ""
     snapshot = (
-        "working tree, uncommitted tracked changes included" if request.shown.worktree else "committed files only"
+        "working tree, uncommitted tracked changes included"
+        if request.shown.worktree
+        else f"commit {request.shown.commit[:12]} only"
+        if request.shown.commit
+        else "committed files only"
     )
     policy = (
         "kept for the whole campaign; idle time costs units and limits bind only at the next helper call"
         if limits.keep_runtime
         else "released after each measurement batch"
     )
-    env = (
-        f"{_clip(visible_name(scope.env_file), NAME_SHOWN)} ({len(scope.env_keys)} keys; too short to redact: "
-        f"{_names(scope.short_env_keys, shown)})"
-        if scope.env_file
-        else "none"
+    env = " Env file: none." if request.schema == EARLIER_REQUEST_SCHEMA else ""
+    shared = (
+        f"{ANSWER_SESSION} also covers later requests under any run name in this repository on {scope.hw}, while all of "
+        "them together stay within these limits."
     )
     return [
         f"Colab run {scope.run}: allocate {scope.hw} on Google Colab and upload this repository?",
@@ -315,8 +364,9 @@ def _question_lines(request: Request, shown: int, commands: Sequence[str]) -> li
         f"Cost: balance {figures.balance} compute units, rate {figures.rate}/hr. Limits from this approval: {units}, "
         f"{limits.max_runtime_minutes} runtime min. Earlier approvals of this run used {figures.earlier_units} units, "
         f"{figures.earlier_minutes} min.{metered}",
-        f"Upload: {figures.files} files, {figures.bytes} bytes (cap {scope.byte_cap}) from "
-        f"{_clip(visible_name(scope.repo), 80)}. Includes: {_names(scope.includes, shown)}. Env file: {env}.",
+        *([shared] if request.shown.all_runs else []),
+        f"Upload: {figures.files} files, {figures.bytes} bytes (cap {scope.byte_cap}){_shown_repo(scope)}"
+        f"{_names(scope.includes, shown)}.{env}",
         f"Tracked names that look secret: {_names(_secret_like((*scope.paths, *scope.patterns)), shown)}.",
         f"Program scope (new files matching it sync without a new question): {_names(scope.patterns, shown)}.",
         f"Runtime: {policy}. Availability is not guaranteed; allocation can take minutes "
@@ -325,6 +375,11 @@ def _question_lines(request: Request, shown: int, commands: Sequence[str]) -> li
         f"Full lists: {request.lists_name}",
         f"Request {request.number}, scope {request.digest[:16]}.",
     ]
+
+
+def _shown_repo(scope: Scope) -> str:
+    """Return the part of a question that names its checkout, up to the includes."""
+    return f" from {_clip(visible_name(scope.repo), 80)}. Includes: "
 
 
 def render_question(request: Request) -> str:
@@ -366,6 +421,31 @@ def _newest_request(ctx: Ctx, run: str) -> tuple[Request, int] | None:
         return None
     path = ctx.run_dir(run) / f"request-{max(numbers)}.json"
     return Request.from_json(_read_json(path), path.name), max(numbers)
+
+
+#: The question line that names the request's own list file, and with it the request file beside it.
+_LISTS_LINE = re.compile(rf"Full lists: \.temp/colab/(?P<run>{_RUN_ID.pattern})/request-(?P<number>[0-9]+)-lists\.json")
+
+
+def _named_request(question: str) -> re.Match[str] | None:
+    """Return the run and the number of the request a question was made from, or None for any other text."""
+    return next((match for line in question.split("\n") if (match := _LISTS_LINE.fullmatch(line))), None)
+
+
+def _asked_request(ctx: Ctx, question: str) -> Request | None:
+    """Return the request an answered question was made from, or None when no whole request file gives that very text.
+
+    The question names its request file; the file counts only when it renders to the same question, byte for byte.
+    """
+    named = _named_request(question)
+    if named is None:
+        return None
+    path = ctx.run_dir(named["run"]) / f"request-{named['number']}.json"
+    try:
+        request = Request.from_json(_read_json(path), path.name)
+        return request if render_question(request) == question else None
+    except ColabError:
+        return None
 
 
 def _require_snapshot_mode(request: Request, worktree: bool, commit: str | None = None) -> None:
@@ -416,6 +496,7 @@ def _write_request(ctx: Ctx, state: StateFile, scope: Scope, figures: Figures, s
     recorded = state.block.limits.request if state.block.limits is not None else 0
     number = max(*_request_numbers(run_dir), recorded, 0) + 1
     request_id = uuid.uuid4().hex
+    shown = dataclasses.replace(shown, all_runs=not in_codex(ctx.host.environ))
     request = Request(number, scope, figures, scope.digest(request_id), ctx.host.clock(), request_id, shown)
     question = render_question(request)
     lists = {
@@ -424,8 +505,6 @@ def _write_request(ctx: Ctx, state: StateFile, scope: Scope, figures: Figures, s
         "patterns": list(scope.patterns),
         "secret_names": _secret_like((*scope.paths, *scope.patterns)),
         "includes": list(scope.includes),
-        "env_keys": list(scope.env_keys),
-        "short_env_keys": list(scope.short_env_keys),
         "commands": {kind: list(commands) for kind, commands in shown.commands.items()},
     }
     with state._edit() as fresh:
@@ -495,42 +574,6 @@ def _figures(block: Block, files: int, size: int, *, auto: bool, now: float) -> 
         earlier_minutes=int(block.total_runtime_s(now) // 60),
         auto=auto,
     )
-
-
-def _env_value(raw: str) -> str:
-    """Strip one pair of matching quotes around an env value, exactly as the VM runner does."""
-    if len(raw) >= 2 and raw[0] in "\"'" and raw[-1] == raw[0]:
-        return raw[1:-1]
-    return raw
-
-
-def env_keys(data: bytes) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Return the sorted key names of an env file and the keys whose values are too short to redact.
-
-    Lines are read with the VM runner's rules (stripped, ``#`` comments, one pair of quotes removed, no duplicates),
-    so the keys named as too short are exactly those whose values the runner will not redact.
-
-    Examples:
-        >>> env_keys(b"# note\\nTOKEN=abcdefghij\\nEMPTY=\\nPIN='1234567'\\n")
-        (('EMPTY', 'PIN', 'TOKEN'), ('EMPTY', 'PIN'))
-    """
-    try:
-        text = data.decode("utf-8-sig")
-    except UnicodeDecodeError as error:
-        raise Refused("the env file is not UTF-8 text", "REFUSED=env-format") from error
-    keys: list[str] = []
-    short: list[str] = []
-    for number, raw_line in enumerate(text.split("\n"), 1):
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
-            continue
-        key, sep, value = line.partition("=")
-        if not sep or not _ENV_KEY.fullmatch(key) or key in keys or "\0" in value:
-            raise Refused(f"env file line {number} is not a unique KEY=VALUE line", "REFUSED=env-format")
-        keys.append(key)
-        if len(_env_value(value)) < REDACT_MIN_LEN:
-            short.append(key)
-    return tuple(sorted(keys)), tuple(sorted(short))
 
 
 def _limit_value(flag: str, raw: Any, *, parse: bool = False) -> int | float:

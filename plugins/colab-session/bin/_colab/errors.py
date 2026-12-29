@@ -55,6 +55,10 @@ class StillRunning(ColabError):
     exit_code = Exit.RUNNING
 
 
+class CellCut(StillRunning):
+    """Report a short cell that was started and did not end within its call (exit 3)."""
+
+
 class ReleaseDeferred(StillRunning):
     """Report an automatic stop held back because remote work may still run on the runtime (exit 3).
 
@@ -67,6 +71,27 @@ class Refused(ColabError):
     """Report an unsupported platform, a refused input or a missing approval (exit 5)."""
 
     exit_code = Exit.REFUSED
+
+
+def local_fault(error: BaseException | None) -> str | None:
+    """Return the system's reason when an error comes from this machine's files, else None.
+
+    A full disk or a file another program holds passes, so work that exists only on the runtime can wait for it. A link
+    in the path is a refusal, whatever call met it.
+
+    Examples:
+        >>> local_fault(OSError(28, "No space left on device"))
+        'No space left on device'
+        >>> local_fault(Refused("a link", "REFUSED=symlink")) is None
+        True
+    """
+    while error is not None:
+        if isinstance(error, Refused) and {"REFUSED=symlink", "REFUSED=outside-repo"} & set(error.lines):
+            return None
+        if isinstance(error, OSError):
+            return error.strerror or type(error).__name__
+        error = error.__cause__
+    return None
 
 
 class InfraFailure(ColabError):

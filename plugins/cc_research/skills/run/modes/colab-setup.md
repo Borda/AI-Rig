@@ -38,7 +38,6 @@ _SCOPE=$(jq -b -r '.config.scope_files[]?' "$STATE") || { echo "! BLOCKED — Co
 METRIC_CMD=$(jq -b -r '.config.metric_cmd // empty' "$STATE")
 GUARD_CMD=$(jq -b -r '.config.guard_cmd // empty' "$STATE")
 SETUP_CMD=$(jq -b -r '.config.colab_setup // empty' "$STATE")
-ENV_FILE=$(jq -b -r '.config.colab_env_file // empty' "$STATE")
 MAX_UNITS=$(jq -b -r '.config.colab_max_units // empty' "$STATE")
 KEEP=$(jq -b -r '.config.colab_keep_runtime == true' "$STATE")
 AUTO=$(jq -b -r '.flags.colab_auto == true' "$STATE")
@@ -50,7 +49,6 @@ set -- --hw "$HW" --metric-repeats "$(jq -b -r '.config.metric_repeats // 1' "$S
 set -- "$@" --metric-timeout "$METRIC_TIMEOUT" --guard-timeout "${VERIFY_TIMEOUT_SEC:-300}"
 set -- "$@" --setup-timeout "$(jq -b -r '.config.colab_setup_timeout_sec // 480' "$STATE")"
 set -- "$@" --max-runtime-minutes "$(jq -b -r '.config.colab_max_runtime_minutes // 120' "$STATE")" --wait-minutes "$(jq -b -r '.config.colab_wait_minutes // 10' "$STATE")"
-[ -z "$ENV_FILE" ] || set -- "$@" --env-file "$ENV_FILE"
 [ -z "$MAX_UNITS" ] || set -- "$@" --max-units "$MAX_UNITS"
 [ "$KEEP" != true ] || set -- "$@" --keep-runtime
 PREFLIGHT=$(python -I "$PLUGIN_ROOT/bin/colab_call.py" --state-file "$STATE" preflight "$@"); PREFLIGHT_RC=$?  # timeout: 600000
@@ -75,7 +73,7 @@ printf '%s\n' "$REQUEST"
 ```
 
 2. Verify release per Batch step 6 before the question, including a killed session's runtime. Then run the contract block below so a compaction while the question waits, or in the batch after it, resumes from state.
-3. Read the printed `QUESTION=` file with the Read tool. Call `AskUserQuestion` with that text unchanged as the question, header `colab-run`, options exactly `Approve once`, `Approve agent session` then `Decline` (one-line descriptions: this request only / this request and later requests of the run within the same hardware and limits / no Colab), single select. `request` printing `APPROVAL=session` means an earlier `Approve agent session` covers it: skip this question. Append nothing: no idle `/compact` hint, no summary, no confidence markers. No interactive user → apply step 5 as for Decline; never allocate.
+3. Read the printed `QUESTION=` file with the Read tool. Call `AskUserQuestion` with that text unchanged as the question, header `colab-run`, options exactly `Approve once`, `Approve agent session` then `Decline` (one-line descriptions: this request only / this request and later requests under any run name of this repository on the same hardware, all of them together within these limits / no Colab), single select. `request` printing `APPROVAL=session` means an earlier `Approve agent session` covers it: skip this question. Append nothing: no idle `/compact` hint, no summary, no confidence markers. No interactive user → apply step 5 as for Decline; never allocate.
 4. `Approve` → continue where the approval was needed.
 5. `Decline`:
    - fresh run whose route block printed `AUTO=1` → run the Clear refusal block below. Require it to succeed, then run the local fallback block.

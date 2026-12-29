@@ -17,6 +17,7 @@ from .errors import ColabError, ReleaseStateError, StillRunning, attempt_step
 from .guidance import _shown_auth
 from .host import Host, _emit
 from .lockfile import RUNTIME_LOCK, _fence, _lock_path, _refuse_unbound, hold_run
+from .pack import drop_growing, drop_piece_notes
 from .records import Entry, Runtime, StateFile, _provably_absent, _tokened
 from .registry import (
     REGISTRY_UNLISTED,
@@ -389,13 +390,17 @@ def _forget_runtime(ctx: Ctx, state: StateFile, name: str, expected: Runtime | N
     The state is re-read first, so a call holding an old copy never drops a runtime another call allocated since. With
     ``expected`` (the runtime record read before the listing that proved its end) the stored record must still be that
     exact one: a listing only clears holdings recorded before it was taken. This removes the run's lease with its
-    runtime.
+    runtime, and the unfinished downloads nothing can finish any more.
     """
     with state._edit() as fresh:
         stored = fresh.runtime
-        if stored is not None and stored.name == name and (expected is None or stored == expected):
+        gone = stored is not None and stored.name == name and (expected is None or stored == expected)
+        if gone:
             state.block.forget_runtime()
             _lock_path(ctx, state).unlink(missing_ok=True)
+    if gone and state.block.run is not None:
+        for kind in ("fetch", "logs"):
+            drop_growing(ctx.run_dir(state.block.run) / kind)
 
 
 def _release(ctx: Ctx, state: StateFile | None, name: str, endpoint: str | None) -> tuple[Release, str | None]:
@@ -439,6 +444,9 @@ def _release(ctx: Ctx, state: StateFile | None, name: str, endpoint: str | None)
         if isinstance(forgotten, Exception):
             _warn_unsaved(ctx, f"{name} state", forgotten)
             outcome = Release.UNRECORDED
+        if state.block.run is not None:
+            # Only a release removes the record: a batch whose runtime is lost still names from it what is here.
+            drop_piece_notes(ctx.run_dir(state.block.run) / "fetch")
     if before is not None:
         source = track.scanned.get(name, before)
         entry = _after_stop(ctx, source, seen, listing)
@@ -482,6 +490,10 @@ def _after_stop(ctx: Ctx, before: Entry, seen: str | None, listing: Listing) -> 
     elif entry.state == EntryState.OPEN.value:
         _close_intent(entry, now)
     entry.settle()
+    if entry.state == EntryState.CLOSED.value:
+        # The proof read the balance after the stop; what keeps candidates may still bill.
+        for share in entry.shares:
+            share.used = share.drop(listing.balance)
     return entry
 
 

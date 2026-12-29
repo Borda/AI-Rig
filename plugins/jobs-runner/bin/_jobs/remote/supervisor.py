@@ -30,6 +30,11 @@ import time
 RESULT_BEGIN, RESULT_END, RESULT_SKIPPED = "AIRIG_RESULT_BEGIN", "AIRIG_RESULT_END", "AIRIG_RESULT_SKIPPED"
 RESULT_WITHHELD, RESULT_FAILED = "AIRIG_RESULT_WITHHELD", "AIRIG_RESULT_FAILED"
 RESULT_MISSING, RESULT_OLD = "AIRIG_RESULT_MISSING", "AIRIG_RESULT_OLD"
+#: Names a link, which is never sent, and says whether what it leads to was sent. The lines after it hold what it
+#: leads to, in parts: a log may cut a long line, and the job's name at its end would go with it.
+RESULT_LINK, RESULT_LINK_TO = "AIRIG_RESULT_LINK", "AIRIG_RESULT_LINK_TO"
+#: Longest path Linux takes, so what a link leads to is never cut, and how many bytes of it one line holds.
+MAX_PATH, LINK_PART = 4096, 300
 #: Says that the result waits in a file for the client to copy, with its digest and size.
 RESULT_READY = "AIRIG_RESULT_READY"
 TIMED_OUT, NO_PYTHON = "AIRIG_TIMED_OUT", "AIRIG_NO_PYTHON"
@@ -256,9 +261,58 @@ def _entries(outputs: list) -> tuple:
 
 
 def _holds(text: str, secrets: list) -> bool:
-    """Say whether a name or a link target carries a secret value."""
+    """Say whether a name, or a link with its target, carries a secret value."""
     data = text.encode("utf-8", "surrogateescape")
     return any(secret in data for secret in secrets)
+
+
+def _without_links(entries: list) -> list:
+    """Return the entries that are no links.
+
+    A link is never sent: it could lead anywhere here.
+    """
+    return [(path, info) for path, info in entries if not stat.S_ISLNK(info.st_mode)]
+
+
+def _name_links(entries: list, sent: list, log: Log) -> None:
+    """Name the first few links with what they lead to, by whether that was sent: decided once the archive is packed.
+
+    A link to a folder counts as sent when the whole folder was asked for, holds files and every one of them went. One
+    that leads nowhere never does, though its target may read like the path of a file that went.
+    """
+    links = [path for path, info in entries if stat.S_ISLNK(info.st_mode)]
+    if not links:
+        return
+    went = {os.path.realpath(path) for path in sent}
+    left = {os.path.realpath(path) for path, info in entries if stat.S_ISREG(info.st_mode)} - went
+    folders = {os.path.realpath(path) for path, info in entries if stat.S_ISDIR(info.st_mode)}
+    found = {"here": [], "away": []}
+    for path in links:
+        target = os.path.realpath(path)
+        inside = target.rstrip("/") + "/"
+        whole = target in folders and any(name.startswith(inside) for name in went)
+        whole = whole and not any(name.startswith(inside) for name in left)
+        found["here" if os.path.exists(path) and (target in went or whole) else "away"].append(path)
+    for kind, paths in found.items():
+        for path in paths[:10]:
+            target = os.readlink(path)
+            # Looked for in the whole of both: a value cut in two would be found in neither line.
+            held = _holds(path + " -> " + target, log.secrets)
+            log.say(RESULT_LINK, kind, str(len(paths)), "?" if held else _shown(path, 100))
+            for part in _parts("" if held else _shown(target, MAX_PATH)):
+                log.say(RESULT_LINK_TO, part)
+
+
+def _parts(text: str) -> list:
+    """Cut a text into parts that each fit one line, never within a character."""
+    data, parts, at = text.encode("utf-8"), [], 0
+    while at < len(data):
+        end = at + LINK_PART
+        while end < len(data) and data[end] & 0xC0 == 0x80:
+            end -= 1
+        parts.append(data[at:end].decode("utf-8"))
+        at = end
+    return parts
 
 
 def _pack(entries: list, secrets: list, log: Log, limit: int, sent: list) -> bytes:
@@ -272,14 +326,6 @@ def _pack(entries: list, secrets: list, log: Log, limit: int, sent: list) -> byt
                 continue
             if _holds(path, secrets):
                 log.say(RESULT_WITHHELD, "?")
-            elif stat.S_ISLNK(info.st_mode):
-                # A link is stored as a link, never followed; its target is as much output as a file's bytes.
-                target = os.readlink(path)
-                if _holds(target, secrets):
-                    log.say(RESULT_WITHHELD, _shown(path))
-                    continue
-                member.type, member.linkname = tarfile.SYMTYPE, target
-                bundle.addfile(member)
             elif stat.S_ISREG(info.st_mode):
                 with open(path, "rb") as handle:
                     data = handle.read(info.st_size)
@@ -297,10 +343,11 @@ def _pack(entries: list, secrets: list, log: Log, limit: int, sent: list) -> byt
     return b"".join(sink.parts)
 
 
-def _shown(path: str) -> str:
+def _shown(path: str, limit: int = 300) -> str:
     """Return a path as one printable line; the middle of a long one goes, since a log may cut long lines."""
     text = "".join(char if char.isprintable() else "?" for char in path)
-    return text if len(text) <= 300 else text[:140] + "..." + text[-140:]
+    half = limit // 2 - 10
+    return text if len(text) <= limit else text[:half] + "..." + text[-half:]
 
 
 def send_results(outputs: list, log: Log, width: int = RESULT_LINE, limit: int = MAX_RESULT_BYTES) -> list:
@@ -322,10 +369,13 @@ def send_results(outputs: list, log: Log, width: int = RESULT_LINE, limit: int =
             return []
         if total > MAX_RAW_BYTES:
             log.say(RESULT_SKIPPED, str(total), str(MAX_RAW_BYTES), "raw")
+            _name_links(entries, [], log)
             return []
-        data = _pack(entries, log.secrets, log, limit, sent)
+        data = _pack(_without_links(entries), log.secrets, log, limit, sent)
+        _name_links(entries, sent, log)
     except _TooBig:
         log.say(RESULT_SKIPPED, str(total), str(limit), "packed")
+        _name_links(entries, [], log)
         return []
     except Exception as error:  # a half-written archive must never be framed as a whole one
         log.say(RESULT_FAILED, type(error).__name__)
@@ -386,11 +436,11 @@ def _clean(path: str, secrets: list) -> bool:
     return True
 
 
-def _add_copied(bundle, path: str, info, log: Log) -> None:
-    """Add one result entry to an archive that is copied, or name it as held back."""
+def _add_copied(bundle, path: str, info, log: Log) -> bool:
+    """Add one result entry to an archive that is copied, or name it as held back; say whether a file went."""
     member = tarfile.TarInfo(path)
     if stat.S_ISDIR(info.st_mode):
-        return
+        return False
     if _holds(path, log.secrets):
         log.say(RESULT_WITHHELD, "?")
     elif not stat.S_ISREG(info.st_mode) or not _clean(path, log.secrets):
@@ -400,6 +450,8 @@ def _add_copied(bundle, path: str, info, log: Log) -> None:
         with open(path, "rb") as handle:
             # Screened again as it is packed: a file that changed since fails the archive, never slips through.
             bundle.addfile(member, _Screened(handle, log.secrets))
+        return True
+    return False
 
 
 def leave_results(outputs: list, log: Log, target: str) -> None:
@@ -415,14 +467,15 @@ def leave_results(outputs: list, log: Log, target: str) -> None:
             return
         if total > MAX_COPIED_BYTES:
             log.say(RESULT_SKIPPED, str(total), str(MAX_COPIED_BYTES), "raw")
+            _name_links(entries, [], log)
             return
         with open(part, "wb") as handle:
             sink = _Hashed(handle)
             # Large results are mostly weights and images, which more effort would not make smaller.
             with tarfile.open(fileobj=sink, mode="w:gz", compresslevel=1) as bundle:
-                for path, info in entries:
-                    _add_copied(bundle, path, info, log)
+                sent = [path for path, info in _without_links(entries) if _add_copied(bundle, path, info, log)]
         os.replace(part, target)
+        _name_links(entries, sent, log)
     except Exception as error:  # a half-written archive must never be announced as a whole one
         log.say(RESULT_FAILED, type(error).__name__)
         return

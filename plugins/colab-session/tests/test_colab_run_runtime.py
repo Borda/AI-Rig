@@ -10,7 +10,8 @@ import colab_run
 import colab_vm_runner
 import pytest
 from _colab import app as colab_app
-from _colab_fakes import METRIC_CMD, T4_ENV, Harness, busy_kernel, git, second_checkout, set_baseline
+from _colab import preflight as colab_preflight
+from _colab_fakes import METRIC_CMD, PROFILE_CMD, T4_ENV, Harness, busy_kernel, git, second_checkout, set_baseline
 
 #: The registry-independent check line: the pinned CLI's listing of every assignment of the account.
 _CHECK_LINE = f"CHECK_CMD={colab_run.CLI_COMMAND} sessions"
@@ -64,6 +65,49 @@ class TestUp:
         assert outcome.code == 0, outcome.text
         assert seen == [("airig-demo-1", "open", ["gpu-l4-s-ep1"])]
         assert harness.registry()[0]["state"] == "active"
+
+    @pytest.mark.parametrize(
+        "step",
+        [pytest.param(("up",), id="up"), pytest.param(("batch", "--command", PROFILE_CMD), id="batch")],
+    )
+    def test_include_refused_after_approval_allocates_nothing(self, harness: Harness, step: tuple[str, ...]) -> None:
+        """A file that must not leave was put into an approved folder: that is said before a runtime is billed.
+
+        Moving the file away is enough, the approval still holds.
+        """
+        (harness.repo / "x").mkdir()
+        (harness.repo / "x" / "data.txt").write_bytes(b"rows\n")
+        harness.approve("--include", "x")
+        late = harness.repo / "x" / ".env"
+        late.write_bytes(b"TOKEN=made-up-value\n")
+
+        refused = harness.call(*step)
+        late.unlink()
+        allowed = harness.call(*step)
+
+        assert (refused.code, refused.value("REFUSED")) == (colab_run.Exit.REFUSED, "include"), refused.text
+        assert "x/.env" in refused.text
+        assert allowed.code == 0, allowed.text
+        assert len(harness.fake.commands("new")) == 1
+
+    def test_key_in_command_approved_earlier_allocates_nothing(self, harness: Harness) -> None:
+        """A version that only warned about a key wrote such requests; the key stays here under them too."""
+        with mock.patch.object(colab_preflight, "refuse_keys", autospec=True):
+            harness.approve("--setup-cmd", "MY_TOKEN=made-up-value-1 pip install x")
+
+        outcome = harness.call("up")
+
+        assert outcome.value("REFUSED") == "secret-in-command", outcome.text
+        assert harness.fake.commands("new") == []
+
+    def test_held_runtime_confirmed_when_include_is_refused(self, harness: Harness) -> None:
+        """Nothing new is billed by confirming a runtime, so the work on it can still be brought back."""
+        (harness.repo / "x").mkdir()
+        (harness.repo / "x" / "data.txt").write_bytes(b"rows\n")
+        harness.ready("--include", "x")
+        (harness.repo / "x" / ".env").write_bytes(b"TOKEN=made-up-value\n")
+
+        assert harness.call("up").value("RUNTIME") == "airig-demo-1"
 
     def test_timeout_never_retried_and_intent_stays_open(self, harness: Harness) -> None:
         """A ``new`` that timed out is not retried; its intent stays open and new unnamed endpoints become candidates.

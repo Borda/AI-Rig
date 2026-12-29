@@ -146,9 +146,9 @@ def _scope_parent() -> _Parser:
         "--include",
         action="append",
         default=[],
-        help="extra file or directory to deploy (repeatable); a file include covers only that file",
+        help="extra file or directory to deploy (repeatable); a file include covers only that file; one that holds "
+        "a credential file is refused",
     )
-    add("--env-file", help="untracked, ignored KEY=VALUE file inside the repository")
     add("--worktree", action="store_true", help="pack working-tree bytes of tracked files instead of a commit")
     add("--commit", default="HEAD", help="commit to pack (default HEAD)")
     defaults = ScopeLimits()
@@ -175,8 +175,19 @@ def _add_request_flags(parser: argparse.ArgumentParser) -> None:
         default=[],
         help="program scope_files entry (path, glob or directory); files it matches sync without a new question",
     )
-    for kind in Kind:
-        add(f"--{kind.value}-cmd", action="append", default=[], help=f"approved {kind.value} command (repeatable)")
+    add(
+        "--notebook",
+        action="append",
+        default=[],
+        help="notebook to run whole, until done, within the runtime minutes (repeatable)",
+    )
+    for kind in (kind for kind in Kind if kind is not Kind.NOTEBOOK):
+        add(
+            f"--{kind.value}-cmd",
+            action="append",
+            default=[],
+            help=f"approved {kind.value} command (repeatable); one that holds a key is refused",
+        )
 
 
 def _add_state_parsers(sub: argparse._SubParsersAction, common: _Parser) -> None:
@@ -255,7 +266,14 @@ def build_parser() -> argparse.ArgumentParser:
     parsers["job"].add_argument("--command", required=True, help="the approved command for this kind")
     parsers["fetch"].add_argument("--path", action="append", required=True, help="output path in the deployed tree")
     batch = parsers["batch"]
-    batch.add_argument("--command", required=True, help="the approved profile command")
+    work = batch.add_mutually_exclusive_group(required=True)
+    work.add_argument("--command", help="the approved profile command")
+    work.add_argument(
+        "--notebook",
+        action="append",
+        default=[],
+        help="an approved notebook to run whole; repeatable, in the approved order; its executed copy comes back with the result",
+    )
     batch.add_argument("--setup-cmd", help="the approved setup command")
     batch.add_argument("--worktree", action="store_true", help="deploy working-tree bytes of tracked files")
     batch.add_argument("--fetch", action="append", default=[], help="output path in the deployed tree (repeatable)")

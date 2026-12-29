@@ -68,7 +68,7 @@ Before the first use:
 Every run asks a `colab-run` question before anything is uploaded or billed:
 
 - It names the hardware, balance, files and bytes, secret-looking names, and the runtime policy.
-- The run continues only after `Approve once` or `Approve agent session` (the latter also covers later requests of the run within the same hardware and limits).
+- The run continues only after `Approve once` or `Approve agent session` (the latter also covers later requests under any run name of this repository on the same hardware, all of them together within these limits).
 
 > [!WARNING]
 >

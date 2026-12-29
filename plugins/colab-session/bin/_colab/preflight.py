@@ -4,18 +4,21 @@ from __future__ import annotations
 
 import argparse
 import re
+import shlex
 from collections.abc import Sequence
 
 from .approval import covered_lines
 from .cli import Listing, _call_failure, _cli, _stop_line
 from .constants import SHORT_TIMEOUT_S, SIZE_CAP, Exit, Kind
 from .context import Ctx, _require_supported, _run_id, canonical_hw
+from .credentials import refuse_keys
 from .errors import UsageError
 from .guidance import _shown_auth
 from .host import _emit
 from .limits import _question_block
 from .lock import run_call
-from .pack import Pack, PackInput, _export_ignored, _include_spec, _tracked_paths, build_pack
+from .notebooks import check_notebooks, notebook_paths
+from .pack import Pack, PackInput, _export_ignored, _include_spec, _nul_list, _tracked_paths, build_pack
 from .records import StateFile, Usage
 from .registry import (
     _entries,
@@ -27,8 +30,8 @@ from .registry import (
     _uncounted_scan,
 )
 from .release import _listing
-from .scope import _NUMERIC_LIMITS, Scope, ScopeLimits, Shown, _figures, _request_lines, _write_request, env_keys
-from .text import _sha, redact, visible_name
+from .scope import _NUMERIC_LIMITS, Scope, ScopeLimits, Shown, _figures, _request_lines, _write_request
+from .text import _sha, visible_name
 
 
 def _limits_from_args(args: argparse.Namespace) -> ScopeLimits:
@@ -42,7 +45,7 @@ def _limits_from_args(args: argparse.Namespace) -> ScopeLimits:
 def _pack_input(ctx: Ctx, args: argparse.Namespace) -> PackInput:
     """Build the pack input from command-line flags; each include is recorded with its kind, file or directory."""
     includes = tuple(sorted({_include_spec(ctx, raw) for raw in args.include}))
-    return PackInput(args.worktree, args.commit, includes, args.env_file)
+    return PackInput(args.worktree, args.commit, includes)
 
 
 def _preflight_listing(ctx: Ctx) -> tuple[Listing, list[str]]:
@@ -67,11 +70,12 @@ def _preflight_listing(ctx: Ctx) -> tuple[Listing, list[str]]:
 
 
 def _preflight_warnings(ctx: Ctx, listing: Listing, pack: Pack) -> list[str]:
-    """Warn on ``export-ignore`` paths that are deployed anyway and on a zero paid balance."""
+    """Warn on ``export-ignore`` paths that are deployed anyway, on edits that stay here and on a zero paid balance."""
     warnings = [
         f"WARN=export-ignore {visible_name(path)} is deployed anyway"
         for path in _export_ignored(ctx, [item.path for item in pack.members])
     ]
+    warnings += pack.edited_lines()
     if listing.balance is not None and float(listing.balance) <= 0:
         warnings.append("WARN=zero paid balance; free-tier runtimes are best effort")
     return warnings
@@ -184,15 +188,10 @@ def _commands(args: argparse.Namespace) -> dict[str, tuple[str, ...]]:
         Kind.GUARD.value: args.guard_cmd,
         Kind.SETUP.value: args.setup_cmd,
         Kind.PROFILE.value: args.profile_cmd,
+        # One job runs them all, so they are approved as one list.
+        Kind.NOTEBOOK.value: [shlex.join(notebook_paths(args.notebook))] if args.notebook else [],
     }
     return {kind: tuple(dict.fromkeys(commands)) for kind, commands in by_kind.items() if commands}
-
-
-def _secret_warnings(commands: dict[str, tuple[str, ...]]) -> list[str]:
-    """Warn when a command holds what looks like a token: the question and the request files show it as written."""
-    if all(redact(command) == command for group in commands.values() for command in group):
-        return []
-    return ["WARN=a command holds what looks like a token; it is shown and saved as written, so pass it by --env-file"]
 
 
 def _command_hashes(commands: dict[str, tuple[str, ...]]) -> dict[str, tuple[str, ...]]:
@@ -200,15 +199,27 @@ def _command_hashes(commands: dict[str, tuple[str, ...]]) -> dict[str, tuple[str
     return {kind.value: tuple(sorted(_sha(command) for command in commands.get(kind.value, ()))) for kind in Kind}
 
 
+def _approved_paths(ctx: Ctx, commit: str | None) -> tuple[str, ...]:
+    """Return the paths a request covers: every file tracked now and every file of the commit it packed.
+
+    That commit may hold files the index no longer does. Files an include brings are left to the include.
+    """
+    paths = _tracked_paths(ctx)
+    if commit is not None:
+        paths += _nul_list(ctx.git("ls-tree", "-r", "-z", "--name-only", "--full-tree", commit).stdout)
+    return tuple(sorted(set(paths)))
+
+
 def cmd_request(ctx: Ctx, args: argparse.Namespace) -> Exit:
     """Write a request and its question; this grants nothing until the user approves it.
 
-    An earlier ``Approve agent session`` that covers the request prints ``APPROVAL=session``: the question is then
-    not asked.
+    An earlier ``Approve agent session`` that covers the request prints ``APPROVAL=session``: the question is then not
+    asked.
 
     ``--hw`` is required: only the caller knows whether the task needs a GPU or a TPU, so the question never names a
-    type the helper guessed. The call holds the run lock, so a newer request is never written while another call of the
-    run dispatches under the approval it checked: that call finishes under it first, and this one is held back.
+    type the helper guessed. A command that holds a key is refused before anything is written. The call holds the run
+    lock, so a newer request is never written while another call of the run dispatches under the approval it checked:
+    that call finishes under it first, and this one is held back.
     """
     if args.hw is None:
         raise UsageError(
@@ -217,6 +228,7 @@ def cmd_request(ctx: Ctx, args: argparse.Namespace) -> Exit:
             "USAGE=error",
         )
     limits = _limits_from_args(args)
+    refuse_keys(_commands(args), ctx.host.environ)
     with run_call(ctx, "request", requested_run=args.run) as state:
         _write_requested(ctx, args, state, _run_id(ctx.run_held or ""), limits)
     return Exit.OK
@@ -227,24 +239,24 @@ def _write_requested(ctx: Ctx, args: argparse.Namespace, state: StateFile, run: 
     state.block.run = run
     pack_input = _pack_input(ctx, args)
     pack = build_pack(ctx, pack_input)
-    keys, short = env_keys(pack.env.data) if pack.env else ((), ())
     commands = _commands(args)
+    if args.notebook:
+        check_notebooks(pack, notebook_paths(args.notebook))
     scope = Scope(
         run=run,
         hw=canonical_hw(args.hw),
         repo=ctx.root.as_posix(),
-        paths=tuple(sorted(set(_tracked_paths(ctx)))),
+        paths=_approved_paths(ctx, pack.commit),
         patterns=tuple(sorted(set(_scope_files(args.scope_file)))),
         includes=pack.includes,
-        env_file=pack.env.path if pack.env else None,
-        env_keys=keys,
-        short_env_keys=short,
         byte_cap=SIZE_CAP,
         commands=_command_hashes(commands),
         limits=limits,
     )
     now = ctx.host.clock()
-    figures = _figures(_question_block(ctx, state, now), pack.upload_files, pack.upload_bytes, auto=args.auto, now=now)
-    shown = Shown(commands, pack_input.worktree)
+    figures = _figures(_question_block(ctx, state, now), len(pack.members), len(pack.archive), auto=args.auto, now=now)
+    # Pinned by its id: a branch or HEAD~1 may name another commit by the time it is uploaded.
+    chosen = pack.commit if args.commit != "HEAD" and not args.worktree else None
+    shown = Shown(commands, pack_input.worktree, chosen)
     request = _write_request(ctx, state, scope, figures, shown)
-    _emit(ctx.host, *_secret_warnings(commands), *_request_lines(ctx, request), *covered_lines(ctx, state, request))
+    _emit(ctx.host, *_request_lines(ctx, request), *covered_lines(ctx, state, request), *pack.edited_lines())

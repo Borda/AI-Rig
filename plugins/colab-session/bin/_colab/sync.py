@@ -6,7 +6,7 @@ import argparse
 import contextlib
 import dataclasses
 import hashlib
-import secrets
+import shlex
 import shutil
 import uuid
 from collections.abc import Iterator
@@ -23,26 +23,25 @@ from .constants import (
     SYNC_BUDGET_S,
     TRANSFER_TIMEOUT_S,
     VM_RUNNER,
-    VM_SECRETS,
     Exit,
     Fail,
     Kind,
 )
 from .context import Ctx, _require_run
-from .errors import InfraFailure, Refused, StillRunning, UsageError
+from .errors import CellCut, InfraFailure, Refused, StillRunning, UsageError
 from .host import CliResult, _emit
 from .limits import _check_limits, _question_block
 from .lock import _claim, run_call
 from .lockfile import SYNC_LEASE, LockRecord, _drop_lease, _fenced, _lock_path, _put_lease
+from .notebooks import check_notebooks
 from .pack import (
     Pack,
     PackInput,
     _artifact,
     _cli_file,
-    _contained_dir,
     _include_covers,
-    _parts_below,
     build_pack,
+    drop_piece_notes,
     read_contained,
 )
 from .preflight import _pattern_covers
@@ -58,7 +57,6 @@ from .scope import (
     _require_snapshot_mode,
     _secret_like,
     _write_request,
-    env_keys,
 )
 from .text import fenced
 
@@ -71,7 +69,7 @@ def _renew_scope(ctx: Ctx, state: StateFile, request: Request, pack: Pack, why: 
     scope = dataclasses.replace(request.scope, **changes)
     now = ctx.host.clock()
     figures = _figures(
-        _question_block(ctx, state, now), pack.upload_files, pack.upload_bytes, auto=request.figures.auto, now=now
+        _question_block(ctx, state, now), len(pack.members), len(pack.archive), auto=request.figures.auto, now=now
     )
     renewed = _write_request(ctx, state, scope, figures, request.shown)
     from .approval import covered_lines  # approval imports the modules this one imports
@@ -87,9 +85,9 @@ def _renew_scope(ctx: Ctx, state: StateFile, request: Request, pack: Pack, why: 
 def _uncovered(scope: Scope, pack: Pack) -> list[str]:
     """Return the deployed paths the approval does not cover.
 
-    A path is covered when it was tracked at the request, an include covers it, or a program scope entry matches it. A
-    path only a scope entry covers still needs a new answer when its name looks secret, so the question's list of such
-    names stays true.
+    A path is covered when it was tracked at the request or in the commit it packed, an include covers it, or a program
+    scope entry matches it. A path only a scope entry covers still needs a new answer when its name looks secret, so the
+    question's list of such names stays true.
     """
     approved = set(scope.paths)
     outside = []
@@ -105,8 +103,7 @@ def _uncovered(scope: Scope, pack: Pack) -> list[str]:
 def _scope_changes(scope: Scope, pack: Pack) -> tuple[dict[str, Any], list[str]]:
     """Return what a pack changes in the approved scope, and why, so one new request covers every change at once.
 
-    Changes: an include that became a directory or a file; paths no approval covers; env key names that changed; an
-    env value that became too short to redact (a key growing long enough needs no new answer).
+    Changes: an include that became a directory or a file; paths no approval covers.
     """
     changes: dict[str, Any] = {}
     why = []
@@ -117,10 +114,6 @@ def _scope_changes(scope: Scope, pack: Pack) -> tuple[dict[str, Any], list[str]]
     if outside:
         changes["paths"] = tuple(sorted({*scope.paths, *outside}))
         why.append(f"paths outside the approved set: {_names(outside, LIST_SHOWN)}")
-    keys, short = env_keys(pack.env.data) if pack.env else ((), ())
-    if keys != scope.env_keys or not set(short) <= set(scope.short_env_keys):
-        changes.update(env_keys=keys, short_env_keys=short)
-        why.append("the env file's key names or values too short to redact changed")
     return changes, why
 
 
@@ -157,11 +150,12 @@ def _upload_bytes(ctx: Ctx, state: StateFile, name: str, data: bytes, remote: Pu
         raise _operation_failure(ctx, state, result, f"upload of {name}")
 
 
-def _checked_cell(ctx: Ctx, state: StateFile, source: str, label: str) -> None:
+def _checked_cell(ctx: Ctx, state: StateFile, source: str, label: str, limit: float = CELL_LIMIT_S) -> None:
     """Run a short cell and fail unless it exits 0."""
-    result = _exec_cell(ctx, state, source, label, CELL_LIMIT_S)
-    if ctx.batch_deadline is not None and label == "fetch" and result.budget_limited:
-        raise StillRunning("not enough time in this call to fetch outputs; call again")
+    result = _exec_cell(ctx, state, source, label, limit)
+    if label == "fetch" and result.budget_limited:
+        wait = StillRunning if result.skipped else CellCut
+        raise wait("not enough time in this call to fetch outputs; call again")
     if result.code != 0:
         raise _operation_failure(ctx, state, result, f"the {label} cell")
 
@@ -182,28 +176,21 @@ def _runner_bytes(ctx: Ctx) -> bytes:
 
 def _deploy_uploads(
     run: str, pack: Pack, runner: bytes, runner_sha: str, snapshot: str
-) -> tuple[list[tuple[str, bytes, PurePosixPath]], dict[str, str | None]]:
-    """Return the uploads of one deploy and the deploy cell's arguments, which hold paths and public digests only.
+) -> tuple[list[tuple[str, bytes, PurePosixPath]], dict[str, str]]:
+    """Return the uploads of one deploy and the deploy cell's arguments.
 
-    The archive and runner go to the run's ``incoming`` directory; the env file and a side file holding its digest go to
-    staging names in the private secrets directory, so nothing live changes before the cell has verified them.
+    The archive and runner go to the run's ``incoming`` directory, so nothing live changes before the cell has verified
+    them.
     """
     archive = _vm_run(run) / "incoming" / f"{snapshot}.tar.gz"
     runner_incoming = _vm_run(run) / "incoming" / VM_RUNNER.name
     uploads = [(f"{snapshot}.tar.gz", pack.archive, archive), (VM_RUNNER.name, runner, runner_incoming)]
-    env_incoming = env_digest = None
-    if pack.env is not None:
-        env_incoming, env_digest = VM_SECRETS / f"{run}.env.incoming", VM_SECRETS / f"{run}.env.sha256"
-        uploads += [("env", pack.env.data, env_incoming), ("env.sha256", pack.env.sha.encode("ascii"), env_digest)]
     args = {
         "archive": str(archive),
         "archive_sha": hashlib.sha256(pack.archive).hexdigest(),
         "runner_incoming": str(runner_incoming),
         "runner_sha": runner_sha,
         "runner": str(VM_RUNNER),
-        "env_incoming": str(env_incoming) if env_incoming else None,
-        "env_digest": str(env_digest) if env_digest else None,
-        "env_live": str(VM_SECRETS / f"{run}.env"),
         "dest": str(_vm_run(run) / "repo"),
         "snapshot": snapshot,
         "marker": str(_vm_run(run) / "snapshot.txt"),
@@ -216,7 +203,7 @@ DEPLOY_TRIES = 2
 
 
 #: Exit codes the deploy cell itself ends with: deployed, or a refusal it printed (digests, unsafe member, runner).
-DEPLOY_CELL_EXITS = frozenset({0, 10, 11, 12, RUNNER_MISMATCH_EXIT})
+DEPLOY_CELL_EXITS = frozenset({0, 10, 12, RUNNER_MISMATCH_EXIT})
 
 
 def _deploy_ended(result: CliResult) -> bool:
@@ -258,9 +245,10 @@ def _void_setup(ctx: Ctx, state: StateFile, lease: LockRecord) -> None:
         cursor = fresh.batch
         if cursor is not None and cursor.snapshot is not None and cursor.step not in TERMINAL_STEPS:
             state.block.batch = dataclasses.replace(cursor, snapshot=None)
+    drop_piece_notes(ctx.run_dir(_require_run(state)) / "fetch")
 
 
-def _run_deploy_cell(ctx: Ctx, state: StateFile, lease: LockRecord, args: dict[str, str | None]) -> CliResult:
+def _run_deploy_cell(ctx: Ctx, state: StateFile, lease: LockRecord, args: dict[str, str]) -> CliResult:
     """Record the deploy cell as remote work and run it; its lease is removed only once a result proves the cell ended.
 
     A killed or timed-out client does not stop the cell, so then the lease stays (also when a signal ends this call): no
@@ -274,8 +262,8 @@ def _run_deploy_cell(ctx: Ctx, state: StateFile, lease: LockRecord, args: dict[s
     return result
 
 
-def _deploy(ctx: Ctx, state: StateFile, pack: Pack, env_key: bytes | None) -> tuple[str, str]:
-    """Deploy the verified runner, archive and env file, returning the snapshot ID and runner digest.
+def _deploy(ctx: Ctx, state: StateFile, pack: Pack) -> tuple[str, str]:
+    """Deploy the verified runner and archive, returning the snapshot ID and runner digest.
 
     The deploy cell is recorded as remote work right before it starts, since a killed client would not stop it. A
     deploy cell that refuses the uploaded runner (its digest differs from the helper's copy, so the upload was damaged)
@@ -285,7 +273,7 @@ def _deploy(ctx: Ctx, state: StateFile, pack: Pack, env_key: bytes | None) -> tu
     run = _require_run(state)
     runner = _runner_bytes(ctx)
     runner_sha = hashlib.sha256(runner).hexdigest()
-    snapshot = pack.snapshot_id(env_key, runner_sha=runner_sha)
+    snapshot = pack.snapshot_id(runner_sha)
     _checked_cell(ctx, state, prepare_cell(run), "prepare")
     uploads, args = _deploy_uploads(run, pack, runner, runner_sha, snapshot)
     lease = LockRecord(SYNC_LEASE, ctx.host.clock() + SYNC_BUDGET_S, uuid.uuid4().hex)
@@ -309,35 +297,6 @@ def _deploy(ctx: Ctx, state: StateFile, pack: Pack, env_key: bytes | None) -> tu
     return snapshot, runner_sha
 
 
-#: Length of the per-run key that turns the env file's digest in the snapshot id into a keyed digest.
-ENV_KEY_BYTES = 32
-
-
-def _env_key(ctx: Ctx, run: str) -> bytes:
-    """Return the run's private key for the env row of the snapshot id, creating it on first use.
-
-    The key is random, kept in ``.temp/colab/<run>/env-key`` (mode 0600, created exclusively without following a link)
-    and never uploaded or printed. Keying the env file's digest with it lets the snapshot id change whenever the env
-    file changes, while nobody holding only public data (the id, the deployed tree, the CLI's local history) can test a
-    guessed env file against the id.
-    """
-    path = ctx.run_dir(run) / "env-key"
-    parts = _parts_below(ctx.root, path)
-    try:
-        with _contained_dir(ctx.root, parts[:-1], create=True) as parent:
-            with contextlib.suppress(FileExistsError), parent.open(path.name, create=True) as created:
-                created.write(secrets.token_bytes(ENV_KEY_BYTES))
-            with parent.open(path.name) as handle:
-                key = handle.read(ENV_KEY_BYTES + 1)
-    except Refused as error:
-        raise UsageError(
-            f"cannot read the run's env key {path}: {error.message}; remove it and sync again", "ERROR=unreadable"
-        ) from error
-    if len(key) != ENV_KEY_BYTES:
-        raise UsageError(f"the run's env key {path} is damaged; remove it and sync again", "ERROR=unreadable")
-    return key
-
-
 def _record_deployment(ctx: Ctx, state: StateFile, deployment: Snapshot) -> None:
     """Record a deployment for the runtime it went to; fail when another call released or replaced that runtime.
 
@@ -356,7 +315,7 @@ def _record_deployment(ctx: Ctx, state: StateFile, deployment: Snapshot) -> None
 
 
 def cmd_sync(ctx: Ctx, args: argparse.Namespace) -> Exit:
-    """Deploy the exact commit (or the working tree with ``--worktree``) plus approved includes and env file.
+    """Deploy the exact commit (or the working tree with ``--worktree``) plus approved includes.
 
     The whole call holds the run lock; only the deploy cell, which may outlive it, is recorded as remote work
     (``_run_deploy_cell``).
@@ -368,16 +327,37 @@ def cmd_sync(ctx: Ctx, args: argparse.Namespace) -> Exit:
         _check_limits(ctx, state, request)
         _claim(ctx, state)
         pack = build_pack(
-            ctx, PackInput(args.worktree, args.commit or "HEAD", request.scope.includes, request.scope.env_file)
+            ctx,
+            PackInput(
+                args.worktree,
+                args.commit or request.shown.commit or "HEAD",
+                request.scope.includes,
+            ),
         )
+        if request.shown.commit not in (None, pack.commit):
+            raise Refused(
+                f"the approval covers commit {request.shown.commit[:12]} only; run request again",
+                "APPROVAL=scope-differs",
+                "DIFFERS=snapshot",
+            )
         _ensure_in_scope(ctx, state, request, pack)
-        env_key = _env_key(ctx, _require_run(state)) if pack.env is not None else None
-        snapshot, runner_sha = _deploy(ctx, state, pack, env_key)
+        for command in request.shown.commands.get(Kind.NOTEBOOK.value, ()):
+            # Changed or deleted since the question: refused here, before a job is spent on it.
+            check_notebooks(pack, shlex.split(command))
+        snapshot, runner_sha = _deploy(ctx, state, pack)
         now = ctx.host.clock()
-        deployment = Snapshot(snapshot, pack.mode, pack.commit, len(pack.members), len(pack.archive), now, runner_sha)
+        deployment = Snapshot(
+            snapshot,
+            pack.mode,
+            pack.commit,
+            len(pack.members),
+            len(pack.archive),
+            now,
+            runner_sha,
+        )
         _record_deployment(ctx, state, deployment)
     lines = [f"SNAPSHOT={snapshot}", f"MODE={pack.mode}", f"FILES={len(pack.members)}", f"BYTES={len(pack.archive)}"]
     if pack.commit:
         lines.append(f"COMMIT={pack.commit}")
-    _emit(ctx.host, *lines)
+    _emit(ctx.host, *lines, *pack.edited_lines())
     return Exit.OK

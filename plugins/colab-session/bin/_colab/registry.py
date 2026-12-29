@@ -174,6 +174,19 @@ def _entries(ctx: Ctx, *, closed: bool = False) -> tuple[list[Entry], list[str]]
     return entries, skipped
 
 
+def _all_records(ctx: Ctx) -> tuple[list[Entry], list[str]]:
+    """Return every allocation record of the checkout, open and closed, and the paths of those that cannot be read.
+
+    The closed folder is read last, so a record its run archives between the two reads is found there and counts once.
+    """
+    active, skipped = _entries(ctx)
+    closed, skipped_closed = _entries(ctx, closed=True)
+    found = {entry.name: entry for entry in [*active, *closed]}
+    unread = [f"registry/{name.removeprefix('registry/')}" for name in skipped if Path(name).stem not in found]
+    unread += [f"registry/closed/{name.removeprefix('registry/closed/')}" for name in skipped_closed]
+    return list(found.values()), unread
+
+
 def _skipped_lines(skipped: Sequence[str]) -> list[str]:
     """Return one ``REGISTRY_SKIPPED=`` line per registry record or folder that could not be read."""
     return [f"REGISTRY_SKIPPED={visible_name(name)}" for name in skipped]
@@ -622,25 +635,6 @@ class AllocatedTime:
     unknown: tuple[str, ...] = ()
 
 
-def _unknown_records(run: str | None, folder: str, skipped: Sequence[str]) -> list[str]:
-    """Return the unreadable entries of one registry folder that may hold this run's time, as paths under ``colab/``.
-
-    A folder that could not be listed is named as ``_entries`` names it (ending in ``/``); a record counts when its name
-    belongs to this run or to no run.
-
-    Examples:
-        >>> _unknown_records("demo", "registry/closed/", ["airig-demo-2.json", "airig-other-1.json", "notes.json"])
-        ['registry/closed/airig-demo-2.json', 'registry/closed/notes.json']
-        >>> _unknown_records("demo", "registry/closed/", ["registry/closed/"])
-        ['registry/closed/']
-    """
-    return [
-        name if name.endswith("/") else f"{folder}{name}"
-        for name in skipped
-        if name.endswith("/") or _entry_run(Path(name).stem) in (None, run)
-    ]
-
-
 def _allocated_ms(ctx: Ctx, state: StateFile, since: float | None, now: float) -> AllocatedTime:
     """Return the milliseconds this run's runtimes were allocated since ``since`` and over the whole run.
 
@@ -651,23 +645,19 @@ def _allocated_ms(ctx: Ctx, state: StateFile, since: float | None, now: float) -
     """
     run = state.block.run
     spans: dict[str, tuple[float, float]] = {}
-    entries, skipped = _entries(ctx)
-    closed, skipped_closed = _entries(ctx, closed=True)
-    unknown = [
-        *_unknown_records(run, "registry/", skipped),
-        *_unknown_records(run, "registry/closed/", skipped_closed),
-    ]
-    for entry in [*entries, *closed]:
+    entries, unread = _all_records(ctx)
+    for entry in entries:
         if entry.billed() and _named_for(run, entry.name):
             unknown_end = entry.created_at if entry.state == EntryState.CLOSED.value else now
             spans[entry.name] = (entry.created_at, entry.ended_at if entry.ended_at is not None else unknown_end)
     runtime = state.block.runtime
-    if runtime is not None and runtime.name not in spans:
-        spans[runtime.name] = (runtime.allocated_at, now)
+    if runtime is not None:
+        spans.setdefault(runtime.name, (runtime.allocated_at, now))
     floor = since if since is not None else float("-inf")
     since_ms = sum(_span_ms(max(start, floor), min(end, now)) for start, end in spans.values())
     run_ms = sum(_span_ms(start, min(end, now)) for start, end in spans.values())
-    return AllocatedTime(since_ms, run_ms, tuple(dict.fromkeys(unknown)))
+    unknown = tuple(path for path in unread if _entry_run(Path(path).stem) in (None, run))
+    return AllocatedTime(since_ms, run_ms, unknown)
 
 
 def _live_name(ctx: Ctx) -> str | None:

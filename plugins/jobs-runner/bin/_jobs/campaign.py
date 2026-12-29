@@ -110,7 +110,7 @@ _SAMPLE_KEY = "ssh-ed25519 " + "A" * 68
 _GB = 1000**3
 
 
-#: Most repositories not proven public that the question names; it has little room.
+#: Repositories not proven public that the question always names; it names more as far as there is room.
 NAMED_UNPROVEN = 2
 
 
@@ -225,9 +225,26 @@ def said_unproven(request: dict[str, Any]) -> list[str]:
     Examples:
         >>> said_unproven({"not_proven": [".", "a", "b", "c"]}), said_unproven({})
         (['.', 'a', 'b'], [])
+        >>> said_unproven({"not_proven": ["a", "b", "c"], "unproven_named": 3})
+        ['a', 'b', 'c']
     """
-    found = request.get("not_proven") or []
-    return [item for item in found if item == "."] + [item for item in found if item != "."][:NAMED_UNPROVEN]
+    found, count = request.get("not_proven") or [], request.get("unproven_named", NAMED_UNPROVEN)
+    return [item for item in found if item == "."] + [item for item in found if item != "."][:count]
+
+
+def _unproven_that_fit(request: dict[str, Any]) -> int:
+    """Return how many repositories not proven public the question has room to name, the smallest number at least."""
+
+    def fits(count: int) -> bool:
+        return len(_render({**request, "unproven_named": count}, _always(request))) <= MAX_QUESTION
+
+    most, count = len(request["not_proven"]), NAMED_UNPROVEN
+    if fits(most):
+        # Asked first: naming all of them needs no "and n more", so it can fit where one fewer does not.
+        return most
+    while count < most and fits(count + 1):
+        count += 1
+    return count
 
 
 def _copy_lines(request: dict[str, Any]) -> list[str]:
@@ -348,6 +365,12 @@ def _render(request: dict[str, Any], limits: dict[str, int]) -> str:
     return "\n".join(lines)
 
 
+def _always(request: dict[str, Any]) -> dict[str, int]:
+    """Return the room of the lists that are never cut: files git does not track, when they are sent."""
+    upload = request.get("upload") or {}
+    return {"untracked": MAX_QUESTION * 100} if upload.get("include_untracked") else {}
+
+
 def question(request: dict[str, Any]) -> str:
     """Write the exact text the user answers; every command and everything that leaves this machine is in it.
 
@@ -357,8 +380,7 @@ def question(request: dict[str, Any]) -> str:
     Raises:
         JobsError: The question does not fit ``MAX_QUESTION`` even with the names left out.
     """
-    sent_untracked = bool(request.get("upload") and request["upload"].get("include_untracked"))
-    limits: dict[str, int] = {"untracked": MAX_QUESTION * 100} if sent_untracked else {}
+    limits = _always(request)
     base = _render(request, limits)
     if len(base) > MAX_QUESTION:
         raise JobsError(
@@ -555,7 +577,7 @@ def _drop_old_uploads(folder: Path) -> None:
 
     The requests themselves stay.
     """
-    for path in sorted([*folder.glob("*.tgz"), *folder.glob("*.untracked")]):
+    for path in sorted([*folder.glob("*.tgz"), *folder.glob("*.untracked"), *folder.glob("*.agreed")]):
         with contextlib.suppress(OSError):
             used = [mark.stat().st_mtime for mark in folder.glob(f"{path.name.partition('.')[0]}.used-*")]
             if time.time() - max([path.stat().st_mtime, *used]) > transfer.KEEP_S:
@@ -565,6 +587,20 @@ def _drop_old_uploads(folder: Path) -> None:
 def untracked_path(base: Path, request_id: str) -> Path:
     """Return where the digests of a request's files that git does not track are kept."""
     return base / "requests" / f"{request_id}.untracked"
+
+
+def agreed_path(base: Path, request_id: str) -> Path:
+    """Return the mark of a request whose own question the user approved, so its files stay known."""
+    return base / "requests" / f"{request_id}.agreed"
+
+
+def note_agreed(base: Path, request: dict[str, Any]) -> None:
+    """Note that the user approved the very files of this request, whatever then becomes of its launch."""
+    mark = agreed_path(base, request["id"])
+    if untracked_path(base, request["id"]).is_file() and not mark.exists():
+        # Without the note the same files are only asked for once more.
+        with contextlib.suppress(OSError):
+            mark.write_bytes(b"")
 
 
 def _packed(scope: Scope, driver: Driver, checkout: Path, target: Path) -> files.Upload:
@@ -751,6 +787,7 @@ def _built(
     }
     if copied:
         _check_copied(request, driver, now)
+    request["unproven_named"] = _unproven_that_fit(request)
     request["question"] = question(request)
     store(base, request)
     return request
@@ -820,6 +857,9 @@ def checked(request: dict[str, Any]) -> None:
     fits = fits and all(
         isinstance(request.get(key, []), list) and all(isinstance(item, str) for item in request.get(key, []))
         for key in ("not_proven", "allowed")
+    )
+    fits = fits and (
+        "unproven_named" not in request or (number("unproven_named", (int,)) and request["unproven_named"] >= 0)
     )
     # A request of an earlier version asks for no size.
     fits = fits and all(key not in request or (number(key) and request[key] >= 0) for key in ("min_cpu", "min_ram"))

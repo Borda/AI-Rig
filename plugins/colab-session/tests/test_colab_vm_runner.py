@@ -2,13 +2,13 @@
 
 Covers:
 * End-to-end runs through ``main``: result written for passing and failing commands, one entry per repeat, no result
-  after a runner crash or with a run's output missing, heartbeat lines, env-file values reaching the child and redacted
-  from its published output, which a child outliving its run cannot change
+  after a runner crash or with a run's output missing, heartbeat lines, published output that a child outliving its
+  run cannot change
 * Process groups: a timed-out run's grandchild is killed, SIGTERM kills and reaps the running group, a surviving
   background child does not block the runner, and both kill branches (POSIX ``killpg``, Windows ``taskkill``) run on
   every host through fakes
 * Spec validation: unknown schema, missing or unknown keys, bad values, mode and kind mismatch
-* Env-file parsing without shell evaluation, and redaction of long values only over the union of all matches
+* Published output: whole within the cap, else head and tail around a marker, always as a new file
 * Job lock: a second runner is refused before it touches any file
 * Environment fingerprint with and without ``nvidia-smi``, TPU type mapping, framework versions from metadata
 * Result record schema and atomic write
@@ -49,12 +49,6 @@ _ENV_KEYS = ["compute", "accelerator", "GPU", "driver", "CUDA", "Python", "frame
 _SMI_LIST = b"GPU 0: Tesla T4 (UUID: GPU-0f1e2d3c-0000-1111-2222-333344445555)\n"
 _SMI_HEADER = b"| NVIDIA-SMI 580.82.07              Driver Version: 580.82.07      CUDA Version: 13.0     |\n"
 # Child scripts are plain string constants: a triple-quoted literal inside a call gets rewrapped by docformatter.
-#: Prints two env values to stdout and the long one to stderr, as raw bytes so Windows adds no CR.
-_LEAK_SCRIPT = (
-    "import os, sys\n"
-    "sys.stdout.buffer.write(f\"LONG={os.environ['LONG']}|SHORT={os.environ['SHORT']}\".encode())\n"
-    "sys.stderr.buffer.write(os.environ['LONG'].encode())\n"
-)
 #: Locks the file argv[2] with the runner in directory argv[3], writes one byte to the file argv[1], then holds on.
 _HOLDER_SCRIPT = (
     "import sys, time\n"
@@ -79,13 +73,13 @@ _SURVIVOR_SCRIPT = (
 )
 #: Starts the survivor script argv[1] with paths argv[2] and argv[3] in the background and exits at once.
 _LEADER_SCRIPT = "import subprocess, sys\nsubprocess.Popen([sys.executable, sys.argv[1], sys.argv[2], sys.argv[3]])\n"
-#: Waits up to 60 s for the release file argv[1], prints env value LONG to stdout, then creates the done file argv[2].
+#: Waits up to 60 s for the release file argv[1], prints a line to stdout, then creates the done file argv[2].
 _LATE_WRITER_SCRIPT = (
     "import os, sys, time\n"
     "end = time.monotonic() + 60\n"
     "while not os.path.exists(sys.argv[1]) and time.monotonic() < end:\n"
     "    time.sleep(0.05)\n"
-    "sys.stdout.buffer.write(os.environ['LONG'].encode())\n"
+    "sys.stdout.buffer.write(b'printed late')\n"
     "sys.stdout.buffer.flush()\n"
     "open(sys.argv[2], 'w').close()\n"
 )
@@ -124,10 +118,8 @@ def _spec_record(root: Path, **overrides: object) -> dict[str, object]:
         "repeats": 1,
         "timeout_s": 60,
         "workdir": str(root / "work"),
-        "env_file": None,
         "logs_dir": str(job / "logs"),
         "result_path": str(job / "result.json"),
-        "redact_min_len": 8,
         "heartbeat_s": 30,
     }
     record.update(overrides)
@@ -424,25 +416,7 @@ class TestRunJob:
         assert rc == 1
         assert not (job / "result.json").exists()
 
-    def test_env_values_reach_child_and_long_ones_are_redacted(
-        self, tmp_path: Path, job: Path, write_spec: Callable[..., Path], write_script: Callable[[str, str], Path]
-    ) -> None:
-        """Env-file values reach the command; only those of 8 or more characters are replaced in its output files.
-
-        The short value stays readable (it is listed in the approval question instead), and the empty value is never
-        used as a pattern, which would otherwise insert a marker between every byte of the output.
-        """
-        env_file = tmp_path / "secrets.env"
-        env_file.write_text("LONG=s3cr3t-value-123\nSHORT=short7x\nEMPTY=\n", encoding="utf-8")
-        script = write_script("leak", _LEAK_SCRIPT)
-        spec = write_spec(command=_command(script), env_file=str(env_file))
-
-        runner.main(["job", str(spec)])
-
-        assert (job / "logs" / "run1.out").read_bytes() == b"LONG=[REDACTED:LONG]|SHORT=short7x"
-        assert (job / "logs" / "run1.err").read_bytes() == b"[REDACTED:LONG]"
-
-    def test_child_outliving_run_cannot_write_secret_into_published_log(
+    def test_child_outliving_run_cannot_write_into_published_log(
         self,
         tmp_path: Path,
         job: Path,
@@ -450,17 +424,15 @@ class TestRunJob:
         write_spec: Callable[..., Path],
         write_script: Callable[[str, str], Path],
     ) -> None:
-        """A child that left the run's process group and prints a secret after the runner returned changes no log.
+        """A child that left the run's process group and prints after the runner returned changes no log.
 
         The child holds the run's stdout open and outlives the group sweep. The host downloads the logs only after the
-        runner wrote its result, so a published log must be a file no child ever held, sanitized once all runs ended.
+        runner wrote its result, so a published log must be a file no child ever held.
         """
-        env_file = tmp_path / "secrets.env"
-        env_file.write_text("LONG=s3cr3t-value-123\n", encoding="utf-8")
         done = tmp_path / "done"
         writer = write_script("late_writer", _LATE_WRITER_SCRIPT)
         leader = write_script("detaching_leader", _DETACHING_LEADER_SCRIPT)
-        spec = write_spec(command=_command(leader, writer, release_file, done), env_file=str(env_file))
+        spec = write_spec(command=_command(leader, writer, release_file, done))
 
         rc = runner.main(["job", str(spec)])
         release_file.write_text("go", encoding="utf-8")
@@ -470,7 +442,7 @@ class TestRunJob:
 
         assert rc == 0
         assert done.exists()
-        assert b"s3cr3t-value-123" not in (job / "logs" / "run1.out").read_bytes()
+        assert (job / "logs" / "run1.out").read_bytes() == b""
 
     def test_result_never_written_when_run_log_is_missing(
         self,
@@ -527,8 +499,8 @@ class TestRunJob:
     ) -> None:
         """``setup`` mode runs a spec of kind ``setup`` through the same path and writes the plain result record.
 
-        Setup output is captured and redacted like a metric's, so it goes through the same runner. Setup runs after
-        every sync, so its result carries no claim about the deployed tree.
+        Setup output is captured like a metric's, so it goes through the same runner. Setup runs after every sync, so
+        its result carries no claim about the deployed tree.
         """
         script = write_script("setup", "open('ext.so', 'w').write('built')\n")
         spec = write_spec(command=_command(script), kind="setup")
@@ -1005,6 +977,7 @@ class TestLoadSpec:
         ("overrides", "message"),
         [
             pytest.param({"mode": "job"}, "unknown \\['mode'\\]", id="unknown-key"),
+            pytest.param({"env_file": None}, "unknown \\['env_file'\\]", id="env-file"),
             pytest.param({"heartbeat_s": _DROP}, "missing \\['heartbeat_s'\\]", id="missing-key"),
         ],
     )
@@ -1026,9 +999,7 @@ class TestLoadSpec:
             pytest.param("timeout_s", 0, id="timeout-zero"),
             pytest.param("timeout_s", "60", id="timeout-string"),
             pytest.param("heartbeat_s", float("nan"), id="heartbeat-nan"),
-            pytest.param("redact_min_len", 7, id="redact-min-below-8"),
             pytest.param("workdir", "relative/dir", id="workdir-relative"),
-            pytest.param("env_file", "secrets.env", id="env-file-relative"),
             pytest.param("job_id", "../escape", id="job-id-path"),
             pytest.param("kind", "train", id="kind-unknown"),
             pytest.param("command", "", id="command-empty"),
@@ -1075,191 +1046,77 @@ class TestLoadSpec:
             runner.load_spec(write_spec(kind=kind, repeats=2), mode)
 
 
-class TestParseEnvText:
-    """Env files are ``KEY=VALUE`` lines read literally, never evaluated by a shell."""
+class TestPublishLog:
+    """A raw output file is published as a new file, whole or as its head and tail around a marker."""
+
+    @pytest.fixture
+    def raw(self, tmp_path: Path) -> Path:
+        """Path of a raw output file in a directory of its own."""
+        path = tmp_path / "raw" / "run1.out"
+        path.parent.mkdir()
+        return path
 
     @pytest.mark.parametrize(
-        ("text", "expected"),
+        ("data", "expected"),
         [
-            pytest.param("# note\n\nA=1\n", {"A": "1"}, id="comment-and-blank-lines"),
-            pytest.param('A="two words"', {"A": "two words"}, id="double-quotes-removed"),
-            pytest.param("A='x=y'", {"A": "x=y"}, id="single-quotes-removed"),
-            pytest.param("A=x=y", {"A": "x=y"}, id="equals-in-value-kept"),
-            pytest.param("A=x #y", {"A": "x #y"}, id="hash-in-value-kept"),
-            pytest.param("A=", {"A": ""}, id="empty-value"),
-            pytest.param("A=1\r\nB=2\r\n", {"A": "1", "B": "2"}, id="crlf-line-ends"),
-            pytest.param('A="unclosed', {"A": '"unclosed'}, id="unmatched-quote-kept"),
-            pytest.param("A=$HOME", {"A": "$HOME"}, id="no-variable-expansion"),
-        ],
-    )
-    def test_parses_valid_lines(self, text: str, expected: dict[str, str]) -> None:
-        """Valid lines give their key and literal value, with one pair of matching quotes removed.
-
-        No escape, expansion or inline comment is interpreted, so the child sees exactly what the file holds.
-        """
-        assert runner.parse_env_text(text) == expected
-
-    @pytest.mark.parametrize(
-        ("text", "line"),
-        [
-            pytest.param("TOKEN_s3cr3t", 1, id="missing-equals"),
-            pytest.param("# ok\nBAD KEY=s3cr3t", 2, id="space-in-key"),
-            pytest.param("KEY =s3cr3t", 1, id="space-before-equals"),
-            pytest.param("1KEY=s3cr3t", 1, id="key-starts-with-digit"),
-            pytest.param("A=s3cr3t\nA=s3cr3t2", 2, id="duplicate-key"),
-            pytest.param("A=s3cr3t\x00", 1, id="nul-in-value"),
-        ],
-    )
-    def test_refuses_malformed_line_without_quoting_it(self, text: str, line: int) -> None:
-        """A malformed line is refused by line number, and the error never quotes the line's content.
-
-        Runner output is logged on the host, so an error repeating a secret would leak it there.
-        """
-        with pytest.raises(runner.EnvFileError, match=f"line {line}:") as caught:
-            runner.parse_env_text(text)
-
-        assert "s3cr3t" not in str(caught.value)
-
-
-class TestReadEnvFile:
-    """``read_env_file`` decodes the uploaded file before parsing it."""
-
-    def test_drops_utf8_byte_order_mark(self, tmp_path: Path) -> None:
-        """A UTF-8 byte order mark at the start does not become part of the first key.
-
-        Editors on Windows often save one; the first key would otherwise be refused as malformed.
-        """
-        path = tmp_path / "secrets.env"
-        path.write_bytes(b"\xef\xbb\xbfKEY=value")
-
-        assert runner.read_env_file(path) == {"KEY": "value"}
-
-    def test_refuses_non_utf8_bytes(self, tmp_path: Path) -> None:
-        """Bytes that are not UTF-8 are refused with an offset, not the undecodable content.
-
-        Guessing an encoding could change a secret's bytes, so redaction would miss it in the output.
-        """
-        path = tmp_path / "secrets.env"
-        path.write_bytes(b"KEY=\xff\xfe")
-
-        with pytest.raises(runner.EnvFileError, match="not UTF-8"):
-            runner.read_env_file(path)
-
-
-class TestRedaction:
-    """Only values of at least ``redact_min_len`` characters are replaced, longest first, as raw bytes."""
-
-    def test_pairs_skip_empty_and_short_values(self) -> None:
-        """Empty and 7-character values give no pair; 8 and more do, longest first.
-
-        Short values would replace ordinary words in the output; their keys are listed in the approval question.
-        """
-        env = {"EMPTY": "", "SHORT": "1234567", "EXACT": "12345678", "LONG": "abcdefghijk"}
-
-        pairs = runner.redaction_pairs(env, 8)
-
-        assert [marker for _secret, marker in pairs] == [b"[REDACTED:LONG]", b"[REDACTED:EXACT]"]
-
-    def test_empty_value_never_paired_even_with_zero_minimum(self) -> None:
-        """An empty value gives no pair whatever the minimum length.
-
-        Replacing an empty byte string inserts the marker between every byte of the file.
-        """
-        assert runner.redaction_pairs({"EMPTY": ""}, 0) == []
-
-    @pytest.mark.parametrize(
-        ("env", "data", "expected"),
-        [
+            pytest.param(b"\x00\xffbinary\x80", b"\x00\xffbinary\x80", id="bytes-that-are-no-text"),
+            pytest.param(b"x" * 1024, b"x" * 1024, id="exactly-cap"),
             pytest.param(
-                {"A": "abcdefghij", "B": "ijklmnop"}, b"abcdefghijklmnop", b"[REDACTED:A]", id="values-overlap"
-            ),
-            pytest.param({"A": "aaaaaaaa"}, b"xaaaaaaaaay", b"x[REDACTED:A]y", id="value-overlaps-itself"),
-            pytest.param(
-                {"KEY_A_NAME": "abcdefgh", "B": "KEY_A_NAME"}, b"<abcdefgh>", b"<[REDACTED]>", id="marker-holds-value"
-            ),
-            pytest.param(
-                {"SHORT": "abcdefgh", "LONG": "abcdefgh-ijkl"},
-                b"x abcdefgh-ijkl y abcdefgh",
-                b"x [REDACTED:LONG] y [REDACTED:SHORT]",
-                id="value-starts-with-shorter-value",
-            ),
-            pytest.param(
-                {"KEY": "s3cr3t-value"},
-                b"\x00\xffs3cr3t-value\x80",
-                b"\x00\xff[REDACTED:KEY]\x80",
-                id="binary-neighbours",
+                b"head" + b"x" * 1016 + b"tail!",
+                b"head"
+                + b"x" * 380
+                + b"\n[... 257 bytes cut on the VM; head and tail kept ...]\n"
+                + b"x" * 379
+                + b"tail!",
+                id="one-byte-over-cap",
             ),
         ],
     )
-    def test_union_of_every_original_match_masked(self, env: dict[str, str], data: bytes, expected: bytes) -> None:
-        """Every byte any secret covers in the original output is masked, and no marker spells another secret.
+    def test_output_kept_whole_within_cap_else_as_head_and_tail(
+        self, tmp_path: Path, raw: Path, data: bytes, expected: bytes
+    ) -> None:
+        """Output within the cap is published byte for byte; a larger one keeps its first and last bytes.
 
-        Replacing one secret after another leaves the tail of an overlapping or longer secret readable, and a marker
-        naming a key whose name is another secret's value would print that value. Output is never decoded, so bytes that
-        are not text stay unchanged around a replaced secret.
+        The metric a program prints near its end must survive the cut, and the marker says how much is missing.
         """
-        redacted = runner.redact_bytes(data, runner.redaction_pairs(env, 8))
-
-        assert redacted == expected
-        assert not any(value.encode() in redacted for value in env.values())
-
-    def test_published_log_over_cap_keeps_redacted_head_and_tail_within_cap(self, tmp_path: Path) -> None:
-        """A raw file over the cap is published as head, marker and tail within the cap, with no secret fragment.
-
-        Secrets sit every few bytes, so one straddles each cut point; cutting before redacting would leave part of it.
-        """
-        secret = b"s3cr3t-value"
-        raw = tmp_path / "raw" / "run1.out"
-        raw.parent.mkdir()
-        raw.write_bytes(b"head" + (b"x" * 37 + secret) * 200 + b"tail" + secret)
+        raw.write_bytes(data)
         published = tmp_path / "run1.out"
-        pairs = runner.redaction_pairs({"KEY": secret.decode()}, 8)
 
-        runner.publish_log(raw, published, pairs, cap=1024)
+        runner.publish_log(raw, published, cap=1024)
 
-        body = published.read_bytes()
-        fragments = [secret[start : start + 3] for start in range(len(secret) - 2)]
-        assert len(body) <= 1024
-        assert body.startswith(b"head")
-        assert body.endswith(b"tail[REDACTED:KEY]")
-        assert b"bytes cut on the VM" in body
-        assert [fragment for fragment in fragments if fragment in body] == []
+        assert published.read_bytes() == expected
+        assert len(expected) <= 1024
 
-    def test_published_log_over_host_cap_cut_on_vm(self, tmp_path: Path) -> None:
+    def test_published_log_over_host_cap_cut_on_vm(self, tmp_path: Path, raw: Path) -> None:
         """An output larger than the host's download cap is published within that cap, before any download.
 
         The transfer carries a whole file in one request, so an oversized log would fail every harvest; the host's own
         cut, applied only after a download, could never prevent that.
         """
-        raw = tmp_path / "raw" / "run1.out"
-        raw.parent.mkdir()
         with raw.open("wb") as handle:
             handle.write(b"first line\n")
             handle.truncate(colab_run.LOG_CAP + 4096)
         published = tmp_path / "run1.out"
 
-        runner.publish_log(raw, published, [])
+        runner.publish_log(raw, published)
 
         assert published.stat().st_size <= colab_run.LOG_CAP
         assert published.read_bytes().startswith(b"first line\n")
 
-    def test_published_log_is_new_file_while_raw_one_is_held(self, tmp_path: Path) -> None:
-        """Publishing writes a redacted copy that later writes through a still-open raw handle cannot reach.
+    def test_published_log_is_new_file_while_raw_one_is_held(self, tmp_path: Path, raw: Path) -> None:
+        """Publishing writes a copy that later writes through a still-open raw handle cannot reach.
 
         A child that outlived its run may hold the raw file; on Linux the raw file is removed, on Windows the open
         handle blocks the removal and the raw file stays in the private directory.
         """
-        raw = tmp_path / "raw" / "run1.out"
-        raw.parent.mkdir()
-        raw.write_bytes(b"token=s3cr3t-value\n")
+        raw.write_bytes(b"loss 0.1\n")
         published = tmp_path / "run1.out"
-        pairs = runner.redaction_pairs({"KEY": "s3cr3t-value"}, 8)
 
         with raw.open("ab") as held:
-            runner.publish_log(raw, published, pairs)
-            held.write(b"late s3cr3t-value\n")
+            runner.publish_log(raw, published)
+            held.write(b"late\n")
 
-        assert published.read_bytes() == b"token=[REDACTED:KEY]\n"
+        assert published.read_bytes() == b"loss 0.1\n"
         if os.name != "nt":
             assert not raw.exists()
 

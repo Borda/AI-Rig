@@ -94,7 +94,7 @@ python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/judge-compute-${
 echo "COMPUTE_INPUT=${TMPDIR:-/tmp}/judge-compute-${CSID}.json"  # J2 writes the parsed Config here
 ```
 
-**Parsing** — find `## <Section>` headings in program.md, extract first fenced code block per section, parse as `key: value` lines, warn on unrecognized keys. `--skip-validation`, `colab_hw`, `accelerator` and the Colab keys (`colab_auto`, `colab_wait_minutes`, `colab_setup`, `colab_setup_timeout_sec`, `colab_env_file`, `colab_keep_runtime`, `colab_max_units`, `colab_max_runtime_minutes`) judge-specific, extracted independently.
+**Parsing** — find `## <Section>` headings in program.md, extract first fenced code block per section, parse as `key: value` lines, warn on unrecognized keys. `--skip-validation`, `colab_hw`, `accelerator` and the Colab keys (`colab_auto`, `colab_wait_minutes`, `colab_setup`, `colab_setup_timeout_sec`, `colab_keep_runtime`, `colab_max_units`, `colab_max_runtime_minutes`) judge-specific, extracted independently.
 
 **No placeholder substitution** — `metric_cmd` and `guard_cmd` are validated exactly as written: run executes them literally (R1 resolves no `{field_name}` tokens), so substituting here would approve a command run never executes. A `{field_name}` token naming a `## Config` field is flagged at J2. No `clarification_prompt` in judge.
 

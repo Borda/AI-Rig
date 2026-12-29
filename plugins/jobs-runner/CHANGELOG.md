@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1
+
+- **Only a well-known host proves a project public**: files from a project on any other git server, such as your company's, no longer go to RunPod or Vast.ai without your word (`--not-private`) or your approval (`--allow-private`), also when that server has a public address and answers without a sign-in.
+- **The question names more repositories that are not proven public**: as many as fit instead of two. When some are only counted, `quote` prints the whole list and the agent shows it to you first.
+- **Links in results are handled alike on every provider**: a link is never sent back and is named with everything it leads to, also a long path, so you can ask for it. A run counts as missing a result only when that file did not come back either, and a link that leads nowhere always counts as missing.
+- **An approved file asks once, also when nothing was rented**: under a session approval, a version of an untracked file you approved starts without a second question after a launch that found no machine.
+
 ## 0.3.0
 
 - **Your approval in the Codex terminal counts**: Codex repeats only the first 512 bytes of a question beside the answer, on one line, so an `Approve` there was refused as missing. It now counts when the answer belongs to the exact question that was asked, in both forms Codex writes an answer in. The agent also keeps its turn open while it waits, for 30 minutes at most, because the prompt closes when the turn ends. A later line of the record that was cut short no longer leaves an approval standing when it may hold a `Decline`.

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import subprocess
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -26,7 +26,7 @@ from .constants import (
 )
 from .errors import ColabError, Refused, SignalGate, UsageError
 from .guidance import _auth_mode, guidance
-from .host import Host, _decode, _host_command
+from .host import Host, _decode, _emit, _host_command
 from .records import BatchCursor, Snapshot, StateFile
 
 if TYPE_CHECKING:
@@ -83,6 +83,16 @@ class Ctx:
     binding_error: ColabError | None = None
     #: The newest listing this call took, kept in memory only: ``up`` reads the allocated runtime's shape from it.
     listing: Listing | None = None
+    #: Everything the batch was to bring home is here, so nothing on the runtime is worth waiting for.
+    all_here: bool = False
+    #: Lines about brought files this call printed; each is printed once.
+    named: set[str] = field(default_factory=set)
+
+    def name_file(self, line: str) -> None:
+        """Print what became of a file as soon as that is known, so a call cut later still says what it brought."""
+        if line not in self.named:
+            self.named.add(line)
+            _emit(self.host, line)
 
     @property
     def root(self) -> Path:

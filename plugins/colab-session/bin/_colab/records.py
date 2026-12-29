@@ -915,9 +915,9 @@ def _is_candidate(value: object) -> bool:
     )
 
 
-#: Registry fields an entry may lack: the one field added after the first release (``ended_at``), which the readers of
-#: such an older entry handle. Every other field the helper writes must be present.
-_ENTRY_OPTIONAL = frozenset({"ended_at", "account", "cause"})
+#: Registry fields an entry may lack: those added after the first release, which the readers of such an older entry
+#: handle. Every other field the helper writes must be present.
+_ENTRY_OPTIONAL = frozenset({"ended_at", "account", "cause", "shares"})
 
 #: Why Colab refused an attempt cleanly: the ``NewForm`` values of the three refusals that close an entry.
 _REFUSAL_CAUSES = frozenset({"entitlement", "too-many", "capacity"})
@@ -1011,6 +1011,7 @@ _ENTRY_FIELDS: dict[str, Callable[[Any], bool]] = {
     "ended_at": lambda value: value is None or _is_time(value),
     "account": lambda value: value is None or isinstance(value, str),
     "cause": lambda value: value is None or (isinstance(value, str) and value in _REFUSAL_CAUSES),
+    "shares": lambda value: isinstance(value, list) and None not in value,
 }
 
 
@@ -1053,6 +1054,48 @@ def _entry_problems(raw: object) -> list[str]:
     return sorted(bad)
 
 
+#: A share as one line of text; ``Infinity`` units stand for a request without unit limit.
+_SHARE_LINE = re.compile(
+    r"[0-9a-f]{64} (?:[0-9a-f]{64})? \d+ (?:\d+(?:\.\d+)?|Infinity) (?:'-?\d+(?:\.\d+)?'|None) (?:'\d+(?:\.\d+)?'|None)"
+)
+
+
+@dataclass
+class Share:
+    """What one allocation takes from the limits of a session approval, by its digest, reserved from ``begin`` on.
+
+    The amounts are what the runtime had used when ``request`` came to it, plus all that request may still use. The
+    request is named by its digest, which no later one repeats, or not at all until the total was seen to fit.
+    """
+
+    grant: str
+    request: str
+    begin: float
+    runtime_ms: int
+    units: str
+    #: The account's balance last read before the use began, None without a reading.
+    balance: str | None
+    #: Units used until the release, None until a balance read after it shows them.
+    used: str | None = None
+
+    def __post_init__(self) -> None:
+        """Refuse a damaged share, which must never count as a smaller use."""
+        line = f"{self.grant} {self.request} {self.runtime_ms} {self.units} {self.balance!r} {self.used!r}"
+        if not _SHARE_LINE.fullmatch(line):
+            raise Refused("malformed Share record", "REFUSED=schema")
+
+    def drop(self, balance: str | None) -> str | None:
+        """Return the units used until a balance was read, or None when a missing reading or a refill hides them.
+
+        Examples:
+            >>> share = Share("0" * 64, "", 5.0, 60_000, "4", "100.00")
+            >>> share.drop("98.50"), share.drop("150.00"), share.drop(None)
+            ('1.50', None, None)
+        """
+        fell = Decimal(self.balance) - Decimal(balance) if self.balance and balance else Decimal(-1)
+        return f"{fell:f}" if fell >= 0 else None
+
+
 @dataclass
 class Entry:
     """One allocation attempt in ``.temp/colab/registry/``, read by the orphan scan and the SessionEnd hook."""
@@ -1076,6 +1119,8 @@ class Entry:
     #: Why a refused attempt was refused (``entitlement``, ``too-many`` or ``capacity``); None when not refused or
     #: written before the cause was kept. ``entitlement`` never clears by waiting; ``capacity`` may.
     cause: str | None = None
+    #: What it takes from session approvals; nothing for a run approved once or a record of an earlier version.
+    shares: list[Share] = field(default_factory=list)
     schema: int = SCHEMA
 
     @classmethod
@@ -1092,6 +1137,7 @@ class Entry:
             raise Refused(f"{origin} has malformed fields: {', '.join(bad)}", "REFUSED=schema")
         values = {key: value for key, value in record.items() if key in names}
         values["candidates"] = [_load(Candidate, item) for item in record["candidates"]]
+        values["shares"] = [_load(Share, item) for item in record.get("shares", [])]
         return cls(**values)
 
     def open_candidates(self) -> list[Candidate]:

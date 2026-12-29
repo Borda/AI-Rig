@@ -69,6 +69,18 @@ When Colab is not usable, you get the reason and numbered steps to enable it, an
 
 It announces itself: the main conversation sees the skill, and every spawned agent gets a short note on how to hand GPU work back. No other plugin needs to mention it. `COLAB_AUTO=off` turns the note off.
 
+### Run a notebook
+
+Ask for it ("run this notebook on Colab"). The notebook runs as it is, in a Jupyter kernel on the runtime: `%pip`, `!cmd`, `%%bash` and plots work, and a failing cell stops it, as with **Run all** in the browser.
+
+- **Time:** it runs until done, within the runtime minutes you approve. Commands keep their limit of 480 s each; notebooks have none of their own.
+- **Result:** the executed notebook comes back to `.temp/colab/<run>/logs/<job>/colab-executed/`, also after a failing cell, a time limit or a lost connection. Each call while it runs saves the copy so far in a `partial` folder beside it. Plots and images stay in it up to 100 MB in all; above that the largest outputs are replaced by a note.
+- **Other files:** what the notebook writes is gone when the runtime is released, except the files the run was told to fetch, such as trained weights: whole up to 2 GiB each. A large file can take several calls, which go on where the last one ended, and the runtime bills meanwhile.
+- **Interruptions:** a lost connection, a sign-in that lapsed or a full local disk does not end the run while approved minutes are left. The runtime waits, and bills, until you fixed it and the call is repeated. The last download may run a few minutes past the approved time, so that a finished result is not thrown away. Two rare cases differ: when the approval in the session transcript cannot be read, the runtime is released, since nothing then says how long it may bill; and when the sign-in lapses while the notebook is being sent, it can take up to 7 billed minutes until the helper sees that nothing started and releases the runtime.
+- **Keys:** the plugin sends no secrets. A cell that reads a key with `userdata.get("NAME")` or `os.environ["NAME"]` stops with an error at once. `os.environ.get("NAME")` gives `None` instead, and the cell goes on without the key.
+- **Not possible without a browser:** mounting Drive, uploading a file by hand, `auth.authenticate_user` and anything else that waits for the browser fail at that cell.
+- **Full disk:** a cell that fills the runtime's disk fails like any other cell and is named with its error. Its own output may be missing from the copy, and the line then says so.
+
 ### One approved run
 
 Here is what happens once you approve a standalone run. `batch`:
@@ -131,14 +143,21 @@ Nothing is uploaded or billed until the main conversation asks one `colab-run` q
 
 - The request binds the exact job command, any setup command, every include and whether uncommitted changes may be uploaded.
 - The question also shows each approved command whole; `request` is refused when they do not fit, and `request-<n>-lists.json` holds the same text.
-- The question shows the hardware, balance and rate, file count and bytes, tracked files whose names look secret, the env file with its key count and any keys too short to redact, granted scopes, the runtime policy, and whether Colab was requested or chosen automatically.
+- The question shows the hardware, balance and rate, file count and bytes, tracked files whose names look secret, granted scopes, the runtime policy, and whether Colab was requested or chosen automatically.
 - Every call that allocates, uploads or runs re-renders the question and looks for your exact answer in the session transcript.
 
-A changed scope, a reached limit or a resume needs a new answer, unless an earlier `Approve agent session` covers it: later requests of the same run for the same repository and hardware, with limits no larger, are approved without a question, and what the run already used counts against the grant's limits, so the grant caps the run's total.
+A changed scope, a reached limit or a resume needs a new answer, unless an earlier `Approve agent session` covers it: later requests under any run name, for the same repository and hardware and with limits no larger, are approved without a question while all of them together stay within the limits you approved.
 
+- The total holds what every runtime under the approval used, and the whole limits of each one that is not released yet. A run that asked for the full limits therefore leaves no room for another run name until its runtime is released.
+- The total is kept in the allocation records under `.temp/colab/registry/`, so deleting a run's folder or state file does not change it. Deleting the folder of the run whose question you approved ends the approval. When a record there cannot be read, you are asked again and the message names the file; `Approve once` works without it, unless it is this run's own record or names no run.
+- With several session approvals, the newest one caps everything after it. A request that only an older one covers needs room in both.
+- A runtime that already works under the approval is not stopped because another run took room; its own limits and your `Decline` still end it. With a unit limit, runs side by side count each other's units, so another run's work can bring a run to its limit sooner.
+- Units count from the balance read at the release. A runtime that ended without such a reading, or whose use a refill hides, counts with its whole unit limit.
+- An approval given to an earlier version of the plugin still covers its own run name only.
 - Commands and tracked files with ordinary names may differ.
-- You are asked again when a request holds one of these and the grant did not: an upload of uncommitted changes, an include, an env file, an env key too short to redact, a program scope entry, or a tracked file whose name looks secret.
-- A later `Decline` to the granting question revokes it.
+- You are asked again when a request holds one of these and the grant did not: an upload of uncommitted changes, an include, a program scope entry, or a tracked file whose name looks secret.
+- A later `Decline` to the granting question revokes it. A `Decline` to a question of another run makes that run name ask again, until you approve one of its questions or give a newer session approval.
+- A grant whose question named one commit (`--commit`) covers that commit only; one for committed files also covers later commits.
 - Codex has no session grant.
 
 On Claude Code, a damaged transcript line that still shows part of a question or an answer ends every approval before it, because it may hold a newer answer; you are then asked again. Other damaged lines change nothing.
@@ -152,14 +171,17 @@ When spend cannot be read (an unreadable registry record or folder), the limit c
 > - It stops the shipped workflow and a model lapse from spending or uploading without an answer.
 > - A command deliberately built to forge the transcript, or to call the CLI without the helper, is not stopped.
 
-A secret file you name as the env file is redacted from captured output only for values of 8 or more characters. Executed code and output are logged under `~/.config/colab-cli/history/` on your machine.
+Executed code and output are logged under `~/.config/colab-cli/history/` on your machine.
 
 ## Keys and secrets
 
 Secure use comes first: **your agent never needs to see a key.**
 
 - Create keys and sign in yourself, in your own terminal. Never paste a key into the chat; revoke one that was pasted.
-- The provider tools read their own stored sign-in inside their own process. The helpers never open those files.
+- The plugin reads, stores and sends no key. The Google Colab CLI alone holds your Google sign-in, and the helper never opens its files.
+- An include that is or holds a credential file is refused: env files, private keys, names such as `credentials.json` or `id_rsa`, and key stores of providers. Templates such as `.env.example` pass. A file under such a name that holds no secret is sent once it is committed, also when its folder is an include. Files Git tracks go as committed there too, and a `WARN=` line names those you edited since. The settings of a repository inside an included folder (`.git`, `.hg`, a bare clone) stay here.
+- A command that holds a key is refused before anything is written, also when your shell put the key there from a variable. The helper compares the command with the variables of your shell that are named like a credential and never shows or stores their values.
+- Both rules look at names and common forms, so they catch a mistake but prove nothing: a key under an ordinary name passes, and so does a token or API key made only of letters or only of digits with fewer than 32 characters. A password or secret of six characters or more is refused whatever it looks like. A file Git tracks is uploaded whatever its name, and the approval question names the tracked files whose names look secret.
 - A **secret guard** hook, on by default in Claude Code and Codex, blocks an agent's tool call that would open a credential store (`~/.modal.toml`, `~/.runpod/`, `~/.config/vastai/`, `~/.config/colab-cli/`, `~/.config/gcloud/` and others), read a `.env`, `.netrc`, private SSH key or `kaggle.json` file, dump the environment or echo a key variable, or run a command that prints a key.
 - Give each key the fewest permissions that work and set an expiry where the provider offers one.
 
@@ -250,7 +272,7 @@ Edge cases found by reading the code, with no test that reproduces them:
 | `bin/_colab/`                   | the helper's code, one module per concern; `colab_run.py` is the entry point                        |
 | `bin/_colab/cli-pin.json`       | the pinned CLI command and endpoint pattern, shared by the helper and the session-end warning       |
 | `bin/codex_approval.py`         | reads your answer from a Codex thread's record                                                      |
-| `bin/colab_vm_runner.py`        | runs on the Colab VM: executes jobs, redacts output, writes the result                              |
+| `bin/colab_vm_runner.py`        | runs on the Colab VM: executes jobs, writes the result                                              |
 | `hooks/colab-orphans.js`        | session-end warning; on Codex also the turn-end warning, once per change in what it reports         |
 | `hooks/colab-announce.js`       | tells each spawned agent how to reach Colab                                                         |
 | `references/perf-profiling.md`  | handoff between a spawned agent and its lead                                                        |

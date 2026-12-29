@@ -384,6 +384,24 @@ def test_usage_error_prints_only_report_and_stop(harness: Harness, separator: st
     assert [line for line in stdout if line.startswith("NEXT=")] == ["NEXT=report-and-stop"]
 
 
+@pytest.mark.parametrize(
+    ("args", "shown"),
+    [
+        pytest.param(("request", "--hw", "T4", "--secret", "hf_MadeUpValue"), "--secret <value>", id="secret"),
+        pytest.param(("request", "--hw", "T4", "--env-file=hf_MadeUpValue"), "--env-file=<value>", id="env-file"),
+        pytest.param(("preflight", "--secret=hf_MadeUpValue"), "--secret=<value>", id="secret-at-preflight"),
+        pytest.param(("secret", "set", "hf_MadeUpValue"), "invalid choice", id="secret-subcommand"),
+    ],
+)
+def test_command_line_takes_no_key_and_repeats_none(harness: Harness, args: tuple[str, ...], shown: str) -> None:
+    """A key or a key file offered on the command line is refused as unknown, and its value stays out of the output."""
+    outcome = harness.call(*args)
+    assert (outcome.code, outcome.value("USAGE")) == (colab_run.Exit.ERROR, "error")
+    assert shown in outcome.text
+    assert "hf_MadeUpValue" not in outcome.text
+    assert not (harness.repo / ".temp").exists()
+
+
 def test_termination_during_footer_keeps_exit_action(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
     """The signal handler cannot interrupt publication of the action for a completed command."""
     handlers = record_handlers(monkeypatch)
@@ -896,8 +914,33 @@ class TestDeployCell:
         assert (repo.is_symlink(), (repo / "run.sh").read_bytes()) == (False, b"echo 2\n")
         assert os.stat(repo / "run.sh").st_mode & 0o777 == 0o755
         assert sorted(path.name for path in vm.iterdir()) == ["repo", "snapshot.txt"]
-        snapshot = colab_run.Pack(members, None, "commit", None).snapshot_id()
+        snapshot = colab_run.Pack(members, "commit", None).snapshot_id(_RUNNER_SHA)
         assert (vm / "snapshot.txt").read_text(encoding="utf-8") == snapshot
+
+    @_LINUX_LIKE_VM
+    def test_removes_key_folder_of_earlier_version(self, tmp_path: Path) -> None:
+        """A runtime kept across an update loses the values an earlier version stored there, and nothing beside them."""
+        vm = tmp_path / "vm"
+        vm.mkdir()
+        left = _airig(tmp_path) / "secrets"
+        left.mkdir()
+        (left / "demo.env").write_bytes(b"TOKEN=made-up-value\n")
+
+        result = _deploy(tmp_path, vm, (colab_run.Member("a.txt", 0o644, b"a"),))
+
+        assert result.returncode == 0, result.stdout
+        assert sorted(path.name for path in _airig(tmp_path).iterdir()) == ["colab_vm_runner.py", "incoming"]
+
+    @_LINUX_LIKE_VM
+    def test_run_named_like_key_folder_keeps_files(self, tmp_path: Path) -> None:
+        """A run may be called ``secrets``; its folder is then its own and holds its jobs."""
+        vm = _airig(tmp_path) / "secrets"
+        (vm / "jobs").mkdir(parents=True)
+
+        result = _deploy(tmp_path, vm, (colab_run.Member("a.txt", 0o644, b"a"),))
+
+        assert result.returncode == 0, result.stdout
+        assert sorted(path.name for path in vm.iterdir()) == ["jobs", "repo", "snapshot.txt"]
 
     @_LINUX_LIKE_VM
     def test_redeploy_replaces_linked_layout(self, tmp_path: Path) -> None:
@@ -932,34 +975,6 @@ class TestDeployCell:
         assert result.returncode == 10
         assert not (vm / "repo").exists()
 
-    def test_env_file_published_with_tree_and_side_file_removed(self, tmp_path: Path) -> None:
-        """A verified env file replaces the live one together with the tree, and its digest side file is removed."""
-        vm = tmp_path / "vm"
-        vm.mkdir()
-        result = _deploy(tmp_path, vm, (colab_run.Member("a.txt", 0o644, b"a"),), env=b"TOKEN=abcdefghij\n")
-        secrets = _airig(tmp_path) / "secrets"
-        assert result.returncode == 0, result.stdout
-        assert (secrets / "demo.env").read_bytes() == b"TOKEN=abcdefghij\n"
-        assert sorted(path.name for path in secrets.iterdir()) == ["demo.env"]
-
-    def test_env_digest_mismatch_keeps_live_env_and_marker(self, tmp_path: Path) -> None:
-        """An env file whose digest differs from its side file is refused (exit 11) and the live one stays.
-
-        The side file is removed either way, so no digest of the secrets outlives the deploy.
-        """
-        vm = tmp_path / "vm"
-        vm.mkdir()
-        first = _deploy(tmp_path, vm, (colab_run.Member("a.txt", 0o644, b"a"),), env=b"TOKEN=first-value\n")
-        marker = (vm / "snapshot.txt").read_bytes()
-        second = _deploy(
-            tmp_path, vm, (colab_run.Member("a.txt", 0o644, b"b"),), env=b"TOKEN=second-value\n", env_digest="0" * 64
-        )
-        secrets = _airig(tmp_path) / "secrets"
-        assert (first.returncode, second.returncode) == (0, 11)
-        assert (secrets / "demo.env").read_bytes() == b"TOKEN=first-value\n"
-        assert not (secrets / "demo.env.sha256").exists()
-        assert (vm / "snapshot.txt").read_bytes() == marker
-
     def test_fetch_cell_bounds_every_copy_and_writes_manifest_last(self, tmp_path: Path) -> None:
         """The fetch cell copies small outputs whole and large ones as head and tail within the cap, run as written.
 
@@ -972,12 +987,43 @@ class TestDeployCell:
 
         out, files = _fetch(tmp_path, tree, ["sub/big.bin", "small.txt", "gone.txt"], cap=2048)
 
-        big = (out / "0").read_bytes()
+        big = b"".join((out / f"0-{part}").read_bytes() for part in range(files[0]["parts"]))
         assert [(item["present"], item.get("cut")) for item in files] == [(True, True), (True, False), (False, None)]
-        assert len(big) <= 2048
+        assert len(big) == files[0]["size"] <= 2048
+        assert hashlib.sha256(big).hexdigest() == files[0]["sha256"]
+        assert max(path.stat().st_size for path in out.glob("?-*")) <= 1000
         assert (big[:10], big[-10:]) == (b"H" * 10, b"T" * 10)
         assert b"bytes cut on the VM" in big
-        assert (out / "1").read_bytes() == b"small"
+        assert (out / "1-0").read_bytes() == b"small"
+
+    @pytest.mark.parametrize(
+        ("size", "parts"),
+        [pytest.param(0, 1, id="empty"), pytest.param(2000, 2, id="exact"), pytest.param(2001, 3, id="one-over")],
+    )
+    def test_fetch_cell_splits_whole_output(self, tmp_path: Path, size: int, parts: int) -> None:
+        """The parts of an output within the cap join to exactly its bytes."""
+        tree = tmp_path / "repo"
+        tree.mkdir()
+        data = bytes(number % 251 for number in range(size))
+        (tree / "best.pt").write_bytes(data)
+
+        out, files = _fetch(tmp_path, tree, ["best.pt"], cap=4096)
+
+        assert (files[0]["parts"], files[0]["cut"]) == (parts, False)
+        assert b"".join((out / f"0-{part}").read_bytes() for part in range(parts)) == data
+
+    def test_fetch_cell_removes_what_an_earlier_fetch_left(self, tmp_path: Path) -> None:
+        """Large files are on the runtime's disk once more, not once per call."""
+        tree = tmp_path / "repo"
+        tree.mkdir()
+        (tree / "best.pt").write_bytes(b"x" * 1500)
+        earlier = tmp_path / "outgoing" / "earlier"
+        earlier.mkdir(parents=True)
+        (earlier / "0-0").write_bytes(b"old")
+
+        out, _files = _fetch(tmp_path, tree, ["best.pt"], cap=4096)
+
+        assert [path.name for path in out.parent.iterdir()] == ["token"]
 
     @pytest.mark.skipif(not _symlinks_supported(), reason="host cannot create symlinks")
     def test_fetch_cell_reports_link_leaving_tree_as_absent(self, tmp_path: Path) -> None:
@@ -996,27 +1042,20 @@ class TestDeployCell:
         """A runner upload whose digest differs is refused (exit 13); the previous runner, tree and marker stay."""
         vm = tmp_path / "vm"
         vm.mkdir()
-        first = _deploy(tmp_path, vm, (colab_run.Member("a.txt", 0o644, b"a"),), env=b"TOKEN=first-value\n")
+        first = _deploy(tmp_path, vm, (colab_run.Member("a.txt", 0o644, b"a"),))
         marker = (vm / "snapshot.txt").read_bytes()
-        second = _deploy(
-            tmp_path, vm, (colab_run.Member("a.txt", 0o644, b"b"),), env=b"TOKEN=second-value\n", runner_digest="0" * 64
-        )
-        secrets = _airig(tmp_path) / "secrets"
+        second = _deploy(tmp_path, vm, (colab_run.Member("a.txt", 0o644, b"b"),), runner_digest="0" * 64)
         assert (first.returncode, second.returncode) == (0, 13)
         assert b"runner digest mismatch" in second.stdout
         assert ((vm / "repo" / "a.txt").read_bytes(), (vm / "snapshot.txt").read_bytes()) == (b"a", marker)
         assert (_airig(tmp_path) / "colab_vm_runner.py").read_bytes() == _RUNNER_BYTES
-        assert ((secrets / "demo.env").read_bytes(), (secrets / "demo.env.sha256").exists()) == (
-            b"TOKEN=first-value\n",
-            False,
-        )
 
 
 def _fetch(tmp_path: Path, tree: Path, paths: list[str], *, cap: int) -> tuple[Path, list[dict]]:
     """Run the real fetch cell locally; return its output folder and the files its manifest lists."""
     out = tmp_path / "outgoing" / "token"
     cell = tmp_path / "fetch.py"
-    args = {"tree": str(tree), "paths": paths, "out": str(out), "cap": cap, "keep_s": 3600}
+    args = {"tree": str(tree), "paths": paths, "out": str(out), "cap": cap, "cut": cap, "part": 1000}
     cell.write_text(colab_run.fetch_cell(args), encoding="utf-8")
     result = subprocess.run([sys.executable, str(cell)], capture_output=True, timeout=60, check=False)
     assert result.returncode == 0, result.stderr
@@ -1030,13 +1069,13 @@ def _trees(vm: Path) -> list[str]:
 
 #: Runner bytes the stand-in deploys upload; content is irrelevant, only its digest is checked.
 _RUNNER_BYTES = b"# stand-in VM runner\n"
+_RUNNER_SHA = hashlib.sha256(_RUNNER_BYTES).hexdigest()
 
 
 def _airig(tmp_path: Path) -> Path:
-    """Return the stand-in for the VM's helper root holding the runner, the incoming files and the secrets."""
+    """Return the stand-in for the VM's helper root holding the runner and the incoming files."""
     root = tmp_path / "airig"
-    for folder in (root / "incoming", root / "secrets"):
-        folder.mkdir(parents=True, exist_ok=True)
+    (root / "incoming").mkdir(parents=True, exist_ok=True)
     return root
 
 
@@ -1046,38 +1085,29 @@ def _deploy(
     members: tuple[colab_run.Member, ...],
     digest: str | None = None,
     *,
-    env: bytes | None = None,
-    env_digest: str | None = None,
     runner_digest: str | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
     """Run the real deploy cell locally against a directory standing in for the VM run directory.
 
-    The runner, an optional env file and its digest side file are staged where the helper uploads them, outside the run
-    directory, as on the VM.
+    The runner is staged where the helper uploads it, outside the run directory, as on the VM.
     """
     root = _airig(tmp_path)
-    pack = colab_run.Pack(members, None, "commit", None)
+    pack = colab_run.Pack(members, "commit", None)
+    snapshot = pack.snapshot_id(_RUNNER_SHA)
     archive = vm / "incoming.tar.gz"
     archive.write_bytes(pack.archive)
     (root / "incoming" / "colab_vm_runner.py").write_bytes(_RUNNER_BYTES)
-    env_in, sidecar = root / "secrets" / "demo.env.incoming", root / "secrets" / "demo.env.sha256"
-    if env is not None:
-        env_in.write_bytes(env)
-        sidecar.write_text(env_digest or hashlib.sha256(env).hexdigest(), encoding="utf-8")
     args = {
         "archive": str(archive),
         "archive_sha": digest or hashlib.sha256(pack.archive).hexdigest(),
         "runner_incoming": str(root / "incoming" / "colab_vm_runner.py"),
-        "runner_sha": runner_digest or hashlib.sha256(_RUNNER_BYTES).hexdigest(),
+        "runner_sha": runner_digest or _RUNNER_SHA,
         "runner": str(root / "colab_vm_runner.py"),
-        "env_incoming": str(env_in) if env is not None else None,
-        "env_digest": str(sidecar) if env is not None else None,
-        "env_live": str(root / "secrets" / "demo.env"),
         "dest": str(vm / "repo"),
-        "snapshot": pack.snapshot_id(),
+        "snapshot": snapshot,
         "marker": str(vm / "snapshot.txt"),
     }
-    cell = tmp_path / f"deploy-{pack.snapshot_id()}.py"
+    cell = tmp_path / f"deploy-{snapshot}.py"
     cell.write_text(colab_run.deploy_cell(args), encoding="utf-8")
     return subprocess.run([sys.executable, str(cell)], capture_output=True, timeout=60, check=False)
 

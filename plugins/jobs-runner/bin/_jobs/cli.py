@@ -303,6 +303,12 @@ def _quote(args: argparse.Namespace, ctx: Context) -> None:
         f"RUNS={request['runs']}",
         f"QUESTION={campaign.question_path(ctx.base, request['id'])}",
         *(["FILES_BY=ssh"] if request.get("copied") else []),
+        # The question only counts what it has no room to name, so the whole list is said here.
+        *(
+            [f"NOT_PROVEN={plain(item)}" for item in not_proven]
+            if len(not_proven) > len(campaign.said_unproven(request))
+            else []
+        ),
         # A new total is always the user's to give.
         *(
             ["NEXT=ask"]
@@ -655,6 +661,9 @@ def _launched(
     whole, grant = _approved(
         ctx, request["provider"], campaign.question(request), _one_launch(ctx, request), offers=offers
     )
+    if grant is None:
+        # Before the price, the balance and the account are looked at: a refusal there takes nothing back.
+        campaign.note_agreed(ctx.base, request)
     # The jobs of the question itself count toward the total it named, also once the approval of later ones has ended.
     counted = request if whole else grant
     own = whole and request["session"] == _session(ctx)

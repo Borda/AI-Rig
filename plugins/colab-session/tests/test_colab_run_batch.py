@@ -2,22 +2,30 @@
 
 from __future__ import annotations
 
+import errno
+import hashlib
 import json
 import signal
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import colab_run
 import pytest
+from _colab import job as colab_job
+from _colab import pack as colab_pack
 from _colab_fakes import (
     GUARD_CMD,
     PROFILE_CMD,
     SETUP_CMD,
     Harness,
+    Killed,
     Outcome,
+    break_fetch_cell,
     deliver,
     deploy_end_unseen,
+    fail_local_file,
     record_handlers,
+    rewrite_notebooks,
     set_baseline,
 )
 
@@ -256,6 +264,705 @@ def test_down_clears_batch_cursor_after_interruption(harness: Harness) -> None:
     done = harness.call(*_PROFILE)
     assert done.code == 0, done.text
     assert done.values("STEP") == ["up", "sync", "job", "release"]
+
+
+def _write_as_version_2(harness: Harness) -> str:
+    """Rewrite the approved request and its record as version 0.5.4 wrote them; return the question it asked."""
+    path = harness.repo / ".temp" / "colab" / "demo" / "request-1.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    scope = {**record["scope"], "env_file": None, "env_keys": [], "short_env_keys": []}
+    del record["commit"], scope["commands"]["notebook"]
+    signed = {**scope, "request_id": record["request_id"]}
+    canonical = json.dumps(signed, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    path.write_text(json.dumps({**record, "schema": 2, "scope": scope, "digest": digest}), encoding="utf-8")
+    state = json.loads(harness.state_path.read_text(encoding="utf-8"))
+    state["colab"]["limits"]["digest"] = digest
+    harness.state_path.write_text(json.dumps(state), encoding="utf-8")
+    question = harness.newest_question().replace(record["digest"][:16], digest[:16])
+    return question.replace("Includes: none.", "Includes: none. Env file: none.")
+
+
+def test_run_in_flight_survives_an_update(harness: Harness) -> None:
+    """A request the version before wrote, and the answer to its question, still approve the batch it started."""
+    harness.approve()
+    question = _write_as_version_2(harness)
+    harness.transcript.unlink()
+    harness.answer(question)
+    harness.fake.job_mode = "pending"
+    harness.call(*_PROFILE)
+    harness.fake.finish_pending()
+
+    done = harness.call(*_PROFILE)
+
+    assert done.code == 0, done.text
+    assert len(harness.fake.commands("new")) == 1
+
+
+@pytest.mark.parametrize("fault", [pytest.param("outage", id="outage"), pytest.param("disk", id="disk-full")])
+def test_fault_while_fetching_keeps_finished_work(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    """The job is done and its files exist only on the runtime, so it is not released before they are here."""
+    harness.approve()
+    args = (*_PROFILE, "--fetch", "train.py")
+    whole = colab_job._append_parts
+
+    def full(*_args: object) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    if fault == "disk":
+        monkeypatch.setattr(colab_job, "_append_parts", full)
+    else:
+        harness.fake.failing_downloads = {"0-0"}
+
+    held = harness.call(*args)
+    monkeypatch.setattr(colab_job, "_append_parts", whole)
+    harness.fake.failing_downloads = set()
+    done = harness.call(*args)
+
+    assert (held.code, held.value("NEXT")) == (3, "retry"), held.text
+    assert fault != "disk" or "No space left on device" in held.text
+    assert done.code == 0, done.text
+    assert done.values("FETCHED")
+
+
+def test_stop_says_which_listed_files_arrived(harness: Harness) -> None:
+    """Nobody trains again for a file that is already here."""
+    harness.approve()
+    harness.fake.job_files = {"a.pt": b"a", "b.pt": b"b"}
+    args = (*_PROFILE, "--fetch", "a.pt", "--fetch", "b.pt")
+    harness.fake.failing_downloads = {"1-0"}
+    first = harness.call(*args)
+    harness.clock.now += 24 * 3600
+
+    ended = harness.call(*args)
+
+    assert first.value("FETCHED").endswith("a.pt")
+    assert "COLAB_FAIL=limit" in ended.lines
+    assert ended.value("FETCHED").endswith("a.pt")
+    assert ended.values("UNSAVED") == ["fetch:b.pt"]
+
+
+def _retried(harness: Harness, args: tuple[str, ...], limit: int = 40) -> list[Outcome]:
+    """Repeat a call as long as it asks for that, one after another."""
+    calls = [harness.call(*args)]
+    while calls[-1].value("NEXT") == "retry" and len(calls) < limit:
+        calls.append(harness.call(*args))
+    return calls
+
+
+def _whole_downloads(harness: Harness) -> list[str]:
+    """Return the names of the files downloaded as they lie in the deployed tree."""
+    return [PurePosixPath(call[3]).name for call in harness.fake.commands("download") if "/repo/" in call[3]]
+
+
+def test_lost_runtime_leaves_named_what_arrived(harness: Harness) -> None:
+    """Colab takes the runtime while the second file is still on it; the first one is not reported as lost."""
+    harness.approve()
+    harness.fake.job_files = {"a.pt": b"a", "b.pt": b"b"}
+    args = (*_PROFILE, "--fetch", "a.pt", "--fetch", "b.pt")
+    harness.fake.failing_downloads = {"1-0"}
+    harness.call(*args)
+    harness.fake.assignments.clear()
+
+    ended = harness.call(*args)
+
+    assert "COLAB_FAIL=runtime-lost" in ended.lines
+    assert [Path(path).name for path in ended.values("FETCHED")] == ["a.pt"]
+    assert ended.values("UNSAVED") == ["fetch:b.pt"]
+
+
+def test_failed_cell_past_the_end_releases_in_that_call(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No later call may come, so the one that passes the approved end is the one that stops the billing."""
+    harness.approve("--max-runtime-minutes", "60")
+    harness.fake.job_files = {"best.pt": b"weights"}
+    args = (*_PROFILE, "--fetch", "best.pt")
+    started = harness.clock.now
+    harness.fake.failing_downloads = {"0-0"}
+    harness.call(*args)
+    break_fetch_cell(harness, monkeypatch, takes=30)
+    harness.clock.now = started + 3600 - 3
+
+    ended = harness.call(*args)
+
+    assert "COLAB_FAIL=limit" in ended.lines, ended.text
+    assert ended.values("UNSAVED") == ["fetch:best.pt"]
+    assert ended.lines[-1] == "RELEASE=verified"
+
+
+def test_failed_cell_shows_its_output(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The user reads why the files do not come, such as a dead kernel or a full disk."""
+    harness.approve()
+    break_fetch_cell(harness, monkeypatch)
+
+    held = harness.call(*_PROFILE, "--fetch", "train.py")
+
+    assert held.value("NEXT") == "retry"
+    assert "RuntimeError: kernel died" in held.text
+
+
+def test_files_that_arrived_are_left_out_of_later_calls(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Neither the runtime copies them again nor does the client download them again."""
+    harness.approve()
+    names = ["a.pt", "b.pt", "c.pt"]
+    harness.fake.job_files = {name: name.encode() for name in names}
+    harness.fake.slow_downloads = dict.fromkeys(names, 300)
+    copied, play = [], harness.fake._fetch
+    monkeypatch.setattr(harness.fake, "_fetch", lambda args: copied.append(args["paths"]) or play(args))
+
+    calls = _retried(harness, (*_PROFILE, *(part for name in names for part in ("--fetch", name))))
+
+    assert calls[-1].code == 0, calls[-1].text
+    assert sorted(Path(path).read_bytes() for path in calls[-1].values("FETCHED")) == [b"a.pt", b"b.pt", b"c.pt"]
+    assert [len(paths) for paths in copied] == [3, 2, 1]
+
+
+@pytest.mark.parametrize("size", [pytest.param(500, id="one-part"), pytest.param(5000, id="many-parts")])
+def test_stalled_file_never_blocks_another(harness: Harness, monkeypatch: pytest.MonkeyPatch, size: int) -> None:
+    """A file whose first part no call has time for goes last in the next one."""
+    monkeypatch.setattr(colab_job, "FETCH_PART", 1000)
+    harness.approve("--max-runtime-minutes", "60")
+    harness.fake.job_files = {"slow.pt": b"s" * size, "best.pt": b"b" * size}
+    harness.fake.slow_downloads = {"slow.pt": 9999}
+
+    calls = _retried(harness, (*_PROFILE, "--fetch", "slow.pt", "--fetch", "best.pt"))
+
+    assert "COLAB_FAIL=limit" in calls[-1].lines
+    assert Path(calls[-1].value("FETCHED")).read_bytes() == b"b" * size
+    assert calls[-1].values("UNSAVED") == ["fetch:slow.pt"]
+
+
+def test_small_file_goes_before_a_large_one(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The weights may take several calls; the metrics listed after them are here after the first."""
+    monkeypatch.setattr(colab_job, "FETCH_PART", 1000)
+    harness.approve()
+    harness.fake.job_files = {"best.pt": b"w" * 5000, "metrics.json": b"{}"}
+    harness.fake.slow_downloads = {"best.pt": 300}
+
+    first = harness.call(*_PROFILE, "--fetch", "best.pt", "--fetch", "metrics.json")
+
+    assert first.value("NEXT") == "retry"
+    assert [Path(path).name for path in first.values("FETCHED")] == ["metrics.json"]
+
+
+def test_small_file_cut_before_still_arrives_at_the_end(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The one part of the weights that may still be begun does not end the last call for the files after it."""
+    monkeypatch.setattr(colab_job, "FETCH_PART", 1000)
+    harness.approve("--max-runtime-minutes", "60")
+    harness.fake.job_files = {"best.pt": b"w" * 5000, "metrics.json": b"{}"}
+    harness.fake.slow_downloads = {"metrics.json": 9999}
+    args = (*_PROFILE, "--fetch", "best.pt", "--fetch", "metrics.json")
+    started = harness.clock.now
+    harness.call(*args)
+    harness.fake.slow_downloads = {"manifest.json": 5}
+    harness.clock.now = started + 3600 - 3
+
+    ended = harness.call(*args)
+
+    assert "COLAB_FAIL=limit" in ended.lines
+    assert Path(ended.value("FETCHED")).read_bytes() == b"{}"
+    assert ended.values("UNSAVED") == ["fetch:best.pt"]
+
+
+def test_cell_that_fails_now_and_then_keeps_its_parts(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only two calls in a row that brought nothing say that the parts do not come; one with a part starts over."""
+    monkeypatch.setattr(colab_job, "FETCH_PART", 4)
+    harness.approve()
+    harness.fake.job_files = {"best.pt": b"weights"}
+    args = (*_PROFILE, "--fetch", "best.pt")
+    harness.fake.failing_downloads = {"0-1"}
+    break_fetch_cell(harness, monkeypatch, times=1)
+    calls = [harness.call(*args), harness.call(*args)]
+    break_fetch_cell(harness, monkeypatch, times=1)
+    calls.append(harness.call(*args))
+    harness.fake.failing_downloads = set()
+
+    done = harness.call(*args)
+
+    assert [call.value("NEXT") for call in calls] == ["retry"] * 3
+    assert Path(done.value("FETCHED")).read_bytes() == b"weights"
+    assert not _whole_downloads(harness)
+
+
+@pytest.mark.parametrize(
+    "extra", [pytest.param((), id="alone"), pytest.param(("--fetch", "b.pt"), id="beside-another")]
+)
+def test_file_whose_parts_never_come_arrives_in_one_piece(harness: Harness, extra: tuple[str, ...]) -> None:
+    """A service that refuses the copies but serves the file itself costs a few calls, not the whole approval."""
+    harness.approve("--max-runtime-minutes", "240")
+    harness.fake.job_files = {"a.pt": b"a", "b.pt": b"b"}
+    harness.fake.failing_downloads = {"0-0"}
+    started = harness.clock.now
+
+    calls = _retried(harness, (*_PROFILE, "--fetch", "a.pt", *extra))
+
+    assert calls[-1].code == 0, calls[-1].text
+    assert b"a" in [Path(path).read_bytes() for path in calls[-1].values("FETCHED")]
+    assert len(calls) <= 4
+    assert harness.clock.now - started < 1800
+
+
+def test_copy_that_keeps_arriving_damaged_is_never_replaced_by_an_unchecked_one(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A line that changes bytes would change those of a download in one piece as well, and nothing checks that one."""
+    harness.approve("--max-runtime-minutes", "60")
+    harness.fake.job_files = {"best.pt": b"weights"}
+    real = harness.fake._cmd_download
+
+    def damaged(args: list[str], timeout: float) -> object:
+        result = real(args, timeout)
+        local = Path(args[3])
+        if local.is_file() and local.read_bytes() == b"weights":
+            local.write_bytes(b"w3ights")
+        return result
+
+    monkeypatch.setattr(harness.fake, "_cmd_download", damaged)
+
+    args = (*_PROFILE, "--fetch", "best.pt")
+
+    calls = _retried(harness, args, limit=6)
+    harness.clock.now += 3600
+    calls.append(harness.call(*args))
+
+    assert calls[-1].values("UNSAVED") == ["fetch:best.pt"]
+    assert not any(call.values("FETCHED") for call in calls)
+    assert not list(harness.repo.rglob("best.pt"))
+
+
+def test_outage_does_not_give_up_parts_that_are_here(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A large file that is half here waits for its other parts instead of starting over in one piece."""
+    monkeypatch.setattr(colab_job, "FETCH_PART", 4)
+    harness.approve("--max-runtime-minutes", "60")
+    harness.fake.job_files = {"best.pt": b"weights"}
+    args = (*_PROFILE, "--fetch", "best.pt")
+    harness.fake.failing_downloads = {"0-1"}
+    for _ in range(4):
+        assert harness.call(*args).value("NEXT") == "retry"
+    harness.fake.failing_downloads = set()
+
+    done = harness.call(*args)
+
+    assert Path(done.value("FETCHED")).read_bytes() == b"weights"
+    assert not _whole_downloads(harness)
+
+
+@pytest.mark.parametrize("extra", [pytest.param((), id="alone"), pytest.param(("a.txt",), id="beside-small-one")])
+def test_parts_that_are_here_do_not_hold_up_the_files_for_ever(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, extra: tuple[str, ...]
+) -> None:
+    """When the other parts never come, everything arrives in one piece after a few more calls."""
+    monkeypatch.setattr(colab_job, "FETCH_PART", 4)
+    harness.approve("--max-runtime-minutes", "60")
+    files = {"best.pt": b"weights", "a.txt": b"abc"}
+    listed = ("best.pt", *extra)
+    harness.fake.job_files = {name: files[name] for name in listed}
+    harness.fake.failing_downloads = {"0-1", "1-0"}
+
+    calls = _retried(harness, (*_PROFILE, *(arg for name in listed for arg in ("--fetch", name))))
+
+    assert calls[-1].code == 0, calls[-1].text
+    here = {Path(path).name: Path(path).read_bytes() for path in calls[-1].values("FETCHED")}
+    assert here == {name: files[name] for name in listed}
+    assert len(calls) <= 7
+
+
+def test_cell_gets_another_turn_after_a_download_in_one_piece_failed(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file too slow for one piece still arrives in parts once the kernel is well again."""
+    harness.approve("--max-runtime-minutes", "240")
+    harness.fake.job_files = {"slow.pt": b"weights"}
+    real = harness.fake._cmd_download
+
+    def slow_in_one_piece(args: list[str], timeout: float) -> object:
+        whole = args[2].endswith("/repo/slow.pt")
+        harness.fake.slow_downloads = {"slow.pt": 700} if whole else {}
+        return real(args, timeout)
+
+    monkeypatch.setattr(harness.fake, "_cmd_download", slow_in_one_piece)
+    break_fetch_cell(harness, monkeypatch, times=2)
+
+    calls = _retried(harness, (*_PROFILE, "--fetch", "slow.pt"))
+
+    assert calls[-1].code == 0, calls[-1].text
+    assert Path(calls[-1].value("FETCHED")).read_bytes() == b"weights"
+    assert len(calls) <= 5
+
+
+@pytest.mark.parametrize("whole", [pytest.param(False, id="in-parts"), pytest.param(True, id="in-one-piece")])
+def test_call_that_dies_before_publishing_never_names_the_old_file(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, whole: bool
+) -> None:
+    """The record is written first, so the file of an earlier run must be gone by then."""
+    harness.approve("--keep-runtime", "--max-runtime-minutes", "240")
+    harness.fake.job_files = {"best.pt": b"old"}
+    args = (*_PROFILE, "--fetch", "best.pt")
+    assert harness.call(*args).code == 0
+    harness.fake.job_files = {"best.pt": b"new"}
+    harness.fake.remote["/content/airig/demo/repo/best.pt"] = b"new"
+    if whole:
+        break_fetch_cell(harness, monkeypatch)
+    add = colab_job.Arrivals.add
+
+    def die(record: object, *given: object) -> str:
+        add(record, *given)
+        raise Killed("between record and file")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(colab_job.Arrivals, "add", die)
+        for _ in range(8):
+            try:
+                harness.call(*args)
+            except Killed:
+                break
+        else:
+            raise AssertionError("the file was never recorded")
+
+    done = _retried(harness, args)[-1]
+
+    assert done.code == 0, done.text
+    assert Path(done.value("FETCHED").partition(" ")[0]).read_bytes() == b"new"
+
+
+def test_file_is_named_once_in_the_call_that_ends_the_batch(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A caller that counts the lines of the last call counts each file once."""
+    harness.approve("--max-runtime-minutes", "60")
+    harness.fake.job_files = {"a.pt": b"a", "slow.pt": b"slow"}
+    harness.fake.slow_downloads = {"slow.pt": 9999}
+    args = (*_PROFILE, "--fetch", "a.pt", "--fetch", "slow.pt")
+
+    ended = _retried(harness, args)[-1]
+
+    assert "COLAB_FAIL=limit" in ended.lines
+    assert len(ended.values("FETCHED")) == 1
+    assert ended.values("UNSAVED") == ["fetch:slow.pt"]
+
+
+def test_every_file_has_its_turn_before_a_failure_ends_the_call(harness: Harness) -> None:
+    """One file the service refuses does not hold up those listed after it."""
+    harness.approve()
+    harness.fake.job_files = {"a.pt": b"a", "b.pt": b"b"}
+    harness.fake.failing_downloads = {"0-0"}
+
+    held = harness.call(*_PROFILE, "--fetch", "a.pt", "--fetch", "b.pt")
+
+    assert held.value("NEXT") == "retry"
+    assert [Path(path).read_bytes() for path in held.values("FETCHED")] == [b"b"]
+
+
+def test_two_files_too_slow_for_one_piece_leave_a_turn_to_the_third(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cell is asked again only after every file had its turn, so the small one arrives in the fifth call."""
+    harness.approve("--max-runtime-minutes", "240")
+    names = ["s1.pt", "s2.pt", "best.pt"]
+    harness.fake.job_files = dict.fromkeys(names, b"weights")
+    harness.fake.slow_downloads = {"s1.pt": 700, "s2.pt": 700}
+    break_fetch_cell(harness, monkeypatch)
+    args = (*_PROFILE, *(part for name in names for part in ("--fetch", name)))
+
+    calls = [harness.call(*args) for _ in range(5)]
+
+    assert [len(call.values("FETCHED")) for call in calls] == [0, 0, 0, 0, 1]
+
+
+def test_line_and_file_agree_once_the_cell_works_again(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A notebook is said to have other bytes exactly when the file here has other bytes."""
+    harness.approve("--max-runtime-minutes", "60")
+    harness.fake.job_files = {"out.ipynb": b"{}", "slow.pt": b"slow"}
+    harness.fake.slow_downloads = {"slow.pt": 9999}
+    rewrite_notebooks(harness, monkeypatch)
+    break_fetch_cell(harness, monkeypatch, times=2)
+
+    calls = _retried(harness, (*_PROFILE, "--fetch", "out.ipynb", "--fetch", "slow.pt"))
+
+    path, _, flag = calls[-1].value("FETCHED").partition(" ")
+    assert (Path(path).read_bytes(), flag) == (b"{}\n", "reformatted=1")
+    assert _whole_downloads(harness).count("out.ipynb") == 1
+
+
+def test_file_without_room_for_its_record_is_not_published(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The last bytes of the disk go to the record first, so no file lies here that is named as unsaved."""
+    harness.approve("--max-runtime-minutes", "60")
+    harness.fake.job_files = {"best.pt": b"weights"}
+    args = (*_PROFILE, "--fetch", "best.pt")
+    artifact = colab_job._artifact
+
+    def full(root: Path, path: Path, **kwargs: object) -> object:
+        if path.suffix == ".whole":
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return artifact(root, path, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(colab_job, "_artifact", full)
+        held = harness.call(*args)
+        harness.clock.now += 3600
+        ended = harness.call(*args)
+
+    assert "No space left on device" in held.text
+    assert ended.values("UNSAVED") == ["fetch:best.pt"]
+    assert not list(harness.repo.rglob("best.pt"))
+
+
+def test_failed_publication_is_not_named_as_here(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A file of an earlier run still lies there when the new one cannot take its place."""
+    harness.approve("--max-runtime-minutes", "60")
+    harness.fake.job_files = {"best.pt": b"old"}
+    args = (*_PROFILE, "--fetch", "best.pt")
+    assert harness.call(*args).code == 0
+    harness.approve("--max-runtime-minutes", "60")
+    harness.fake.job_files = {"best.pt": b"new"}
+    replace = colab_pack._ContainedDir.replace
+
+    def held_open(folder: object, source: str, target: str) -> None:
+        if target == "best.pt":
+            raise PermissionError(errno.EACCES, "used by another program")
+        replace(folder, source, target)
+
+    monkeypatch.setattr(colab_pack._ContainedDir, "replace", held_open)
+    held = harness.call(*args)
+    harness.clock.now += 3600
+    ended = harness.call(*args)
+
+    assert "used by another program" in held.text
+    assert "COLAB_FAIL=limit" in ended.lines
+    assert ended.values("UNSAVED") == ["fetch:best.pt"]
+    assert not ended.values("FETCHED")
+
+
+def test_kept_runtime_hands_over_the_newest_file(harness: Harness) -> None:
+    """What the finished batch brought does not stand in for a file that changed since."""
+    harness.approve("--keep-runtime")
+    harness.fake.job_files = {"best.pt": b"first"}
+    assert harness.call(*_PROFILE, "--fetch", "best.pt").code == 0
+    harness.fake.remote["/content/airig/demo/repo/best.pt"] = b"second"
+
+    again = harness.call("fetch", "--path", "best.pt")
+
+    assert Path(again.value("FETCHED")).read_bytes() == b"second"
+
+
+def test_listed_files_arrive_when_no_cell_works(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A run that filled the runtime's disk, or killed its kernel, still hands over its weights."""
+    harness.approve()
+    harness.fake.job_files = {"best.pt": b"weights"}
+    args = (*_PROFILE, "--fetch", "best.pt", "--fetch", "absent")
+    failed = colab_run.CliResult(1, "", "OSError: [Errno 28] No space left on device\n")
+    monkeypatch.setattr(harness.fake, "_fetch", lambda _args: failed)
+
+    held = [harness.call(*args) for _ in range(2)]
+    done = harness.call(*args)
+
+    assert [call.value("NEXT") for call in held] == ["retry", "retry"]
+    assert done.code == 0, done.text
+    assert Path(done.value("FETCHED")).read_bytes() == b"weights"
+    assert done.values("MISSING") == ["absent"]
+    assert not list(harness.repo.rglob("*.whole"))
+
+
+def test_passing_fault_keeps_parts_that_arrived(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One dropped connection does not trade the parts that are here for a download from the start."""
+    monkeypatch.setattr(colab_job, "FETCH_PART", 4)
+    harness.approve()
+    harness.fake.job_files = {"best.pt": b"weights"}
+    args = (*_PROFILE, "--fetch", "best.pt")
+    harness.fake.failing_downloads = {"0-1"}
+    harness.call(*args)
+    harness.fake.failing_downloads = set()
+    break_fetch_cell(harness, monkeypatch, times=1)
+    harness.call(*args)
+    sent = len(harness.fake.transfers)
+
+    done = harness.call(*args)
+
+    assert done.code == 0, done.text
+    assert Path(done.value("FETCHED")).read_bytes() == b"weights"
+    names = [remote.rsplit("/", 1)[1] for remote, _size in harness.fake.transfers[sent:]]
+    assert "0-1" in names
+    assert not {"0-0", "best.pt"} & set(names)
+
+
+def test_listed_file_arrives_when_the_copy_cell_hangs(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A kernel that never answers does not hold the weights until the approved minutes are over."""
+    harness.approve("--max-runtime-minutes", "60")
+    harness.fake.job_files = {"best.pt": b"weights"}
+    args = (*_PROFILE, "--fetch", "best.pt")
+    break_fetch_cell(harness, monkeypatch, hang=True)
+
+    calls = [harness.call(*args) for _ in range(3)]
+
+    assert [call.value("NEXT") for call in calls[:2]] == ["retry", "retry"]
+    assert calls[-1].code == 0, calls[-1].text
+    assert Path(calls[-1].value("FETCHED")).read_bytes() == b"weights"
+
+
+@pytest.mark.parametrize("other", ["folder", "slow.pt"])
+def test_file_in_one_piece_never_blocks_the_next(harness: Harness, monkeypatch: pytest.MonkeyPatch, other: str) -> None:
+    """A listed folder, or a file no call has time for, does not cost the file listed after it."""
+    harness.approve("--max-runtime-minutes", "120")
+    harness.fake.job_files = {"best.pt": b"weights", "slow.pt": b"slow"}
+    harness.fake.slow_downloads = {"slow.pt": 700}
+    break_fetch_cell(harness, monkeypatch)
+    play = harness.fake._cmd_download
+
+    def download(args: list[str], timeout: float) -> colab_run.CliResult:
+        if args[2].endswith("/folder"):
+            return colab_run.CliResult(1, f"[colab] Download failed: Cannot download a directory: {args[2]}\n")
+        return play(args, timeout)
+
+    monkeypatch.setattr(harness.fake, "_cmd_download", download)
+    args = (*_PROFILE, "--fetch", other, "--fetch", "best.pt")
+
+    calls = [harness.call(*args) for _ in range(5 if other == "slow.pt" else 3)]
+
+    assert any("best.pt" in line for call in calls for line in call.values("FETCHED"))
+    assert other != "folder" or calls[-1].values("MISSING") == ["folder"]
+
+
+def test_notebook_in_one_piece_is_said_to_differ(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The client writes a notebook anew, so a checksum taken on the runtime does not fit it."""
+    harness.approve()
+    harness.fake.job_files = {"out.ipynb": b"{}"}
+    args = (*_PROFILE, "--fetch", "out.ipynb")
+    break_fetch_cell(harness, monkeypatch)
+
+    done = [harness.call(*args) for _ in range(3)][-1]
+
+    assert done.code == 0, done.text
+    assert done.value("FETCHED").endswith("out.ipynb reformatted=1")
+
+
+def _brought_in_parts(harness: Harness, monkeypatch: pytest.MonkeyPatch, name: str) -> tuple[str, ...]:
+    """Bring ``name`` in parts and leave ``slow.pt`` on the runtime, whose cells fail from then on."""
+    harness.fake.job_files = {name: b"{}", "slow.pt": b"slow"}
+    args = (*_PROFILE, "--fetch", name, "--fetch", "slow.pt")
+    harness.fake.failing_downloads = {"1-0"}
+    first = harness.call(*args)
+    assert first.value("FETCHED").endswith(name), first.text
+    harness.fake.failing_downloads = set()
+    break_fetch_cell(harness, monkeypatch)
+    return args
+
+
+def test_file_that_came_in_parts_is_not_replaced(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A notebook that arrived exactly stays as it is when the rest must come in one piece."""
+    harness.approve()
+    args = _brought_in_parts(harness, monkeypatch, "out.ipynb")
+
+    done = [harness.call(*args) for _ in range(3)][-1]
+
+    assert done.code == 0, done.text
+    assert not any(call[3].endswith("/repo/out.ipynb") for call in harness.fake.commands("download"))
+    assert not any("reformatted" in line for line in done.values("FETCHED"))
+
+
+def test_two_slow_files_take_turns(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The file whose download was cut last goes last, so one that fits into a call arrives."""
+    harness.approve("--max-runtime-minutes", "240")
+    harness.fake.job_files = {"slow.pt": b"slow", "b.pt": b"b", "c.pt": b"c"}
+    harness.fake.slow_downloads = {"slow.pt": 700, "b.pt": 400, "c.pt": 400}
+    break_fetch_cell(harness, monkeypatch)
+    args = (*_PROFILE, *(part for name in ("slow.pt", "b.pt", "c.pt") for part in ("--fetch", name)))
+
+    calls = [harness.call(*args) for _ in range(12)]
+
+    arrived = {Path(line).name for call in calls for line in call.values("FETCHED")}
+    assert arrived == {"b.pt", "c.pt"}
+
+
+def test_missing_name_does_not_cost_the_last_file(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """After the approved end one file is still begun, and a name that is not there does not use that up."""
+    harness.approve("--max-runtime-minutes", "60")
+    harness.fake.job_files = {"best.pt": b"weights"}
+    harness.fake.slow_downloads = {"absent": 5}
+    break_fetch_cell(harness, monkeypatch)
+    args = (*_PROFILE, "--fetch", "absent", "--fetch", "best.pt")
+    started = harness.clock.now
+    for _ in range(2):
+        harness.call(*args)
+    harness.clock.now = started + 3600 - 3
+
+    done = harness.call(*args)
+
+    assert done.code == 0, done.text
+    assert Path(done.value("FETCHED")).read_bytes() == b"weights"
+
+
+def test_release_removes_the_note_about_failed_cells(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The next run of the same commit has a new kernel, so it starts with the parts again."""
+    harness.approve()
+    break_fetch_cell(harness, monkeypatch)
+    harness.call(*_PROFILE, "--fetch", "train.py")
+    left = len(list(harness.repo.rglob("*.whole")))
+
+    harness.call("down")
+
+    assert left == 1
+    assert not list(harness.repo.rglob("*.whole"))
+
+
+def test_last_part_of_a_large_file_is_begun_after_the_end(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A small file listed beside the weights does not use up the one part that may still be begun."""
+    monkeypatch.setattr(colab_job, "FETCH_PART", 4)
+    harness.approve("--max-runtime-minutes", "60")
+    harness.fake.job_files = {"best.pt": b"weights", "small": b"{}"}
+    args = (*_PROFILE, "--fetch", "best.pt", "--fetch", "small")
+    harness.fake.failing_downloads = {"0-1"}
+    started = harness.clock.now
+    harness.call(*args)
+    harness.fake.failing_downloads = set()
+    harness.fake.slow_downloads = {"manifest.json": 5}
+    harness.clock.now = started + 3600 - 3
+
+    done = harness.call(*args)
+
+    assert done.code == 0, done.text
+    assert len(done.values("FETCHED")) == 2
+
+
+def test_killed_call_still_names_the_file_it_brought(harness: Harness) -> None:
+    """A tool's time limit between two files does not make the first one count as lost."""
+    harness.approve()
+    harness.fake.job_files = {"a.pt": b"a", "b.pt": b"b"}
+    args = (*_PROFILE, "--fetch", "a.pt", "--fetch", "b.pt")
+    harness.call_dying_at("FETCHED=", *args)
+    harness.clock.now += 24 * 3600
+
+    ended = harness.call(*args)
+
+    assert "COLAB_FAIL=limit" in ended.lines
+    assert ended.value("FETCHED").endswith("a.pt")
+    assert ended.values("UNSAVED") == ["fetch:b.pt"]
+
+
+@pytest.mark.parametrize("name", ["result.json", "run1.out"])
+@pytest.mark.parametrize("fault", ["disk", "outage", "sign-in"])
+def test_fault_before_the_fetch_keeps_listed_files(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, fault: str, name: str
+) -> None:
+    """The files a command was told to bring home are as safe before its logs arrived as after."""
+    harness.approve()
+    harness.fake.job_files = {"best.pt": b"weights"}
+    args = (*_PROFILE, "--fetch", "best.pt")
+    with monkeypatch.context() as patch:
+        if fault == "disk":
+            fail_local_file(patch, name)
+        elif fault == "outage":
+            harness.fake.failing_downloads = {name}
+        else:
+            harness.fake.refused_downloads = {name}
+        held = harness.call(*args)
+    harness.fake.failing_downloads = set()
+    harness.fake.refused_downloads = set()
+
+    done = harness.call(*args)
+
+    assert held.value("NEXT") == "retry", held.text
+    assert done.code == 0, done.text
+    assert Path(done.value("FETCHED")).read_bytes() == b"weights"
+    assert harness.job_cells() == 1
 
 
 def test_batch_keep_runtime_on_success(harness: Harness) -> None:

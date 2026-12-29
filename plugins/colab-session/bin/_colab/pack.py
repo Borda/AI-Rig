@@ -7,7 +7,6 @@ import errno
 import functools
 import gzip
 import hashlib
-import hmac
 import io
 import json
 import os
@@ -17,7 +16,7 @@ import tarfile
 import tempfile
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, NoReturn
 
@@ -29,13 +28,13 @@ from .constants import (
     _O_BINARY,
     _O_NOFOLLOW,
     _OPEN_BENEATH,
-    ENV_MODE,
     LIST_SHOWN,
     RAW_GUARD,
     SIZE_CAP,
 )
 from .context import Ctx
-from .errors import Refused, UsageError
+from .credentials import check_include
+from .errors import Refused
 from .host import _decode
 from .scope import _names
 from .text import visible_name
@@ -43,16 +42,11 @@ from .text import visible_name
 
 @dataclass(frozen=True)
 class Member:
-    """One deployed file: repository-relative POSIX path, normalised mode, the bytes read and the file they came from.
-
-    ``source`` is the ``(device, inode)`` of the local file read, or None for bytes read from Git objects; it lets a
-    pack notice two names for one file.
-    """
+    """One deployed file: repository-relative POSIX path, normalised mode and the bytes read."""
 
     path: str
     mode: int
     data: bytes
-    source: tuple[int, int] | None = field(default=None, compare=False, repr=False)
 
     @property
     def sha(self) -> str:
@@ -62,45 +56,37 @@ class Member:
 
 @dataclass(frozen=True)
 class Pack:
-    """Everything one sync deploys: archive members, the optional env file and the includes as found on disk.
+    """Everything one sync deploys: archive members and the includes as found on disk.
 
-    ``includes`` lists each include as packed: ``path`` for a file, ``path/`` for a directory.
+    ``includes`` lists each include as packed: ``path`` for a file, ``path/`` for a directory. ``edited`` names tracked
+    files below an included folder that go as committed although they differ on this disk.
     """
 
     members: tuple[Member, ...]
-    env: Member | None
     mode: str
     commit: str | None
     includes: tuple[str, ...] = ()
+    edited: tuple[str, ...] = ()
 
-    def snapshot_id(self, env_key: bytes | None = None, *, runner_sha: str | None = None) -> str:
+    def edited_lines(self) -> list[str]:
+        """Return the ``WARN=`` line for edits the caller may expect to be sent, since their folder is an include."""
+        if not self.edited:
+            return []
+        shown = _names(self.edited, LIST_SHOWN)
+        return [f"WARN=sent as committed, without the later edits: {shown}; commit them or use --worktree"]
+
+    def snapshot_id(self, runner_sha: str) -> str:
         """Return the digest over the sorted rows of everything deployed.
 
-        Each row is a JSON list ``[channel, path, mode, content digest]``: channel ``tree`` for archive members with
-        their SHA-256, and ``env`` for the env file, whose row carries the fixed mode the VM gives it (0600) rather
-        than its local mode and an HMAC-SHA-256 of its bytes under the run's private ``env_key`` instead of a plain
-        digest. A deployment includes a separate row for its verified runner digest. No tree file can stand for the
-        env file, a local ``chmod`` of the env file never changes the id, and the public id never lets anyone test a
-        guessed env file.
-
-        Raises:
-            UsageError: When the pack holds an env file and no key was given.
+        Each row is a JSON list: ``["tree", path, mode, SHA-256]`` for an archive member and ``["runner", SHA-256]``
+        for the VM runner deployed with the tree.
 
         Examples:
-            >>> key = bytes(32)
-            >>> Pack((), Member("a.env", 0o644, b"K=v"), "commit", None).snapshot_id(key) == Pack(
-            ...     (), Member("a.env", 0o755, b"K=v"), "commit", None
-            ... ).snapshot_id(key)
-            True
+            >>> Pack((), "commit", None).snapshot_id("aa") == Pack((), "commit", None).snapshot_id("bb")
+            False
         """
         rows = [json.dumps(["tree", item.path, f"{item.mode:o}", item.sha]) for item in self.members]
-        if runner_sha is not None:
-            rows.append(json.dumps(["runner", runner_sha]))
-        if self.env is not None:
-            if env_key is None:
-                raise UsageError("a snapshot with an env file needs the run's env key", "ERROR=internal")
-            keyed = hmac.new(env_key, self.env.data, hashlib.sha256).hexdigest()
-            rows.append(json.dumps(["env", self.env.path, f"{ENV_MODE:o}", keyed]))
+        rows.append(json.dumps(["runner", runner_sha]))
         return hashlib.sha256("\n".join(sorted(rows)).encode("utf-8")).hexdigest()[:24]
 
     @functools.cached_property
@@ -115,25 +101,14 @@ class Pack:
                     tar.addfile(info, io.BytesIO(item.data))
         return raw.getvalue()
 
-    @property
-    def upload_files(self) -> int:
-        """Return how many files an upload carries, the env file included."""
-        return len(self.members) + (1 if self.env else 0)
-
-    @property
-    def upload_bytes(self) -> int:
-        """Return the bytes an upload sends: the archive and the env file, the size the cap is checked against."""
-        return len(self.archive) + (len(self.env.data) if self.env else 0)
-
 
 @dataclass(frozen=True)
 class PackInput:
-    """How to build a pack: commit or working tree, includes (``path`` or ``path/``), env file and the byte cap."""
+    """How to build a pack: commit or working tree, includes (``path`` or ``path/``) and the byte cap."""
 
     worktree: bool
     rev: str
     includes: tuple[str, ...]
-    env_file: str | None
     byte_cap: int = SIZE_CAP
 
 
@@ -268,10 +243,16 @@ class _ContainedDir:
         _refuse_links(self.root, parts)
         return self.root.joinpath(*parts)
 
-    def open(self, name: str, *, create: bool = False) -> BinaryIO:
-        """Open a regular file, exclusively if creating, and return a stream on that descriptor."""
+    def names(self) -> list[str]:
+        """Return the names of the entries in this directory, sorted."""
+        return sorted(os.listdir(self.fd if self.fd is not None else self.root.joinpath(*self.parts)))
+
+    def open(self, name: str, *, create: bool = False, change: bool = False) -> BinaryIO:
+        """Open a regular file, exclusively if creating, for reading or also to ``change`` it."""
         path = self.root.joinpath(*self.parts, name)
-        flags = _FILE_FLAGS if not create else os.O_RDWR | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW | _O_BINARY
+        flags = _FILE_FLAGS
+        if create or change:
+            flags = os.O_RDWR | _O_NOFOLLOW | _O_BINARY | (os.O_CREAT | os.O_EXCL if create else 0)
         try:
             fd = (
                 os.open(self.checked(name), flags, 0o600)
@@ -288,7 +269,7 @@ class _ContainedDir:
                 raise Refused(f"{visible_name(str(path))} is not a regular file", "REFUSED=unreadable")
             if self.fd is None and not os.path.samestat(opened, os.lstat(self.checked(name))):
                 raise Refused(f"{visible_name(str(path))} changed while it was opened", "REFUSED=unreadable")
-            return os.fdopen(fd, "w+b" if create else "rb")
+            return os.fdopen(fd, "w+b" if create else "r+b" if change else "rb")
         except BaseException:
             os.close(fd)
             raise
@@ -350,6 +331,48 @@ def _contained_dir(
             os.close(fd)
 
 
+def growing_name(name: str, digest: str) -> str:
+    """Return the name of the file a download in parts grows in, beside the file ``name`` it becomes.
+
+    Its length does not depend on ``name``. The first part tells the files of one folder apart, the second the versions
+    of one file.
+
+    Examples:
+        >>> growing_name("best.pt", "ab" * 32) == growing_name("best.pt", "cd" * 32)
+        False
+        >>> len(growing_name("x" * 200, "ab" * 32))
+        55
+    """
+    return f".{hashlib.sha256(name.encode('utf-8', 'surrogatepass')).hexdigest()[:16]}.{digest[:32]}.part"
+
+
+#: Suffix of the record beside a snapshot's fetch folder that names the files which are here whole (``job.Arrivals``).
+PIECE_SUFFIX = ".whole"
+_PIECE_NOTE = re.compile(r"[0-9a-f]{24}\.whole")
+
+#: Exactly the names ``growing_name`` gives.
+_GROWING = re.compile(r"\.[0-9a-f]{16}\.[0-9a-f]{32}\.part")
+
+
+def drop_growing(folder: Path) -> None:
+    """Remove the unfinished downloads below a folder, whose rest went away with the runtime; never raises."""
+    for base, _folders, names in os.walk(folder):
+        for name in names:
+            if _GROWING.fullmatch(name):
+                with contextlib.suppress(OSError):
+                    os.unlink(os.path.join(base, name))
+
+
+def drop_piece_notes(folder: Path) -> None:
+    """Remove the records of what arrived in a run's fetch folder, once its files may change or are gone; never
+    raises."""
+    with contextlib.suppress(OSError):
+        for name in os.listdir(folder):
+            if _PIECE_NOTE.fullmatch(name):
+                with contextlib.suppress(OSError):
+                    os.unlink(folder / name)
+
+
 @contextlib.contextmanager
 def _artifact(root: Path, path: Path, *, private: bool = False) -> Iterator[tuple[BinaryIO, Callable[[], None]]]:
     """Create a fresh file beside its destination and publish it only on an explicit call."""
@@ -392,14 +415,14 @@ def _cli_file(repo: Path, name: str) -> Iterator[tuple[Path, BinaryIO]]:
 def read_contained(root: Path, path: Path, limit: int) -> tuple[bytes, os.stat_result]:
     """Read one upload source below a root through a path with no link in it, returning the bytes of the file checked.
 
-    This is the only reader of a local file the helper uploads: working-tree files, includes, the env file, the VM
-    runner (rooted at its own directory) and the run's env key (rooted at the run directory). No component below the
-    root may be a link or, on Windows, a reparse point (a link leading out is ``outside-repo``, any other ``symlink``),
-    so the bytes deployed under an approved name always come from that name's own file. On POSIX each component is
-    opened relative to its parent's descriptor with ``O_NOFOLLOW``, so a directory swapped for a link while the file is
-    read is refused rather than followed; native Windows refuses every link or reparse point on the path before it
-    opens the file and checks again after. The regular-file check, the size check and the read all use the one opened
-    descriptor; a FIFO or other special file is refused without blocking.
+    This is the only reader of a local file the helper uploads: working-tree files, includes and the VM runner (rooted
+    at its own directory). No component below the root may be a link or, on Windows, a reparse point (a link leading
+    out is ``outside-repo``, any other ``symlink``), so the bytes deployed under an approved name always come from that
+    name's own file. On POSIX each component is opened relative to its parent's descriptor with ``O_NOFOLLOW``, so a
+    directory swapped for a link while the file is read is refused rather than followed; native Windows refuses every
+    link or reparse point on the path before it opens the file and checks again after. The regular-file check, the
+    size check and the read all use the one opened descriptor; a FIFO or other special file is refused without
+    blocking.
 
     Args:
         root: Resolved directory the path is read beneath (the repository root for repository files).
@@ -407,7 +430,7 @@ def read_contained(root: Path, path: Path, limit: int) -> tuple[bytes, os.stat_r
         limit: Largest size accepted in bytes.
 
     Returns:
-        The bytes read from the opened file and that file's status (mode, device and inode).
+        The bytes read from the opened file and that file's status.
 
     Raises:
         _Missing: When the file or a directory on the way to it does not exist, or a component on the way is a
@@ -424,11 +447,6 @@ def read_contained(root: Path, path: Path, limit: int) -> tuple[bytes, os.stat_r
     if data is None or len(data) > limit:
         raise Refused(f"{visible_name(str(path))} is larger than {limit} bytes", "REFUSED=size")
     return data, opened
-
-
-def _identity(opened: os.stat_result) -> tuple[int, int] | None:
-    """Return the ``(device, inode)`` of a file read, or None where the OS reports no inode."""
-    return (opened.st_dev, opened.st_ino) if opened.st_ino else None
 
 
 def _repo_path(ctx: Ctx, raw: str) -> tuple[Path, str]:
@@ -574,7 +592,7 @@ def _worktree_member(ctx: Ctx, path: str, index_mode: str, trust_bits: bool) -> 
     mode = _mode_of(opened.st_mode)
     if not trust_bits:
         mode = 0o755 if index_mode == "100755" else 0o644
-    return Member(path, mode, data, _identity(opened))
+    return Member(path, mode, data)
 
 
 def _unlistable(error: OSError) -> NoReturn:
@@ -583,14 +601,29 @@ def _unlistable(error: OSError) -> NoReturn:
     raise Refused(f"cannot list {where}: {error.strerror or error}", "REFUSED=unreadable")
 
 
+#: Folders in which a cloned repository keeps its settings, and what lies in a clone without a working tree.
+_CLONE_SETTINGS = frozenset({".git", ".hg"})
+_BARE_CLONE = frozenset({"HEAD", "config", "objects", "refs"})
+
+
 def _include_files(ctx: Ctx, target: Path) -> list[Path]:
-    """Walk an include while pruning local artifact directories and refusing directory links and unreadable folders."""
+    """Walk an include, refusing directory links and unreadable folders.
+
+    Local artifact directories are left out, and so are the settings of a cloned repository, a bare one included: they
+    can hold the token or password of the address it was cloned from.
+    """
     found = []
     for folder, dirs, files in os.walk(target, onerror=_unlistable, followlinks=False):
         parent = Path(folder)
+        if {*dirs, *files} >= _BARE_CLONE:
+            dirs.clear()
+            continue
         # By name, so the walk refuses the same link or unreadable folder first on every file system.
         dirs[:] = sorted(
-            name for name in dirs if not _local_artifact(ctx, (parent / name).relative_to(ctx.root).as_posix())
+            name
+            for name in dirs
+            if name.lower() not in _CLONE_SETTINGS
+            and not _local_artifact(ctx, (parent / name).relative_to(ctx.root).as_posix())
         )
         for name in dirs:
             if _is_link(parent / name):
@@ -603,6 +636,11 @@ def _include_spec(ctx: Ctx, raw: str) -> str:
     """Return an include's scope spelling with a slash for a directory, refusing explicit helper paths."""
     target, relative = _repo_path(ctx, raw)
     _refuse_local_artifact(ctx, relative)
+    if not _CLONE_SETTINGS.isdisjoint(PurePosixPath(relative.lower()).parts):
+        raise Refused(
+            f"include {visible_name(relative)} is refused: the settings of a repository can hold a token or password",
+            "REFUSED=include",
+        )
     return f"{relative}/" if target.is_dir() and not _is_link(target) else relative
 
 
@@ -612,7 +650,9 @@ def _include_members(
     """Read the include files, each through a link-free path, and return them with the includes as found on disk.
 
     An include recorded as a file that is now a directory (or the reverse) is read as found; the caller compares the
-    kinds with the approved ones, so a file approval never grows into a directory grant.
+    kinds with the approved ones, so a file approval never grows into a directory grant. A file that holds credentials
+    is refused by its name before it is opened, or by how it starts. Below an included folder, what the checkout sends
+    anyway (``taken``) is passed over.
     """
     members = []
     found = set()
@@ -625,89 +665,16 @@ def _include_members(
             if _local_artifact(ctx, relative):
                 continue
             if relative in taken:
+                if spec.endswith("/"):
+                    continue
                 raise Refused(f"include {visible_name(relative)} is already deployed", "REFUSED=include")
+            check_include(relative)
             data, opened = read_contained(ctx.root, path, SIZE_CAP)
+            check_include(relative, data)
             budget.take(len(data), "the includes")
-            members.append(Member(relative, _mode_of(opened.st_mode), data, _identity(opened)))
+            members.append(Member(relative, _mode_of(opened.st_mode), data))
             taken.add(relative)
     return members, tuple(sorted(found))
-
-
-def _env_member(ctx: Ctx, env_file: str | None, budget: _ReadBudget) -> Member | None:
-    """Read the env file, which must be untracked, ignored by Git, inside the repository and reached by no link.
-
-    Its mode is the fixed mode the VM gives it, whatever the local file's mode. Both Git checks name exactly that file
-    (a ``:(literal)`` pathspec), so glob characters in its name never match other files; ``check-ignore`` accepts no
-    literal pathspec, so the ignored check lists ignored untracked files instead. ``build_pack`` has already opened the
-    file as a regular file, so any file that listing returns is this one.
-    """
-    if env_file is None:
-        return None
-    path, relative = _repo_path(ctx, env_file)
-    literal = f":(literal){relative}"
-    if ctx.git("ls-files", "-z", "--error-unmatch", "--", literal, ok=(0, 1)).returncode == 0:
-        raise Refused(f"the env file {visible_name(relative)} is tracked by Git", "REFUSED=env-tracked")
-    ignored = ctx.git("ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", literal).stdout
-    if not ignored.strip(b"\0"):
-        raise Refused(f"the env file {visible_name(relative)} is not ignored by Git", "REFUSED=env-not-ignored")
-    data, opened = read_contained(ctx.root, path, SIZE_CAP)
-    budget.take(len(data), "the env file")
-    return Member(relative, ENV_MODE, data, _identity(opened))
-
-
-def _refuse_env_copies(members: Iterable[Member], env: Member | None, initial_source: tuple[int, int] | None) -> None:
-    """Refuse a pack whose archive would carry the env file too, by its own name or as another name for that file.
-
-    The env file travels only through the secrets channel (private directory, mode 0600, redaction); an include that
-    covers it, or a hard link to its original or current inode, would put it in the deployed tree as an ordinary file.
-    """
-    if env is None:
-        return
-    sources = {initial_source, env.source} - {None}
-    copies = [item.path for item in members if item.path == env.path or item.source in sources]
-    if copies:
-        raise Refused(
-            f"{_names([visible_name(path) for path in copies], LIST_SHOWN)} would deploy the env file "
-            f"{visible_name(env.path)} outside the secrets channel; no include may cover it",
-            "REFUSED=include",
-        )
-
-
-#: Name of a run's private snapshot key file in its run directory (``sync`` writes it there).
-_ENV_KEY_NAME = "env-key"
-
-
-def _env_key_sources(ctx: Ctx) -> set[tuple[int, int]]:
-    """Return the ``(device, inode)`` of every run's env key file under the helper's directory.
-
-    Every run's key counts, not only the current run's: a key never leaves this machine under any name.
-    """
-    sources = set()
-    for key in ctx.colab_dir.glob(f"*/{_ENV_KEY_NAME}"):
-        with contextlib.suppress(OSError):
-            info = os.stat(key, follow_symlinks=False)
-            identity = _identity(info) if stat.S_ISREG(info.st_mode) else None
-            if identity is not None:
-                sources.add(identity)
-    return sources
-
-
-def _refuse_env_key_links(ctx: Ctx, members: Iterable[Member], env: Member | None) -> None:
-    """Refuse a pack carrying a run's env key under another name, as a hard link in an include or the env file.
-
-    The key's own path is a helper artifact and never packed; a hard link to it elsewhere would otherwise deploy the key
-    that keeps the snapshot id from confirming a guessed env file.
-    """
-    keys = _env_key_sources(ctx)
-    if not keys:
-        return
-    carried = [item.path for item in (*members, *([env] if env else [])) if item.source in keys]
-    if carried:
-        raise Refused(
-            f"{_names([visible_name(path) for path in carried], LIST_SHOWN)} is another name for a run's env key, "
-            "a local helper artifact that never leaves this machine",
-            "REFUSED=local-artifact",
-        )
 
 
 def _refuse_lfs(members: Iterable[Member]) -> None:
@@ -732,18 +699,9 @@ def _check_pack_tree(members: Sequence[Member]) -> None:
 def build_pack(ctx: Ctx, spec: PackInput) -> Pack:
     """Collect one deployable file tree, refusing path conflicts, LFS pointers, submodules, links, escapes and oversize.
 
-    Every pack mode bounds the raw bytes it reads in total (``RAW_GUARD``) while it reads, and the env file never
-    travels in the archive.
+    Every pack mode bounds the raw bytes it reads in total (``RAW_GUARD``) while it reads.
     """
     budget = _ReadBudget()
-    initial_env_source = None
-    if spec.env_file is not None:
-        env_path, relative = _repo_path(ctx, spec.env_file)
-        _refuse_local_artifact(ctx, relative)
-        parts = _parts_below(ctx.root, env_path)
-        # A hard link can still carry the old env file after its path is replaced during collection.
-        with _contained_dir(ctx.root, parts[:-1]) as parent, parent.open(parts[-1]) as handle:
-            initial_env_source = _identity(os.fstat(handle.fileno()))
     if spec.worktree:
         commit = None
         base = _worktree_members(ctx, spec.includes, budget)
@@ -751,19 +709,25 @@ def build_pack(ctx: Ctx, spec: PackInput) -> Pack:
         commit = _decode(ctx.git("rev-parse", "--verify", f"{spec.rev}^{{commit}}").stdout).strip()
         base = _commit_members(ctx, commit, budget)
     extra, includes = _include_members(ctx, spec.includes, {item.path for item in base}, budget)
-    env = _env_member(ctx, spec.env_file, budget)
     members = tuple(sorted((*base, *extra), key=lambda item: item.path))
     _check_pack_tree(members)
-    _refuse_env_copies(members, env, initial_env_source)
-    _refuse_env_key_links(ctx, members, env)
     _refuse_lfs(members)
-    pack = Pack(members, env, "worktree" if spec.worktree else "commit", commit, includes)
-    size = pack.upload_bytes
+    pack = Pack(members, "worktree" if spec.worktree else "commit", commit, includes, _edited(ctx, commit, includes))
+    size = len(pack.archive)
     if size > spec.byte_cap:
         raise Refused(
             f"the archive is {size} bytes, over the {spec.byte_cap}-byte cap", "REFUSED=size", f"BYTES={size}"
         )
     return pack
+
+
+def _edited(ctx: Ctx, commit: str | None, includes: Sequence[str]) -> tuple[str, ...]:
+    """Return the files of a commit below included folders that differ on this disk."""
+    folders = [spec for spec in includes if spec.endswith("/")]
+    if commit is None or not folders:
+        return ()
+    args = ("--literal-pathspecs", "diff", "--name-only", "--no-renames", "--diff-filter=MT", "-z", commit, "--")
+    return tuple(_nul_list(ctx.git(*args, *folders).stdout))
 
 
 def _tracked_paths(ctx: Ctx) -> list[str]:

@@ -104,6 +104,21 @@ class FakeColab:
     run_limits: list[int] = field(default_factory=list)
     run_exits: list[int] = field(default_factory=list)
     log_bytes: int = 0
+    #: What the job prints beside its metric, and the files it leaves in its working directory.
+    job_stdout: bytes = b""
+    job_files: dict[str, bytes] = field(default_factory=dict)
+    #: Endings of remote paths the file service answers as missing although the job wrote them.
+    absent: set[str] = field(default_factory=set)
+    #: How many more times a download of a file name fails before it gets through.
+    flaky_downloads: dict[str, int] = field(default_factory=dict)
+    #: Whether the runner of a job that still runs gives its regular sign of life.
+    beating: bool = True
+    #: Whether a finished job left its progress record.
+    job_progress: bool = True
+    #: Name of the file each part on the runtime was cut from: what a test says of a file holds for its parts too.
+    origins: dict[str, str] = field(default_factory=dict)
+    #: Seconds a download takes per file name; it is cut off like the CLI when the call has less left.
+    slow_downloads: dict[str, float] = field(default_factory=dict)
     env: dict[str, str] = field(default_factory=lambda: dict(T4_ENV))
     pending_specs: list[dict] = field(default_factory=list)
     on_new: Callable[[str], None] | None = None
@@ -120,6 +135,8 @@ class FakeColab:
     missing_logs: set[str] = field(default_factory=set)
     result_override: bytes | None = None
     failing_downloads: set[str] = field(default_factory=set)
+    #: File names whose download the service refuses for want of a sign-in.
+    refused_downloads: set[str] = field(default_factory=set)
     failing_uploads: set[str] = field(default_factory=set)
     call_seconds: dict[str, float] = field(default_factory=dict)
     on_upload: Callable[[str], None] | None = None
@@ -261,15 +278,28 @@ class FakeColab:
         self.transfers.append((remote, len(self.remote["/" + remote])))
         return colab_run.CliResult(0, f"[colab] Uploaded '{local}' to '{remote}'\n")
 
-    def _cmd_download(self, args: list[str], _timeout: float) -> colab_run.CliResult:
+    def _cmd_download(self, args: list[str], timeout: float) -> colab_run.CliResult:
         name, remote, local = args[1], args[2], args[3]
+        names = (PurePosixPath(remote).name, self.origins.get("/" + remote, ""))
+        takes = next((self.slow_downloads[named] for named in names if named in self.slow_downloads), 0)
+        self.clock.now += min(takes, timeout)
+        if takes > timeout:
+            return colab_run.CliResult(-9, "", "", timed_out=True)
         missing = self._missing(name)
         if missing is not None:
             return missing
-        if PurePosixPath(remote).name in self.failing_downloads:
+        if self.refused_downloads.intersection(names):
+            return colab_run.CliResult(1, "", _DEFINITE_EXEC_FAILURES["auth"])
+        flaky = next((named for named in names if self.flaky_downloads.get(named)), None)
+        if flaky is not None:
+            self.flaky_downloads[flaky] -= 1
+        if flaky is not None or self.failing_downloads.intersection(names):
             return colab_run.CliResult(1, "", "[colab] Download failed: 503 Server Error: Service Unavailable\n")
         data = self.remote.get("/" + remote)
-        if data is None:
+        homes = {str(PurePosixPath(spec["result_path"]).parent / "alive") for spec in self.pending_specs}
+        if data is None and self.beating and "/" + remote in homes:
+            data = f"{self.clock.now:<16.0f}".encode()
+        if data is None or remote.endswith(tuple(self.absent)):
             return colab_run.CliResult(1, f"[colab] Download failed: File or directory not found: {remote}\n")
         Path(local).write_bytes(data)
         self.transfers.append((remote, len(data)))
@@ -301,16 +331,11 @@ class FakeColab:
         return self._job(spec, timeout)
 
     def _deploy(self, args: dict) -> colab_run.CliResult:
-        """Play the deploy cell: verify every upload, then publish runner, env file, tree and marker together."""
+        """Play the deploy cell: verify every upload, then publish runner, tree and marker together."""
         if self.deploy_exits:
             return colab_run.CliResult(self.deploy_exits.pop(0), self.deploy_text)
         if self.deploy_exit is not None:
             return colab_run.CliResult(self.deploy_exit, self.deploy_text)
-        env = self.remote.pop(args["env_incoming"]) if args["env_incoming"] is not None else None
-        if env is not None:
-            expected = self.remote.pop(args["env_digest"]).decode().strip()
-            if hashlib.sha256(env).hexdigest() != expected:
-                return colab_run.CliResult(11, "env digest mismatch\n")
         archive = self.remote.pop(args["archive"])
         if hashlib.sha256(archive).hexdigest() != args["archive_sha"]:
             return colab_run.CliResult(10, "archive digest mismatch\n")
@@ -326,27 +351,30 @@ class FakeColab:
                 self.remote[path] = tar.extractfile(member).read()  # type: ignore[union-attr]
                 self.modes[path] = member.mode
         self.remote[args["runner"]] = self.remote.pop(args["runner_incoming"])
-        if env is not None:
-            self.remote[args["env_live"]] = env
-        else:
-            self.remote.pop(args["env_live"], None)
         self.remote[args["marker"]] = args["snapshot"].encode()
         return colab_run.CliResult(0, f"deployed {args['snapshot']}\n")
 
     def _fetch(self, args: dict) -> colab_run.CliResult:
-        """Play the fetch cell: copy each listed output within the cap (head and tail past it) and write a manifest."""
-        cap = args["cap"]
-        half = (cap - 256) // 2
+        """Play the fetch cell: copy each listed output in parts (head and tail past the cap) and write a manifest."""
+        cap, step = args["cap"], args["part"]
+        half = (args["cut"] - 256) // 2
         files: list[dict] = []
+        for path in [path for path in self.remote if path.startswith(f"{PurePosixPath(args['out']).parent}/")]:
+            del self.remote[path]
         for index, rel in enumerate(args["paths"]):
             data = self.remote.get(f"{args['tree']}/{rel}")
-            if data is None:
+            if data is None or rel.endswith(tuple(self.absent)):
                 files.append({"present": False})
                 continue
             marker = f"\n[... {len(data) - 2 * half} bytes cut on the VM; head and tail kept ...]\n".encode()
             body = data if len(data) <= cap else data[:half] + marker + data[-half:]
-            self.remote[f"{args['out']}/{index}"] = body
-            files.append({"present": True, "size": len(data), "cut": len(data) > cap})
+            parts = [body[start : start + step] for start in range(0, len(body), step)] or [b""]
+            pieces = {f"{args['out']}/{index}-{part}": piece for part, piece in enumerate(parts)}
+            self.remote.update(pieces)
+            self.origins.update(dict.fromkeys(pieces, PurePosixPath(rel).name))
+            sha = hashlib.sha256(body).hexdigest()
+            cut = len(data) > cap
+            files.append({"present": True, "size": len(body), "cut": cut, "parts": len(parts), "sha256": sha})
         self.remote[f"{args['out']}/manifest.json"] = json.dumps({"files": files}).encode()
         return colab_run.CliResult(0, f"bounded {len(files)}\n")
 
@@ -386,10 +414,16 @@ class FakeColab:
             "runs": runs,
         }
         self.remote[spec["result_path"]] = self.result_override or json.dumps(result).encode()
+        for name, data in self.job_files.items():
+            self.remote[f"{spec['workdir']}/{name}"] = data
+        if self.job_files and self.job_progress:
+            progress = PurePosixPath(spec["result_path"]).parent / "progress.json"
+            self.remote[str(progress)] = json.dumps({"saved": list(self.job_files)}).encode()
         for index in range(1, spec["repeats"] + 1):
             metric = f"metric: {index}.5\n".encode()
             padding = b"x" * self.log_bytes
             stdout = b"stdout head\n" + padding + b"\n" + metric if padding else metric
+            stdout += self.job_stdout
             stderr = b"stderr head\n" + padding + b"\nstderr tail\n" if padding else b""
             for name, data in ((f"run{index}.out", stdout), (f"run{index}.err", stderr)):
                 if name not in self.missing_logs:
@@ -484,7 +518,7 @@ def git(repo: Path, *args: str) -> str:
 
 
 def make_repo(root: Path) -> Path:
-    """Create a small committed checkout with an ignored ``.temp`` and env file pattern."""
+    """Create a small committed checkout with ignored ``.temp``, ``state`` and ``.env.colab`` paths."""
     repo = root / "repo"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
@@ -813,6 +847,39 @@ def fail_local_file(monkeypatch: object, prefix: str) -> None:
         return cli_file(root, name)
 
     monkeypatch.setattr(colab_remote, "_cli_file", fail_matching)  # type: ignore[attr-defined]
+
+
+def break_fetch_cell(
+    harness: Harness, monkeypatch: object, *, times: int = 10**6, hang: bool = False, takes: float = 0
+) -> None:
+    """Let the cell that copies files on the runtime fail after ``takes`` seconds, or never end, ``times`` times."""
+    real, left = harness.fake._cmd_exec, [times]
+
+    def execute(args: list[str], timeout: float) -> colab_run.CliResult:
+        """Break a fetch cell while any break is left; run every other cell."""
+        if not left[0] or _cell_kind(Path(args[3]).read_text(encoding="utf-8")) != "fetch":
+            return real(args, timeout)
+        left[0] -= 1
+        harness.clock.now += timeout if hang else takes
+        if hang:
+            return colab_run.CliResult(-9, "", "", timed_out=True)
+        return colab_run.CliResult(1, "", "Traceback (most recent call last):\nRuntimeError: kernel died\n")
+
+    monkeypatch.setattr(harness.fake, "_cmd_exec", execute)  # type: ignore[attr-defined]
+
+
+def rewrite_notebooks(harness: Harness, monkeypatch: object) -> None:
+    """Let the CLI write every notebook it downloads in other bytes, as the pinned client does."""
+    real = harness.fake._cmd_download
+
+    def download(args: list[str], timeout: float) -> colab_run.CliResult:
+        """Download, then add a line break to a notebook."""
+        result = real(args, timeout)
+        if result.code == 0 and args[2].endswith(".ipynb"):
+            Path(args[3]).write_bytes(Path(args[3]).read_bytes() + b"\n")
+        return result
+
+    monkeypatch.setattr(harness.fake, "_cmd_download", download)  # type: ignore[attr-defined]
 
 
 #: A signal handler as ``signal.signal`` takes and returns it.

@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import socket
 import subprocess
 import tarfile
 import types
@@ -399,7 +400,7 @@ class TestCopiedFiles:
     def test_question_names_unproven_project_beside_repositories(
         self, context: cli.Context, say: Callable, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The user reads that the project itself is in doubt too, and no approval covers what was only counted."""
+        """The user reads every name there is room for, and an approval covers them."""
         monkeypatch.setattr(campaign, "MAX_QUESTION", 1750)
         context.public = lambda _place: False
         for name in ("one", "three", "two"):
@@ -409,7 +410,31 @@ class TestCopiedFiles:
 
         _, again = say(*self._UPLOAD, "--not-private")
 
-        assert 'NOT PROVEN PUBLIC (this project, "data/one", "data/three", 1 more)' in _question(context, lines)
+        assert 'NOT PROVEN PUBLIC (this project, "data/one", "data/three", "data/two")' in _question(context, lines)
+        assert not any(line.startswith("NOT_PROVEN=") for line in lines)
+        assert "NEXT=launch" in again
+
+    def test_repositories_without_room_are_listed_by_quote(
+        self, context: cli.Context, say: Callable, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """What the question only counts is printed whole beside it, and no approval covers it."""
+        monkeypatch.setattr(campaign, "MAX_QUESTION", 1750)
+        context.public = lambda _place: False
+        names = [f"{number:02}-{'x' * 60}" for number in range(12)]
+        for name in names:
+            (context.cwd / "data" / name / ".git").mkdir(parents=True)
+        _, lines = say(*self._UPLOAD, "--session", "--not-private")
+        _answer(context, lines, approval.SESSION_OPTION, offers=True)
+
+        _, again = say(*self._UPLOAD, "--not-private")
+
+        question = _question(context, lines)
+        assert len(question) <= 1750
+        assert " more): sent on your word" in question
+        assert f'"data/{names[1]}"' in question
+        assert [line for line in lines if line.startswith("NOT_PROVEN=")] == [
+            f"NOT_PROVEN={item}" for item in (".", *(f"data/{name}" for name in names))
+        ]
         assert "NEXT=ask" in again
 
     def test_file_with_credential_name_asks_every_time(
@@ -600,19 +625,19 @@ def test_project_without_public_host_is_not_public(tmp_path: Path, remote: str |
 
 
 @pytest.mark.parametrize(
-    ("host", "address", "proxy", "lands", "public"),
+    ("host", "lands", "public"),
     [
-        pytest.param("github.com", "", "http://p:1", "", True, id="well-known"),
-        pytest.param("git.example.org", "93.184.216.34", "", "", True, id="internet"),
-        pytest.param("git.corp.example", "10.0.0.7", "", "", False, id="inside-network"),
-        pytest.param("git.example.org", "93.184.216.34", "http://p:1", "", False, id="behind-proxy"),
-        pytest.param("git.example.org", "93.184.216.34", "", "other.example.org", False, id="sent-elsewhere"),
+        pytest.param("github.com", "", True, id="well-known"),
+        pytest.param("GitHub.com", "", True, id="other-case"),
+        pytest.param("git.example.org", "", False, id="own-server"),
+        pytest.param("github.com.example.org", "", False, id="look-alike"),
+        pytest.param("github.com", "other.example.org", False, id="sent-elsewhere"),
     ],
 )
-def test_host_must_be_open_to_internet(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str, address: str, proxy: str, lands: str, public: bool
+def test_host_must_be_known_to_everybody(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str, lands: str, public: bool
 ) -> None:
-    """An answer without a sign-in counts only from a host that everybody reaches."""
+    """Another server may answer without a sign-in only because this computer is inside its network."""
     subprocess.run(["git", "-C", str(tmp_path), "init", "-q"], check=True, timeout=60)
     remote = f"git@{host}:team/product.git"
     subprocess.run(["git", "-C", str(tmp_path), "remote", "add", "origin", remote], check=True, timeout=60)
@@ -630,9 +655,8 @@ def test_host_must_be_open_to_internet(
         def geturl(self) -> str:
             return f"https://{lands or host}/team/product.git/info/refs"
 
-    monkeypatch.setattr(visibility.socket, "getaddrinfo", lambda *_args, **_kw: [(0, 0, 0, "", (address, 443))])
-    monkeypatch.setattr(visibility.urllib.request, "getproxies", lambda: {"https": proxy} if proxy else {})
-    monkeypatch.setattr(visibility.urllib.request, "proxy_bypass", lambda _host: False)
+    # A company's server can have an address of the open internet, so that proves nothing.
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_args, **_kw: [(0, 0, 0, "", ("93.184.216.34", 443))])
     monkeypatch.setattr(visibility.urllib.request, "urlopen", lambda *_args, **_kw: _Reply())
 
     assert visibility.is_public(tmp_path) is public
@@ -986,6 +1010,30 @@ class TestUntrackedInSession:
         assert status == 0
         assert "NEXT=launch" in again, again[-2:]
 
+    @pytest.mark.parametrize(
+        ("taken", "then"),
+        [pytest.param(True, "launch", id="launched"), pytest.param(False, "ask", id="never-launched")],
+    )
+    def test_approved_version_stays_known_when_nothing_was_rented(
+        self, context: cli.Context, say: Callable, taken: bool, then: str
+    ) -> None:
+        """A launch refused before it took anything rents nothing; the user still saw these bytes."""
+        self._granted(context, say)
+        (context.cwd / "exp" / "run.sh").write_text("echo 2\n", encoding="utf-8")
+        _, lines = say(*self._UPLOAD)
+        _answer(context, lines, "Approve")
+        if taken:
+            context.run.balance = 0
+            assert "REFUSED=balance" in say("launch", _value(lines, "REQUEST"))[1]
+            context.run.balance = 5.0
+
+        _, again = say(*self._UPLOAD)
+        (context.cwd / "exp" / "run.sh").write_text("echo 3\n", encoding="utf-8")
+        _, changed = say(*self._UPLOAD)
+
+        assert f"NEXT={then}" in again
+        assert "NEXT=ask" in changed
+
     def test_declined_version_is_not_known(self, context: cli.Context, say: Callable) -> None:
         """A question that was refused shows nothing the user agreed to."""
         self._granted(context, say)
@@ -994,6 +1042,15 @@ class TestUntrackedInSession:
         _answer(context, lines, "Decline")
 
         assert "NEXT=ask" in say(*self._UPLOAD)[1]
+
+
+def test_question_names_all_repositories_when_only_the_rest_would_not_fit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Naming one fewer needs an "and 1 more", which can be longer than the last name."""
+    lengths = {2: 1498, 3: 1503, 4: 1500}
+    monkeypatch.setattr(campaign, "_always", lambda _request: [])
+    monkeypatch.setattr(campaign, "_render", lambda request, _always: "x" * lengths[request["unproven_named"]])
+
+    assert campaign._unproven_that_fit({"not_proven": ["a", "b", "c", "d"]}) == 4
 
 
 @pytest.mark.parametrize("item", ["vendor", "vendor/train.py", "."])

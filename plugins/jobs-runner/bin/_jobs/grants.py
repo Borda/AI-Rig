@@ -309,6 +309,9 @@ def _unseen_files(base: Path, grant: dict[str, Any], request: dict[str, Any]) ->
             taken = [mark.stat().st_mtime_ns for mark in path.parent.glob(f"{path.stem}.used-*")]
             if path.stem == grant["id"]:
                 taken.append(path.stat().st_mtime_ns)
+            # Left by the user's own answer, also when the launch then rented nothing.
+            with contextlib.suppress(FileNotFoundError):
+                taken.append(campaign.agreed_path(base, path.stem).stat().st_mtime_ns)
             if taken and all(earlier.get(key) == request.get(key) for key in ("checkout", "provider", "account")):
                 for name, digest in ledger.read_json(path).items():
                     last[name] = max(last.get(name, (0, "")), (max(taken), digest))

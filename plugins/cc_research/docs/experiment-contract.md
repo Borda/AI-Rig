@@ -56,7 +56,6 @@ compute: local
 | `colab_wait_minutes` | positive integer | 10 | How long `up` waits for a busy device before stopping with a capacity message. |
 | `colab_setup` | shell command | none | Runs on the VM after every sync, for example `pip install -e .`. |
 | `colab_setup_timeout_sec` | positive integer up to 480 | 480 | Limit for the setup command. |
-| `colab_env_file` | path inside the repository | none | Untracked, Git-ignored `KEY=VALUE` file uploaded to the VM for secrets; output is redacted for values of 8 or more characters. |
 | `colab_keep_runtime` | `true`, `false` | `false` | Keep the runtime for the whole campaign instead of releasing it after each batch. |
 | `colab_max_units` | number above 0 | none | Paid compute units this run may spend after the newest approval. |
 | `colab_max_runtime_minutes` | positive integer | 120 | Total allocation time after the newest approval. Reaching the limit triggers a stop attempt. Renew approval only after release is established. |

@@ -6,31 +6,47 @@ import argparse
 import contextlib
 import dataclasses
 import functools
+import shlex
 from collections.abc import Sequence
 
 from .approval import _gate
-from .constants import CALL_FLOOR_S, LISTING_FLOOR_S, Exit, Fail, Kind
+from .cli import THEN_DOWN
+from .constants import CALL_FLOOR_S, LISTING_FLOOR_S, Exit, Fail, Kind, Reason
 from .context import Ctx
 from .errors import (
     BindingUnreadable,
     ColabError,
     InfraFailure,
+    Refused,
     ReleaseDeferred,
     StillRunning,
     UsageError,
     attempt_step,
+    local_fault,
 )
+from .guidance import _auth_mode, guidance
 from .host import _emit
-from .job import _fetch_paths, _require_approved_command, _require_snapshot, _setup, cmd_fetch, cmd_job
+from .job import (
+    Arrivals,
+    _fetch_paths,
+    _require_approved_command,
+    _require_snapshot,
+    _setup,
+    cmd_fetch,
+    cmd_job,
+    fetch_folder,
+)
+from .limits import _limit_stop, minutes_reached
 from .lock import Claim, _check_lock, _cursor_moved, release_gate, run_call
 from .lockfile import _refuse_unbound
+from .notebooks import notebook_paths
+from .pack import drop_piece_notes
 from .records import TERMINAL_STEPS, BatchCursor, StateFile, _require_runtime, _row
 from .release import _begin_release
-from .remote import _DownloadBudget
 from .scope import Request, _require_snapshot_mode
 from .sync import cmd_sync
-from .text import _field_text, _sha
-from .up import cmd_up
+from .text import _field_text, _sha, visible_name
+from .up import cmd_up, refuse_unsendable
 
 #: Every step a batch cursor can name, in order.
 _STEPS = ("up", "sync", "setup", "job", "fetch", *TERMINAL_STEPS)
@@ -38,7 +54,9 @@ _STEPS = ("up", "sync", "setup", "job", "fetch", *TERMINAL_STEPS)
 
 def _batch_key(args: argparse.Namespace) -> str:
     """Return the key of one batch's exact arguments; a cursor resumes only for the same key."""
-    return _sha(_row((args.command, args.setup_cmd, args.worktree, args.fetch)))
+    # The kind keeps a notebook list apart from a command that happens to read the same.
+    marked = (args.kind.value,) if args.kind is Kind.NOTEBOOK else ()
+    return _sha(_row((args.command, args.setup_cmd, args.worktree, args.fetch, *marked)))
 
 
 def _check_scope(request: Request, args: argparse.Namespace) -> None:
@@ -48,7 +66,7 @@ def _check_scope(request: Request, args: argparse.Namespace) -> None:
     ``SETUP=needed``; refusing before ``up`` costs nothing.
     """
     _require_snapshot_mode(request, args.worktree)
-    _require_approved_command(request, Kind.PROFILE, args.command)
+    _require_approved_command(request, args.kind, args.command)
     if args.setup_cmd is not None:
         _require_approved_command(request, Kind.SETUP, args.setup_cmd)
     elif request.scope.commands.get(Kind.SETUP.value):
@@ -102,6 +120,69 @@ def _check_resume(state: StateFile, cursor: BatchCursor) -> None:
         raise UsageError("the job saved for this batch is no longer outstanding", "ERROR=batch-job")
 
 
+def _left_behind(ctx: Ctx, args: argparse.Namespace, cursor: BatchCursor) -> list[str]:
+    """Say of each file the batch was told to fetch, when it ends before all arrived, whether it is here.
+
+    One this call named already is left out.
+    """
+    if cursor.step not in ("job", "fetch") or cursor.snapshot is None:
+        return []
+    folder = fetch_folder(ctx, ctx.run_held or "", cursor.snapshot)
+    # A file of an earlier run may lie there, so only what the record names is here.
+    record = Arrivals.read(ctx, folder)
+    lines = (
+        record.line(path, folder.joinpath(*path.parts)) or f"UNSAVED=fetch:{path.as_posix()}"
+        for path in _fetch_paths(args.fetch)
+    )
+    return [line for line in lines if line not in ctx.named]
+
+
+def _work_waits(ctx: Ctx, state: StateFile, kind: Kind) -> bool:
+    """Return whether work of this batch exists only on the runtime: files to fetch, or a job that was sent there.
+
+    A command that lists no files is short and can be repeated, so it is not waited for; a notebook may have run for
+    hours. A state file that cannot be read now cannot say that nothing is left, so it counts as work.
+    """
+    cursor = _owned(ctx)
+    waited_for = cursor.fetch or kind is Kind.NOTEBOOK
+    if ctx.all_here:
+        return False
+    if isinstance(attempt_step(state.refresh), Exception):
+        return waited_for and cursor.step in ("job", "fetch")
+    step = state.block.batch.step if state.block.batch is not None else cursor.step
+    sent = state.block.outstanding
+    return step == "fetch" or (step == "job" and waited_for and sent is not None and sent.kind == kind.value)
+
+
+def _held(ctx: Ctx, state: StateFile, request: Request, kind: Kind, error: Exception) -> Exception:
+    """Return what a failed step ends this call with: the failure, or a retry while waiting can still save the work.
+
+    The one place that decides it. A runtime that does not answer, a sign-in that lapsed and a file that cannot be
+    used here all pass, and releasing the runtime for one of them would destroy what the user paid for. The approved
+    minutes bound the wait: once they are over the batch ends with its limit. A failure that already decided the end,
+    such as a limit or a lost runtime, stays what it is, also when a file could not be written on its way.
+    """
+    fail = error.fail if isinstance(error, InfraFailure) else None
+    local = local_fault(error)
+    passes = fail in (Fail.TRANSPORT, Fail.AUTH) or (fail is None and local is not None)
+    if not passes or not _work_waits(ctx, state, kind):
+        return error
+    reached = attempt_step(minutes_reached, ctx, state, request)
+    if isinstance(reached, Exception):
+        return error
+    if reached is not None:
+        claim = Claim(state.block.runtime, job=_owned(ctx).job_id)
+        return attempt_step(_limit_stop, ctx, state, request, reached, claim=claim)
+    if local is not None:
+        return StillRunning(f"cannot use the files here: {local}; mend that and call again")
+    if fail is Fail.AUTH:
+        steps = guidance(Reason.AUTH, _auth_mode(ctx.host))
+        kept = [line.replace(THEN_DOWN, ", then call again") for line in error.lines[1:]]
+        rest = [line for line in kept if line not in steps]
+        return StillRunning(f"{error.message}; sign in, then call again: the runtime is kept", *steps, *rest)
+    return StillRunning(f"{error.message}; call again", *error.lines[1:])
+
+
 def _deploy_step(ctx: Ctx, state: StateFile, args: argparse.Namespace) -> None:
     """Sync, then point the cursor at the deployment this sync recorded, never at one another call made since."""
     _emit(ctx.host, "STEP=sync")
@@ -139,15 +220,14 @@ def _batch_steps(ctx: Ctx, args: argparse.Namespace, state: StateFile) -> None:
         _follow(ctx, state, "job")
     if _owned(ctx).step == "job":
         _emit(ctx.host, "STEP=job")
-        cmd_job(ctx, argparse.Namespace(kind=Kind.PROFILE.value, command=args.command))
+        cmd_job(ctx, argparse.Namespace(kind=args.kind.value, command=args.command))
         _follow(ctx, state, "fetch" if args.fetch else _owned(ctx).success_step)
     if _owned(ctx).step == "fetch":
         _emit(ctx.host, "STEP=fetch")
-        try:
-            cmd_fetch(ctx, argparse.Namespace(path=args.fetch))
-        except _DownloadBudget as error:
-            raise StillRunning(error.message) from error
+        cmd_fetch(ctx, argparse.Namespace(path=args.fetch))
         _advance(ctx, state, step=_owned(ctx).success_step)
+        # A kept runtime may change the files, so a later fetch brings them anew.
+        drop_piece_notes(ctx.run_dir(ctx.run_held or "") / "fetch")
 
 
 class _SavedOutcome(ColabError):
@@ -307,30 +387,48 @@ def _follow_retention(ctx: Ctx, state: StateFile, request: Request) -> None:
         _advance(ctx, state, keep=keep)
 
 
+def _refuse_before_start(ctx: Ctx, state: StateFile, request: Request) -> None:
+    """Refuse what the batch could not send, and name the runtime that stays held meanwhile."""
+    try:
+        refuse_unsendable(ctx, request)
+    except Refused as error:
+        if state.block.runtime is not None:
+            name = visible_name(state.block.runtime.name)
+            error.lines = (*error.lines, f"WARN=runtime {name} is kept and bills until a later batch ends or down runs")
+        raise
+
+
 def _run(ctx: Ctx, state: StateFile, key: str, args: argparse.Namespace) -> Exit:
     """Pass the approval, claim the cursor and drive the steps; an owned batch that fails releases what it holds.
 
     A refusal before this call owns a cursor (approval, scope, a runtime another call's work holds) releases nothing,
     and neither does a step held back or refused for an unreadable binding: the cursor and runtime stay for a retry.
+    A failure that may pass while work waits on the runtime is such a step (``_held``).
     """
+    request = None
     try:
         request = _gate(ctx, state)
         _check_scope(request, args)
         if ctx.batch is None:
+            _refuse_before_start(ctx, state, request)
             _start(ctx, state, key, args, request)
         else:
             _follow_retention(ctx, state, request)
         _batch_steps(ctx, args, state)
     except (StillRunning, BindingUnreadable):
         raise
-    except ColabError as error:
-        if ctx.batch is not None:
-            _end_after_error(ctx, state, error)
-        raise
-    except Exception as error:
-        if ctx.batch is not None:
-            _end_after_error(ctx, state, _unexpected(error))
-        raise
+    except Exception as raised:
+        if ctx.batch is None:
+            raise
+        # Without a checked approval nothing says how long waiting is allowed, so the batch ends.
+        error = _held(ctx, state, request, args.kind, raised) if request is not None else raised
+        if not isinstance(error, StillRunning):
+            if isinstance(error, InfraFailure):
+                error.lines = (*error.lines, *_left_behind(ctx, args, ctx.batch))
+            _end_after_error(ctx, state, error if isinstance(error, ColabError) else _unexpected(error))
+        if error is raised:
+            raise
+        raise error from raised
     _end(ctx, state, None, release=not _owned(ctx).keep)
     return Exit.OK
 
@@ -342,6 +440,11 @@ def cmd_batch(ctx: Ctx, args: argparse.Namespace) -> Exit:
     cursor: one saved for these exact arguments, or a fresh one written after the approval passed. A call that owns
     nothing reports a release verdict only when the run holds no runtime, so it never points at another call's work.
     """
+    args.kind = Kind.PROFILE
+    if args.notebook:
+        paths = notebook_paths(args.notebook)
+        # The executed copies come back with the job's result, so no fetch names them.
+        args.kind, args.command = Kind.NOTEBOOK, shlex.join(paths)
     _fetch_paths(args.fetch)
     ctx.batch_deadline = ctx.host.call_deadline
     # Leave enough time for a stop and the counting listing that follows it, even after long-running work.

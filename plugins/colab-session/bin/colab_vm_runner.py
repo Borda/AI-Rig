@@ -11,21 +11,18 @@ The host helper ``colab_run.py`` uploads this file to the Colab VM and runs it f
    and a mode that does not match the spec's kind (``setup`` mode runs only kind ``setup``).
 2. Takes an exclusive advisory lock on ``runner.lock`` in the job directory (the directory holding ``result_path``).
    A second runner is refused with exit 3 before it creates, truncates or deletes anything.
-3. Parses ``env_file`` as ``KEY=VALUE`` lines without shell evaluation and adds the values to the child environment.
-4. Runs ``command`` through the platform shell ``repeats`` times in turn. Each run gets its own process group and its
+3. Runs ``command`` through the platform shell ``repeats`` times in turn. Each run gets its own process group and its
    own wall-clock limit ``timeout_s``; at the limit the whole group is killed and the run is marked ``timed_out``.
    Stdout and stderr are captured to raw files ``run<k>.out`` and ``run<k>.err`` in the private directory
    ``logs_dir/.raw`` (``k`` counts from 1), so a child that outlives the run never holds a pipe the runner waits on.
    After each run, what is left of its process group is killed (POSIX only). A heartbeat line is printed every
    ``heartbeat_s`` while a run is going.
-5. After the last run, publishes every raw file as ``logs_dir/run<k>.out`` and ``logs_dir/run<k>.err``: a new file
-   written through a temporary file and ``os.replace``, with every env-file value of at least ``redact_min_len``
-   characters masked (empty and shorter values are never replaced), then removes the raw file. A raw file over
-   ``LOG_CAP_BYTES`` (10 MB) is published as its redacted head and tail around a marker line, within that cap, so no
-   download ever carries more and the metric printed near the end survives. A child that left the run's process group
-   and still holds a raw file can therefore never change a published log. A run whose raw files are missing at this
-   point fails the job.
-6. Collects the environment fingerprint and writes the result record atomically (temporary file, then ``os.replace``),
+4. After the last run, publishes every raw file as ``logs_dir/run<k>.out`` and ``logs_dir/run<k>.err``: a new file
+   written through a temporary file and ``os.replace``, then removes the raw file. A raw file over ``LOG_CAP_BYTES``
+   (10 MB) is published as its head and tail around a marker line, within that cap, so no download ever carries more
+   and the metric printed near the end survives. A child that left the run's process group and still holds a raw file
+   can therefore never change a published log. A run whose raw files are missing at this point fails the job.
+5. Collects the environment fingerprint and writes the result record atomically (temporary file, then ``os.replace``),
    so the result exists whole or not at all, and only after every published log exists; any failure before that point
    leaves no result file.
 
@@ -36,8 +33,8 @@ files are removed, no result is written and the runner exits 1.
 Spec record (JSON object, every key required, no other key allowed)::
 
     {"schema": 1, "job_id": "...", "kind": "metric|guard|setup|profile", "snapshot": "...", "runtime": "...",
-     "command": "shell string", "repeats": 1, "timeout_s": 300, "workdir": "/abs", "env_file": "/abs" | null,
-     "logs_dir": "/abs", "result_path": "/abs/result.json", "redact_min_len": 8, "heartbeat_s": 30}
+     "command": "shell string", "repeats": 1, "timeout_s": 300, "workdir": "/abs", "logs_dir": "/abs",
+     "result_path": "/abs/result.json", "heartbeat_s": 30}
 
 Result record::
 
@@ -51,10 +48,15 @@ process group is created with ``CREATE_NEW_PROCESS_GROUP`` and killed with ``tas
 
 Usage:
     colab_vm_runner.py {job,setup} SPEC
+    colab_vm_runner.py notebook NOTEBOOK [NOTEBOOK ...]
+
+``notebook`` is the command of a job of kind ``notebook``: it runs inside such a job, not instead of the two modes
+above. It executes each notebook in a real Jupyter kernel with the notebook's folder as working folder, writes the
+executed copy under ``colab-executed/`` after every cell, and exits 0 only when every notebook ran to its end.
 
 Exit codes:
     0 — result file written, even when a run failed or timed out
-    1 — invalid spec or env file, a termination signal, or the runner itself failed; no result file
+    1 — invalid spec, a termination signal, or the runner itself failed; no result file
     2 — usage error (argparse)
     3 — another runner holds the job lock; nothing touched, no result file
 """
@@ -66,6 +68,7 @@ import contextlib
 import dataclasses
 import functools
 import importlib.metadata
+import itertools
 import json
 import math
 import os
@@ -87,20 +90,15 @@ from typing import Any, BinaryIO
 SCHEMA_VERSION = 1
 #: Name of the advisory lock file kept in the job directory (the parent of ``result_path``).
 LOCK_FILE_NAME = "runner.lock"
-#: Private directory inside ``logs_dir`` holding each run's raw output until it is published redacted.
+#: Private directory inside ``logs_dir`` holding each run's raw output until it is published.
 RAW_DIR_NAME = ".raw"
-#: Largest published log file in bytes; a larger raw file is published as its redacted head and tail around a marker,
-#: so no download of a log ever carries more. Equal to the host helper's ``LOG_CAP``, which therefore never cuts again.
+#: Largest published log file in bytes; a larger raw file is published as its head and tail around a marker, so no
+#: download of a log ever carries more. Equal to the host helper's ``LOG_CAP``, which therefore never cuts again.
 LOG_CAP_BYTES = 10 * 1024 * 1024
 #: Bytes of the cap kept free for the cut marker when a log is cut to head and tail.
 CUT_RESERVE_BYTES = 256
-#: Markers tried, in order, when a key-named marker would itself contain a secret value; if none fits, the secret is
-#: removed without a marker.
-FALLBACK_MARKERS = (b"[REDACTED]", b"[X]")
 #: Signals turned into :class:`RunnerTerminated` while the runner works; a name the OS lacks is skipped.
 TERMINATION_SIGNALS = ("SIGTERM", "SIGHUP")
-#: Smallest ``redact_min_len`` a spec may ask for; shorter values would shred ordinary output text.
-MIN_REDACT_LEN = 8
 #: Value of every fingerprint field the runner cannot determine.
 ABSENT = "none"
 #: Compute route this runner reports; it only ever runs on a Colab VM.
@@ -113,6 +111,83 @@ NOT_STARTED_EXIT = 124
 REAP_TIMEOUT_S = 30.0
 #: Environment variable a TPU VM sets to its accelerator type (for example ``v5litepod-1``).
 TPU_TYPE_VARIABLE = "TPU_ACCELERATOR_TYPE"
+#: Folder, under the job's working directory, the executed notebooks are written to.
+NOTEBOOK_OUT_DIR = "colab-executed"
+#: Seconds kept back from the job's limit to save the notebook and end the kernel; never more than a tenth of it.
+NOTEBOOK_MARGIN_S = 30.0
+#: Largest executed notebook in bytes. It stays below the host's download cap, since Colab's file service adds a little
+#: metadata to every cell on the way, and a copy over that cap would be cut into broken JSON.
+NOTEBOOK_CAP_BYTES = 99 * 1024 * 1024
+#: A copy is saved again only after this many times the seconds the last save took, so saving a large one between short
+#: cells stays a small part of the paid time.
+NOTEBOOK_SAVE_SPACING = 10
+#: What the last run left in a cell's metadata: when it ran, how it ended and who ran it.
+NOTEBOOK_RUN_METADATA = ("execution", "executionInfo", "outputId")
+#: Longest error text printed for a failed cell, in characters.
+NOTEBOOK_ERROR_CHARS = 300
+#: File in the job directory that tells the host whether the runner lives: the time of its last beat, or ``ended``
+#: once it stopped without a result.
+ALIVE_FILE, ALIVE_ENDED = "alive", "ended"
+#: File in the job directory that holds disk space while a notebook runs, and its size: a notebook that fills the disk
+#: then still gets its log, of ``LOG_CAP_BYTES`` at most, and its result out.
+ROOM_FILE, ROOM_BYTES = "room", LOG_CAP_BYTES + 1024 * 1024
+#: What the runner tells the notebook job about itself, through its environment.
+ENV_JOB_DIR, ENV_RUN_LIMIT = "AIRIG_JOB_DIR", "AIRIG_RUN_LIMIT_S"
+#: Run in the kernel before the first cell: what a browser would answer is answered or refused at once, never awaited.
+NOTEBOOK_SHIM = """def _airig_headless():
+    def refuse(what):
+        def call(*_args, **_kwargs):
+            raise RuntimeError(what + " needs a browser; this is a headless Colab run")
+
+        return call
+
+    try:
+        from google.colab import userdata
+    except ImportError:
+        userdata = None
+    if userdata is not None:
+        missing = getattr(userdata, "SecretNotFoundError", KeyError)
+
+        def get(key):
+            error = missing(key)
+            # Set afterwards: the library's error puts words of its own around what it is given.
+            error.args = (f"colab-session sends no secrets: {key} is not available",)
+            raise error
+
+        userdata.get = get
+    for module, name in (("drive", "mount"), ("files", "upload"), ("auth", "authenticate_user")):
+        try:
+            found = __import__("google.colab." + module, fromlist=[name])
+        except ImportError:
+            continue
+        setattr(found, name, refuse("google.colab." + module + "." + name))
+    try:
+        from google.colab import _message
+    except ImportError:
+        _message = None
+    if hasattr(_message, "read_reply_from_input"):
+
+        def reply(_message_id, timeout_sec=None):
+            # Every other question to the browser waits here. One with a limit goes on without an answer by itself.
+            if not timeout_sec:
+                refuse("this call")()
+
+        _message.read_reply_from_input = reply
+    try:
+        from google.colab import files
+    except ImportError:
+        return
+
+    def download(path, *_args, **_kwargs):
+        print(f"files.download({path!r}): no browser here; the file comes back if the run names it in --fetch")
+
+    files.download = download
+
+
+_airig_headless()
+del _airig_headless
+"""
+
 #: Distributions reported in the ``framework`` fingerprint field, in this fixed order.
 FRAMEWORK_DISTRIBUTIONS = ("torch", "jax")
 
@@ -128,10 +203,8 @@ _SPEC_KEYS = frozenset(
         "repeats",
         "timeout_s",
         "workdir",
-        "env_file",
         "logs_dir",
         "result_path",
-        "redact_min_len",
         "heartbeat_s",
     }
 )
@@ -139,8 +212,6 @@ _SPEC_KEYS = frozenset(
 _OPTIONAL_SPEC_KEYS = frozenset({"approved_s"})
 #: Job ids are used by the host in file and directory names, so they stay short and filename-safe.
 _JOB_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
-#: Env-file keys are plain identifiers; anything else in front of ``=`` makes the line malformed.
-_ENV_KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 #: One ``nvidia-smi -L`` line: ``GPU 0: Tesla T4 (UUID: GPU-...)``.
 _GPU_LIST_RE = re.compile(r"^GPU \d+: (?P<name>.+?) \(UUID:", re.MULTILINE)
 #: Header fields of plain ``nvidia-smi`` output: ``Driver Version: 580.82.07      CUDA Version: 13.0``.
@@ -172,10 +243,11 @@ class Kind(str, Enum):
     GUARD = "guard"
     SETUP = "setup"
     PROFILE = "profile"
+    NOTEBOOK = "notebook"
 
 
 #: Kinds whose spec must ask for exactly one run.
-_SINGLE_RUN_KINDS = frozenset({Kind.GUARD, Kind.SETUP})
+_SINGLE_RUN_KINDS = frozenset({Kind.GUARD, Kind.SETUP, Kind.NOTEBOOK})
 
 
 class ExitCode(IntEnum):
@@ -193,10 +265,6 @@ class RunnerError(Exception):
 
 class SpecError(RunnerError):
     """The job spec is unreadable, has an unknown schema, or holds an invalid field."""
-
-
-class EnvFileError(RunnerError):
-    """The env file is not UTF-8 text or holds a malformed line; messages name line numbers, never content."""
 
 
 class LockHeldError(RunnerError):
@@ -220,10 +288,8 @@ class JobSpec:
         repeats: Number of runs, at least 1; exactly 1 for guard and setup.
         timeout_s: Wall-clock limit of each run, in seconds.
         workdir: Directory the command runs in.
-        env_file: ``KEY=VALUE`` file loaded into the child environment, or ``None``.
         logs_dir: Directory receiving ``run<k>.out`` and ``run<k>.err``.
         result_path: Where the result record is written.
-        redact_min_len: Shortest env value, in characters, that is redacted from the output files.
         heartbeat_s: Seconds between heartbeat lines while a run is going.
         approved_s: Approved limit of each run when the host shortened ``timeout_s`` below it, else equal or ``None``.
     """
@@ -236,10 +302,8 @@ class JobSpec:
     repeats: int
     timeout_s: float
     workdir: Path
-    env_file: Path | None
     logs_dir: Path
     result_path: Path
-    redact_min_len: int
     heartbeat_s: float
     approved_s: float | None = None
 
@@ -410,7 +474,6 @@ def load_spec(path: Path, mode: Mode) -> JobSpec:
     repeats = _int_field(raw, "repeats", 1)
     if kind in _SINGLE_RUN_KINDS and repeats != 1:
         raise SpecError(f"spec kind {kind.value!r} runs exactly once; got repeats={repeats}")
-    env_file = None if raw["env_file"] is None else _path_field(raw, "env_file")
     return JobSpec(
         job_id=job_id,
         kind=kind,
@@ -420,180 +483,11 @@ def load_spec(path: Path, mode: Mode) -> JobSpec:
         repeats=repeats,
         timeout_s=_seconds_field(raw, "timeout_s"),
         workdir=_path_field(raw, "workdir"),
-        env_file=env_file,
         logs_dir=_path_field(raw, "logs_dir"),
         result_path=_path_field(raw, "result_path"),
-        redact_min_len=_int_field(raw, "redact_min_len", MIN_REDACT_LEN),
         heartbeat_s=_seconds_field(raw, "heartbeat_s"),
         approved_s=_seconds_field(raw, "approved_s") if "approved_s" in raw else None,
     )
-
-
-def _unquote(value: str) -> str:
-    """Strip one pair of matching single or double quotes around a value; nothing inside is interpreted."""
-    if len(value) >= 2 and value[0] in "\"'" and value[-1] == value[0]:
-        return value[1:-1]
-    return value
-
-
-def parse_env_text(text: str) -> dict[str, str]:
-    """Parse env-file text into a mapping of keys to values, without any shell evaluation.
-
-    Rules, applied to each line split on ``\\n`` and stripped of surrounding whitespace (``str.strip``):
-
-    - an empty line or one starting with ``#`` is skipped;
-    - otherwise the line is ``KEY=VALUE``: ``KEY`` is everything before the first ``=`` and must match
-      ``[A-Za-z_][A-Za-z0-9_]*`` exactly (no spaces around ``=``), ``VALUE`` is everything after it;
-    - one pair of matching single or double quotes around ``VALUE`` is removed; there are no escapes, no variable
-      expansion and no inline comments, so ``#`` inside a value is kept;
-    - an empty value is allowed; a NUL character, a duplicate key or a line without ``=`` is refused.
-
-    Args:
-        text: Decoded env-file content.
-
-    Returns:
-        Keys and values in file order.
-
-    Raises:
-        EnvFileError: On a malformed line. The message names the line number only, never its content, because runner
-            output is logged on the host.
-
-    Examples:
-        >>> parse_env_text('# comment\\n\\nTOKEN="a b#c"\\nEMPTY=\\n')
-        {'TOKEN': 'a b#c', 'EMPTY': ''}
-    """
-    env: dict[str, str] = {}
-    for number, raw_line in enumerate(text.split("\n"), start=1):
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
-            continue
-        key, separator, value = line.partition("=")
-        if not separator:
-            raise EnvFileError(f"env file line {number}: expected KEY=VALUE")
-        if not _ENV_KEY_RE.fullmatch(key):
-            raise EnvFileError(f"env file line {number}: key must be letters, digits and '_' with no spaces")
-        if key in env:
-            raise EnvFileError(f"env file line {number}: duplicate key")
-        value = _unquote(value)
-        if "\x00" in value:
-            raise EnvFileError(f"env file line {number}: value holds a NUL character")
-        env[key] = value
-    return env
-
-
-def read_env_file(path: Path) -> dict[str, str]:
-    """Restrict an env file to its owner, then parse it as UTF-8 ``KEY=VALUE`` lines.
-
-    Args:
-        path: Env file uploaded by the host helper.
-
-    Returns:
-        Parsed keys and values (see :func:`parse_env_text`).
-
-    Raises:
-        EnvFileError: When the file is not UTF-8 text or holds a malformed line.
-        OSError: When the file cannot be read or its mode cannot be set.
-
-    Examples:
-        No doctest — reads and changes a file; covered by pytest with ``tmp_path``.
-    """
-    if os.name != "nt":
-        os.chmod(path, 0o600)
-    data = path.read_bytes()
-    try:
-        text = data.decode("utf-8-sig")
-    except UnicodeDecodeError as exc:
-        raise EnvFileError(f"env file is not UTF-8 text (first bad byte at offset {exc.start})") from None
-    return parse_env_text(text)
-
-
-def _safe_marker(preferred: bytes, secrets: Sequence[bytes]) -> bytes:
-    """Return the first marker, ``preferred`` then each fallback, that contains none of the secrets; else no marker."""
-    for marker in (preferred, *FALLBACK_MARKERS):
-        if not any(secret in marker for secret in secrets):
-            return marker
-    return b""
-
-
-def redaction_pairs(env: Mapping[str, str], min_len: int) -> list[tuple[bytes, bytes]]:
-    """Return ``(secret, marker)`` byte pairs for every value long enough to redact, longest secret first.
-
-    Values shorter than ``min_len`` characters, and empty values whatever ``min_len`` is, are never redacted: replacing
-    them would shred ordinary output, and replacing an empty byte string would insert a marker between every byte.
-    The marker names the key, ``[REDACTED:<KEY>]``, unless that text contains one of the secrets (a key whose name is
-    another key's value); then it is ``[REDACTED]``, or a shorter fallback when even that would spell a secret.
-
-    Args:
-        env: Parsed env-file values.
-        min_len: Shortest value length, in characters, that is redacted.
-
-    Returns:
-        Pairs of UTF-8 encoded secret and its marker, longest secret first.
-
-    Examples:
-        >>> redaction_pairs({"SHORT": "abc", "EMPTY": "", "TOKEN": "s3cr3t-value"}, 8)
-        [(b's3cr3t-value', b'[REDACTED:TOKEN]')]
-        >>> redaction_pairs({"NAME_OF_A": "abcdefgh", "B": "NAME_OF_A"}, 8)
-        [(b'NAME_OF_A', b'[REDACTED:B]'), (b'abcdefgh', b'[REDACTED]')]
-    """
-    eligible = [(key, value.encode("utf-8")) for key, value in env.items() if value and len(value) >= min_len]
-    eligible.sort(key=lambda item: len(item[1]), reverse=True)
-    secrets = [secret for _key, secret in eligible]
-    return [(secret, _safe_marker(f"[REDACTED:{key}]".encode("ascii"), secrets)) for key, secret in eligible]
-
-
-def _secret_spans(data: bytes, secret: bytes, marker: bytes) -> list[tuple[int, int, bytes]]:
-    """Return every occurrence of ``secret`` in ``data`` as a ``(start, end, marker)`` span, overlapping ones merged."""
-    spans: list[tuple[int, int, bytes]] = []
-    start = data.find(secret)
-    while start != -1:
-        end = start + len(secret)
-        if spans and start < spans[-1][1]:
-            spans[-1] = (spans[-1][0], end, marker)
-        else:
-            spans.append((start, end, marker))
-        start = data.find(secret, start + 1)
-    return spans
-
-
-def redact_bytes(data: bytes, pairs: Sequence[tuple[bytes, bytes]]) -> bytes:
-    """Mask every byte that any secret covers in the original ``data``, one marker per merged run of matches.
-
-    All matches of all secrets are found on the original bytes first, overlapping ones included; overlapping matches
-    merge into one span that keeps the marker of its leftmost match (the longest one when several start there). So a
-    secret overlapping another, or itself, leaves none of its bytes behind, and a marker inserted for one secret is
-    never scanned again.
-
-    Args:
-        data: Raw output bytes; never decoded, so binary output survives unchanged apart from the replacements.
-        pairs: Pairs from :func:`redaction_pairs`.
-
-    Returns:
-        The redacted bytes; the length changes when a marker differs in length from the span it replaces.
-
-    Examples:
-        >>> redact_bytes(b"key=s3cr3t-value\\xff", [(b"s3cr3t-value", b"[REDACTED:TOKEN]")])
-        b'key=[REDACTED:TOKEN]\\xff'
-        >>> redact_bytes(b"abcdefghijklmnop", [(b"abcdefghij", b"[REDACTED:A]"), (b"ijklmnop", b"[REDACTED:B]")])
-        b'[REDACTED:A]'
-    """
-    spans = sorted(
-        (span for secret, marker in pairs for span in _secret_spans(data, secret, marker)),
-        key=lambda span: (span[0], -span[1]),
-    )
-    pieces: list[bytes] = []
-    cursor = 0  # end of the bytes already masked or copied
-    for start, end, marker in spans:
-        if pieces and start < cursor:
-            cursor = max(cursor, end)
-            continue
-        pieces.append(data[cursor:start])
-        pieces.append(marker)
-        cursor = end
-    if not pieces:
-        return data
-    pieces.append(data[cursor:])
-    return b"".join(pieces)
 
 
 def _write_atomic(path: Path, fill: Callable[[BinaryIO], object]) -> None:
@@ -619,75 +513,12 @@ def _cut_marker(dropped: int) -> bytes:
     return f"\n[... {dropped} bytes cut on the VM; head and tail kept ...]\n".encode("ascii")
 
 
-def _keep_bytes(cap: int) -> int:
-    """Return how many bytes of head, and of tail, a log cut to ``cap`` bytes keeps."""
-    keep = (cap - CUT_RESERVE_BYTES) // 2
-    if keep <= 0:
-        raise ValueError(f"log cap {cap} leaves no room for head and tail")
-    return keep
+def publish_log(raw: Path, published: Path, cap: int = LOG_CAP_BYTES) -> None:
+    """Publish a raw output file, cut to at most ``cap`` bytes, as a new file; remove the raw file.
 
-
-def _within_cap(body: bytes, cap: int) -> bytes:
-    """Return already redacted bytes whole when they fit ``cap``, else their head and tail around a marker."""
-    if len(body) <= cap:
-        return body
-    keep = _keep_bytes(cap)
-    return body[:keep] + _cut_marker(len(body) - 2 * keep) + body[-keep:]
-
-
-def _all_spans(data: bytes, pairs: Sequence[tuple[bytes, bytes]]) -> list[tuple[int, int, bytes]]:
-    """Return every match span of every secret in ``data``."""
-    return [span for secret, marker in pairs for span in _secret_spans(data, secret, marker)]
-
-
-def _head_end(window: bytes, keep: int, pairs: Sequence[tuple[bytes, bytes]]) -> int:
-    """Return where a head cut ends: at ``keep``, or later so that no secret starting before ``keep`` is split.
-
-    ``window`` reaches the longest secret's length minus one past ``keep``, so every secret starting before ``keep`` is
-    whole in it. The bytes between ``keep`` and the returned end lie inside one such secret, so the redacted head never
-    holds a fragment of a secret the cut left out.
-    """
-    starts_before = [end for start, end, _marker in _all_spans(window, pairs) if start < keep]
-    return max([keep, *starts_before])
-
-
-def _tail_start(window: bytes, start: int, pairs: Sequence[tuple[bytes, bytes]]) -> int:
-    """Return where a tail cut starts: at ``start``, or earlier so that no secret ending after ``start`` is split."""
-    ends_after = [begin for begin, end, _marker in _all_spans(window, pairs) if end > start]
-    return min([start, *ends_after])
-
-
-def _cut_raw(source: BinaryIO, size: int, pairs: Sequence[tuple[bytes, bytes]], cap: int) -> bytes:
-    """Return a raw file over the cap as its redacted head and tail around a marker, within ``cap`` bytes.
-
-    Only the head and tail windows are read, each widened by the longest secret's length minus one, and the cut points
-    move outward to whole secrets, so redaction sees every secret a kept byte belongs to. When the two windows meet (a
-    secret longer than the reserved room), the whole file is redacted first and then cut.
-    """
-    keep = _keep_bytes(cap)
-    reach = max((len(secret) for secret, _marker in pairs), default=1) - 1
-    source.seek(0)
-    head_window = source.read(keep + reach)
-    head_end = _head_end(head_window, keep, pairs)
-    window_start = max(0, size - keep - reach)
-    source.seek(window_start)
-    tail_window = source.read(size - window_start)
-    tail_from = _tail_start(tail_window, size - keep - window_start, pairs)
-    if window_start + tail_from <= head_end:
-        source.seek(0)
-        return _within_cap(redact_bytes(source.read(size), pairs), cap)
-    head = redact_bytes(head_window[:head_end], pairs)[:keep]
-    tail = redact_bytes(tail_window[tail_from:], pairs)[-keep:]
-    return head + _cut_marker(window_start + tail_from - head_end) + tail
-
-
-def publish_log(raw: Path, published: Path, pairs: Sequence[tuple[bytes, bytes]], cap: int = LOG_CAP_BYTES) -> None:
-    """Publish a redacted copy of a raw output file, cut to at most ``cap`` bytes, as a new file; remove the raw file.
-
-    A raw file within the cap is redacted whole. A larger one is published as its redacted head and tail around a
-    marker line, read from two windows only, so neither the runner's memory nor the host's download ever handles more
-    than about the cap, and the metric a program prints near its end survives. Redaction always happens before the
-    cut is final, so a cut never leaves a fragment of a secret behind.
+    A raw file within the cap is published whole. A larger one is published as its head and tail around a marker line,
+    and only those two parts are read, so neither the runner's memory nor the host's download ever handles more than
+    about the cap, and the metric a program prints near its end survives.
 
     The published file is a new inode written through a temporary file and ``os.replace``, so a child that outlived
     its run and still holds the raw file can never change what the host downloads. Removing the raw file is best
@@ -697,22 +528,26 @@ def publish_log(raw: Path, published: Path, pairs: Sequence[tuple[bytes, bytes]]
     Args:
         raw: Raw ``run<k>.out`` or ``run<k>.err`` file a run wrote into.
         published: File the host downloads.
-        pairs: Pairs from :func:`redaction_pairs`; an empty sequence publishes the bytes unchanged.
         cap: Largest published size in bytes (more than ``CUT_RESERVE_BYTES``).
 
     Raises:
         OSError: When the raw file is missing or unreadable, or the published file cannot be written.
+        ValueError: When a file must be cut and ``cap`` leaves no room for its head and tail.
 
     Examples:
         No doctest — reads and writes files; covered by pytest with ``tmp_path``.
     """
     with raw.open("rb") as source:
         size = os.fstat(source.fileno()).st_size
-        body = (
-            _within_cap(redact_bytes(source.read(size), pairs), cap)
-            if size <= cap
-            else _cut_raw(source, size, pairs, cap)
-        )
+        if size <= cap:
+            body = source.read(size)
+        else:
+            keep = (cap - CUT_RESERVE_BYTES) // 2
+            if keep <= 0:
+                raise ValueError(f"log cap {cap} leaves no room for head and tail")
+            head = source.read(keep)
+            source.seek(size - keep)
+            body = head + _cut_marker(size - 2 * keep) + source.read(keep)
     _write_atomic(published, lambda handle: handle.write(body))
     with contextlib.suppress(OSError):
         raw.unlink()
@@ -925,9 +760,21 @@ def _kill_and_reap(proc: subprocess.Popen[bytes], *, windows: bool, timed_out: b
             raise
 
 
-def _wait_with_heartbeat(proc: subprocess.Popen[bytes], *, index: int, timeout_s: float, heartbeat_s: float) -> bool:
-    """Wait for a run's shell to exit, printing a heartbeat line every ``heartbeat_s``; return True on timeout."""
+def _note_alive(folder: Path, text: str) -> None:
+    """Write whether the runner lives, always in the same few bytes, so that a full disk still takes it."""
+    with contextlib.suppress(OSError):
+        path = folder / ALIVE_FILE
+        with path.open("r+b" if path.exists() else "wb") as handle:
+            handle.write(f"{text:<16}".encode("ascii"))
+
+
+def _wait_with_heartbeat(
+    proc: subprocess.Popen[bytes], *, index: int, timeout_s: float, heartbeat_s: float, folder: Path | None = None
+) -> bool:
+    """Wait for a run's shell to exit, beating every ``heartbeat_s`` in the output and ``folder``; True on timeout."""
     start = time.monotonic()
+    if folder is not None:
+        _note_alive(folder, f"{start:.0f}")
     deadline = start + timeout_s
     next_beat = start + heartbeat_s
     while proc.poll() is None:
@@ -939,6 +786,8 @@ def _wait_with_heartbeat(proc: subprocess.Popen[bytes], *, index: int, timeout_s
             proc.wait(timeout=max(0.0, min(deadline, next_beat) - now))
         if proc.returncode is None and time.monotonic() >= next_beat:
             _say(f"HEARTBEAT run={index} elapsed_s={time.monotonic() - start:.0f}")
+            if folder is not None:
+                _note_alive(folder, f"{time.monotonic():.0f}")
             next_beat = time.monotonic() + heartbeat_s
     return False
 
@@ -965,7 +814,7 @@ def _run_once(spec: JobSpec, index: int, child_env: Mapping[str, str], *, window
                     spec.command,
                     shell=True,
                     cwd=spec.workdir,
-                    env=dict(child_env),
+                    env={**child_env, ENV_RUN_LIMIT: str(spec.timeout_s)},
                     stdin=subprocess.DEVNULL,
                     stdout=out_file,
                     stderr=err_file,
@@ -973,7 +822,13 @@ def _run_once(spec: JobSpec, index: int, child_env: Mapping[str, str], *, window
                     preexec_fn=restore_child_mask,
                     **_group_popen_kwargs(windows),
                 )
-            timed_out = _wait_with_heartbeat(proc, index=index, timeout_s=spec.timeout_s, heartbeat_s=spec.heartbeat_s)
+            timed_out = _wait_with_heartbeat(
+                proc,
+                index=index,
+                timeout_s=spec.timeout_s,
+                heartbeat_s=spec.heartbeat_s,
+                folder=spec.result_path.parent,
+            )
         finally:
             if proc is not None:
                 with _block_termination(windows=windows):
@@ -1201,26 +1056,49 @@ def _run_all(
     return runs
 
 
-def _publish_logs(spec: JobSpec, pairs: Sequence[tuple[bytes, bytes]]) -> None:
-    """Publish every run's raw stdout and stderr as redacted ``run<k>`` files in ``logs_dir``.
+def _publish_logs(spec: JobSpec) -> None:
+    """Publish every run's raw stdout and stderr as ``run<k>`` files in ``logs_dir``.
 
     Raises:
         OSError: When a run's raw file is missing or a published file cannot be written; no result may follow then.
     """
     for index in range(1, spec.repeats + 1):
         for raw, published in zip(spec.raw_log_paths(index), spec.log_paths(index)):
-            publish_log(raw, published, pairs)
+            publish_log(raw, published)
+
+
+def _give_room_back(folder: Path) -> None:
+    """Free the disk space held for the end of a notebook job; it may be free already."""
+    with contextlib.suppress(OSError):
+        (folder / ROOM_FILE).unlink()
+
+
+@contextlib.contextmanager
+def _room_kept(spec: JobSpec) -> Iterator[None]:
+    """Hold disk space while a notebook runs, for the log and the result that say how it ended.
+
+    Without a result the host runs the job again. Other jobs hold none, since writing it would disturb a measurement; a
+    disk without that much space left is no reason not to start.
+    """
+    folder = spec.result_path.parent
+    if spec.kind is Kind.NOTEBOOK:
+        with contextlib.suppress(OSError):
+            _write_whole(folder / ROOM_FILE, bytes(ROOM_BYTES))
+    try:
+        yield
+    finally:
+        _give_room_back(folder)
 
 
 def run_job(
     spec: JobSpec, *, windows: bool | None = None, budget_s: float | None = None, min_run_s: float = 0.0
 ) -> None:
-    """Run every repeat of a locked job, publish its redacted output and write its result atomically.
+    """Run every repeat of a locked job, publish its output and write its result atomically.
 
     The caller holds the job lock. A result left by an earlier runner at ``result_path`` is removed first, so any
     failure from here on leaves no result file at all. The result is written only after every run's two published log
     files exist. The raw directory is removed on every exit: nothing downloads from it, and without a result the host
-    downloads no log, so no unredacted output stays behind (on Windows a child still holding a raw file keeps it).
+    downloads no log, so no raw output stays behind (on Windows a child still holding a raw file keeps it).
 
     Args:
         spec: Validated spec.
@@ -1230,7 +1108,7 @@ def run_job(
         min_run_s: Fewest seconds of budget worth starting a run with; a shorter per-run limit lowers it.
 
     Raises:
-        RunnerError: When the workdir is missing or the env file is malformed.
+        RunnerError: When the workdir is missing.
         OSError: When a file or process operation fails, or a run's output files are missing at publication.
 
     Examples:
@@ -1240,19 +1118,255 @@ def run_job(
     is_windows = os.name == "nt" if windows is None else windows
     if not spec.workdir.is_dir():
         raise RunnerError(f"workdir {spec.workdir} is not a directory")
-    env_values = read_env_file(spec.env_file) if spec.env_file is not None else {}
-    pairs = redaction_pairs(env_values, spec.redact_min_len)
-    child_env = {**os.environ, **env_values}
+    child_env = {**os.environ, ENV_JOB_DIR: str(spec.result_path.parent)}
     spec.result_path.unlink(missing_ok=True)
     spec.logs_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     _say(f"START job_id={spec.job_id} kind={spec.kind.value} repeats={spec.repeats}")
     try:
-        runs = _run_all(spec, child_env, windows=is_windows, deadline=deadline, min_run_s=min_run_s)
-        _publish_logs(spec, pairs)
+        with _room_kept(spec):
+            runs = _run_all(spec, child_env, windows=is_windows, deadline=deadline, min_run_s=min_run_s)
+        _publish_logs(spec)
     finally:
         shutil.rmtree(spec.raw_dir, ignore_errors=True)
     write_result_atomic(spec.result_path, build_result(spec, runs, collect_fingerprint()))
     _say(f"RESULT={spec.result_path.as_posix()}")
+
+
+@dataclass(frozen=True, slots=True)
+class NotebookRun:
+    """How one notebook ended: ``ok``, ``failed`` or ``timeout``, with the cells finished and the error when not ok."""
+
+    status: str
+    done: int
+    cells: int
+    error: str = ""
+
+
+def _whole_text(text: str) -> str:
+    """Return the text with every half character pair replaced: UTF-8 has no form for one, so printing it fails."""
+    return text.encode("utf-8", "surrogatepass").decode("utf-8", "replace")
+
+
+def _join_streams(outputs: list[Any]) -> list[Any]:
+    """Join neighbouring text of one stream, so the many small writes of a progress bar count as one output.
+
+    The cap drops whole outputs and leaves a note for each; notes for pieces shorter than a note would save nothing.
+    """
+
+    def stream_of(output: Mapping[str, Any]) -> str | None:
+        return str(output.get("name")) if output.get("output_type") == "stream" else None
+
+    joined: list[Any] = []
+    for name, group in itertools.groupby(outputs, stream_of):
+        if name is None:
+            joined.extend(group)
+            continue
+        # Joined once per stream: a progress bar writes thousands of pieces, and adding them one by one takes minutes.
+        pieces = [output["text"] for output in group]
+        text = "".join(piece if isinstance(piece, str) else "".join(piece) for piece in pieces)
+        joined.append({"output_type": "stream", "name": name, "text": text})
+    return joined
+
+
+def _saved_bytes(notebook: Mapping[str, Any], cap: int) -> bytes:
+    """Return the executed notebook as JSON within ``cap``; the largest outputs are dropped first.
+
+    It is written the way the download rewrites it (two spaces, ASCII only), so the size measured here is the size that
+    arrives. Returns ``b""`` when it does not fit even without outputs: a notebook is never cut in the middle.
+    """
+    # A copy, since outputs are dropped from it; nbformat fails on a notebook that holds half a character pair.
+    document = json.loads(_whole_text(json.dumps(notebook, ensure_ascii=False)))
+    for cell in document.get("cells", []):
+        if cell.get("outputs"):
+            cell["outputs"] = _join_streams(cell["outputs"])
+    data = json.dumps(document, indent=2).encode("ascii")
+    if len(data) > cap and document.get("metadata", {}).pop("widgets", None):
+        # Widgets then show as nothing, which costs less than any output.
+        document["metadata"]["colab_session"] = "the state of the widgets was dropped to keep the notebook small"
+        data = json.dumps(document, indent=2).encode("ascii")
+    if len(data) <= cap:
+        return data
+    # Counted down rather than encoded again per output, which takes minutes for hundreds of plots.
+    left = len(data)
+    outputs = [
+        (len(json.dumps(output)), c, o)
+        for c, cell in enumerate(document.get("cells", []))
+        for o, output in enumerate(cell.get("outputs") or [])
+    ]
+    for size, cell, index in sorted(outputs, reverse=True):
+        if left <= cap:
+            break
+        text = f"[output of {size} bytes dropped: the notebook would be over {cap} bytes]\n"
+        note = {"output_type": "stream", "name": "stdout", "text": text}
+        document["cells"][cell]["outputs"][index] = note
+        # The indented output takes more than ``size`` and the note less than twice its own, so ``left`` is never low.
+        left -= size - 2 * len(json.dumps(note))
+    data = json.dumps(document, indent=2).encode("ascii")
+    return data if len(data) <= cap else b""
+
+
+def _write_whole(path: Path, data: bytes) -> None:
+    """Replace ``path`` with ``data`` in one step, so a reader never sees half a file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(path.name + ".part")
+    try:
+        part.write_bytes(data)
+        os.replace(part, path)
+    except OSError:
+        # On a full disk the half that was written holds the last free bytes, which the next cell may need.
+        with contextlib.suppress(OSError):
+            part.unlink()
+        raise
+
+
+def _first_line(error: BaseException) -> str:
+    """Return the name and the message of a cell's error on one short line, without terminal colour codes."""
+    name = getattr(error, "ename", "") or type(error).__name__
+    said = getattr(error, "evalue", "") or str(error)
+    said = _whole_text(re.sub(r"\x1b\[[0-9;]*m", "", f"{name}: {said}"))
+    return " ".join(said.split())[:NOTEBOOK_ERROR_CHARS]
+
+
+def _copy_path(path: Path) -> Path:
+    """Return where the executed copy goes; Colab's file service does not serve names that start with a dot.
+
+    Examples:
+        >>> _copy_path(Path(".examples/a.ipynb")).as_posix()
+        'colab-executed/_examples/a.ipynb'
+    """
+    return Path(NOTEBOOK_OUT_DIR, *(f"_{part[1:]}" if part.startswith(".") else part for part in path.parts))
+
+
+def _tell(line: str) -> None:
+    """Print one line about a notebook; the disk that holds the job's output may be full, which must not end it.
+
+    A line that could not be written stays in the stream's buffer and goes out with the next one that can.
+    """
+    with contextlib.suppress(OSError):
+        _say(line)
+
+
+def _forget_last_run(notebook: Any) -> None:
+    """Remove what an earlier run left in the file: it must not read as a result of this one when that stops early."""
+    for cell in notebook.cells:
+        if cell.cell_type == "code":
+            cell.outputs, cell.execution_count = [], None
+            for key in NOTEBOOK_RUN_METADATA:
+                cell.metadata.pop(key, None)
+    notebook.metadata.pop("widgets", None)
+
+
+def _execute(path: Path, copy: Path, deadline: float, saved: list[str]) -> NotebookRun:
+    """Run one notebook cell by cell, saving the executed copy after each one."""
+    import nbformat  # only a Colab image has these; the rest of the runner stays on the standard library
+    from nbclient import NotebookClient
+
+    out = copy.resolve()
+    notebook = nbformat.read(str(path), as_version=4)
+    _forget_last_run(notebook)
+    notebook.cells.insert(0, nbformat.v4.new_code_cell(NOTEBOOK_SHIM))
+    total = len(notebook.cells) - 1
+    client = NotebookClient(
+        notebook,
+        kernel_name="python3",
+        # No limit means none; rounded up, so a cell is never cut before the deadline it is judged by.
+        timeout_func=lambda _cell: None if deadline == math.inf else max(math.ceil(deadline - time.monotonic()), 1),
+        resources={"metadata": {"path": str(path.parent.resolve())}},
+    )
+
+    def save() -> None:
+        # Without their state, widgets such as a notebook progress bar show as nothing in the copy.
+        client.set_widgets_metadata()
+        kept = dict(notebook)
+        kept["cells"] = notebook.cells[1:]
+        data = _saved_bytes(kept, NOTEBOOK_CAP_BYTES)
+        if data:
+            _write_whole(out, data)
+            if copy.as_posix() not in saved:
+                saved.append(copy.as_posix())
+                _progress(path, done, total, saved)
+
+    done, status, error = 0, "ok", ""
+    saved_at, took, unsaved = -math.inf, 0.0, True
+    with client.setup_kernel():
+        client.execute_cell(notebook.cells[0], 0, store_history=False)  # so the notebook's own cells count from 1
+        for index in range(1, total + 1):
+            _tell(f"NOTEBOOK={path.as_posix()} cell={index}/{total}")
+            _progress(path, index, total, saved)
+            if time.monotonic() >= deadline:
+                status, error = "timeout", "the job's time limit was reached"
+                break
+            try:
+                client.execute_cell(notebook.cells[index], index)
+            except Exception as failure:
+                timed_out = type(failure).__name__ == "CellTimeoutError" or time.monotonic() >= deadline
+                status = "timeout" if timed_out else "failed"
+                error = "the job's time limit was reached" if timed_out else _first_line(failure)
+                unsaved = True
+                break
+            done = index
+            began, unsaved = time.perf_counter(), True
+            if began - saved_at >= NOTEBOOK_SAVE_SPACING * took:
+                # A save that fails, on a full disk for one, costs that save only: a later one brings the same cells.
+                with contextlib.suppress(OSError):
+                    save()
+                    unsaved = False
+                saved_at = time.perf_counter()
+                took = saved_at - began
+        if unsaved:
+            # Before the kernel ends, which can take seconds the job may not have.
+            try:
+                save()
+            except OSError as failure:
+                lost = f"the copy lacks the last results: {failure.strerror or failure}"
+                error = f"{error}; {lost}" if error else lost
+    return NotebookRun(status, done, total, error)
+
+
+def _progress(path: Path, cell: int, total: int, saved: Sequence[str]) -> None:
+    """Note the cell about to run, and the copies saved so far, where the host can read it while the kernel is busy.
+
+    It is a note only: one that cannot be written stops nothing.
+    """
+    folder = os.environ.get(ENV_JOB_DIR)
+    if folder:
+        record = {"notebook": path.as_posix(), "cell": cell, "cells": total, "saved": list(saved)}
+        with contextlib.suppress(OSError):
+            _write_whole(Path(folder) / "progress.json", json.dumps(record).encode("utf-8"))
+
+
+def notebook_main(names: Sequence[str]) -> int:
+    """Run the notebooks in turn, one kernel each; a failed one does not stop the next.
+
+    Returns:
+        0 when every notebook ran to its end, else 1.
+    """
+    limit = float(os.environ.get(ENV_RUN_LIMIT) or 0)
+    margin = min(NOTEBOOK_MARGIN_S, limit / 10)
+    deadline = time.monotonic() + limit - margin if limit else math.inf
+    failed = 0
+    saved: list[str] = []
+    for name in names:
+        path = Path(name)
+        out = _copy_path(path)
+        out.unlink(missing_ok=True)
+        try:
+            if time.monotonic() >= deadline:
+                run = NotebookRun("timeout", 0, 0, "not started: the job's time limit was reached")
+            else:
+                run = _execute(path, out, deadline, saved)
+        except Exception as failure:
+            run = NotebookRun("failed", 0, 0, _first_line(failure))
+        failed += run.status != "ok"
+        # On a line of its own: a program a cell started writes here as well and may leave its last line open.
+        _tell(f"\nNOTEBOOK_RESULT={name} status={run.status} cells={run.done}/{run.cells}")
+        if run.error:
+            _tell(f"NOTEBOOK_ERROR={name} cell={run.done + 1 if run.done < run.cells else 0} {run.error}")
+        _tell(f"NOTEBOOK_SAVED={out.as_posix()}" if out.is_file() else f"NOTEBOOK_UNSAVED={name}")
+    if os.environ.get(ENV_JOB_DIR):
+        # Lines a full disk held back are written when this process ends.
+        _give_room_back(Path(os.environ[ENV_JOB_DIR]))
+    return 1 if failed else 0
 
 
 def _budget_left(spec_path: Path, budget_s: float | None) -> float | None:
@@ -1274,8 +1388,8 @@ def main(argv: list[str] | None = None) -> int:
         argv: Argument list (defaults to ``sys.argv[1:]``).
 
     Returns:
-        0 when the result file was written, 1 on an invalid spec or env file, a termination signal or a runner failure,
-        3 when another runner holds the lock (argparse exits 2 on a usage error).
+        0 when the result file was written, 1 on an invalid spec, a termination signal or a runner failure, 3 when
+        another runner holds the lock (argparse exits 2 on a usage error).
 
     Examples:
         No doctest — runs processes and writes files; covered by pytest.
@@ -1290,12 +1404,20 @@ def main(argv: list[str] | None = None) -> int:
         "--budget-s", type=float, help="seconds all runs together may take, counted from when the spec was written"
     )
     parser.add_argument("--min-run-s", type=float, default=0.0, help="fewest seconds of budget to start a run with")
-    args = parser.parse_args(argv)
+    words = list(sys.argv[1:] if argv is None else argv)
+    if words[:1] == ["notebook"]:
+        return notebook_main(words[1:])
+    args = parser.parse_args(words)
     try:
         with termination_as_exception():
             spec = load_spec(args.spec, Mode(args.mode))
             with JobLock(spec.lock_path):
-                run_job(spec, budget_s=_budget_left(args.spec, args.budget_s), min_run_s=args.min_run_s)
+                try:
+                    run_job(spec, budget_s=_budget_left(args.spec, args.budget_s), min_run_s=args.min_run_s)
+                except BaseException:
+                    # The client that started the cell may be long gone, so the host reads it here.
+                    _note_alive(spec.result_path.parent, ALIVE_ENDED)
+                    raise
     except LockHeldError as exc:
         print(f"ERROR=locked {exc}", file=sys.stderr, flush=True)
         return ExitCode.LOCKED

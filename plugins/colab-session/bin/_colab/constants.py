@@ -58,7 +58,7 @@ ENDPOINT = re.compile(ENDPOINT_PATTERN)
 #: Version of every record this helper writes or reads, except the request file.
 SCHEMA = 1
 #: Version of the request file, which holds the command text and upload mode the question shows.
-REQUEST_SCHEMA = 2
+REQUEST_SCHEMA = 3
 
 
 #: Accelerators the CLI accepts with ``--gpu``; policy-sibling copies live in the skills that name hardware and in
@@ -149,21 +149,31 @@ NAME_SHOWN = 40
 SIZE_CAP = 20 * 1024 * 1024
 
 
-#: Raw bytes one pack may read in total (commit, working tree, includes and env file together) before the archive is
-#: built; protects memory on very large or highly compressible inputs.
+#: Raw bytes one pack may read in total (commit, working tree and includes together) before the archive is built;
+#: protects memory on very large or highly compressible inputs.
 RAW_GUARD = 8 * SIZE_CAP
-
-
-#: Mode the deploy cell gives the env file on the VM, whatever its local mode; part of the snapshot id as such.
-ENV_MODE = 0o600
 
 
 #: Exit status of the deploy cell when the uploaded VM runner does not match the helper's copy.
 RUNNER_MISMATCH_EXIT = 13
 
 
-#: Longest single remote step and longest block of repeated metric runs (seconds).
+#: Longest single remote step and longest block of repeated metric runs (seconds). A notebook job is not held to it:
+#: it runs until done, within the approved runtime minutes.
 STEP_CAP_S = 480
+
+
+#: Folder of the deployed tree the runner writes executed notebooks to; the runner holds the same name.
+NOTEBOOK_OUT_DIR = "colab-executed"
+#: Seconds between two looks at a running notebook within one call, and the time a call keeps for a last look.
+NOTEBOOK_POLL_S, NOTEBOOK_ROOM_S = 30, 120
+#: Largest executed notebook taken from the runtime. The runner keeps every copy a little below it, so none is ever cut.
+NOTEBOOK_CAP = 100 * 1024 * 1024
+#: Seconds of the approved runtime kept back after a notebook, so its copy and the ``--fetch`` files still come back
+#: when it ran up to its limit; never more than a quarter of the approval.
+NOTEBOOK_RESERVE_S = 600
+#: Seconds without a new beat of the VM runner after which a notebook job counts as ended; it beats every 30 s.
+NOTEBOOK_SILENT_S = 180
 
 
 #: Owner written before ``new`` and replaced once it has answered, so a start cut short or a later write that fails
@@ -180,8 +190,15 @@ MIN_RUN_S = 30
 STAGING_RESERVE_S = 20
 
 
-#: Largest downloaded output file kept whole (bytes); larger keeps head and tail.
+#: Largest downloaded log kept whole (bytes); a larger one keeps head and tail.
 LOG_CAP = 10 * 1024 * 1024
+#: Largest listed output that comes back whole, such as trained weights; a larger one arrives as a log does.
+FETCH_CAP = 2 * 1024 * 1024 * 1024
+#: Size of the parts an output travels in: the CLI holds a whole transfer in memory and restarts a broken one, and
+#: moving 20 MB at once is proven. A part that arrived is kept, so a later call goes on after it.
+FETCH_PART = 16 * 1024 * 1024
+#: Longest the cell that copies outputs and executed notebooks on the runtime may take; it handles each file once.
+FETCH_CELL_S = 480
 
 
 SHORT_TIMEOUT_S = 60
@@ -241,9 +258,6 @@ SYNC_BUDGET_S = 600
 SAVE_POLL_S = 15
 
 
-REDACT_MIN_LEN = 8
-
-
 HEARTBEAT_S = 30
 
 
@@ -254,9 +268,6 @@ VM_ROOT = PurePosixPath("/content/airig")
 
 
 VM_RUNNER = VM_ROOT / "colab_vm_runner.py"
-
-
-VM_SECRETS = VM_ROOT / "secrets"
 
 
 GRANTED_SCOPES = "cloud-platform and drive.file"
@@ -273,9 +284,6 @@ RESERVED_RUN_IDS = frozenset({"registry"})
 
 
 _SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
-
-
-_ENV_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 _SECRET_NAMES = (".env*", "*.pem", "*credential*", "*secret*")
@@ -352,6 +360,8 @@ _REQUEST_FILE = re.compile(r"request-(\d+)\.json")
 
 
 _ABSENT = "Download failed: File or directory not found"
+#: What the pinned CLI prints instead when a folder is there.
+_IS_FOLDER = "Download failed: Cannot download a directory"
 
 
 #: Files this helper and its ``SessionEnd`` orphan hook write under ``.temp/colab/`` (records, their atomic-write
@@ -435,6 +445,7 @@ class Kind(str, Enum):
     GUARD = "guard"
     SETUP = "setup"
     PROFILE = "profile"
+    NOTEBOOK = "notebook"
 
 
 class EntryState(str, Enum):

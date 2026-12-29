@@ -8,7 +8,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from typing import NoReturn
 
-from .approval import _gate
+from .approval import _gate, lost_room
 from .cli import (
     Assignment,
     Listing,
@@ -36,12 +36,14 @@ from .constants import (
     Reason,
 )
 from .context import Ctx, _hw_flags, _require_run, canonical_hw, hardware_key, hw_parts
+from .credentials import refuse_keys
 from .errors import ColabError, InfraFailure, Refused, StillRunning, attempt_step
 from .guidance import _auth_mode, _shown_auth, guidance
 from .host import CliResult, _emit
-from .limits import _check_limits
+from .limits import _check_limits, with_shares
 from .lock import Claim, release_gate, run_call, stop_owed
 from .lockfile import _is_fenced
+from .pack import _include_members, _ReadBudget
 from .records import _ALLOCATION_NAME, Entry, Runtime, StateFile, Wait, _tokened
 from .registry import (
     _candidate_lines,
@@ -224,7 +226,10 @@ def _close_unsent(ctx: Ctx, entry: Entry, account: str | None) -> None:
 
 
 def _attempt(ctx: Ctx, state: StateFile, request: Request) -> Runtime | None:
-    """Make one allocation attempt within its wait window; None means a clean capacity refusal."""
+    """Make one allocation attempt within its wait window; None means a clean capacity refusal.
+
+    When another run took the room of its session approval meanwhile, the user is asked and nothing is sent.
+    """
     host = ctx.host
     before = _listing(ctx)
     if not before.counted:
@@ -234,7 +239,7 @@ def _attempt(ctx: Ctx, state: StateFile, request: Request) -> Runtime | None:
     if host.clock() > deadline:
         _capacity_exhausted(ctx, state)
     _require_time_for_new(ctx, state)
-    entry = Entry(
+    intent = Entry(
         name=_next_name(ctx, state, before),
         state=EntryState.OPEN.value,
         baseline=sorted(before.endpoints()),
@@ -243,8 +248,13 @@ def _attempt(ctx: Ctx, state: StateFile, request: Request) -> Runtime | None:
         hw=request.scope.hw,
         account=UNRECORDED_OWNER,
     )
+    entry = with_shares(ctx, state, request, intent, intent.created_at)
     _records_change(ctx)
     _save_entry(ctx, entry)
+    refused = lost_room(ctx, state, request, intent)
+    if refused is not None:
+        _close_unsent(ctx, entry, before.account)
+        raise refused
     if host.clock() > deadline:
         # The intent write can take time too. No server request was made for this name.
         _close_unsent(ctx, entry, before.account)
@@ -420,8 +430,19 @@ def _resume_wait(ctx: Ctx, state: StateFile, wait_s: float) -> None:
     ctx.host.sleep(remaining)
 
 
+def refuse_unsendable(ctx: Ctx, request: Request) -> None:
+    """Refuse what an approved request can no longer send, before a runtime is billed or a batch claims one.
+
+    A credential file may have been put into an approved folder since, and an earlier version accepted commands and
+    includes that are refused now. The includes are read as ``sync`` reads them, so whatever stops it is found here.
+    """
+    refuse_keys(request.shown.commands, ctx.host.environ)
+    _include_members(ctx, request.scope.includes, set(request.scope.paths), _ReadBudget())
+
+
 def _allocate(ctx: Ctx, state: StateFile, request: Request) -> Runtime:
     """Allocate a runtime, waiting 30 s, 60 s, then 120 s between clean capacity refusals."""
+    refuse_unsendable(ctx, request)
     wait_s = request.scope.limits.wait_minutes * 60
     _resume_wait(ctx, state, wait_s)
     while True:

@@ -9,15 +9,15 @@ from decimal import Decimal
 from typing import NoReturn
 
 from .cli import _cli, _stop_line, _usage_figures
-from .constants import SHORT_TIMEOUT_S, Fail
+from .constants import SHORT_TIMEOUT_S, EntryState, Fail
 from .context import Ctx
 from .errors import InfraFailure, Refused, ReleaseDeferred, attempt_step
 from .guidance import _shown_auth
 from .lock import Claim, stop_owed
-from .records import Block, StateFile, _record_balance, _units_used
-from .registry import _allocated_ms, _repair_note
+from .records import Block, Entry, Share, StateFile, _record_balance, _units_used
+from .registry import _all_records, _allocated_ms, _entry_run, _repair_note, _span_ms
 from .release import _warn_unsaved, reserve_stop_budget
-from .scope import Request, _figures, _request_lines, _show_units, _write_request
+from .scope import Request, ScopeLimits, _figures, _request_lines, _show_units, _write_request
 from .text import classify, fenced, visible_name
 
 
@@ -50,6 +50,120 @@ def spend(ctx: Ctx, state: StateFile, now: float) -> Spend:
     units, run_units = _units_used(state.block)
     allocated = _allocated_ms(ctx, state, since, now)
     return Spend(units, allocated.since_ms, run_units, allocated.run_ms, allocated.unknown)
+
+
+@dataclass(frozen=True)
+class Charge:
+    """Runtime and units that count against a session approval; infinite units stand for no unit limit."""
+
+    runtime_ms: int = 0
+    units: Decimal = Decimal(0)
+    #: The part of the runtime that allocations not yet released keep reserved.
+    held_ms: int = 0
+
+    def __add__(self, other: Charge) -> Charge:
+        """Add what another allocation counts."""
+        return Charge(self.runtime_ms + other.runtime_ms, self.units + other.units, self.held_ms + other.held_ms)
+
+
+@dataclass(frozen=True)
+class Room:
+    """What its session approvals leave for a request; ``left`` is the least any of them has for it."""
+
+    fits: bool = False
+    left: Charge = Charge()
+    #: Registry paths that hide the total; nothing fits then.
+    unread: tuple[str, ...] = ()
+
+
+def _allowed(limits: ScopeLimits) -> Charge:
+    """Return the most a request with these limits may use."""
+    units = "Infinity" if limits.max_units is None else str(limits.max_units)
+    return Charge(limits.max_runtime_minutes * 60_000, Decimal(units))
+
+
+def _rest(ctx: Ctx, state: StateFile, request: Request, now: float) -> Charge:
+    """Return what a request may still use."""
+    most, used = _allowed(request.scope.limits), spend(ctx, state, now)
+    return Charge(max(0, most.runtime_ms - used.runtime_ms), max(Decimal(0), most.units - (used.units or Decimal(0))))
+
+
+def _span(share: Share, until: float) -> int:
+    """Return how long a share was used, or all it reserved when the clock was set back meanwhile and cannot tell."""
+    return _span_ms(share.begin, until) if until >= share.begin else share.runtime_ms
+
+
+def _charge(entry: Entry, share: Share, now: float) -> Charge:
+    """Return what an allocation counts in a session approval: all it reserved, and once it ended what it used.
+
+    An attempt that ended without a runtime used nothing. Units no balance reading shows count as reserved.
+    """
+    if entry.state == EntryState.CLOSED.value and not entry.billed():
+        return Charge()
+    if entry.ended_at is None:
+        return Charge(held_ms := max(share.runtime_ms, _span(share, now)), Decimal(share.units), held_ms)
+    return Charge(_span(share, entry.ended_at), Decimal(share.used or share.units))
+
+
+def _taken(entries: Sequence[Entry], grant: Request, now: float) -> Charge:
+    """Return what allocations count together in a session approval; runs that overlap count each other's units too."""
+    charges = (_charge(entry, share, now) for entry in entries for share in entry.shares if share.grant == grant.digest)
+    return sum(charges, Charge())
+
+
+def _sharing(state: StateFile, request: Request, record: Entry, now: float, rest: Charge) -> Entry:
+    """Return a copy of a record whose shares hold what it used until now and ``rest``.
+
+    A new share begins with the request, or with the allocation when that is later. Units since the last balance reading
+    are left to the request, whose own unit limit counts from that reading.
+    """
+    balance = state.block.readings[-1].units if state.block.readings else None
+    begin = min(now, max(record.created_at, request.created_at))
+    shares = {share.grant: share for share in record.shares}
+    for grant in request.approvals:
+        share = shares.get(grant.digest) or Share(grant.digest, request.digest, begin, 0, "0", balance)
+        used = Charge(_span(share, now), Decimal(share.drop(balance) or share.units)) + rest
+        shares[grant.digest] = dataclasses.replace(
+            share, request=request.digest, runtime_ms=used.runtime_ms, units=f"{used.units:f}"
+        )
+    return dataclasses.replace(record, shares=list(shares.values()))
+
+
+def with_shares(ctx: Ctx, state: StateFile, request: Request, record: Entry, now: float) -> Entry:
+    """Return a copy of a record that takes the request's share of its approvals: its use and all still allowed."""
+    return _sharing(state, request, record, now, _rest(ctx, state, request, now))
+
+
+def room(ctx: Ctx, state: StateFile, request: Request, record: Entry, now: float) -> Room:
+    """Compute from the allocation records alone what the session approvals of a request leave for it.
+
+    ``record`` is what the run holds or is about to ask for, before it takes this share; its name is empty when there is
+    none. A claim looks before and after its write for the same ``now``, so the time it takes costs no room. While the
+    run holds a runtime, ``left`` is a minute less than fits, since it shrinks until the next request is written.
+    """
+    entries, unread = _all_records(ctx)
+    runtime = state.block.runtime
+    if runtime is not None and runtime.name not in [entry.name for entry in entries]:
+        unread.append(f"registry/{runtime.name}.json")
+    if unread:
+        return Room(unread=tuple(dict.fromkeys(unread)))
+    others = [entry for entry in entries if entry.name != record.name]
+    mine = _sharing(state, request, record, now, Charge())
+    left = _allowed(request.approvals[0].scope.limits)
+    for grant in request.approvals:
+        most, taken = _allowed(grant.scope.limits), _taken(others, grant, now)
+        used = taken + _taken([mine], grant, now)
+        # Infinity cannot be taken from infinity; this is more than any unit limit.
+        units = most.units - min(used.units, Decimal(10**9))
+        runtime_ms = min(left.runtime_ms, most.runtime_ms - used.runtime_ms)
+        left = Charge(runtime_ms, min(left.units, units), left.held_ms + taken.held_ms)
+    rest = _rest(ctx, state, request, now)
+    fits = rest.runtime_ms <= left.runtime_ms and rest.units <= left.units
+    if request.approvals[-1].digest == request.digest:
+        # The user just approved these limits in full, so only a share of another run can be in the way.
+        foreign = [entry for entry in others if _entry_run(entry.name) != request.scope.run]
+        fits = not _taken(foreign, request, now).runtime_ms
+    return Room(fits, left if runtime is None else dataclasses.replace(left, runtime_ms=left.runtime_ms - 60_000))
 
 
 def _spend_block(block: Block, used: Spend) -> Block:
@@ -147,6 +261,18 @@ def _limit_stop(
     )
 
 
+def minutes_reached(ctx: Ctx, state: StateFile, request: Request) -> str | None:
+    """Return why the runtime minutes of the newest approval reached their limit, or None; it asks no server.
+
+    Allocation time that cannot be read is unknown, and unknown time counts as reaching the limit.
+    """
+    minutes = request.scope.limits.max_runtime_minutes
+    used = spend(ctx, state, ctx.host.clock())
+    if used.runtime_unknown:
+        return _unknown_runtime(minutes, used.runtime_unknown, state.block.run)
+    return f"runtime limit of {minutes} min reached" if used.runtime_ms >= minutes * 60_000 else None
+
+
 def limit_reached(ctx: Ctx, state: StateFile, request: Request) -> str | None:
     """Return why the runtime minutes or the units spent since the newest approval reached their limit, or None.
 
@@ -160,11 +286,9 @@ def limit_reached(ctx: Ctx, state: StateFile, request: Request) -> str | None:
     if base is None or base.request != request.number:
         # _gate refuses first; kept so the limits never count from a base another request set.
         raise Refused("the spend limits belong to another request; run request again", "APPROVAL=changed")
-    used = spend(ctx, state, ctx.host.clock())
-    if used.runtime_unknown:
-        return _unknown_runtime(limits.max_runtime_minutes, used.runtime_unknown, state.block.run)
-    if used.runtime_ms >= limits.max_runtime_minutes * 60_000:
-        return f"runtime limit of {limits.max_runtime_minutes} min reached"
+    late = minutes_reached(ctx, state, request)
+    if late is not None:
+        return late
     if limits.max_units is not None:
         with reserve_stop_budget(ctx):
             saved = _balance(ctx, state, request)

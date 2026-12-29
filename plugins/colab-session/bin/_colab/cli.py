@@ -51,7 +51,7 @@ def _cli(
 ) -> CliResult:
     """Run the pinned Colab CLI within this helper call's deadline, with optional transport retries.
 
-    Every attempt needs at least ``CALL_FLOOR_S`` left. A retry also needs room for its backoff and full timeout.
+    Every attempt needs at least ``CALL_FLOOR_S`` left, a retry its backoff too; it gets the time that is left then.
     ``BROWSER=false`` keeps sign-in from opening.
     """
     argv = [*CLI_PREFIX, "--logtostderr", "--auth", _auth_mode(host), *args]
@@ -67,11 +67,11 @@ def _cli(
     delays = (0, *RETRY_DELAYS_S) if retry else (0,)
     for delay in delays:
         if delay:
-            if host.clock() + delay + timeout > host.call_deadline:
+            if host.clock() + delay + CALL_FLOOR_S > host.call_deadline:
                 break
             host.sleep(delay)
         left = host.call_deadline - host.clock()
-        if left < CALL_FLOOR_S or (delay and left < timeout):
+        if left < CALL_FLOOR_S:
             break
         result = host.run(argv, min(timeout, left), env)
         if result.timed_out and (left <= timeout or host.call_deadline - host.clock() < CALL_FLOOR_S):
@@ -201,13 +201,17 @@ def _account(host: Host) -> str | None:
     return _sha(found[1].lower())[:16] if found else None
 
 
+#: End of the advice in ``_account_lines``; a caller that keeps the runtime puts its own next step there.
+THEN_DOWN = ", then run down"
+
+
 def _account_lines(host: Host) -> list[str]:
     """Return the marker and sign-in steps of a runtime that another account than the signed-in one allocated."""
     return [
         "ACCOUNT=changed",
         "a runtime was allocated by another Google account than the one signed in, or the sign-in changed while it "
         "was allocated, so its release cannot be proven from here and it may still be billing: sign in to the account "
-        "that holds it with the steps below, then run down",
+        f"that holds it with the steps below{THEN_DOWN}",
         *guidance(Reason.AUTH, _auth_mode(host)),
     ]
 

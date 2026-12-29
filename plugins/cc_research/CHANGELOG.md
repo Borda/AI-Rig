@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.43.0
+
+- **! BREAKING: Colab runs get no secrets**: `colab_env_file` in a program is ignored with a warning, because `colab-session` no longer uploads keys. A metric or setup command that needs a key fails on Colab; run such a program locally.
+
 ## 0.42.4
 
 - **`/research:plan` and `/research:sweep` no longer lose a step to the secret guard**: with `jobs-runner` or `colab-session` installed, their argument parsing and sweep start were refused as printing a credential, because status values had credential-like names.
