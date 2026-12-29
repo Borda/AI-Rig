@@ -41,15 +41,15 @@ text.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-
 <text x="432" y="116" font-size="10.5" fill="#454d87">skip / refusal / failure</text>
 <rect x="580" y="106" width="24" height="14" fill="#fff" stroke="#1c2150" stroke-width="1.2" stroke-dasharray="6 4"/>
 <text x="612" y="116" font-size="10.5" fill="#454d87">only on its condition</text>
-<text x="40" y="142" font-size="11.5" fill="#145e55" font-weight="700">Nothing is rented without your approval: of the job itself, or of an agent-session total.</text>
+<text x="40" y="142" font-size="11.5" fill="#145e55" font-weight="700">Nothing is rented without your approval: of the job itself, or of an agent session.</text>
 
 <g class="fi" style="--d:0.10s">
 <polygon class="k-face" points="310,190 314,194 314,298 310,294" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><polygon class="k-face" points="40,294 310,294 314,298 44,298" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/><rect class="k-line" pathLength="1" x="40" y="190" width="270" height="104" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
 <rect x="40" y="191" width="5.5" height="102" fill="#6670b8"/>
 <text class="mono" x="56" y="210" fill="#4b559f">QUOTE · RENTS NOTHING</text>
-<text x="56" y="228" font-size="14" fill="#1c2150" font-weight="700">Price the worst case</text>
-<text x="56" y="246" font-size="12" fill="#363d75">price × 1.02 × (timeout + 12 min) × runs</text>
-<text x="56" y="262" font-size="12" fill="#363d75">above <tspan font-weight="700" fill="#1c2150">cap</tspan> or balance: refused</text>
+<text x="56" y="228" font-size="14" fill="#1c2150" font-weight="700">Compare, then price</text>
+<text x="56" y="246" font-size="12" fill="#363d75">balance, stock, price per provider</text>
+<text x="56" y="262" font-size="12" fill="#363d75"><tspan font-weight="700" fill="#1c2150">prepaid first</tspan>; Modal needs a cap</text>
 <text x="56" y="278" font-size="12" fill="#363d75">writes the question to show you</text>
 </g>
 <g class="fi" style="--d:0.25s">
@@ -81,7 +81,7 @@ text.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-
 <rect x="40" y="322" width="270" height="62" rx="2" fill="#fff" stroke="#1c2150" stroke-width="1.45" stroke-dasharray="6 4"/>
 <rect x="40" y="323" width="5.5" height="60" fill="#e0503f"/>
 <text x="56" y="342" font-size="12" fill="#1c2150" font-weight="700">REFUSED= at quote</text>
-<text x="56" y="358" font-size="12" fill="#363d75">cap · balance · secret · upload</text>
+<text x="56" y="358" font-size="12" fill="#363d75">cap · balance · private · upload</text>
 <text x="56" y="374" font-size="12" fill="#363d75"><tspan font-style="italic">nothing rented</tspan></text>
 </g>
 <g class="fi" style="--d:0.55s">
@@ -162,7 +162,7 @@ text.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-
 <text x="56" y="628" font-size="14" fill="#1c2150" font-weight="700">Follow the job</text>
 <text x="56" y="646" font-size="12" fill="#363d75"><tspan font-weight="700" fill="#1c2150">NEXT=retry</tspan> until RELEASE=</text>
 <text x="56" y="662" font-size="12" fill="#363d75">--idle-stop: each wait resets it</text>
-<text x="56" y="678" font-size="12" fill="#363d75"><tspan font-style="italic">every open job in turn</tspan></text>
+<text x="56" y="678" font-size="12" fill="#363d75">large files: <tspan font-weight="700" fill="#1c2150">SSH copy</tspan> in and out</text>
 </g>
 <g class="fi" style="--d:1.50s">
 <rect x="450" y="590" width="212" height="104" fill="#fff" stroke="#1c2150" stroke-width="1.45" stroke-dasharray="6 4"/>
@@ -259,7 +259,7 @@ text.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-
 <g class="fi" style="--d:2.30s">
 <rect x="40" y="1132" width="880" height="44" rx="2" fill="#fee6e2" stroke="#d6284a"/>
 <text x="52" y="1150" font-size="11" fill="#363d75"><tspan font-weight="700" fill="#b83a2b">No provider bound:</tspan> a RunPod or Vast.ai container that never started, computer off: only a sweep or your balance ends it.</text>
-<text x="52" y="1168" font-size="11" fill="#363d75">The cap covers GPU time, not image builds, storage or traffic. A machine can bill up to about 10 min past the job timeout.</text>
+<text x="52" y="1168" font-size="11" fill="#363d75">The cap covers GPU time, not image builds, storage or traffic. A machine can bill about 10 min past the job timeout, plus any SSH copy.</text>
 </g>
 <text x="40" y="1196" font-size="11" fill="#6b72a8">Diagram only, non-normative: claude-skills/run/SKILL.md and bin/_jobs/ (cli.py, lifecycle.py) are normative.</text>
 <text x="40" y="1212" font-size="11" fill="#6b72a8">Update it with any step, gate, refusal or teardown change.</text>

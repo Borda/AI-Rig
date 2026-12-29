@@ -83,6 +83,46 @@ def test_reads_exact_user_answer(tmp_path: Path, answer: Any, expected: str) -> 
     assert result.reason.endswith(".")
 
 
+#: Longer than the 512 bytes Codex repeats; a two-byte letter stands across that limit, and the command comes last.
+_LONG_QUESTION = "Approve?\nRequest 1\r\n" + "x" * 490 + "\u00e9" * 20 + "\nCommand 1: bash train.sh\nAllow this?"
+#: The words of `_LONG_QUESTION` as the Codex terminal repeats them beside the answer.
+_SHORT_ECHO = "Approve? Request 1  " + "x" * 490 + "\u00e9"
+
+
+@pytest.mark.parametrize(
+    ("question", "echo"),
+    [
+        pytest.param(_LONG_QUESTION, _SHORT_ECHO, id="cut-to-512-bytes"),
+        pytest.param(_LONG_QUESTION, _LONG_QUESTION, id="whole"),
+        pytest.param(_QUESTION, _QUESTION.replace("\n", " "), id="short-with-line-breaks-as-spaces"),
+    ],
+)
+@pytest.mark.parametrize(("answer", "expected"), [("Approve", "approved"), ("Decline", "declined")])
+def test_question_repeated_as_codex_shortens_it_counts(
+    tmp_path: Path, question: str, echo: str, answer: str, expected: str
+) -> None:
+    """The Codex terminal repeats only the start of a question on one line; the call ID says which one was answered."""
+    _write_rollout(tmp_path / ".codex", _call(title=question), _message(_reply_text(answer, question=echo)))
+
+    assert _APPROVAL.read_answer(_ENV, tmp_path, question).state == expected
+
+
+@pytest.mark.parametrize(
+    ("asked", "echo"),
+    [
+        pytest.param(_LONG_QUESTION, _SHORT_ECHO[:-1], id="cut-shorter"),
+        pytest.param(_LONG_QUESTION, _SHORT_ECHO + "\u00e9", id="cut-later"),
+        pytest.param(_LONG_QUESTION, "", id="empty"),
+        pytest.param(_LONG_QUESTION.replace("train.sh", "other.sh"), _SHORT_ECHO, id="other-command-same-start"),
+    ],
+)
+def test_shortened_words_alone_never_approve(tmp_path: Path, asked: str, echo: str) -> None:
+    """Any other cut is no echo of Codex, and the question asked must still be the whole expected one."""
+    _write_rollout(tmp_path / ".codex", _call(title=asked), _message(_reply_text(question=echo)))
+
+    assert _APPROVAL.read_answer(_ENV, tmp_path, _LONG_QUESTION).state == "missing"
+
+
 def test_missing_thread_id_returns_no_session(tmp_path: Path) -> None:
     """Require a thread ID even when a rollout contains an approval."""
     _write_rollout(tmp_path / ".codex", _call(), _message(_reply_text()))
@@ -291,7 +331,6 @@ def test_malformed_records_are_ignored(tmp_path: Path) -> None:
         _item("function_call", name=_TOOL, call_id="broken", arguments="{"),
         _message(f"<{_REPLY_TAG}>[{{}}]</{_REPLY_TAG}>"),
         _message(_reply_text()),
-        b"{bad truncated tail",
     )
 
     assert _APPROVAL.read_answer(_ENV, tmp_path, _QUESTION).state == "approved"
@@ -355,3 +394,103 @@ def test_two_different_approvals_in_one_call_give_narrower_one(tmp_path: Path) -
     _write_rollout(tmp_path / ".codex", call, *replies)
 
     assert _APPROVAL.read_answer(_ENV, tmp_path, _QUESTION, _THREE).state.value == "approved"
+
+
+def _single(answer: str, item_id: str | None = None) -> dict[str, Any]:
+    """Encode one answer without the list around it, as Codex accepts it too."""
+    reply = {"answer": answer, "question": _QUESTION, "questionItemId": item_id or json.dumps([_TOOL, "call-1", 0])}
+    return _message(f"<{_REPLY_TAG}>{json.dumps(reply)}</{_REPLY_TAG}>")
+
+
+@pytest.mark.parametrize(
+    ("rows", "expected"),
+    [
+        pytest.param([_single("Approve")], "approved", id="approve"),
+        pytest.param([_single("Decline")], "declined", id="decline"),
+        pytest.param([_message(_reply_text()), _single("Decline")], "invalid", id="decline-after-approve-in-list"),
+        pytest.param([_single("Approve", "call-1")], "missing", id="approve-that-names-only-call"),
+        pytest.param(
+            [_message(_reply_text()), _single("Decline", "call-1")], "invalid", id="decline-that-names-only-call"
+        ),
+        pytest.param([_message(_reply_text()), _single("Decline", "call-9")], "approved", id="decline-of-other-call"),
+    ],
+)
+def test_answer_without_list_is_heard(tmp_path: Path, rows: list[dict[str, Any]], expected: str) -> None:
+    """Codex takes one answer alone as well; an id that names only the call can refuse and never approve."""
+    _write_rollout(tmp_path / ".codex", _call(), *rows)
+
+    assert _APPROVAL.read_answer(_ENV, tmp_path, _QUESTION).state == expected
+
+
+@pytest.mark.parametrize(
+    ("cut", "expected"),
+    [
+        pytest.param(
+            b'{"timestamp":"t","type":"response_item","payload":{"type":"message","role":"us', "invalid", id="message"
+        ),
+        pytest.param(
+            b'{"timestamp":"t","ordinal":7,"type":"response_item","payload":{"type":"function_call","na',
+            "invalid",
+            id="call",
+        ),
+        pytest.param(b'{"timestamp":"t","type":"response_i', "invalid", id="kind-unknown"),
+        pytest.param(
+            b'{"timestamp":"t","ordinal":7,"type":"event_msg","payload":{"type":"token_co', "approved", id="event"
+        ),
+        pytest.param(
+            b'{"timestamp":"t","type":"response_item","payload":{"type":"reasoning","id":"r', "approved", id="reasoning"
+        ),
+        pytest.param(b"  ", "approved", id="empty"),
+    ],
+)
+def test_cut_later_line_counts_as_possible_answer(tmp_path: Path, cut: bytes, expected: str) -> None:
+    """A line cut before anything shows what it holds may be a Decline, unless its kind never holds one."""
+    _write_rollout(tmp_path / ".codex", _call(), _message(_reply_text()), cut)
+
+    assert _APPROVAL.read_answer(_ENV, tmp_path, _QUESTION).state == expected
+
+
+def test_answer_has_its_place(tmp_path: Path) -> None:
+    """Of two questions, the one answered later has the later place, whichever was asked first."""
+    other = "Approve something else?"
+    rows = [
+        _call(),
+        _call("call-2", title=other),
+        _message(_reply_text(question=other, call_id="call-2")),
+        _message(_reply_text()),
+    ]
+    _write_rollout(tmp_path / ".codex", *rows)
+
+    places = [_APPROVAL.read_answer(_ENV, tmp_path, text).line for text in (_QUESTION, other, "Never asked?")]
+
+    assert places == [3, 2, -1]
+
+
+def _twins(call_id: str) -> dict[str, Any]:
+    """One call that asks the same words twice."""
+    asked = {"title": _QUESTION, "options": _OPTIONS}
+    return _item("function_call", name=_TOOL, call_id=call_id, arguments=json.dumps({"questions": [asked, asked]}))
+
+
+@pytest.mark.parametrize(
+    ("later", "call"),
+    [
+        pytest.param(_single("Decline", "12345"), _call("12345"), id="number-as-id"),
+        pytest.param(_single("Decline", "call-2"), _twins("call-2"), id="same-words-twice"),
+        pytest.param(_message(f'<{_REPLY_TAG}>[{{"answer":"Decl'), _call("call-2", title="Other?"), id="envelope-cut"),
+    ],
+)
+def test_later_no_is_heard_in_any_form(tmp_path: Path, later: dict[str, Any], call: dict[str, Any]) -> None:
+    """The user approved, was asked again and said no; how the client wrote that down does not matter."""
+    _write_rollout(tmp_path / ".codex", _call(), _message(_reply_text()), call, later)
+
+    assert _APPROVAL.read_answer(_ENV, tmp_path, _QUESTION).state in ("declined", "invalid")
+
+
+def test_open_ask_keeps_place_of_last_answer(tmp_path: Path) -> None:
+    """Asked again without an answer, the question still tells when it was last answered."""
+    _write_rollout(tmp_path / ".codex", _call(), _message(_reply_text()), _call("call-2"))
+
+    answer = _APPROVAL.read_answer(_ENV, tmp_path, _QUESTION)
+
+    assert (answer.state, answer.line) == ("missing", 1)

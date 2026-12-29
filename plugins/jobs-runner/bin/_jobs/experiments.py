@@ -91,6 +91,10 @@ def judge(entry: dict[str, Any], logs: str) -> End:
     return End("timeout" if files.timed_out(logs, owner) else "done" if code == 0 else "failed", code, over)
 
 
+#: Stands for the container of a machine whose first experiment ended before anybody could say where it ran.
+UNPLACED = "unplaced"
+
+
 def container(entry: dict[str, Any]) -> str:
     """Return the container the machine was last known to run in, or "" when nobody looked yet.
 

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import _thread
 import base64
 import builtins
 import contextlib
 import gzip
+import io
 import json
 import os
 import re
@@ -15,6 +17,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -290,7 +293,8 @@ class TestApproval:
     )
     def test_quote_refuses_warm_machine_nobody_could_use(self, argv: list[str], expected: str, say: Callable) -> None:
         """Only a provider with a way to hand commands over, one command and a sensible wait are quoted."""
-        status, lines = say("quote", *argv, "--gpu", "T4", "--timeout", "900", "--cap-usd", "5", "--command", "true")
+        cap = ["--cap-usd", "5"] if "modal" in argv else []
+        status, lines = say("quote", *argv, *cap, "--gpu", "T4", "--timeout", "900", "--command", "true")
 
         assert status == 2
         assert any(expected in line for line in lines)
@@ -431,6 +435,7 @@ class TestHandOver:
         [
             pytest.param(_removal_ordered, "REFUSED=ended", id="stopped"),
             pytest.param(_saved(state="unreleased"), "REFUSED=ended", id="unreleased"),
+            pytest.param(_saved(state="creating"), "REFUSED=starting", id="still-starting"),
             pytest.param(_saved(session="s2"), "REFUSED=session", id="session"),
             pytest.param(_time_nearly_over, "REFUSED=time-left", id="late"),
             pytest.param(_saved(price_hour=9.0), "APPROVAL=changed", id="price"),
@@ -1200,7 +1205,12 @@ class TestResultOfNewestExperiment:
             else:
                 # The checkout's disk is full; the state folder is on another one.
                 real = Path.write_text
-                broken.setattr(files, "unpack", full)
+                keep = Path.write_bytes
+                broken.setattr(
+                    Path,
+                    "write_bytes",
+                    lambda self, *args, **more: (full if ".tgz" in self.name else keep)(self, *args, **more),
+                )
                 broken.setattr(
                     Path,
                     "write_text",
@@ -1348,6 +1358,74 @@ class TestResultOfNewestExperiment:
 
         assert _value(again, "FILES") == _value(first, "FILES")
         assert not any(line.startswith("FETCH=") for line in again)
+
+    def test_unwritten_files_come_before_next_experiment(
+        self, context: cli.Context, say: Callable, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """With the archive here and its files not written, the machine asks for another wait and takes nothing new."""
+        name = _rent(context, say, "--fetch", "out")
+        context.run.output += _packed(context.checkout, f"{name}.1")
+        request = _asked(context, say, name)
+
+        def full(*_args: object) -> None:
+            raise OSError(28, "No space left on device")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(files, "_write", full)
+            _, first = say("wait", name)
+            _, early = say("launch", request, "--wait-seconds", "0")
+        _, again = say("wait", name)
+
+        assert "FETCH=not-written" in first
+        assert "NEXT=retry" in first
+        assert "NEXT=experiment" not in first
+        assert "REFUSED=unreported" in early
+        assert {"FILE_COUNT=1", "NEXT=experiment"} <= set(again)
+
+    def test_files_only_second_experiment_wanted_are_finished(
+        self, context: cli.Context, say: Callable, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The call that writes them is cut short; the next one goes on, though the first experiment asked for none."""
+        name = _rent(context, say)
+        context.run.output += f"AIRIG_EXIT=0 {name}.1\n"
+        say("wait", name)
+        say("launch", _asked(context, say, name, "python b.py", "--fetch", "out"), "--wait-seconds", "0")
+        context.run.output += _packed(context.checkout, f"{name}.2") + f"AIRIG_EXIT=0 {name}\n"
+
+        def cut(*_args: object) -> None:
+            _thread.interrupt_main()
+            raise OSError(28, "No space left on device")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(files, "_write", cut)
+            with pytest.raises(KeyboardInterrupt):
+                say("wait", name)
+        _, again = say("wait", name)
+
+        assert {"RESULT=done", "FILE_COUNT=1"} <= set(again)
+
+    @pytest.mark.parametrize(
+        "end", [pytest.param(("stop",), id="stop"), pytest.param(("cleanup", "--only"), id="cleanup")]
+    )
+    def test_unwritten_files_are_finished_after_removal(
+        self, context: cli.Context, say: Callable, monkeypatch: pytest.MonkeyPatch, end: tuple[str, ...]
+    ) -> None:
+        """The user stops the billing machine first and makes room then; the named step still works."""
+        name = _rent(context, say, "--fetch", "out")
+        context.run.output += _packed(context.checkout, f"{name}.1")
+
+        def full(*_args: object) -> None:
+            raise OSError(28, "No space left on device")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(files, "_write", full)
+            _, first = say("wait", name)
+            say(*end, name)
+        status, again = say("wait", name)
+
+        assert "FETCH=not-written" in first
+        assert status == 0
+        assert {"EXPERIMENT=1", "RESULT=done", "EXIT=0", "FILE_COUNT=1"} <= set(again)
 
     def test_failed_reading_reports_no_missing_files(self, context: cli.Context, say: Callable) -> None:
         """The saved output holds no archive, so an exit line found only there is no reason to report."""
@@ -1700,11 +1778,12 @@ def test_result_file_appears_whole_or_not_at_all(tmp_path: Path, monkeypatch: py
 
     with monkeypatch.context() as full:
         full.setattr(Path, "open", half)
-        assert not files._write(folder, "out/metric", b"0.5", set())
+        with pytest.raises(OSError, match="No space"):
+            files._write(folder, "out/metric", io.BytesIO(b"0.5"), set())
 
     assert not list((folder / "out").iterdir())
     assert [item.name for item in tmp_path.iterdir()] == ["result"]
-    assert files._write(folder, "out/metric", b"0.5", set())
+    assert files._write(folder, "out/metric", io.BytesIO(b"0.5"), set())
     assert (folder / "out" / "metric").read_bytes() == b"0.5"
     assert [item.name for item in tmp_path.iterdir()] == ["result"]
 
@@ -1713,14 +1792,14 @@ def test_second_name_of_written_file_is_not_counted(tmp_path: Path) -> None:
     """Where two names mean one file, only the first of them was written."""
     placed: set[tuple[int, int]] = set()
 
-    assert files._write(tmp_path, "score", b"1", placed)
-    assert not files._write(tmp_path, "score", b"1", placed)
+    assert files._write(tmp_path, "score", io.BytesIO(b"1"), placed)
+    assert not files._write(tmp_path, "score", io.BytesIO(b"1"), placed)
     # Another unpacking finds the same content and goes on, and counts it once too.
     again: set[tuple[int, int]] = set()
-    assert files._write(tmp_path, "score", b"1", again)
-    assert not files._write(tmp_path, "score", b"1", again)
+    assert files._write(tmp_path, "score", io.BytesIO(b"1"), again)
+    assert not files._write(tmp_path, "score", io.BytesIO(b"1"), again)
     # A file with other content is somebody else's and stays as it is.
-    assert not files._write(tmp_path, "score", b"2", set())
+    assert not files._write(tmp_path, "score", io.BytesIO(b"2"), set())
     assert (tmp_path / "score").read_bytes() == b"1"
 
 
@@ -1737,10 +1816,10 @@ def test_unpacking_killed_in_middle_leaves_nothing_among_results(
         killed.setattr(files.os, "replace", kill)
         killed.setattr(Path, "unlink", kill)
         with pytest.raises(_Killed):
-            files._write(folder, "metric", b"0.5", set())
+            files._write(folder, "metric", io.BytesIO(b"0.5"), set())
 
     assert not list(folder.iterdir())
-    assert files._write(folder, "metric", b"0.5", set())
+    assert files._write(folder, "metric", io.BytesIO(b"0.5"), set())
     assert [item.name for item in folder.iterdir()] == ["metric"]
 
 
@@ -1954,27 +2033,37 @@ class TestNextStep:
         assert "NEXT=experiment" not in lines
         assert "NEXT=stop" in lines
 
-    @mock.patch.object(files, "unpack", autospec=True, side_effect=OSError(28, "No space left on device"))
+    @pytest.mark.parametrize(
+        ("raw_too", "then"),
+        [pytest.param(True, "retry", id="nothing-kept"), pytest.param(False, "experiment", id="raw-output-kept")],
+    )
     def test_result_without_room_is_asked_for_again(
-        self, unpack: mock.Mock, context: cli.Context, say: Callable, monkeypatch: pytest.MonkeyPatch
+        self, context: cli.Context, say: Callable, monkeypatch: pytest.MonkeyPatch, raw_too: bool, then: str
     ) -> None:
-        """Files that could be kept nowhere come before a next experiment, which would be refused."""
+        """Files that could be kept nowhere come before a next experiment, which is refused until then."""
         name = _rent(context, say, "--fetch", "out")
         context.run.output += _packed(context.checkout, f"{name}.1")
-        real = Path.write_text
+        request = _asked(context, say, name)
+        text, data = Path.write_text, Path.write_bytes
 
-        def write(self: Path, *args: object, **more: object) -> object:
-            if self.suffixes[-2:] == [".raw", ".log"]:
-                raise OSError(28, "No space left on device")
-            return real(self, *args, **more)
+        def full(real: Callable, ending: str, on: bool) -> Callable:
+            def write(self: Path, *args: object, **more: object) -> object:
+                if on and ending in self.name:
+                    raise OSError(28, "No space left on device")
+                return real(self, *args, **more)
 
-        monkeypatch.setattr(Path, "write_text", write)
+            return write
 
-        _, lines = say("wait", name)
+        with monkeypatch.context() as disk:
+            disk.setattr(Path, "write_bytes", full(data, ".tgz", True))
+            disk.setattr(Path, "write_text", full(text, ".raw.log", raw_too))
+            _, lines = say("wait", name)
+        _, early = say("launch", request, "--wait-seconds", "0") if raw_too else (0, ["REFUSED=unreported"])
+        _, after = say("wait", name)
 
-        unpack.assert_called_once()
-        assert {"FETCH=damaged", "NEXT=retry"} <= set(lines)
-        assert "NEXT=experiment" not in lines
+        assert {"FETCH=not-written", f"NEXT={then}"} <= set(lines)
+        assert "REFUSED=unreported" in early
+        assert "FILE_COUNT=1" in after
 
     @pytest.mark.parametrize(
         ("answers", "age_s"),
@@ -2101,3 +2190,169 @@ def _ordinary(context: cli.Context, say: Callable) -> str:
     name = _value(say("launch", request, "--wait-seconds", "0")[1], "JOB")
     context.run.output = STARTED_LINE
     return name
+
+
+def test_reported_files_are_not_written_again(context: cli.Context, say: Callable) -> None:
+    """The user deleted a result after its report; the end of the machine does not bring it back."""
+    name = _rent(context, say, "--fetch", "out")
+    context.run.output += _packed(context.checkout, f"{name}.1")
+    _, first = say("wait", name)
+    written = [path for path in Path(_value(first, "FILES")).rglob("*") if path.is_file()]
+    for path in written:
+        path.unlink()
+    context.run.output += f"AIRIG_EXIT=0 {name}\n"
+
+    say("wait", name)
+
+    assert written
+    assert not any(path.exists() for path in written)
+
+
+def test_results_only_on_machine_are_said_to_be(
+    context: cli.Context, say: Callable, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing could be kept here: the machine holds the only copy, and the user is warned before stopping it."""
+    name = _rent(context, say, "--fetch", "out")
+    context.run.output += _packed(context.checkout, f"{name}.1")
+    real = Path.write_text
+
+    def full(*_args: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    def raw(path: Path, *args: object, **more: object) -> int:
+        return full() if path.name.endswith(".raw.log") else real(path, *args, **more)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(files, "set_beside", full)
+        patch.setattr(Path, "write_text", raw)
+        _, first = say("wait", name)
+    say("stop", name)
+    _, again = say("wait", name)
+
+    assert any("still only on this machine" in line for line in first)
+    assert not any(line.startswith("ARCHIVE=") for line in first)
+    assert any(line.startswith("FETCH=") for line in again)
+
+
+def test_note_refused_by_full_disk_loses_no_results(
+    context: cli.Context, say: Callable, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The archive lies here and nothing could be noted; after the stop the next wait still writes the files."""
+    name = _rent(context, say, "--fetch", "out")
+    context.run.output += _packed(context.checkout, f"{name}.1")
+
+    def full(*_args: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(files, "_write", full)
+        patch.setattr(ledger, "write_json", full)
+        say("wait", name)
+    say("stop", name)
+    _, again = say("wait", name)
+
+    assert "FILE_COUNT=1" in again
+
+
+def test_unknown_container_takes_no_further_experiment(context: cli.Context, say: Callable) -> None:
+    """Nobody could say where the first experiment ran, so a container seen later may be a replacement."""
+    name = _rent(context, say)
+    context.run.output += f"AIRIG_EXIT=0 {name}.1\n"
+    context.run.unlisted = True
+
+    _, first = say("wait", name)
+    context.run.unlisted, context.run.containers = False, ["ta-2"]
+    _, again = say("wait", name)
+    _, launched = say("launch", _asked(context, say, name), "--wait-seconds", "0")
+
+    assert ("NEXT=stop" in first, "NEXT=stop" in again) == (True, True)
+    assert not any("NEXT=experiment" in lines for lines in (first, again))
+    assert "REFUSED=restarted" in launched
+
+
+def test_interrupt_while_results_are_written_names_them(
+    context: cli.Context, say: Callable, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The user stops the call while the files are written: the next one has them and says so."""
+    argv = ["--provider", "modal", "--gpu", "T4", "--timeout", "1800", "--cap-usd", "2", "--fetch", "out"]
+    _, lines = say("quote", *argv, "--command", "python a.py")
+    request = _value(lines, "REQUEST")
+    _approve(context, request)
+    _, lines = say("launch", request, "--wait-seconds", "0")
+    name = _value(lines, "JOB")
+    context.run.output = f"AIRIG_STARTED {name}\nhi\n" + _packed(context.checkout, name)
+    monkeypatch.setattr(lifecycle, "KEEP_WAIT_S", 0.2)
+    real, gate, seen = files._write, threading.Event(), []
+
+    def held(*args: object) -> bool:
+        if not seen:
+            seen.append(1)
+            _thread.interrupt_main()
+            gate.wait(20)
+        return real(*args)
+
+    monkeypatch.setattr(files, "_write", held)
+    with pytest.raises(KeyboardInterrupt):
+        say("wait", name)
+    monkeypatch.setattr(files, "_write", real)
+
+    _, again = say("wait", name)
+    gate.set()
+
+    assert {"RESULT=done", "EXIT=0", "FILE_COUNT=1"} <= set(again)
+
+
+def test_watchdog_without_mark_is_known_by_its_lock(context: cli.Context, say: Callable) -> None:
+    """A full disk took no mark; the process holds its lock and watches, so no warning is due."""
+    name = _rent(context, say)
+    lifecycle.heartbeat_path(context.base, name).unlink(missing_ok=True)
+    ledger.note(context.base, name, state="running")
+    handles = []
+
+    def spawn(*_args: object) -> None:
+        handles.append(locks.acquire(lifecycle.watchdog_lock(context.base, name)))
+
+    began = context.clock.now()
+    fine = cli._rearm(replace(context, spawn=spawn), name)
+    for handle in handles:
+        locks.release(handle)
+
+    assert (fine, bool(handles)) == (True, True)
+    assert context.clock.now() - began < cli.WATCHDOG_READY_S
+
+
+def _cold(context: cli.Context, say: Callable) -> str:
+    """Rent a machine for one command that is to bring a file back."""
+    argv = ["--provider", "modal", "--gpu", "T4", "--timeout", "1800", "--cap-usd", "2", "--fetch", "out"]
+    _, lines = say("quote", *argv, "--command", "python a.py")
+    request = _value(lines, "REQUEST")
+    _approve(context, request)
+    _, lines = say("launch", request, "--wait-seconds", "0")
+    return _value(lines, "JOB")
+
+
+def test_stopped_job_promises_no_results(context: cli.Context, say: Callable) -> None:
+    """Its watchdog still lives for a moment, but nothing was read that could be written."""
+    name = _cold(context, say)
+    context.run.output = f"AIRIG_STARTED {name}\nepoch 1\n"
+    lock = locks.acquire(lifecycle.watchdog_lock(context.base, name))
+    say("stop", name)
+    status, lines = say("wait", name)
+    locks.release(lock)
+
+    assert "ENDED=stopped" in lines
+    assert (status, "NEXT=retry" in lines) == (2, False)
+
+
+@pytest.mark.parametrize("comes", [True, False], ids=["files-here", "files-missing"])
+def test_status_is_zero_only_with_files_here(context: cli.Context, say: Callable, comes: bool) -> None:
+    """The command succeeded; a caller that reads the status alone must not take a run without its files for whole."""
+    name = _cold(context, say)
+    ends = _packed(context.checkout, name) if comes else f"AIRIG_EXIT=0 {name}\n"
+    context.run.output = f"AIRIG_STARTED {name}\n{ends}"
+
+    status, lines = say("wait", name)
+    again, _ = say("wait", name)
+
+    assert "EXIT=0" in lines
+    assert (status, again) == ((0, 0) if comes else (1, 1))

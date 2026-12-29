@@ -1,4 +1,4 @@
-"""RunPod community pods as one-shot jobs.
+"""RunPod pods as one-shot jobs: community cloud, or secure cloud for a card only that one has.
 
 The pod removes itself at its deadline with its own pod-scoped key, using the ``runpodctl`` that RunPod images carry;
 that copy only knows the older ``remove pod`` verb. Other images have no ``runpodctl``, so they are refused.
@@ -11,8 +11,8 @@ import os
 from typing import Any
 
 from ..masking import mask
-from ..model import PRICE_SLACK, JobsError, Listing, Overpriced, Refused, Spec
-from .base import CREATE_TIMEOUT_S, Driver, NoContainer, finite, one_line, usable_id, usable_rate
+from ..model import PRICE_SLACK, JobsError, Listing, Offer, Overpriced, Refused, Spec
+from .base import CREATE_TIMEOUT_S, Driver, ImageRefused, NoContainer, finite, one_line, usable_id, usable_rate
 from .remote import MAX_SCRIPT_BYTES, start_command, wrapped
 
 CLI = "runpodctl"
@@ -21,6 +21,16 @@ SELF_DESTROY = 'runpodctl remove pod "$RUNPOD_POD_ID"'
 DISK_GB = 20
 #: What stands in for the output of a pod whose host cannot make its container, before the host's own words.
 NOT_STARTED = "runpod has not started the container: "
+#: Words of the host's own lines that say the image cannot be had: no later try brings it.
+_IMAGE_REFUSED = (
+    "image_auth_error",
+    "unauthorized to use image",
+    "pull access denied",
+    "manifest unknown",
+    "repository does not exist",
+)
+#: Words of a refused create that say no machine has room for the pod: nothing was rented.
+_NO_CAPACITY = ("no longer any instances available", "does not have the resources to deploy your pod")
 
 
 class Runpod(Driver):
@@ -28,15 +38,14 @@ class Runpod(Driver):
 
     name = "runpod"
     signs_in = True
-    price_note = (
-        "RunPod's rate is read after the create; if it cannot be read the pod keeps running with a warning, "
-        "and the cap is not checked against it"
-    )
+    prepaid = True
+    takes_upload = True
+    takes_copies = True
+    price_note = "If RunPod then names no rate, the pod goes on with a warning"
     default_image = DEFAULT_IMAGE
     disk_gb = DISK_GB
     server_bound = (
-        "once its container has started the pod tries to remove itself at its deadline, and keeps trying; "
-        "otherwise it is removed only from this machine"
+        "a started pod with gzip tries to remove itself from its deadline on; any other is removed only from here"
     )
 
     def _gpu(self, gpu: str) -> dict[str, Any]:
@@ -51,13 +60,39 @@ class Runpod(Driver):
             raise JobsError(f"runpod has no GPU id {gpu!r}; run: {CLI} gpu list --include-unavailable")
         return found
 
+    def _terms(self, row: dict[str, Any]) -> tuple[str, float] | None:
+        """Return the cloud a card is rented in and its hourly price there, or None when neither cloud has a price.
+
+        Only the secure cloud promises a pod a public address, which a copy over SSH needs.
+        """
+        for cloud in ("secure",) if self.direct else ("community", "secure"):
+            price = usable_rate(row.get(f"{cloud}PricePerHr"))
+            if row.get(f"{cloud}Cloud") and price is not None:
+                return cloud, price
+        return None
+
     def price(self, gpu: str) -> float:
-        """Return the community-cloud hourly price."""
-        row = self._gpu(gpu)
-        price = usable_rate(row.get("communityPricePerHr"))
-        if not row.get("communityCloud") or price is None:
-            raise JobsError(f"no community price for {gpu!r}, nothing is launched", "CAUSE=price-unknown")
-        return price
+        """Return the hourly price in the community cloud, or in the secure cloud for a card only that one has."""
+        terms = self._terms(self._gpu(gpu))
+        if terms is None:
+            where = "the secure cloud, which large files need" if self.direct else "either cloud"
+            raise JobsError(f"no price for {gpu!r} in {where}, nothing is launched", "CAUSE=price-unknown")
+        self.tier = f"{terms[0]} cloud"
+        return terms[1]
+
+    def offers(self) -> list[Offer]:
+        """Return every card with a price; the list says nothing about CPU cores and memory."""
+        rows = self.json([CLI, "gpu", "list", "--include-unavailable"])
+        if not isinstance(rows, list):
+            raise JobsError("runpod GPU list has an unexpected shape")
+        found = []
+        for row in (row for row in rows if isinstance(row, dict) and isinstance(row.get("gpuId"), str)):
+            terms = self._terms(row)
+            if terms:
+                stock = str(row.get("stockStatus") or "in stock").lower() if row.get("available") else "none"
+                memory = finite(row.get("memoryInGb"))
+                found.append(Offer(self.name, row["gpuId"], terms[1], memory, None, None, stock, f"{terms[0]} cloud"))
+        return found
 
     def _user(self) -> dict[str, Any]:
         """Return the account reply, or nothing when it cannot be read; it is never quoted in an error."""
@@ -83,18 +118,24 @@ class Runpod(Driver):
         if any(len(script.encode("utf-8")) > MAX_SCRIPT_BYTES for script in scripts):
             raise Refused(f"a runpod script is at most {MAX_SCRIPT_BYTES} bytes")
 
+    def check_size(self, spec: Spec) -> None:
+        """Refuse files that do not fit the start command, before anybody is asked to approve them."""
+        start_command(spec, SELF_DESTROY)
+
     def create(self, spec: Spec) -> str:
         """Create the pod with the job as its start command and return its id."""
         image = spec.image or DEFAULT_IMAGE
         if not image.startswith("runpod/"):
             raise Refused(f"image {image!r} carries no runpodctl, so the pod could not remove itself")
-        argv = [CLI, "pod", "create", "--cloud-type", "COMMUNITY", "--gpu-id", spec.gpu, "--image", image]
-        argv += ["--ssh=false", "--container-disk-in-gb", str(DISK_GB), "--name", spec.name]
+        cloud = "SECURE" if spec.tier == "secure cloud" else "COMMUNITY"
+        argv = [CLI, "pod", "create", "--cloud-type", cloud, "--gpu-id", spec.gpu, "--image", image]
+        argv += ["--ssh=false", "--container-disk-in-gb", str(spec.disk_gb or DISK_GB), "--name", spec.name]
+        argv += ["--ports", "22/tcp"] if spec.transfer else []
         argv += ["--docker-args", wrapped(start_command(spec, SELF_DESTROY))]
         try:
             reply = self.json(argv, timeout=CREATE_TIMEOUT_S)
         except JobsError as error:
-            if "no longer any instances available" in str(error):
+            if any(words in str(error) for words in _NO_CAPACITY):
                 raise Refused(str(error), "CAUSE=capacity") from error
             raise
         pod = reply.get("id") if isinstance(reply, dict) else None
@@ -129,7 +170,7 @@ class Runpod(Driver):
 
     def logs(self, resource_id: str) -> str:
         """Return the container's output lines, or the host's last failure while it cannot make the container."""
-        lines, failure, started = [], "", False
+        lines, failure, started, refused = [], "", False, False
         for raw in self.call([CLI, "pod", "logs", resource_id]).splitlines():
             try:
                 record = json.loads(raw)
@@ -140,14 +181,23 @@ class Runpod(Driver):
             elif isinstance(record, dict) and record.get("source") == "system":
                 system = str(record.get("line", ""))
                 started = started or system.lower().startswith("start container")
-                if system.lower().startswith(("error creating container", "error response from daemon")):
-                    failure = system
+                hopeless = any(words in system.lower() for words in _IMAGE_REFUSED)
+                if hopeless or system.lower().startswith(("error creating container", "error response from daemon")):
+                    failure, refused = system, hopeless
         # A new try to make the container says nothing about the last failure; only a start ends it. A container that
         # was started once is a job that may run in silence, whatever the host reports later.
         if failure and not started and not lines:
-            return NoContainer(f"{NOT_STARTED}{one_line(mask(failure, os.environ))}\n")
+            said = f"{NOT_STARTED}{one_line(mask(failure, os.environ))}\n"
+            return ImageRefused(said) if refused else NoContainer(said)
         # A JSON escape can name half a character, which no file could be written with.
         return "".join(f"{line}\n" for line in lines).encode("utf-8", "replace").decode("utf-8")
+
+    def endpoint(self, resource_id: str) -> tuple[str, int] | None:
+        """Return the pod's public address for its SSH port once RunPod has mapped one."""
+        pod = self.json([CLI, "pod", "get", resource_id])
+        found = pod.get("ssh") if isinstance(pod, dict) else None
+        host, port = (found.get("ip"), found.get("port")) if isinstance(found, dict) else (None, None)
+        return (host, port) if isinstance(host, str) and type(port) is int else None
 
     def resources(self) -> Listing:
         """List every pod; an existing pod bills whatever state it reports."""

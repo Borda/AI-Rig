@@ -974,7 +974,7 @@ class TestInterrupt:
         assert status == "interrupted"
 
     @mock.patch.object(campaign, "question", autospec=True, return_value="")
-    @mock.patch.object(campaign, "spec", new=lambda _r, _a, _j, name: Spec(name, "T4", 60, "true\n"))
+    @mock.patch.object(campaign, "spec", new=lambda _r, _a, _j, name, _way: Spec(name, "T4", 60, "true\n"))
     @mock.patch.object(approval, "check", autospec=True, return_value=False)
     @mock.patch.object(_Signed, "launch_price", autospec=True, return_value=1.0)
     def test_interrupted_gate_names_own_release(
@@ -992,7 +992,7 @@ class TestInterrupt:
         (context.base / "requests").mkdir(parents=True)
         driver = _Signed()
         monkeypatch.setattr(cli, "make", lambda *_args: driver)
-        monkeypatch.setattr(campaign, "load", lambda *_args: (request, b""))
+        monkeypatch.setattr(campaign, "load", lambda *_args: (request, campaign.Payload()))
 
         def gate(*_args: object, **_kwargs: object) -> None:
             print("RELEASE=unverified")

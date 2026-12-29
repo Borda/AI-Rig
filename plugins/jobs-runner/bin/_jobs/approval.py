@@ -113,12 +113,17 @@ def _fits(call_input: Any, text: str, session: bool = False) -> bool:
 
 def _claude_answer(records: list[dict[str, Any]], text: str, session: bool = False) -> str | None:
     """Return the newest answer the main conversation gave to exactly this question."""
+    return _claude_answered(records, text, session)[0]
+
+
+def _claude_answered(records: list[dict[str, Any]], text: str, session: bool) -> tuple[str | None, int]:
+    """Return the newest answer to exactly this question and its place in the transcript, -1 without one."""
     asked: set[str] = set()
     #: Asked with the same words but another header or options: such a call can refuse, never approve.
     loose: set[str] = set()
-    answer = None
+    answer, at = None, -1
     approvals = [label for label, _ in choices(session)[:-1]]
-    for record in records:
+    for place, record in enumerate(records):
         if record is _UNREAD and answer in approvals:
             # What it holds is unknown, so the approval before it no longer stands.
             answer = None
@@ -136,8 +141,8 @@ def _claude_answer(records: list[dict[str, Any]], text: str, session: bool = Fal
                 answered = isinstance(answers, dict) and block.get("is_error") is not True
                 given = answers.get(text) if answered else None
                 if str(block.get("tool_use_id")) in asked or given not in approvals:
-                    answer = given
-    return answer
+                    answer, at = given, place
+    return answer, at
 
 
 def _was_asked(records: list[dict[str, Any]], text: str) -> bool:
@@ -165,6 +170,23 @@ def _transcript(environ: Mapping[str, str], home: Path) -> Path:
     if not found:
         raise JobsError("this session's transcript was not found." + _host_note(environ), "APPROVAL=no-transcript")
     return found[-1]
+
+
+def answered_at(environ: Mapping[str, str], home: Path, text: str, session: bool = False) -> int:
+    """Return the place in the host's record of the last answer to exactly this question, or -1 without one.
+
+    Two questions of one agent session can be compared by it: the larger one was answered later.
+
+    Raises:
+        JobsError: The record cannot be read.
+    """
+    if in_codex(environ):
+        labels = tuple(label for label, _ in choices(session))
+        return _codex_reader().read_answer(environ, home, text, labels).line
+    try:
+        return _claude_answered(_records(_transcript(environ, home)), text, session)[1]
+    except OSError as error:
+        raise JobsError(f"the session transcript is unreadable: {error}", "APPROVAL=no-transcript") from error
 
 
 def check(environ: Mapping[str, str], home: Path, text: str, session: bool = False) -> bool:

@@ -1,4 +1,4 @@
-"""The ``jobs-runner`` commands: quote, next, launch, wait, stop, sweep, remove, cleanup, expire, status, doctor.
+"""The ``jobs-runner`` commands: compare, balance, quote, launch, wait, stop, template, check and the upkeep ones.
 
 Output is ``KEY=value`` lines. ``quote`` writes the question the lead must ask; ``launch`` accepts only the user's
 recorded answer to it, once.
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import itertools
 import json
 import os
 import re
@@ -24,6 +25,7 @@ from typing import Any, NoReturn
 from . import (
     approval,
     campaign,
+    compare,
     experiments,
     files,
     grants,
@@ -33,6 +35,9 @@ from . import (
     lifecycle,
     locks,
     onboarding,
+    scripts,
+    transfer,
+    visibility,
     warm,
 )
 from .drivers import DRIVERS, Runner, make, run_cli
@@ -103,6 +108,8 @@ class Context:
     clock: lifecycle.Clock = None  # type: ignore[assignment]
     spawn: Spawn = None  # type: ignore[assignment]
     os_name: str = os.name
+    #: Says whether anyone can read the repository of a checkout.
+    public: Callable[[Path], bool] = visibility.is_public
     #: The job this command is launching or waiting on, as (driver, record): an interrupt anywhere removes it.
     owned: list[tuple[Any, dict[str, Any]]] = field(default_factory=list)
 
@@ -139,22 +146,6 @@ def _emit(*lines: str) -> bool:
     return True
 
 
-def _script(ctx: Context, path: str) -> tuple[str, str]:
-    """Read a job script from this checkout; a file elsewhere or one holding credentials is never sent.
-
-    Returns:
-        The path from the checkout root, the one git knows the file by, and the text.
-    """
-    found = (ctx.cwd / path).resolve()
-    if ctx.checkout not in found.parents:
-        raise JobsError("--script must be a file inside this checkout", "REFUSED=script")
-    if files.is_credential(found.relative_to(ctx.checkout).as_posix()):
-        raise JobsError(f"{path} looks like a credential file and is never sent", "REFUSED=credential")
-    if not found.is_file() or found.stat().st_size > MAX_SCRIPT_FILE:
-        raise JobsError(f"--script must be a file of at most {MAX_SCRIPT_FILE} bytes: {path}", "REFUSED=script")
-    return found.relative_to(ctx.checkout).as_posix(), found.read_text(encoding="utf-8")
-
-
 def _path_shaped(value: str, os_name: str) -> bool:
     r"""Say whether a value is written like an absolute, home or current-folder path of the given system.
 
@@ -181,11 +172,12 @@ def _is_path(value: str) -> bool:
         return False
 
 
-def _holds_secret(text: str, environ: Mapping[str, str]) -> str | None:
+def _holds_secret(text: str, environ: Mapping[str, str], names: bool = False) -> str | None:
     """Return the name of a credential variable whose value the text holds, never the value.
 
     A value counts from 6 characters, as on the machine. The password inside a URL value counts as well, as the machine
     counts it. A value that is a path names a place, never a secret, and is skipped.
+    ``names`` says that the text is a list of file names, where an ordinary word proves nothing.
 
     Examples:
         >>> _holds_secret("echo hf_abcdefgh", {"HF_TOKEN": "hf_abcdefgh"})
@@ -197,37 +189,50 @@ def _holds_secret(text: str, environ: Mapping[str, str]) -> str | None:
         >>> _holds_secret("echo /abcdefghij", {"HF_TOKEN": "/abcdefghij"})
         'HF_TOKEN'
         >>> _holds_secret("pip install -i https://pypi.org/simple", {"PIP_INDEX_URL": "https://pypi.org/simple"})
+        >>> _holds_secret("docs/postgres_setup.md", {"DB_PASSWORD": "postgres"}, names=True)
+        >>> _holds_secret("out/hf_abc123.txt", {"HF_TOKEN": "hf_abc123"}, names=True)
+        'HF_TOKEN'
     """
     for name, value in environ.items():
         # Only a credential's whole value counts; of any other variable, only the password inside a URL does.
         parts = [match.group(1) for match in URL_PASSWORD.finditer(value)]
         if CREDENTIAL_NAME.search(name):
             parts += [part for part in value_parts(value) if not _is_path(part)]
+        if names:
+            # A plain word or a number, such as the password "postgres", is in many names and gives nothing away there.
+            parts = [part for part in parts if not re.fullmatch(r"[A-Za-z][a-z]*|[A-Z]+|\d+", part)]
         if any(len(part) >= 6 and part in text for part in parts):
             return name
     return None
 
 
-def _commands(args: argparse.Namespace, ctx: Context) -> list[tuple[str, str]]:
-    inline = [("--command", text.strip("\n") + "\n") for text in args.command or []]
+#: Options whose value is a path of the project.
+_PATH_FLAGS = ("--fetch", "--upload", "--data", "--allow-file")
+
+
+def _commands(args: argparse.Namespace, ctx: Context) -> list[files.Command]:
+    found = [files.Command(files.TYPED, text) for text in args.command or []]
     for path in args.script or []:
-        # Before anything names it: a refusal about the file would print the path, and a path can hold a value.
-        name = _holds_secret(path, {key: value for key, value in ctx.environ.items() if CREDENTIAL_NAME.search(key)})
+        # Before anything names it: a refusal about the file would print the path, and a path can hold a value,
+        # the one a link leads to as well.
+        with contextlib.suppress(OSError, ValueError, RuntimeError):
+            path = f"{path}\n{(ctx.cwd / path).resolve().relative_to(ctx.checkout)}"
+        name = _holds_secret(path, ctx.environ, names=True)
         if name:
             raise JobsError(
                 f"a --script path holds the value of the credential variable {name}", "REFUSED=secret-in-command"
             )
-    scripts = [_script(ctx, path) for path in args.script or []]
-    found = inline + [(origin, text.strip("\n") + "\n") for origin, text in scripts]
-    # Every other text of the request is stored and shown too.
-    others = [("--image", args.image), ("--gpu", args.gpu)]
-    others += [("--secret", item) for item in args.secret or []]
+    found += [files.script(ctx.checkout, ctx.cwd / path, MAX_SCRIPT_FILE) for path in args.script or []]
+    found = [replace(item, text=item.text.strip("\n") + "\n") for item in found]
+    # Every other text of the request is stored and shown too; a further experiment has only some of them.
+    asked = vars(args)
+    others = [(flag, asked.get(flag[2:]) or "") for flag in ("--image", "--gpu")]
     others += [
-        (flag, item) for flag, items in (("--fetch", args.fetch), ("--upload", args.upload)) for item in items or []
+        (flag, item) for flag in ("--secret", *_PATH_FLAGS) for item in asked.get(flag[2:].replace("-", "_")) or []
     ]
-    for origin, text in [*found, *others]:
+    for origin, text in [*((item.origin, item.text) for item in found), *others]:
         # A double-quoted command is expanded by the local shell: the value would be stored, shown and sent.
-        name = _holds_secret(text, ctx.environ)
+        name = _holds_secret(text, ctx.environ, names=origin in _PATH_FLAGS)
         if name:
             raise JobsError(
                 f"{origin} holds the value of the credential variable {name}. On Modal, pass a provider secret with "
@@ -240,13 +245,30 @@ def _commands(args: argparse.Namespace, ctx: Context) -> list[tuple[str, str]]:
 
 def _quote(args: argparse.Namespace, ctx: Context) -> None:
     driver = make(args.provider, ctx.run)
+    commands = _commands(args, ctx)
+    # A script is a file of the project like any other. A repository of its own that holds one, or lies below a --data
+    # path, is judged by its own host.
+    named = [*map(files.upload_path, args.data or []), *(item.file for item in commands if item.file)]
+    sends = bool(args.upload or named) and driver.prepaid
+    inner = {*files.repositories(ctx.checkout, named), *files.holders(ctx.checkout, args.upload or [])} if sends else ()
+    places = [".", *sorted(inner)] if sends else []
+    # Nobody is asked when the files go as private ones; the first one not proven is enough for a refusal.
+    unsure = (i for i in ([] if args.allow_private else places) if not ctx.public(ctx.checkout / i))
+    not_proven = list(itertools.islice(unsure, None if args.not_private else 1))
+    if not_proven and not args.not_private:
+        raise JobsError(
+            f"this project, or a repository of its own that holds a file it sends, is not proven public, and {driver.name} "
+            "runs on a machine of another party. Use modal; or quote again with --allow-private, which asks the user to "
+            "send private files there, or with --not-private when the user says these files are not private",
+            "REFUSED=private",
+        )
     scope = campaign.Scope(
         provider=args.provider,
         gpu=args.gpu,
         timeout_s=args.timeout,
         cap_usd=args.cap_usd,
         image=args.image,
-        commands=_commands(args, ctx),
+        commands=commands,
         uploads=args.upload or [],
         outputs=args.fetch or [],
         secrets=args.secret or [],
@@ -256,19 +278,37 @@ def _quote(args: argparse.Namespace, ctx: Context) -> None:
         idle_stop_s=args.idle_stop,
         keep_warm_s=args.keep_warm,
         session_usd=args.session_usd,
+        session_open=args.session,
         session=_session(ctx),
         session_marks=grants.marks(ctx.base, _session(ctx), args.provider),
+        data=args.data or [],
+        allow=args.allow_file or [],
+        private=args.allow_private and driver.prepaid,
+        not_proven=not_proven,
+        min_cpu=args.min_cpu,
+        min_ram=args.min_ram,
+        large_results=args.large_results,
+        name_holds_secret=lambda text: _holds_secret(text, ctx.environ, names=True),
     )
     request = campaign.build(scope, driver, ctx.base, ctx.checkout, ctx.clock.now())
-    if request["balance_unknown"]:
-        _emit("BALANCE=unknown")
+    _emit(
+        *compare.top_up_lines(compare.Market(args.provider, request["prepaid"], request["balance"], request["tops_up"]))
+    )
     _emit(
         f"REQUEST={request['id']}",
-        f"WORST_USD={campaign.rounded_up(request['runs'] * request['worst_usd'])}",
+        f"BALANCE_USD={request['balance']:.2f}"
+        if request["prepaid"]
+        else f"WORST_USD={campaign.rounded_up(request['runs'] * request['worst_usd'])}",
+        f"USD_PER_HOUR={request['price_hour']:.3f}",
         f"RUNS={request['runs']}",
         f"QUESTION={campaign.question_path(ctx.base, request['id'])}",
+        *(["FILES_BY=ssh"] if request.get("copied") else []),
         # A new total is always the user's to give.
-        *(["NEXT=ask"] if args.session_usd else _asks_or_not(ctx, args.provider, _within(ctx, request))),
+        *(
+            ["NEXT=ask"]
+            if args.session_usd or args.session
+            else _asks_or_not(ctx, args.provider, _within(ctx, request))
+        ),
     )
 
 
@@ -279,7 +319,12 @@ def _session(ctx: Context) -> str:
 
 def _within(ctx: Context, request: dict[str, Any]) -> Callable[[dict[str, Any]], list[str]]:
     """Return the check of a request against a session approval; it gives the line that says what is left."""
-    return lambda grant: [f"SESSION_LEFT_USD={grants.judge(ctx.base, grant, request, ctx.clock.now()):.3f}"]
+
+    def judged(grant: dict[str, Any]) -> list[str]:
+        left = grants.judge(ctx.base, grant, request, ctx.clock.now())
+        return [] if left is None else [f"SESSION_LEFT_USD={left:.3f}"]
+
+    return judged
 
 
 def _asks_or_not(ctx: Context, provider: str, judged: Callable[[dict[str, Any]], list[str]]) -> list[str]:
@@ -322,10 +367,7 @@ def _approved(
 def _next(args: argparse.Namespace, ctx: Context) -> None:
     """Write the question for one further experiment on a machine kept warm; it rents and sends nothing."""
     entry = _entry(ctx, args.job)
-    given = argparse.Namespace(
-        command=args.command, script=args.script, fetch=args.fetch, image="", gpu="", secret=None, upload=None
-    )
-    request = warm.build(ctx.base, ctx.checkout, entry, _commands(given, ctx), args.fetch or [], ctx.clock.now())
+    request = warm.build(ctx.base, ctx.checkout, entry, _commands(args, ctx), args.fetch or [], ctx.clock.now())
     question = campaign.question_path(ctx.base, request["id"])
     then = _asks_or_not(ctx, entry["provider"], _on_machine(ctx, entry, request))
     _emit(f"REQUEST={request['id']}", f"JOB={request['on']}", f"QUESTION={question}", *then)
@@ -364,7 +406,7 @@ def _continue(args: argparse.Namespace, ctx: Context, request: dict[str, Any]) -
             ) from error
         # Its approval was not touched, but there is no machine left that it could be used for.
         raise Refused(f"{request['on']} has ended; quote a new job", *error.lines, "REFUSED=ended") from error
-    _approved(ctx, entry["provider"], warm.question(request), _on_machine(ctx, entry, request))
+    _, grant = _approved(ctx, entry["provider"], warm.question(request), _on_machine(ctx, entry, request))
     if entry.get("session", "") != _session(ctx):
         raise Refused(f"{request['on']} belongs to another agent session", "REFUSED=session")
     driver = lifecycle.scoped(_budgeted(ctx, entry["provider"], started + CALL_LIMIT_S), entry)
@@ -381,7 +423,7 @@ def _continue(args: argparse.Namespace, ctx: Context, request: dict[str, Any]) -
     # The floating limit counts anew from here: this call is one that uses the machine.
     lifecycle.beat(ctx.base, entry["name"], ctx.clock)
     try:
-        entry = warm.hand_over(ctx.base, driver, request, ctx.clock.now)
+        entry = warm.hand_over(ctx.base, driver, request, ctx.clock.now, lambda: _why_ended(ctx, grant))
     except Exception as error:
         kept = _approval_after(ctx, request, number, error, mine)
         if not isinstance(error, JobsError):
@@ -467,10 +509,17 @@ def _rearm(ctx: Context, only: str | None = None) -> bool:
     until = ctx.clock.now() + WATCHDOG_READY_S
 
     def waiting(name: str) -> bool:
-        return _stamp(lifecycle.heartbeat_path(ctx.base, name)) == started[name]
+        return name not in alive and _stamp(lifecycle.heartbeat_path(ctx.base, name)) == started[name]
 
+    looks, alive = 0, set()
     while any(map(waiting, started)) and ctx.clock.now() < until:
         ctx.clock.sleep(0.2)
+        looks += 1
+        if looks % 10 == 0:
+            # A disk that takes no mark still takes the lock a watchdog holds; asked seldom, as the look holds it too.
+            for name in filter(waiting, list(started)):
+                if not lifecycle.watchdog_gone(ctx.base, name):
+                    alive.add(name)
     for name in started:
         if waiting(name):
             _emit(f"WARN={name} has no running watchdog and the new one did not start; see {ctx.base / 'watchdog.log'}")
@@ -500,30 +549,46 @@ def _one_launch(ctx: Context, request: dict[str, Any]) -> Callable[[dict[str, An
     return _within(ctx, {**request, "runs": 1})
 
 
+def _why_ended(ctx: Context, grant: dict[str, Any] | None) -> str:
+    """Return why the session approval something starts under without a question no longer stands, or ""."""
+    return grants.why_ended(ctx.base, ctx.environ, ctx.home, grant, ctx.clock.now) if grant else ""
+
+
+def _stands(ctx: Context, grant: dict[str, Any] | None) -> None:
+    """Refuse a launch whose session approval ended since it was judged.
+
+    A job of the question itself has none here: the user approved it by name, so the end of the session approval does
+    not stop it.
+    """
+    why = _why_ended(ctx, grant)
+    if why:
+        raise Refused(f"{why}, nothing was launched", "REFUSED=session-ended")
+
+
 def _before_create(
     ctx: Context, provider: str, name: str, grant: dict[str, Any] | None, counted: dict[str, Any] | None
 ) -> None:
     """Do what must hold between a job's record and its create.
 
     ``grant`` is the session approval the job starts under without a question, which must still stand. ``counted`` is
-    the one whose total the job counts toward. A job of the question itself has only the second: the user approved it by
-    name, so the end of the session approval does not stop it, and the total does.
+    the one whose total the job counts toward; a job of the question itself has only that one.
     """
-    why = grants.ended(ctx.base, grant, ctx.clock.now()) if grant else ""
-    if why:
-        raise Refused(f"{why}, nothing was launched", "REFUSED=session-ended")
+    _stands(ctx, grant)
     if counted:
         grants.hold(ctx.base, counted, ctx.clock.now())
     _watch(ctx, provider, name)
 
 
-def _as_quoted(ctx: Context, request: dict[str, Any], until: float) -> Any:
+def _as_quoted(ctx: Context, request: dict[str, Any], grant: dict[str, Any] | None, until: float) -> Any:
     """Return the driver a launch uses, pinned to one profile, once price, scope, terms and account are still as quoted.
 
     Raises:
         JobsError: One of them differs from what the user approved, or cannot be read now.
     """
     driver = _budgeted(ctx, request["provider"], until)
+    if request.get("copied"):
+        driver = replace(driver, direct=True, room_gb=request["disk_gb"])
+    driver = replace(driver, min_cpu=request.get("min_cpu", 0), min_ram=request.get("min_ram", 0))
     # The question names the default image by the stored text, so that text must still be the driver's.
     if not request["image"] and request.get("default_image") != driver.default_image:
         raise JobsError("the default image differs from the one quoted; run quote again", "APPROVAL=changed")
@@ -539,8 +604,9 @@ def _as_quoted(ctx: Context, request: dict[str, Any], until: float) -> Any:
         )
     # These are shown as they are stored, so an edited one could stand in for another line of the question. Judged after
     # the scope: a scope that cannot be read now changes one of them, and launching again is enough then.
-    shown = {"price_note": "", "scope_note": "", "server_bound": "", "disk_gb": 0}
-    if any(request.get(key, empty) != getattr(driver, key) for key, empty in shown.items()):
+    shown = {"price_note": "", "scope_note": "", "server_bound": "", "prepaid": False, "tier": ""}
+    same_disk = request.get("disk_gb", 0) == (driver.room_gb or driver.disk_gb)
+    if not same_disk or any(request.get(key, empty) != getattr(driver, key) for key, empty in shown.items()):
         raise JobsError("the provider's terms differ from the ones quoted; run quote again", "APPROVAL=changed")
     account = driver.account() if driver.signs_in else ""
     if driver.signs_in and not account:
@@ -554,6 +620,13 @@ def _as_quoted(ctx: Context, request: dict[str, Any], until: float) -> Any:
         raise JobsError(
             "the account this provider is signed in to differs from the quoted one; run quote again", "REFUSED=account"
         )
+    tops_up = driver.tops_up() if driver.prepaid else False
+    if any(grants.looser(tops_up, asked) for asked in (request, grant) if asked):
+        raise JobsError(
+            "the account now charges you again when it runs low, or no longer says so, so its balance is not the limit the "
+            "question named; run quote again",
+            "APPROVAL=changed",
+        )
     return driver
 
 
@@ -563,8 +636,22 @@ def _launch(args: argparse.Namespace, ctx: Context) -> int:
         return _continue(args, ctx, further)
     # Counted from the start: packing and pricing use this call's time too.
     started = ctx.clock.now()
-    request, archive = campaign.load(ctx.base, args.request, ctx.checkout)
-    offers = bool(request.get("session_usd"))
+    request, payload = campaign.load(ctx.base, args.request, ctx.checkout)
+    return _launched(args, ctx, request, payload, started)
+
+
+def _way(ctx: Context, request: dict[str, Any], payload: campaign.Payload, name: str) -> transfer.Transfer | None:
+    """Make the key of a job whose files are copied over SSH and set its files aside; None for any other job."""
+    if not request.get("copied"):
+        return None
+    terms = (request["upload_s"], request["result_s"])
+    return transfer.prepare(ctx.base, name, payload.path, payload.packed, payload.sha256, terms)
+
+
+def _launched(
+    args: argparse.Namespace, ctx: Context, request: dict[str, Any], payload: campaign.Payload, started: float
+) -> int:
+    offers = "session_until" in request
     whole, grant = _approved(
         ctx, request["provider"], campaign.question(request), _one_launch(ctx, request), offers=offers
     )
@@ -572,16 +659,20 @@ def _launch(args: argparse.Namespace, ctx: Context) -> int:
     counted = request if whole else grant
     own = whole and request["session"] == _session(ctx)
     later = bool(grant) or (own and not grants.ended(ctx.base, request, started))
-    driver = _as_quoted(ctx, request, started + CALL_LIMIT_S)
+    driver = _as_quoted(ctx, request, grant, started + CALL_LIMIT_S)
     if args.job is not None and args.job < 1:
         raise JobsError("--job counts the commands of the request from 1")
     job = args.job or 0
     if job > len(request["jobs"]):
         raise JobsError(f"this request has commands 1 to {len(request['jobs'])}")
+    before = {"balance_before": campaign.usable_balance(driver)} if driver.prepaid else {}
     number, spec = None, None
     try:
         number, job = campaign.claim(ctx.base, request, job)
-        spec = campaign.spec(request, archive, job, new_name(ctx.clock.now(), request["timeout_s"]))
+        extra = request["upload_s"] + request["result_s"] if request.get("copied") else 0
+        name = new_name(ctx.clock.now(), request["timeout_s"] + extra)
+        way = _way(ctx, request, payload, name)
+        spec = campaign.spec(request, payload.archive, job, name, way)
         meta = {
             "request": request["id"],
             "gpu": request["gpu"],
@@ -593,13 +684,18 @@ def _launch(args: argparse.Namespace, ctx: Context) -> int:
                 else {}
             ),
             "fetch": bool(spec.outputs),
+            # So from the start: whatever cuts a call short, the next one knows that they are still to be written.
+            "unwritten": bool(spec.outputs),
+            **({"copied": True} if way else {}),
             # Only what was asked for is written when the results come back.
             "outputs": list(spec.outputs),
             "checkout": str(ctx.checkout),
             # Ties the resource to the agent session, so that session's end can remove it.
             "session": _session(ctx),
             # What the session approval has left is added up from these.
-            **({"grant": counted["id"], "worst_usd": request["worst_usd"]} if counted else {}),
+            **({"grant": counted["id"]} if counted else {}),
+            **({"worst_usd": request["worst_usd"]} if counted and not driver.prepaid else {}),
+            **before,
         }
         # Owned from the moment it has a name, so no interrupt falls between the create and the note of it.
         ctx.owned[:] = [(driver, {"name": spec.name, "provider": driver.name})]
@@ -612,8 +708,11 @@ def _launch(args: argparse.Namespace, ctx: Context) -> int:
             recorded=lambda name: _before_create(ctx, driver.name, name, grant, counted),
             since=started,
             approved={"scope": request.get("scope", {}), "account": request.get("account", "")},
+            still=lambda: _stands(ctx, grant),
         )
     except BaseException as error:
+        if spec is not None and (isinstance(error, Refused) or lifecycle.never_rented(ctx.base, spec.name)):
+            transfer.forget(ctx.base, spec.name)
         # The record says whether anything was rented: a refusal, a launch with no record or one closed before the
         # create gives the approval back, whatever stopped it. Anything else stays spent.
         if number is None:
@@ -655,7 +754,8 @@ def _launch(args: argparse.Namespace, ctx: Context) -> int:
         raise
     # The create already used part of this call's time.
     left = max(0.0, CALL_BUDGET_S - (ctx.clock.now() - started))
-    return _report(ctx, lifecycle.wait(ctx.base, driver, entry, min(args.wait_seconds, left), ctx.clock))
+    outcome = lifecycle.wait(ctx.base, driver, entry, min(args.wait_seconds, left), ctx.clock)
+    return _report(ctx, outcome, driver, entry)
 
 
 def _expire(args: argparse.Namespace, ctx: Context) -> int:
@@ -679,9 +779,11 @@ def _expire(args: argparse.Namespace, ctx: Context) -> int:
         # A home folder that takes no locks still needs the bound; only its early death then goes unnoticed.
         pass
     try:
-        ready = lifecycle.heartbeat_path(ctx.base, args.job)
-        ready.parent.mkdir(parents=True, exist_ok=True)
-        ready.touch()
+        # Without this mark a launch rents nothing; a machine that runs already is watched all the same.
+        with contextlib.suppress(OSError):
+            ready = lifecycle.heartbeat_path(ctx.base, args.job)
+            ready.parent.mkdir(parents=True, exist_ok=True)
+            ready.touch()
         return _watched(args, ctx)
     finally:
         if handle is not None:
@@ -701,17 +803,38 @@ def _watched(args: argparse.Namespace, ctx: Context) -> int:
     return 0 if outcome.released else 3
 
 
-def _report(ctx: Context, outcome: lifecycle.Outcome) -> int:
+def _settled(driver: Any, entry: dict[str, Any]) -> list[str]:
+    """Return what a prepaid account held before a job and holds now that its machine is gone.
+
+    Nothing is worked out from a price: other jobs on the account and charges the provider books later move it too.
+    """
+    before = entry.get("balance_before")
+    if before is None or not driver.prepaid:
+        return []
+    now = None
+    with contextlib.suppress(JobsError):
+        # Another account's balance would say nothing about this job.
+        if not entry.get("account") or driver.account() == entry["account"]:
+            now = driver.balance()
+    if now is None:
+        return [f"BALANCE_BEFORE={before:.2f}", "BALANCE_AFTER=unknown"]
+    return [f"BALANCE_BEFORE={before:.2f}", f"BALANCE_AFTER={now:.2f}", f"BALANCE_CHANGE={now - before:+.2f}"]
+
+
+def _report(ctx: Context, outcome: lifecycle.Outcome, driver: Any = None, entry: dict[str, Any] | None = None) -> int:
+    """Print an outcome and return the exit status: 0 only when the command succeeded and every file is here."""
+    if entry is not None and outcome.released:
+        outcome.lines = [*outcome.lines, *_settled(driver, entry)]
     if _emit(*outcome.lines) and outcome.told:
         # Only now may a further experiment be handed over: nobody has to look for this result later.
         with contextlib.suppress(OSError):
             ledger.note_reported(ctx.base, *outcome.told)
     if outcome.state == "running":
         # Only an experiment on a machine kept warm has a status while its machine still runs.
-        return 1 if outcome.code else 0
+        return 1 if outcome.code or not files.whole(outcome.lines) else 0
     if not outcome.released:
         return 3
-    return 0 if outcome.code == 0 else 1
+    return 0 if outcome.code == 0 and files.whole(outcome.lines) else 1
 
 
 def _named(job: str) -> str:
@@ -747,13 +870,26 @@ def _ended_result(ctx: Context, job: str) -> int | None:
     The closed record holds the lines; a closed record is a proven removal, so the release line is the same as theirs.
     """
     record = ledger.closed_record(ctx.base, job)
-    lines = record.get("result_lines") if record else None
+    if record is None:
+        return None
+    if (
+        record.get("unwritten")
+        and record.get("writing")
+        and not record.get("result_lines")
+        and ctx.clock.now() - (record.get("ended_at") or 0) < 3600
+        and not lifecycle.watchdog_gone(ctx.base, job)
+    ):
+        _emit(f"JOB={job}", "WARN=the machine is removed and its results are still being written here", "NEXT=retry")
+        return 0
+    lines = lifecycle.told_again(ctx.base, record)
     if not lines:
         return None
     # The lines of a machine kept warm name the request of its last experiment themselves.
     asked = [f"REQUEST={record['request']}"] if record.get("request") and not record.get("warm_s") else []
     _emit(*asked, f"JOB={job}", *lifecycle.stored_lines(lines), "RELEASE=verified")
-    return 0 if lifecycle.stored_code(lines) == 0 else 1
+    if record.get("provider") in DRIVERS:
+        _emit(*_settled(make(record["provider"], ctx.run), record))
+    return 0 if lifecycle.stored_code(lines) == 0 and files.whole(lines) else 1
 
 
 def _budgeted(ctx: Context, provider: str, until: float) -> Any:
@@ -778,9 +914,8 @@ def _wait(args: argparse.Namespace, ctx: Context) -> int:
         _emit(f"REQUEST={entry['request']}")
     # A wait that runs out leaves the job running, so its watchdog has to be there when this call returns. It is started
     # inside the wait, where an interrupt already stops the job.
-    return _report(
-        ctx, lifecycle.wait(ctx.base, driver, entry, wait_s, ctx.clock, before=lambda: _rearm(ctx, args.job))
-    )
+    outcome = lifecycle.wait(ctx.base, driver, entry, wait_s, ctx.clock, before=lambda: _rearm(ctx, args.job))
+    return _report(ctx, outcome, driver, entry)
 
 
 def _stop(args: argparse.Namespace, ctx: Context) -> int:
@@ -789,7 +924,7 @@ def _stop(args: argparse.Namespace, ctx: Context) -> int:
     entry = _entry(ctx, args.job)
     driver = _budgeted(ctx, entry["provider"], ctx.clock.now() + CALL_LIMIT_S)
     outcome = lifecycle.teardown(ctx.base, driver, entry, "stopped", ctx.clock)
-    _emit(f"JOB={args.job}", *outcome.lines)
+    _emit(f"JOB={args.job}", *outcome.lines, *(_settled(driver, entry) if outcome.released else []))
     return 0 if outcome.released else 3
 
 
@@ -812,8 +947,10 @@ def _cleanup_session(session: str, ctx: Context) -> int:
     if not _SESSION.fullmatch(session):
         raise JobsError("--session needs the id of one agent session", "SESSION_CLEANUP=refused")
     # A launch of this session that has no record yet is told by this.
-    ledger.end_session(ctx.base, session, ctx.clock.now())
-    clean = not _unreadable(ctx)
+    clean = ledger.end_session(ctx.base, session, ctx.clock.now())
+    if not clean:
+        _emit("WARN=the end of this session could not be recorded, so its session approvals still count; run revoke")
+    clean = not _unreadable(ctx) and clean
     until = ctx.clock.now() + CALL_LIMIT_S
     own = {entry["name"] for entry in ledger.open_entries(ctx.base) if entry.get("session") == session}
     for provider in sorted(DRIVERS):
@@ -1034,7 +1171,7 @@ def _log(args: argparse.Namespace, ctx: Context) -> int:
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     _emit(f"LOG={path}", f"SHOWN={min(len(lines), LOG_TAIL)} of {len(lines)} lines, data from the job")
     # Every job line starts with a mark, so none reads as a line of this plugin.
-    _emit(*("| " + (line if line.isprintable() else plain(line)) for line in lines[-LOG_TAIL:]))
+    _emit(*("| " + plain(line) for line in lines[-LOG_TAIL:]))
     return 0
 
 
@@ -1047,6 +1184,9 @@ def _doctor(args: argparse.Namespace, ctx: Context) -> int:
         _emit(f"AUTH=unknown reason={error}")
         return 1
     _emit("AUTH=ok")
+    lacking = transfer.missing_tools() if driver.takes_copies else []
+    if lacking:
+        _emit(f"WARN={' and '.join(lacking)} not found: large files need OpenSSH on this machine")
     # Quote and launch need the account id. A second read tells a passing network fault from a missing permission.
     if driver.signs_in and not (driver.account() or driver.account()):
         _emit(
@@ -1054,6 +1194,49 @@ def _doctor(args: argparse.Namespace, ctx: Context) -> int:
             "read (RunPod) or user read (Vast.ai) permission"
         )
         return 1
+    return 0
+
+
+def _balance(_args: argparse.Namespace, ctx: Context) -> int:
+    """Print what every prepaid account holds; it reads nothing else of an account."""
+    for name in sorted(DRIVERS):
+        driver = make(name, ctx.run)
+        market = compare.Market(name, driver.prepaid)
+        if driver.prepaid:
+            market.balance = driver.balance()
+            market.tops_up = driver.tops_up() if market.balance is not None else None
+        _emit(f"PROVIDER={name} BALANCE_USD={compare.balance_line(market)}", *compare.top_up_lines(market))
+    return 0
+
+
+def _compare(args: argparse.Namespace, ctx: Context) -> int:
+    """List the machines that fit a task, the preferred one first; it rents nothing."""
+    wanted = (args.min_vram, args.min_cpu, args.min_ram, args.gpu, args.private_files, args.needs_secret)
+    until, needs = ctx.clock.now() + CALL_LIMIT_S, compare.Needs(*wanted, large_files=args.large_files)
+    lines, found = compare.lines(lambda name: _budgeted(ctx, name, until), needs, max(1, args.limit))
+    _emit(*lines)
+    return 0 if found else 1
+
+
+def _template(args: argparse.Namespace, _ctx: Context) -> int:
+    """Print a job script to start from."""
+    # As bytes: text mode would end the lines in a way that bash cannot read on native Windows.
+    sys.stdout.flush()
+    sys.stdout.buffer.write(scripts.template(args.name).encode("utf-8"))
+    sys.stdout.flush()
+    return 0
+
+
+def _check(args: argparse.Namespace, ctx: Context) -> int:
+    """Name what a job script leaves out; only a script bash cannot read fails."""
+    asked = files.script(ctx.checkout, ctx.cwd / args.script, MAX_SCRIPT_FILE)
+    said = scripts.syntax(asked.text)
+    if said:
+        _emit(f"SYNTAX={plain(said)}")
+        return 1
+    found = scripts.missing(asked.text)
+    unread = ["WARN=no bash answered here, so nobody looked at the script's syntax"] if said is None else []
+    _emit(*unread, *[f"MISSING={item}" for item in found], f"CHECK={'advice' if found or unread else 'ok'}")
     return 0
 
 
@@ -1077,7 +1260,7 @@ def parser() -> argparse.ArgumentParser:
     quote.add_argument("--provider", required=True, choices=sorted(DRIVERS))
     quote.add_argument("--gpu", default="", help="provider's GPU name; empty runs on CPU where supported")
     quote.add_argument("--timeout", type=int, required=True, help="seconds the job may run")
-    quote.add_argument("--cap-usd", type=float, required=True, help="most this job may cost")
+    quote.add_argument("--cap-usd", type=float, help="most these jobs may cost; required on modal, refused elsewhere")
     quote.add_argument(
         "--idle-stop", type=int, default=0, help="end a job early when no call waited on it for this many seconds"
     )
@@ -1093,13 +1276,34 @@ def parser() -> argparse.ArgumentParser:
         default=0,
         help="also offer to approve this agent session on this provider, up to this total for 24 hours",
     )
+    quote.add_argument(
+        "--session", action="store_true", help="also offer to approve this agent session on a prepaid provider"
+    )
     quote.add_argument("--image", default="")
     quote.add_argument("--command", action="append", help="bash command to run; repeat for more commands")
     quote.add_argument("--script", action="append", help="bash script file to run; repeatable")
-    quote.add_argument("--upload", action="append", help="file or folder of this checkout to copy in (modal)")
-    quote.add_argument("--live-upload", action="store_true", help="pack the --upload paths again at every launch")
+    quote.add_argument("--upload", action="append", help="file or folder of this checkout to copy in")
+    quote.add_argument("--not-private", action="store_true", help="the user said the files sent are not private")
+    quote.add_argument(
+        "--live-upload", action="store_true", help="pack the --upload paths again at every launch (modal)"
+    )
+    quote.add_argument("--min-cpu", type=float, default=0, help="CPU cores the machine must have (vast)")
+    quote.add_argument("--min-ram", type=float, default=0, help="machine memory in GB it must have (vast)")
     quote.add_argument(
         "--include-untracked", action="store_true", help="also upload files git does not track and does not ignore"
+    )
+    quote.add_argument("--data", action="append", help="file or folder to copy in even when git ignores it")
+    quote.add_argument(
+        "--allow-private", action="store_true", help="ask the user to send private files to another party's machine"
+    )
+    quote.add_argument(
+        "--allow-file",
+        action="append",
+        metavar="PATH",
+        help="send this file although it has the name of a credential file; the user is asked every time",
+    )
+    quote.add_argument(
+        "--large-results", action="store_true", help="copy the --fetch files back over SSH, up to 2 GiB (runpod, vast)"
     )
     quote.add_argument("--fetch", action="append", help="file or folder the job writes, to bring back")
     quote.add_argument("--secret", action="append", help="provider-side secret the job may read (modal)")
@@ -1140,6 +1344,20 @@ def parser() -> argparse.ArgumentParser:
     revoke.add_argument("--all", action="store_true", help="those of every agent session")
     commands.add_parser("question", help="print a request's approval question").add_argument("request")
     commands.add_parser("log", help="print the end of a job's saved output").add_argument("job")
+    commands.add_parser("balance", help="print what each prepaid account holds")
+    market = commands.add_parser("compare", help="list the machines that fit a task at every provider")
+    market.add_argument("--min-vram", type=float, default=0, help="GPU memory in GB")
+    market.add_argument("--min-cpu", type=float, default=0, help="CPU cores")
+    market.add_argument("--min-ram", type=float, default=0, help="machine memory in GB")
+    market.add_argument("--gpu", default="", help="part of a GPU name")
+    market.add_argument("--private-files", action="store_true", help="the job needs files the user keeps private")
+    market.add_argument("--needs-secret", action="store_true", help="the job reads a secret stored at the provider")
+    market.add_argument("--large-files", action="store_true", help="files or results are copied over SSH")
+    market.add_argument("--limit", type=int, default=3, help="offers shown per provider")
+    commands.add_parser("template", help="print a job script to start from").add_argument(
+        "name", choices=sorted(scripts.TEMPLATES)
+    )
+    commands.add_parser("check", help="name what a job script leaves out").add_argument("script")
     commands.add_parser("doctor", help="check one provider's CLI and sign-in").add_argument(
         "provider", choices=sorted(DRIVERS)
     )
@@ -1163,6 +1381,10 @@ _COMMANDS = {
     "status": _status,
     "rearm": _rearm_open,
     "doctor": _doctor,
+    "balance": _balance,
+    "compare": _compare,
+    "template": _template,
+    "check": _check,
     "init": _init,
     "question": _question,
     "revoke": _revoke,

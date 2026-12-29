@@ -75,9 +75,12 @@
 - [OpenCode Rig](https://borda.github.io/AI-Rig/opencode-rig/): 11 workflow skills, tools and role agents for OpenCode as a TypeScript package; not yet published to npm, installed from the repository
 - [colab-session](https://borda.github.io/AI-Rig/colab-session/): 3 skills for Claude Code and Codex covering setup, read-only status, and GPU or TPU runs with approval before allocation and verified release
 - [jobs-runner](https://borda.github.io/AI-Rig/jobs-runner/): 3 skills for Claude Code and Codex that set up, clean up after, and run one bounded job on Modal, RunPod or Vast.ai with a price cap, approval and verified teardown
+  - [what you can do with it](https://borda.github.io/AI-Rig/jobs-runner/showcase/): Practical tasks, the commands behind them, recorded runs
+  - [the life of a job](https://borda.github.io/AI-Rig/jobs-runner/lifecycle/): Every stage from quote to proven removal, what differs at Modal, RunPod and Vast.ai, record states
   - [accounts and keys](https://borda.github.io/AI-Rig/jobs-runner/accounts/): Choosing a provider, creating each account and key
   - [files, secrets and warm machines](https://borda.github.io/AI-Rig/jobs-runner/options-and-files/): Upload, fetch and secret options, several experiments on one machine
-  - [session approval and cost cap](https://borda.github.io/AI-Rig/jobs-runner/approval-and-cost/): One approval for the agent session, what the cap counts
+  - [job scripts](https://borda.github.io/AI-Rig/jobs-runner/job-scripts/): What a script must hold, what is optional, templates
+  - [session approval, balance and cap](https://borda.github.io/AI-Rig/jobs-runner/approval-and-cost/): One approval for the agent session, what limits the spending
   - [teardown and state](https://borda.github.io/AI-Rig/jobs-runner/cleanup-and-state/): How rented machines are removed, where records and results are kept
   - [limits](https://borda.github.io/AI-Rig/jobs-runner/limits/): What the plugin cannot do or cannot guarantee
 

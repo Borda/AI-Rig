@@ -3,19 +3,23 @@
 from __future__ import annotations
 
 import base64
+import contextlib
+import gzip
 import io
 import json
 import os
 import re
 import subprocess
 import sys
+from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
 import pytest
 from _jobs import files, install_hint, ledger
 from _jobs.drivers import base, make, modal, remote, vast
-from _jobs.model import JobsError, Listing, Refused, Resource, Spec
+from _jobs.model import JobsError, Listing, Refused, Resource, Spec, Transfer
 from _jobs.remote import supervisor
 
 _SPEC = Spec("airig-1800000000-abc123", "NVIDIA RTX A4000", 60, "echo hi\n", price_hour=0.2)
@@ -60,7 +64,7 @@ def test_runpod_pod_removes_itself_at_its_deadline() -> None:
 
     argv = seen[0]
     docker_args = argv[argv.index("--docker-args") + 1]
-    program = base64.b64decode(re.search(r"echo (\S+) \|", docker_args).group(1)).decode("utf-8")
+    program = gzip.decompress(base64.b64decode(re.search(r"echo (\S+) \|", docker_args).group(1))).decode("utf-8")
     assert argv[argv.index("--cloud-type") + 1] == "COMMUNITY"
     assert 'until airig_timeout 60 runpodctl remove pod "$RUNPOD_POD_ID"' in program
     assert "1800000000" in program
@@ -119,12 +123,22 @@ def test_install_command_never_pipes_into_a_shell(platform: str, provider: str) 
     assert "curl" not in command
 
 
-def test_runpod_capacity_refusal_names_cause_without_start_command() -> None:
+@pytest.mark.parametrize(
+    "words",
+    [
+        pytest.param("There are no longer any instances available", id="none-left"),
+        pytest.param(
+            "This machine does not have the resources to deploy your pod. Please try a different machine",
+            id="machine-full",
+        ),
+    ],
+)
+def test_runpod_capacity_refusal_names_cause_without_start_command(words: str) -> None:
     """A refused create says it was capacity, in a message a person can read."""
-    reply = '{"error":"failed to create pod: There are no longer any instances available"}'
+    reply = json.dumps({"error": f"failed to create pod: {words}", "code": "bad_request", "status": 400})
     driver = make("runpod", _reply("", status=1, err=reply))
 
-    with pytest.raises(JobsError) as error:
+    with pytest.raises(Refused) as error:
         driver.create(Spec("airig-1800000000-abc123", "gpu", 60, "echo " + "x" * 500))
 
     assert "CAUSE=capacity" in error.value.lines
@@ -490,6 +504,7 @@ def test_vast_names_machine_without_container(output: str, never: bool, started:
 
 
 _PULL_FAILED = "error creating container: Error response from daemon: lookup registry-1.docker.io: server misbehaving"
+_IMAGE_REFUSED = "IMAGE_AUTH_ERROR:unauthorized to use image runpod/x:0.0.0"
 _DAEMON_FAILED = "Error response from daemon: lookup registry-1.docker.io: server misbehaving"
 
 
@@ -535,6 +550,7 @@ _DAEMON_FAILED = "Error response from daemon: lookup registry-1.docker.io: serve
             id="has-output",
         ),
         pytest.param([("system", "create container runpod/x")], False, False, id="still-trying"),
+        pytest.param([("system", _IMAGE_REFUSED)], True, False, id="image-refused"),
         pytest.param([], False, False, id="no-lines"),
     ],
 )
@@ -547,7 +563,93 @@ def test_runpod_names_pod_without_container(lines: list, never: bool, started: b
     assert driver.never_started(logs) is never
     assert driver.started(logs) is started
     printed = "".join(f"{text}\n" for who, text in lines if who == "container")
-    assert "server misbehaving" in logs if never else logs == printed
+    assert "runpod has not started the container" in logs if never else logs == printed
+
+
+@pytest.mark.parametrize(
+    ("who", "text", "refused"),
+    [
+        pytest.param("system", _IMAGE_REFUSED, True, id="not-allowed"),
+        pytest.param("system", "error creating container: manifest unknown", True, id="no-such-tag"),
+        pytest.param("system", _PULL_FAILED, False, id="passing-network-fault"),
+        pytest.param("container", _IMAGE_REFUSED, False, id="printed-by-job"),
+    ],
+)
+def test_runpod_tells_unobtainable_image_from_passing_fault(who: str, text: str, refused: bool) -> None:
+    """Only the host's own word that the image cannot be had ends the wait; a network fault may pass."""
+    driver = make("runpod", _reply(json.dumps({"source": who, "line": text})))
+
+    assert driver.refused_image(driver.logs("pod1")) is refused
+
+
+@pytest.mark.parametrize(
+    ("row", "price", "tier"),
+    [
+        pytest.param({"communityCloud": True, "communityPricePerHr": 0.3}, 0.3, "community cloud", id="community"),
+        pytest.param({"communityCloud": False, "communityPricePerHr": None}, 0.7, "secure cloud", id="secure-only"),
+    ],
+)
+def test_runpod_prices_and_rents_in_same_cloud(row: dict, price: float, tier: str) -> None:
+    """A card the community cloud lacks is priced in the secure one, and the pod is asked for where it was priced."""
+    listed = [{"gpuId": "g", "secureCloud": True, "securePricePerHr": 0.7, **row}]
+    asked: list[list[str]] = []
+
+    def run(argv, timeout, env):
+        asked.append(list(argv))
+        return 0, json.dumps(listed if "gpu" in argv else {"id": "pod1"}), ""
+
+    driver = make("runpod", run)
+
+    assert (driver.price("g"), driver.tier) == (price, tier)
+    driver.create(Spec(_SPEC.name, "g", 60, "echo hi\n", price_hour=price, tier=driver.tier))
+    assert asked[-1][asked[-1].index("--cloud-type") + 1] == tier.split()[0].upper()
+
+
+@pytest.mark.parametrize("gpu", ["RTX-PRO-6000", "B300", "A10", "A100-40GB"])
+def test_modal_quotes_documented_card(gpu: str) -> None:
+    """A card Modal documents has a price here too."""
+    rates = {"cpu_hour_cost": 1, "mem_gib_hour_cost": 1, modal.GPUS[gpu]: 2}
+
+    assert make("modal", _reply(json.dumps(rates))).price(gpu) == 12
+
+
+def test_unknown_modal_card_is_not_called_absent() -> None:
+    """The plugin's own list can lag behind Modal's, and the refusal says whose list it is."""
+    with pytest.raises(JobsError, match="this plugin knows no modal GPU"):
+        make("modal", _reply("{}")).price("Z9")
+
+
+@pytest.mark.parametrize(
+    ("reply", "balance", "tops_up"),
+    [
+        pytest.param({"credit": 4.5, "balance": 0, "autobill_threshold": None}, 4.5, False, id="credit-only"),
+        pytest.param({"credit": 4.5, "autobill_threshold": 5}, 4.5, True, id="charged-again"),
+        pytest.param({"credit": "4.5"}, None, None, id="text"),
+        pytest.param({"credit": 4.5, "autobill_amount": "25.0"}, 4.5, None, id="amount-as-text"),
+        pytest.param([], None, None, id="wrong-shape"),
+    ],
+)
+def test_vast_account_says_credit_and_top_up(reply: object, balance: float | None, tops_up: bool) -> None:
+    """The credit is a limit only while nothing charges the user again."""
+    driver = make("vast", _reply(json.dumps(reply)))
+
+    assert (driver.balance(), driver.tops_up()) == (balance, tops_up)
+
+
+def test_vast_rents_what_was_compared() -> None:
+    """The sizes a machine was chosen by bind every later search, not only the comparison."""
+    asked: list[str] = []
+
+    def run(argv: Sequence[str], _timeout: float, _env: object) -> tuple[int, str, str]:
+        asked.append(" ".join(argv))
+        return 0, json.dumps([{"id": 1, "dph_total": 0.4}]), ""
+
+    driver = replace(make("vast", run), min_cpu=16, min_ram=64)
+    driver.price("RTX_4090")
+    driver.launch_price("RTX_4090")
+
+    assert len(asked) == 2
+    assert all("cpu_cores_effective>=16 cpu_ram>=64" in line for line in asked)
 
 
 def test_host_words_about_missing_container_are_masked(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -970,3 +1072,142 @@ def test_unpinned_modal_recovery_command_drops_shell_token(monkeypatch: pytest.M
     assert command != plain
     assert "MODAL_TOKEN_ID" in command
     assert "ak-1" not in command
+
+
+def test_runpod_copied_job_gets_reachable_pod() -> None:
+    """Files copied over SSH need a public port, which only the secure cloud promises, and room on the disk."""
+    calls = []
+
+    def run(argv, timeout, env):
+        calls.append(list(argv))
+        row = {"gpuId": "g", "communityCloud": True, "communityPricePerHr": 0.2}
+        row.update(secureCloud=True, securePricePerHr=0.4)
+        return 0, json.dumps([row] if argv[1] == "gpu" else {"id": "p1"}), ""
+
+    driver = replace(make("runpod", run), direct=True, room_gb=45)
+    way = Transfer("ssh-ed25519 " + "A" * 68)
+
+    price = driver.price("g")
+    driver.create(replace(_SPEC, tier=driver.tier, transfer=way, disk_gb=45))
+
+    created = calls[-1]
+    assert (price, driver.tier) == (0.4, "secure cloud")
+    assert created[created.index("--cloud-type") + 1] == "SECURE"
+    assert created[created.index("--ports") + 1] == "22/tcp"
+    assert created[created.index("--container-disk-in-gb") + 1] == "45"
+    # RunPod's own server would let every key of the account in.
+    assert "--ssh=false" in created
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [
+        pytest.param({"ssh": {"ip": "203.0.113.7", "port": 40022}}, ("203.0.113.7", 40022), id="mapped"),
+        pytest.param({"ssh": {"error": "not ready"}}, None, id="not-yet"),
+        pytest.param([], None, id="odd"),
+    ],
+)
+def test_runpod_endpoint_is_known_once_mapped(reply: object, expected: tuple[str, int] | None) -> None:
+    """Until a port is mapped there is no address, whatever the reply says instead."""
+    assert make("runpod", _reply(json.dumps(reply))).endpoint("p1") == expected
+
+
+@pytest.mark.parametrize(
+    ("ports", "expected"),
+    [
+        pytest.param({"22/tcp": [{"HostPort": "41234"}]}, ("203.0.113.7", 41234), id="mapped"),
+        pytest.param({}, None, id="not-yet"),
+        pytest.param(None, None, id="no-ports"),
+    ],
+)
+def test_vast_endpoint_is_known_once_mapped(ports: object, expected: tuple[str, int] | None) -> None:
+    """The host's own port for the machine's SSH port counts, not the proxy Vast.ai also names."""
+    row = {"id": 7, "public_ipaddr": "203.0.113.7\n", "ssh_host": "ssh4.vast.ai", "ssh_port": 10001, "ports": ports}
+
+    assert make("vast", _reply(json.dumps([{"id": 8}, row]))).endpoint("7") == expected
+
+
+def test_vast_copied_job_asks_for_open_port_and_priced_traffic() -> None:
+    """Quote, launch check and create all look at machines that can be reached, at the traffic price shown."""
+    calls = []
+
+    def run(argv, timeout, env):
+        calls.append(list(argv))
+        return 0, json.dumps([{"id": 5, "dph_total": 0.1}] if "search" in argv else {"new_contract": 9}), ""
+
+    driver = replace(make("vast", run), direct=True, room_gb=45)
+
+    driver.price("RTX_3060")
+    driver.create(replace(_SPEC, gpu="RTX_3060", transfer=Transfer("ssh-ed25519 " + "A" * 68), disk_gb=45))
+
+    searches = [call for call in calls if "search" in call]
+    assert len(searches) == 2
+    for call in searches:
+        query = call[call.index("offers") + 1]
+        assert "direct_port_count>=1" in query
+        assert "inet_up_cost<=0.03 inet_down_cost<=0.03" in query
+        assert call[call.index("--storage") + 1] == "45"
+    created = calls[-1]
+    assert created[created.index("--env") + 1] == "-p 22:22"
+    assert created[created.index("--disk") + 1] == "45"
+    assert "0.03 USD per GB" in driver.price_note
+    assert make("vast", run).price_note == ""
+
+
+def test_vast_offers_fit_default_image() -> None:
+    """Every offer has a driver and a card that the default image can use, in a quote and in a comparison."""
+    asked = []
+
+    def run(argv: Sequence[str], *_args: object, **_kw: object) -> tuple[int, str, str]:
+        asked.append(" ".join(argv))
+        return 0, "[]", ""
+
+    driver = make("vast", run)
+    with contextlib.suppress(JobsError):
+        driver.price("RTX_5090")
+    driver.compared(12, 0, 0)
+
+    assert len(asked) == 2
+    assert all("cuda_vers>=12.8" in call and "compute_cap>=750" in call for call in asked)
+    assert "cuda12.8" in driver.default_image
+
+
+@pytest.mark.parametrize(
+    ("reply", "workspace"),
+    [
+        pytest.param([{"name": "main", "workspace": "team", "active": True}], "team", id="active"),
+        pytest.param(
+            [{"name": "a", "workspace": "x", "active": True}, {"name": "main", "workspace": "y"}], "y", id="pinned"
+        ),
+        pytest.param([{"name": "b", "workspace": "x", "active": True}], "", id="profile-gone"),
+        pytest.param({"error": "no"}, "", id="other-shape"),
+    ],
+)
+def test_modal_account_is_workspace_of_profile(reply: object, workspace: str) -> None:
+    """A profile whose token was replaced lists another workspace under the same name."""
+    driver = replace(make("modal", _reply(json.dumps(reply))), pinned={"MODAL_PROFILE": "main"})
+
+    assert driver.account() == workspace
+
+
+def test_vast_asks_before_every_offer() -> None:
+    """The approval can end between two offers, and the next one is then not taken."""
+    offers = json.dumps([{"id": 1, "dph_total": 0.05}, {"id": 2, "dph_total": 0.06}])
+    tried: list[str] = []
+
+    def run(argv: Sequence[str], _timeout: float, _env: object) -> tuple[int, str, str]:
+        words = list(argv[argv.index("vastai") + 1 :])
+        if words[:2] == ["search", "offers"]:
+            return 0, offers, ""
+        tried.append(words[2])
+        return 0, "", '{"error": true, "msg": "error 404/3603: no_such_ask"}'
+
+    def go_ahead() -> None:
+        if tried:
+            raise Refused("the approval ended", "REFUSED=session-ended")
+
+    driver = replace(make("vast", run), go_ahead=go_ahead)
+    with pytest.raises(Refused, match="approval ended"):
+        driver.create(Spec("airig-1800000000-abc123", "RTX_4090", 60, "true", price_hour=0.07))
+
+    assert tried == ["1"]

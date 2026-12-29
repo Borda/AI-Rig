@@ -18,7 +18,7 @@ from typing import Any, ClassVar
 from .. import ledger
 from .._path_executable import find_on_path, program_command, run_bounded
 from ..masking import mask
-from ..model import JobsError, Listing, Resource, Spec, has_started, plain
+from ..model import JobsError, Listing, Offer, Resource, Spec, has_started, plain
 
 #: Runs one command line and returns (exit status, stdout, stderr). Tests replace it with a scripted provider.
 Runner = Callable[[Sequence[str], float, Mapping[str, str]], tuple[int, str, str]]
@@ -82,6 +82,10 @@ class NoContainer(str):
     A type of its own: a job that prints the same words returns plain text, so its output is never taken for the
     provider's word.
     """
+
+
+class ImageRefused(NoContainer):
+    """The provider's word that it cannot get the image at all, so waiting longer brings no container."""
 
 
 def one_line(reply: str) -> str:
@@ -163,8 +167,16 @@ class Driver:
     #: Whether a job may carry local files, and whether it may name provider-side secrets.
     takes_upload = False
     takes_secrets = False
+    #: Whether files too large for a launch can be copied to the machine over SSH.
+    takes_copies = False
     #: Whether a further command can be handed to a running machine without a way in that others could use.
     takes_warm = False
+    #: Whether the account is paid in advance: its balance then ends the spending, and no worst case is worked out.
+    prepaid = False
+    #: The kind of machine the price read last is for, where one card has several; named in the question.
+    tier = ""
+    #: Whether its machines can be chosen by CPU cores and memory.
+    states_sizes = False
     #: Whether the provider's CLI names the signed-in account, so a quote and a launch can be bound to one.
     signs_in = False
     #: The environment variables this provider's scope may name. A record read from disk is never allowed to set any
@@ -181,8 +193,17 @@ class Driver:
     #: The caller's clock and the moment its provider calls must be over by; None sets no limit.
     now: Callable[[], float] | None = None
     until: float | None = None
+    #: Asked right before each create, and raises when the job may no longer start.
+    go_ahead: Callable[[], None] = lambda: None
     #: Longest any one call may take whatever its own limit says; a teardown sets it so all its calls fit.
     cap: float | None = None
+    #: Set for a job whose files are copied over SSH: only machines that can be reached from outside are priced and
+    #: rented. ``room_gb`` is the disk it needs; 0 rents ``disk_gb``.
+    direct: bool = False
+    room_gb: int = 0
+    #: Least CPU cores and memory in GB of the machine; only a provider that ``states_sizes`` can keep to them.
+    min_cpu: float = 0
+    min_ram: float = 0
     #: What the question must say about where the job will be looked for; ``scope`` sets it, so read it after that call.
     #: A field, so that a copy of the driver keeps it.
     scope_note: str = ""
@@ -206,6 +227,26 @@ class Driver:
         """
         return ""
 
+    def balance(self) -> float | None:
+        """Return the prepaid balance in USD, or None when the provider has none or does not say."""
+        return None
+
+    def tops_up(self) -> bool | None:
+        """Say whether the account may be charged by itself when it runs low, None when the provider does not say."""
+        return None
+
+    def offers(self) -> list[Offer]:
+        """Return one line per GPU this provider rents, with the name a quote takes; it rents nothing."""
+        raise NotImplementedError
+
+    def compared(self, min_vram_gb: float, min_cpu: float, min_ram_gb: float) -> list[Offer]:
+        """Return the offers a comparison judges; a marketplace asks for the sizes, the others list all they have."""
+        return self.offers()
+
+    def refused_image(self, logs: str) -> bool:
+        """Say whether what ``logs`` returned is the provider's word that it can never get the job's image."""
+        return isinstance(logs, ImageRefused)
+
     def never_started(self, logs: str) -> bool:
         """Say whether what ``logs`` returned is the provider's word that the job's container never came up."""
         return isinstance(logs, NoContainer)
@@ -216,6 +257,9 @@ class Driver:
 
     def validate(self, image: str, scripts: list[str]) -> None:
         """Refuse at quote time what this provider could never launch."""
+
+    def check_size(self, spec: Spec) -> None:
+        """Refuse at quote time a job whose script and files are more than a launch can carry."""
 
     def bounded(self, timeout: float) -> float:
         """Return the timeout one call may use, so that all of them together end before the caller is killed."""
@@ -294,7 +338,7 @@ class Driver:
 
     def too_late(self, spec: Spec) -> bool:
         """Say whether a create asked for now would leave the job less than its run time before its deadline."""
-        return self.now is not None and spec.deadline - self.now() < spec.timeout_s
+        return self.now is not None and spec.deadline - self.now() < spec.needed_s
 
     def verify(self, resource_id: str, spec: Spec) -> list[str]:
         """Refuse a resource just created whose terms differ from the approved ones; it is then torn down.
@@ -306,6 +350,10 @@ class Driver:
 
     def logs(self, resource_id: str) -> str:
         """Return the job's output so far, or a ``NoContainer`` while the provider says there is no container."""
+        raise NotImplementedError
+
+    def endpoint(self, resource_id: str) -> tuple[str, int] | None:
+        """Return the public address and port that lead to the machine's SSH port, or None while it has none."""
         raise NotImplementedError
 
     def container(self, resource_id: str) -> str:

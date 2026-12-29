@@ -1,0 +1,218 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 1402" width="960" height="1402" role="img" aria-labelledby="t d"><title id="t">jobs-runner: the life of a job and its machine</title><desc id="d">Eight stages from the quote to the proof that the machine is gone, the same at every provider, with what differs at Modal, RunPod and Vast.ai beside each stage, when a machine bills, and what ends it when your computer is off.</desc>
+<style>
+text{font-family:Inter, "SF Pro Text", -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.fi{opacity:1}}
+text.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;font-weight:600}
+.fi{animation:none;opacity:1}
+.fi>*{animation:in .38s ease-out both;animation-delay:calc(var(--d,0s) + .44s)}
+.fi>.k-line{animation:ink .48s linear both,in .01s linear both;animation-delay:var(--d,0s)}
+.fi>.k-face{animation:in .38s cubic-bezier(.65,0,.35,1) both;animation-delay:calc(var(--d,0s) + .36s)}
+.lab{animation:in .38s ease-out both;animation-delay:var(--w,0s)}
+.dash{stroke-width:1.6px!important;animation:in .48s linear both;animation-delay:var(--w,0s)}
+@keyframes in{from{opacity:0}to{opacity:1}}
+@keyframes ink{0%{stroke-dasharray:1;stroke-dashoffset:1;fill-opacity:0}60%{fill-opacity:0}99%{stroke-dasharray:1;stroke-dashoffset:0}100%{stroke-dasharray:none;fill-opacity:1}}
+@keyframes wire{0%{stroke-dasharray:1;stroke-dashoffset:1;opacity:0}1%{opacity:1}99%{stroke-dasharray:1;stroke-dashoffset:0}100%{stroke-dasharray:none}}
+.w-bypass{stroke-width:1.6px;animation:wire .48s linear both,head-bypass .48s linear both;animation-delay:var(--w,0s)}
+@keyframes head-bypass{0%,92%{marker-end:none}93%,100%{marker-end:url(#ar-bypass)}}
+.w-flow{stroke-width:1.6px;animation:wire .48s linear both,head-flow .48s linear both;animation-delay:var(--w,0s)}
+@keyframes head-flow{0%,92%{marker-end:none}93%,100%{marker-end:url(#ar-flow)}}
+.w-ok{stroke-width:1.6px;animation:wire .48s linear both,head-ok .48s linear both;animation-delay:var(--w,0s)}
+@keyframes head-ok{0%,92%{marker-end:none}93%,100%{marker-end:url(#ar-ok)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.pkt{display:none}}
+</style><defs><pattern id="grid" width="26" height="26" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.1" fill="#dde0f4"/></pattern>
+<marker id="ar-flow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1,1 L 9,5 L 1,9 z" fill="#5b66b3"/></marker>
+<marker id="ar-loop" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1,1 L 9,5 L 1,9 z" fill="#7a5ae0"/></marker>
+<marker id="ar-bypass" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1,1 L 9,5 L 1,9 z" fill="#d6284a"/></marker>
+<marker id="ar-ok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1,1 L 9,5 L 1,9 z" fill="#2f9e73"/></marker>
+<g id="gate"><path d="M 0,9 L 6,18.4 L 18,18.4 L 24,9 L 24,13.6 L 18,22.9 L 6,22.9 L 0,13.6 Z" fill="#f2cb75" stroke="#e0a010" stroke-width="1.2" stroke-linejoin="round"/><polygon points="24,9 18,17.1 6,17.1 0,9 6,0.9 18,0.9" fill="#fff0c9" stroke="#e0a010" stroke-width="1.2" stroke-linejoin="round"/><path d="M 8.2,9 l2.6,2.4 l5,-4.8" fill="none" stroke="#e0a010" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
+</defs>
+<rect width="960" height="1402" fill="#f8f9ff"/>
+<rect width="960" height="1402" fill="url(#grid)"/>
+<text x="40" y="56" font-size="28" fill="#1c2150" font-weight="700">jobs-runner: the life of a job</text>
+<text x="40" y="82" font-size="13.5" fill="#6b72a8">Eight stages, the same at every provider; beside each one, what differs at Modal, RunPod and Vast.ai</text>
+<line x1="40" y1="113" x2="64" y2="113" stroke="#5b66b3" stroke-width="2.2"/>
+<text x="72" y="116" font-size="10.5" fill="#454d87">flow</text>
+<rect x="120" y="106" width="8" height="14" fill="#e0a010"/>
+<text x="136" y="116" font-size="10.5" fill="#454d87">the machine can bill</text>
+<rect x="262" y="106" width="24" height="14" fill="#fff" stroke="#1c2150" stroke-width=".85"/>
+<text x="294" y="116" font-size="10.5" fill="#454d87">what a provider does its own way</text>
+<rect x="480" y="106" width="24" height="14" fill="#fee6e2" stroke="#d6284a" stroke-width="1.2" stroke-dasharray="6 4"/>
+<text x="512" y="116" font-size="10.5" fill="#454d87">failure path</text>
+<text x="40" y="142" font-size="11.5" fill="#145e55" font-weight="700">Whatever ends a job, its machine is removed, and RELEASE=verified is said only on proof.</text>
+<text x="64" y="182" font-size="11" fill="#1c2150" font-weight="700" letter-spacing="1.2">STAGE</text>
+<text x="420.7" y="182" font-size="14" fill="#1c2150" font-weight="700" text-anchor="middle">Modal</text>
+<text x="622" y="182" font-size="14" fill="#1c2150" font-weight="700" text-anchor="middle">RunPod</text>
+<text x="823.3" y="182" font-size="14" fill="#1c2150" font-weight="700" text-anchor="middle">Vast.ai</text>
+<rect class="lab" style="--w:.6s" x="40" y="444" width="8" height="596" fill="#e0a010"/>
+<text class="lab" style="--w:.6s" transform="translate(34 742) rotate(-90)" font-size="10.5" font-weight="700" fill="#a86f00" text-anchor="middle">CAN BILL</text>
+<circle class="pkt" r="4" fill="#5b66b3" opacity="0"><set attributeName="opacity" to="1" begin="2.6s"/><animateMotion dur="9s" begin="2.6s" repeatCount="indefinite" path="M 182,296 L 182,1064"/></circle>
+<g class="fi" style="--d:0.10s">
+<polygon class="k-face" points="300,196 304,200 304,300 300,296" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/>
+<polygon class="k-face" points="64,296 300,296 304,300 68,300" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/>
+<rect class="k-line" pathLength="1" x="64" y="196" width="236" height="100" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="64" y="197" width="5.5" height="98" fill="#e0a010"/>
+<text class="mono" x="80" y="216" fill="#a86f00">HERE · NOTHING RENTED</text>
+<text x="80" y="235" font-size="14" fill="#1c2150" font-weight="700">Quote, then your approval</text>
+<text x="80" y="254" font-size="12" fill="#363d75">price, files and every command</text>
+<text x="80" y="270" font-size="12" fill="#363d75">declined: it ends here</text>
+<rect x="324.0" y="196" width="193.3" height="100" fill="#fff" stroke="#1c2150" stroke-width=".85"/>
+<text x="336" y="242" font-size="12" fill="#363d75">billed <tspan font-weight="700" fill="#1c2150">afterwards</tspan></text>
+<text x="336" y="258" font-size="12" fill="#363d75">needs a cap: <tspan font-weight="700" fill="#1c2150">--cap-usd</tspan></text>
+<rect x="525.3" y="196" width="394.7" height="100" fill="#fff" stroke="#1c2150" stroke-width=".85"/>
+<text x="537.3" y="242" font-size="12" fill="#363d75">paid <tspan font-weight="700" fill="#1c2150">in advance</tspan>: your balance is the limit</text>
+<text x="537.3" y="258" font-size="12" fill="#363d75">while automatic top-up is off</text>
+</g>
+<g class="fi" style="--d:0.35s">
+<polygon class="k-face" points="300,320 304,324 304,424 300,420" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/>
+<polygon class="k-face" points="64,420 300,420 304,424 68,424" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/>
+<rect class="k-line" pathLength="1" x="64" y="320" width="236" height="100" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="64" y="321" width="5.5" height="98" fill="#6670b8"/>
+<text class="mono" x="80" y="340" fill="#4b559f">HERE · creating</text>
+<text x="80" y="359" font-size="14" fill="#1c2150" font-weight="700">Gate, record, watchdog</text>
+<text x="80" y="378" font-size="12" fill="#363d75">expired machines go first</text>
+<text x="80" y="394" font-size="12" fill="#363d75">one step fails: nothing rented</text>
+<rect x="324.0" y="320" width="596.0" height="100" fill="#fff" stroke="#1c2150" stroke-width=".85"/>
+<text x="336" y="358" font-size="12" fill="#363d75">The same at every provider.</text>
+<text x="336" y="374" font-size="12" fill="#363d75">The name <tspan font-weight="700" fill="#1c2150">airig-&lt;deadline&gt;-&lt;random&gt;</tspan> is written down here before the provider is asked,</text>
+<text x="336" y="390" font-size="12" fill="#363d75">and a detached <tspan font-weight="700" fill="#1c2150">watchdog</tspan> on this computer is up before anything is rented.</text>
+</g>
+<g class="fi" style="--d:0.60s">
+<polygon class="k-face" points="300,444 304,448 304,548 300,544" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/>
+<polygon class="k-face" points="64,544 300,544 304,548 68,548" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/>
+<rect class="k-line" pathLength="1" x="64" y="444" width="236" height="100" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="64" y="445" width="5.5" height="98" fill="#6670b8"/>
+<text class="mono" x="80" y="464" fill="#4b559f">PROVIDER · running</text>
+<text x="80" y="483" font-size="14" fill="#1c2150" font-weight="700">The machine is rented</text>
+<text x="80" y="502" font-size="12" fill="#363d75">up to 10 min to start</text>
+<text x="80" y="518" font-size="12" fill="#363d75">refused: nothing rented</text>
+<rect x="324.0" y="444" width="193.3" height="100" fill="#fff" stroke="#1c2150" stroke-width=".85"/>
+<text x="336" y="490" font-size="12" fill="#363d75">a detached app with</text>
+<text x="336" y="506" font-size="12" fill="#363d75">one <tspan font-weight="700" fill="#1c2150">Function</tspan></text>
+<rect x="525.3" y="444" width="193.3" height="100" fill="#fff" stroke="#1c2150" stroke-width=".85"/>
+<text x="537.3" y="482" font-size="12" fill="#363d75">one <tspan font-weight="700" fill="#1c2150">pod</tspan>, runpod/* image</text>
+<text x="537.3" y="498" font-size="12" fill="#363d75">a higher rate than</text>
+<text x="537.3" y="514" font-size="12" fill="#363d75">approved: removed</text>
+<rect x="726.7" y="444" width="193.3" height="100" fill="#fff" stroke="#1c2150" stroke-width=".85"/>
+<text x="738.7" y="482" font-size="12" fill="#363d75">one <tspan font-weight="700" fill="#1c2150">instance</tspan>: the</text>
+<text x="738.7" y="498" font-size="12" fill="#363d75">cheapest offer still free</text>
+<text x="738.7" y="514" font-size="12" fill="#363d75">within the approved price</text>
+</g>
+<g class="fi" style="--d:0.85s">
+<polygon class="k-face" points="300,568 304,572 304,672 300,668" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/>
+<polygon class="k-face" points="64,668 300,668 304,672 68,672" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/>
+<rect class="k-line" pathLength="1" x="64" y="568" width="236" height="100" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="64" y="569" width="5.5" height="98" fill="#6670b8"/>
+<text class="mono" x="80" y="588" fill="#4b559f">MACHINE</text>
+<text x="80" y="607" font-size="14" fill="#1c2150" font-weight="700">Your files arrive</text>
+<text x="80" y="626" font-size="12" fill="#363d75">into a new, empty folder</text>
+<text x="80" y="642" font-size="12" fill="#363d75">not whole: no job starts</text>
+<rect x="324.0" y="568" width="193.3" height="100" fill="#fff" stroke="#1c2150" stroke-width=".85"/>
+<text x="336" y="614" font-size="12" fill="#363d75">sent along with the call</text>
+<text x="336" y="630" font-size="12" fill="#363d75">up to <tspan font-weight="700" fill="#1c2150">20 MiB</tspan></text>
+<rect x="525.3" y="568" width="394.7" height="100" fill="#fff" stroke="#1c2150" stroke-width=".85"/>
+<text x="537.3" y="606" font-size="12" fill="#363d75">about 15 KB packed: <tspan font-weight="700" fill="#1c2150">inside the start command</tspan></text>
+<text x="537.3" y="622" font-size="12" fill="#363d75">more, up to 2 GiB: <tspan font-weight="700" fill="#1c2150">over SSH</tspan>, through one open port</text>
+<text x="537.3" y="638" font-size="12" fill="#363d75">that takes this job's key only</text>
+</g>
+<g class="fi" style="--d:1.10s">
+<polygon class="k-face" points="300,692 304,696 304,796 300,792" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/>
+<polygon class="k-face" points="64,792 300,792 304,796 68,796" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/>
+<rect class="k-line" pathLength="1" x="64" y="692" width="236" height="100" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="64" y="693" width="5.5" height="98" fill="#6670b8"/>
+<text class="mono" x="80" y="712" fill="#4b559f">MACHINE</text>
+<text x="80" y="731" font-size="14" fill="#1c2150" font-weight="700">Your command runs</text>
+<text x="80" y="750" font-size="12" fill="#363d75">time limit, output redacted</text>
+<text x="80" y="766" font-size="12" fill="#363d75">wait follows it from here</text>
+<rect x="324.0" y="692" width="193.3" height="100" fill="#fff" stroke="#1c2150" stroke-width=".85"/>
+<text x="336" y="730" font-size="12" fill="#363d75">then the Function ends</text>
+<text x="336" y="746" font-size="12" fill="#363d75"><tspan font-weight="700" fill="#1c2150">--keep-warm</tspan>: it waits for</text>
+<text x="336" y="762" font-size="12" fill="#363d75">a further experiment</text>
+<rect x="525.3" y="692" width="394.7" height="100" fill="#fff" stroke="#1c2150" stroke-width=".85"/>
+<text x="537.3" y="738" font-size="12" fill="#363d75">then the machine <tspan font-weight="700" fill="#1c2150">stays and bills</tspan> until it is removed</text>
+<text x="537.3" y="754" font-size="12" fill="#363d75">several experiments: put them into one script</text>
+</g>
+<g class="fi" style="--d:1.35s">
+<polygon class="k-face" points="300,816 304,820 304,920 300,916" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/>
+<polygon class="k-face" points="64,916 300,916 304,920 68,920" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/>
+<rect class="k-line" pathLength="1" x="64" y="816" width="236" height="100" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="64" y="817" width="5.5" height="98" fill="#6670b8"/>
+<text class="mono" x="80" y="836" fill="#4b559f">MACHINE TO HERE</text>
+<text x="80" y="855" font-size="14" fill="#1c2150" font-weight="700">Results come back</text>
+<text x="80" y="874" font-size="12" fill="#363d75">only the --fetch paths</text>
+<text x="80" y="890" font-size="12" fill="#363d75">checked against a digest</text>
+<rect x="324.0" y="816" width="193.3" height="100" fill="#fff" stroke="#1c2150" stroke-width=".85"/>
+<text x="336" y="862" font-size="12" fill="#363d75">in the job's output</text>
+<text x="336" y="878" font-size="12" fill="#363d75">up to <tspan font-weight="700" fill="#1c2150">1 MiB</tspan> gzipped</text>
+<rect x="525.3" y="816" width="193.3" height="100" fill="#fff" stroke="#1c2150" stroke-width=".85"/>
+<text x="537.3" y="862" font-size="12" fill="#363d75">in the output: <tspan font-weight="700" fill="#1c2150">1 MiB</tspan></text>
+<text x="537.3" y="878" font-size="12" fill="#363d75">over SSH: <tspan font-weight="700" fill="#1c2150">2 GiB</tspan></text>
+<rect x="726.7" y="816" width="193.3" height="100" fill="#fff" stroke="#1c2150" stroke-width=".85"/>
+<text x="738.7" y="862" font-size="12" fill="#363d75">in the output: <tspan font-weight="700" fill="#1c2150">384 KiB</tspan></text>
+<text x="738.7" y="878" font-size="12" fill="#363d75">over SSH: <tspan font-weight="700" fill="#1c2150">2 GiB</tspan></text>
+</g>
+<g class="fi" style="--d:1.60s">
+<polygon class="k-face" points="300,940 304,944 304,1044 300,1040" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/>
+<polygon class="k-face" points="64,1040 300,1040 304,1044 68,1044" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/>
+<rect class="k-line" pathLength="1" x="64" y="940" width="236" height="100" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="64" y="941" width="5.5" height="98" fill="#6670b8"/>
+<text class="mono" x="80" y="960" fill="#4b559f">EVERY EXIT · stopping</text>
+<text x="80" y="979" font-size="14" fill="#1c2150" font-weight="700">Removed from here</text>
+<text x="80" y="998" font-size="12" fill="#363d75">by wait or the watchdog</text>
+<text x="80" y="1014" font-size="12" fill="#363d75">a deadline waits for no copy</text>
+<rect x="324.0" y="940" width="193.3" height="100" fill="#fff" stroke="#1c2150" stroke-width=".85"/>
+<text x="336" y="978" font-size="12" fill="#363d75"><tspan font-weight="700" fill="#1c2150">app stop</tspan></text>
+<text x="336" y="994" font-size="12" fill="#363d75">a finished app stays</text>
+<text x="336" y="1010" font-size="12" fill="#363d75">listed until then</text>
+<rect x="525.3" y="940" width="193.3" height="100" fill="#fff" stroke="#1c2150" stroke-width=".85"/>
+<text x="537.3" y="978" font-size="12" fill="#363d75"><tspan font-weight="700" fill="#1c2150">pod delete</tspan></text>
+<text x="537.3" y="994" font-size="12" fill="#363d75">a stopped pod would</text>
+<text x="537.3" y="1010" font-size="12" fill="#363d75">still bill its disk</text>
+<rect x="726.7" y="940" width="193.3" height="100" fill="#fff" stroke="#1c2150" stroke-width=".85"/>
+<text x="738.7" y="978" font-size="12" fill="#363d75"><tspan font-weight="700" fill="#1c2150">destroy instance</tspan></text>
+<text x="738.7" y="994" font-size="12" fill="#363d75">a stopped one would</text>
+<text x="738.7" y="1010" font-size="12" fill="#363d75">still bill its disk</text>
+</g>
+<g class="fi" style="--d:1.85s">
+<polygon class="k-face" points="300,1064 304,1068 304,1168 300,1164" fill="#c8ccf2" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/>
+<polygon class="k-face" points="64,1164 300,1164 304,1168 68,1168" fill="#dde0f4" stroke="#1c2150" stroke-width=".85" stroke-linejoin="round"/>
+<rect class="k-line" pathLength="1" x="64" y="1064" width="236" height="100" fill="#fff" stroke="#1c2150" stroke-width="1.45"/>
+<rect x="64" y="1065" width="5.5" height="98" fill="#2f9e73"/>
+<text class="mono" x="80" y="1084" fill="#1f7a58">RELEASE=verified</text>
+<text x="80" y="1103" font-size="14" fill="#1c2150" font-weight="700">Proven gone</text>
+<text x="80" y="1122" font-size="12" fill="#363d75">the provider's own listing</text>
+<text x="80" y="1138" font-size="12" fill="#363d75">no longer shows it</text>
+<rect x="324.0" y="1064" width="596.0" height="100" fill="#fee6e2" stroke="#d6284a" stroke-width=".85" stroke-dasharray="6 4"/>
+<text x="336" y="1110" font-size="12" fill="#363d75">Not proven: <tspan font-weight="700" fill="#1c2150">RELEASE=unverified</tspan>, and the record stays open as <tspan font-weight="700" fill="#1c2150">unreleased</tspan>. It may still bill.</text>
+<text x="336" y="1126" font-size="12" fill="#363d75">The watchdog tries again every 60 s; <tspan font-weight="700" fill="#1c2150">STOP_CMD=</tspan> and <tspan font-weight="700" fill="#1c2150">CHECK_CMD=</tspan> let you do it by hand.</text>
+</g>
+<path class="w-flow" style="--w:0.35s" d="M 182,300 L 182,318" fill="none" stroke="#5b66b3" stroke-width="2" marker-end="url(#ar-flow)" pathLength="1"/>
+<path class="w-flow" style="--w:0.60s" d="M 182,424 L 182,442" fill="none" stroke="#5b66b3" stroke-width="2" marker-end="url(#ar-flow)" pathLength="1"/>
+<path class="w-flow" style="--w:0.85s" d="M 182,548 L 182,566" fill="none" stroke="#5b66b3" stroke-width="2" marker-end="url(#ar-flow)" pathLength="1"/>
+<path class="w-flow" style="--w:1.10s" d="M 182,672 L 182,690" fill="none" stroke="#5b66b3" stroke-width="2" marker-end="url(#ar-flow)" pathLength="1"/>
+<path class="w-flow" style="--w:1.35s" d="M 182,796 L 182,814" fill="none" stroke="#5b66b3" stroke-width="2" marker-end="url(#ar-flow)" pathLength="1"/>
+<path class="w-flow" style="--w:1.60s" d="M 182,920 L 182,938" fill="none" stroke="#5b66b3" stroke-width="2" marker-end="url(#ar-flow)" pathLength="1"/>
+<path class="w-ok" style="--w:1.85s" d="M 182,1044 L 182,1062" fill="none" stroke="#2f9e73" stroke-width="2" marker-end="url(#ar-ok)" pathLength="1"/>
+<rect x="40" y="1195" width="4.5" height="12" fill="#d6284a"/>
+<text x="52" y="1205" font-size="11" fill="#1c2150" font-weight="700" letter-spacing="1.2">IF YOUR COMPUTER IS OFF</text>
+<line x1="236" y1="1201" x2="920" y2="1201" stroke="#c8ccf2" stroke-width="1"/>
+<g class="fi" style="--d:2.30s">
+<text x="64" y="1246" font-size="12" fill="#363d75">Then the provider side ends it.</text>
+<text x="64" y="1262" font-size="12" fill="#363d75">Waiting, watchdog and copies run</text>
+<text x="64" y="1278" font-size="12" fill="#363d75">here: results not here by then</text>
+<text x="64" y="1294" font-size="12" fill="#363d75">can be lost.</text>
+<rect x="324.0" y="1220" width="193.3" height="100" fill="#fff" stroke="#1c2150" stroke-width=".85"/>
+<text x="336" y="1266" font-size="12" fill="#363d75">Modal cancels the</text>
+<text x="336" y="1282" font-size="12" fill="#363d75">Function at its <tspan font-weight="700" fill="#1c2150">timeout</tspan></text>
+<rect x="525.3" y="1220" width="193.3" height="100" fill="#fff" stroke="#1c2150" stroke-width=".85"/>
+<text x="537.3" y="1258" font-size="12" fill="#363d75">a started pod tries to</text>
+<text x="537.3" y="1274" font-size="12" fill="#363d75">remove itself at its</text>
+<text x="537.3" y="1290" font-size="12" fill="#363d75"><tspan font-weight="700" fill="#1c2150">deadline</tspan>, and keeps trying</text>
+<rect x="726.7" y="1220" width="193.3" height="100" fill="#fff" stroke="#1c2150" stroke-width=".85"/>
+<text x="738.7" y="1258" font-size="12" fill="#363d75">a started instance tries to</text>
+<text x="738.7" y="1274" font-size="12" fill="#363d75">destroy itself at its</text>
+<text x="738.7" y="1290" font-size="12" fill="#363d75"><tspan font-weight="700" fill="#1c2150">deadline</tspan>, and keeps trying</text>
+<text x="64" y="1344" font-size="11.5" fill="#b83a2b" font-weight="700">RunPod and Vast.ai: a container that never started has no such bound. Only a sweep from here, or your balance, ends it.</text>
+</g>
+<text x="40" y="1378" font-size="11" fill="#6b72a8">Diagram only, non-normative: claude-skills/run/SKILL.md and bin/_jobs/ (lifecycle.py, drivers/, remote/) are normative.</text>
+<text x="40" y="1393" font-size="11" fill="#6b72a8">Update it with any change to a stage, a size, a provider's way of doing it or a bound.</text>
+</svg>

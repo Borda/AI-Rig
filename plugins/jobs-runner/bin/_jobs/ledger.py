@@ -23,6 +23,9 @@ from .model import deadline_of
 
 #: How a job says itself that it ended: the only word that replaces an earlier reason.
 OWN_ENDS = ("done", "failed", "timeout")
+#: What a record keeps of a job's result: how it ended, what became of its files, and whether these are still to be
+#: written here from an archive that has arrived.
+RESULT = ("result_lines", "file_lines", "unwritten")
 #: Where a job's result files go inside its checkout.
 RESULT_PARTS = (".temp", "jobs-runner", "results")
 
@@ -83,9 +86,18 @@ def read_json(path: Path) -> dict[str, Any]:
     return record
 
 
+#: What Windows calls a junction, ``IO_REPARSE_TAG_MOUNT_POINT``.
+_JUNCTION = 0xA0000003
+
+
 def is_link(path: Path) -> bool:
     """Say whether ``path`` is a symbolic link or a Windows junction."""
-    return path.is_symlink() or bool(getattr(os.path, "isjunction", lambda _path: False)(path))
+    if path.is_symlink():
+        return True
+    with contextlib.suppress(OSError, ValueError):
+        # ``os.path.isjunction`` is there only from Python 3.12 on; other systems have no such field.
+        return getattr(os.lstat(path), "st_reparse_tag", 0) == _JUNCTION
+    return False
 
 
 def results_folder(base: Path, root: str) -> tuple[Path, str]:
@@ -222,30 +234,70 @@ def _lost_notes(entry: dict[str, Any]) -> set[str]:
 def close(base: Path, entry: dict[str, Any]) -> None:
     """Move an entry out of the open set after its resource is proven gone.
 
-    What another process stored of the job's result stays when this one read none.
+    What another process stored of the job's result stays when this one read none, and so does why its copy failed.
     """
     closed = closed_path(base, entry["name"])
     with locks.locked(_lock_path(base, entry["name"])):
-        if not entry.get("result_lines"):
-            for source in (closed, entry_path(base, entry["name"])):
-                with contextlib.suppress(OSError, ValueError):
-                    kept = read_json(source).get("result_lines")
-                    if kept:
-                        entry = {**entry, "result_lines": kept}
-                        break
+        for source in (closed, entry_path(base, entry["name"])):
+            with contextlib.suppress(OSError, ValueError):
+                stored = read_json(source)
+                if stored.get("copy_why") and not entry.get("copy_why"):
+                    entry = {**entry, "copy_why": stored["copy_why"]}
+                if not entry.get("result_lines") and any(stored.get(key) for key in RESULT):
+                    entry = {**entry, **{key: stored[key] for key in RESULT if key in stored}}
         write_json(closed, entry)
         entry_path(base, entry["name"]).unlink(missing_ok=True)
         with contextlib.suppress(OSError):
             (base / "ordered" / entry["name"]).unlink(missing_ok=True)
 
 
-def keep_result(base: Path, name: str, lines: list[str]) -> None:
-    """Add what a job reported to its record, open or closed, once its removal has been sent."""
-    with locks.locked(_lock_path(base, name)):
+def log_path(base: Path, owner: str) -> Path:
+    """Return where the output of a job, or of one experiment of a machine kept warm, is saved."""
+    return base / "logs" / f"{owner}.log"
+
+
+def saved_log(base: Path, owner: str) -> str:
+    """Return the output an earlier call of a job saved, so a failed first read cannot erase it."""
+    try:
+        return log_path(base, owner).read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return ""
+
+
+def mark(base: Path, name: str, **facts: object) -> None:
+    """Add facts to a job's record, open or closed; a disk that refuses them changes nothing else."""
+    with locks.locked(_lock_path(base, name)), contextlib.suppress(OSError, ValueError):
         closed = closed_path(base, name)
         target = closed if closed.exists() else entry_path(base, name)
-        with contextlib.suppress(OSError, ValueError):
-            write_json(target, {**read_json(target), "result_lines": lines})
+        write_json(target, {**read_json(target), **facts})
+
+
+def report(base: Path, name: str, facts: dict[str, Any]) -> dict[str, Any] | None:
+    """Store what a call reports of an ended job, unless the record knows its exit status and this call does not.
+
+    Returns:
+        What the record holds instead, or None when the report was taken.
+    """
+
+    def said(lines: Any, *keys: str) -> list[str]:
+        return [line for line in lines or [] if isinstance(line, str) and line.startswith(keys)]
+
+    with locks.locked(_lock_path(base, name)), contextlib.suppress(OSError, ValueError):
+        closed = closed_path(base, name)
+        target = closed if closed.exists() else entry_path(base, name)
+        record = read_json(target)
+        mine, there = facts["result_lines"], record.get("result_lines")
+        # A status of an earlier experiment says nothing about the newest one.
+        same = said(mine, "EXPERIMENT=") == said(there, "EXPERIMENT=")
+        if same and said(there, "EXIT=") and not said(mine, "EXIT="):
+            return {key: record.get(key) for key in RESULT}
+        # Files that were written stay reported so, whatever a later try met.
+        kept = same and said(record.get("file_lines"), "FILES=") and not said(facts.get("file_lines"), "FILES=")
+        if kept:
+            facts = {**facts, **{key: record.get(key) for key in RESULT if key != "result_lines"}}
+        write_json(target, {**record, **facts})
+        return {key: facts.get(key) for key in RESULT} if kept else None
+    return None
 
 
 def note(base: Path, name: str, **facts: object) -> None:
@@ -343,10 +395,16 @@ def mark_ended(base: Path, name: str, now: float) -> None:
                 temporary.unlink(missing_ok=True)
 
 
-def end_session(base: Path, session: str, now: float) -> None:
-    """Record when an agent session asked for its jobs to be removed, for a launch that has no record yet."""
+def end_session(base: Path, session: str, now: float) -> bool:
+    """Record when an agent session asked for its jobs to be removed, for a launch that has no record yet.
+
+    Returns:
+        Whether it is recorded; without that an approval of the session goes on counting.
+    """
     with contextlib.suppress(OSError):
         mark_ended(base, session, now)
+        return True
+    return False
 
 
 def session_ended(base: Path, session: object, since: float) -> bool:
@@ -439,7 +497,14 @@ def load(base: Path, name: str) -> dict[str, Any] | None:
     # The file names the job; a record that names another one is a forgery or a copy, and no removal may act on it.
     if record.get("name") != name:
         raise ValueError(f"the record names another job than its file: {path}")
-    return clean(record)
+    return _routed(base, clean(record))
+
+
+def _routed(base: Path, record: dict[str, Any]) -> dict[str, Any]:
+    """Say again that a job's files are copied when its record lost that: the folder of its copy shows it."""
+    if "copied" not in record and (base / "transfers" / record["name"] / "state.json").exists():
+        return {**record, "copied": True}
+    return record
 
 
 def closed_record(base: Path, name: str) -> dict[str, Any] | None:
@@ -533,12 +598,24 @@ _FIELDS: dict[str, Callable[[Any], bool]] = {
     "gpu": _text,
     "outputs": _texts,
     "result_lines": _texts,
+    "file_lines": _texts,
+    "unwritten": lambda value: isinstance(value, bool),
+    # Somebody was writing them when this was stored.
+    "writing": lambda value: isinstance(value, bool),
+    # Since when the output of a job that has ended cannot be read.
+    "unread_since": _number,
     "notes": _texts,
     "fetch": lambda value: isinstance(value, bool),
+    # The job's files are copied over SSH.
+    "copied": lambda value: isinstance(value, bool),
+    # Why such a copy failed, kept for whoever reads the closed record.
+    "copy_why": _text,
     "price_hour": _number,
     # Under a session approval: the request that offered it, and the most this job was allowed to cost.
     "grant": _matches(_REQUEST),
     "worst_usd": _number,
+    # What a prepaid account held right before the job was rented.
+    "balance_before": _number,
     "idle_stop_s": _number,
     # A machine kept warm: how long it waits for a further experiment, how long it may run in all, which provider
     # secrets it holds, its container when its first result was read, the experiments it was given after the first, and
@@ -561,7 +638,7 @@ _FIELDS: dict[str, Callable[[Any], bool]] = {
 #: The fields only a machine kept warm has.
 _EXPERIMENTS = {"warm_s", "timeout_s", "secrets", "at", "handed", "reported"}
 #: Notes no removal is steered by: a lost one stays marked, and hides no proven removal.
-_NOTES = _EXPERIMENTS | {"grant", "worst_usd"}
+_NOTES = _EXPERIMENTS | {"copy_why", "file_lines", "unwritten", "grant", "worst_usd", "balance_before"}
 
 
 def _fits(key: str, value: object) -> bool:

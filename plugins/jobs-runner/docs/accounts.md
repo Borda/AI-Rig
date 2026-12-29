@@ -12,17 +12,20 @@ The plugin's secret guard blocks agent tool calls that would open a stored key o
 
 |  | [Modal](https://modal.com/) | [RunPod](https://www.runpod.io/) | [Vast.ai](https://vast.ai/) |
 | -- | -- | -- | -- |
-| What you rent | a function in a serverless app | a community cloud pod | a marketplace machine |
-| Upload local files, provider secrets | yes | no | no |
+| What you rent | a function in a serverless app | a pod: community cloud, or secure cloud for a card only that one has and for files copied over SSH | a marketplace machine |
+| Upload local files ([sizes](limits.md#sizes)) | code and small data | large data too | large data too |
+| Private files | yes | only when you approve it | only when you approve it |
+| Provider secrets | yes | no | no |
+| What limits the spending | a cap per approval | the prepaid balance | the prepaid balance |
 | Result files back | yes | yes | yes |
-| Ends by itself if your machine is off | yes, at the function timeout | yes, once the container has started | once the container has started and has or can install `vastai` |
-| Container images | any | `runpod/*` only | any with `bash` and `pip` |
+| Ends by itself if your machine is off | yes, at the function timeout | once the container has started, if the image has `gzip` | once the container has started, if the image has `gzip` and has or can install `vastai` |
+| Container images; for files over SSH also an SSH server or `apt-get` | any | `runpod/*` only | any with `bash`, `gzip` and `pip` |
 | Sign-in | browser | API key | API key |
-| Price | list price, read at quote time | community price, read at quote time | changes by offer; the quote states a ceiling |
+| Price | list price, read at quote time | price of that cloud, read at quote time | changes by offer; the quote states a ceiling |
 
-- Pick **Modal** to run code from your checkout, to use a secret, or for the simplest setup.
-- Pick **RunPod** or **Vast.ai** for a cheaper GPU when the command can fetch its own code.
-- Ask for the smallest GPU that fits. The quote shows the worst-case cost and rents nothing.
+- Prefer **RunPod** and **Vast.ai**: their prepaid credit is a hard limit, as long as automatic top-up is off.
+- Pick **Modal** for private files or a provider secret, and **RunPod** or **Vast.ai** for a large upload ([sizes](limits.md#sizes)).
+- `jobs-runner compare` puts the machines that fit a task in order, with price, stock and balance. It rents nothing.
 - A marketplace or community machine is somebody else's hardware: send it no private code or data you would not give that host.
 
 Run every sign-in command in your own terminal, never through an agent's shell or Claude Code's `!` prefix: its output would enter the conversation.
@@ -38,7 +41,7 @@ Optional: create a secret in Modal for tokens your job needs, and name it with `
 
 ## RunPod
 
-1. Create an account at [RunPod](https://www.runpod.io/) and add a small prepaid balance. The balance is the last cost bound; the quote refuses to go above it when the provider reports it, and says when it does not.
+1. Create an account at [RunPod](https://www.runpod.io/) and add a small prepaid balance with automatic top-up off. The balance is the spending limit; a quote is refused when it is used up or cannot be read.
 2. In the console open the API key settings and create a key. Set an expiry date.
 3. Give it only these permissions:
 
@@ -55,12 +58,12 @@ Optional: create a secret in Modal for tokens your job needs, and name it with `
 4. Install the tool: `/jobs-runner:setup runpod` shows the command for your system.
 5. In your own terminal run `runpodctl doctor` and paste the key at its prompt.
    - It prints the key in clear text: do not copy its output anywhere.
-   - Its SSH check fails on this key; the plugin uses no SSH.
+   - Its SSH check fails on this key; the plugin does not need it, since it makes a key of its own for each job.
 6. Check: `/jobs-runner:setup runpod` until it prints `AUTH=ok` and no `ACCOUNT=unreadable`; with that line the key lacks account read, and a quote is refused.
 
 ## Vast.ai
 
-1. Create an account at [Vast.ai](https://vast.ai/) and add a small credit.
+1. Create an account at [Vast.ai](https://vast.ai/) and add a small credit with automatic top-up off.
 2. In the console create an API key with these permissions (**Standard** tab), following [Vast's permission categories](https://docs.vast.ai/api-reference/permissions.md):
 
 | Row | Read | Write | Used for |

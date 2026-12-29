@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.4
+
+- **Your approval in the Codex terminal counts**: Codex repeats only the first 512 bytes of a question beside the answer, on one line, so an `Approve` there was refused as missing. It now counts when the answer belongs to the exact question that was asked, in both forms Codex writes an answer in. The agent also keeps its turn open while it waits, for 30 minutes at most, because the prompt closes when the turn ends. A later line of the record that was cut short no longer leaves an approval standing when it may hold a `Decline`.
+
 ## 0.5.3
 
 - **A command split over lines is read as one**: the secret guard joins a line ending in `\` to the next, as the shell does. A recursive search written that way is no longer refused on native Windows for no reason, and on every system a search of your home folder or a secrets file name split across two lines is now caught.

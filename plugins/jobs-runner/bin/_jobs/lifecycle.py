@@ -13,10 +13,11 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from enum import Enum
 from pathlib import Path
 from typing import Any
 
-from . import experiments, files, ledger, locks
+from . import experiments, files, ledger, locks, transfer
 from .drivers.base import CREATE_TIMEOUT_S, Driver, NoContainer
 from .model import (
     JobsError,
@@ -74,6 +75,10 @@ WATCHDOG_STALE_S = 300
 #: Seconds reading a job's output may take once its stop is due, and writing it may then delay the stop: with one
 #: listing and one stop at their caps the two stay within the removal time the quote prices.
 DUE_READ_S, KEEP_WAIT_S = 20, 10
+#: Seconds the output of a job that has ended may stay unreadable, over all calls, before its results are given up.
+UNREAD_S = 30
+#: Tries to learn the container of a machine whose first experiment has ended, and the seconds between two.
+PLACE_TRIES, PLACE_S = 3, 2
 _WHICH = "the record of this machine no longer says which experiments it was given"
 _RESTARTED = "WARN=the provider restarted this machine: it takes no further experiment and still bills"
 _NO_CONTAINER = "WARN=the provider reports no container for this machine, so the job may never have started"
@@ -104,6 +109,23 @@ class Outcome:
     spared: bool = False
     #: The job and the number of the experiment these lines report, once printing them counts as having told a caller.
     told: tuple[str, int] | None = None
+
+
+class Kept(Enum):
+    """What became of the result files a job was asked for."""
+
+    WRITTEN = "all that came is written, or none was asked for"
+    LATER = "not written, and the archive lies here to try again"
+    OVER = "not written, and nothing more can be done about it here"
+    NOWHERE = "they came, and neither the archive nor the raw output could be kept"
+
+
+@dataclass(frozen=True)
+class Fetched:
+    """What became of a job's result files, with the lines that say it."""
+
+    kept: Kept = Kept.WRITTEN
+    lines: tuple[str, ...] = ()
 
 
 def _ours(driver: Driver) -> list[Resource]:
@@ -299,10 +321,9 @@ def _ordered(base: Path, entry: dict[str, Any], now: float) -> bool:
     ):
         return True
     stopped_at = entry.get("stopping_at")
-    return (
-        entry.get("state") == "stopping"
-        and isinstance(stopped_at, (int, float))
-        and now > stopped_at + STOPPING_GRACE_S
+    # Without its time nobody can say that the teardown is still under way.
+    return entry.get("state") == "stopping" and (
+        not isinstance(stopped_at, (int, float)) or now > stopped_at + STOPPING_GRACE_S
     )
 
 
@@ -456,7 +477,7 @@ def _teardown(
         return Outcome(False, state, lines=lines)
     if released:
         try:
-            _close(base, entry, state, clock.now())
+            lines += _close(base, entry, state, clock.now())
         except (OSError, ValueError) as error:
             # The machine is proven gone; a record that cannot be written is closed by the next sweep.
             lines.append(f"WARN={name}: the record could not be closed ({type(error).__name__}); a sweep closes it")
@@ -783,6 +804,7 @@ def launch(
     recorded: Callable[[str], None] = lambda _name: None,
     approved: dict[str, Any] | None = None,
     since: float | None = None,
+    still: Callable[[], None] = lambda: None,
 ) -> dict[str, Any]:
     """Create a job's resource behind the sweep gate, with its name recorded first.
 
@@ -790,7 +812,8 @@ def launch(
 
     ``recorded`` is told the name once the ledger holds it and before the provider is asked for anything, however long
     the gate took. ``approved`` holds the ``scope`` and ``account`` the approval named; the ones read again here, after
-    the gate, must still be those, or nothing is rented.
+    the gate, must still be those, or nothing is rented. ``still`` is asked last, right before each create, and raises
+    when the job may no longer start.
 
     Raises:
         JobsError: The sweep could not prove the provider clean, or the create failed. A failed or interrupted create is
@@ -834,7 +857,7 @@ def launch(
             raise Refused("the provider account or scope changed after the approval, nothing was launched")
         ledger.save(base, entry)
         # The job was named before all of this ran; a slow gate must not rent a machine that expires at once.
-        if spec.deadline - clock.now() < spec.timeout_s:
+        if spec.deadline - clock.now() < spec.needed_s:
             raise Refused("too little time is left before the deadline, nothing was launched; launch again")
         if driver.until is not None and driver.until - TEARDOWN_RESERVE_S - clock.now() < MIN_CREATE_S:
             raise Refused("too little time is left in this call to create and still tear down, nothing was launched")
@@ -846,8 +869,11 @@ def launch(
             raise Refused(str(error), *error.lines, "RELEASE=none-held") from error
         raise
     # The create never takes the time a teardown needs; its own limit is the caller's, less that reserve.
-    creating = replace(driver, until=driver.until - TEARDOWN_RESERVE_S) if driver.until is not None else driver
+    creating = replace(driver, go_ahead=still)
+    if driver.until is not None:
+        creating = replace(creating, until=driver.until - TEARDOWN_RESERVE_S)
     try:
+        still()
         entry["id"] = creating.create(spec)
         taken = (_load(base, spec.name, "") or {}).get("state") in ("stopping", *ORDERED)
         entry["state"], entry["running_at"] = "running", clock.now()
@@ -888,9 +914,8 @@ def _newer(saved: str, fresh: str) -> str:
     return saved if not fresh or (isinstance(fresh, NoContainer) and has_started(saved)) else fresh
 
 
-def log_path(base: Path, owner: str) -> Path:
-    """Return where the output of a job, or of one experiment of a machine kept warm, is saved."""
-    return base / "logs" / f"{owner}.log"
+log_path = ledger.log_path
+_saved_log = ledger.saved_log
 
 
 def _save_logs(base: Path, name: str, logs: str) -> Path:
@@ -898,17 +923,20 @@ def _save_logs(base: Path, name: str, logs: str) -> Path:
     if not logs or (isinstance(logs, NoContainer) and _newer(_saved_log(base, name), logs) is not logs):
         return path
     ledger.private(path.parent)
-    # A provider's text can hold what UTF-8 cannot: it is kept with a mark in its place, never a failure.
-    path.write_text(files.strip_result(logs, name), encoding="utf-8", errors="replace")
+    _replace_text(path, files.strip_result(logs, name))
     return path
 
 
-def _saved_log(base: Path, name: str) -> str:
-    """Return the output an earlier call of a job saved, so a failed first read cannot erase it."""
+def _replace_text(path: Path, text: str) -> None:
+    """Write a file whole or not at all, so a full disk leaves its earlier content."""
+    part = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}")
     try:
-        return log_path(base, name).read_text(encoding="utf-8")
-    except (OSError, ValueError):
-        return ""
+        # A provider's text can hold what UTF-8 cannot: it is kept with a mark in its place, never a failure.
+        part.write_text(text, encoding="utf-8", errors="replace")
+        os.replace(part, path)
+    finally:
+        with contextlib.suppress(OSError):
+            part.unlink(missing_ok=True)
 
 
 def _current(base: Path, entry: dict[str, Any]) -> dict[str, Any]:
@@ -933,14 +961,41 @@ def _reported(base: Path, entry: dict[str, Any]) -> list[str]:
     return []
 
 
-def _close(base: Path, entry: dict[str, Any], state: str, now: float) -> None:
+def _close(base: Path, entry: dict[str, Any], state: str, now: float) -> list[str]:
     """Close the record of a job proven gone: the one way to do it, so no path loses a result that was saved.
+
+    Returns:
+        Why the files of a job that never started did not reach it, as a line for whoever closes it.
 
     Raises:
         OSError: The record could not be written.
         ValueError: It holds what cannot be written.
     """
-    ledger.close(base, {**_with_report(base, entry, state), "state": state, "ended_at": math.ceil(now)})
+    name, fault, entry = entry["name"], _copy_fault(base, entry), _with_report(base, entry, state)
+    why = _undelivered(base, entry, state)
+    if why and not entry.get("result_lines"):
+        entry = {**entry, "result_lines": [f"RESULT={state}", *why]}
+    # A download that ended but was not looked at yet is kept, whoever closes the job. Whoever writes the files out says
+    # so afterwards; until then they are still to be written.
+    here = {"unwritten": True} if transfer.held(base, name, _saved_log(base, name)) else {}
+    ledger.close(base, {**entry, **fault, **here, "state": state, "ended_at": math.ceil(now)})
+    transfer.forget(base, name)
+    return why
+
+
+def _copy_fault(base: Path, entry: dict[str, Any]) -> dict[str, str]:
+    """Return why a job's last copy over SSH failed, also once the copy's own notes are gone with the open record."""
+    found = transfer.state(base, entry["name"])
+    # A watchdog that could not write its notes knows it all the same.
+    why = entry.get("copy_why") or (found.why if found else "")
+    why = why or (ledger.closed_record(base, entry["name"]) or {}).get("copy_why", "")
+    return {"copy_why": why} if why else {}
+
+
+def _undelivered(base: Path, entry: dict[str, Any], state: str) -> list[str]:
+    """Return why the files of a job that never started did not reach it, as a line of its report."""
+    why = _copy_fault(base, entry).get("copy_why") if state == "never-started" else ""
+    return [f"WARN=the files did not arrive: {plain(why)}"] if why else []
 
 
 def _with_report(base: Path, entry: dict[str, Any], state: str) -> dict[str, Any]:
@@ -966,78 +1021,71 @@ def _save_own(base: Path, entry: dict[str, Any], logs: str) -> Path | None:
         if not text:
             return None
         ledger.private(path.parent)
-        # Whole or not at all: a file that is there is taken for the experiment's complete output.
-        part = path.with_name(f".{path.name}.{os.getpid()}")
-        part.write_text(text, encoding="utf-8", errors="replace")
-        os.replace(part, path)
+        # A file that is there is taken for the experiment's complete output.
+        _replace_text(path, text)
     return path
 
 
-def _told(base: Path, entry: dict[str, Any], logs: str, end: experiments.End) -> list[str]:
+def _told(
+    base: Path, entry: dict[str, Any], logs: str, end: experiments.End, fetched: Fetched | None = None
+) -> tuple[list[str], Fetched]:
     """Return the lines that report the newest experiment of a machine kept warm, and keep what they name.
 
     The lines are stored once the output and every result file are written, so an experiment reported again is not
-    written again, and one whose writing was cut short is.
+    written again, and one whose writing was cut short is. ``fetched`` is what came of the files when a caller has
+    written them already.
     """
     done = _report_path(base, entry)
     if end.code is not None and (kept := _reported(base, entry)):
-        return kept
+        return kept, Fetched()
     try:
-        own = _save_own(base, entry, logs)
+        whole, own = end.code is not None, _save_own(base, entry, logs)
         saved = [f"LOG={own}"] if own else []
     except OSError as error:
-        saved = [f"WARN=the log could not be saved ({type(error).__name__})"]
+        whole, saved = False, [f"WARN=the log could not be saved ({type(error).__name__})"]
+    fetched = fetched or _fetch(base, entry, logs)
     lines = [
         *experiments.label(entry),
         f"RESULT={end.state if end.code is not None or experiments.heard(entry, logs) else 'not-confirmed'}",
         *saved,
         *([f"EXIT={end.code}"] if end.code is not None else []),
-        *_fetch(base, entry, logs),
         *files.notes(logs, experiments.newest(entry).owner),
-        *(
-            [f"WARN={_WHICH}; this is how the machine ended"]
-            if experiments.unknown(entry) and end.code is not None
-            else []
-        ),
     ]
-    if (
-        end.code is not None
-        and not any(line.startswith("WARN=the log") for line in saved)
-        and not any(line.startswith("FETCH=") for line in lines)
-    ):
+    if experiments.unknown(entry) and end.code is not None:
+        lines.append(f"WARN={_WHICH}; this is how the machine ended")
+    if whole and fetched.kept is Kept.WRITTEN:
         with contextlib.suppress(OSError, ValueError):
             ledger.private(done.parent)
-            ledger.write_json(done, {"lines": lines})
-    return lines
+            ledger.write_json(done, {"lines": [*lines, *fetched.lines]})
+    return lines, fetched
 
 
-def _fetch(base: Path, entry: dict[str, Any], logs: str) -> list[str]:
-    """Write the result files a job was asked for and say where, or why they are missing."""
-    if not experiments.newest(entry).fetch:
-        return []
-    owner = experiments.newest(entry).owner
-    folder = base / "results" / owner
-    warned: list[str] = []
+def _fetch(base: Path, entry: dict[str, Any], logs: str) -> Fetched:
+    """Write the result files a job was asked for; the one way to do it, which can be repeated at any time."""
+    found = experiments.newest(entry)
+    if not found.fetch:
+        return Fetched()
+    owner, copied = found.owner, transfer.result_path(base, found.owner) if entry.get("copied") else None
+    folder, warned = base / "results" / owner, []
     try:
+        if copied and transfer.held(base, owner, logs) not in (None, copied):
+            raise OSError("the archive is still in use by another process")
         results, moved = ledger.results_folder(base, entry.get("checkout", ""))
-        folder = results / owner
-        warned = [moved] if moved else []
+        folder, warned = results / owner, [moved] if moved else []
         if results != base / "results":
             ledger.ignore(results)
         if ledger.is_link(folder):
             raise OSError(f"the result folder is a link: {folder}")
-        written, refused = files.unpack(logs, folder, owner, wanted=experiments.newest(entry).outputs)
+        aside, beside = files.archive_path(base / "results" / owner), files.archive_path(folder)
+        if os.path.isfile(aside) and not os.path.isfile(beside):
+            results.mkdir(parents=True, exist_ok=True)
+            files.set_beside(aside, beside)
+        written, refused = files.unpack(logs, folder, owner, wanted=found.outputs, arrived=copied)
+        if copied:
+            transfer.forget(base, owner)
     except Exception as error:
         # Whatever the archive holds or the disk does, this never stops the removal or its report.
-        # The machine is gone, so the output as it came is the only copy of what could not be read.
-        raw = folder.with_name(f"{folder.name}.raw.log")
-        saved = []
-        with contextlib.suppress(OSError):
-            raw.parent.mkdir(parents=True, exist_ok=True)
-            raw.write_text(logs, encoding="utf-8", errors="replace")
-            saved = [f"RAW_LOG={raw}"]
-        keys = getattr(error, "lines", ("FETCH=damaged",))
-        return [*warned, *keys, f"WARN={error}", *saved]
+        return _not_fetched(base, entry, logs, folder, error, warned)
     # An empty archive writes no file, and the folder named below must still exist.
     with contextlib.suppress(OSError):
         folder.mkdir(parents=True, exist_ok=True)
@@ -1046,7 +1094,77 @@ def _fetch(base: Path, entry: dict[str, Any], logs: str) -> list[str]:
         lines.append(
             f"WARN={len(refused)} entries left in the archive, not written; names are data only: {files.named(refused)}"
         )
-    return lines
+    return Fetched(Kept.WRITTEN, tuple(lines))
+
+
+def _not_fetched(
+    base: Path, entry: dict[str, Any], logs: str, folder: Path, error: Exception, warned: list[str]
+) -> Fetched:
+    """Keep what can still be kept of results that are not written, and say why they are not."""
+    aside = files.archive_path(base / "results" / folder.name)
+    lies = transfer.held(base, folder.name, logs) if entry.get("copied") else None
+    lies = lies or (aside if os.path.isfile(aside) else None)
+    if lies and isinstance(error, OSError):
+        # Nothing is wrong with the archive: it could not be moved, or the folder for its files could not be made.
+        error = files.unwritten(error, lies, kept=False)
+    raw, saved = folder.with_name(f"{folder.name}.raw.log"), []
+    # The machine is gone, so the output as it came can be the only copy of what could not be read.
+    with contextlib.suppress(OSError):
+        raw.parent.mkdir(parents=True, exist_ok=True)
+        raw.write_text(logs, encoding="utf-8", errors="replace")
+        saved = [f"RAW_LOG={raw}"]
+    keys, archive = list(getattr(error, "lines", ("FETCH=damaged",))), files.archive_path(folder)
+    # An archive that is here is named, also when nothing in it could be read.
+    beside = os.path.isfile(archive)
+    if beside and f"ARCHIVE={archive}" not in keys:
+        keys.append(f"ARCHIVE={archive}")
+    here = beside or lies
+    came = isinstance(error, (files.Unwritten, files.Unreadable)) or not isinstance(error, JobsError)
+    again = Kept.LATER if isinstance(error, files.Unwritten) else Kept.OVER
+    kept = again if here else Kept.OVER if saved or not came else Kept.NOWHERE
+    # Results that never came may have been on their way.
+    fault = {} if came else _copy_fault(base, entry)
+    why = f"; the last copy failed: {plain(fault['copy_why'])}" if fault.get("copy_why") else ""
+    return Fetched(kept, (*warned, *keys, f"WARN={error}{why}", *saved))
+
+
+def _facts(lines: list[str], fetched: Fetched) -> dict[str, Any]:
+    """Return what a record keeps of a job's result."""
+    return dict(zip(ledger.RESULT, (lines, list(fetched.lines), fetched.kept is Kept.LATER)))
+
+
+def stored(record: dict[str, Any]) -> list[str]:
+    """Return the lines a record holds about its job's result."""
+    return [*(record.get("result_lines") or []), *(record.get("file_lines") or [])]
+
+
+def told_again(base: Path, record: dict[str, Any]) -> list[str]:
+    """Return what an ended job reported, after writing results whose archive lies here and that are not written yet.
+
+    Whoever was cut short before the report left nothing of it in the record: the saved output then says how the job
+    ended. One that met a full disk said so.
+    """
+    owner, name = experiments.newest(record).owner, record["name"]
+    results, _ = ledger.results_folder(base, record.get("checkout", ""))
+    kept = (files.archive_path(place / owner) for place in (results, base / "results"))
+    due = record.get("unwritten") and experiments.newest(record).fetch
+    here = due and (any(map(os.path.isfile, kept)) or transfer.held(base, name))
+    logs = "" if record.get("result_lines") else _saved_log(base, owner) or _saved_log(base, name)
+    end = _judged(record, logs)
+    if not here and end.code is None:
+        return stored(record)
+    lines = record.get("result_lines") or [
+        *experiments.label(record),
+        f"RESULT={end.state or record['state']}",
+        *([f"LOG={log_path(base, owner)}"] if log_path(base, owner).is_file() else []),
+        *([] if end.code is None else [f"EXIT={end.code}"]),
+        *files.notes(logs, owner),
+        *([f"ENDED={record['state']}"] if record.get("warm_s") and record["state"] not in ledger.OWN_ENDS else []),
+    ]
+    # Without anything here too, so that files the job was asked for are not passed over in silence.
+    facts = _facts(lines, _fetch(base, record, _saved_log(base, owner))) if due else {**record, "result_lines": lines}
+    facts = {key: facts.get(key) for key in ledger.RESULT if key in facts}
+    return stored(ledger.report(base, name, facts) or facts)
 
 
 def heartbeat_path(base: Path, name: str) -> Path:
@@ -1164,11 +1282,25 @@ def _noted_start(base: Path, driver: Driver, entry: dict[str, Any], logs: str) -
 
 
 def _stalled(base: Path, driver: Driver, entry: dict[str, Any], logs: str, read_at: float) -> bool:
-    """Say whether output read at ``read_at`` still shows no container long after the machine was rented."""
-    if entry.get("started") or not driver.never_started(logs) or _rented_for(entry, read_at) < START_LIMIT_S:
+    """Say whether output read at ``read_at`` still shows no container, long after the rental or for good."""
+    if entry.get("started") or not driver.never_started(logs):
+        return False
+    # An image the provider can never get is not waited for.
+    if not driver.refused_image(logs) and _rented_for(entry, read_at) < START_LIMIT_S:
         return False
     # Another process may have seen the job run since this copy of the record was read.
     return not (_load(base, entry["name"], driver.name) or {}).get("started")
+
+
+def _spending(driver: Driver, entry: dict[str, Any], elapsed: int) -> str:
+    """Say what a running job's account holds now, or on a provider that bills afterwards what the job cost at most."""
+    if not driver.prepaid:
+        return f"SPENT_USD_AT_MOST={entry.get('price_hour', 0) * elapsed / 3600:.3f}"
+    try:
+        balance = scoped(driver, entry).balance()
+    except JobsError:
+        balance = None
+    return f"BALANCE_USD={'unknown' if balance is None else format(balance, '.2f')}"
 
 
 def _found(driver: Driver, entry: dict[str, Any]) -> dict[str, Any]:
@@ -1219,8 +1351,8 @@ def _judged(entry: dict[str, Any], logs: str) -> experiments.End:
         return experiments.End()
 
 
-def _keep_output(base: Path, entry: dict[str, Any], logs: str, end: experiments.End, why: str) -> list[str]:
-    """Write a job's output and result files and return the lines for its next reader.
+def _keep_output(base: Path, entry: dict[str, Any], logs: str, end: experiments.End, why: str) -> dict[str, Any]:
+    """Write a job's output and result files and return what its record keeps for the next reader.
 
     ``why`` is the reason a machine kept warm is ended for while it still waits, or "": its last experiment has ended
     all the same, and its result is kept. The caller bounds how long a removal waits for this, so a disk that hangs
@@ -1228,20 +1360,22 @@ def _keep_output(base: Path, entry: dict[str, Any], logs: str, end: experiments.
     """
     name = entry["name"]
     if not logs:
-        return []
+        return {}
     try:
         try:
             kept = [f"LOG={_save_logs(base, name, logs)}"]
         except OSError as error:
             kept = [f"WARN=the log could not be saved ({type(error).__name__})"]
         if not end.state:
-            return kept
+            return {"result_lines": kept}
         if entry.get("warm_s"):
+            told, fetched = _told(base, entry, logs, end)
             unfinished = [_unfinished(entry)] if end.code is None else []
-            return [*_told(base, entry, logs, end), *unfinished, *([f"ENDED={why}"] if why else [])]
-        return [f"RESULT={end.state}", f"EXIT={end.code}", *kept, *_fetch(base, entry, logs), *files.notes(logs, name)]
+            return _facts([*told, *unfinished, *([f"ENDED={why}"] if why else [])], fetched)
+        lines = [f"RESULT={end.state}", f"EXIT={end.code}", *kept, *files.notes(logs, name)]
+        return _facts(lines, _fetch(base, entry, logs))
     except Exception as error:
-        return [f"WARN=the job's output could not be read or kept ({type(error).__name__})"]
+        return {"result_lines": [f"WARN=the job's output could not be read or kept ({type(error).__name__})"]}
 
 
 def _unfinished(entry: dict[str, Any]) -> str:
@@ -1261,12 +1395,14 @@ def _ended(
     due: bool = False,
     why: str = "expired",
     spared: Callable[[], bool] | None = None,
+    courier: transfer.Courier | None = None,
 ) -> Outcome | None:
     """End a job that finished while nobody waited: read its output, keep it and the result files, then tear it down.
 
     With ``due`` the deadline or the floating limit has passed, or an earlier removal failed, so the job is removed
     whatever its output says, and ``why`` is the state recorded for one that has not ended by itself. ``spared`` is
-    asked last, right before the stop: a call that came to wait in the meantime keeps its job. The output is written
+    asked last, right before the stop: a call that came to wait in the meantime keeps its job. Results that this very
+    reading announces first go to the ``courier``, and spare the machine as such a call does. The output is written
     before the stop, since some providers drop it with the resource; a write that does not end in time goes on beside
     the teardown.
 
@@ -1276,10 +1412,12 @@ def _ended(
     """
     # "creating" too: a launch killed during its create leaves that state, and only an exit line ends it early.
     # Once the stop is due, a waiter's recent beat no longer says its reading will happen.
-    if not due and (entry.get("state") not in ("running", "creating") or not _waiter_gone(base, entry["name"], clock)):
+    if not due and entry.get("state") not in ("running", "creating"):
         return None
     if entry.get("result_lines"):
         return None
+    courier = courier or transfer.Courier(base, entry["name"])
+    unserved = False
     if due:
         reader = replace(driver, now=clock.now, until=clock.now() + DUE_READ_S, cap=DUE_READ_S)
     else:
@@ -1287,6 +1425,13 @@ def _ended(
         deadline = deadline_of(entry["name"])
         until = deadline if driver.until is None else min(driver.until, deadline)
         reader = replace(driver, now=clock.now, until=until)
+        # The watchdog alone can tell that the files never arrived, so it does not leave this to a waiting call.
+        unserved = courier.unserved(scoped(reader, entry), entry, _rented_for(entry, clock.now()) - START_LIMIT_S)
+        # Nor can a waiting call know that a copy was given up when the disk took no note of it.
+        if not unserved and not courier.unheard and not _waiter_gone(base, entry["name"], clock):
+            return None
+    if courier.unheard:
+        entry = {**entry, "copy_why": courier.progress.why}
     entry = _found(reader, entry)
     if due:
         # One listing that failed must not cost the output: the removal's own would find the machine and stop it unread.
@@ -1297,30 +1442,43 @@ def _ended(
     due = due or _ordered(base, entry, clock.now())
     read_at = clock.now()
     logs = _read_logs(reader, entry)
+    if unserved and (courier.served(entry, logs) or courier.served(entry, _saved_log(base, entry["name"]), saved=True)):
+        # The look before was older than the job's own words, or could not be made: it is judged like any other now.
+        unserved = False
+        if not _waiter_gone(base, entry["name"], clock):
+            return None
     entry = _current(base, _noted_start(base, driver, entry, logs))
     end = _judged(entry, logs)
+    if end.over and not due and transfer.awaited(courier.progress, entry, logs):
+        return None
+    if spared is not None and courier.hears(entry, logs):
+        return Outcome(False, "announced", spared=True)
     cause = "" if end.over or not due else _first_reason(base, entry) or why
-    shown: list[str] = []
-    keeper = threading.Thread(target=lambda: shown.extend(_keep_output(base, entry, logs, end, cause)), daemon=True)
+    facts: dict[str, Any] = {}
+    keeper = threading.Thread(target=lambda: facts.update(_keep_output(base, entry, logs, end, cause)), daemon=True)
     keeper.start()
     keeper.join(KEEP_WAIT_S)
     if not end.over and not due:
-        if not _stalled(base, reader, entry, logs, read_at):
+        if unserved:
+            courier.give_up()
+        elif not _stalled(base, reader, entry, logs, read_at):
             return None
         why = "never-started"
     # The record the teardown writes first then already tells a waiter how the job ended.
     ready = bool(end.state) and not keeper.is_alive()
     outcome = None
     try:
-        known = {**entry, "result_lines": list(shown)} if ready else entry
+        # A waiter that comes while the files are still written is told so by the record.
+        known = {**entry, **(facts if ready else {"unwritten": bool(end.state), "writing": bool(end.state)})}
         outcome = teardown(base, driver, known, end.state if end.over else why, clock, spared)
     finally:
         # Once the machine is gone nothing is left to delay, so an unfinished write is waited out.
         keeper.join(None if outcome is not None and outcome.released else KEEP_WAIT_S)
         if end.state and not keeper.is_alive() and not (outcome is not None and outcome.spared):
             # The record keeps what the job reported, so the next reader of this job is shown it.
-            ledger.keep_result(base, entry["name"], shown)
-    outcome.lines = [*shown, *outcome.lines]
+            if facts:
+                facts = ledger.report(base, entry["name"], facts) or facts
+    outcome.lines = [*stored(facts), *outcome.lines]
     return outcome
 
 
@@ -1340,6 +1498,37 @@ def expire(base: Path, driver: Driver, name: str, clock: Clock) -> Outcome:
     once no call has waited on it for that long. A record that vanished is not a release: the job is then removed by its
     name.
     """
+    with contextlib.closing(transfer.Courier(base, name)) as courier:
+        outcome = _expired(base, driver, name, clock, courier)
+    if outcome.released:
+        # Whoever closed the record could not delete a file this process still had open.
+        transfer.forget(base, name)
+    return outcome
+
+
+def _with_id(base: Path, driver: Driver, entry: dict[str, Any], clock: Clock) -> dict[str, Any]:
+    """Give the record of a job whose files are copied the id its machine is listed under.
+
+    A launch that was killed, or could not write, left none, and without it nobody would copy anything.
+    """
+    if entry.get("id") or not entry.get("copied") or clock.now() - (entry.get("created_at") or 0) < WATCH_EVERY_S:
+        return entry
+    try:
+        entry = _found(replace(driver, now=clock.now, until=deadline_of(entry["name"])), entry)
+        if entry.get("id"):
+            ledger.note(base, entry["name"], id=entry["id"])
+    except Exception:
+        return entry
+    return entry
+
+
+def _reading_time(base: Path, name: str, clock: Clock) -> float:
+    """Return the seconds a look at results may still take: none once the removal was ordered."""
+    return 0.0 if ledger.removal_ordered(base, name) else deadline_of(name) - clock.now()
+
+
+def _expired(base: Path, driver: Driver, name: str, clock: Clock, courier: transfer.Courier) -> Outcome:
+    """Go through a watchdog's turns until its job is gone, moving the job's files along at each of them."""
     late, stuck, watched = 0, 0, 0.0
     abandoned = _Abandoned(base, name, clock.now())
     while True:
@@ -1350,11 +1539,17 @@ def expire(base: Path, driver: Driver, name: str, clock: Clock) -> Outcome:
                 return Outcome(True, "closed", lines=["RELEASE=none-held"])
             left, idle = deadline_of(name) - clock.now(), abandoned(entry, clock.now())
             ordered = _ordered(base, entry, clock.now())
+            if left > 0 and not ordered:
+                entry = _with_id(base, driver, entry, clock)
+                idle = not courier.holds(abandoned.awake, lambda: _reading_time(base, name, clock)) and idle
             # A job already ended, or whose removal failed, is not left to its deadline.
-            if left > 0 and not idle and not ordered:
-                if abandoned.awake - watched >= WATCH_EVERY_S:
+            if left > 0 and not (idle or ordered):
+                # Its calls end at the deadline, so a slow one does not hold the removal back.
+                bounded = replace(scoped(driver, entry), now=clock.now, until=deadline_of(name))
+                moving = courier.turn(bounded, entry)
+                if abandoned.awake - watched >= WATCH_EVERY_S or courier.settled:
                     watched = abandoned.awake
-                    ended = _ended(base, driver, entry, clock)
+                    ended = _ended(base, driver, entry, clock, courier=courier)
                     if ended is not None and ended.released:
                         return ended
                     if ended is not None:
@@ -1366,19 +1561,20 @@ def expire(base: Path, driver: Driver, name: str, clock: Clock) -> Outcome:
                 # Read again: a call above may have taken the time that was left.
                 left = deadline_of(name) - clock.now()
                 if left > 0:
-                    abandoned.sleep(clock, min(left, TURN_S))
+                    abandoned.sleep(clock, min(left, POLL_S if moving else TURN_S))
                 continue
+            courier.close()
             # A machine that slept past the deadline still keeps the output of a job that had finished.
             why = "expired" if left <= 0 else "abandoned" if idle else "retried"
             # Only the floating limit gives way to a call that waits again; a passed deadline or an order does not.
             spared = abandoned.waited if left > 0 and not ordered else None
             # A job goes on printing while its removal fails, so that is read before each try, unless somebody ordered
             # the removal: then nothing delays the stop.
-            first = (left <= 0 or idle) and entry.get("state") in ("running", "creating")
+            first = (left <= 0 or idle) and not ordered and entry.get("state") in ("running", "creating")
             outcome = None
             reason = _first_reason(base, entry)
             if first or (reason and reason not in ASKED_ENDS):
-                outcome = _ended(base, driver, entry, clock, due=True, why=why, spared=spared)
+                outcome = _ended(base, driver, entry, clock, due=True, why=why, spared=spared, courier=courier)
             outcome = outcome or teardown(base, driver, entry, why, clock, spared)
             if outcome.spared:
                 # Nothing failed, so there is no pause to make: the next sleep is cut to the time left.
@@ -1410,7 +1606,8 @@ def _probe(driver: Driver, entry: dict[str, Any], clock: Clock) -> tuple[str, bo
     except JobsError:
         alive = True
     try:
-        logs = driver.logs(entry["id"])
+        # Without an id nothing can be asked for: a create whose answer was lost, or a damaged record.
+        logs = driver.logs(entry["id"]) if entry.get("id") else ""
     except JobsError:
         logs = ""
     return logs, alive, listed_at
@@ -1424,6 +1621,32 @@ def _container(driver: Driver, entry: dict[str, Any]) -> str | None:
         return None
 
 
+def _placed(driver: Driver, entry: dict[str, Any], clock: Clock) -> str | None:
+    """Return the container like ``_container``, asking again while none is known yet: later it is never believed."""
+    place = _container(driver, entry)
+    for _ in range(0 if experiments.container(entry) else PLACE_TRIES - 1):
+        if place is not None:
+            break
+        clock.sleep(PLACE_S)
+        place = _container(driver, entry)
+    return place
+
+
+def _seated(base: Path, driver: Driver, entry: dict[str, Any], logs: str) -> dict[str, Any]:
+    """Keep in the record which container a machine kept warm runs in, as early as its output shows that it runs.
+
+    The later that is noted, the easier a restart before it is taken for the first start.
+    """
+    if not entry.get("warm_s") or not logs or not entry.get("started") or experiments.container(entry):
+        return entry
+    place = _container(driver, entry)
+    if not place:
+        return entry
+    with contextlib.suppress(OSError):
+        place = ledger.note_once(base, entry["name"], "at", place)
+    return {**entry, "at": place}
+
+
 def _between(
     base: Path, entry: dict[str, Any], logs: str, end: experiments.End, place: str | None, clock: Clock
 ) -> Outcome:
@@ -1433,27 +1656,42 @@ def _between(
     provider restarted waits for nothing it could be given, and is to be stopped.
     """
     known, last = experiments.container(entry), experiments.newest(entry)
-    if place and not known:
-        # Another call may have looked before this one, at the container a restart has replaced since.
-        known = place
+    if not known:
+        # Another call may have looked before this one, at the container a restart has replaced since. One that is only
+        # seen after this report may be such a replacement, so it is not taken for the first one then.
+        known = place or experiments.UNPLACED
         with contextlib.suppress(OSError):
-            known = ledger.note_once(base, entry["name"], "at", place)
-    told = _told(base, entry, logs, end)
-    # Files that could be written nowhere, not even as they came, are asked for again by the next wait.
-    unkept = "FETCH=damaged" in told and not any(line.startswith("RAW_LOG=") for line in told)
+            known = ledger.note_once(base, entry["name"], "at", known)
+    told, fetched = _told(base, entry, logs, end)
+    # Files that are not written yet are asked for again by the next wait: a later experiment would hide them.
+    unkept = fetched.kept in (Kept.NOWHERE, Kept.LATER)
+    if unkept != bool(entry.get("unwritten")):
+        # Whoever ends the machine before they are written leaves that to a later wait.
+        ledger.note(base, entry["name"], unwritten=unkept)
+    unplaced = known == experiments.UNPLACED
     lines = [
         f"JOB={entry['name']}",
         *told,
+        *fetched.lines,
         f"DEADLINE={deadline_of(entry['name'])}",
         f"TIME_LEFT_S={max(0, int(experiments.ends_at(entry) - clock.now()))}",
         f"KEEP_WARM_S={int(entry['warm_s'])}",
         *([f"IDLE_STOP_S={int(entry['idle_stop_s'])}"] if entry.get("idle_stop_s") else []),
-        *_what_next(base, entry, bool(place) and place != known, unkept, clock.now()),
+        *_what_next(
+            base,
+            entry,
+            bool(place) and place != known and not unplaced,
+            fetched.kept if unkept else None,
+            clock.now(),
+            unplaced,
+        ),
     ]
     return Outcome(False, "running", code=end.code, lines=lines, told=None if unkept else (entry["name"], last.number))
 
 
-def _what_next(base: Path, entry: dict[str, Any], restarted: bool, unkept: bool, now: float) -> list[str]:
+def _what_next(
+    base: Path, entry: dict[str, Any], restarted: bool, unkept: Kept | None, now: float, unplaced: bool
+) -> list[str]:
     """Say what to do with a machine whose experiment has ended: a further one only when it would be taken."""
     if restarted:
         return [_RESTARTED, "NEXT=stop"]
@@ -1463,15 +1701,27 @@ def _what_next(base: Path, entry: dict[str, Any], restarted: bool, unkept: bool,
         return ["WARN=the record of this machine is damaged, so it takes no further experiment", "NEXT=stop"]
     if experiments.ends_at(entry) - now < experiments.MIN_LEFT_S:
         return ["WARN=too little time is left on this machine for a further experiment", "NEXT=stop"]
+    if unkept is Kept.NOWHERE:
+        return [
+            "WARN=the results are still only on this machine: make room on this disk, then wait again; stopping the "
+            "machine before that loses them",
+            "NEXT=retry",
+        ]
     if unkept:
-        return ["WARN=the result files could be kept nowhere: make room on this disk, then wait again", "NEXT=retry"]
+        return ["WARN=the result files are not written yet: make room on this disk, then wait again", "NEXT=retry"]
+    if unplaced:
+        return [
+            "WARN=nobody could say in which container the first experiment ran, so a restart would go unseen: this machine "
+            "takes no further experiment and still bills",
+            "NEXT=stop",
+        ]
     return ["NEXT=experiment"]
 
 
 def _replaced(driver: Driver, entry: dict[str, Any]) -> bool:
     """Say whether a machine kept warm now runs in another container than the one its newest experiment went to."""
     known = experiments.container(entry) if entry.get("warm_s") else ""
-    return bool(known) and (_container(driver, entry) or known) != known
+    return known not in ("", experiments.UNPLACED) and (_container(driver, entry) or known) != known
 
 
 def wait(
@@ -1488,12 +1738,11 @@ def wait(
     an interrupt included, tears the resource down first. Output is saved before the teardown, since some providers drop
     it with the resource. ``before`` is the caller's own preparation, run where an interrupt already stops the job.
     """
-    stored = entry.get("result_lines")
-    if stored:
+    if entry.get("result_lines"):
         # The job ended while nobody waited and its removal is not yet proven: show what it reported, and retry.
         outcome = teardown(base, driver, entry, "retried", clock)
-        outcome.code = stored_code(stored)
-        outcome.lines = [f"JOB={entry['name']}", *stored_lines(stored), *outcome.lines]
+        outcome.code = stored_code(entry["result_lines"])
+        outcome.lines = [f"JOB={entry['name']}", *stored_lines(stored(entry)), *outcome.lines]
         return outcome
     started = clock.now()
     logs, gone = _saved_log(base, entry["name"]), 0
@@ -1506,7 +1755,7 @@ def wait(
             # A create whose reply was lost left no id to read the output by.
             entry = _found(polling, entry)
             fresh, alive, listed_at = _probe(polling, entry, clock)
-            entry = _noted_start(base, driver, entry, fresh)
+            entry = _seated(base, polling, _noted_start(base, driver, entry, fresh), fresh)
             logs = _newer(logs, fresh)
             # A full disk must never end a running job; the next poll tries again.
             with contextlib.suppress(OSError, ValueError):
@@ -1520,17 +1769,25 @@ def wait(
             waits = bool(end.state and fresh and not end.over)
             # An app can stay listed after its container has gone, and then nothing waits for a further experiment. A
             # listing of containers may lag behind the create like one of apps, so it is believed as late.
-            place = _container(polling, entry) if waits and not unseen else None
+            place = _placed(polling, entry, clock) if waits and not unseen else None
             if place == "":
                 unseen = _settled(entry, listed_at) and _standing(polling, entry) == "same"
             gone = gone + 1 if unseen else 0
-            if end.over:
+            copying = end.over and transfer.awaited(transfer.state(base, entry["name"]), entry, logs)
+            # The saved output holds no result files, so one look that failed must not cost them.
+            unread = end.over and not fresh and not entry.get("copied") and _due(base, entry, end)
+            if unread and entry.get("unread_since") is None:
+                # Kept in the record: a caller that looks once a call must not begin anew each time.
+                entry = {**entry, "unread_since": clock.now()}
+                ledger.note(base, entry["name"], unread_since=entry["unread_since"])
+            unread = unread and clock.now() - entry["unread_since"] < UNREAD_S
+            if end.over and not copying and not unread:
                 state = end.state
             elif clock.now() >= deadline_of(entry["name"]):
-                state = "expired"
+                state = end.state if copying or unread else "expired"
             elif gone >= 2:
-                state = "lost"
-            elif _stalled(base, polling, entry, fresh, listed_at):
+                state = end.state if unread else "lost"
+            elif not unread and _stalled(base, polling, entry, fresh, listed_at):
                 state = "never-started"
             elif waits and not unseen and place != "":
                 # Only by output just read: the saved copy holds no result files.
@@ -1544,7 +1801,8 @@ def wait(
                     *([f"LOG={saved}"] if saved.is_file() else []),
                     f"DEADLINE={deadline_of(entry['name'])}",
                     f"ELAPSED_S={elapsed}",
-                    f"SPENT_USD_AT_MOST={entry.get('price_hour', 0) * elapsed / 3600:.3f}",
+                    _spending(polling, entry, elapsed),
+                    *transfer.progress(base, entry["name"]),
                 ]
                 if driver.never_started(fresh) and entry.get("started"):
                     progress.append(
@@ -1576,7 +1834,19 @@ def wait(
         for line in outcome.lines:
             print(line, flush=True)
         raise
-    outcome = teardown(base, driver, entry, state, clock)
+    # Said in the record first, so results whose writing is cut short are written by the next call.
+    asked = _due(base, entry, end)
+    known = {**entry, "unwritten": True} if asked else entry
+    if asked and not entry.get("unwritten"):
+        ledger.note(base, entry["name"], unwritten=True)
+    # Before the stop, whose interrupt would otherwise cost results already read; a disk that hangs delays it by this
+    # much at most.
+    writer = _Writer(base, entry, logs) if asked and end.over else None
+    if writer:
+        known.update(writer.facts() if writer.waited(KEEP_WAIT_S) else {"writing": True})
+    outcome = teardown(base, driver, known, state, clock)
+    # Once the machine is gone nothing is left to delay, and a second writing beside the first would leave its rest.
+    fetched = writer.end(None if outcome.released else KEEP_WAIT_S) if writer else None
     # Another process may have ended the job first, and its reason stands.
     state = outcome.state
     path = log_path(base, entry["name"])
@@ -1590,22 +1860,82 @@ def wait(
         if code is None:
             never = driver.never_started(fresh) and not entry.get("started")
             outcome.lines.append(_NO_CONTAINER if never else _unfinished(entry))
-        return _last_told(base, entry, logs, end, outcome)
+        return _last_told(base, entry, logs, end, outcome, fetched)
     # A path that was never written is not named.
-    head = [f"JOB={entry['name']}", f"RESULT={state}", *([f"LOG={path}"] if path.is_file() else [])]
+    lines = [f"RESULT={state}", *([f"LOG={path}"] if path.is_file() else [])]
     if code is None and driver.never_started(fresh) and not entry.get("started"):
-        head.append(_NO_CONTAINER)
-    outcome.lines = (
-        head
-        + ([f"EXIT={code}"] if code is not None else [])
-        + _fetch(base, entry, logs)
-        + files.notes(logs, entry["name"])
-        + outcome.lines
-    )
+        lines.append(_NO_CONTAINER)
+    lines += [*([f"EXIT={code}"] if code is not None else []), *files.notes(logs, entry["name"])]
+    # Whoever closed the record first may have said why the files did not arrive; this report repeats it.
+    lines += [line for line in _undelivered(base, entry, state) if line not in outcome.lines]
+    return _reported_end(base, entry, outcome, lines, fetched or _fetch(base, entry, logs))
+
+
+def _due(base: Path, entry: dict[str, Any], end: experiments.End) -> bool:
+    """Say whether the newest experiment asked for files that were not reported as written yet.
+
+    The user may have changed or deleted reported ones since, so they are not written again.
+    """
+    return experiments.newest(entry).fetch and not (end.code is not None and _reported(base, entry))
+
+
+class _Writer:
+    """Writes an ended job's result files beside the removal of its machine, and leaves word of it in the record."""
+
+    def __init__(self, base: Path, entry: dict[str, Any], logs: str) -> None:
+        self._base, self._entry, self._logs = base, entry, logs
+        self._done: list[Fetched] = []
+        self._thread = threading.Thread(target=self._write, daemon=True)
+        self._thread.start()
+
+    def _write(self) -> None:
+        self._done.append(_fetch(self._base, self._entry, self._logs))
+        # At once, so that a call cut short right after this has said what came of the files.
+        ledger.mark(self._base, self._entry["name"], **self.facts())
+
+    def facts(self) -> dict[str, Any]:
+        """Return what the record keeps of the files."""
+        lines, later = list(self._done[0].lines), self._done[0].kept is Kept.LATER
+        return {"file_lines": lines, "unwritten": later, "writing": False}
+
+    def waited(self, seconds: float) -> bool:
+        """Wait for the files and say whether they are done; an interrupt lets them have that time once more."""
+        try:
+            self._thread.join(seconds)
+        except BaseException:
+            self._thread.join(seconds)
+            raise
+        return bool(self._done)
+
+    def end(self, seconds: float | None) -> Fetched | None:
+        """Return what came of the files, or None when the writing failed and is to be done again."""
+        self._thread.join(seconds)
+        if self._done or not self._thread.is_alive():
+            return self._done[0] if self._done else None
+        return Fetched(Kept.LATER, ("FETCH=not-written", "WARN=the result files are still being written; wait again"))
+
+
+def _reported_end(base: Path, entry: dict[str, Any], outcome: Outcome, lines: list[str], fetched: Fetched) -> Outcome:
+    """Store what a waiting call reports about a job that is over, so it can be asked for again, and report it.
+
+    Another process may have closed the job first and seen its exit status, which this call then repeats.
+    """
+    facts = _facts([*lines, *_undelivered(base, entry, outcome.state)], fetched)
+    better = ledger.report(base, entry["name"], facts)
+    shown = [*lines, *fetched.lines] if better is None else stored(better)
+    outcome.code = stored_code(shown) if outcome.code is None else outcome.code
+    outcome.lines = [f"JOB={entry['name']}", *shown, *outcome.lines]
     return outcome
 
 
-def _last_told(base: Path, entry: dict[str, Any], logs: str, end: experiments.End, outcome: Outcome) -> Outcome:
+def _last_told(
+    base: Path,
+    entry: dict[str, Any],
+    logs: str,
+    end: experiments.End,
+    outcome: Outcome,
+    fetched: Fetched | None = None,
+) -> Outcome:
     """Report the last experiment of a machine kept warm beside how the machine itself ended."""
     own = outcome.state in ledger.OWN_ENDS
     if end.code is None:
@@ -1613,5 +1943,5 @@ def _last_told(base: Path, entry: dict[str, Any], logs: str, end: experiments.En
         end = experiments.End(end.state if own and end.state else outcome.state, None, end.over)
     # Without a status the result line says how the machine ended, unless nothing shows that the experiment began.
     ended = [] if own or (end.code is None and experiments.heard(entry, logs)) else [f"ENDED={outcome.state}"]
-    outcome.lines = [f"JOB={entry['name']}", *_told(base, entry, logs, end), *ended, *outcome.lines]
-    return outcome
+    told, fetched = _told(base, entry, logs, end, fetched)
+    return _reported_end(base, entry, outcome, [*told, *ended], fetched)

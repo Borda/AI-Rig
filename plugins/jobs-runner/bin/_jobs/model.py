@@ -19,7 +19,7 @@ _NAME = re.compile(r"airig-([1-9]\d{8,10})-[0-9a-f]{6}")
 EXIT_MARKER = re.compile(r"^AIRIG_EXIT=(\d{1,3}) (airig-\S+)\s*$", re.MULTILINE)
 #: What the machine prints before the job runs, and the most lines a provider's own answer has: a longer text is the
 #: output of a job whose first lines the provider no longer keeps.
-_START_MARKER = re.compile(r"^AIRIG_STARTED airig-\S+\s*$", re.MULTILINE)
+_START_MARKER = re.compile(r"^(?:AIRIG_STARTED|AIRIG_HOST_KEY \S+ \S+) airig-\S+\s*$", re.MULTILINE)
 _MOST_REPLY_LINES = 20
 
 #: Seconds on top of the job timeout for image pull and cold start before a resource counts as expired.
@@ -149,6 +149,20 @@ class Listing(list[Resource]):
 
 
 @dataclass(frozen=True)
+class Transfer:
+    """How a job's files travel when they are copied over SSH instead of inside the start command."""
+
+    #: Public half of the key made for this job alone, as one ``ssh-ed25519`` line.
+    client_key: str
+    #: Size and digest of the archive the machine waits for; 0 and "" when only results travel this way.
+    size: int = 0
+    sha256: str = ""
+    #: Seconds on top of the job's own time for sending the files and for bringing the results back.
+    upload_s: int = 0
+    result_s: int = 0
+
+
+@dataclass(frozen=True)
 class Spec:
     """What one job runs and where."""
 
@@ -167,11 +181,39 @@ class Spec:
     secrets: tuple[str, ...] = ()
     #: Seconds the machine waits after each experiment for a further one; 0 ends it with its command.
     keep_warm_s: int = 0
+    #: The kind of machine that was priced, where the provider rents one card in several ways.
+    tier: str = ""
+    #: Set when files are copied over SSH.
+    transfer: Transfer | None = None
+    #: Size of the disk to rent; 0 takes the driver's own.
+    disk_gb: int = 0
 
     @property
     def deadline(self) -> int:
         """Epoch second after which this job's resource must not exist."""
         return deadline_of(self.name)
+
+    @property
+    def needed_s(self) -> int:
+        """Return the seconds a machine must have before its deadline: the job's time and what its files take."""
+        return self.timeout_s + (self.transfer.upload_s + self.transfer.result_s if self.transfer else 0)
+
+
+@dataclass(frozen=True)
+class Offer:
+    """One GPU a provider rents, as a comparison shows it; None stands for what the provider does not say."""
+
+    provider: str
+    #: The name ``quote --gpu`` takes.
+    gpu: str
+    price_hour: float
+    vram_gb: float | None = None
+    cpu_cores: float | None = None
+    ram_gb: float | None = None
+    stock: str = ""
+    tier: str = ""
+    #: How fast the card is at deep learning, on the marketplace's own scale; only good for comparing cards.
+    speed: float | None = None
 
 
 def new_name(now: float, timeout_s: int) -> str:
@@ -217,6 +259,16 @@ def inbox_of(name: str) -> str:
         False
     """
     return f"/var/tmp/airig-inbox-{hashlib.sha256(name.encode()).hexdigest()[:16]}"  # noqa: S108 - on the rented machine
+
+
+def transfer_folder(name: str) -> str:
+    """Return the folder on a rented machine that holds what travels over SSH; the job is not told its name.
+
+    Examples:
+        >>> "abc123" in transfer_folder("airig-1800000000-abc123")
+        False
+    """
+    return f"/var/tmp/airig-transfer-{hashlib.sha256(name.encode()).hexdigest()[:16]}"  # noqa: S108 - as above
 
 
 def exit_code(logs: str, name: str) -> int | None:

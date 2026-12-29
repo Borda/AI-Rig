@@ -30,6 +30,8 @@ import time
 RESULT_BEGIN, RESULT_END, RESULT_SKIPPED = "AIRIG_RESULT_BEGIN", "AIRIG_RESULT_END", "AIRIG_RESULT_SKIPPED"
 RESULT_WITHHELD, RESULT_FAILED = "AIRIG_RESULT_WITHHELD", "AIRIG_RESULT_FAILED"
 RESULT_MISSING, RESULT_OLD = "AIRIG_RESULT_MISSING", "AIRIG_RESULT_OLD"
+#: Says that the result waits in a file for the client to copy, with its digest and size.
+RESULT_READY = "AIRIG_RESULT_READY"
 TIMED_OUT, NO_PYTHON = "AIRIG_TIMED_OUT", "AIRIG_NO_PYTHON"
 #: Printed before the job runs: the one proof that its container came up, whatever the provider says of it later.
 STARTED = "AIRIG_STARTED"
@@ -296,8 +298,9 @@ def _pack(entries: list, secrets: list, log: Log, limit: int, sent: list) -> byt
 
 
 def _shown(path: str) -> str:
-    """Return a path as one printable line."""
-    return "".join(char if char.isprintable() else "?" for char in path)
+    """Return a path as one printable line; the middle of a long one goes, since a log may cut long lines."""
+    text = "".join(char if char.isprintable() else "?" for char in path)
+    return text if len(text) <= 300 else text[:140] + "..." + text[-140:]
 
 
 def send_results(outputs: list, log: Log, width: int = RESULT_LINE, limit: int = MAX_RESULT_BYTES) -> list:
@@ -333,6 +336,106 @@ def send_results(outputs: list, log: Log, width: int = RESULT_LINE, limit: int =
         log.stream.write(encoded[at : at + width] + b"\n")
     log.say(RESULT_END, hashlib.sha256(data).hexdigest())
     return sent
+
+
+# begin: only for results copied over SSH
+#: Most bytes the result paths may hold when their archive is copied instead of printed.
+MAX_COPIED_BYTES = 2 * 1024 * 1024 * 1024
+CHUNK = 1024 * 1024
+
+
+class _Screened:
+    """Reads a file and fails when what it reads holds a secret value, also one that lies across two reads."""
+
+    def __init__(self, handle, secrets: list) -> None:
+        self.handle, self.secrets, self.tail = handle, secrets, b""
+        self.keep = max((len(secret) for secret in secrets), default=1) - 1
+
+    def read(self, size: int = CHUNK) -> bytes:
+        data = self.handle.read(size)
+        seen = self.tail + data
+        if any(secret in seen for secret in self.secrets):
+            raise ValueError("a secret value")
+        self.tail = seen[-self.keep :] if self.keep else b""
+        return data
+
+
+class _Hashed:
+    """Writes the archive to its file and adds up its digest."""
+
+    def __init__(self, handle) -> None:
+        self.handle, self.hash = handle, hashlib.sha256()
+
+    def write(self, data: bytes) -> int:
+        self.hash.update(data)
+        return self.handle.write(data)
+
+    def flush(self) -> None:
+        self.handle.flush()
+
+
+def _clean(path: str, secrets: list) -> bool:
+    """Say whether a file holds no secret value."""
+    with open(path, "rb") as handle:
+        screened = _Screened(handle, secrets)
+        try:
+            while screened.read():
+                pass
+        except ValueError:
+            return False
+    return True
+
+
+def _add_copied(bundle, path: str, info, log: Log) -> None:
+    """Add one result entry to an archive that is copied, or name it as held back."""
+    member = tarfile.TarInfo(path)
+    if stat.S_ISDIR(info.st_mode):
+        return
+    if _holds(path, log.secrets):
+        log.say(RESULT_WITHHELD, "?")
+    elif not stat.S_ISREG(info.st_mode) or not _clean(path, log.secrets):
+        log.say(RESULT_WITHHELD, _shown(path))
+    else:
+        member.size, member.mode = info.st_size, stat.S_IMODE(info.st_mode)
+        with open(path, "rb") as handle:
+            # Screened again as it is packed: a file that changed since fails the archive, never slips through.
+            bundle.addfile(member, _Screened(handle, log.secrets))
+
+
+def leave_results(outputs: list, log: Log, target: str) -> None:
+    """Pack the result paths into the file ``target`` and say that it can be copied."""
+    part = target + ".part"
+    try:
+        entries, missing = _entries(outputs)
+        for path in missing:
+            log.say(RESULT_MISSING, "?" if _holds(path, log.secrets) else _shown(path))
+        total = sum(info.st_size for _, info in entries if stat.S_ISREG(info.st_mode))
+        if len(entries) > MAX_RESULT_FILES:
+            log.say(RESULT_SKIPPED, str(len(entries)), str(MAX_RESULT_FILES), "count")
+            return
+        if total > MAX_COPIED_BYTES:
+            log.say(RESULT_SKIPPED, str(total), str(MAX_COPIED_BYTES), "raw")
+            return
+        with open(part, "wb") as handle:
+            sink = _Hashed(handle)
+            # Large results are mostly weights and images, which more effort would not make smaller.
+            with tarfile.open(fileobj=sink, mode="w:gz", compresslevel=1) as bundle:
+                for path, info in entries:
+                    _add_copied(bundle, path, info, log)
+        os.replace(part, target)
+    except Exception as error:  # a half-written archive must never be announced as a whole one
+        log.say(RESULT_FAILED, type(error).__name__)
+        return
+    # Said again: a long output may have pushed the first one out of what the provider keeps.
+    try:
+        with open(os.path.join(os.path.dirname(target), "host_key.pub"), encoding="ascii") as handle:
+            log.say("AIRIG_HOST_KEY", *handle.read().split()[:2])
+    except OSError:
+        pass
+    log.say(RESULT_READY, sink.hash.hexdigest(), str(os.path.getsize(target)))
+
+
+# end: only for results copied over SSH
 
 
 def _run_script(text: str, seconds: float, log: Log) -> tuple:
@@ -455,7 +558,9 @@ def main(argv: list) -> int:
     if timed_out:
         log.say(TIMED_OUT)
     # A machine kept warm has sent the results of each experiment with it.
-    if job["outputs"] and seconds > 0 and not warm:
+    if job["outputs"] and seconds > 0 and job.get("result_file"):
+        leave_results(job["outputs"], log, job["result_file"])
+    elif job["outputs"] and seconds > 0 and not warm:
         send_results(job["outputs"], log, job["width"], job["limit"])
     # Printed last, so a client that sees it has everything before it.
     log.say(f"AIRIG_EXIT={code}")

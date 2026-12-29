@@ -153,7 +153,9 @@ def test_machine_without_python_runs_nothing_and_says_so(tmp_path: Path) -> None
     assert not (tmp_path / "ran").exists()
 
 
-def _run_pod(cwd: Path, script: str, seconds_left: int, removal: str = "true", confirm: str = "") -> str:
+def _run_pod(
+    cwd: Path, script: str, seconds_left: int, removal: str = "true", confirm: str = "", archive: bytes = b""
+) -> str:
     """Run a pod's whole start command the way a pod does and return what it printed.
 
     Only its two waits are cut out: the one that keeps the container alive and the one before the self-removal, which
@@ -168,7 +170,7 @@ def _run_pod(cwd: Path, script: str, seconds_left: int, removal: str = "true", c
     ):
         (tools / name).write_text(f"#!/bin/sh\n{text}\n", encoding="utf-8")
         (tools / name).chmod(0o755)
-    command = start_command(Spec(JOB, "T4", 60, script), removal, confirm=confirm)
+    command = start_command(Spec(JOB, "T4", 60, script, archive=archive), removal, confirm=confirm)
     command = command.replace('&& sleep "$left"', "&& true").replace("\nsleep infinity", "\nexit 0")
     # A file, not -c: the program is longer than Windows allows on a command line.
     runner = cwd / "pod.sh"
@@ -186,6 +188,44 @@ def test_pod_job_reading_stdin_leaves_wrapper_intact(tmp_path: Path) -> None:
     out = _run_pod(tmp_path, "cat >/dev/null; echo read", seconds_left=600)
 
     assert f"AIRIG_EXIT=0 {JOB}" in out
+
+
+def _packed(**names: bytes) -> bytes:
+    """Return an upload archive of the given files, as a quote packs it."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as bundle:
+        for name, data in names.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            bundle.addfile(info, io.BytesIO(data))
+    return gzip.compress(buffer.getvalue(), mtime=0)
+
+
+@_NEEDS_LINUX_TOOLS
+def test_pod_job_finds_uploaded_file_in_its_folder(tmp_path: Path) -> None:
+    """The files travel inside the start command and lie where the job starts."""
+    out = _run_pod(tmp_path, "cat note", seconds_left=600, archive=_packed(note=b"from the checkout\n"))
+
+    assert "from the checkout" in out.splitlines()
+    assert f"AIRIG_EXIT=0 {JOB}" in out
+
+
+@_NEEDS_LINUX_TOOLS
+def test_pod_with_damaged_files_runs_no_job(tmp_path: Path) -> None:
+    """A job is never started without the files it was approved with, and the output says that it did not run."""
+    out = _run_pod(tmp_path, "echo ran", seconds_left=600, archive=b"not an archive")
+
+    assert "ran" not in out.splitlines()
+    assert f"AIRIG_EXIT=127 {JOB}" in out
+    assert any("may not have run" in note for note in files.notes(out, JOB))
+
+
+def test_pod_files_beyond_start_command_are_refused() -> None:
+    """What a provider's client could not carry is refused with another way to send it."""
+    with pytest.raises(JobsError, match="public repository") as error:
+        start_command(Spec(JOB, "T4", 60, "a", archive=os.urandom(30_000)), "true")
+
+    assert "REFUSED=upload-size" in error.value.lines
 
 
 @_NEEDS_LINUX_TOOLS
@@ -473,6 +513,8 @@ def test_shortened_supervisor_is_same_program(warm: bool) -> None:
     whole = Path(supervisor.__file__).read_text(encoding="utf-8")
     before, _, rest = whole.partition(remote._WARM_PART[0])
     source = whole if warm else before + rest.partition(remote._WARM_PART[1])[2]
+    before, _, rest = source.partition(remote._COPIED_PART[0])
+    source = before + rest.partition(remote._COPIED_PART[1])[2]
 
     assert ("run_warm(job: dict" in source) is warm
     assert _program(remote._supervisor(warm).decode("utf-8")) == _program(source)

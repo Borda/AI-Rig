@@ -30,10 +30,10 @@ Calls other than `status` need the network and folders outside the workspace: ru
 3. `INSTALL_ROUTE=none` with no CLI present: give the user the `INSTALL_DOCS=` link (`MISSING=uv` means uv is what to install) and stop. Never guess an install command and never pipe a downloaded script into a shell.
 4. `INSTALL_CMD=` not empty: ask the user with that exact command inside the question text, and run it only on a yes.
 5. `AUTH=ok` already: go to step 6, which also checks the account. Otherwise sign-in is the user's to run in their own terminal: show the `SIGNIN_CMD=` line. Never through `!` or any shell of this session: what such a command prints, the key included, enters the conversation. Never ask for a key in chat and never write one into a file.
-   - `runpodctl doctor` prints the typed key in clear text: tell the user not to paste its output anywhere. Its ssh check may fail on a key without authentication scope; the plugin uses no SSH.
+   - `runpodctl doctor` prints the typed key in clear text: tell the user not to paste its output anywhere. Its ssh check may fail on a key without authentication scope; the plugin does not need it: it makes its own key for each job. `WARN=ssh not found` from `doctor`: large files need OpenSSH on this machine.
    - A RunPod key needs pod read and write, catalog and account read, and access in the GraphQL API section.
 6. Verify with `jobs-runner doctor <provider>`. Not `AUTH=ok` after two tries: report the `reason=` and stop. `ACCOUNT=unreadable` after `AUTH=ok`: the account could not be read, so no quote can pass. Run `doctor` once more; if it repeats, the key most likely lacks account read (RunPod) or user read (Vast.ai) permission: show that permission row of the table and stop.
-7. Advise a prepaid balance or a workspace spend limit on the provider: it is the last bound if every other control fails.
+7. Advise a small prepaid balance on RunPod and Vast.ai with automatic top-up off, and a workspace spend limit on Modal: it is the last bound if every other control fails. `jobs-runner balance` shows what each account holds and warns when Vast.ai may charge again; RunPod does not report that, so the user checks it in the console.
 
 ## Keys and secrets
 

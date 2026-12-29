@@ -13,8 +13,9 @@ import shlex
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
-from ..model import JobsError, Listing, Refused, Spec
+from ..model import JobsError, Listing, Offer, Refused, Spec
 from .base import CREATE_TIMEOUT_S, Driver, usable_id, usable_rate
 from .remote import job_program
 
@@ -27,13 +28,31 @@ GPUS = {
     "": "",
     "T4": "gpu_hour_cost_t4",
     "L4": "gpu_hour_cost_l4",
+    "A10": "gpu_hour_cost_a10g",
     "A10G": "gpu_hour_cost_a10g",
     "L40S": "gpu_hour_cost_l40s",
     "A100": "gpu_hour_cost_a100_40gb",
+    "A100-40GB": "gpu_hour_cost_a100_40gb",
     "A100-80GB": "gpu_hour_cost_a100_80gb",
+    "RTX-PRO-6000": "gpu_hour_cost_rtx6000",
     "H100": "gpu_hour_cost_h100",
     "H200": "gpu_hour_cost_h200",
     "B200": "gpu_hour_cost_b200",
+    "B300": "gpu_hour_cost_b300",
+}
+#: Memory of each card in GB, which the price table does not hold; second names of a card are left out.
+VRAM_GB = {
+    "T4": 16,
+    "L4": 24,
+    "A10": 24,
+    "L40S": 48,
+    "A100-40GB": 40,
+    "A100-80GB": 80,
+    "RTX-PRO-6000": 96,
+    "H100": 80,
+    "H200": 141,
+    "B200": 192,
+    "B300": 288,
 }
 #: CPU cores and memory the Function is limited to; Modal bills them beside the GPU.
 CORES, MEMORY_GIB = 2, 8
@@ -200,6 +219,21 @@ class Modal(Driver):
         self.scope_note = "" if scope["MODAL_ENVIRONMENT"] else UNNAMED_ENVIRONMENT
         return scope
 
+    def account(self) -> str:
+        """Return the workspace the profile signs in to, or "" when the client does not say.
+
+        A profile keeps its name when its token is replaced by one of another workspace, whose listing then proves
+        nothing about a job rented before.
+        """
+        try:
+            rows = self.json([*CLI, "profile", "list", "--json"])
+        except JobsError:
+            return ""
+        profile = self.pinned.get("MODAL_PROFILE")
+        rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+        found = [row.get("workspace") for row in rows if (row.get("name") == profile if profile else row.get("active"))]
+        return found[0] if len(found) == 1 and isinstance(found[0], str) else ""
+
     def _environment(self, scope: dict[str, str]) -> str:
         """Return the name of the environment the client uses under ``scope`` now, or "" when it names no single one.
 
@@ -219,13 +253,35 @@ class Modal(Driver):
     def price(self, gpu: str) -> float:
         """GPU list price plus the CPU cores and memory the Function is limited to."""
         if gpu not in GPUS:
-            raise JobsError(f"modal has no GPU {gpu!r}; choose one of {', '.join(name for name in GPUS if name)}")
-        rates = self.json([*CLI, "billing", "rates", "--json"])
+            raise JobsError(
+                f"this plugin knows no modal GPU {gpu!r}, which does not mean that Modal has none; it knows "
+                f"{', '.join(name for name in GPUS if name)}"
+            )
+        return self._priced(self.json([*CLI, "billing", "rates", "--json"]), gpu)
+
+    def _priced(self, rates: Any, gpu: str) -> float:
+        """Add up the hourly price of one job from the price table.
+
+        Raises:
+            JobsError: The table lacks a rate the job needs.
+        """
         try:
             base = CORES * _rate(rates["cpu_hour_cost"]) + MEMORY_GIB * _rate(rates["mem_gib_hour_cost"])
             return base + (_rate(rates[GPUS[gpu]]) if gpu else 0.0)
         except (KeyError, TypeError, ValueError) as error:
             raise JobsError("modal price unknown, nothing is launched", "CAUSE=price-unknown") from error
+
+    def offers(self) -> list[Offer]:
+        """Return every card the price table holds; Modal does not say what is in stock."""
+        rates = self.json([*CLI, "billing", "rates", "--json"])
+        found = []
+        for gpu, memory in VRAM_GB.items():
+            # A card the table no longer lists is not offered; the others still are.
+            with contextlib.suppress(JobsError):
+                found.append(Offer(self.name, gpu, self._priced(rates, gpu), memory, CORES, MEMORY_GIB))
+        if not found:
+            raise JobsError("modal price unknown", "CAUSE=price-unknown")
+        return found
 
     def create(self, spec: Spec) -> str:
         """Run the app detached and return its app id, found by the unique name.

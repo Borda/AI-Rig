@@ -264,7 +264,7 @@ def test_write_from_older_copy_keeps_newer_field(tmp_path: Path) -> None:
     """A writer that read the record earlier does not drop what another process added since."""
     old = {"name": _STEM, "provider": "fake", "state": "running"}
     ledger.save(tmp_path, old)
-    ledger.keep_result(tmp_path, _STEM, ["RESULT=done"])
+    ledger.mark(tmp_path, _STEM, result_lines=["RESULT=done"])
 
     ledger.save(tmp_path, {**old, "state": "unreleased"})
 
@@ -613,3 +613,14 @@ def test_record_that_breaks_judging_leaves_others_swept(
 
     assert sorted(judged) == sorted([_STEM, other])
     assert not outcome.released
+
+
+def test_session_end_that_cannot_be_stored_is_said(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without the mark an approval of that session goes on counting, so the caller must know."""
+
+    def full(*_args: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    assert ledger.end_session(tmp_path, "s1", 100) is True
+    monkeypatch.setattr(ledger, "mark_ended", full)
+    assert ledger.end_session(tmp_path, "s1", 200) is False

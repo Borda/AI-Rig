@@ -1,8 +1,18 @@
 # jobs-runner
 
-Run one bounded GPU or CPU job on rented compute from your own machine. The plugin prices the job, asks you before anything is rented, runs your bash command, saves its output and removes what it rented.
+Run one bounded GPU or CPU job on rented compute from your own machine. The plugin compares the providers, asks you before anything is rented, runs your bash command, saves its output and removes what it rented.
 
 For Google Colab, with a held runtime, use `colab-session` instead.
+
+## What it does for you
+
+- **Trains on what is on your disk.** Uncommitted code and a dataset that git ignores go to the machine, up to 2 GiB on RunPod and Vast.ai.
+- **Brings the checkpoint home.** Results up to 2 GiB come back and are checked against the digest the machine announced.
+- **Finds the card worth its price.** One command compares live prices, stock and speed at the providers you are signed in to, beside your balances.
+- **Asks once, in full.** One question shows the machine, the price, the files and every command; nothing is rented before you approve it.
+- **Cleans up after itself.** A watchdog saves the results and removes the machine when the job ends, also when you have left the desk.
+
+All three providers ran the same 15-minute training job with it on 2026-12-28. The tasks to try, the exact commands, those runs and what went wrong that day: [what you can do with it](docs/showcase.md).
 
 ## Install
 
@@ -30,11 +40,11 @@ From a clone of the repository, `make jobs-init` does the same walk in your own 
 
 | Skill     | Purpose                                                                                                              |
 | --------- | -------------------------------------------------------------------------------------------------------------------- |
-| `run`     | price a job, ask you, run it, report the result and the release                                                      |
+| `run`     | compare machines, ask you, run the job, report result and release                                                    |
 | `setup`   | check the provider CLI and sign-in, show the install command for this OS                                             |
 | `cleanup` | remove everything the plugin rented, across all sessions; asks once before removing jobs still within their deadline |
 
-All three skills call one helper, `bin/jobs-runner`, which runs `bin/jobs_run.py`: `quote`, `next`, `launch`, `wait`, `stop`, `sweep`, `remove`, `cleanup`, `expire`, `status`, `rearm`, `question`, `revoke`, `log`, `doctor`, `init`.
+All three skills call one helper, `bin/jobs-runner`, which runs `bin/jobs_run.py`: `compare`, `balance`, `template`, `check`, `quote`, `next`, `launch`, `wait`, `stop`, `sweep`, `remove`, `cleanup`, `expire`, `status`, `rearm`, `question`, `revoke`, `log`, `doctor`, `init`.
 
 ## Keys and secrets
 
@@ -47,7 +57,7 @@ Secure use comes first: **your agent never needs to see a key.**
 - An agent that calls a provider's CLI itself (not through this plugin) is not shielded from what the CLI prints: nothing filters its output.
   - Account replies can hold more than an id, for example `vastai show user` also returns a session id, an SSH key and a support-chat hash.
   - Such a call goes through a field filter that prints only the fields needed, or not at all.
-  - The plugin's own calls take the account id, and on RunPod the balance, from such a reply and show nothing else of it.
+  - The plugin's own calls take the account id, the balance and whether it is topped up by itself from such a reply and show nothing else of it.
 
 > The guard reads the text of a tool call, so it is a speed bump and **not a security boundary**: a command written to disguise a path gets through, and it needs Node.js.
 >
@@ -57,22 +67,29 @@ Secure use comes first: **your agent never needs to see a key.**
 
 ## Providers
 
-| Provider                         | What is rented                                | If your machine dies                                                                                                            | State    |
-| -------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| [Modal](https://modal.com/)      | a Function in a detached app                  | Modal cancels the Function at its timeout                                                                                       | run live |
-| [RunPod](https://www.runpod.io/) | a community cloud pod, `runpod/*` images only | a started pod tries to remove itself at its deadline with its own key, and keeps trying                                         | run live |
-| [Vast.ai](https://vast.ai/)      | a marketplace instance                        | a started instance with `vastai` or pip in its image tries to destroy itself at its deadline with its own key, and keeps trying | run live |
+| Provider                         | What is rented                | If your machine dies                                                                                                            | State    |
+| -------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| [Modal](https://modal.com/)      | a Function in a detached app  | Modal cancels the Function at its timeout                                                                                       | run live |
+| [RunPod](https://www.runpod.io/) | a pod, `runpod/*` images only | a started pod tries to remove itself at its deadline with its own key, and keeps trying                                         | run live |
+| [Vast.ai](https://vast.ai/)      | a marketplace instance        | a started instance with `vastai` or pip in its image tries to destroy itself at its deadline with its own key, and keeps trying | run live |
 
-GPU names are each provider's own: Modal `T4`, `L4`, `A10G`, `A100`, `A100-80GB`, `H100`; RunPod ids from `runpodctl gpu list --include-unavailable`; Vast names such as `RTX_4090`.
+What happens at each stage, and what each provider does its own way, in one diagram: [the life of a job](docs/lifecycle.md).
+
+GPU names are each provider's own; `jobs-runner compare` prints them as `quote` takes them.
+
+**RunPod and Vast.ai are preferred.** Their credit is paid in advance, so it is a hard limit as long as automatic top-up is off; no cost is estimated, and each job reports the balance before and after it. Modal bills afterwards, so a job there needs a cap. It is chosen when nothing else fits, or when the job needs a provider secret. Private files go to Modal too, unless you approve sending them to RunPod or Vast.ai.
 
 ## 📚 Documentation
 
 Detail lives in `docs/` beside the plugin, so it ships with the install and is published on the documentation site.
 
-| Page                                                          | Covers                                                               |
-| ------------------------------------------------------------- | -------------------------------------------------------------------- |
-| [accounts and keys](docs/accounts.md)                         | Choosing a provider, creating each account and key                   |
-| [files, secrets and warm machines](docs/options-and-files.md) | Upload, fetch and secret options, several experiments on one machine |
-| [session approval and cost cap](docs/approval-and-cost.md)    | One approval for the agent session, what the cap counts              |
-| [teardown and state](docs/cleanup-and-state.md)               | How rented machines are removed, where records and results are kept  |
-| [limits](docs/limits.md)                                      | What the plugin cannot do or cannot guarantee                        |
+| Page                                                           | Covers                                                               |
+| -------------------------------------------------------------- | -------------------------------------------------------------------- |
+| [what you can do with it](docs/showcase.md)                    | Practical tasks, the commands behind them, recorded runs             |
+| [accounts and keys](docs/accounts.md)                          | Choosing a provider, creating each account and key                   |
+| [files, secrets and warm machines](docs/options-and-files.md)  | Upload, fetch and secret options, several experiments on one machine |
+| [the life of a job](docs/lifecycle.md)                         | Every stage from quote to proven removal, what differs per provider  |
+| [job scripts](docs/job-scripts.md)                             | What a script must hold, what is optional, templates                 |
+| [session approval, balance and cap](docs/approval-and-cost.md) | One approval for the agent session, what limits the spending         |
+| [teardown and state](docs/cleanup-and-state.md)                | How rented machines are removed, where records and results are kept  |
+| [limits](docs/limits.md)                                       | What the plugin cannot do or cannot guarantee                        |

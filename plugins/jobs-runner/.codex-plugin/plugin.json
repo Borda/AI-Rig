@@ -9,7 +9,7 @@
   "interface": {
     "capabilities": [
       "Price a job and ask your approval before renting anything",
-      "Run a bash command on Modal, a RunPod community pod or a Vast.ai instance",
+      "Run a bash command on Modal, a RunPod pod or a Vast.ai instance",
       "Remove the rented resource and verify it is gone",
       "Find and clean up resources left behind"
     ],
@@ -35,5 +35,5 @@
   "name": "jobs-runner",
   "repository": "https://github.com/Borda/AI-Rig",
   "skills": "./codex-skills/",
-  "version": "0.2.3"
+  "version": "0.3.0"
 }

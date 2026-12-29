@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import math
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -92,7 +92,7 @@ def _offers(base: Path, session: str | None = None, provider: str | None = None)
     for path in sorted((base / "requests").glob("*.json")):
         try:
             request = ledger.read_json(path)
-            if "session_usd" not in request:
+            if "session_until" not in request:
                 continue
             if session is not None and (request.get("session"), request.get("provider")) != (session, provider):
                 continue
@@ -104,8 +104,7 @@ def _offers(base: Path, session: str | None = None, provider: str | None = None)
         except (OSError, ValueError, KeyError, TypeError, JobsError) as error:
             raise Refused(f"the stored request {path.stem} cannot be read or was changed") from error
         found.append(request)
-    # Of two quoted in the same second the smaller total counts.
-    return sorted(found, key=lambda request: (-request["session_until"], request["session_usd"]))
+    return sorted(found, key=lambda request: (request["session_until"], request.get("session_asked", 0)), reverse=True)
 
 
 def standing(
@@ -114,14 +113,15 @@ def standing(
     """Return the request whose session approval holds for a provider now, or None when the user was never asked.
 
     The newest question that was put to the user decides. Any answer but the session approval ends an earlier one too:
-    a refusal must not bring older terms back. One that was ended is passed over: whatever ended it ended every earlier
-    one as well, and under a clock set back since then a later one shows an earlier time.
+    a refusal must not bring older terms back, and one given to an older question after the approval ends it. One that
+    was ended is passed over: whatever ended it ended every earlier one as well, and under a clock set back since then a
+    later one shows an earlier time.
 
     Raises:
         Refused: The user was asked and no approval stands; the text says why.
     """
-    over = ""
-    for request in _offers(base, session, provider) if session else ():
+    over, offers = "", _offers(base, session, provider) if session else []
+    for place, request in enumerate(offers):
         why = ended(base, request, now)
         try:
             whole = approval.check(environ, home, campaign.question(request), session=True)
@@ -138,10 +138,27 @@ def standing(
             continue
         if not whole:
             raise Refused("the newest question that offered a session approval was approved for its own jobs only")
+        given = approval.answered_at(environ, home, campaign.question(request), session=True)
+        if any(_refused_after(environ, home, older, given) for older in offers[place + 1 :]):
+            raise Refused("another question that offered a session approval was answered otherwise after it")
         return request
     if over:
         raise Refused(over)
     return None
+
+
+def _refused_after(environ: Mapping[str, str], home: Path, request: dict[str, Any], given: int) -> bool:
+    """Say whether a question was answered later than ``given``, and not with a session approval.
+
+    A no counts whatever became of that question: also once its own offer has run out or was ended.
+    """
+    text = campaign.question(request)
+    if approval.answered_at(environ, home, text, session=True) <= given:
+        return False
+    try:
+        return not approval.check(environ, home, text, session=True)
+    except JobsError:
+        return True
 
 
 def _records(base: Path, since: int) -> Iterator[tuple[str, dict[str, Any]]]:
@@ -230,12 +247,72 @@ def _below(path: str, shown: list[str]) -> bool:
     )
 
 
-def _unseen_script(grant: dict[str, Any], request: dict[str, Any]) -> str:
+def why_ended(
+    base: Path, environ: Mapping[str, str], home: Path, grant: dict[str, Any], now: Callable[[], float]
+) -> str:
+    """Return why a session approval a job is about to start under no longer stands, or "".
+
+    Asked right before something is rented or sent: the user may have ended it, or answered otherwise, meanwhile.
+    """
+    why = ended(base, grant, now())
+    if why:
+        return why
+    try:
+        found = standing(base, environ, home, grant["session"], grant["provider"], now())
+    except JobsError as error:
+        return str(error)
+    return "" if found and found["id"] == grant["id"] else "another question replaced this session approval"
+
+
+def _unseen_script(request: dict[str, Any]) -> str:
     """Return why a script asks again, or "": the text of one git does not track is only known to who reads it."""
-    shown = (grant.get("upload") or {}).get("include_untracked")
-    if not shown and any(job.get("untracked") for job in request.get("jobs") or []):
-        return "it sends a script git does not track, which the question did not include"
-    return ""
+    unseen = any(job.get("untracked") for job in request.get("jobs") or [])
+    return "it sends a script git does not track, which is asked for every time" if unseen else ""
+
+
+def looser(now: bool | None, named: dict[str, Any]) -> bool:
+    """Say whether a balance is less of a limit now than a question named it: surely one, nobody can say, or none.
+
+    Examples:
+        >>> looser(None, {"tops_up": False}), looser(None, {"tops_up": True}), looser(False, {})
+        (True, False, False)
+    """
+    order = (False, None, True)
+    return order.index(now) > order.index(named.get("tops_up"))
+
+
+def _unseen_files(base: Path, grant: dict[str, Any], request: dict[str, Any]) -> str:
+    """Return why files git does not track ask again, or "" when each of them went before as it is now.
+
+    What a tracked file holds can be looked up in the project; what another one holds is known only from the approval of
+    its upload. A session approved for packing at every launch covers files that change.
+    """
+    upload, shown = request.get("upload") or {}, grant.get("upload") or {}
+    why = "it sends files git does not track that are new or changed since you last approved them"
+    if shown.get("live"):
+        return ""
+    if upload.get("live") and (upload.get("include_untracked") or upload.get("data")):
+        # They are packed at the launch, so what lies here now says nothing about what goes.
+        return why
+    if not upload.get("loose"):
+        return ""
+    left: set[tuple[str, str]] = set()
+    with contextlib.suppress(OSError, ValueError):
+        left = set(ledger.read_json(campaign.untracked_path(base, request["id"])).items())
+    if not left:
+        return why
+    last: dict[str, tuple[int, str]] = {}
+    for path in sorted((base / "requests").glob("*.untracked")):
+        with contextlib.suppress(OSError, ValueError, TypeError):
+            earlier = ledger.read_json(path.with_suffix(".json"))
+            # A launch takes its marker only after the user's answer.
+            taken = [mark.stat().st_mtime_ns for mark in path.parent.glob(f"{path.stem}.used-*")]
+            if path.stem == grant["id"]:
+                taken.append(path.stat().st_mtime_ns)
+            if taken and all(earlier.get(key) == request.get(key) for key in ("checkout", "provider", "account")):
+                for name, digest in ledger.read_json(path).items():
+                    last[name] = max(last.get(name, (0, "")), (max(taken), digest))
+    return why if any(last.get(name, (0, ""))[1] != digest for name, digest in left) else ""
 
 
 def _outside(grant: dict[str, Any], request: dict[str, Any]) -> str:
@@ -246,24 +323,40 @@ def _outside(grant: dict[str, Any], request: dict[str, Any]) -> str:
             return f"it is for another {name or key}"
     if not set(request["secrets"]) <= set(grant["secrets"]):
         return "it names a provider secret the question did not show"
+    if looser(request.get("tops_up"), grant):
+        return (
+            "the account now charges you again when it runs low, or no longer says so, which the question did not say"
+        )
+    if request.get("private"):
+        return "it sends private files to a machine of another party, which is asked for every time"
+    if request.get("allowed"):
+        return "it sends a file named like a credential, which is asked for every time"
+    if not set(request.get("not_proven") or []) <= set(campaign.said_unproven(grant)):
+        return "its project, or a repository inside its --data, is not proven public, which the question did not say"
+    if request.get("copied") and not grant.get("copied"):
+        return "its files go over SSH, which the question did not show"
     upload, shown = request.get("upload"), grant.get("upload")
     if upload:
+        if not all(_below(item, (shown or {}).get("data") or []) for item in upload.get("data") or []):
+            return "it uploads a --data path the question did not show"
         if not shown or not all(_below(item, shown["paths"]) for item in upload["paths"]):
             return "it uploads a path the question did not show"
         if upload.get("include_untracked") and not shown.get("include_untracked"):
             return "it uploads files git does not track, which the question did not include"
-    return _unseen_script(grant, request)
+    return _unseen_script(request)
 
 
-def judge(base: Path, grant: dict[str, Any], request: dict[str, Any], now: float) -> float:
-    """Return what a session approval has left before a request that it covers.
+def judge(base: Path, grant: dict[str, Any], request: dict[str, Any], now: float) -> float | None:
+    """Return what a session approval has left before a request that it covers, None where the balance is the limit.
 
     Raises:
         Refused: It does not cover the request; the text says why.
     """
-    why = _outside(grant, request)
+    why = _outside(grant, request) or _unseen_files(base, grant, request)
     if why:
         raise Refused(why)
+    if grant["session_usd"] is None:
+        return None
     left = grant["session_usd"] - used(base, grant, now)
     worst = request["runs"] * request["worst_usd"]
     if worst > left + 1e-9:
@@ -285,7 +378,7 @@ def judge_machine(grant: dict[str, Any], entry: dict[str, Any], request: dict[st
     """
     if entry.get("grant") != grant["id"]:
         raise Refused("the machine was not rented under this session approval")
-    why = _unseen_script(grant, request)
+    why = _unseen_script(request)
     if why:
         raise Refused(why)
 
@@ -298,7 +391,7 @@ def hold(base: Path, grant: dict[str, Any], now: float) -> None:
     Raises:
         Refused: Together they are above the total.
     """
-    if used(base, grant, now) > grant["session_usd"] + 1e-9:
+    if grant["session_usd"] is not None and used(base, grant, now) > grant["session_usd"] + 1e-9:
         raise Refused(
             f"with this job the total of {grant['session_usd']:g} USD for the agent session would be passed; a job that "
             "still runs counts with its worst case, so launch again once it has ended, or quote anew",
@@ -323,10 +416,10 @@ def listed(base: Path, environ: Mapping[str, str], home: Path, now: float) -> It
                 continue
             if request is None:
                 continue
-            try:
-                left: float | None = round(max(0.0, request["session_usd"] - used(base, request, now)), 3)
-            except Refused:
-                left = None
+            left: float | None = None
+            with contextlib.suppress(Refused):
+                if request["session_usd"] is not None:
+                    left = round(max(0.0, request["session_usd"] - used(base, request, now)), 3)
             yield {
                 "provider": provider,
                 "session": session,

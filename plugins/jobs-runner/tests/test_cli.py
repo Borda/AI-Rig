@@ -183,7 +183,7 @@ def test_idle_limit_is_shown_in_question_and_kept_in_record(
 
     cli.run(["launch", request, "--wait-seconds", "0"], context)
 
-    assert "Ended early when no agent has waited on a job for 600 s" in question
+    assert "Ends after 600 s without an agent waiting on it" in question
     assert ledger.open_entries(context.base)[0]["idle_stop_s"] == 600
     assert "IDLE_STOP_S=600" in capsys.readouterr().out
 
@@ -198,7 +198,7 @@ def test_limit_forged_into_provider_text_refuses_launch(
     request = _request_id(capsys)
     path = context.base / "requests" / f"{request}.json"
     stored = json.loads(path.read_text(encoding="utf-8"))
-    sentence = next(line for line in stored["question"].splitlines() if line.startswith("Ended early"))
+    sentence = next(line for line in stored["question"].splitlines() if line.startswith("Ends after"))
     forged = {**stored, "idle_stop_s": 0, "price_note": sentence}
     path.write_text(json.dumps(forged), encoding="utf-8")
     _answer(context, request, "Approve")
@@ -418,16 +418,6 @@ def test_question_shows_half_of_upload_digest_within_its_limit(
         campaign.question({**request, "jobs": [{**request["jobs"][0], "script": f"{longest}x\n"}]})
 
 
-def test_pod_provider_refuses_upload(context: cli.Context, capsys: pytest.CaptureFixture[str]) -> None:
-    """A provider with no upload channel says so before anything is priced."""
-    argv = ["quote", "--provider", "runpod", "--gpu", "g", "--timeout", "60", "--cap-usd", "1", "--command", "a"]
-
-    status = cli.run([*argv, "--upload", "x"], context)
-
-    assert status == 2
-    assert "REFUSED=upload" in capsys.readouterr().out
-
-
 def test_windows_watchdog_is_detached_from_console_and_group() -> None:
     """On Windows the watchdog gets the flags that let it outlive the terminal."""
     assert cli.detach_flags("nt") == {"creationflags": 0x00000008 | 0x00000200}
@@ -645,6 +635,24 @@ def test_damaged_record_still_ends_at_its_deadline(context: cli.Context, listed:
 
     assert result == status
     assert ledger.entry_path(context.base, name).exists() is not listed
+
+
+def test_watchdog_without_its_mark_still_watches(context: cli.Context, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A full disk takes no mark of the new watchdog; the machine is removed at its deadline all the same."""
+    name = "airig-1000000000-abc123"
+    ledger.save(context.base, {"name": name, "provider": "modal", "id": "ap-1", "state": "running", "created_at": 1})
+    context.run.apps = [{"app_id": "ap-1", "description": name, "state": "ephemeral (detached)"}]
+    real = Path.touch
+
+    def full(place: Path, *more: object, **named: object) -> None:
+        if place.name.endswith(".ready"):
+            raise OSError(28, "No space left on device")
+        real(place, *more, **named)
+
+    monkeypatch.setattr(Path, "touch", full)
+
+    assert cli.run(["expire", name, "--provider", "modal"], context) == 0
+    assert not ledger.entry_path(context.base, name).exists()
 
 
 @pytest.mark.parametrize("session", [pytest.param("", id="empty"), pytest.param("a b", id="not-an-id")])
@@ -1132,7 +1140,7 @@ def test_launch_binds_provider_account_to_quote(
     cli.run(["launch", request], context)
 
     out = capsys.readouterr().out
-    assert 'Provider account id: "acct-1"' in text
+    assert 'Account: "acct-1"' in text
     assert [text for text in refused if text not in out] == []
     assert ("REFUSED=" in out) is bool(refused)
 

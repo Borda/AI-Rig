@@ -123,10 +123,11 @@ The `research` plugin also uses it: `/research:run --colab` and the program key 
 In Codex the question is asked with `request_user_input_async` and the answer is read from the thread's own record.
 
 - A spawned thread cannot approve.
+- Answer in the prompt itself. In the Codex terminal it closes when the agent's turn ends, and an `Approve` typed as an ordinary message does not count; the agent then asks again.
 - Codex skills run the calls that reach Colab outside the sandbox, which blocks the network and the uv folders; an availability check left inside it reports `reason=sandbox`, and another call that cannot reach Colab there adds `SANDBOX=1`.
 - The note to spawned agents and the permission rule are Claude Code only.
 
-Nothing is uploaded or billed until the main conversation asks one `colab-run` question, built from a request file by a fixed template, and you answer `Approve once`, `Approve agent session` or `Decline`.
+Nothing is uploaded or billed until the main conversation asks one `colab-run` question, built from a request file by a fixed template, and you answer `Approve once`, `Approve agent session` or `Decline`. Codex offers `Approve` and `Decline` only.
 
 - The request binds the exact job command, any setup command, every include and whether uncommitted changes may be uploaded.
 - The question also shows each approved command whole; `request` is refused when they do not fit, and `request-<n>-lists.json` holds the same text.
@@ -206,7 +207,7 @@ Platforms and testing:
 
 - Native Windows is refused.
 - Live runs covered only macOS under Claude Code on a `T4`, before the last changes to locking, release and stopping. Those changes are covered only by tests against a fake CLI.
-- A full `/research:run --colab` campaign, TPU, the Codex approval path and Linux have not been run live.
+- A full `/research:run --colab` campaign, TPU and Linux have not been run live.
 - The warning hook was run against a held runtime, but not by a real session end or Codex turn.
 - The approval check is not a security boundary; see [What you approve](#what-you-approve).
 - Capacity varies by account and by time. High-end types (`A100`, `H100`, `G4`) may be refused for as long as you retry.
@@ -234,7 +235,7 @@ Edge cases found by reading the code, with no test that reproduces them:
 - Give the same answer for a missing state file with and without this plugin.
 - Fix the three edge cases above and cover each with a test.
 - Add a command that removes the records and results of released runs.
-- Run live on the current code: a `T4`, a TPU, a full Research campaign, the Codex approval path, Linux and a real session end.
+- Run live on the current code: a `T4`, a TPU, a full Research campaign, Linux and a real session end.
 
 ## What is inside
 

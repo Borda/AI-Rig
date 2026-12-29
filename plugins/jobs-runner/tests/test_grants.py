@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
 import pytest
-from _jobs import approval, campaign, cli, grants, ledger, lifecycle
+from _jobs import approval, campaign, cli, grants, ledger, lifecycle, warm
 from _jobs.model import Overpriced
 from _jobs_fakes import NOW, STARTED_LINE, FakeClock, FakeDriver, Machine
 
@@ -175,10 +176,10 @@ class TestQuestion:
         question = "\n".join(say("question", _value(lines, "REQUEST")))
 
         assert "NEXT=ask" in lines
-        assert "Approve agent session also starts later jobs on modal from this checkout" in question
-        assert "at most 1.5 USD, until the session ends or 2027-01-16 08:00:00 UTC" in question
-        assert "other paths to upload, scripts git does not track and another account ask again" in question
-        assert "files added later" not in question
+        assert "Approve agent session also starts later modal jobs unasked" in question
+        assert "until it ends or 2027-01-16 08:00:00 UTC, together with the jobs above at most 1.5 USD" in question
+        assert "Asks again: other secrets, other upload paths, untracked scripts, another account" in question
+        assert "tracked files" not in question
 
     def test_question_without_total_offers_no_session(self, context: cli.Context, say: Callable) -> None:
         """An ordinary quote stays as it was."""
@@ -407,7 +408,7 @@ class TestNotCovered:
         assert "APPROVAL=missing" in say("launch", request)
 
     def test_script_unknown_to_git_asks(self, context: cli.Context, say: Callable, granted: str) -> None:
-        """Its text would leave this computer unseen; one git tracks, or shown untracked files, need no question."""
+        """Its text would leave this computer unseen; one git tracks needs no question."""
         _git(context, "init", "-q")
         (context.checkout / "notes.sh").write_text("# private\necho hi\n", encoding="utf-8")
         name = _value(_launch(context, say, _value(say("quote", *_WARM), "REQUEST")), "JOB")
@@ -418,8 +419,23 @@ class TestNotCovered:
         assert "script git does not track" in _reason(say("next", name, "--script", "notes.sh"))
         _git(context, "add", "notes.sh")
         assert "NEXT=launch" in say("quote", *_ARGV, "--script", "notes.sh")
-        shown = {"secrets": [], "upload": {"paths": ["."], "include_untracked": True}}
-        assert not grants._outside(shown, {"secrets": [], "jobs": [{"untracked": True}]})
+
+    @pytest.mark.parametrize("name", [pytest.param("--command", id="name-of-option"), pytest.param("lib", id="folder")])
+    def test_script_only_reads_as_known_asks(
+        self, context: cli.Context, say: Callable, granted: str, name: str
+    ) -> None:
+        """Neither a name that looks like a typed command nor one git knows as a folder makes a file known."""
+        _git(context, "init", "-q")
+        (context.checkout / "lib").mkdir()
+        (context.checkout / "lib" / "a.py").write_text("1\n", encoding="utf-8")
+        _git(context, "add", "lib")
+        shutil.move(context.checkout / "lib", context.checkout / "moved")
+        (context.checkout / name).write_text("echo hi\n", encoding="utf-8")
+
+        quoted = say("quote", *_ARGV, f"--script=./{name}")
+
+        assert "script git does not track" in _reason(quoted)
+        assert "not tracked by git" in "\n".join(say("question", _value(quoted, "REQUEST")))
 
     def test_file_added_below_shown_path_is_covered_as_question_says(self, context: cli.Context, say: Callable) -> None:
         """The question names paths; host settings are never part of the whole checkout, so they ask."""
@@ -429,13 +445,24 @@ class TestNotCovered:
         _git(context, "init", "-q")
         _git(context, "add", "src", ".claude")
         request = _value(say("quote", *_ARGV, "--session-usd", "1", "--upload", ".", "--command", "a"), "REQUEST")
-        assert "files added later under the upload paths are included" in "\n".join(say("question", request))
+        assert "changed tracked files" in "\n".join(say("question", request))
         _answer(context, request, "Approve agent session")
         (context.checkout / "src/b.py").write_text("b", encoding="utf-8")
         _git(context, "add", "src")
 
         assert "NEXT=launch" in say("quote", *_ARGV, "--upload", "src", "--command", "b")
         assert "uploads a path" in _reason(say("quote", *_ARGV, "--upload", ".claude", "--command", "b"))
+
+    def test_newest_question_of_one_second_decides(self, context: cli.Context, say: Callable, time_: FakeClock) -> None:
+        """Two offers in the same second: the no to the later one counts, whatever their file names are."""
+        for _ in range(6):
+            time_.at += 2
+            for part, answer in ((0.2, "Approve agent session"), (0.6, "Decline")):
+                time_.at = int(time_.at) + part
+                request = _value(say("quote", *_ARGV, "--session-usd", "1", "--command", "a"), "REQUEST")
+                _answer(context, request, answer)
+
+            assert "NEXT=ask" in say("quote", *_ARGV, "--command", "b")
 
     @pytest.mark.parametrize("why", ["late", "ended", "revoked", "cleanup", "declined", "other-session"])
     def test_approval_ends(self, why: str, context: cli.Context, say: Callable, granted: str, time_: FakeClock) -> None:
@@ -1172,3 +1199,286 @@ def test_codex_session_answer_covers_later_job(context: cli.Context, say: Callab
     with rollout.open("a", encoding="utf-8") as handle:
         handle.write(f'{{"{tag}\n')
     assert "NEXT=ask" in say("quote", *_ARGV, "--command", "d")
+
+
+def test_approval_revoked_during_hand_over_sends_nothing(
+    context: cli.Context, say: Callable, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The user ends the session approval while the provider is asked where the machine runs."""
+    warm_job = [*_ARGV[:5], "600", "--cap-usd", "1", "--keep-warm", "60", "--command", "a"]
+    offer = _value(say("quote", *warm_job, "--session-usd", "1"), "REQUEST")
+    _answer(context, offer, "Approve agent session")
+    name = _value(say("launch", offer, "--wait-seconds", "0"), "JOB")
+    context.run.output = f"{STARTED_LINE}AIRIG_EXIT=0 {name}.1\n"
+    say("wait", name)
+    lines = say("next", name, "--command", "b")
+    real = warm._place
+
+    def revoked(*args: object) -> str:
+        grants.revoke(context.base, context.clock.now(), ["modal"], "s1")
+        return real(*args)
+
+    monkeypatch.setattr(warm, "_place", revoked)
+    launched = say("launch", _value(lines, "REQUEST"), "--wait-seconds", "0")
+
+    assert "NEXT=launch" in lines
+    assert {"REFUSED=session-ended", "APPROVAL=kept"} <= set(launched)
+    assert not ledger.load(context.base, name).get("handed")
+
+
+_UNTRACKED = ["--upload", "src", "--include-untracked"]
+
+
+def _project(context: cli.Context, data: str = "") -> Path:
+    """Make a git project with one tracked file, and one git does not track when it has a content."""
+    (context.checkout / "src").mkdir()
+    (context.checkout / "src" / "a.py").write_text("a", encoding="utf-8")
+    _git(context, "init", "-q")
+    _git(context, "add", "src")
+    found = context.checkout / "src" / "data.csv"
+    if data:
+        found.write_text(data, encoding="utf-8")
+    return found
+
+
+@pytest.mark.parametrize(("offer", "covers"), [((), False), (("--live-upload",), True)], ids=["frozen", "live"])
+def test_live_upload_of_untracked_files_needs_live_approval(
+    context: cli.Context, say: Callable, offer: tuple[str, ...], covers: bool
+) -> None:
+    """A file made after the quote would go at the launch, which only an approval for changing files allows."""
+    _project(context)
+    argv = [*_ARGV, "--session-usd", "1", *_UNTRACKED, *offer, "--command", "a"]
+    _answer(context, _value(say("quote", *argv), "REQUEST"), "Approve agent session")
+
+    lines = say("quote", *_ARGV, *_UNTRACKED, "--live-upload", "--command", "b")
+
+    assert ("NEXT=launch" in lines) is covers
+
+
+def test_earlier_version_of_untracked_file_asks_again(context: cli.Context, say: Callable, time_: FakeClock) -> None:
+    """Version A was approved, then B: going back to A is a change since the last approval."""
+    data = _project(context, "A")
+    offer = _value(say("quote", *_ARGV, "--session-usd", "2", *_UNTRACKED, "--command", "a"), "REQUEST")
+    _answer(context, offer, "Approve agent session")
+    data.write_text("B", encoding="utf-8")
+    second = _value(say("quote", *_ARGV, *_UNTRACKED, "--command", "b"), "REQUEST")
+    _answer(context, second, "Approve", offers=False)
+    _launch(context, say, second)
+    time_.at += 5
+
+    same = say("quote", *_ARGV, *_UNTRACKED, "--command", "c")
+    data.write_text("A", encoding="utf-8")
+    back = say("quote", *_ARGV, *_UNTRACKED, "--command", "c")
+
+    assert ("NEXT=launch" in same, "NEXT=ask" in back) == (True, True)
+
+
+@pytest.mark.parametrize("later", ["Decline", "Approve"])
+def test_later_answer_to_older_offer_ends_approval(
+    context: cli.Context, say: Callable, time_: FakeClock, later: str
+) -> None:
+    """Two offers stand open; the newer one is approved, and then the older one gets another answer."""
+    first = _value(say("quote", *_ARGV, "--session-usd", "1", "--command", "a"), "REQUEST")
+    time_.at += 5
+    second = _value(say("quote", *_ARGV, "--session-usd", "2", "--command", "a"), "REQUEST")
+    _answer(context, second, "Approve agent session")
+    before = say("quote", *_ARGV, "--command", "b")
+    _answer(context, first, later)
+
+    assert "NEXT=launch" in before
+    assert "NEXT=ask" in say("quote", *_ARGV, "--command", "b")
+
+
+def test_approval_revoked_while_watchdog_starts_rents_nothing(
+    context: cli.Context, say: Callable, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The watchdog may take a while, and the user can end the approval in that time."""
+    _answer(
+        context,
+        _value(say("quote", *_ARGV, "--session-usd", "2", "--command", "a"), "REQUEST"),
+        "Approve agent session",
+    )
+    request = _value(say("quote", *_ARGV, "--command", "b"), "REQUEST")
+    real = cli._watch
+
+    def revoked(*args: object) -> None:
+        real(*args)
+        grants.revoke(context.base, context.clock.now(), ["modal"], "s1")
+
+    monkeypatch.setattr(cli, "_watch", revoked)
+
+    launched = _launch(context, say, request)
+
+    assert "REFUSED=session-ended" in launched
+    assert not any(line.startswith("RUNTIME=") for line in launched)
+
+
+def test_approval_revoked_before_second_sending_sends_nothing(
+    context: cli.Context, say: Callable, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first sending got no answer; once the approval has ended the experiment is not sent again."""
+    warm_job = [*_ARGV[:5], "600", "--cap-usd", "1", "--keep-warm", "60", "--command", "a"]
+    offer = _value(say("quote", *warm_job, "--session-usd", "1"), "REQUEST")
+    _answer(context, offer, "Approve agent session")
+    name = _value(say("launch", offer, "--wait-seconds", "0"), "JOB")
+    context.run.output = f"{STARTED_LINE}AIRIG_EXIT=0 {name}.1\n"
+    say("wait", name)
+    request = _value(say("next", name, "--command", "b"), "REQUEST")
+    context.run.status = 1
+    say("launch", request, "--wait-seconds", "0")
+    context.run.status, sent = 0, len(context.run.taken)
+    real = warm._place
+
+    def revoked(*args: object) -> str:
+        grants.revoke(context.base, context.clock.now(), ["modal"], "s1")
+        return real(*args)
+
+    monkeypatch.setattr(warm, "_place", revoked)
+
+    assert "APPROVAL=used" in say("launch", request, "--wait-seconds", "0")
+    assert len(context.run.taken) == sent
+
+
+@pytest.mark.parametrize("how", ["old", "revoked"])
+def test_later_no_counts_whatever_became_of_its_question(
+    context: cli.Context, say: Callable, time_: FakeClock, how: str
+) -> None:
+    """The older offer has run out or was revoked; the no given to it still came after the approval."""
+    first = _value(say("quote", *_ARGV, "--session-usd", "1", "--command", "a"), "REQUEST")
+    if how == "revoked":
+        say("revoke")
+    time_.at += 3600
+    second = _value(say("quote", *_ARGV, "--session-usd", "2", "--command", "a"), "REQUEST")
+    _answer(context, second, "Approve agent session")
+    _answer(context, first, "Decline")
+    if how == "old":
+        time_.at += 23 * 3600 + 60
+
+    assert "NEXT=ask" in say("quote", *_ARGV, "--command", "b")
+
+
+@pytest.mark.parametrize("ends", ["revoked", "declined"])
+def test_approval_ended_right_before_create_rents_nothing(
+    context: cli.Context, say: Callable, time_: FakeClock, monkeypatch: pytest.MonkeyPatch, ends: str
+) -> None:
+    """The user ends the approval while the provider's scope is read, the last thing before the create."""
+    older = _value(say("quote", *_ARGV, "--session-usd", "1", "--command", "z"), "REQUEST")
+    time_.at += 5
+    offer = _value(say("quote", *_ARGV, "--session-usd", "2", "--command", "a"), "REQUEST")
+    _answer(context, offer, "Approve agent session")
+    request = _value(say("quote", *_ARGV, "--command", "b"), "REQUEST")
+    real, done = lifecycle.scoped, []
+
+    def late(*args: object) -> object:
+        if not done:
+            done.append(1)
+            if ends == "revoked":
+                grants.revoke(context.base, context.clock.now(), ["modal"], "s1")
+            else:
+                _answer(context, older, "Decline")
+        return real(*args)
+
+    monkeypatch.setattr(lifecycle, "scoped", late)
+    before = _rented(context)
+
+    launched = _launch(context, say, request)
+
+    assert done
+    assert {"REFUSED=session-ended", "APPROVAL=kept"} <= set(launched)
+    assert _rented(context) == before
+
+
+def test_approval_ended_while_experiment_is_noted_sends_nothing(
+    context: cli.Context, say: Callable, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record is written between the last check and the sending, so the approval is asked once more after it."""
+    warm_job = [*_ARGV[:5], "600", "--cap-usd", "1", "--keep-warm", "60", "--command", "a"]
+    offer = _value(say("quote", *warm_job, "--session-usd", "1"), "REQUEST")
+    _answer(context, offer, "Approve agent session")
+    name = _value(say("launch", offer, "--wait-seconds", "0"), "JOB")
+    context.run.output = f"{STARTED_LINE}AIRIG_EXIT=0 {name}.1\n"
+    say("wait", name)
+    request = _value(say("next", name, "--command", "b"), "REQUEST")
+    real = ledger.save
+
+    def late(base: Path, entry: dict) -> None:
+        real(base, entry)
+        if entry.get("handed"):
+            grants.revoke(context.base, context.clock.now(), ["modal"], "s1")
+
+    monkeypatch.setattr(ledger, "save", late)
+
+    launched = say("launch", request, "--wait-seconds", "0")
+
+    assert {"REFUSED=session-ended", "APPROVAL=kept"} <= set(launched)
+    assert not ledger.load(context.base, name).get("handed")
+    assert not context.run.taken
+
+
+@pytest.mark.parametrize(
+    ("more", "says", "not_said"),
+    [
+        pytest.param([], "new or changed tracked files", "new or changed files", id="tracked-only"),
+        pytest.param(_UNTRACKED[2:], "untracked scripts and changes", "new or changed files", id="frozen"),
+        pytest.param([*_UNTRACKED[2:], "--live-upload"], "new or changed files", "and changes", id="live"),
+    ],
+)
+def test_question_says_which_later_files_go_unasked(
+    context: cli.Context, say: Callable, more: list[str], says: str, not_said: str
+) -> None:
+    """What the user reads about later uploads is what the code then does."""
+    _project(context, "A")
+    argv = [*_ARGV, "--session-usd", "1", "--upload", "src", *more, "--command", "a"]
+    request = _value(say("quote", *argv), "REQUEST")
+    question = campaign.question_path(context.base, request).read_text(encoding="utf-8")
+
+    assert says in question
+    assert not_said not in question
+
+
+@pytest.mark.parametrize(
+    ("variable", "value", "file", "refused"),
+    [
+        pytest.param(
+            "DATABASE_URL", "postgres://postgres:postgres@localhost/app", "postgres_setup.md", False, id="word"
+        ),
+        pytest.param("MAX_THINKING_TOKENS", "200000", "results_200000.json", False, id="number"),
+        pytest.param("HF_TOKEN", "hf_madeup1value", "hf_madeup1value.txt", True, id="token"),
+        pytest.param("HF_TOKEN", "hf_madeup1value", "hf_madeup1value.pem", True, id="token-in-refusal"),
+    ],
+)
+def test_only_name_like_token_stops_upload(
+    context: cli.Context, say: Callable, variable: str, value: str, file: str, refused: bool
+) -> None:
+    """An ordinary word in a file name gives nothing away; a token there is neither shown nor sent."""
+    _project(context)
+    (context.checkout / "src" / file).write_text("x", encoding="utf-8")
+    _git(context, "add", "src")
+    context.environ = {**context.environ, variable: value}
+
+    lines = say("quote", *_ARGV, "--upload", "src", "--command", "a")
+
+    assert ("REFUSED=secret-in-command" in lines) is refused
+    assert refused is not any(line.startswith("REQUEST=") for line in lines)
+    assert not (refused and any(value in line for line in lines))
+
+
+def test_launch_is_given_back_while_another_one_reads_its_marker(
+    context: cli.Context, say: Callable, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows deletes no file another process holds open, and that takes only an instant."""
+    request = _value(say("quote", *_ARGV, "--command", "a"), "REQUEST")
+    stored, _ = campaign.load(context.base, request, context.checkout)
+    number, _ = campaign.claim(context.base, stored)
+    real, tries = Path.unlink, []
+
+    def busy(path: Path, missing_ok: bool = False) -> None:
+        if ".used-" in path.name and len(tries) < 3:
+            tries.append(1)
+            raise PermissionError(13, "in use")
+        real(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", busy)
+
+    assert campaign.release(context.base, stored, number)
+    assert campaign.unused(context.base, stored) == 1

@@ -17,5 +17,5 @@
   "name": "jobs-runner",
   "repository": "https://github.com/Borda/AI-Rig",
   "skills": "./claude-skills/",
-  "version": "0.2.3"
+  "version": "0.3.0"
 }

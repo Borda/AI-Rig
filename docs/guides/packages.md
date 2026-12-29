@@ -88,8 +88,9 @@ See also: [AI-Rig — practical workflow sequences](workflows.md) · [AI-Rig —
 
 ### 🧮 jobs-runner: run one job on rented compute
 
-jobs-runner runs one bounded GPU or CPU job on Modal, RunPod or Vast.ai from your own machine. It prices the job, asks you before anything is rented, runs your bash command, saves its output and removes what it rented.
+jobs-runner runs one bounded GPU or CPU job on Modal, RunPod or Vast.ai from your own machine. It compares the providers, asks you before anything is rented, runs your bash command, saves its output and removes what it rented.
 
+- **Good for.** Training or testing on the code and data on your disk, uncommitted files included, and getting a checkpoint of up to 2 GiB back from RunPod or Vast.ai. [Tasks and recorded runs](../../plugins/jobs-runner/docs/showcase.md).
 - **Account and cost.** You need your own account with at least one provider, and that provider bills what runs. Create keys and sign in yourself, in your own terminal; your agent never needs to see a key.
 - **Needs.** [uv](https://docs.astral.sh/uv/getting-started/installation/) for Modal and Vast.ai, `runpodctl` for RunPod, Python 3.10 or newer, and Node.js for the session hooks and the secret guard. `/jobs-runner:setup` names what is missing.
 - **Before you close the machine.** Ending a session only starts removal as a background attempt, so run `status`; `cleanup` removes everything the plugin rented.

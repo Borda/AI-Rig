@@ -35,7 +35,7 @@ Allow up to 180,000 ms and follow a running command handle until the invocation 
 
 ## 2. Install uv
 
-Ask with `request_user_input_async` whether to install `uv` now, with options `Skip` and `Install`. End the turn after asking. On `Skip`, stop. On `Install`, use `brew install uv` when `command -v brew` finds Homebrew. Otherwise use `"PLUGIN_ROOT/bin/python" -m pip install --user uv`.
+Ask with `request_user_input_async` whether to install `uv` now, with options `Skip` and `Install`. Keep the turn open and wait in steps of at most 60 seconds (`sleep`), for 30 minutes at most: in the Codex terminal the prompt closes when the turn ends. The same answer typed as a message counts here. On `Skip`, stop. On `Install`, use `brew install uv` when `command -v brew` finds Homebrew. Otherwise use `"PLUGIN_ROOT/bin/python" -m pip install --user uv`.
 
 Repeat the availability check after the install. If it still reports `no-uvx`, say `uvx` is unavailable on `PATH` and stop.
 
@@ -43,7 +43,7 @@ Repeat the availability check after the install. If it still reports `no-uvx`, s
 
 Show the printed sign-in command unchanged for the user to run in their own terminal. Tell them to finish the Google sign-in in their browser. Never run the sign-in command yourself.
 
-Ask with `request_user_input_async` whether sign-in is finished, with options `Stop here` and `Signed in, check again`. End the turn after asking. On `Stop here`, stop. On `Signed in, check again`, run the availability check once more. If sign-in remains unusable, show the printed message and stop.
+Ask with `request_user_input_async` whether sign-in is finished, with options `Stop here` and `Signed in, check again`. Wait for the answer as in step 2. On `Stop here`, stop. On `Signed in, check again`, run the availability check once more. If sign-in remains unusable, show the printed message and stop.
 
 ## 4. Report
 

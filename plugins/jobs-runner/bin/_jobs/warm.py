@@ -31,6 +31,8 @@ def _open(entry: dict[str, Any]) -> None:
     name = entry["name"]
     if not entry.get("warm_s"):
         raise Refused(f"{name} was not rented with --keep-warm, so it takes no further experiment", "REFUSED=not-warm")
+    if entry.get("state") == "creating":
+        raise Refused(f"{name} is still starting; try again when it runs, nothing is wrong with it", "REFUSED=starting")
     if entry.get("state") != "running":
         raise Refused(f"{name} is not running any more; quote a new job", "REFUSED=ended")
     if experiments.incomplete(entry):
@@ -93,7 +95,7 @@ def question(request: dict[str, Any]) -> str:
 
 
 def build(
-    base: Path, checkout: Path, entry: dict[str, Any], commands: list[tuple[str, str]], outputs: list[str], now: float
+    base: Path, checkout: Path, entry: dict[str, Any], commands: list[files.Command], outputs: list[str], now: float
 ) -> dict[str, Any]:
     """Store the request for one further experiment on a warm machine, with its question.
 
@@ -120,7 +122,7 @@ def build(
         "checkout": str(checkout),
         "outputs": [files.relative_path(item) for item in outputs],
         "runs": 1,
-        "jobs": campaign.command_records(commands, checkout),
+        "jobs": campaign.command_records(commands),
         "upload": None,
     }
     request["question"] = question(request)
@@ -209,7 +211,19 @@ def _place(driver: Driver, entry: dict[str, Any], sent_to: str | None) -> str:
         )
     if not place:
         raise Refused(f"{name} has no running container any more; quote a new job", "REFUSED=ended")
-    if place != (experiments.container(entry) or place):
+    if not experiments.container(entry):
+        raise Refused(
+            f"nobody could say yet in which container {name} runs, so a restart would go unseen; run `jobs-runner wait "
+            f"{name}` first",
+            "REFUSED=unreported",
+        )
+    if experiments.container(entry) == experiments.UNPLACED:
+        raise Refused(
+            f"nobody could say in which container the first experiment of {name} ran, so it takes no further one and still "
+            f"bills; run `jobs-runner stop {name}` and quote a new job",
+            "REFUSED=restarted",
+        )
+    if place != experiments.container(entry):
         # The new one starts from the first command and does not know the later numbers. It goes on billing.
         raise Refused(
             f"the provider restarted {name}, so it takes no further experiment and still bills; run `jobs-runner stop "
@@ -298,12 +312,20 @@ def _send_again(base: Path, entry: dict[str, Any], number: int, now: float) -> N
         ) from error
 
 
-def hand_over(base: Path, driver: Driver, request: dict[str, Any], now: Callable[[], float]) -> dict[str, Any]:
+def hand_over(
+    base: Path,
+    driver: Driver,
+    request: dict[str, Any],
+    now: Callable[[], float],
+    ended: Callable[[], str] = lambda: "",
+) -> dict[str, Any]:
     """Give an approved experiment to its machine and return the job's record, which then counts it.
 
     The request, its number and the container are written to the record first. A hand-over without an answer leaves them
     there, and the same request then sends the same number to the same container, which never runs it twice. A request
-    that has a number never gets another one, and one the machine confirmed or ended is not sent again.
+    that has a number never gets another one, and one the machine confirmed or ended is not sent again. ``ended`` says
+    why the session approval it goes under without a question no longer stands, or "": asked again right before it is
+    sent.
 
     Raises:
         Refused: The machine did not take it, and the record is as before.
@@ -332,10 +354,23 @@ def hand_over(base: Path, driver: Driver, request: dict[str, Any], now: Callable
             _still_running(base, entry, now())
         else:
             _send_again(base, entry, earlier + 2, now())
+        why = ended()
+        if why and earlier is None:
+            raise Refused(f"{why}, nothing was sent", "REFUSED=session-ended")
+        if why:
+            raise JobsError(
+                f"{why}, so this experiment is not sent again; `jobs-runner wait {name}` says whether it ran",
+                "APPROVAL=used",
+            )
         mine = {"request": request["id"], "at": place, "outputs": request["outputs"]}
         if earlier is None:
-            entry = {**entry, "handed": [*handed, mine]}
+            # Its results are to be written, whatever becomes of the call that waits for them.
+            entry = {**entry, "handed": [*handed, mine], "unwritten": bool(request["outputs"])}
             ledger.save(base, entry)
+            why = ended()
+            if why:
+                ledger.note(base, name, handed=handed, unwritten=False)
+                raise Refused(f"{why}, nothing was sent", "REFUSED=session-ended")
         text = json.dumps(
             {
                 "script": base64.b64encode(request["jobs"][0]["script"].encode("utf-8")).decode("ascii"),
@@ -349,7 +384,7 @@ def hand_over(base: Path, driver: Driver, request: dict[str, Any], now: Callable
                     "APPROVAL=used",
                 )
             # The number is free again: nothing of this request reached the machine.
-            ledger.note(base, name, handed=handed)
+            ledger.note(base, name, handed=handed, unwritten=False)
             raise Refused(f"{name} takes no experiment any more, it is ending; quote a new job", "REFUSED=ended")
         entry = {**entry, "handed": [*entry["handed"][:-1], {**mine, "taken": True}]}
         # Without this mark a report says that the hand-over was not confirmed, and nothing else changes.
