@@ -1662,6 +1662,31 @@ class TestLanded:
         assert (code, lines[0]) == (0, "LANDED=io")
         assert not [line for line in lines if line.startswith(("UNAUDITED=", "RERUN="))]
 
+    def test_release_rebased_by_the_user_holds_the_fix(self, run: ReleaseRun, github: GitHub) -> None:
+        """A run that begins after the user replayed the release on the merged pull request lands nothing."""
+        _start_and_verify(run, route="one-pr")
+        merge = _merge_on_github(run, github, "main")
+        git(run.repo, "rebase", "--quiet", merge)
+
+        assert run.steps("prepare")["io"][0] == "leave"
+        assert run.states() == {"io": "present"}
+        assert run.pin()[0] == "LANDED=io"
+        assert run.states() == {"io": "landed"}
+
+    def test_merge_never_stashes_local_edits(self, run: ReleaseRun, github: GitHub) -> None:
+        """A user who lets Git stash on every merge still keeps the edits in place during a landing."""
+        _publish_release_branch(run)
+        _start_and_verify(run, route="one-pr", target="release")
+        merge = _merge_on_github(run, github, "release", "alone")
+        assert run.steps()["io"] == ["run", f"git merge --no-autostash --no-edit {merge}"]
+
+    def test_verdict_given_before_a_rebase_is_looked_at_again(self, run: ReleaseRun) -> None:
+        """A judged commit that a rebase left behind gets a second look, or no tag would ever release its finding."""
+        run.resolve()
+        git(run.repo, "commit", "--quiet", "--amend", "-m", "same content, new history")
+        run.pin()
+        assert run.checks() == ["R1", "R2", "R3", "P1"]
+
     @pytest.mark.parametrize("strategy", ["late-push", "late-squash", "late-rebase", "rewritten"])
     def test_version_changed_in_review_is_brought_in_by_the_user(
         self, run: ReleaseRun, github: GitHub, strategy: str

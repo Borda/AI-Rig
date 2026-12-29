@@ -70,7 +70,7 @@ Release communication and readiness pipeline with four modes: notes, prepare, au
 | `--migration` | Migration guide for breaking, deprecated and removed items, each with a before/after snippet, saved to `.temp/` (shepherd review) |
 | `--append` | Rerun the pipeline scoped to newly-landed commits; integrate results into existing artifacts instead of a full regenerate |
 | `prepare` | Full pipeline: audit → project `CHANGELOG.md` entry plus `HIGHLIGHTS.md`, `MIGRATION.md`, `SUMMARY.md`, `DRAFT.md` (ending with a drafted-by line), `demo.py` (closing drafted-by cell), `waived-changes.md` and `open-findings.md` under `releases/<version>/`. Asks once whether to record or resolve the findings of its audit. More below. |
-| `audit` | Readiness checklist: tests green, changelog present, version bumped, no uncommitted changes, no docs still calling shipped work unreleased (blocker), doc proportionality for new features, upstream `/oss:review` verdict (coverage row; its findings are classed by scope), changelog scope check, a check that could not be run reported incomplete instead of passed, Codex adversarial pass (if `bridge` plugin installed). Asks once whether to fix or only record its findings. More below. |
+| `audit` | Readiness checklist: tests green, changelog reviewed, version numbers agree, no uncommitted changes, docs still calling shipped work unreleased (listed for your release commit), doc proportionality for new features, upstream `/oss:review` verdict (coverage row; its findings are classed by scope), changelog scope check, a check that could not be run reported incomplete instead of passed, Codex adversarial pass (if `bridge` plugin installed). Asks once whether to fix or only record its findings. More below. |
 | `demo` | Story-telling jupytext notebook (`demo.py`) highlighting the most significant contributions, following the repo-wide notebook standard in `skills/_shared/notebook-style.md`; ends with a drafted-by cell unless `AI_RIG_FOOTER=off` |
 
 Details for the longer modes:
@@ -78,7 +78,7 @@ Details for the longer modes:
 - **`prepare`**
   - Starts by landing the fixes an earlier `audit` or `prepare` left ready, then audits the release with them in it.
   - After its audit, asks what to do with the findings: see [Resolving findings](#resolving-findings).
-  - After the changelog, asks you to waive or stops if any doc still reads as unreleased, unless a fix for it is already under way.
+  - After the changelog, lists docs that still read as unreleased for you to update. It asks only about a wrong statement or a line it cannot settle, and stops when you do not waive that one.
 - **`audit`**
   - The Codex pass and the checks run beside change gathering and join before the verdict.
   - The changelog is reported on, never edited. On its own, `audit` writes nothing under `releases/`, lands no fix and waives no finding.
@@ -136,13 +136,14 @@ Flag mark = output produced only when flag passed. ¹ Full guide when breaking c
 
 **Finding scope.** Every release finding is classed by its relation to this release, never by who found it (readiness check, scanner, upstream review, Codex pass or draft reviewer):
 
-- **Release scope** covers findings introduced or affected by the pinned range, or affecting what the release ships or claims (notes, changelog, migration guide, version stamps, packaged files, CI and working-tree state).
+- **Release scope** covers defects, gaps and regressions that the changes in the pinned range introduced, exposed or left unfinished, and errors in what the release ships or claims (notes, changelog, migration guide, version stamps, packaged files, CI and working-tree state).
   - A finding whose origin is not proven counts here.
   - Each one, at any severity, must be resolved before the release is ready, unless you waive it by explicitly answering a question in that run that names it; the report quotes your answer beside the finding.
   - This finding waiver is separate from the `waived-changes.md` ledger of excluded change claims.
-- **Pre-existing** findings were present at the published baseline, are untouched by the range and do not affect what ships or claims.
+- **Pre-existing** findings were present at the published baseline, were not worsened, exposed or left unfinished by the range and do not affect what ships or claims.
   - They never block and never change the verdict. `audit` and `prepare` offer to resolve them; the ones you leave are listed under `Deferred pre-existing findings` for a later session.
-  - One explicit exception: a CVE in a shipped dependency counts as pre-existing only when the range starts at a stable release tag and the release changes no dependency (declared runtime requirements per extra and, with a `uv.lock`, every locked package identical at the tag, the release head and the checkout; the project's own version ignored; no difference in `poetry.lock`, `requirements*.txt`, `requirements/*.txt` or `setup.cfg` between the tag, the head and the tracked checkout).
+  - Performance and optimisation ideas count here too, also on code the release changed: they are recorded, never block, and are fixed only when you choose it. A slowdown that the release itself causes is a regression and stays in release scope.
+  - One more exception: a CVE in a shipped dependency counts as pre-existing only when the range starts at a stable release tag and the release changes no dependency (declared runtime requirements per extra and, with a `uv.lock`, every locked package identical at the tag, the release head and the checkout; the project's own version ignored; no difference in `poetry.lock`, `requirements*.txt`, `requirements/*.txt` or `setup.cfg` between the tag, the head and the tracked checkout).
   - Otherwise it is a release-scope finding, so a release that changes any dependency asks you about older CVEs too.
 - **Required gate**: a failing `push`, pull-request or merge-queue run on the release head (or one whose event cannot be read) keeps the release not ready until it is fixed.
   - The finding names the workflow, with its ID because two workflow files can share a name, and the event that failed. It closes only when a finished run of the same workflow and event passes on the final release head; another workflow passing does not count.
@@ -151,15 +152,19 @@ Flag mark = output produced only when flag passed. ¹ Full guide when breaking c
   - The audit lists the head runs by commit; a head with no finished required run is a warning, not a block.
   - Failing CI runs on older commits are ordinary findings.
 - Findings with the same root cause are merged into one, whoever reported them. The merged finding names every source and keeps the highest severity and the strictest rule: if one source is a failed required gate, the finding can only be fixed, even when you approved a breaking change behind it.
-- Every finding gets a stable ID (`R1`, `R2`, … for release scope, `P1`, … for pre-existing), and severities are counted as critical, high, medium and low (a nit counts as low). A finding keeps its ID in every later run, also when its class changes, and no other finding gets that ID.
+- Every finding gets a stable ID (`R1`, `R2`, … for release scope, `P1`, … for pre-existing), and severities are counted as critical, high, medium and low (a nit counts as low). A finding that is only about documentation text is medium at most, whoever reported it, except a security exposure. In release scope it still has to be resolved or waived. A finding keeps its ID in every later run, also when its class changes, and no other finding gets that ID.
 - `READY` means that every mandatory check completed and no release-scope finding is open. A finding whose fix is under way, or checked but not yet on the release branch, is still open.
 - `audit` and `prepare` ask once about the findings of the audit, before anything of the release is written ([Resolving findings](#resolving-findings)). The question leaves out:
-  - missing or unsourced changelog entries, which `prepare` writes itself, and a pending version bump;
   - breaking changes you already approved: `prepare` asks for that approval first, an `audit` on its own never does;
-  - findings whose fix is already under way.
+  - findings whose fix is already under way;
+  - changelog bullets without a pull request or commit: add the source yourself, or waive them in the closing question of `prepare`.
+- Work that belongs to making the release is not a finding: the version bump, changelog entries `prepare` has not written yet, this release's section of the migration or upgrade guide, release notes, and docs that still say "unreleased" or name the last version as the current one. It does not change the verdict and never goes into a fix PR, so no part of the release becomes public early. `audit` and `prepare` list it under `Release preparation`, except the section of your own guide: they do not look for a missing one, and `prepare` names the section in its next steps.
+  - `prepare` writes the changelog and the files under `releases/<version>/`. The rest is yours, together with the version bump, in one release commit. `prepare` never edits your other docs; copy this release's section of your own migration guide from `releases/<version>/MIGRATION.md`.
+  - A fix that an earlier version of the skill saved only for such release text gives no warning. Close its PR yourself; if it is still offered for a push or a merge, decline.
+  - A wrong statement in such a text, a missing changelog entry for a commit the last `prepare` worked on, the fixes it landed included, a changelog bullet without a pull request or commit, version numbers that disagree with each other, or a feature missing from the product docs is still a finding. When all files agree on one version, the audit only shows it beside the target, so check that it is the one you expect.
 - `notes` and `prepare` end with one closing question for every release-scope finding that is still open and that you have not answered yet (`Waive` or `Stop`; `Stop` keeps the written files).
-- In between, only what stops a step asks: a critical off-scope changelog row, a doc that still reads as unreleased, a fix that only you can move on, a `critical` finding whose fix did not land, and a `critical` or `high` draft-review finding that survives its rounds.
-- A version not yet bumped is never asked about; it stays open until the bump step, or until you waive it by name.
+- In between, only what stops a step asks: a critical off-scope changelog row, a wrong or unclear "unreleased" note in a doc, a fix that only you can move on, a `critical` finding whose fix did not land, and a draft-review finding that the reviewer graded `critical` or `high` and that survives its rounds.
+- A version not yet bumped is never asked about. `prepare` names the bump as your next step; make it before you tag.
 - A check that could not run is reported incomplete and cannot be waived. The same holds when the release branch contains something the audit did not cover: the release stays not ready until `prepare` has run again.
 - Every final reply ends its findings with two rows, `Release scope` and `Pre-existing`, giving counts by severity, how many are resolved, waived, open or deferred, and the next action. A pre-existing finding fixed in the run counts as resolved. `deferred` means that you chose not to fix it now, or that the mode does not ask (`notes`); one whose fix is under way, failed or is not merged is open.
   - The upstream review and Codex rows in the readiness table report coverage only.
@@ -188,6 +193,12 @@ Beside that question, you choose where the fixes should land if you resolve any:
 | `In place` | On separate local branches cut from the release head. `prepare` adds them to the release branch as commits. | After an `audit`, run `prepare`. Push the release branch when it is done. |
 | `One PR` | On one branch cut from the point where the release left the branch the pull request targets, without changelog or other release preparation. | Approve the push and the pull request, then merge it. |
 | `Focused PRs` | The same, split by scope into at most four pull requests. | Approve and merge each one. |
+
+After you merge a fix PR, the next `prepare` brings it into the release branch before its audit, in the way that fits where the PR went:
+
+- **A PR into the release branch itself** is merged, with whatever else that branch gained.
+- **A PR into another branch** is copied: only the checked fix commits are cherry-picked, so nothing else of that branch ships.
+- **You prefer a rebase**, because your release goes out from the branch the PRs merge into: rebase the release branch yourself before you run `prepare`, and only while its commits are not pushed. `prepare` then finds the fixes on the branch and audits everything the branch holds. It never rebases by itself.
 
 The pull-request routes are offered only when `gh` is signed in and the repository and its Git remote can be identified. The skill never guesses the target of the pull requests:
 
@@ -224,13 +235,13 @@ What you do next, today or in a later session:
 
 **When the fixes land:**
 
-- If the pull requests target another branch, only the fix is copied to the release branch, so nothing else from that branch enters the release.
+- If the pull requests target another branch, only the fix is copied to the release branch, so nothing else from that branch enters the release. The exception is a rebase that you run yourself.
 - If they target the release branch itself, the merge is brought in as it is. When it brings other files too and the audit is already done, `prepare` asks: the next run can land it before its audit, so nothing enters the release without one.
 - Only the exact commits the skill checked are landed for you. If a pull request changed during its review, or its files changed on the release branch too, `prepare` names the pull request, its merge commit and the files that differ. It gives no Git command for content nobody checked: bring it in yourself, also with your own adaptations, and the audit that follows judges it.
-- If you finish without merging, the findings stay open, and the release is not ready while a release-scope one is among them. Merge, then run `prepare` again: it lands the fix before its audit.
+- If you finish without merging, the findings stay open, and the release is not ready while a release-scope one is among them. Merge, then run `prepare` again: it lands the fix before its audit. Commit the release files of the last run first if you want to rebase.
 - A fix counts as landed only when its files on the release branch are identical to the version the skill checked, or when an audit covered what you brought in. If only part of a fix is on the branch, the report says which part ships.
 - A finding stays resolved only for the code it was judged on. Until the release is tagged, every later run whose code differs looks at it again, so a fix that was taken back is noticed.
-- After `prepare` has asked about the fixes and checked the branch, nothing more lands in that run. Any commit on the release branch after that check, a late merge or an empty commit included, keeps the release not ready until `prepare` has run again, because its audit and release files describe the older state. The one exception is your commit of the release files `prepare` wrote and the version bump, with nothing else in it.
+- After `prepare` has asked about the fixes and checked the branch, nothing more lands in that run. Any commit on the release branch after that check, a late merge or an empty commit included, keeps the release not ready until `prepare` has run again, because its audit and release files describe the older state. The one exception is your release commit: the files `prepare` wrote, the version bump, the changes listed under `Release preparation` and this release's section of your own migration guide, with nothing else in it.
 - A landing never replaces a local file that Git has no copy of; you are asked to move or commit it first.
 - The final report and `open-findings.md` name the audited range, the fixes that landed after it, every later commit, and any file nobody audited, each on its own. A change that was added and fully reverted again between the audit and that check does not make the release not ready.
 - The final check compares files and needs no GitHub. If the audited commit is no longer on the release branch, for example after an amend, the release is not ready, and `prepare` has to run again.
@@ -243,13 +254,13 @@ What you cannot waive, and what the skill cannot fix:
 
 - A check that could not run is never waivable.
 - A failing required CI run on the release head is never waivable either. You can have its cause fixed, but it stays open until the same workflow has finished and passed on the new release head, so in-place fixes need a push and a CI run before the release is ready. One that only needs a rerun is yours.
-- A finding in the changelog section or release document that `prepare` writes is fixed by `prepare`, not by an agent, and only when you chose to resolve it.
+- A wrong statement in the changelog section or release document that `prepare` writes is fixed by `prepare`, not by an agent, and only when you chose to resolve it.
 - Uncommitted changes in your checkout, an open blocking issue, version numbers that disagree, a review verdict that lists no findings, or a problem in a changelog or release document that no run writes need you. The question marks them as your action.
 
 Limits:
 
 - The record and the fixes need Git 2.36 or newer and a checked-out commit that is on the release branch. Without them the audit and the release files still work, findings are only listed in the report and in `open-findings.md`, and no fix is offered.
-- A detached checkout stops the command before it starts: check out the release branch first.
+- A detached checkout stops the command before it starts: check out the release branch first, or finish a rebase that is still running.
 - The record belongs to one clone. Another clone or machine sees only `open-findings.md`. Its audit reads that file like a review: it checks each row against the code and records what still holds, with its own IDs. It cannot fix a finding whose details are withheld; you supply them or say that it is fixed.
 - A fix whose files changed on the release branch in the meantime is not landed; its finding is judged again on the new code.
 - If you reset the release branch to before a fix landed, the next audit judges its finding again, but the finished fix is not landed again by itself: choose again what to do, or merge its branch yourself.

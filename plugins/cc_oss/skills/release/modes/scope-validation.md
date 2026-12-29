@@ -115,4 +115,4 @@ grep -i "<symbol_or_key>" "$MIGRATION_DOC";  # timeout: 3000
 
 Collect all findings as `migration_gaps` list. Zero findings and no incomplete item → migration doc complete. Report them in the run's final reply, not before the next tool call (text written before a tool call can arrive as an empty progress update).
 
-**Do not block** on `[SHALLOW]` findings — flag and continue. `[MISSING-MIGRATION]` findings surface as warnings; Draft migration guide phase must fill the gaps. Both are release-scope findings (`SKILL.md` §Release finding scope), each with its `R<n>` ID: a gap still open after the draft is written goes to the closing release-scope gate and, unless waived there, counts as open in the `Release scope` row.
+**Do not block** on `[SHALLOW]` findings — flag and continue. `[MISSING-MIGRATION]` findings surface as warnings; Draft migration guide phase must fill the gaps in the draft. Class each gap in the project's own document by `SKILL.md` §Release finding scope.

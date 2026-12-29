@@ -185,7 +185,7 @@ def test_leftover_gate_without_version_exits_apart_from_hit_code(tmp_path: Path)
         pytest.param(
             "modes/adversarial-review.md",
             "4. **Open findings after the loop**",
-            ("For the `critical` and `high` ones", "`medium` and `low` ones are not asked here"),
+            ("For the `critical` and `high` ones", "Those the reviewer graded `medium` or `low` are not asked here"),
             id="draft-review",
         ),
     ],

@@ -50,6 +50,7 @@ Commands, quoting, `save`, `note` and `show`: `SKILL.md` §Release record. Only 
    - `files` = every path the fix may touch, new test files included; never a version line of a manifest a package owns for another reason (a dependency pin).
    - `title`: no `'`, backtick or `$`.
    - A selected finding fixed only in a file a `prepare` step writes (the changelog Phase 2b stamps, `releases/<version>/`) → `lead` list on every route.
+   - No package, title, brief or PR takes in a preparation item (`SKILL.md` §Release finding scope): no version bump, no text for this release. A fix that also needs such text → list the text under `### Release preparation`.
    - Leave out of `selected` and `save` the reason: a finding only the user can close (`your action`), seen as such only now, and one whose file an outstanding earlier package owns (it waits for that fix). `critical` in `prepare` → as in **Drop**.
    - Nothing selected → write no `plan.json` and stop here.
 
@@ -121,6 +122,8 @@ A worktree path or remote name with any character outside letters, digits and `/
 
 `prepare` only. `note 'landing=<slug> <merge or cherry-picked commits>'`, then run the printed command unchanged with the shell in the release checkout, one package at a time; done → `note 'landing=none'` and `show`. Uncommitted release artifacts stay as they are; never unstage, switch, stash or commit for the user. A cherry-pick or merge fails → `git cherry-pick --abort` or `git merge --abort`, only when `CHERRY_PICK_HEAD` or `MERGE_HEAD` is one of its commits; never abort after a failed fetch. Then `note 'landing=none'` and go on as after any failed step. Only the verified commits ever get a command; any other version is the user's to bring in.
 
+**Rebase** — never rebase the release branch, offer it or print a command for it, and never abort or continue one the user started.
+
 An `ask` or a failed command that names an unfinished cherry-pick or merge: `RUN=landing` names a package, and `CHERRY_PICK_HEAD` or `MERGE_HEAD` is one of its commits → this run left it (a compaction): abort it, `note 'landing=none'` and `show` again. Any other belongs to the user, one the user started from a printed command included.
 
 ## Prove
@@ -178,9 +181,9 @@ Nothing to re-check or refresh → skip both parts: `AUDITED_END=` and `HEAD_SHA
 
 1. Each finding of a `LANDED=` package: check its cited behaviour at the new `END_SHA`. Gone → `resolved`, naming the commit. Still there → `open`. A required gate failure stays open, whatever landed, until its own rule closes it (`SKILL.md` §Release finding scope).
 2. Rerun the `templates/audit-checks.md` data-gathering block once and re-judge only the CI row and the rows whose inputs a commit after `AUDITED_END` changed. Rerun the leftover scan (`prepare.md` Phase 2c) when such a commit touched docs or the changelog, or any leftover row was assigned to a package, landed or not. Update those rows of the readiness table.
-3. Every remaining finding whose class or exception rested on something a fix changed (untouched by the range, no dependency changed) → class it again.
+3. Every remaining finding whose class or exception rested on something a fix changed (not worsened by the range, no dependency changed) → class it again.
 4. A new problem a fix caused → a new release-scope finding.
-5. A `critical` finding open again or new, and every leftover hit the scan still prints, its fix still out or not → the **Release-scope stop question** (`prepare.md` Phase 1) now, before the demo runs. Anything else → the closing release-scope gate.
+5. A `critical` finding open again or new, and every leftover finding the scan still gives, its fix still out or not → the **Release-scope stop question** (`prepare.md` Phase 1) now, before the demo runs. Anything else → the closing release-scope gate.
 
 **Artifact refresh** — only when a package landed at this Join, and only artifacts the fix commits affect:
 
@@ -194,7 +197,7 @@ IFS= read -r GATHER_FILE < "${TMPDIR:-/tmp}/release-gather-file-${CSID}" 2>/dev/
 python -I "$PLUGIN_ROOT/bin/append_ledger.py" "$GATHER_FILE"  # timeout: 5000
 ```
 
-2. Changelog: a pre-existing defect fixed → one Fixed entry in the stamped `$VERSION` section, with its PR number or commit sha; a withheld one reads `Fix for <ID> (<severity>); details withheld, report privately`. A defect introduced in this release → no entry (it never shipped).
+2. Changelog: a pre-existing defect fixed → one Fixed entry in the stamped `$VERSION` section, with its PR number or commit sha; a withheld one reads `Fix for <ID> (<severity>); details withheld, report privately`. An optimisation of behaviour already released → one Changed entry, same source rule. A fix or optimisation of something introduced in this release → no entry (it never shipped).
 3. A fix that changes a classified item (a breaking change undone, a signature altered) → correct that item in the changelog, `HIGHLIGHTS.md` and `MIGRATION.md`.
 4. Re-derive every highlight example, migration After snippet and demo cell whose source file a fix commit touched.
 

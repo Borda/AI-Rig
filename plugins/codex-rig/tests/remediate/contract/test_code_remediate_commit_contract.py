@@ -13,7 +13,7 @@ from _skill_text import read_with_references
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
 CODE_REMEDIATE_SKILL = PLUGIN_ROOT / "skills" / "code-remediate" / "SKILL.md"
 _REFERENCES = ("intake.md", "selection.md", "implementation.md", "completion.md")
-_COMMIT_STEP = "### 12: Offer An Opt-In Commit After Verified Remediation"
+_COMMIT_STEP = "### 12: Apply The Commit Decision After Verification"
 _RESULT_STEP = "### 11: Write And Validate Result Artifact"
 
 

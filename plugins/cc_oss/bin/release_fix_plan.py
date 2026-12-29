@@ -714,8 +714,9 @@ class Record:
     def second_look(self) -> list[str]:
         """Name every resolved finding the audit has to judge again, because it was judged at another head.
 
-        A finding is left out once a tag holds its fix or when the content is the same. Its state stays as it is. After
-        the release gate nothing is due: the gate let no such finding pass.
+        A finding is left out once a tag holds its fix, or when the judged commit is still on the branch and the content
+        is the same. Its state stays as it is. After the release gate nothing is due: the gate let no such finding
+        pass.
 
         Returns:
             One ``CHECK=`` line per finding with the commit it was judged at and the evidence given there.
@@ -724,7 +725,8 @@ class Record:
         for one in self.untagged if self.header.values["phase"] != "proved" else []:
             row = self.findings.rows[one]
             known = all(map(self.repo.commit, (row.proved, end)))
-            if known and not self.repo.changed(row.proved, end):
+            # A rebase leaves the judged commit outside the branch, where no release tag would ever hold it.
+            if known and self.repo.ancestor(row.proved, end) and not self.repo.changed(row.proved, end):
                 continue
             lines.append(f"CHECK={one}\t{row.proved[:12] or '-'}\t{_shown(row.reason)}")
         return lines
@@ -1388,7 +1390,7 @@ def _merged_step(repo: Repo, plan: Plan, entry: Started, pull: Position) -> Posi
     if plan.target != repo.branch:
         return _copy_step(repo, entry)
     problem = _blocked(repo, repo.changed(repo.git("merge-base", repo.release, pull.merge).strip(), pull.merge))
-    return Position("ready", "", f"git merge --no-edit {pull.merge}", pull.merge, problem)
+    return Position("ready", "", f"git merge --no-autostash --no-edit {pull.merge}", pull.merge, problem)
 
 
 def _company(repo: Repo, entry: Started, merge: str) -> list[str]:

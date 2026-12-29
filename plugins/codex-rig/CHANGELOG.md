@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.62.0
+
+- When runtime policy permits, Code Remediate asks once before resolving open GitHub review threads. It resolves verified fixes silently and briefly explains rejected requests before resolving them.
+- Code Remediate refreshes a contributor branch that advances during publication and carries forward the remaining fixes before requesting approval for the new commit.
+- Code Remediate commits one verified finding locally in explicit PR `--worktree` runs without another prompt. Explicit commit preferences and separate push approval still apply.
+- The release skill lists a pending version bump, missing changelog entries, a missing migration guide section and docs that still say "unreleased" as release preparation instead of findings. They are not part of the question about fixes and never go into a fix PR; what `prepare` does not write itself is listed for your release commit.
+- When you rebase the release branch on merged fix PRs before release `prepare`, it finds the fixes on the branch and judges the findings closed before the rebase again. Without a rebase it copies the checked commits or merges the PR, as before. Landing a merged fix PR never stashes your local edits.
+- The release skill ties release scope to defects, gaps and regressions from the release's own changes. Performance and optimisation ideas are recorded and never block, unless the release itself causes the slowdown.
+- The release skill grades a finding that is only about documentation text as medium at most, except a security exposure. One in release scope still has to be resolved or waived before the release is ready.
+
 ## 0.61.0
 
 - Code Remediate offers a checklist for open PR review threads, with short replies explaining why a requested change was declined or did not apply. You post replies and resolve threads on GitHub.

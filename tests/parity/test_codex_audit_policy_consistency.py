@@ -1,4 +1,4 @@
-"""Keep every statement of the Codex remote-write boundary naming the one gated push."""
+"""Keep every statement of the Codex remote-write boundary consistent across both approval gates."""
 
 import re
 from pathlib import Path
@@ -14,7 +14,10 @@ def test_codex_remote_write_policy_limits_publication_to_worktree_gate(relative:
     """Keep the narrow PR push route and its own approvals independent of Claude's stored tokens."""
     text = (RIG / relative).read_text(encoding="utf-8")
 
-    assert "Codex remote writes are prohibited outside the optional PR worktree publication gate" in text
+    assert (
+        "Codex remote writes are prohibited outside the PR worktree publication gate and the Code Remediate review thread gate"
+        in text
+    )
     assert "Force operations are forbidden." in text
     assert "asks every time on Codex" not in text
     assert "every push asks the user" not in text

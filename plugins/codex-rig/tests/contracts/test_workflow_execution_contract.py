@@ -548,7 +548,7 @@ def test_git_reads_and_local_configuration_reuse_authorization() -> None:
                 "local config, upstream, and tracking changes",
                 "existing grants or the configured native automatic approval reviewer",
                 "only a verified missing capability",
-                "only the optional PR worktree publication gate",
+                "only the PR worktree publication gate and the Code Remediate review thread gate",
                 "Remote branch/tag deletion and server-side configuration changes are forbidden",
                 "authorized `git pull --ff-only`",
                 "verified upstream and confirmed clean index/worktree",
@@ -620,7 +620,7 @@ def test_local_git_grant_reaches_ordinary_commits_and_grouping() -> None:
                 "A local Git approval grant covers plain commits.",
                 "ordinary finding-fix commits",
                 "leave unstaged",
-                "Codex remote writes are prohibited outside the optional PR worktree publication gate",
+                "Codex remote writes are prohibited outside the PR worktree publication gate and the Code Remediate review thread gate",
             ),
         )
         == []
@@ -793,7 +793,7 @@ def test_local_git_grant_reaches_ordinary_commits_and_grouping() -> None:
         ),
         pytest.param(
             "shared/native-skill-contract.md",
-            "Codex remote writes are prohibited outside the optional PR worktree publication gate. Force operations are forbidden.",
+            "Codex remote writes are prohibited outside the PR worktree publication gate and the Code Remediate review thread gate. Force operations are forbidden.",
             id="native-remote-write-scope",
         ),
         pytest.param(
@@ -1032,7 +1032,7 @@ def test_local_git_grant_reaches_ordinary_commits_and_grouping() -> None:
         ),
         pytest.param(
             "shared/native-skill-contract.md",
-            "The [PR worktree publication gate](#pr-worktree-publication-gate) is the only Codex remote write route.",
+            "The only Codex remote write routes are the [PR worktree publication gate](#pr-worktree-publication-gate) and the [Code Remediate review thread gate](#code-remediate-review-thread-gate).",
             id="native-remote-boundary",
         ),
         pytest.param(

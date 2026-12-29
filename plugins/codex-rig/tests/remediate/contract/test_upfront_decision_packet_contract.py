@@ -17,7 +17,7 @@ PLUGIN_ROOT = Path(__file__).resolve().parents[3]
 CODE_REMEDIATE_SKILL = PLUGIN_ROOT / "skills" / "code-remediate" / "SKILL.md"
 SCOPE_STEP = "### 05: Ask For Resolution Scope Before Editing"
 PACKET = "### Upfront Decision Packet"
-COMMIT_STEP = "### 12: Offer An Opt-In Commit After Verified Remediation"
+COMMIT_STEP = "### 12: Apply The Commit Decision After Verification"
 COMMIT_VALUES = (
     "`all at once`",
     "`group findings by topic`",

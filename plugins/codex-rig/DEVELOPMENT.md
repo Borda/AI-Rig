@@ -182,7 +182,7 @@ User-facing behaviour is in the [README](README.md); this section keeps the cont
 - Self-grant prevention is therefore prompt discipline, not an enforced boundary: [Codex hooks](https://learn.chatgpt.com/docs/hooks) can deny a Bash or `apply_patch` call, but they run only once you trust them, fail open, do not see input sent to a running session through `write_stdin`, and are not documented to receive your answer to a question, so no hook can be relied on to tell a genuine grant from a self-written one.
 - Claude Code's foundry plugin guards its own `claude-git-approval.json` grant, in the same common Git directory, with hooks, but those hooks see names, not contents: they block a call that writes a record file directly, never one that merely mentions a scope name, while a patch, `git apply`, archive extraction or script that writes it stays prompt discipline there too.
 - Push approval differs between the hosts on purpose; the shared contract's Approval records table lists both recorded scopes.
-- The [PR worktree publication gate](shared/native-skill-contract.md#pr-worktree-publication-gate) is Codex's only remote write route and requires native consent and a one-time runtime approval.
+- The [PR worktree publication gate](shared/native-skill-contract.md#pr-worktree-publication-gate) requires native consent and a one-time runtime approval. The separate [Code Remediate review thread gate](shared/native-skill-contract.md#code-remediate-review-thread-gate) requires approval of the threads and replies, plus runtime review for each action.
   - Automatic offers follow eligible completed delivery.
   - An explicit request carries through to verified committed delivery and binds ordinary failed quality checks to the offer. Source integrity, destination and approval checks still apply.
 - Claude Code lets one `git-push` **Approve** answer store a single-use `push-once` token (`claude-push-approval.json`, bound to the branch and `HEAD`, 15 minutes) that its guard spends on one non-force push of that branch at that `HEAD` to a configured remote, remote and branch written out.
@@ -850,7 +850,7 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
   - Native local aliases remain valid; same-repository fallback and recovered legacy receipts retain head-branch tracking.
   - `check` revalidates source identity, branch, worktree, expected head and ancestry before continued edits/commits.
   - Push configuration and live fork write access are not local-remediation prerequisites, and the receipt does not certify publication readiness.
-  - Remote updates remain human-owned and require independent destination verification, except the optional single-use push of the PR worktree publication gate.
+  - Remote updates remain human-owned and require independent destination verification, except the PR worktree publication gate and the Code Remediate review thread gate.
 - **Legacy remediation continuation:** A schema-1 receipt can resume through `shared/remediation_branch.py recover` when the current branch already is the original PR branch.
   - Recovery cross-checks the retained receipt and PR checkout metadata, last recorded authorized revision, ancestry and configured destination, then writes separate schema-2 evidence with the legacy receipt digest.
   - It preserves the old receipt, local commits, index, worktree and tracking; no network or repeated checkout is needed.
@@ -995,7 +995,7 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
   - The final chat outcome table shows each finding and its resolution once; the linked `action-items.md` ledger retains complete sources, resolution explanations, evidence, and next actions.
   - Exact duplicates retain every compact pointer in source order in the ledger and machine metadata.
   - Resolution, evidence, owner/status, and unresolved next actions remain mandatory.
-- **Remote boundary:** The workflow never comments, merges, force-pushes or publishes remotely; its one remote write is the optional single-use Git push of the PR worktree publication gate.
+- **Remote boundary:** The PR worktree publication gate covers one optional push. Separately approved replies and resolutions use the Code Remediate review thread gate. Merges and force pushes remain forbidden.
 - **Detailed review routing:** The shipped `skills/code-review/review_routing.py` helper derives mechanical tier and exact file/line evidence from collected diff artifacts before specialist selection; public API compatibility is assessed normally and public-API touch alone is not automatic `HIGH_RISK`.
   - The terminal validator imports same derivation, so reviewers never calculate or copy those fields manually.
 - **Parallel review:** Assessed native schema-eight reviews retain a validated output for every required role, including rosters above four.

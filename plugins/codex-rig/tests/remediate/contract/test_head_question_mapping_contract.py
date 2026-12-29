@@ -132,7 +132,7 @@ def test_commit_preference_reuses_a_grant_and_preserves_explicit_hold() -> None:
     """
     skill = _text(SKILL)
     packet = skill.split("### Upfront Decision Packet", 1)[1].split("### 06:", 1)[0]
-    commit = skill.split("### 12: Offer An Opt-In Commit After Verified Remediation", 1)[1]
+    commit = skill.split("### 12: Apply The Commit Decision After Verification", 1)[1]
 
     assert (
         _missing(

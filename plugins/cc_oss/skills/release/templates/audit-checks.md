@@ -42,7 +42,7 @@ The helper runs version and code-signal scans from the Git worktree root. It ski
 
 ### Check 4a interpretation (after data is in `$AUDIT_OUT`)
 
-Read `README.md`: install/usage match current API, version refs not stale, deprecated APIs have notes. `docs/` exists → read all changed public API sections. A public function, class, command or option that `$RANGE` adds and neither the README nor `docs/` mentions → README row `⚠` and a finding now, while the Triage can still offer to fix it.
+Read `README.md`: install/usage match current API, deprecated APIs have notes. A ref to the last released version as the current one only waits for this release: a preparation item, listed with its `path:line`. A ref to any other outdated version → README row `⚠` and a finding. `docs/` exists → read all changed public API sections. A public function, class, command or option that `$RANGE` adds and neither the README nor `docs/` mentions → README row `⚠` and a finding now, while the Triage can still offer to fix it.
 
 Check `CHANGELOG.md`: `[Unreleased]` or `$TARGET` section covers `$RANGE` commits?
 
@@ -56,11 +56,11 @@ Doc weight = `header_score + coverage_score + example_score`:
 - `coverage_score`: `min(non_blank_lines_in_section / 5, 5)` — non-blank lines from feature heading to next same-or-higher heading
 - `example_score`: fenced code blocks in section, capped at 3
 
-Weight ratio = `new_feature_weight / mean(comparable_weights)`. Flag **HIGH** (UNDERTREATED) if ratio < 0.5. Report: `- [UNDERTREATED] <feature>: weight N vs peers M1/M2 (ratio R)`. Add to findings table, `severity: high`.
+Weight ratio = `new_feature_weight / mean(comparable_weights)`. Flag **UNDERTREATED** if ratio < 0.5. Report: `- [UNDERTREATED] <feature>: weight N vs peers M1/M2 (ratio R)`. Add to findings table, `severity: medium`.
 
 ### Check 5 interpretation
 
-All version declarations in `version-consistency` section must match. `$TARGET` given → verify or flag needs bump.
+All version declarations in `version-consistency` section must match. They disagree with each other → a finding, row `⚠ Mismatch`. They agree → never a finding: row `✓`, and when it is not `$TARGET` the pending version bump is a preparation item (`SKILL.md` §Release finding scope) with the detail `<agreed version> now, bump to $TARGET pending`; no target → `<agreed version>, last release <version>`. Naming both versions lets the user spot a wrong one.
 
 ### Check 6 interpretation: pip-audit gap (after data is in `$AUDIT_OUT`)
 
@@ -97,7 +97,7 @@ The output starts with `scan-target: <what was scanned>`; copy it into the row d
 
 ### Finding class per readiness row
 
-Default class per row state (`SKILL.md` §Release finding scope). Per-finding evidence may move a finding to pre-existing only when it proves the baseline origin and no effect on what this release ships or claims; the shipped-dependency CVE exception is the one case that is pre-existing although it affects what ships. A finding without a stated severity takes the auditor's grade, counted in the `critical`/`high`/`medium`/`low` buckets (a nit counts as `low`).
+Default class per row state (`SKILL.md` §Release finding scope). Per-finding evidence may move a finding to pre-existing only when it proves the baseline origin and no effect on what this release ships or claims; the two exceptions there, shipped-dependency CVE and optimisation, need no such proof beyond their own conditions. A finding without a stated severity takes the auditor's grade, counted in the `critical`/`high`/`medium`/`low` buckets (a nit counts as `low`).
 
 | Row state | Kind | Default class |
 | -- | -- | -- |
@@ -107,7 +107,8 @@ Default class per row state (`SKILL.md` §Release finding scope). Per-finding ev
 | CI `✗` with a failing optional run on the release head (`"gate":"optional"`) | finding | release scope; fixed or waived |
 | CI `✗` from failing runs on older commits only | finding | per finding; unproven origin → release scope |
 | CI `⚠` no required run, or only unfinished ones, on the release head | informational | none — never blocks |
-| Working tree `⚠`; Blocking issues `✗`; README `⚠`; CHANGELOG entry `✗`; Changelog scope `✗`; Changelog evidence `⚠`; Unreleased leftovers `✗`; Version `⚠ Mismatch`; Scheduled removals `✗`; Doc proportionality `⚠`; Dependency CVEs `✗ N new` | finding | release scope |
+| Working tree `⚠`; Blocking issues `✗`; README `⚠`; CHANGELOG entry `✗ N left out`; Changelog scope `✗`; Changelog evidence `⚠`; Unreleased leftovers `✗ N findings`; Version `⚠ Mismatch`; Scheduled removals `✗`; Doc proportionality `⚠`; Dependency CVEs `✗ N new` | finding | release scope |
+| CHANGELOG entry `⚠ For prepare`; Unreleased leftovers `⚠ N to update`; docs that name the last released version as the current one; pending version bump | preparation item, not a finding | none — listed under `### Release preparation` |
 | Dependency CVEs `⚠ P pre-existing` with complete range attribution | finding | pre-existing (shipped-dependency CVE exception) |
 | Dependency CVEs `unclassified:` vulnerabilities (any scan state) | finding | release scope (origin unproven) |
 | Upstream review `✗ Blocking`, `REVIEW_FINDING=` lines and Codex findings; gather Truth check and Phase 1c rows | finding | per finding; unproven origin → release scope |
@@ -149,11 +150,11 @@ Date: [date] | Range: [last-tag]..HEAD ([N] commits)
 | Blocking issues  | ✓ None / ✗ N open / — Not applicable | [#N title or No Git remotes] |
 | Open PRs (default branch) | ✓ None / ⚠ N open / ⚠ Incomplete / — Not applicable | [PR titles, read error or No Git remotes] |
 | README aligned   | ✓ / ⚠ Review needed | [reason if flagged] |
-| CHANGELOG entry  | ✓ Present / ✗ Missing | [section name or "add [Unreleased]"] |
+| CHANGELOG entry  | ✓ Present / ⚠ For prepare / ✗ N left out | [section name, the entries `prepare` adds, or those it left out] |
 | Changelog scope  | ✓ Clean / ✗ N flagged | [scope evidence] |
 | Changelog evidence | ✓ All sourced / ⚠ N unsourced | [unsourced bullets] |
-| Unreleased leftovers | ✓ None / ✗ N hits / ⚠ Incomplete | [`path:line: marker` rows and any coverage gap from `scan_unreleased_leftovers.py`] |
-| Version consistent  | ✓ / ⚠ Mismatch | [files and values] |
+| Unreleased leftovers | ✓ None / ⚠ N to update / ✗ N findings / ⚠ Incomplete | [`path:line: marker` rows, false positives with the reason, and any coverage gap from `scan_unreleased_leftovers.py`] |
+| Version consistent  | ✓ / ⚠ Mismatch | [files and values, or bump to the target pending] |
 | Dependency CVEs     | ✓ Clean / ⚠ N pre-existing vulns / ⚠ N unclassified vulns / ✗ N new vulns | [package names, new first] |
 | Scheduled removals  | ✓ All removed / ✗ N still present / ⚠ Version unresolved / ⚠ API unresolved / ⚠ Incomplete | [symbols and `remove_in` versions, pinned locations for unresolved warnings, and any discovery or lookup error] |
 | Doc proportionality | ✓ / ⚠ N features undertreated | [undertreated features] |
@@ -166,8 +167,11 @@ Date: [date] | Range: [last-tag]..HEAD ([N] commits)
 ### Findings
 | Scope | Findings (count by severity) | State | Next action |
 |-------|------------------------------|-------|-------------|
-| Release scope | [N (c critical, h high, m medium, l low)] | [r resolved, w user-waived, o open] | [fix each open one (one under way lands with `prepare`), or waive it when a `release-scope` question asks (`prepare`, `notes`); a required gate failure is fixed only; a pending version bump is fixed by the bump step; none when 0 open] |
+| Release scope | [N (c critical, h high, m medium, l low)] | [r resolved, w user-waived, o open] | [fix each open one (one under way lands with `prepare`), or waive it when a `release-scope` question asks (`prepare`, `notes`); a required gate failure is fixed only; none when 0 open] |
 | Pre-existing | [N (same split)] | [r resolved, d deferred, o open] | [later session or report; an open one: its fix under way, or the next triage; never blocks] |
+
+### Release preparation
+[Not findings: one line per preparation item with location and who does it: `prepare` for the changelog, your release commit for the rest, never a separate PR. None: `None.`]
 
 ### Verdict
 **READY** — every mandatory check complete (no `⚠ Incomplete` row) and no open release-scope finding. Run `/release prepare <version>` to write artifacts.
@@ -182,6 +186,6 @@ Date: [date] | Range: [last-tag]..HEAD ([N] commits)
 [next actions]
 ```
 
-**Resolved findings read ✓** — a complete check whose findings are all resolved this run (fixed, or reviewed as false positive and accepted by the user) shows `✓`. A user-waived finding is not resolved: the row keeps its status and adds `user-waived` to its detail. Detail states the outcome, e.g. `2 fixed; 9 reviewed false positives accepted`. Preserve any incomplete or partial status until the missing coverage is established.
+**Resolved findings read ✓** — a complete check whose findings are all resolved this run (fixed, or reviewed as false positive and accepted by the user) shows `✓`, or `⚠` while preparation items remain. A user-waived finding is not resolved: the row keeps its status and adds `user-waived` to its detail. Detail states the outcome, e.g. `2 fixed; 9 reviewed false positives accepted`. Preserve any incomplete or partial status until the missing coverage is established.
 
-**Terminal output** — after writing report file, print readiness check table (`| Check | Status | Detail |` rows only, no YAML header, no verdict prose), then the two-row `Findings` table, then `### Deferred pre-existing findings` (ID, location and severity of each deferred or open one, an open one with its reason, or `None.`), directly to terminal, inline in Claude response. Mandatory even when audit runs as sub-phase of `/release prepare` — never treat table as intermediate pipeline output or route only to report file; must appear in terminal before prepare proceeds to Phase 2.
+**Terminal output** — after writing report file, print readiness check table (`| Check | Status | Detail |` rows only, no YAML header, no verdict prose), then the two-row `Findings` table, then `### Deferred pre-existing findings` (ID, location and severity of each deferred or open one, an open one with its reason, or `None.`), then `### Release preparation`, directly to terminal, inline in Claude response. Mandatory even when audit runs as sub-phase of `/release prepare` — never treat table as intermediate pipeline output or route only to report file; must appear in terminal before prepare proceeds to Phase 2.

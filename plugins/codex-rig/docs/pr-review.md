@@ -239,7 +239,7 @@ Reviews assess material improvement claims against revision-bound tests or measu
   - Declining keeps the checkout and shows the command for pushing later.
   - `shared/remediation_branch.py prepare` writes the receipt before PR edits.
   - When native checkout leaves the original same-repository PR branch without an upstream or tracking its base, the verifier can confirm the named PR-head ref at the reviewed commit and preserve the existing Git configuration.
-  - Remote updates remain human-owned, except the optional [PR worktree publication gate](../shared/native-skill-contract.md#pr-worktree-publication-gate) for a verified committed delivery.
+  - Remote updates remain human-owned, except the [PR worktree publication gate](../shared/native-skill-contract.md#pr-worktree-publication-gate) and the separate [review thread gate](../shared/native-skill-contract.md#code-remediate-review-thread-gate).
 
 #### Protected runs and integrity
 
@@ -289,7 +289,7 @@ Reviews assess material improvement claims against revision-bound tests or measu
   - GitHub permissions determine whether you can publish to the contributor’s branch.
   - See [worktree lifecycle](../shared/native-skill-contract.md#worktree-lifecycle).
 - **Local snapshot:** if incomplete verification is the only remaining commit blocker, Codex offers to save the task-owned changes locally with the observed test or review limits. An affirmative choice authorizes the snapshot. The failed or timed-out result is retained.
-- **Open review threads.** After delivery, Codex offers a checklist when eligible PR threads remain open, even if nothing changed. You resolve published fixes directly. For rejected or inapplicable suggestions, Codex drafts a short explanation for you to post before resolving. Keep unpublished fixes open.
+- **Open review threads.** After delivery, Codex asks once whether to resolve eligible threads on GitHub. It shows the threads and any proposed replies. With approval, Codex resolves verified fixes silently. For rejected or inapplicable suggestions, it posts a short reason first. Unpublished fixes and threads with new replies stay open. Each write requires runtime review. If your policy prohibits writes, Codex explains the restriction and leaves the threads open.
 - **Publication:** after a remediation run in a worktree (`--worktree` or an existing PR worktree) that made a commit, Codex shows the handover and then asks to push; you can also ask to push in your own words, during remediation or afterward.
   - If the requested fixes are still unstaged and only eligible local quality checks failed, Codex resumes the commit checkpoint and asks for a local snapshot if commit consent is still needed.
   - After verified delivery, an eligible run-created worktree snapshot also reaches a separate push decision that discloses ordinary failed checks.

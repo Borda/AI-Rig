@@ -789,13 +789,16 @@ class TestExtraPolicy:
 
     def test_projected_git_grant_excludes_worktree_publication(self, extra_policy: str) -> None:
         """Require runtime review of each verified one-ref push regardless of a local commit grant."""
-        boundary = "Never approve a force-push or any remote mutation outside the PR worktree publication gate."
+        boundary = (
+            "Never approve a force-push or any remote mutation outside the PR worktree publication gate"
+            " and the Code Remediate review thread gate."
+        )
         assert extra_policy.index(_core_git_paragraph(extra_policy)) < extra_policy.index(boundary)
         assert (
             missing_phrases(
                 extra_policy,
                 (
-                    "The gate is excluded from recipe preapproval.",
+                    "Both gates are excluded from recipe preapproval.",
                     "For a verified PR-mode Code Remediate delivery",
                     "only outstanding findings are hosted CI checks requiring publication of this commit",
                     "automatic offer for a verified commit the run created in a linked PR worktree",
@@ -807,6 +810,23 @@ class TestExtraPolicy:
                     "sole refs/heads destination",
                     "wrappers, force variants and reusable grants",
                     "does not override a managed restriction or prior denial",
+                ),
+            )
+            == []
+        )
+
+    def test_review_thread_gate_admits_one_approved_mutation_per_request(self, extra_policy: str) -> None:
+        """Require one runtime request per approved reply or resolution, and no other GitHub write."""
+        rule = extra_policy[extra_policy.index("For the Code Remediate review thread gate") :].split("\n")[0]
+        assert (
+            missing_phrases(
+                rule,
+                (
+                    "each mutation as its own one-time runtime request",
+                    "exactly one `addPullRequestReviewThreadReply` or `resolveReviewThread` field",
+                    "one approved thread ID",
+                    "native Approve answer bound to that repository, PR, head commit, thread, action and exact reply text",
+                    "Reject file inputs, interpolated content, reusable permission, any other mutation",
                 ),
             )
             == []

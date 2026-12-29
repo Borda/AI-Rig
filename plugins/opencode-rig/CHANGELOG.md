@@ -2,6 +2,12 @@
 
 All notable changes to this package are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.21.6
+
+- `rig-release` lists a pending version bump, missing changelog entries, a missing migration guide section and docs that still say "unreleased" as remaining release steps instead of findings, and no longer suggests separate pull requests for them.
+- `rig-release` ties release scope to defects, gaps and regressions from the release's own changes. Performance and optimisation ideas are recorded and never block, unless the release itself causes the slowdown.
+- `rig-release` grades a finding that is only about documentation text as medium at most, except a security exposure. One in release scope still has to be resolved or waived.
+
 ## 0.21.5
 
 - Code Remediate offers a checklist for open PR review threads, with short replies explaining why a requested change was declined or did not apply. You post replies and resolve threads on GitHub.

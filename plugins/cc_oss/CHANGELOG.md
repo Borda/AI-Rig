@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.77.2
+
+- **Release preparation is no longer reported as findings**: `/oss:release audit` and `prepare` list a pending version bump, missing changelog entries and docs that still say "unreleased" under `Release preparation`; `prepare` names the section of your own migration guide in its next steps. These items do not change the verdict, are not part of the question about fixes and never go into a fix PR, so no part of a release becomes public before it.
+  - `prepare` writes the changelog and `releases/<version>/` as before and lists the rest for your release commit. Docs that still say "unreleased" no longer stop it, and lines that only explain the word are named, not asked about.
+  - Wrong statements in release texts, changelog bullets without a source, version numbers that disagree and features missing from the product docs stay findings.
+- **Your own rebase on merged fix PRs is recognised**: when you rebase the release branch before `/oss:release prepare`, it finds the fixes on the branch and judges the findings closed before the rebase again. Without a rebase it cherry-picks the checked commits or merges the PR, as before.
+- **Release scope is about the release's own changes**: defects, gaps and regressions they introduced, exposed or left unfinished, and errors in what ships. Performance and optimisation ideas never block a release: they are recorded and deferred unless you choose to fix them. A slowdown the release causes still counts as a regression.
+- **Findings only about documentation are medium at most**: `/oss:release` no longer reports a wrong or missing text in the README, docs, docstrings, changelog, release notes or migration guide as `high` or `critical`, whoever found it, except a security exposure. One in release scope still has to be resolved or waived before the release is ready.
+- **Landing a merged fix PR never stashes your local edits**, also with `merge.autoStash` set.
+
 ## 0.77.1
 
 - **`/oss:release audit` and `/oss:resolve` no longer lose a step to the secret guard**: with `jobs-runner` or `colab-session` installed, the audit preflight and the push step were refused as printing a credential, because their status flags had credential-like names. The audit then could not tell whether the Codex pass was available.

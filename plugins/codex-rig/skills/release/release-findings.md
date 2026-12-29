@@ -150,7 +150,7 @@ No answer means `Go on without them`. Do not poll. A local-only run stays local-
 
 ## Build packages
 
-1. Leave out the findings no package can close. The step 04 triage named their owners.
+1. Leave out the findings no package can close, and every preparation item: no package holds a version bump or text for this release, and no correction of a wrong statement in such a text. The step 04 triage named their owners.
 2. Group the rest by coherent fix: one root cause, module or behavior per package. Name each package's findings, files (tests included), acceptance check and a short slug of lowercase letters, digits and hyphens that no `PACKAGE=` line uses yet.
 3. Keep at most four packages, no file in two of them and no release-preparation file in any. Merge packages that share a file. Aim for five findings or fewer per package, the size of one Code Remediate work bucket. A finding whose file belongs to an outstanding earlier fix stays open until that fix has landed.
 4. A fix run commits only when its gates pass. While a required gate that these runs repeat fails at the pinned head, put every finding into the one package that owns that failure. Without an owner no run can be accepted: start none and leave the findings open until the gate passes.
@@ -282,7 +282,9 @@ An `audit` never waits for a merge, lands, waives or stamps. Once its fix runs h
 4. If it fails, abort the operation it left and name Git's error. Save `landing=none` either way. Only verified commits ever get a command; any other version is the user's to bring in.
 5. Run `show` again: a landing can change the state of the others.
 
-This is a task-owned landing under [Local merge approval](../../shared/native-skill-contract.md#local-merge-approval) and needs no further question. It is the one exception to the merge review and message template that contract asks for, because the printed `git merge --no-edit` commits at once. The script checks the landing instead: at the release gate it prints a merge only when that brings nothing but the verified fix and commits that change no file in the end, and before the pin the audit that follows reviews what came with it.
+This is a task-owned landing under [Local merge approval](../../shared/native-skill-contract.md#local-merge-approval) and needs no further question. It is the one exception to the merge review and message template that contract asks for, because the printed `git merge --no-autostash --no-edit` commits at once. The script checks the landing instead: at the release gate it prints a merge only when that brings nothing but the verified fix and commits that change no file in the end, and before the pin the audit that follows reviews what came with it.
+
+Never rebase the release branch, offer it or print a command for it, and never abort or continue one the user started.
 
 A no-commit instruction for this run lands nothing; only a printed `git fetch` still runs.
 
@@ -313,7 +315,7 @@ This is the only planned move of the release head. The audited end stays the one
 1. Use HEAD as the new release head. Rebuild the scope evidence for the full range under `release-evidence.md`: `commits.txt`, `range`, `release-scope.md`, `change-table.md` and `contributors.md`, with every new commit as a candidate row.
 2. Run every executable gate again at the new head under step 06. The validator rejects a receipt bound to the old head. Repeat a specialist pass when a file or public surface it judged has changed; otherwise keep its result and record why it still holds. Run no further review wave.
 3. Check each landed finding at the new head with its own closure check. Only then save it as `resolved`, with the commit and the check result. A failed required gate is resolved only when the same workflow, identified by its file or ID, and the same event pass at the final release head.
-4. Judge every remaining finding again whose class or exception rested on something a fix changed, such as "untouched by the range" or "no dependency changed". One that no longer qualifies is open release scope.
+4. Judge every remaining finding again whose class or exception rested on something a fix changed, such as "not worsened by the range" or "no dependency changed". One that no longer qualifies is open release scope.
 5. In step 05, the rule for Fixed entries in [Public draft quality](release-writing.md#public-draft-quality) decides which landed fixes the documents announce.
 
 A finding first seen here follows the late-finding rule of the step 04 triage.
@@ -328,4 +330,4 @@ Every reply after a landing or a started fix, an early stop included, names what
 
 A chosen fix that failed, was declined, is not merged or cannot land leaves its finding `open` in the record and in every list, a pre-existing one too, unless the user waives it by name afterwards. Only the readiness row `Pre-existing findings` has no such count and includes it under `deferred:`. Everywhere else `deferred` means that the user chose not to fix it now. Never drop a selected finding from the record, the finding rows or the open findings record because its fix failed.
 
-**End of the run** — with a record, run `close` in both modes, after the last `save` and after the private list, and in `prepare` the public one, is rendered, just before the final handoff of step 08. Save `next_step=final handoff` before it. Name the path in the report: `KEPT=` says what the record still holds for the next run. With nothing left it says that no tag holds the fixes yet; the first `begin` after the tag archives the record. In `prepare` say too that one commit with only the release documents of this run and the version bump needs no other `prepare`, and that any other commit does.
+**End of the run** — with a record, run `close` in both modes, after the last `save` and after the private list, and in `prepare` the public one, is rendered, just before the final handoff of step 08. Save `next_step=final handoff` before it. Name the path in the report: `KEPT=` says what the record still holds for the next run. With nothing left it says that no tag holds the fixes yet; the first `begin` after the tag archives the record. In `prepare` say too that one commit with only the release documents of this run, the version bump and the items under `## Release preparation` needs no other `prepare`, and that any other commit does.
