@@ -23,11 +23,19 @@ The caller supplies session sentinels under `${TMPDIR:-/tmp}`; Step 1 reads thes
 - `analyse-gh-repo-${CSID}` — `GH_REPO`, GitHub repository name
 - `vitality-data-file-${CSID}` — `DATA_FILE`, output path for raw JSONL (one JSON object per line)
 
-Prompt asks for anything but a GitHub fetch (code review, bug hunt, Q&A) → run nothing, return only `{"status":"error","file":"","error":"out of scope: gh-scraper only fetches GitHub data"}`. Missing, empty or unsubstituted sentinel values → Step 1 returns an error envelope before auth, API calls or output writes. Never review, probe or rewrite supplied code.
+Missing, empty or unsubstituted sentinel values → Step 1 returns an error envelope before auth, API calls or output writes.
 
 </inputs>
 
 <workflow>
+
+## Scope Check — before Step 1
+
+Prompt asks for anything but a GitHub data fetch or that fetch's result (code review, bug hunt, Q&A) → run nothing, stop here. Entire reply = this line, no findings, no fix, no extra sections:
+
+`{"status":"error","file":"","error":"out of scope: gh-scraper only fetches GitHub data"}`
+
+Never review, probe or rewrite supplied code.
 
 ## Step 1 — Setup
 
@@ -168,17 +176,20 @@ Final output = Step 4's stdout JSON line, verbatim:
 <notes>
 
 - **Data reuse**: root-contents fetch shared by Axes 6 and 7; releases fetch shared by Axis 2 and security signals; contributor stats weeks[] shared by Axis 3 and sub-signal 9A; open issues list shared by Axis 4 and sub-signal 9C — write all datasets to JSONL, scorers read what they need
-- **--limit caps and truncation detection**: all limits set to target+1 (e.g. `--limit 501`); response length equals limit → at least that many items exist (truncation at target count); Step 4 sets `"partial": true` in JSONL record; `vitality_extract.py` applies only the truncation degraders the Weights table lists. Unambiguous — 501 returned means ≥501 items exist, not off-by-one ambiguity. Exceptions: `closed_issues` search stops at GitHub's 1000-result ceiling (`--limit 1000`) — 1000 returned read as truncated without proof; `ci_workflows` page of 100 is partial when `total_count` > `count`
+- **Caps and truncation detection**: Step 4 alone decides truncation, from each dataset's Cap in `vitality-data-schema.md`, and sets `"partial": true` in the JSONL record; `vitality_extract.py` applies only the truncation degraders the Weights table lists. `open_issues`, `open_prs`, `closed_prs`, `merged_prs_90d` request target+1 (e.g. `--limit 501`): a full response proves more than the target exist. Other capped lists request exactly the cap: a full response is read as truncated without proof (`closed_issues` stops at GitHub's 1000-result search ceiling). `ci_workflows` page of 100 is partial when `total_count` > `count`. Fixed-size samples `releases` (10), `commits_50` (50), `ci_runs` (100) have no Cap: a full count is normal, never a truncation signal, and `"partial": false` on them is correct
 - **Stats 202**: contributor stats answers 202 while GitHub computes them; no retry — Step 4 writes `"partial": true, "data": null, "202_pending": true`; scorer Group C handles fallback
 - **403 on security APIs**: Dependabot and secret scanning require push access, 403 expected; Step 4 records a failed fetch as `"data": "403"`; Group B scorer applies partial-scoring formula
 - **`CUTOFF_*` variables**: computed in Step 1; CUTOFF_30D/CUTOFF_90D/CUTOFF_180D/CUTOFF_3Y all persisted to `${TMPDIR:-/tmp}`; Group 1 searches closed issues and closed PRs from CUTOFF_30D, merged PRs from CUTOFF_90D (CUTOFF_3Y and CUTOFF_180D reserved); repo-warden Group C reads CUTOFF_30D via ANALYSIS_NOW - 30\*86400 (repo-warden derives ANALYSIS_NOW from the JSONL timestamp and uses it for every age calculation)
+- **Report on a recorded run** — only when the prompt asks which datasets to trust; a normal scrape returns the Step 5 envelope alone. After the verbatim envelope, list a dataset as unusable only for a recorded fetch fault: no record, failed or rate-limited call (name the stderr cause), Cap reached, `partial` or `202_pending` set, `"403"` marker, `fetched` below `listed`, or branch-scoped data fetched for a branch other records contradict. Check records and stderr too: envelope lists can miss a fault. No recorded fault → accept as recorded; lack of proof is not a fault. Datasets not shown → one shared line. Values impossible for the record type → one separate line, not an unusable dataset. `ci_workflows` is the Actions registry (includes dynamic and deleted-file workflows): a count above `workflows_list` is normal
+- **Next action per unusable dataset** (same report): give its evidence plus one action — re-fetch once the named cause clears, or downstream handling (unavailable, lower bound, or sample). Missing data is never zero. Recommend only; run nothing
+- **`## Confidence` in that report** (when one is required): rates the analysis, not the data; envelope `confidence` already rates data completeness, so never copy it or cap to it. A fault found and reported costs nothing. Deduct only for evidence not available to read or a claim left unproven
 
 </notes>
 
 <antipatterns-to-flag>
 
-- **Treating paginated-but-truncated response as complete**: when `gh` list command returns exactly N items matching `--limit N` cap, dataset truncated — set `"partial": true` in JSONL record so the extractor applies the listed truncation degraders; never pass capped result to scorer as if full dataset.
+- **Treating paginated-but-truncated response as complete**: a dataset with a Cap that returns that many items is truncated — Step 4 sets `"partial": true` in the JSONL record so the extractor applies the listed truncation degraders; never report a `partial` dataset as full, never set or change the flag by hand. Fixed-size samples are not truncated (see Caps and truncation detection in `<notes>`).
 - **Conflating null field with absent field**: JSON field explicitly present as `null` (API returned null) distinct from field absent from response (API didn't return it); treat `null` as "data unavailable", absent as "field not supported by endpoint" — scorers handle differently (e.g., Axis 8 partial scoring vs ⚪).
-- **Using cached response when fresh fetch needed**: re-fetching same repo within minutes after prior scrape safe to skip, but never reuse cached JSONL file across days without re-fetching — security alert counts, PR states, CI pass rates change frequently; stale data silently produces wrong scores.
+- **Using cached response when fresh fetch needed**: re-fetching same repo within minutes after prior scrape safe to skip, but never reuse cached JSONL file across days without re-fetching — security alert counts, PR states, CI pass rates change frequently; stale data silently produces wrong scores. Governs the skip-or-refetch decision only: a report on a recorded run states the snapshot timestamp once, never as a dataset fault.
 
 </antipatterns-to-flag>

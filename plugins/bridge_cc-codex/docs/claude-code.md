@@ -80,6 +80,7 @@ The verb skills accept the bridge's task text and these caller-selected fields:
 
 `--split-file PATH` (Claude to Codex only) runs one to three narrow review tasks from a JSON array in parallel through `bin/bridge_split.py`, each an ordinary review call, and returns one envelope:
 
+- Its scopes always run on the default model without network, so `--model` or `--network github-read` needs the single review.
 - `complete` only when every scope completed, `partial` when some did, otherwise the shared failure status.
 - The wall time is that of one call and the soft budget stays at most 230 seconds.
 - A scope that timed out, was blocked or errored is a gap and is never resent.

@@ -108,7 +108,7 @@
     },
     "02a56c893ed464ddb9f3d462876b0b9e4622ad7feda1cc5686ceb9f3ac96944c": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:36"
+      "src": "agents/gh-scraper.md:44"
     },
     "02c74f49e6bd5b860be4d6952e5f1a254c3f833531b9be3c458eaf278591d399": {
       "kind": "command",
@@ -559,7 +559,7 @@
     },
     "0d793eaa82264564d074fc8243eda7b676b345c45d89ee7ce23209ba0edccde9": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:36"
+      "src": "agents/gh-scraper.md:44"
     },
     "0d7d47b520352f00addc2e4d45cf791d9ee7266849e5a1174d696d57338882a4": {
       "kind": "block",
@@ -852,7 +852,7 @@
     },
     "15eafefade49de1d6200439df21120e91c6f5b4b4887ff834f733c212964d543": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:116"
+      "src": "agents/gh-scraper.md:124"
     },
     "15f947096368647ef302e916cc39ca6af26ddf7a5bf81c0b110a156dc1fe3ece": {
       "kind": "command",
@@ -921,7 +921,7 @@
     },
     "1798ca1380ebf36d607f7386c4cf2a4765ed31de4594cba498cda2c41e47b044": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:36"
+      "src": "agents/gh-scraper.md:44"
     },
     "17aa88cebaa32ca817947a32afcdb4fce184039616512df2bf70ec640f843071": {
       "kind": "command",
@@ -1243,7 +1243,7 @@
     },
     "20769822684df1afa173cd8825205cb6cc43129ca061fd6f78f38ca3b0f789e6": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:36",
+      "src": "agents/gh-scraper.md:44",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT"
     },
     "20991e9a7b0090c916934ff78b5b04ab7f134cc51bd25cf063ebfbd3e35e2f05": {
@@ -1286,7 +1286,7 @@
     },
     "21a05c797693c799c71241e34eb079159c69f580e0b339e34236ff885e00d01d": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:116"
+      "src": "agents/gh-scraper.md:124"
     },
     "21f4a2f1ff17baa65214f289f2c1d3eb65806420203e4d8b4f06f3073701a501": {
       "kind": "command",
@@ -1673,7 +1673,7 @@
     },
     "2e77dbbaed2d645258b951d5fb4611268810e9a68c2008374a7cee102879dae1": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:116"
+      "src": "agents/gh-scraper.md:124"
     },
     "2ea7f88370e6198f73aee50a84f30cd94b63b0379d380106ce40d368c379216a": {
       "kind": "command",
@@ -2149,7 +2149,7 @@
     },
     "3bec61e8bc2a79bdee472e1badee881f9ee50cc73ac4b9578646eec58496004d": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:36"
+      "src": "agents/gh-scraper.md:44"
     },
     "3c8295bdaf46423135e091c1c3438df683fddc2ab6969f986506a2809ccd4428": {
       "kind": "command",
@@ -2855,7 +2855,7 @@
     },
     "4ef826ea6c89b69685d512dc6e00a7aeb91f15db7ccafdab8ef6ed07eafd31c5": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:36"
+      "src": "agents/gh-scraper.md:44"
     },
     "4effab6d86414f0007c7cca36d2f6474faf977b313b694d474bfbb63b50ba65b": {
       "kind": "command",
@@ -2868,7 +2868,7 @@
     },
     "4f130e3b9086eca723c2f40a5b7381de6473f09eadb0cbc73de0a61232954326": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:36"
+      "src": "agents/gh-scraper.md:44"
     },
     "4f31dc605a97e658d2fb8cd1f4a568aaedbbb6351af6e4a494df052ae887e5cf": {
       "kind": "block",
@@ -2948,7 +2948,7 @@
     },
     "508a959335418f2d09845693fff7f88f2aa1d089af9c3ac4eab0e410bf9c0ec0": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:116"
+      "src": "agents/gh-scraper.md:124"
     },
     "509cf24a77ee39ed42f6c54759777c1d170813735f570771ccccd2ce57c869c8": {
       "kind": "command",
@@ -3150,7 +3150,7 @@
     },
     "5609308bbe723f0c3a3026b3991e3ba09293239679b851e4f0581eed2f4be852": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:36"
+      "src": "agents/gh-scraper.md:44"
     },
     "564b61cff80b8b06b13b6ff357f2d8e023f491089a2ff11a9f862838e6898e8a": {
       "kind": "command",
@@ -3272,7 +3272,7 @@
     },
     "5a01c7e890dd1d5d1d232654c44fbd76d05f4ee4c501b98561e7a672adb242e9": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:116"
+      "src": "agents/gh-scraper.md:124"
     },
     "5a1e4079ae68062899a3bb4e1832fb23bff53fcbda1a10a617ec3f138d6c38fd": {
       "kind": "command",
@@ -4177,7 +4177,7 @@
     },
     "70b989c9d0034bfd9663cbf7e995758c3e2cec112c0ca26f30c8469c94c6dab0": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:36"
+      "src": "agents/gh-scraper.md:44"
     },
     "70bb10a97d022f97f7b83ff4acb2fd0bc497a8fa3446f530aa0e46296498ac98": {
       "kind": "command",
@@ -4538,7 +4538,7 @@
     },
     "786ec7cffe290b8ac7ee9411ff4093afc84057e1d77949bea9355d2b2f3f4b4d": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:36"
+      "src": "agents/gh-scraper.md:44"
     },
     "78b6cf65d19ed8749af7a545c28d61f947fb6095729761ac34a1c175554012e7": {
       "kind": "command",
@@ -4583,7 +4583,7 @@
     },
     "7a573a75176ce9d9d48212461555bc811508a19df5c84cd187fb41fe63a2555a": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:36"
+      "src": "agents/gh-scraper.md:44"
     },
     "7a7863b382260bfddc658083ea42ea0fc0bc1d81efc5e735fb4f2a67ee0d197c": {
       "kind": "command",
@@ -4641,7 +4641,7 @@
     },
     "7b3ff957916d30b7ca88798c37dc81ff86f8f28defc567100ad67b14a0e8d3f2": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:36"
+      "src": "agents/gh-scraper.md:44"
     },
     "7b5419034fdbf19efee351e85cb2f749912182ba879c0e77e5f18ef4b927fd92": {
       "kind": "command",
@@ -4829,7 +4829,7 @@
     },
     "8075c59fb62a78f78d7b8dea25fc7672bfde89d738014def44fcbeb028b0e2e7": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:36"
+      "src": "agents/gh-scraper.md:44"
     },
     "80915cf7e94a4eb1797afb687c28cf4ac475e84255a9d611881b37379a3c9edc": {
       "kind": "command",
@@ -4887,7 +4887,7 @@
     },
     "825769eed1c7cd6531f7d329eba635d64140a7ee9d8c6363ff00a953d7e071f9": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:36"
+      "src": "agents/gh-scraper.md:44"
     },
     "8266fb5e682369d2fbae1d0ecda8460e811e9c9b6c90c12479e45ae7d30d1520": {
       "kind": "command",
@@ -5039,7 +5039,7 @@
     },
     "86080a6816c578fe28758780d6c85ffe2e871576c778f50144db1fb050162738": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:116",
+      "src": "agents/gh-scraper.md:124",
       "template": "python -I \"${CLAUDE_PLUGIN_ROOT}/bin/fetch_gh_data_group2.py\" --owner \"$GH_OWNER\" --repo \"$GH_REPO\" --default-branch \"$DEFAULT_BRANCH\" --data-file \"$DATA_FILE\""
     },
     "860b5a800890c0d42f5c8b9e8952a6e7419d31c8647ac268f7cfc7e25790193d": {
@@ -5143,7 +5143,7 @@
     },
     "889a2c14be799ba9e7983adee566dc3cd118e21edaa63275d3afacb71ef98ffc": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:36"
+      "src": "agents/gh-scraper.md:44"
     },
     "88aff078a942e1b7b14b6e168e841640975031a16219829bf2367e896fbfa8a4": {
       "kind": "block",
@@ -5610,7 +5610,7 @@
     },
     "957ec623608de86a39644914bfb81a5b0bc461a74e9a78df9bfcbbc58468f74a": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:36"
+      "src": "agents/gh-scraper.md:44"
     },
     "95822505e80ec5ae592d2cdde85af2227f4586d6f83b32f596de58c20d1d5501": {
       "kind": "command",
@@ -6078,7 +6078,7 @@
     },
     "a322bb4e97408f00c6ef225755e7482a4c1249a838612e46c8c1ab9a04099039": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:36"
+      "src": "agents/gh-scraper.md:44"
     },
     "a32a15a3974697f0ac61a5e0477166e69054056bd5abefcae6b5642adca8ffe3": {
       "kind": "command",
@@ -6168,7 +6168,7 @@
     },
     "a50a1635b35f3030081a34996df9f8d3cd2a8c478a22d98439691bddcef67bc7": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:36"
+      "src": "agents/gh-scraper.md:44"
     },
     "a514b81dab352bf9dbe1d55790500200c98704d843253809402bfecb3f0f29d7": {
       "kind": "block",
@@ -6417,7 +6417,7 @@
     },
     "aaf3c999567bf4eacea5e96390f97de4d1306820fe05e051d74421669c106597": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:116",
+      "src": "agents/gh-scraper.md:124",
       "template": "python -I \"${CLAUDE_PLUGIN_ROOT}/bin/fetch_gh_data_group1.py\" \\\n    --repo \"$GH_OWNER/$GH_REPO\" \\\n    --output-dir \"$GROUP1_DIR\" \\\n    --cutoff-3y \"$CUTOFF_3Y\" \\\n    --cutoff-30d \"$CUTOFF_30D\" \\\n    --cutoff-90d \"$CUTOFF_90D\" \\\n    --cutoff-180d \"$CUTOFF_180D\""
     },
     "ab025803b76e162a2db10d96fa7b782a480b04963d45bf4687e38783a97421ad": {
@@ -6464,7 +6464,7 @@
     },
     "aba2e795d8a5b9f8dcd1620ecfd34489b9e34313272b753d4b9c581f720657f7": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:116"
+      "src": "agents/gh-scraper.md:124"
     },
     "abbe7faccf63eedf1c883a04850cf47a85c8c9175f4bab50224a2a38b9d664e0": {
       "kind": "command",
@@ -6547,7 +6547,7 @@
     },
     "ad680161b7c75438d586aeb3d2107cc65a003e250238f6886e867e40f1de3826": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:36"
+      "src": "agents/gh-scraper.md:44"
     },
     "ad8eb1a0331fe449777b8db475c7dd447c3f0e09bf78fb677b72e5b716887f92": {
       "kind": "block",
@@ -6951,7 +6951,7 @@
     },
     "b905e22c52e796867e77503c0e887fb0e944ac7895ff2f9d5ffd271e7e78e635": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:116"
+      "src": "agents/gh-scraper.md:124"
     },
     "b967a3add7e95a213bf90a1160ea3e4d0fdca7138222a1892aa815b9da6d392c": {
       "kind": "command",
@@ -7448,7 +7448,7 @@
     },
     "c45bd1e03d52357cfc777086e40c58aef383175e218a4e77e9f9aa2699878cc3": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:36"
+      "src": "agents/gh-scraper.md:44"
     },
     "c485744df00088668dd9a12acb78c7270f0f1c95efe0239c83ecd7175b24f608": {
       "kind": "command",
@@ -7755,7 +7755,7 @@
     },
     "cb3ab7778f24384d4761c79dbefd3a98fc57004290dc93031da7092b01341b7d": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:116",
+      "src": "agents/gh-scraper.md:124",
       "template": "python -I \"${CLAUDE_PLUGIN_ROOT}/bin/assemble_vitality_data.py\" --data-file \"$DATA_FILE\" --group1-dir \"$GROUP1_DIR\" --repo \"$GH_OWNER/$GH_REPO\""
     },
     "cb5790b4710f003c8c16f0d3584897215e2903c76eec3c0dabd0ac9da0c3476f": {
@@ -7862,7 +7862,7 @@
     },
     "cf2cc9521946427e2da7a8b7c2e81a6cf5763e2a90c8c55968a046d9fe60b25b": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:36"
+      "src": "agents/gh-scraper.md:44"
     },
     "cf7cf31c6a5bb1950419dd76de0036038a50032159197f0b2eb9da21b50c349f": {
       "kind": "block",
@@ -7979,7 +7979,7 @@
     },
     "d20d30555dfeb50aca68075c49f9bf1f76144d0ca4629e549bd9d589965264b3": {
       "kind": "block",
-      "src": "agents/gh-scraper.md:116",
+      "src": "agents/gh-scraper.md:124",
       "template": "export CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nexport GH_HOST=github.com\n\nIFS= read -r GH_OWNER < \"${TMPDIR:-/tmp}/gh-scraper-owner-${CSID}\" 2>/dev/null || GH_OWNER=\"\"\nIFS= read -r GH_REPO < \"${TMPDIR:-/tmp}/gh-scraper-repo-${CSID}\" 2>/dev/null || GH_REPO=\"\"\nIFS= read -r DATA_FILE < \"${TMPDIR:-/tmp}/gh-scraper-data-file-${CSID}\" 2>/dev/null || DATA_FILE=\"\"\nIFS= read -r GROUP1_DIR < \"${TMPDIR:-/tmp}/gh-scraper-group1-dir-${CSID}\" 2>/dev/null || GROUP1_DIR=\"\"\nIFS= read -r CUTOFF_3Y < \"${TMPDIR:-/tmp}/gh-scraper-cutoff-3y-${CSID}\" 2>/dev/null || CUTOFF_3Y=\"\"\nIFS= read -r CUTOFF_30D < \"${TMPDIR:-/tmp}/gh-scraper-cutoff-30d-${CSID}\" 2>/dev/null || CUTOFF_30D=\"\"\nIFS= read -r CUTOFF_90D < \"${TMPDIR:-/tmp}/gh-scraper-cutoff-90d-${CSID}\" 2>/dev/null || CUTOFF_90D=\"\"\nIFS= read -r CUTOFF_180D < \"${TMPDIR:-/tmp}/gh-scraper-cutoff-180d-${CSID}\" 2>/dev/null || CUTOFF_180D=\"\"\npython -I \"${CLAUDE_PLUGIN_ROOT}/bin/fetch_gh_data_group1.py\" \\\n    --repo \"$GH_OWNER/$GH_REPO\" \\\n    --output-dir \"$GROUP1_DIR\" \\\n    --cutoff-3y \"$CUTOFF_3Y\" \\\n    --cutoff-30d \"$CUTOFF_30D\" \\\n    --cutoff-90d \"$CUTOFF_90D\" \\\n    --cutoff-180d \"$CUTOFF_180D\"\n\nDEFAULT_BRANCH=$(jq -r '.default_branch // empty' \"$GROUP1_DIR/repo_metadata.json\" 2>/dev/null)\n[ -n \"$DEFAULT_BRANCH\" ] || DEFAULT_BRANCH=main\npython -I \"${CLAUDE_PLUGIN_ROOT}/bin/fetch_gh_data_group2.py\" --owner \"$GH_OWNER\" --repo \"$GH_REPO\" --default-branch \"$DEFAULT_BRANCH\" --data-file \"$DATA_FILE\"\npython -I \"${CLAUDE_PLUGIN_ROOT}/bin/assemble_vitality_data.py\" --data-file \"$DATA_FILE\" --group1-dir \"$GROUP1_DIR\" --repo \"$GH_OWNER/$GH_REPO\""
     },
     "d2147667d8e9a23e284c6d56f491ba59b5ed1c3bb1da64ec7a5e79b77d849a38": {
@@ -8086,7 +8086,7 @@
     },
     "d5bd75b5d9feca1860fb34d41f4f2592e0fbefe2dbb62ddba3c4e02529f9679d": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:116"
+      "src": "agents/gh-scraper.md:124"
     },
     "d5c27c1c80b8ddd335abbe992ddb2be58e989a1cb20df4ba538ac7ebf33d99e1": {
       "kind": "command",
@@ -8377,7 +8377,7 @@
     },
     "dc33a24e5b88286b5340b20f2d451ba7e088e4b7bcf6cb65a1a798384af8f9c5": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:36"
+      "src": "agents/gh-scraper.md:44"
     },
     "dc3a8af176aa333eb8a7a5a1b144edfaa58d30628b2c038d714c3d3676ce7d47": {
       "kind": "command",
@@ -8603,7 +8603,7 @@
     },
     "e12b7f916fad75b2f751eb6b55885fb4c22addf15527ca5b7d74c57a9c19ba61": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:36"
+      "src": "agents/gh-scraper.md:44"
     },
     "e12ffbc32f150961cd7a362734c06b3ba93fa7402dcbf32645c713243a2d1d65": {
       "kind": "command",
@@ -9286,7 +9286,7 @@
     },
     "f6d3c8d446b000ea3012e76e171b3f1d1e86d368cec9e03e710863b8f904b271": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:116"
+      "src": "agents/gh-scraper.md:124"
     },
     "f6e1c1617f37ffe33883a1f02d73efd2c763fcc2c9c526b9f1163a491aa4553a": {
       "kind": "command",
@@ -9351,7 +9351,7 @@
     },
     "f907e7f7edde06139504ac9c17c9027773a4ebd1cde31ec6ce23379846a7cacd": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:36"
+      "src": "agents/gh-scraper.md:44"
     },
     "f908d4804d5aa21c421bd604e02684b80ac6a116d0043daa2a38f6b157ff3815": {
       "kind": "command",
@@ -9397,7 +9397,7 @@
     },
     "fa350f75267c19508535f1e0bb1bff83328a546c8e950bc96864a2d78e2e15ff": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:116"
+      "src": "agents/gh-scraper.md:124"
     },
     "fa8b3f208d12f59a8dddb4cadac69f9f41197e447079c9c28ba6f7eed0584ae2": {
       "kind": "command",
@@ -9413,7 +9413,7 @@
     },
     "fb097cdeec146c1d9342c0a7073c1cdfb17e27483a659d0542262721f6ce92f7": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:36"
+      "src": "agents/gh-scraper.md:44"
     },
     "fb1ae97b56be8bb453f67a70a13884e0ab8de0980e0de15131d6b23144c29d65": {
       "kind": "command",
@@ -9568,7 +9568,7 @@
     },
     "fe9b78b05079fb386560fb4cd40b6bc4c668abe2a6b2976d7e39ef8656b1c7e4": {
       "kind": "command",
-      "src": "agents/gh-scraper.md:36"
+      "src": "agents/gh-scraper.md:44"
     },
     "fea909d5112242400438ba5ec912231129e5e159c9e69370f1082848e4349901": {
       "kind": "command",
@@ -9621,6 +9621,6 @@
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\n_OSS_RELEASE=\"$PLUGIN_ROOT/skills/release\"\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$_OSS_RELEASE/modes/changelog-contributors.md\""
     }
   },
-  "plugin": "cc_oss@0.78.1",
+  "plugin": "cc_oss@0.78.2",
   "schema": 2
 }

@@ -89,6 +89,10 @@ def run(plugins_dir: Path) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     """Run the module-documentation check and return a conventional process status."""
+    for stream in (sys.stdout, sys.stderr):
+        # A Windows pipe takes the console code page, which has no check mark: the report would crash.
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     parser = argparse.ArgumentParser(description="Validate shipped plugin module docstrings")
     parser.add_argument("--scan-dir", default="plugins", help="root directory containing plugin folders")
     args = parser.parse_args(argv)

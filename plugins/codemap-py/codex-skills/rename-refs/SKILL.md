@@ -113,9 +113,19 @@ For `--dry-run`, write would-change sites to `.reports/codex/codemap-py/rename-r
 ### 5. Apply module edits
 
 1. For non-git or untracked source, stop before edits and report that tracked-file module moves require Git tracking; never add, commit, or stash automatically. For tracked source, preserve uncommitted user edits and use `git mv -- <old_file_path> <new_file_path>` after confirming that the source exists, the destination is unoccupied on disk and in the index, and neither path is conflicted. Do not force a move. Prefer indexed path over dotted conversion (which can be wrong under `src/` layouts). Package directories (`__init__.py`) are out of scope: print direct `git mv`, do not attempt. Run the journal `before` command for `<old_file_path>` immediately before the move and `after --move "<old_file_path>" "<new_file_path>"` once it succeeds.
-2. Rename direct `import mypackage.old_name` (including `as X`) and `from mypackage.old_name import ...`, at line start or indented inside a function, `try` or `if TYPE_CHECKING:` block, plus attribute uses after a parent import (`mypackage.old_name.func()` following `import mypackage`), which carry no import line naming the module.
+
+2. Rename direct `import mypackage.old_name` (including `as X`) and `from mypackage.old_name import ...`, at line start or indented inside a function, `try` or `if TYPE_CHECKING:` block, plus attribute uses after a parent import (`mypackage.old_name.func()` following `import mypackage`), which carry no import line naming the module. Then list the forms that reach it through its package or a relative path (`from mypackage import old_name`, `from . import old_name`, `from .old_name import x`):
+
+   ```bash
+   "PLUGIN_ROOT/bin/python" "PLUGIN_ROOT/bin/find_module_refs.py" --kind package-import --module "mypackage.old_name"
+   ```
+
+   Change the imported name. Without `as`, rename every use of that name in the same file too; with `as X`, uses stay. Read the imports of each file that stderr names as unparsable yourself.
+
 3. Rename same-package `__init__.py` `from .old_name import ...` after directory check.
+
 4. Search full dotted path in `pyproject.toml`/`setup.cfg`, editing package/install requirements only; never bare basename.
+
 5. Rename Sphinx `:mod:` full paths; basename fallback needs matching module context.
 
 ### 6. Re-scan and verify
@@ -140,7 +150,7 @@ For modules, interpret `rdeps <old_ref>` with its actual status: exit 3 plus str
 Before claiming completion, record these results in the saved blast report:
 
 1. Require a successful rescan, old-definition/importer checks and classified residuals. For symbols, count only `find-symbol` matches with `qualified_name` exactly equal to the old reference; a new name containing the old name is not residual. Expect old name absent except deprecated alias.
-2. For symbols, save `fn-rdeps <module>::<new_qualified_name>` and compare every (`caller`, `path`) against saved caller-ranges, including equal total `count`; only the renamed provider's own qualified prefix and nested members transform. Equal counts alone do not prove identity. For hard-delete, require old definition and all references absent instead.
+2. For symbols, save `fn-rdeps <module>::<new_qualified_name>` and compare every (`caller`, `path`) against saved caller-ranges, including equal total `count`; only the renamed provider's own qualified prefix, its nested members and a method override renamed with it transform. An override such as `Child.run` calling `super().run()` matches under its new name when only the old method name changed, its class inherits from the renamed method's class and this run renamed it on purpose; list each one. Equal counts alone do not prove identity. For hard-delete, require old definition and all references absent instead.
 3. For modules, save `rdeps <new_ref>` and compare static importers, dynamic importer locations and config locations to the pre-rename answer. Verify each saved source location names the new module, including relative imports; absent/still-old consumers fail. Review extra identities as newly discovered consumers. For both modes, require complete, fresh post-query metadata only when pre-rename completeness was true; otherwise compare known identities and carry the non-exhaustive caveat without downgrading a fully matched rename.
 4. Using the project's Python environment, import the provider and every inventoried Python consumer module in separate processes, with a 20-second limit per module. For symbols, include modules from the saved reference batch's successful `rdeps` items as well as call consumers; for modules, include static and dynamic importers, replacing the old provider with the new one. Record every module, command and exit status. Print the new target's `test-impact` pytest command as advisory only; no covering test or unavailable test-impact is advisory, never blocks success, and no test suite runs automatically.
 

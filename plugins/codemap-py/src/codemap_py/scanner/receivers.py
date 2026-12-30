@@ -11,6 +11,8 @@ the method.
 Nothing is guessed: a name bound in any other way in the same scope (another call result, a loop target, a ``with``
 target, a ``match`` capture, an import, ``global``) gives no record, and neither does a constructor of a name shadowed
 by a local binding or a ``super(...)`` call with arguments.
+An annotated class the file never binds is recorded with a leading ``?``: the whole-index pass looks it up through
+star imports, and otherwise reports the call as one it cannot place.
 Class bases are recorded as the import map spells them, so the whole-index pass can walk indexed hierarchies.
 """
 
@@ -20,7 +22,13 @@ import ast
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
-__all__ = ["ReceiverFacts", "TypedCallRule", "extract_receiver_facts"]
+from .calls import BUILTINS
+from .imports import _top_level_binding_positions
+
+__all__ = ["UNBOUND_PREFIX", "ReceiverFacts", "TypedCallRule", "extract_receiver_facts"]
+
+#: Marks a recorded class name that nothing in its file binds.
+UNBOUND_PREFIX = "?"
 
 
 class TypedCallRule:
@@ -61,6 +69,9 @@ class _Context:
     name_map: dict[str, str]
     module_map: dict[str, str]
     top_names: frozenset[str]
+    type_names: dict[str, str] = field(default_factory=dict)  # imported under TYPE_CHECKING, annotations only
+    bound: frozenset[str] = frozenset()  # every name the module body binds
+    has_star: bool = False
 
 
 @dataclass
@@ -116,6 +127,41 @@ def _class_ref(node: ast.expr, ctx: _Context, scopes: list[dict[str, _Binding]])
     return f"{base}.{rest}" if rest else base
 
 
+def _unbound_ref(node: ast.expr, ctx: _Context, scopes: list[dict[str, _Binding]]) -> str | None:
+    """Return ``?<name>`` for a class reference whose first name nothing in the file binds, else ``None``.
+
+    Examples:
+        >>> ctx = _Context("m", {"C": "pkg.C"}, {}, frozenset(), bound=frozenset({"T"}))
+        >>> [_unbound_ref(ast.parse(s, mode="eval").body, ctx, []) for s in ("Ledger", "books.Ledger", "C", "T", "int")]
+        ['?Ledger', '?books.Ledger', None, None, None]
+    """
+    chain = _dotted(node)
+    if chain is None:
+        return None
+    first = chain.partition(".")[0]
+    known = first in ctx.name_map or first in ctx.module_map or first in ctx.bound or first in BUILTINS
+    return None if known or any(first in scope for scope in scopes) else f"{UNBOUND_PREFIX}{chain}"
+
+
+def _annotation_ref(node: ast.expr, ctx: _Context, scopes: list[dict[str, _Binding]]) -> str | None:
+    """Resolve a class named in an annotation, where type-only imports count too.
+
+    Examples:
+        >>> ctx = _Context("m", {}, {}, frozenset(), {"Money": "shop.core.Money"}, frozenset({"Money"}))
+        >>> [_annotation_ref(ast.parse(s, mode="eval").body, ctx, []) for s in ("Money", "Ledger")]
+        ['shop.core.Money', '?Ledger']
+    """
+    first, _, rest = (_dotted(node) or "").partition(".")
+    if first in ctx.type_names and first not in ctx.name_map and not any(first in scope for scope in scopes):
+        return f"{ctx.type_names[first]}.{rest}" if rest else ctx.type_names[first]
+    return _class_ref(node, ctx, scopes) or _unbound_ref(node, ctx, scopes)
+
+
+def _constructed_ref(node: ast.expr, ctx: _Context, scopes: list[dict[str, _Binding]]) -> str | None:
+    """Resolve the callee of ``Class(...)``; a star import may bind a name the file does not."""
+    return _class_ref(node, ctx, scopes) or (_unbound_ref(node, ctx, scopes) if ctx.has_star else None)
+
+
 def _annotation_class(node: ast.expr | None, ctx: _Context, scopes: list[dict[str, _Binding]]) -> str | None:
     """Return the one class an annotation names, unwrapping ``Optional``, ``X | None`` and string annotations.
 
@@ -132,7 +178,7 @@ def _annotation_class(node: ast.expr | None, ctx: _Context, scopes: list[dict[st
     if isinstance(node, ast.Subscript):
         return _subscript_class(node, ctx, scopes)
     if isinstance(node, (ast.Name, ast.Attribute)):
-        return _class_ref(node, ctx, scopes)
+        return _annotation_ref(node, ctx, scopes)
     return None
 
 
@@ -152,7 +198,7 @@ def _subscript_class(node: ast.Subscript, ctx: _Context, scopes: list[dict[str, 
         return _single_non_none(args, ctx, scopes)
     if head in _UNWRAP_ONE:
         return _annotation_class(args[0], ctx, scopes)
-    return _class_ref(node.value, ctx, scopes)
+    return _annotation_ref(node.value, ctx, scopes)
 
 
 def _single_non_none(parts: list[ast.expr], ctx: _Context, scopes: list[dict[str, _Binding]]) -> str | None:
@@ -168,7 +214,7 @@ def _ctor_class(value: ast.expr | None, ctx: _Context, scopes: list[dict[str, _B
     if isinstance(value, ast.Constant) and value.value is None:
         return ""
     if isinstance(value, ast.Call):
-        return _class_ref(value.func, ctx, scopes) or _OPAQUE
+        return _constructed_ref(value.func, ctx, scopes) or _OPAQUE
     return _OPAQUE
 
 
@@ -352,7 +398,7 @@ def _call_receiver(
         if frame is None or shadowed or value.args or value.keywords:
             return None
         return f"{ctx.module}.{frame.name}", TypedCallRule.SUPER
-    cls = _class_ref(value.func, ctx, scopes)
+    cls = _constructed_ref(value.func, ctx, scopes)
     return (cls, TypedCallRule.CONSTRUCTOR) if cls else None
 
 
@@ -457,7 +503,13 @@ def _base_names(node: ast.ClassDef, ctx: _Context) -> list[str]:
 
 
 def extract_receiver_facts(
-    tree: ast.Module, module_name: str, name_map: dict[str, str], module_map: dict[str, str]
+    tree: ast.Module,
+    module_name: str,
+    name_map: dict[str, str],
+    module_map: dict[str, str],
+    *,
+    type_names: dict[str, str] | None = None,
+    has_star: bool = False,
 ) -> ReceiverFacts:
     """Collect typed method calls and class bases from one module's top-level functions and classes.
 
@@ -466,6 +518,8 @@ def extract_receiver_facts(
         module_name: dotted module name.
         name_map: local-name -> fully-qualified-name from the import scope.
         module_map: first-component -> full module path from the import scope.
+        type_names: names imported under ``TYPE_CHECKING``, used for annotations only.
+        has_star: whether the module holds a star import, which may bind a constructed class.
 
     Returns:
         The module's receiver facts; records are sorted and unique.
@@ -479,7 +533,9 @@ def extract_receiver_facts(
     top_names = frozenset(
         node.name for node in tree.body if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
     )
-    ctx = _Context(module_name, name_map, module_map, top_names)
+    imported_at, rebound_at, _ = _top_level_binding_positions(tree)
+    bound = frozenset(imported_at) | frozenset(rebound_at)
+    ctx = _Context(module_name, name_map, module_map, top_names, type_names or {}, bound, has_star)
     facts = ReceiverFacts()
     records: set[tuple[str, str, str, str]] = set()
     for node in tree.body:

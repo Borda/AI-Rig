@@ -4,45 +4,29 @@ Claude Code asked Codex, through the Bridge plugin, a design question about a se
 
 Back to the [Bridge quick start](../../plugins/bridge_cc-codex/README.md#-quick-start), the [review example](bridge-review.md) or the [observed costs](cost-envelopes.md).
 
-## Offline replay with Bridge 0.20.3
+## Offline replay with Bridge 0.20.4
 
-<!-- gallery-record: bridge_cc-codex 0.20.3 -->
+<!-- gallery-record: bridge_cc-codex 0.20.4 -->
 
-On 2026-12-25 UTC, Bridge 0.20.3 read the stored envelope below. We replayed the `advise` request through `run_request` with a simulated Codex child. The child returned the recorded verdict, findings and confidence gaps and left transcript-only details empty.
-
-- With a final `turn.completed` event, Bridge returned `complete` with the same verdict, all three findings and confidence 0.98.
-- When we removed only that event, Bridge returned `blocked` even though the child exited with code 0.
-
-The replay made no model call. The timing, token counts and model output below still belong to the original live call.
-
-Release 0.20.3 changed how long Bridge waits for the output of a finished child. The simulated child returns its output at once, so this replay does not exercise that wait.
-
-## Offline replay with Bridge 0.20.2
-
-On 2026-12-24 UTC, Bridge 0.20.2 read the stored envelope below. We replayed the `advise` request through `run_request` with a simulated Codex child. The child returned the recorded verdict, findings and confidence gaps and left transcript-only details empty.
+On 2026-12-30 UTC, Bridge 0.20.4 read the stored envelope below. We replayed the `advise` request through `run_request` with a simulated Codex child. The child returned the recorded verdict, findings and confidence gaps and left transcript-only details empty.
 
 - With a final `turn.completed` event, Bridge returned `complete` with the same verdict, all three findings and confidence 0.98.
 - When we removed only that event, Bridge returned `blocked` even though the child exited with code 0.
 
 The replay made no model call. The timing, token counts and model output below still belong to the original live call.
 
-## Offline replay with Bridge 0.20.1
+Release 0.20.4 changed only the instructions of the `/bridge:review` skill, which this replay does not run.
 
-On 2026-12-18 UTC, Bridge 0.20.1 read the stored envelope below. We replayed the `advise` request through `run_request` with a simulated Codex child. The child returned the recorded verdict, findings and confidence gaps and left transcript-only details empty.
+## Earlier replays
 
-- With a final `turn.completed` event, Bridge returned `complete` with the same verdict, all three findings and confidence 0.98.
-- When we removed only that event, Bridge returned `blocked` even though the child exited with code 0.
+Each replay below read the same stored envelope the same way, made no model call and gave the same two results: `complete` with the same verdict, all three findings and confidence 0.98 with a final `turn.completed` event, and `blocked` without it, although the child exited with code 0.
 
-The replay made no model call. The timing, token counts and model output below still belong to the original live call.
-
-## Offline replay with Bridge 0.20.0
-
-On 2026-12-11 UTC, Bridge 0.20.0 read the stored envelope below. We then replayed the `advise` request through `run_request` with a simulated Codex child. We used the recorded verdict, findings and confidence gaps as the child’s answer and left transcript-only details empty.
-
-- With a final `turn.completed` event, Bridge returned `complete` with the same verdict, all three findings and confidence 0.98.
-- When we removed only that event, Bridge returned `blocked` even though the child exited with code 0.
-
-The replay made no model call. The timing, token counts and model output below belong to the original live call.
+| Bridge | Date (UTC) | Note                                                                                                                                                                     |
+| ------ | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 0.20.3 | 2026-12-25 | The release changed how long Bridge waits for the output of a finished child. The simulated child returns its output at once, so the replay does not exercise that wait. |
+| 0.20.2 | 2026-12-24 | No note.                                                                                                                                                                 |
+| 0.20.1 | 2026-12-18 | No note.                                                                                                                                                                 |
+| 0.20.0 | 2026-12-11 | No note.                                                                                                                                                                 |
 
 ## Original live call with Bridge 0.19.0
 

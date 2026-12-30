@@ -38,7 +38,7 @@ User-facing hook behavior (launchers, runtimes, missing-index directive, reminde
 - Generation 16 also adds per-module `dynamic_refs` (parse-time raw records), `getattr_refs` and `dynamic_sites` (graph phase, rebuilt on every full and incremental scan), and an optional `via` on `dynamic_imports` and `dynamic_imported_by` entries; all are absent when empty.
   - `dynamic_imported_by` is cleared before restamping, so an incremental scan drops a removed dynamic importer.
   - None of these writes `direct_imports`.
-- `scanner/receivers.py` records per-file receiver facts (`typed_calls`, `class_bases`); `call_inference.py` is the whole-index pass that resolves them to `inferred` call edges using the C3 linearisation of indexed classes.
+- `scanner/receivers.py` records per-file receiver facts (`typed_calls`, `class_bases`); `call_inference.py` is the whole-index pass that resolves them to `inferred` call edges using the C3 linearisation of indexed classes. `star_scope.py` follows names bound by `from module import *` for that pass and for the import-edge pass in `graph.py`.
   - An incremental scan strips every inferred edge and recomputes from persisted facts, so a carried module never keeps a stale one.
   - Both fields are additive and index-only.
 - `_deadline.py` selects the `--timeout` mechanism per call: `SIGALRM` where the host has it, otherwise a supervising parent process for `index` (`graph.main`) and a watchdog thread for `query`. Tests force the portable path without deleting the real `signal.SIGALRM`.

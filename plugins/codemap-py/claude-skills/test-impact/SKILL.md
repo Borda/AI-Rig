@@ -165,6 +165,7 @@ On success the helper prints a summary — Step 3 renders from it only:
 - `index.hint` — include as suggestion
 - `index.query_complete` / `index.stale` — completeness signals, always emitted; `query_complete: false` or `stale: true` means the query ran against an incomplete/stale index (e.g. after a soft-failed `--incremental` refresh, Step 0) — surface as caveat on **both** Step 3 branches, independent of `total` or `not_covered`
 - `index.completeness_reason` — human-readable reason when present; absent on a compact+complete answer by design, never treated as a gap or defaulted
+- `index.dynamic_sites` — `{count, modules, scope, check}`, printed only when the index holds `import_module`/`__import__`/`getattr` calls it cannot resolve; tests reached through them are missing from `test_files` even when `query_complete: true` → Step 3 dynamic-site check
 
 **Loud-failure contract**: query failure ≠ empty result. Shell enforces it three ways: nonzero exits skill `1` before field reads; unparsable payload exits helper `1`; `query_complete`/`stale` carry through the same parse so a soft-failed refresh with a clean exit can still be caveated. Output may include log/warning prefix/suffix; helper tolerates it — never assume raw valid JSON. Never add per-field `|| echo "0"` / `|| echo "[]"`: `query_complete`/`stale` may legitimately read `null` when the engine omits them; treat `null` as "signal absent", never as false/true.
 
@@ -218,6 +219,17 @@ PY
 ```
 
 **Completeness caveat (both branches below)**: read `query_complete` and `stale` from that summary first. `query_complete` reads `false` or `stale` reads `true` → prepend `⚠ Index completeness: <completeness_reason, or "index incomplete/stale — see Step 0 refresh output above" when reason is empty>` before the branch's own message. This fires independently of `not_covered` — a soft-failed `--incremental` refresh (Step 0) produces exactly this with a clean query exit.
+
+**Dynamic-site check (both branches below)**: `dynamic_sites` present in Step 2's summary (whole-change route: in `index`, `diff_index` or any `target_caveats[].index`) → static selection may miss tests. Fires independently of `query_complete`, `stale` and `not_covered`; `total == 0` is then not a genuine empty. `<hint>`'s symbol grep does not cover these sites: such a test may never name the symbol. `count` ≤ 20 → run this block, read each call site whose module or attribute argument is not a plain literal, check whether its value can reach the changed target, then find the tests that call through it:
+
+```bash
+# timeout: 15000
+git grep -nE --untracked '(import_module|__import__|getattr)[(]' -- ':(top)*.py'
+```
+
+- Test reaches the target → list it under `**Possible extra tests (read from source, not in the static graph):**` with its call site, then print a second command: `pytest_cmd` plus those files, same quoting (`pytest <files>` when `pytest_cmd` is empty). Never add them to `test_files`, `total`, `via_call`/`via_mock` or the original `pytest_cmd`; with `--no-mocks`, never list a mock-only test.
+- No test reaches it → state that the dynamic sites were read and none reaches the target.
+- `count` > 20, search failed, or a site's value cannot be determined → `⚠ <count> dynamic call site(s) in <modules> module(s) not resolved — affected tests may be missing; inspect import_module, __import__ and getattr calls.`
 
 **When `total == 0`**: reachable only after Step 2 exit `0` + parsed payload, or a successful parsed Step 1 whole-change result. Retain the selected route's scope, static-selection and coverage-gap caveats, including `unmapped_files` and per-module errors. Genuine empty only when the completeness caveat above is also absent — with the caveat present, "no affected tests" means "the index couldn't prove it", not "there are none". Report "No tests found via static analysis. Try full suite or check with `grep -rn <symbol_name> tests/`." — prefixed with the completeness caveat when present.
 

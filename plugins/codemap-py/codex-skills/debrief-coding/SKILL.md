@@ -47,7 +47,7 @@ Record fields, for `session_events` and error text — CLI: `ts`, `layer`, `runt
 
 ### 3. Write report
 
-Write to the JSON's `report_path` (parent directory exists). Start with a YAML `---` block (`Title`, `Date`, `Scope`, `Focus`, `Agents`, `Outcome`, `Confidence`, `Next steps`, `Path`). Include Overview (2–3 sentences), subcommand distribution, performance (median/p95/max, queries and index refreshes as separate columns), static blind spots (`not_covered` slug lists with counts; incomplete queries by `completeness_reason`), top-five error patterns (`none` when clean), skill invocations, and session timeline (first/last, sessions; `session_events` in order for `--session`). In anonymized mode never copy `log_root` or a raw session id. Print the path.
+Write to the JSON's `report_path` (parent directory exists). Start with a YAML `---` block (`Title`, `Date`, `Scope`, `Focus`, `Agents`, `Outcome`, `Confidence`, `Next steps`, `Path`). Include Overview (2–3 sentences), exclusion totals (scripted/polluted and unversioned, each summed over all layers, then the per-layer split), subcommand distribution, performance (median/p95/max, queries and index refreshes as separate columns), static blind spots (`not_covered` slug lists with counts; incomplete queries by `completeness_reason`), top-five error patterns (`none` when clean), skill invocations, and session timeline (first/last, sessions; `session_events` in order for `--session`). In anonymized mode never copy `log_root` or a raw session id. Print the path.
 
 ## Security
 

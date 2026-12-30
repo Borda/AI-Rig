@@ -195,7 +195,7 @@ def render_status(
         details.extend("   " + part for part in _wrap(detail, _WIDTH - 3))
         if entry and (command := _stop_command(endpoint, auth)):
             details.append("   stop")
-            details.extend("  " + part for part in _wrap(command, _WIDTH - 2))
+            details.append(f"  {command}")  # never wrapped: a copied command must run as one line
     return [*lines, *_table(rows, ascii_only), *details, "TABLE=end"]
 
 

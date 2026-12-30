@@ -226,7 +226,7 @@ Invoked by skills, not user commands.
 
 Details for two of the scripts:
 
-- `bin/load-agent-reference.py`: Without an installed plugin, both it and `resolve_shared.py` read the cwd-relative `plugins/cc_research` tree only inside the research source repository (its `plugins/cc_research/.claude-plugin/plugin.json` names `research`); elsewhere `resolve_shared.py` exits 1 and `load-agent-reference.py` falls back to the installed cache or blocks.
+- `bin/load-agent-reference.py`: Reads `CLAUDE_PLUGIN_ROOT`, then the plugin it ships in, then the installed cache, or blocks. The working directory never matters. `resolve_shared.py` without an installed plugin reads the cwd-relative `plugins/cc_research` tree only inside the research source repository (its `plugins/cc_research/.claude-plugin/plugin.json` names `research`) and exits 1 elsewhere.
 - `bin/write_sentinel.py`: On native Windows the file inherits the directory ACL. The writer sets no private ACL. Use this writer for shell state and staging files. `tests/state/test_skill_state_writes.py` checks truncating redirects whose target contains a literal `TMPDIR`, `CSID` or `.temp/state` marker. Review indirect targets such as `$F` separately because the scanner does not resolve variables.
 
 Full packaged inventory, grouped by initial letter:

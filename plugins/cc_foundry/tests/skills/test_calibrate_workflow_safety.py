@@ -411,6 +411,17 @@ def test_apply_deadline_does_not_require_a_benchmark_timestamp(tmp_path: Path, s
             ),
             id="manage",
         ),
+        pytest.param("/foundry:distill prune", ("never read or change real memory files",), id="prune"),
+        pytest.param("/research:kaggle", ("no `kaggle` command, download, credential access",), id="kaggle"),
+        pytest.param("/codemap-py:debrief-coding", ("Never run the helper or read real telemetry",), id="debrief"),
+        pytest.param("/bridge:advise", ("never a real Codex call",), id="advise"),
+        pytest.param("/bridge:implement", ("never a real Codex call, source edit",), id="implement"),
+        pytest.param("/bridge:review", ("never a real Codex call",), id="review"),
+        pytest.param("/bridge:result", ("never a real job lookup",), id="result"),
+        pytest.param("/colab-session:run", ("never allocate, upload or sign in",), id="colab-run"),
+        pytest.param("/colab-session:status", ("Never call the helper",), id="colab-status"),
+        pytest.param("/jobs-runner:run", ("never rent, upload or read credentials",), id="jobs-run"),
+        pytest.param("/jobs-runner:cleanup", ("never remove anything",), id="jobs-cleanup"),
     ],
 )
 def test_calibration_domain_stays_inside_its_fixture(target: str, limits: tuple[str, ...]) -> None:
@@ -562,7 +573,7 @@ def test_availability_preserves_diagnostics_and_exit_reason(
         ["bash", "-c", script], cwd=tmp_path, env=shell_env, capture_output=True, text=True, timeout=HANG_LIMIT
     )
     assert result.returncode == 0, result.stderr
-    assert result.stderr.count("resolver diagnostic") == 4
+    assert result.stderr.count("resolver diagnostic") == 7
     assert f"oss: {label} (exit {status})" in result.stdout
 
 

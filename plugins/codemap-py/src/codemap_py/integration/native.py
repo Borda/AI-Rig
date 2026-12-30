@@ -38,8 +38,11 @@ _PROVIDER_IDENTITY_DIRS = (
     "bin",
     "scripts",
     "src",
+    "agents",
     "claude-skills",
     "codex-skills",
+    "rules",
+    "skills",
     "shared",
     "hooks",
 )
@@ -262,6 +265,20 @@ def _provider_content_identity(path: Path, *, unreadable_reason: str) -> dict:
         "file_count": len(files),
         "bytes_hashed": bytes_hashed,
     }
+
+
+def _installed_content_hash(runtime: Runtime | str, consumer: str, installed_state: object) -> str | None:
+    """Return a digest of an installed Claude plugin's shipped files, or ``None`` when they cannot be read.
+
+    Codex reports the marketplace copy a plugin came from, which the refresh before each install changes on purpose, so
+    comparing it would refuse every Codex sync; there the version stays the only check.
+    """
+    if runtime != Runtime.CLAUDE:
+        return None
+    path = _native_plugin_record(Runtime.CLAUDE, installed_state, consumer)["source_path"]
+    if path is None:
+        return None
+    return _provider_content_identity(Path(path), unreadable_reason="installed_plugin_unreadable").get("sha256")
 
 
 def _installed_version_lookup(runtime: Runtime | str) -> Callable[[str, object], str | None]:

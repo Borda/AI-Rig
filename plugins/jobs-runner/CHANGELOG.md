@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2
+
+- **`/jobs-runner:run` says that a further experiment sends no files**: `next` runs with the files from the launch, so a script you edited since then has to go in through the command or a new job.
+- **A file that cannot be read refuses the upload on Python 3.14**: a tracked file in a folder you may list but not enter was left out of the job without a word, or reported as missing or as no plain file. It is now refused and named, as on earlier Python versions, which showed a traceback for some of these cases.
+
 ## 0.3.1
 
 - **Only a well-known host proves a project public**: files from a project on any other git server, such as your company's, no longer go to RunPod or Vast.ai without your word (`--not-private`) or your approval (`--allow-private`), also when that server has a public address and answers without a sign-in.

@@ -1386,6 +1386,70 @@ class TestJournalAndRollback:
         assert exc.value.detail["applied"] == [0]
         assert first_path.read_bytes() == original_first_bytes
 
+    def test_rollback_keeps_a_target_the_run_left_unchanged(self, repo: Path, tmp_path: Path) -> None:
+        """A target that was already up to date survives the rollback of a later failure.
+
+        Applying a plan again skips the first target because it already holds the block. When the second target then
+        fails, rollback must not touch the first one: nothing was written there, so there is nothing to undo.
+        """
+        provider = repo / integration.PROVIDER_DIR
+        _seed_prose(repo, "oss", "oss original notes\n")
+        _seed_prose(repo, "develop", "develop original notes\n")
+        plan = integration.build_plan("claude", ["oss", "develop"], None, provider)
+        first, second = (repo / op["path"] for op in plan["ops"] if op["kind"] == "source_write")
+        integration.apply_plan(plan, plan["plan_sha256"], provider, journal_dir=tmp_path / "first-run")
+        applied_bytes = first.read_bytes()
+        second.write_bytes(second.read_bytes() + b"\nLater human edit.\n")
+
+        with pytest.raises(integration.IntegrationError):
+            integration.apply_plan(plan, plan["plan_sha256"], provider, journal_dir=tmp_path / "second-run")
+
+        assert first.is_file()
+        assert first.read_bytes() == applied_bytes
+
+    @pytest.mark.parametrize("existing", [pytest.param(True, id="edited-file"), pytest.param(False, id="new-file")])
+    def test_rollback_undoes_write_failing_verification(self, repo: Path, tmp_path: Path, existing: bool) -> None:
+        """A target whose own write does not match the plan is put back too, not only the targets before it."""
+        provider = repo / integration.PROVIDER_DIR
+        if existing:
+            _seed_prose(repo, "oss", "oss original notes\n")
+        plan = integration.build_plan("claude", ["oss"], None, provider)
+        path = repo / plan["ops"][0]["path"]
+        before = path.read_bytes() if path.is_file() else None
+        plan["ops"][0]["expected_post_state"]["hash"] = "0" * 64
+        plan["plan_sha256"] = integration.compute_plan_sha256(plan)
+
+        with pytest.raises(integration.IntegrationError) as exc:
+            integration.apply_plan(plan, plan["plan_sha256"], provider, journal_dir=tmp_path / "journal")
+
+        assert exc.value.code == "post_state_mismatch"
+        assert exc.value.detail["state"] == "rollback-succeeded"
+        assert (path.read_bytes() if path.is_file() else None) == before
+
+    def test_filesystem_error_rolls_back_earlier_targets(
+        self, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A disk error on the second target undoes the first one instead of escaping with it still changed."""
+        provider = repo / integration.PROVIDER_DIR
+        first = _seed_prose(repo, "oss", "oss original notes\n")
+        second = _seed_prose(repo, "develop", "develop original notes\n")
+        before = first.read_bytes()
+        plan = integration.build_plan("claude", ["oss", "develop"], None, provider)
+        real_write = integration.apply_sync._atomic_write
+
+        def _full_disk(path: Path, content: str | bytes) -> None:
+            if path.name == second.name and path.parent.name == second.parent.name:
+                raise OSError("No space left on device")
+            real_write(path, content)
+
+        monkeypatch.setattr(integration.apply_sync, "_atomic_write", _full_disk)
+
+        with pytest.raises(integration.IntegrationError) as exc:
+            integration.apply_plan(plan, plan["plan_sha256"], provider, journal_dir=tmp_path / "journal")
+
+        assert exc.value.code == "filesystem_error"
+        assert first.read_bytes() == before
+
     @mock.patch.object(integration.Journal, "save_before_image", autospec=True, return_value=None)
     def test_rollback_failure_reports_recovery_required(
         self, mock_save_before_image, repo: Path, tmp_path: Path
@@ -1434,6 +1498,104 @@ class TestSync:
 
         assert exc.value.code == "drift"
         assert len(calls) == 1  # only the marketplace op (no before-state to drift-check) ran
+
+    @pytest.mark.parametrize(
+        ("version_after_reinstall", "expected"),
+        [
+            pytest.param("1.0.0", "rollback-succeeded", id="previous-version-restored"),
+            pytest.param("2.0.0", "rollback-failed", id="newer-version-reinstalled"),
+            pytest.param(None, "rollback-failed", id="plugin-missing"),
+        ],
+    )
+    def test_rollback_checks_the_installed_version(
+        self,
+        repo: Path,
+        native_probe: Callable[[object], None],
+        monkeypatch: pytest.MonkeyPatch,
+        version_after_reinstall: str | None,
+        expected: str,
+    ) -> None:
+        """A reinstall counts as rolled back only when the version from before the sync is installed again.
+
+        The plugin manager installs whatever the marketplace holds now, so exit code 0 alone proves nothing.
+        """
+        op = {
+            "index": 0,
+            "role": "plugin",
+            "runtime": "claude",
+            "consumer": "oss",
+            "before_hash": "1.0.0",
+            "rollback": {"kind": "reinstall_previous", "identity": "1.0.0"},
+        }
+        installed = [{"id": "oss@borda-ai-rig", "version": version_after_reinstall, "enabled": True}]
+        native_probe(installed if version_after_reinstall else [])
+        monkeypatch.setattr(
+            integration.apply_sync, "_run_native", lambda argv: subprocess.CompletedProcess(argv, 0, "", "")
+        )
+
+        assert integration._rollback_runtime_sync([op], mock.Mock()) == expected
+
+    def test_first_install_left_behind_is_not_rollback(self, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A plugin this run installed for the first time stays installed, so the run asks for manual recovery.
+
+        The marketplace refresh also stays, but the approved plan says so; it is listed, not counted as a failure.
+        """
+        provider = repo / integration.PROVIDER_DIR
+        monkeypatch.setattr(integration.native, "_native_json_probe", lambda argv: [])
+        plan = integration.build_plan("claude", ["oss"], "local-candidate", provider)
+        installed: list[dict] = []
+
+        def _install(argv: list[str]) -> None:
+            if "codemap-py@borda-ai-rig" in argv:
+                installed.append({"id": "codemap-py@borda-ai-rig", "version": "1.0.0", "enabled": True})
+
+        monkeypatch.setattr(integration.native, "_native_json_probe", lambda argv: list(installed))
+        monkeypatch.setattr(integration.native, "_run_native_required", _install)
+        monkeypatch.setattr(integration.apply_sync, "_marketplace_sync_op", lambda i, r, s, root: plan["ops"][i])
+
+        with pytest.raises(integration.IntegrationError) as exc:
+            integration.sync_plan(plan, plan["plan_sha256"], "local-candidate", provider)
+
+        assert exc.value.code == "recovery_required"
+        assert exc.value.detail["state"] == "rollback-failed"
+        assert [item["kind"] for item in exc.value.detail["not_reverted"]] == ["none", "remove_first_install"]
+        assert any("codemap-py" in line and "remove" in line for line in exc.value.detail["recovery_commands"])
+
+    @pytest.mark.parametrize(
+        ("edit", "code"),
+        [pytest.param(True, "drift", id="edited-install"), pytest.param(False, None, id="unchanged-install")],
+    )
+    def test_same_version_with_other_bytes_is_drift(
+        self,
+        repo: Path,
+        tmp_path: Path,
+        native_probe: Callable[[object], None],
+        monkeypatch: pytest.MonkeyPatch,
+        edit: bool,
+        code: str | None,
+    ) -> None:
+        """An installed plugin whose files changed after planning is refused, although its version still matches."""
+        install = tmp_path / "cache" / "oss"
+        (install / "skills").mkdir(parents=True)
+        (install / "skills" / "SKILL.md").write_text("planned\n", encoding="utf-8")
+        native_probe([{"id": "oss@borda-ai-rig", "version": "1.0.0", "enabled": True, "installPath": str(install)}])
+        provider = repo / integration.PROVIDER_DIR
+        plan = integration.build_plan("claude", ["oss"], "local-candidate", provider)
+        plan["ops"] = [op for op in plan["ops"] if op.get("role") == "plugin" and op["consumer"] == "oss"]
+        plan["plan_sha256"] = integration.compute_plan_sha256(plan)
+        calls: list[list[str]] = []
+        monkeypatch.setattr(integration.native, "_run_native_required", lambda argv: calls.append(list(argv)))
+        if edit:
+            (install / "skills" / "SKILL.md").write_text("changed later\n", encoding="utf-8")
+        seen = None
+
+        try:
+            integration.sync_plan(plan, plan["plan_sha256"], "local-candidate", provider)
+        except integration.IntegrationError as exc:
+            seen = exc.code
+
+        assert seen == code
+        assert bool(calls) is not edit
 
     def test_approve_source_mismatch_is_approval_error(self, repo: Path) -> None:
         """Synchronization approval must name the source recorded in the plan.

@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 from _hook_env import _bash_runs_posix_script, _symlinks_supported
 from _limits import HANG_LIMIT
+from render_plugin_root import render_calibration
 
 _SCRIPT = Path(__file__).resolve().parents[3] / "bin" / "calibrate_source_binding.py"
 
@@ -338,3 +339,90 @@ def test_linked_plugin_directory_is_refused(tmp_path: Path) -> None:
     assert result.returncode == 1
     assert result.stdout == b""
     assert b"does not belong to a plugin directory under" in result.stderr
+
+
+_CHECKOUT = Path(__file__).resolve().parents[5]
+
+
+@pytest.mark.skipif(
+    not (_CHECKOUT / "plugins/cc_research/agents/data-steward.md").is_file(),
+    reason="needs the repository's research plugin",
+)
+def test_shipped_research_agent_loads_a_reference_that_names_its_plugin_root(tmp_path: Path) -> None:
+    """A source-bound research agent reads its checkout's reference file even when no install or another one exists."""
+    checkout = _CHECKOUT
+    agent = checkout / "plugins/cc_research/agents/data-steward.md"
+    env = {k: v for k, v in os.environ.items() if k not in {"CLAUDE_PLUGIN_ROOT", "FOUNDRY_CALIBRATION_ROOT"}}
+    env |= {"HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+    bound = subprocess.run(
+        [sys.executable, "-I", "plugins/cc_foundry/bin/calibrate_source_binding.py", str(agent)],
+        cwd=checkout,
+        env=env,
+        capture_output=True,
+        timeout=HANG_LIMIT,
+    )
+    assert bound.returncode == 0, bound.stderr
+    root = (checkout / "plugins/cc_research").as_posix()
+    call = f'FOUNDRY_CALIBRATION_ROOT="{root}" python -I "{root}/bin/load-agent-reference.py" data-steward '
+    assert call + "ml-pipeline-patterns.md" in bound.stdout.decode("utf-8")
+    loaded = subprocess.run(
+        [sys.executable, "-I", f"{root}/bin/load-agent-reference.py", "data-steward", "ml-pipeline-patterns.md", "x"],
+        cwd=checkout,
+        env=env | {"FOUNDRY_CALIBRATION_ROOT": root},
+        capture_output=True,
+        timeout=HANG_LIMIT,
+    )
+    assert loaded.returncode == 0, loaded.stderr
+    assert b"ML Pipeline Patterns" in loaded.stdout
+
+
+@pytest.mark.skipif(
+    not (_CHECKOUT / "plugins/cc_oss/skills/resolve/SKILL.md").is_file(), reason="needs the repository's oss plugin"
+)
+def test_bound_skill_renders_mode_file_from_checkout(tmp_path: Path) -> None:
+    """A source-bound skill's own render command prints its checkout's mode file with no plugin installed.
+
+    The document that a provider plugin owns keeps its normal lookup, so only the skill's own files are redirected.
+    """
+    env = {k: v for k, v in os.environ.items() if k not in {"CLAUDE_PLUGIN_ROOT", "FOUNDRY_CALIBRATION_ROOT"}}
+    env |= {"HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+    root = (_CHECKOUT / "plugins/cc_oss").as_posix()
+    bound = subprocess.run(
+        [sys.executable, "-I", "plugins/cc_foundry/bin/calibrate_source_binding.py", f"{root}/skills/resolve/SKILL.md"],
+        cwd=_CHECKOUT,
+        env=env,
+        capture_output=True,
+        timeout=HANG_LIMIT,
+    )
+    assert bound.returncode == 0, bound.stderr
+    prefix = f'FOUNDRY_CALIBRATION_ROOT="{root}" python -I "{root}/bin/render_plugin_root.py"'
+    assert prefix in bound.stdout.decode("utf-8")
+
+    rendered = subprocess.run(
+        [sys.executable, "-I", f"{root}/bin/render_plugin_root.py", f"{root}/skills/resolve/modes/preflight.md"],
+        cwd=_CHECKOUT,
+        env=env | {"FOUNDRY_CALIBRATION_ROOT": root},
+        capture_output=True,
+        timeout=HANG_LIMIT,
+    )
+
+    assert rendered.returncode == 0, rendered.stderr
+    assert root.encode("utf-8") in rendered.stdout
+
+
+@pytest.mark.parametrize(
+    ("command", "bound"),
+    [
+        pytest.param('python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$S/a.md"', True, id="own-document"),
+        pytest.param(
+            'python -I "$PLUGIN_ROOT/bin/render_plugin_root.py" "$S/a.md" --plugin-name codemap-py',
+            False,
+            id="provider-document",
+        ),
+    ],
+)
+def test_render_binding_leaves_provider_documents_alone(tmp_path: Path, command: str, bound: bool) -> None:
+    """Only a render of the plugin's own document is pinned to the checkout."""
+    text = render_calibration(command, tmp_path.resolve(), "demo")
+
+    assert text.startswith("FOUNDRY_CALIBRATION_ROOT=") is bound

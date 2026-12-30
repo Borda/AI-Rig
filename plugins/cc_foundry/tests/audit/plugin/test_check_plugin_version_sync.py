@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
@@ -695,3 +697,14 @@ class TestHeadContinuity:
         path.write_text(json.dumps({"version": current}), encoding="utf-8")
 
         assert scan(path) == expected
+
+
+def test_pass_line_survives_legacy_code_page(tmp_path: Path) -> None:
+    """A passing run reports on a pipe that takes a code page without its check mark, as on Windows."""
+    _committed_json(tmp_path, "plugins/example/.claude-plugin/plugin.json", {"version": "0.1.0"})
+    command = [sys.executable, str(_MOD_PATH), "--scan-dir", "plugins"]
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252"}
+
+    result = subprocess.run(command, cwd=tmp_path, capture_output=True, check=False, env=env)
+
+    assert (result.returncode, result.stdout.decode("utf-8")[:1]) == (0, "✓")

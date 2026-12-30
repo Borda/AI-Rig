@@ -898,3 +898,58 @@ class TestNameKind:
         captured = capsys.readouterr()
         assert code == 1
         assert "cannot read query answer absent.json" in captured.err
+
+
+class TestPackageImport:
+    """``package-import``: imports of the module through its package or a relative path."""
+
+    @pytest.fixture
+    def tree(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        """Enter an empty project folder that tests fill through ``_write_tree``."""
+        monkeypatch.chdir(tmp_path)
+        return tmp_path
+
+    @pytest.mark.parametrize(
+        ("path", "source", "hits"),
+        [
+            pytest.param("app.py", "from pkg import old\n", [1], id="from-package"),
+            pytest.param("app.py", "from pkg import other, old as o\n", [1], id="alias-in-a-list"),
+            pytest.param("app.py", "from pkg import (\n    other,  # )\n    old,\n)\n", [3], id="parentheses"),
+            pytest.param("app.py", "def f():\n    from pkg import old\n", [2], id="inside-a-function"),
+            pytest.param("pkg/peer.py", "from . import old\n", [1], id="relative-package"),
+            pytest.param("pkg/peer.py", "from .old import x\n", [1], id="relative-module"),
+            pytest.param("pkg/sub/deep.py", "from .. import old\nfrom ..old import x\n", [1, 2], id="parent-package"),
+            pytest.param("src/pkg/peer.py", "from . import old\n", [1], id="src-layout"),
+            pytest.param("app.py", "from pkg.old import x\n", [], id="left-to-from-import"),
+            pytest.param("app.py", "from pkg import older\nfrom other import old\n", [], id="other-names"),
+            pytest.param("other/peer.py", "from . import old\nfrom .old import x\n", [], id="same-name-elsewhere"),
+            pytest.param("app.py", 'text = "from pkg import old"\n', [], id="only-a-string"),
+        ],
+    )
+    def test_finds_every_form(
+        self, tree: Path, capsys: pytest.CaptureFixture[str], path: str, source: str, hits: list[int]
+    ) -> None:
+        """Each form is reported on the line that names the module; look-alikes are not."""
+        _write_tree(tree, {path: source})
+
+        lines = _run(capsys, "--kind", "package-import", "--module", "pkg.old")
+
+        assert lines == [f"./{path}:{number}:{source.splitlines()[number - 1]}" for number in hits]
+
+    def test_top_level_module_has_no_package_form(self, tree: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        """A module outside any package cannot be imported from one, so an unrelated ``from .
+
+        import`` is no hit.
+        """
+        _write_tree(tree, {"pkg/peer.py": "from . import old\n"})
+
+        assert _run(capsys, "--kind", "package-import", "--module", "old") == []
+
+    def test_unparsable_file_is_named(self, tree: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        """A file that does not parse is reported, so its imports are never silently counted as absent."""
+        _write_tree(tree, {"broken.py": "from pkg import old\ndef (\n", "app.py": "from pkg import old\n"})
+
+        lines, err = _run_with_err(capsys, "--kind", "package-import", "--module", "pkg.old")
+
+        assert lines == ["./app.py:1:from pkg import old"]
+        assert "cannot parse ./broken.py" in err

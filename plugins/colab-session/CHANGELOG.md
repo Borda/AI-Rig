@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.2
+
+- **`/colab-session:status` describes leftovers correctly**: a runtime this checkout recorded is no longer called unproven, and a record that could not be read is counted once instead of also as an unknown holding.
+- **The stop command can be copied**: `status` prints it on one line. A long one was wrapped, so a copy of it could break.
+- **Outputs and finished notebooks come back on native Windows**: every download ended with `cannot use the files here: The system cannot find the path specified` and asked to be repeated, so nothing arrived however often it ran.
+
 ## 0.6.1
 
 - **The warning about a runtime left allocated is now visible in Claude Code**: it ran when you quit, where Claude Code shows nothing a hook prints and stops it after 1.5 s, so nobody saw it. It now appears at the end of a turn, as on Codex, once per session for each change in what it reports, with the stop command. A runtime that a turn cut short left behind is named after the first turn of your next session there.

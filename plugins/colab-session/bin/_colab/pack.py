@@ -314,6 +314,10 @@ def _contained_dir(
                     if create:
                         component.mkdir(mode=mode, exist_ok=True)
                         _refuse_links(root, parts[:index])
+                    # The open below a descriptor finds a missing folder or a file by itself; a path walk must ask,
+                    # or a later listing raises a raw error that no caller takes for "no folder yet".
+                    if not stat.S_ISDIR(os.lstat(component).st_mode):
+                        raise NotADirectoryError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), str(component))
                 else:
                     if create:
                         with contextlib.suppress(FileExistsError):

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.43.2
+
+- **`/research:run` no longer crashes on inline code in a command**: a long `python -c '...'` in `metric_cmd` or `guard_cmd` stopped the scope check with `File name too long`.
+- **`research:data-steward` and `research:scientist` find their reference files from any folder**: the loader reads the plugin it belongs to instead of depending on the working directory.
+- **`/research:plan` keeps guard commands as your project has them**: it no longer wraps them in `python -c` or `bash -c`, which hid the checked files from the scope check of `/research:run`.
+- **`/research:sweep` accepts `--compute=jobs` everywhere**: one instruction left it out.
+- **`/research:retro` reports fewer false repeats**: only attempts on exactly the same files that each failed to reach the threshold count as a repeated failure, and side remarks are limited to two. With fewer than six kept iterations no significance test runs, and the report no longer adds warnings about one.
+- **`research:data-steward` lists best-practice remarks only when they help**: `[Info]` entries appear when you ask for hardening advice or when there is no more serious finding, instead of in every report.
+
 ## 0.43.1
 
 - **Agent routing sends descriptions less often**: with OpenAI routing turned on, agent descriptions go to OpenAI only when a requested agent is missing, and saved embeddings are reused for the rest of the session, instead of being requested on every spawn of a non-built-in agent (unmeasured).

@@ -305,6 +305,8 @@ For **agent targets** when `LOCAL_MODE=true` and `TARGET_FILE` set: spawn `gener
 
 ```bash
 PLUGIN_ROOT=$(python -I "${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py" --plugin-name foundry) || exit $?; export PLUGIN_ROOT
+# run the binder beside this template: the resolver prefers the installed copy, so checkout binder changes would go untested
+[ -f "${CLAUDE_PLUGIN_ROOT}/bin/calibrate_source_binding.py" ] && PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT}"
 SOURCE_FILE='<SOURCE_FILE>'
 case "$SOURCE_FILE" in *'<'*|*'>'*|"") echo "! local mode: SOURCE_FILE unfilled"; exit 1;; esac
 python -I "$PLUGIN_ROOT/bin/calibrate_source_binding.py" "$SOURCE_FILE"  # timeout: 10000

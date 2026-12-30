@@ -565,7 +565,9 @@ def _comparison_python() -> str:
     return "\n".join(recipe[start + 1 : recipe.index("PY", start)])
 
 
-def _compare_symbol(recipe_env, monkeypatch, *, before, after, exhaustive="false", on_query=None) -> None:
+def _compare_symbol(
+    recipe_env, monkeypatch, *, before, after, exhaustive="false", on_query=None, qualified="old"
+) -> None:
     """Run the shipped identity comparison with controlled external query JSON.
 
     ``on_query`` runs when the recipe calls the query, after its stale-output removal and before it publishes.
@@ -579,7 +581,7 @@ def _compare_symbol(recipe_env, monkeypatch, *, before, after, exhaustive="false
             "rename-NEW_REF": "new",
             "rename-REMOVE_IF_ZERO": "false",
             "sym-module": "provider",
-            "sym-qname": "old",
+            "sym-qname": qualified,
             "rename-EXHAUSTIVE": exhaustive,
             "caller-ranges": before,
             "rdeps-json": {"called_by": before, "count": len(before)},
@@ -754,6 +756,42 @@ def test_identity_comparison_transforms_only_provider_prefix(recipe_env, monkeyp
     assert "MISSING_IDENTITIES=[]" in capsys.readouterr().out
     _, sentinels, _ = recipe_env
     assert json.loads((sentinels / "codemap-proj-new-rdeps-json-recipe").read_text()) == after
+
+
+def test_identity_comparison_accepts_renamed_override(recipe_env, monkeypatch, capsys) -> None:
+    """A subclass override renamed with its base method still matches, and is listed for review.
+
+    ``Child.old`` calls ``super().old()``. Renaming both leaves the caller in place under its new name.
+    """
+    before = [
+        {"caller": "shapes::Child.old", "path": "shapes.py"},
+        {"caller": "shapes::go", "path": "shapes.py"},
+    ]
+    after = {"called_by": [{**before[0], "caller": "shapes::Child.new"}, before[1]], "count": 2, "index": {}}
+
+    _compare_symbol(recipe_env, monkeypatch, before=before, after=after, qualified="Base.old")
+
+    output = capsys.readouterr().out
+    assert "MISSING_IDENTITIES=[]" in output
+    assert 'RENAMED_OVERRIDES=[["shapes::Child.old", "shapes::Child.new", "shapes.py"]]' in output
+
+
+@pytest.mark.parametrize(
+    ("qualified", "caller", "moved"),
+    [
+        pytest.param("Base.old", "shapes::Child.old", "shapes::Child.other", id="other-new-name"),
+        pytest.param("Base.old", "shapes::Child.use", "shapes::Child.new", id="caller-had-another-name"),
+        pytest.param("Base.old", "shapes::old", "shapes::new", id="plain-function"),
+        pytest.param("old", "shapes::Child.old", "shapes::Child.new", id="renamed-symbol-is-a-function"),
+    ],
+)
+def test_identity_comparison_rejects_unrelated_name_change(recipe_env, monkeypatch, qualified, caller, moved) -> None:
+    """Only a method that swaps the old method name for the new one counts as a renamed override."""
+    before = [{"caller": caller, "path": "shapes.py"}]
+    after = {"called_by": [{"caller": moved, "path": "shapes.py"}], "count": 1, "index": {}}
+
+    with pytest.raises(SystemExit, match="identity mismatch"):
+        _compare_symbol(recipe_env, monkeypatch, before=before, after=after, qualified=qualified)
 
 
 @needs_git_and_bash

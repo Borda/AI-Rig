@@ -63,8 +63,12 @@ _RESOLVER_COMMAND = re.compile(
 _LOADER_COMMAND = re.compile(
     _COMMAND
     + r'(?:(?P<foundry>load_mode|resolve_skill_subdir|load_shared_doc(?=\.py"[ \t]+(?:--optional[ \t]+)?foundry[ \t]+))'
-    r'|(?P<develop>dev_shared_resolve|dev_load_shared)|(?P<research>resolve_shared))\.py"(?=[ \t;)|&`\r\n]|$)'
+    r"|(?P<develop>dev_shared_resolve|dev_load_shared)|(?P<research>resolve_shared|load-agent-reference))"
+    r'\.py"(?=[ \t;)|&`\r\n]|$)'
 )
+
+# Every plugin ships the renderer. An explicit --plugin-name renders another provider's document, which stays unbound.
+_RENDER_COMMAND = re.compile(_COMMAND + r'render_plugin_root\.py"(?=[ \t])(?![^\n;|&`]*[ \t]--plugin-name(?:[ \t=]|$))')
 
 
 class BindingError(ValueError):
@@ -117,7 +121,13 @@ def render_calibration(text: str, root: Path, name: str, shared: dict[str, Path]
         loader = match[name]
         return f'FOUNDRY_CALIBRATION_ROOT="{BOOTSTRAP_ROOT}" {match["python"]}"{BOOTSTRAP_ROOT}/bin/{loader}.py"'
 
+    def bind_render(match: re.Match[str]) -> str:
+        """Pin the renderer, which otherwise accepts only the installed copy of a document."""
+        call = f'{match["python"]}"{BOOTSTRAP_ROOT}/bin/render_plugin_root.py"'
+        return f'FOUNDRY_CALIBRATION_ROOT="{BOOTSTRAP_ROOT}" {call}'
+
     commands = _LOADER_COMMAND.sub(bind_loader, _RESOLVER_COMMAND.sub(bound, text))
+    commands = _RENDER_COMMAND.sub(bind_render, commands)
     return render_document(commands, root)
 
 

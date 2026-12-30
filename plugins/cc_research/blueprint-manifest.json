@@ -76,7 +76,7 @@
     },
     "099da3de51068c46c695b290385826faf9112d8c96cdf25be94f667b598f67fa": {
       "kind": "block",
-      "src": "agents/data-steward.md:265",
+      "src": "agents/data-steward.md:266",
       "template": "python -I \"${CLAUDE_PLUGIN_ROOT}/bin/load-agent-reference.py\" data-steward ml-pipeline-patterns.md \"\u26a0 ml-pipeline-patterns.md unavailable \u2014 degraded mode; extended split/DataLoader patterns not loaded; proceeding with Leakage Detection Checklist in core-principles only.\" || exit 1"
     },
     "09c8e2e99abc51944c726ec044bd2a3b9c308b84563f6d8fc897f93fdc72be49": {
@@ -159,7 +159,7 @@
     },
     "0ef1471d76248e53ac0250cc88bb0dd1ba528b619ae8d305d53efb41f5ef03a0": {
       "kind": "block",
-      "src": "agents/data-steward.md:243",
+      "src": "agents/data-steward.md:244",
       "template": "python -I \"${CLAUDE_PLUGIN_ROOT}/bin/load-agent-reference.py\" data-steward storage-patterns.md \"\u26a0 storage-patterns.md unavailable \u2014 degraded mode; extended storage/loading patterns not loaded; proceeding with core-principles checklist only.\" || exit 1\n_FOUNDRY_AVAILABLE=$({ find ~/.claude/plugins/cache -maxdepth 5 -path \"*/foundry/*/agents/web-explorer.md\" 2>/dev/null; ls plugins/cc_foundry/agents/web-explorer.md 2>/dev/null; } | head -1)\necho \"foundry: ${_FOUNDRY_AVAILABLE:-absent}\""
     },
     "0ef2bac7fabbc9723e577b30dc43a569bcc89cce97ccd44a191376db04f1e154": {
@@ -229,7 +229,7 @@
     },
     "14349ae8c199147e0819a1409cdf4641098a78ad9d760d61f85c9a1467d10170": {
       "kind": "command",
-      "src": "agents/data-steward.md:243"
+      "src": "agents/data-steward.md:244"
     },
     "14468fd6dd97d9acada7fa233d31feadac12a3835a57d7bc1edc5f51b3fdb7c8": {
       "kind": "command",
@@ -462,7 +462,7 @@
     },
     "26f6d739ea32a63fe4258e79949600091fd097258d7e1272e18228a04bb1546f": {
       "kind": "command",
-      "src": "skills/plan/SKILL.md:268"
+      "src": "skills/plan/SKILL.md:270"
     },
     "27006aff3990a251399d49c7d205cd987142e9950be2bd68cb35bcc34d95254c": {
       "kind": "block",
@@ -616,7 +616,7 @@
     },
     "333d23fe9a15bf0322264fa999eec264d38f1797ee116ed8464eeb866e868ac7": {
       "kind": "command",
-      "src": "skills/plan/SKILL.md:268"
+      "src": "skills/plan/SKILL.md:270"
     },
     "338cfe13d2fcb9d1954e8fae6e2274582dc71a45eea5d68a3278121ea12af73d": {
       "kind": "command",
@@ -983,7 +983,7 @@
     },
     "508aadeacbf2254ba3e54e4cc1b94fda1a128875aeb489cd31be205d030cfbd9": {
       "kind": "command",
-      "src": "skills/plan/SKILL.md:226"
+      "src": "skills/plan/SKILL.md:228"
     },
     "508d05a8bbce440b6057354882ff7da8a22aa86a25cca07b0e517efa4903c312": {
       "kind": "command",
@@ -1287,7 +1287,7 @@
     },
     "635ec2770dd8f267c29fad394def1f192f574d2918ea3a23a5e9fd4d43b47de0": {
       "kind": "block",
-      "src": "skills/plan/SKILL.md:268"
+      "src": "skills/plan/SKILL.md:270"
     },
     "636b4b1e141a6dc35713fb1f927362d582ddc3a5e1e10bc0c03f7da12f9e02e8": {
       "kind": "command",
@@ -1859,7 +1859,7 @@
     },
     "90579b316ddf1e430fc932e965033eccffca4265454eb87cc480d5ba72565049": {
       "kind": "block",
-      "src": "skills/plan/SKILL.md:226",
+      "src": "skills/plan/SKILL.md:228",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\nPLAN_RUN_DIR=$(python -I \"$PLUGIN_ROOT/bin/make_run_dir.py\" \"plan\" \".experiments\" 2>/dev/null)\n[ -z \"$PLAN_RUN_DIR\" ] && { echo \"! make_run_dir.py returned empty \u2014 research plugin path resolution failed\"; exit 1; }\necho \"PLAN_RUN_DIR=$PLAN_RUN_DIR\""
     },
     "91507a2d6d30d6c2b6f8828298f9a26fdd3eec338b86aed9599ebb7220c2028c": {
@@ -2059,7 +2059,7 @@
     },
     "9df634efafc713c31ed5e6e335ba55c1142516bdbfa005491e4bc705f35c231e": {
       "kind": "block",
-      "src": "skills/plan/SKILL.md:211",
+      "src": "skills/plan/SKILL.md:213",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name research) || exit $?; export PLUGIN_ROOT\npython -I \"$PLUGIN_ROOT/bin/colab_call.py\" local-accel"
     },
     "9e999bdd2ac8b6bb63ca741eff317aca8f2932dd1b25580e7195127d89264fa8": {
@@ -2166,7 +2166,7 @@
     },
     "a4b82e875ddf9f3e4051e509578f4fbb1a16e3af2b612e950a91303eebe785a9": {
       "kind": "command",
-      "src": "skills/plan/SKILL.md:268"
+      "src": "skills/plan/SKILL.md:270"
     },
     "a50a1635b35f3030081a34996df9f8d3cd2a8c478a22d98439691bddcef67bc7": {
       "kind": "command",
@@ -2277,7 +2277,7 @@
     },
     "ac1e3458d0e5692a17d358eb19b9a32d3694ec4587ad05dcd728bf191fa40fbc": {
       "kind": "command",
-      "src": "skills/plan/SKILL.md:268"
+      "src": "skills/plan/SKILL.md:270"
     },
     "ac3337885dfc9590566a7eac2c441b886b86c44c857823fc0062d338363add09": {
       "kind": "command",
@@ -2309,7 +2309,7 @@
     },
     "ad7bfe9259977cf573f536a19ba8b7cbc61fb771344ca2c09b866f200e310e63": {
       "kind": "command",
-      "src": "agents/data-steward.md:243",
+      "src": "agents/data-steward.md:244",
       "template": "python -I \"${CLAUDE_PLUGIN_ROOT}/bin/load-agent-reference.py\" data-steward storage-patterns.md \"\u26a0 storage-patterns.md unavailable \u2014 degraded mode; extended storage/loading patterns not loaded; proceeding with core-principles checklist only.\" || exit 1"
     },
     "adc953d962198ff9b1b224fe74431ec0acea3d7c90b127da912dbd7f2c1c5cf3": {
@@ -3049,7 +3049,7 @@
     },
     "e15b7c4a630ad41087783ad875756953dcb3f2d52f7b0e04268dbb86f9fc5db3": {
       "kind": "command",
-      "src": "agents/data-steward.md:243"
+      "src": "agents/data-steward.md:244"
     },
     "e193658307359aa906444b616a2eaa84948995fff906ffcc7ac5c786c237b24c": {
       "kind": "command",
@@ -3213,7 +3213,7 @@
     },
     "ef54515cc11b734824a097fb548edeb1da772c0f7bf7e96e6b8ef9bcd06e8be9": {
       "kind": "command",
-      "src": "skills/plan/SKILL.md:226"
+      "src": "skills/plan/SKILL.md:228"
     },
     "efadc87105c0fd593ff34cccff1a67acae825d0918154f0b08bb7a9ef067a715": {
       "kind": "block",
@@ -3461,6 +3461,6 @@
       "src": "skills/verify/SKILL.md:87"
     }
   },
-  "plugin": "cc_research@0.43.1",
+  "plugin": "cc_research@0.43.2",
   "schema": 2
 }

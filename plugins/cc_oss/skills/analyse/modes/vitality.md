@@ -380,7 +380,8 @@ Every other gap stays `(-0.00)`: small samples, truncation, data inconsistencies
 - **Adversarial review mandatory in full mode** — Step 6 always runs; `foundry:challenger` always spawned; the complete repository, report path, nine-axis review criteria, output path, permission boundary, and return contract from `vitality-adversarial-rework.md` are passed to `bridge:review` when `CODEX_AVAILABLE=1`. Only skip path is `--quick` (QUICK_MODE=true), which bypasses Steps 5 and 6 for fast daily scorecard at lower confidence.
 - **Parallel group discipline**: Group 2 data fetches in gh-scraper only after Group 1 resolves (needs root file list and default_branch); scoring Groups A/B/C have no such dependency — all read from DATA_FILE independently
 - **Data reuse**: root-contents fetch shared by Axes 6 and 7; releases fetch shared by Axis 2 and security signals; contributor stats weeks[] shared by Axis 3 and sub-signal 9A — all written to DATA_FILE, each scorer reads what it needs
-- **--limit caps and truncation detection**: all limits set to target+1 (e.g. `--limit 501` for open issues targeting 500); if response length == limit, truncation occurred.
+- **Caps and truncation detection**: `open_issues`, `open_prs`, `closed_prs` and `merged_prs_90d` request target+1 (e.g. `--limit 501` for 500 open issues), so a full response proves that more exist. Other capped lists request exactly the Cap in `vitality-data-schema.md`; a full response is read as truncated without proof.
+  - Fixed-size samples `releases` (10), `commits_50` (50) and `ci_runs` (100) have no Cap: a full count is normal, never truncation.
   - Exception: `closed_issues` is a search capped at GitHub's 1000-result ceiling (`--limit 1000`), so 1000 returned is read as truncated without proof.
   - Exception: the `ci_workflows` registry page compares GitHub's `total_count` with the entries returned.
   - `assemble_vitality_data.py` sets `"partial": true` on the JSONL record.

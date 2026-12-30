@@ -105,6 +105,8 @@ Path: <report_path>
 
 **Scope**: <date range> · <total records> records · <anonymized: yes/no>
 
+**Excluded**: scripted/polluted records excluded: <sum of all `excluded_scripted` layers> (CLI <n> · skill <n> · tool <n>) · unversioned records excluded: <sum of all `unversioned_excluded` layers> (CLI <n> · skill <n> · tool <n>)
+
 ## Overview
 
 <2–3 sentence summary: total CLI calls, distinct sessions, top subcommand, median timing>

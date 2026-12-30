@@ -573,7 +573,29 @@ class TestSessionScope:
 
 
 class TestJournalDirectory:
-    """The journal directory is private and never reached through a link."""
+    """The journal directory is private, never reached through a link, and never shared between projects."""
+
+    def test_same_named_project_keeps_its_own_journal(self, journal: _Journal, tmp_path: Path) -> None:
+        """A second project with the same folder name opens its own journal and each restores only its own edits."""
+        twin_root = tmp_path / "other" / journal.root.name
+        (twin_root / "pkg").mkdir(parents=True)
+        (twin_root / "pkg" / "a.py").write_bytes(b"twin\n")
+        original = (journal.root / "pkg" / "a.py").read_bytes()
+        twin = _Journal(twin_root, journal.base)
+        journal.ok("before", "--file", "pkg/a.py")
+        _edit(journal.root / "pkg" / "a.py", "first edit\n")
+        journal.ok("after", "--file", "pkg/a.py")
+
+        twin.ok("before", "--file", "pkg/a.py")
+        _edit(twin_root / "pkg" / "a.py", "second edit\n")
+        twin.ok("after", "--file", "pkg/a.py")
+        journal.ok("restore")
+
+        assert (journal.root / "pkg" / "a.py").read_bytes() == original
+        assert (twin_root / "pkg" / "a.py").read_text(encoding="utf-8") == "second edit\n"
+        twin.ok("restore")
+        assert (twin_root / "pkg" / "a.py").read_bytes() == b"twin\n"
+        assert journal.journals() == []
 
     @pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
     def test_journal_directory_is_private(self, journal: _Journal) -> None:

@@ -21,7 +21,11 @@ Usage:
     # exit 1 when INDEX file missing; temp files still written for diagnostics
     # (uses default prefix "codemap"; prefer ``--output-prefix`` for concurrent safety)
 
+    python "${CLAUDE_PLUGIN_ROOT:-plugins/codemap-py}/bin/resolve_index_env.py" --require-python
+    # exit 1 when the project holds no .py/.pyi file the scanner would visit; writes nothing
+
 Flags:
+    --require-python     only check that the project holds Python sources; write no temp files.
     --check-exists       verify INDEX file exists; exit 1 with stderr message if missing.
     --output-prefix STR  prefix for temp file names (default: "codemap"); must match
                          [a-zA-Z0-9_.-]+, not "."/".." (no path separators). Use
@@ -30,8 +34,8 @@ Flags:
 
 Exit codes:
     0 — success (PROJ + INDEX written to temp files)
-    1 — resolver produced no output, or (with ``--check-exists``) INDEX file missing
-        (temp files still written so caller can read PROJ for diagnostics)
+    1 — no Python source (``--require-python``), resolver produced no output, or (with ``--check-exists``)
+        INDEX file missing (temp files still written so caller can read PROJ for diagnostics)
     2 — unknown flag
     3 — unsafe CLAUDE_PLUGIN_ROOT or ``--output-prefix`` (validation failure)
 """
@@ -53,6 +57,8 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from codemap_py._process import run_text  # noqa: E402
+from codemap_py.scanner.discovery import _is_python_source, _python_subdirs, find_root  # noqa: E402
+from codemap_py.scanner.exclusions import SKIP_DIRS  # noqa: E402
 
 # Isolated Python omits the plugin directory from the module search path.
 _BIN_DIR = str(Path(__file__).resolve().parent)
@@ -349,12 +355,39 @@ def parse_resolver_output(stdout: str) -> tuple[str, str]:
     return proj, index
 
 
+def _has_python_source(root: Path) -> bool:
+    """Whether *root* holds a Python file the scanner would visit, stopping at the first one.
+
+    Uses the scanner's own directory rules: a ``.py`` inside a virtual environment or ``node_modules`` does not count.
+
+    Examples:
+        >>> with tempfile.TemporaryDirectory() as d:
+        ...     vendored = Path(d) / "node_modules"
+        ...     vendored.mkdir()
+        ...     _ = (vendored / "gyp.py").write_text("")
+        ...     before = _has_python_source(Path(d))
+        ...     _ = (Path(d) / "stub.pyi").write_text("")
+        ...     before, _has_python_source(Path(d))
+        (False, True)
+    """
+    for directory, names, files in os.walk(root):
+        if any(_is_python_source(name) for name in files):
+            return True
+        names[:] = _python_subdirs(Path(directory), names, SKIP_DIRS)
+    return False
+
+
 def _build_parser() -> argparse.ArgumentParser:
     """Construct the argparse parser for this script."""
     parser = argparse.ArgumentParser(
         prog=_SCRIPT_NAME,
         description="Resolve codemap PROJ + INDEX and write them to session-scoped temp files.",
         add_help=True,
+    )
+    parser.add_argument(
+        "--require-python",
+        action="store_true",
+        help="Only check that the project holds .py/.pyi sources; exit 1 when it does not. Writes nothing.",
     )
     parser.add_argument(
         "--check-exists",
@@ -478,6 +511,12 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
             sys.stderr.write(f"{_SCRIPT_NAME}: unknown flag: {offending}\n")
             return 2
         return int(exc.code) if exc.code is not None else 0
+
+    if args.require_python:
+        if _has_python_source(find_root()):
+            return 0
+        print("! UNSUPPORTED — no .py/.pyi files: /codemap-py:rename-refs is Python-only. Stop: do not rename by hand.")
+        return 1
 
     # ``--output-prefix`` determines the sentinel filenames, so it must validate first.
     try:

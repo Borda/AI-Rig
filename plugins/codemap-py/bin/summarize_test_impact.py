@@ -178,6 +178,9 @@ def summary_lines(payload: dict, fields: dict[str, str]) -> list[str]:
             f" · completeness_reason: {fields['completeness-reason'] or '-'}",
         ]
     )
+    dynamic_sites = (payload.get("index") or {}).get("dynamic_sites")
+    if dynamic_sites:
+        lines.append(f"dynamic_sites: {json.dumps(dynamic_sites)}")
     return lines
 
 
@@ -246,7 +249,7 @@ def diff_summary(payload: dict) -> dict:
         "changed_modules": [{"module": module["module"], "errors": module.get("errors", [])} for module in modules],
         "index": {
             key: index[key]
-            for key in ("query_complete", "stale", "completeness_reason", "not_covered", "hint")
+            for key in ("query_complete", "stale", "completeness_reason", "not_covered", "hint", "dynamic_sites")
             if key in index
         },
     }

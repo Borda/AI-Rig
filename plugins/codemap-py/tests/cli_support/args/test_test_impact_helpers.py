@@ -233,6 +233,30 @@ class TestSummarizeMain:
         assert "- tests/test_b.py" in out
         assert json.loads((sentinel_dir / "codemap-p-ti-test-files-s1").read_text()) == payload["test_files"]
 
+    @pytest.mark.parametrize(
+        "record",
+        [
+            pytest.param({"count": 2, "modules": 1, "scope": "index", "check": "inspect"}, id="present"),
+            pytest.param(None, id="absent"),
+        ],
+    )
+    def test_unresolved_dynamic_calls_reach_both_summaries(self, record: dict | None) -> None:
+        """Calls the index cannot resolve are printed when it reports them, and never invented.
+
+        They mark tests that may be missing although ``query_complete`` is true, so dropping them would present an
+        incomplete list as complete.
+        """
+        index = {"query_complete": True} | ({"dynamic_sites": record} if record else {})
+        single = {"qname": "pkg::f", "test_files": [], "index": index}
+        diff = {"changed_modules": [], "unmapped_files": [], "test_impact": {"test_files": []}, "index": index}
+
+        lines = summarize_test_impact.summary_lines(single, summarize_test_impact.result_fields(single))
+
+        assert [line for line in lines if line.startswith("dynamic_sites:")] == (
+            [f"dynamic_sites: {json.dumps(record)}"] if record else []
+        )
+        assert summarize_test_impact.diff_summary(diff)["index"].get("dynamic_sites") == record
+
     @mock.patch("sys.stdin", new_callable=io.StringIO, initial_value="garbage")
     def test_non_json_success_fails_loudly(self, mock_stdin, sentinel_dir: Path) -> None:
         """Exit 0 with unparsable stdout is a failure, never an empty test set.

@@ -369,6 +369,8 @@ def _unsendable(root: Path, name: str, modes: dict[str, int], allowed: Collectio
             )
         return "looks like a credential file and is never uploaded", "REFUSED=credential"
     path = root / name
+    # Raises what cannot be looked at: since Python 3.14 the checks below only answer False for it.
+    _on_disk(path)
     # A linked folder above the file would send another folder's bytes under this name.
     linked = path.is_symlink() or any(item.is_symlink() for item in path.parents if root in item.parents)
     recorded = modes.get(name, _FILE_MODES[0]) in _FILE_MODES
@@ -579,9 +581,28 @@ def holds_key(path: Path) -> bool:
         return False
 
 
-def _unread(error: OSError) -> NoReturn:
-    """Refuse a folder that cannot be listed, so no part of a dataset is missing unsaid."""
-    raise JobsError(f"{_plain(str(error.filename))} cannot be read, so --data is not whole", "REFUSED=file-read")
+def _unread(error: OSError, option: str = "--data") -> NoReturn:
+    """Refuse what cannot be listed or looked at, so no part of an upload is missing unsaid."""
+    raise JobsError(f"{_plain(str(error.filename))} cannot be read, so {option} is not whole", "REFUSED=file-read")
+
+
+def _on_disk(path: Path) -> os.stat_result | None:
+    """Return what is at ``path``, a link itself and not its target, or None when nothing is there.
+
+    ``Path.exists`` and its kin answer False from Python 3.14 also for what may not be looked at, so a file in a folder
+    that cannot be entered would be left out without a word.
+
+    Raises:
+        OSError: It cannot be looked at.
+    """
+    try:
+        return os.lstat(path)
+    except OSError as error:
+        # What Python before 3.14 took for "not there"; the Windows codes: drive not ready, invalid name, unresolvable.
+        absent = (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP)
+        if error.errno in absent or getattr(error, "winerror", None) in (21, 123, 1921):
+            return None
+        raise
 
 
 def _data_files(
@@ -604,9 +625,10 @@ def _data_files(
                 "--data names one file or folder inside the checkout, not all of it and no .git folder, whatever its name",
                 "REFUSED=file-path",
             )
-        if path.is_symlink() or not path.is_dir():
-            if not os.path.lexists(path):
-                raise JobsError(f"{_plain(item)} does not exist, so it is not uploaded", "REFUSED=file-path")
+        there = _on_disk(path)
+        if there is None:
+            raise JobsError(f"{_plain(item)} does not exist, so it is not uploaded", "REFUSED=file-path")
+        if not stat.S_ISDIR(there.st_mode):
             found.append(item)
             continue
         for folder, folders, files in os.walk(path, onerror=_unread):
@@ -721,7 +743,11 @@ def _tracked(
 ) -> tuple[list[str], dict[str, int], tuple[str, ...], list[str]]:
     """Return what git lists under ``paths``: the names to send, their modes, the untracked and the unsendable ones."""
     wanted = [upload_path(item) for item in paths]
-    names = [name for name in _listed(root, wanted) if (root / name).exists() or (root / name).is_symlink()]
+    listed = _listed(root, wanted)
+    try:
+        names = [name for name in listed if _on_disk(root / name)]
+    except OSError as error:
+        _unread(error, "--upload")
     modes = _modes(root, wanted)
     skipped: list[str] = []
     if "." in wanted:

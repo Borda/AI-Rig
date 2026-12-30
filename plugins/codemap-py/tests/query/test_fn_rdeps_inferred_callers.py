@@ -263,3 +263,39 @@ class TestInferredMarkerEdgeSemantics:
         rows = self._rows(capsys, scanned_index)
 
         assert rows["user::read_meter"] == {"caller": "user::read_meter", "module": "user", "path": "user.py"}
+
+
+_LEDGER = "class Ledger:\n    def close(self):\n        return 1\n\n    def post(self):\n        return 2\n"
+
+
+def test_type_only_import_types_annotated_parameter(tmp_path: Path, scan_index: Path, scan_query: Path) -> None:
+    """A class imported under ``TYPE_CHECKING`` still tells which method an annotated parameter calls."""
+    year = (
+        "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    from .ledger import Ledger\n\n\n"
+        "def plain(x: Ledger):\n    return x.close()\n\n\n"
+        'def quoted(x: "Ledger | None"):\n    return x.close()\n'
+    )
+    write_tree(tmp_path, {"books/__init__.py": "", "books/ledger.py": _LEDGER, "books/year.py": year})
+    run_scan(scan_index, tmp_path)
+
+    answer = run_query(scan_query, tmp_path, index_path_for(tmp_path), "fn-rdeps", "books.ledger::Ledger.close")
+
+    assert [row["caller"] for row in answer["called_by"]] == ["books.year::plain", "books.year::quoted"]
+    assert answer["index"]["query_complete"] is True
+
+
+def test_never_imported_annotation_makes_answer_incomplete(tmp_path: Path, scan_index: Path, scan_query: Path) -> None:
+    """A quoted class name that its file never imports is reported as a possible caller, not guessed or hidden.
+
+    Only the method it could reach is affected: another method of the same class keeps a complete answer.
+    """
+    year = 'def close_year(x: "Ledger"):\n    return x.close()\n'
+    write_tree(tmp_path, {"books/__init__.py": "", "books/ledger.py": _LEDGER, "books/year.py": year})
+    run_scan(scan_index, tmp_path)
+
+    close = run_query(scan_query, tmp_path, index_path_for(tmp_path), "fn-rdeps", "books.ledger::Ledger.close")
+    post = run_query(scan_query, tmp_path, index_path_for(tmp_path), "fn-rdeps", "books.ledger::Ledger.post")
+
+    assert close["called_by"] == []
+    assert (close["index"]["query_complete"], close["index"]["completeness_reason"]) == (False, "receiver_unbound")
+    assert post["index"]["query_complete"] is True

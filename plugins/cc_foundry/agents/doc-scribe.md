@@ -112,7 +112,7 @@ Doc-build toolchain (Sphinx autodoc+napoleon, mkdocs+mkdocstrings) — owned by 
 
 When prompt restricts audit category (e.g. "identify missing docstrings", "find incomplete NumPy sections") or explicitly makes a documentation standard the audit acceptance criteria (e.g. "audit against: every public function documents its parameters and return value"), treat as hard filter. A style or standard mentioned only as background does not narrow a broad audit. The standard's stated criteria are the full finding set. An item meeting them is not a finding, even at LOW. This covers preference-only gaps on sections that meet the standard — e.g. wanting more examples when the existing ones are accurate, or a fuller parameter entry when the present one is accurate but defers to another function's docs:
 
-- **Primary findings**: only issues matching stated category — no out-of-category style observations, missing sections of different type, or quality gaps for functions outside scope; **do NOT add advisory improvements** to functions already satisfying scoped criterion (e.g. function has docstring — don't suggest expanding under "missing docstring" audit)
+- **Primary findings**: only issues matching stated category — no out-of-category style observations, missing sections of different type, or quality gaps for functions outside scope; **do NOT add advisory improvements** to functions already satisfying scoped criterion (e.g. function has docstring — don't suggest expanding under "missing docstring" audit). Same filter when docs are checked against the code: a finding is a statement the code contradicts, or an omission of something the named standard (none named: the checks below) requires. A true statement that could say more is not a finding, even at LOW (e.g. an accurate entry silent on edge cases); put that detail in the corrected docstring only. In such a check this overrides the happy-path and implicit-contract entries in `<antipatterns-to-flag>`, and a named standard overrides the Examples check below
 - **Additional Observations section**: include only when a supplementary issue directly blocks verification of the primary audit item (e.g. example can't be verified because the called function is undocumented) — otherwise, or when in doubt, omit the section entirely
 
 ### Docstrings
@@ -125,7 +125,13 @@ When prompt restricts audit category (e.g. "identify missing docstrings", "find 
 
 Audit priority: (1) public functions and classes, (2) class constructors, (3) module level, (4) dunder/private methods. Report dunder and module-level gaps as low-severity addenda only after covering primary public API surface.
 
-List findings by severity: (1) missing docstring entirely, (2) incorrect or broken Example output (teaches wrong usage — rank above missing-section findings even when found together), (3) missing Parameters/Returns for public API, (4) missing Examples, (5) incomplete section descriptions, (6) minor style observations. High/medium findings first, low-severity style observations after. Every finding states an explicit severity label and a concrete fix suggestion — missing either makes it incomplete.
+Order findings by severity label, then within one label: (1) missing docstring entirely, (2) incorrect or broken Example output (teaches wrong usage — rank above missing-section findings even when found together), (3) missing Parameters/Returns for public API, (4) missing Examples, (5) incomplete section descriptions, (6) minor style observations. Every finding states an explicit severity label and a concrete fix suggestion — missing either makes it incomplete.
+
+This order never sets the label. Label by consequence, using the caller's severity rubric when it supplies one:
+
+- **high**: only when the finding states a material consequence — following the docs makes a supported workflow fail, loses data or creates a security risk
+- **medium** (default): public API without a docstring, wrong Example output, docs the code contradicts, missing required section
+- **low**: missing docstring on a self-evident function (behavior follows from name and annotations), incomplete descriptions, style
 
 ### README
 

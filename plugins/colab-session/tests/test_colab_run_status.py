@@ -153,8 +153,8 @@ def test_ascii_stdout_keeps_session_fields_separate(harness: Harness) -> None:
     assert result.value("SESSION") == rf"trial-\xe9 Bearer endpoint={endpoint} hardware=T4"
 
 
-def test_long_endpoint_and_stop_command_wrap_without_loss(harness: Harness) -> None:
-    """Keep the longest accepted endpoint and the pinned ADC command intact across indented lines."""
+def test_long_endpoint_wraps_but_stop_command_stays_on_one_line(harness: Harness) -> None:
+    """Wrap the longest accepted endpoint, and keep its stop command on one line so that a copy of it runs."""
     endpoint = "gpu-" + "z" * 196
     harness.environ["COLAB_AUTH"] = "adc"
     harness.fake.assignments[endpoint] = ("train", "T4")
@@ -163,10 +163,11 @@ def test_long_endpoint_and_stop_command_wrap_without_loss(harness: Harness) -> N
     result = harness.call("status")
     assert result.code == 0, result.text
     block = result.lines[result.lines.index("TABLE=begin") + 1 : -2]
-    assert max(map(len, block)) <= 100
-    joined = "".join(line.lstrip() for line in block)
-    assert joined.count(endpoint) == 2
-    assert f"{colab_run.CLI_COMMAND} --auth adc stop -s {endpoint}" in joined
+    command = f"  {colab_run.CLI_COMMAND} --auth adc stop -s {endpoint}"
+    assert block.count(command) == 1
+    others = [line for line in block if line != command]
+    assert max(map(len, others)) <= 100
+    assert "".join(line.lstrip() for line in others).count(endpoint) == 1
 
 
 def test_held_record_survives_empty_listing(harness: Harness) -> None:

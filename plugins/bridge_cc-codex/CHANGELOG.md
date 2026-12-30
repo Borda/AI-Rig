@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.20.4
+
+- **`/bridge:review` keeps your model and network choice**: a split review always runs on the default model without network, so the skill now uses one single review when you chose either.
+
 ## 0.20.3
 
 - **Finished answers survive a busy machine**: a finished peer answer is no longer reported as `blocked`, an accounting row is no longer lost to a slow second writer and a slow `git status` no longer empties `workspace_delta`. A slow file listing no longer refuses a partitioned review: past 15 seconds it shortens that wave's budget by at most a twelfth, and the envelope reports the budget used as `timeout_seconds`. The longest possible call did not get longer.

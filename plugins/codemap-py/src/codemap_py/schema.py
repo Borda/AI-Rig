@@ -13,7 +13,7 @@ from typing import TypedDict
 
 # Increment when persisted index data changes query semantics incompatibly.
 #: Schema version stamped into newly written indexes, incremented on incompatible semantic changes.
-SCAN_VERSION: int = 16
+SCAN_VERSION: int = 17
 
 # Per-feature minimum index versions.
 # v4 and v5 were design epochs shipped together in one release (SCAN_VERSION 4–10).
@@ -33,6 +33,12 @@ COVERAGE_MIN_VER: int = 10  # v5.4 — coverage_pct, covered_by per symbol (requ
 ENTITY_TYPE_MIN_VER: int = 11  # v5.5 — entity_type ("pkg"|"test"|"docs"|"example"), package (top-level name)
 SYMBOL_ALIASES_MIN_VER: int = 12  # v5.6 — alias-aware reverse-call graph
 
+# v17 adds per-module fields that older indexes lack, so they rebuild:
+#   ``star_imports``: modules imported with ``from X import *``; calls through such names become inferred edges and
+#     submodules the star import binds become import edges;
+#   ``unbound_receivers``: method calls on a parameter whose annotated class the file never imports, with the
+#     method each could reach; a reverse-call query on that method is then reported as incomplete.
+#
 # v16 adds per-module fields that older indexes lack, so they rebuild:
 #   ``entry_point_refs``: entry points the root ``pyproject.toml`` declares (``[project.scripts]``,
 #     ``[project.gui-scripts]``, ``[project.entry-points.<group>]``) with group, name, attribute path and line;

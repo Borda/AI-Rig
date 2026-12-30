@@ -162,6 +162,14 @@ def _in_scope(path: str, scope: list[str], root: Path) -> bool:
     return False
 
 
+def _is_file(path: Path) -> bool:
+    """Return whether ``path`` is a file; text the system refuses to look up, such as inline code, is not one."""
+    try:
+        return path.is_file()
+    except (OSError, ValueError):
+        return False
+
+
 def _evaluator_files(commands: list[str], root: Path) -> set[str]:
     """Return command tokens that name an existing file, as repo-relative POSIX paths."""
     found: set[str] = set()
@@ -172,7 +180,7 @@ def _evaluator_files(commands: list[str], root: Path) -> set[str]:
             tokens = command.split()
         for token in tokens:
             candidate = token.split("=", 1)[-1] if token.startswith("--") else token
-            if candidate and (root / candidate).is_file():
+            if candidate and _is_file(root / candidate):
                 found.add(Path(candidate).as_posix().removeprefix("./"))
     return found
 

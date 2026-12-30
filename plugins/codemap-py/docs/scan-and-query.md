@@ -177,10 +177,13 @@ Symbols and calls:
 - Function results carry call-edge resolution (`import`, `local`, `self`, `star`, or `unresolved`); `fn-rdeps` reports distinct caller count, not raw call-site multiplicity.
 - A method call on a receiver whose class the source states produces a call edge marked `inferred` in the index.
   - The stated forms are a constructor assignment, an annotation (including `Optional[C]`, `C | None` and string annotations), an instance attribute set from either, `super()`, a class-qualified call through an imported class, and an inherited `self.method()`.
+  - An annotation may use a class imported only under `if TYPE_CHECKING:`.
   - The receiver must be an indexed class and the method is found in its hierarchy before any unindexed base; anything else stays unresolved.
   - `fn-rdeps`, `fn-deps`, `fn-blast` and `test-impact` count inferred edges like recorded ones, so `dead-symbols` reports fewer dead methods.
   - `fn-rdeps` marks a `called_by` row `inferred: true` when every edge that makes that symbol a caller is inferred; rows with a recorded edge are unchanged, and no other verb shows the marker.
   - On the rich and click census, the sample the rules were developed against and with no held-out call-graph run yet, this raised caller recall from 0.555 to 0.854 at precision 0.995.
+- A name bound by `from module import *` is followed to the indexed module that defines it, also through further star imports, and the call edge is marked `inferred`. Star-importing a package also links the submodules it exposes, so `rdeps` lists that importer.
+- When a parameter's annotated class is never imported in its file, `fn-rdeps` and `fn-blast` on the method it could reach answer with `query_complete: false` and the reason `receiver_unbound`, because that call may be a missing caller.
 - `fn-deps`, `fn-rdeps`, `fn-blast`, and function-level `test-impact` accept `module::symbol`, a dotted `module.symbol` (split at the longest indexed module prefix), or a bare function or `Class.method` name defined once in the index. A rewritten target reports the caller's spelling in `normalized_from`.
   - A name matching several symbols, a bare method name with no class (`open` against `Box.open`), or a name that is also the last segment of an indexed module (`cli` beside `tools.cli`) exits with a `candidates` list instead of guessing.
   - `test-impact` still treats an exact indexed module name as module-level impact.

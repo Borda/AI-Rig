@@ -1700,6 +1700,14 @@ class TestFetch:
         fetched = Path((outcome.value("FETCHED") or "").split(" ")[0])
         assert (fetched.read_bytes(), outcome.value("MISSING")) == (b"# demo\n", "nope.json")
 
+    @mock.patch.object(colab_pack, "_OPEN_BENEATH", False)
+    def test_first_fetch_downloads_without_dir_fd(self, ready: Harness) -> None:
+        """Where no folder opens by descriptor (native Windows), a fetch folder not there yet stops nothing."""
+        outcome = ready.call("fetch", "--path", "README.md")
+
+        fetched = Path((outcome.value("FETCHED") or "").split(" ")[0])
+        assert (outcome.code, fetched.read_bytes()) == (colab_run.Exit.OK, b"# demo\n")
+
     @pytest.mark.parametrize(
         ("hidden", "present"),
         [

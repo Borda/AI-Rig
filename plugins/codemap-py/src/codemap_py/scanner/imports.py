@@ -238,6 +238,43 @@ def _extract_imports_and_scope(
     return sorted(imports), sorted(submodule_candidates), name_map, module_map, star_imports
 
 
+def _is_type_checking(test: ast.expr) -> bool:
+    """Whether an ``if`` condition is ``TYPE_CHECKING`` or ``typing.TYPE_CHECKING``.
+
+    Examples:
+        >>> [_is_type_checking(ast.parse(s, mode="eval").body) for s in ("TYPE_CHECKING", "t.TYPE_CHECKING", "DEBUG")]
+        [True, True, False]
+    """
+    name = test.attr if isinstance(test, ast.Attribute) else getattr(test, "id", None)
+    return name == "TYPE_CHECKING"
+
+
+def type_checking_imports(tree: ast.Module, package: str) -> dict[str, str]:
+    """Return the names imported only for type checkers, mapped to their qualified names.
+
+    The import scope drops these because the module does not hold them at run time. Annotations may still use them.
+
+    Args:
+        tree: parsed AST of the module.
+        package: dotted package anchoring relative imports.
+
+    Examples:
+        >>> source = "if TYPE_CHECKING:\\n    from .core import Money\\n    import lib.text as text\\n"
+        >>> type_checking_imports(ast.parse(source), "shop")
+        {'Money': 'shop.core.Money', 'text': 'lib.text'}
+    """
+    names: dict[str, str] = {}
+    guarded = (node for node in tree.body if isinstance(node, ast.If) and _is_type_checking(node.test))
+    for statement in (child for node in guarded for child in node.body):
+        if isinstance(statement, ast.ImportFrom):
+            _process_ast_import_from(statement, package, names, [])
+        elif isinstance(statement, ast.Import):
+            for alias in statement.names:
+                first = alias.name.split(".")[0]
+                names[alias.asname or first] = alias.name if alias.asname else first
+    return names
+
+
 #: Module-level statements that can bind a name on only some execution paths.
 _CONDITIONAL_SCOPE_NODES = (ast.For, ast.AsyncFor, ast.With, ast.AsyncWith, ast.Try, ast.If, ast.Match)
 

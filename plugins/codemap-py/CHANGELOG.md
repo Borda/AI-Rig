@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.48.7
+
+- **Callers behind `from module import *` are found**: `fn-rdeps`, `fn-blast` and `test-impact` missed calls to a star-imported function, and `rdeps` missed a submodule that only a star import brings in, while both reported a complete answer. Existing indexes are rebuilt once.
+- **Classes imported only for type checking count**: a parameter annotated with a class from an `if TYPE_CHECKING:` block now links its method calls. When a file never imports the annotated class, `fn-rdeps` and `fn-blast` say that the answer is incomplete instead of leaving the call out silently.
+- **`rename-refs` runs with foundry installed**: foundry's approval guard refused its first step and the module move step because of their shell text. The first step now passes, and the move's checks and `git mv` run in a helper script.
+- **`rename-refs` keeps one journal per project**: it no longer refuses a rename because another project with the same folder name left its journal in the same session.
+- **`rename-refs module` finds imports through the package**: `from pkg import old`, `from . import old` and `from .old import x` are now listed, also inside parentheses. Before, only a manual reading step could catch them.
+- **`rename-refs symbol` accepts a renamed override**: when `Child.run` calls `super().run()` and both are renamed, the final check no longer takes it for a mistake and undoes the whole rename. It lists each such override instead.
+- **A failed `integrate` run undoes, or names, everything it changed**:
+  - `apply` also restores the target whose own write failed, and earlier targets after a disk error. It no longer deletes a file it had skipped.
+  - `sync` reports success only when the version from before is installed again. A plugin it installed for the first time stays, so it now asks for manual recovery and lists what is left.
+- **`integrate sync` notices edited plugin files**: on Claude it refuses to run when the files of an installed plugin changed after the plan was made, even at the same version. Make a new plan if yours is older than this release.
+- **`test-impact` warns about calls it cannot follow**: when code uses `getattr`, `import_module` or `__import__` with a computed name, it says that tests may be missing, reads up to 20 such calls and lists the extra tests separately.
+- **`debrief-coding` reports state how many records were left out**, as one total with the split per layer.
+
 ## 0.48.6
 
 - **`xargs` commands ask first**: the settings merge in `docs/configuration.md` removes the shipped `Bash(xargs:*)` allow entry. `xargs` starts any program, so the entry also approved commands that ask on their own, such as `echo remove origin | xargs git remote`. Such commands now prompt unless a rule of your own allows them. An identical entry you added yourself is removed too.

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.94.8
+
+- **`/foundry:humanizer` reports more single tells**: one title-case heading, curly quote, vague attribution or stock phrase such as `serves as` or `Moreover,` was ignored in an otherwise clean passage, and it now also edits a single claim credited to unnamed "experts" or "observers". Two or more flagged patterns in one sentence are reported too. A listed word used in its literal sense, and title case or curly quotes used throughout a document, are left alone.
+- **`/foundry:calibrate --local` loads all files of the tested plugin**: mode files, and the reference files of `research:data-steward` (requires `research` plugin), were refused when tested from a source checkout, so the target ran without that guidance. It also binds instructions with the checkout's own binder, so changes to it are what gets tested.
+- **`/foundry:calibrate` tests the vitality agents on saved data**: `oss:repo-warden` and `oss:gh-scraper` (require `oss` plugin) no longer decline their test questions for missing session files.
+- **`/foundry:calibrate` covers more skills**: `plugins` and `skills` runs now also test `/research:kaggle`, `/codemap-py:debrief-coding`, `/foundry:distill prune`, `/bridge:advise`, `/bridge:implement`, `/bridge:review`, `/bridge:result`, `/colab-session:run`, `/colab-session:status`, `/jobs-runner:run` and `/jobs-runner:cleanup` (each requires its plugin). They were missing by oversight. The tests use saved output, so nothing is rented, uploaded or sent to Codex by the tested skill. Skills left out are listed with the reason.
+- **`foundry:creator` can review a draft without an outline**: it checks the format rules only and says what it did not review, instead of printing that the outline is missing and reviewing anyway. It leaves out style advice you did not ask for, and names the reason for every `critical` rating.
+- **`foundry:doc-scribe` rates findings by consequence**: a missing docstring or a wrong example is `medium` unless it breaks a workflow, loses data or creates a security risk. A true but brief description is no longer a finding when docs are checked against the code.
+- **`/foundry:distill prune` compares memories with your whole `CLAUDE.md`**: with two or more projects it read only the first 40 lines and could miss a duplicate.
+
 ## 0.94.7
 
 - **Approvals survive a compaction**: after a compaction, automatic or typed as `/compact`, a pending push or `gh` approval and an `/oss:resolve` (requires `oss` plugin) run approval stay valid until they are used or expire, so you are not asked for them again. A new start, a resume and `/clear` still remove the session's pending approvals. A push or `gh` approval now works only in the session you gave it in: a fork of that session has to ask you again.

@@ -35,6 +35,8 @@ The test-impact and rename-refs contracts and the debrief-coding telemetry and a
   - `--no-mocks` uses `test_impact_union.py` on the original captured diff to batch each changed module and its changed symbols; any failed batch query stops.
   - Retain `diff_index`, batch `index`, every `target_caveats` entry and diff coverage gaps.
   - The union is a static selection, never proof of complete coverage; retain dynamic/hook/string-dispatch caveats even if `not_covered` is absent, since failed subqueries may be omitted without listed errors.
+- When the index holds `import_module`, `__import__` or `getattr` calls it cannot resolve (`dynamic_sites`), both hosts say that tests may be missing.
+  - With up to 20 such calls they read them and list tests that reach the target separately, with a second command; the static list, counts and command stay unchanged.
 - Both zero-test and nonempty outputs surface `query_complete: false` or `stale: true` independently of `not_covered`, using `completeness_reason` when present.
   - Missing signals remain absent; a compact complete answer may omit the reason.
   - Failed queries and malformed JSON never become a benign zero-test result.
@@ -75,7 +77,7 @@ Behavior:
 - **Ambiguous symbols:** the Claude adapter saves the full candidate list with 0-based indices to `.temp/rename-refs-candidates-<session-id>.md` before asking.
   - With more than four candidates, it offers the first three plus `Abort — keep code unchanged`; the Other free-text answer accepts any in-range index, including candidates 4 and later.
   - Bind `CHOSEN_IDX` to that saved list, never to a new query or module-qualified re-invocation; abort stops without edits.
-- **Module route:** renames a file/module and its import lines, indented ones inside functions, `try` or `if TYPE_CHECKING:` blocks included, plus attribute uses such as `mypackage.old.func()` after `import mypackage`.
+- **Module route:** renames a file/module and its import lines, indented ones inside functions, `try` or `if TYPE_CHECKING:` blocks included, plus attribute uses such as `mypackage.old.func()` after `import mypackage` and imports through the package or a relative path (`from mypackage import old`, `from . import old`).
   - It derives its import root from the whole relative path, so `src/` layouts rename correctly; a path that does not match the indexed file stops.
   - The blast report also prints the index's advisory search for references outside the static AST, such as hook-registered callers.
 - **Validation before any edit:** arguments are tokenized once.
@@ -103,7 +105,7 @@ Stops and recovery:
 Verification:
 
 - Require a successful rescan, exact old-definition/importer checks and residual classifications.
-  - Symbols count whole-word old names in Python/stubs (methods: reference-site files only; alias definition excluded) and compare every new (`caller`, `path`) identity and total count to preflight.
+  - Symbols count whole-word old names in Python/stubs (methods: reference-site files only; alias definition excluded) and compare every new (`caller`, `path`) identity and total count to preflight. A subclass override renamed together with its base method matches under its new name and is listed.
   - Modules compare static/dynamic/config consumers and their source locations, then search old dotted targets in source, docs and config; changelog/history is advisory and never rewritten.
 - Complete, fresh post-query metadata is required when pre-rename evidence was exhaustive; otherwise matching known consumers retains its non-exhaustive caveat.
 - Any unresolved reference or unavailable required verification reports `Rename incomplete` with exact locations.

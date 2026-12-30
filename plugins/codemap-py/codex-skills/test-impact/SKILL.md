@@ -58,13 +58,23 @@ If index missing and `SCAN_NO_AUTOBUILD=1`, report `codemap index missing and SC
 
 Read JSON from CLI stdout; never assume first line is JSON — logs can surround it. Treat `test_files` as the authoritative argv list. `pytest_cmd` is quoted for a POSIX shell on POSIX hosts and PowerShell on native Windows; for another shell, build its command from `test_files` with that shell's quoting, never reuse incompatible escaping. Use `test_files`, `pytest_cmd`, `via_call`, `via_mock`, `index.not_covered`, `index.hint`. Non-zero exit is never an empty result: error JSON is on stdout. With `rejected_target` (typo, ambiguous name, module not indexed) report `error` plus every `candidates`/`suggestions` entry and ask for one exact target — no rebuild advice. Exit 2 without it is a rejected argument. Only other failures (missing/corrupt index) get rebuild advice.
 
-Read `index.query_complete`, `index.stale` and `index.completeness_reason` from the same answer. A missing signal (`null`) stays absent, never coerced to a boolean; `completeness_reason` may be absent on compact complete answers by design. Non-JSON output is a loud failure, never a zero-test default.
+Read `index.query_complete`, `index.stale` and `index.completeness_reason` from the same answer. A missing signal (`null`) stays absent, never coerced to a boolean; `completeness_reason` may be absent on compact complete answers by design. `index.dynamic_sites` (`count`, `modules`, `scope`, `check`) is present only when the index holds `import_module`/`__import__`/`getattr` calls it cannot resolve: tests reached through them are missing from `test_files` even when `query_complete` is true. Non-JSON output is a loud failure, never a zero-test default.
 
 ### 4. Output
 
 For a single target, prepend `Scope: covers <qname> only; N other changed modules not analysed.` to either branch and any written report. Count tracked staged and unstaged Python changes against `HEAD`, excluding the selected module using indexed paths; when mapping/counting is unreliable, say `other changed modules not analysed; count unknown`. Never describe that command as covering the entire change. For a whole-change result, use `working-tree changes` as the title and report scope, retain every coverage gap above, and omit the call/mock breakdown.
 
 For both output branches and written reports, surface `query_complete: false` or `stale: true` independently of `total` and `not_covered`: prepend `⚠ Index completeness: <completeness_reason>` or `index incomplete/stale — see refresh output` when no reason is present. For `--no-mocks` unions, inspect both `diff_index` and batch `index` plus each target's caveats. Render only parsed successful results; do not re-query to estimate counts.
+
+When `dynamic_sites` is present (whole-change route: in `index`, `diff_index` or any `target_caveats[].index`), static selection may miss tests, whatever `query_complete`, `stale`, `not_covered` and `total` say; `total == 0` is then not a genuine empty. A search for the symbol name does not cover these calls. With `count` ≤ 20, run this read-only search, read each call whose module or attribute argument is not a plain literal, check whether its value can reach the changed target, then find the tests that call through it:
+
+```bash
+git grep -nE --untracked '(import_module|__import__|getattr)[(]' -- ':(top)*.py'
+```
+
+- A test reaches the target: list it under `**Possible extra tests (read from source, not in the static graph):**` with its call site, then print a second command, `pytest_cmd` plus those files with the same quoting (`pytest <files>` when `pytest_cmd` is empty). Never add them to `test_files`, `total`, `via_call`/`via_mock` or the original `pytest_cmd`; with `--no-mocks`, never list a mock-only test.
+- No test reaches it: state that the dynamic calls were read and none reaches the target.
+- `count` > 20, the search failed, or a value cannot be determined: `⚠ <count> dynamic call site(s) in <modules> module(s) not resolved — affected tests may be missing; inspect import_module, __import__ and getattr calls.`
 
 For `total == 0`, report: "No tests found via static analysis. Try the full suite or search for the symbol name directly under `tests/`." Retain scope, static-selection and coverage-gap caveats; incomplete/stale evidence means the index could not prove affected tests, never proof that none exist.
 

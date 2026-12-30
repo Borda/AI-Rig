@@ -571,7 +571,8 @@ def test_large_file_is_refused_without_loading_it(tmp_path: Path) -> None:
         tracemalloc.stop()
 
     assert "REFUSED=upload-size" in error.value.lines
-    assert peak < 1024 * 1024
+    # Far below the file, and above the output buffers of the standard library: 512 KiB for gzip alone on 3.14.
+    assert peak < files.MAX_UPLOAD_BYTES // 4
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the mode of a file on disk is what this test sets")
@@ -803,6 +804,29 @@ def test_unreadable_folder_is_refused_in_words(tmp_path: Path, mode: int) -> Non
                 files.repositories(root, ["data"])
     finally:
         shut.chmod(0o700)
+
+    assert "REFUSED=file-read" in error.value.lines
+
+
+@pytest.mark.skipif(os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs POSIX modes")
+@pytest.mark.parametrize(
+    ("paths", "data"),
+    [
+        pytest.param(["."], [], id="whole-checkout"),
+        pytest.param(["data/x.bin"], [], id="tracked-file"),
+        pytest.param([], ["data/x.bin"], id="data-file"),
+    ],
+)
+def test_file_in_shut_folder_is_refused_not_left_out(tmp_path: Path, paths: list[str], data: list[str]) -> None:
+    """A tracked file that cannot be looked at refuses the upload; it never goes missing from it."""
+    root = _repo(tmp_path, {"a.py": "1\n", "data/x.bin": "1"})
+    _git(root, "add", "a.py", "data/x.bin")
+    (root / "data").chmod(0o600)
+    try:
+        with pytest.raises(JobsError) as error:
+            files.pack(root, paths, data=data)
+    finally:
+        (root / "data").chmod(0o700)
 
     assert "REFUSED=file-read" in error.value.lines
 

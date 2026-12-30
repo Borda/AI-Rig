@@ -23,6 +23,7 @@
 .cache/
 .notes/
 .plans/
+.local/
 .developments/
 .experiments/
 .investigate/

@@ -261,7 +261,7 @@ With `--ab-test`, each target also runs against a `general-purpose` baseline and
 | Mode | Covers |
 | -- | -- |
 | `agents` | all specialist agents |
-| `skills` | registered synthetic domains, including `/foundry:audit` and diagnostic-only `/foundry:investigate`; optional domains depend on their owning plugins. `/oss:review` is excluded because it requires a live GitHub PR |
+| `skills` | registered synthetic domains, including `/foundry:audit` and diagnostic-only `/foundry:investigate`; optional domains depend on their owning plugins. `/bridge:*`, `/colab-session:*` and `/jobs-runner:*` skills are tested on saved helper output only: nothing is rented, uploaded or sent to Codex. `/oss:review` is excluded because it requires a live GitHub PR, setup skills because they change the real machine |
 | `routing` | orchestrator dispatch accuracy for synthetic task prompts |
 | `communication` | team protocol compliance, file-handoff protocol violations |
 | `rules` | rule adherence across global + path-scoped rule files |

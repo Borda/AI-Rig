@@ -49,7 +49,7 @@ Parse `$ARGUMENTS`: required review instructions, inline or via `task-file` (or 
   - `xhigh` = unusually broad and consequential
   - `max` = explicit caller request only
 
-Before the first attempt, compare a broad review to the partition limits below. For large independent work within the authorized call count, use `--partition-file` when each file stands alone or `--split-file` to keep related files, callers, tests and cross-file obligations together. Preserve explicit caller inputs and model, budget and network choices. When a split cannot preserve them, keep the single review. Each scope retains the same single read-only retry policy.
+Before the first attempt, compare a broad review to the partition limits below. For large independent work within the authorized call count, use `--partition-file` when each file stands alone or `--split-file` to keep related files, callers, tests and cross-file obligations together. Preserve explicit caller inputs and model, budget and network choices. When a split cannot preserve them, keep the single review. The helper behind `--split-file` and `--partition-file` accepts neither `--model` nor `--network`: its scopes always run on the host-default model with network `none`, so a caller-chosen model or `github-read` means the single review. Each scope retains the same single read-only retry policy.
 
 Run `python -I "${CLAUDE_PLUGIN_ROOT}/bin/bridge_call.py" review --task "<instructions>"`; pass each option separately.
 

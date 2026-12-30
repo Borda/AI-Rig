@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """load-agent-reference.py — resolve an agent's references/ sidecar dir and emit one fragment.
 
-Source tree first, plugin cache second (the installed layout has no plugins/ dir). With
-``CLAUDE_PLUGIN_ROOT`` unset, the cwd-relative ``plugins/cc_research`` tree counts as the source
-tree only when the working directory is the research plugin's own source repository (its
-``plugins/cc_research/.claude-plugin/plugin.json`` names ``research``); anywhere else it is the
-text of the repository the session was opened in, so it is skipped with a stderr notice. Missing
-sidecar dir is fatal — the agent cannot run degraded without knowing its own reference set.
+``CLAUDE_PLUGIN_ROOT`` first, then the plugin this script belongs to, then the plugin cache. The
+working directory is never consulted: its ``plugins/cc_research`` may be the text of the repository
+the session was opened in, and a lookup that depends on it returns another version's fragments, or
+none, once the caller changes directory. Missing sidecar dir is fatal — the agent cannot run
+degraded without knowing its own reference set.
 A missing individual fragment is not: the caller supplies the degraded-mode line to print
 instead, because that text names per-fragment fallbacks and is genuinely different per doc.
 
@@ -27,7 +26,10 @@ if _BIN_DIR not in sys.path:
     sys.path.insert(0, _BIN_DIR)
 
 from render_plugin_root import render_file  # noqa: E402
-from resolve_shared import _version_key, source_repo_marker_present  # noqa: E402
+from resolve_shared import _version_key  # noqa: E402
+
+#: Plugin this script ships in: a source checkout or one installed version.
+_OWN_ROOT = Path(__file__).resolve().parent.parent
 
 #: Allowed shape of an agent name used to build a reference path: letters, digits, underscore and hyphen only.
 _AGENT_RE = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -85,28 +87,9 @@ def _cached_sidecar(agent: str) -> Path | None:
 
 
 def _sidecar_dir(agent: str) -> Path | None:
-    """Plugin-root or trusted source-tree sidecar if present, else the installed-cache copy, else None."""
-    plugin_root = os.environ.get("CLAUDE_PLUGIN_ROOT")
-    root = plugin_root or "plugins/cc_research"
-    local = Path(root) / "references" / agent
-    if local.is_dir():
-        if plugin_root:
-            return local
-        # A cwd-relative tree is whatever repository the session was opened in; trust it only in the source repo.
-        if source_repo_marker_present():
-            print(
-                "load-agent-reference: CLAUDE_PLUGIN_ROOT unset — reading cwd-relative plugins/cc_research (local dev only)",
-                file=sys.stderr,
-            )
-            return local
-        print(
-            "load-agent-reference: CLAUDE_PLUGIN_ROOT unset — ignoring cwd-relative plugins/cc_research: the working "
-            "directory is not the research plugin source repository (no plugins/cc_research/.claude-plugin/plugin.json "
-            "naming research)",
-            file=sys.stderr,
-        )
-    cached = _cached_sidecar(agent)
-    return cached if cached is not None and cached.is_dir() else None
+    """Sidecar of the plugin root, or of this script's own plugin when that is unset, else the cached copy."""
+    local = Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or _OWN_ROOT) / "references" / agent
+    return local if local.is_dir() else _cached_sidecar(agent)
 
 
 def main(argv: list[str]) -> int:

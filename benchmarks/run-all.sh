@@ -521,8 +521,8 @@ archive_paid_source() {
   local source_root="$1"
   local name
   local private_excludes=()
-  for name in .agents .claude .codex .developments .evolution .experiments .idea .idea_modules .investigate .notes \
-    .opencode-rig .outputs .plans .reports .sandbox .temp .worktrees; do
+  for name in .agents .claude .codex .developments .evolution .experiments .idea .idea_modules .investigate .local \
+    .notes .opencode-rig .outputs .plans .reports .sandbox .temp .worktrees; do
     private_excludes+=("--exclude=*/$name" "--exclude=*/$name/*")
   done
   mkdir -p "$source_root"

@@ -300,6 +300,10 @@ def main(argv: list[str] | None = None) -> int:
     Returns:
         Zero after writing the payload, one when an input cannot be used.
     """
+    for stream in (sys.stdout, sys.stderr):
+        # A Windows pipe takes the console code page, and a reader that expects UTF-8 then gets nothing at all.
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     parser = argparse.ArgumentParser(description="Build one GitHub PR review with inline comments from a reply draft.")
     parser.add_argument("--reply", type=Path, required=True, help="drafted contributor reply")
     parser.add_argument("--diff", type=Path, help="unified diff of the PR; empty or absent means unavailable")

@@ -1455,6 +1455,7 @@ Omitting `--tasks` runs all 73 locked tasks (219 A/B/C cells); use an explicit f
     - benchmarks/results-archive/2026-11-16-callgraph-census-instance-inference.md (same sample after inference)
   Index lock (no model, no scores):
     - benchmarks/results-archive/2026-11-16-index-relock.md (frozen index moved from scan_version 13 to 16; which results stay comparable)
+    - benchmarks/results-archive/2026-12-30-index-relock.md (moved from 16 to 17)
   One archive file per run, named <date>-<provider>-<lane>[-<slug>].md; a file is written once and never revised.
   A number changes here only when it is recomputed from an artifact under results/; the artifacts are
   immutable, so a corrected figure means a new run, never an edited row. -->
@@ -1501,7 +1502,7 @@ The runner's resume key is `(task_id, arm, model, repo_sha, index_sha, task_hash
 
 Earlier result tables were removed rather than carried forward; what survives of those runs is kept in the superseded-runs block at the end of each lane.
 
-The frozen index was relocked from `scan_version` 13 to 16 on 2026-11-16, after the runs in the tables below. Read the [index relock record](results-archive/2026-11-16-index-relock.md) before comparing a newer run with them.
+The frozen index was relocked from `scan_version` 13 to 16 on 2026-11-16, after the runs in the tables below. Read the [index relock record](results-archive/2026-11-16-index-relock.md) before comparing a newer run with them. It was relocked again to `scan_version` 17 on 2026-12-30; see the [generation 17 record](results-archive/2026-12-30-index-relock.md).
 
 ### Structural results
 

@@ -21,7 +21,7 @@ from .managed_block import (
     _mutate_content,
     _render_managed_block,
 )
-from .native import _installed_version_lookup, _marketplace_entry
+from .native import _installed_content_hash, _installed_version_lookup, _marketplace_entry
 from .types import (
     _EXIT_OK,
     CONSUMER_MANAGED_FILE,
@@ -124,6 +124,7 @@ def _plugin_sync_op(index: int, runtime: Runtime, name: str, installed_state: ob
         "runtime": runtime.value,
         "consumer": name,
         "before_hash": current_version,
+        "before_content": _installed_content_hash(runtime, name, installed_state),
         "desired": {"version": None, "ref": None, "pkg_hash": None},
         "argv": [argv],
         "rollback": rollback,

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import check_plugin_module_docs as checker
@@ -105,3 +108,13 @@ class TestRun:
         assert len(findings) == 2
         assert findings[0].startswith("cc_example/bin/broken.py: cannot parse module (")
         assert findings[1:] == _MISSING_ENTRY
+
+
+def test_pass_line_survives_legacy_code_page(tmp_path: Path) -> None:
+    """A passing run reports on a pipe that takes a code page without its check mark, as on Windows."""
+    _write_modules(tmp_path / "plugins", {"cc_example/bin/entry.py": '"""Documented."""\n'})
+    command = [sys.executable, checker.__file__, "--scan-dir", str(tmp_path / "plugins")]
+
+    result = subprocess.run(command, capture_output=True, check=False, env={**os.environ, "PYTHONIOENCODING": "cp1252"})
+
+    assert (result.returncode, result.stdout.decode("utf-8")[:1]) == (0, "✓")

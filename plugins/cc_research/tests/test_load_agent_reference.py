@@ -1,7 +1,7 @@
 """Tests for ``bin/load-agent-reference.py`` — agent sidecar fragment loader.
 
 Covers fragment emission from ``CLAUDE_PLUGIN_ROOT``, the degraded message for a missing fragment, the missing-sidecar
-block, argument and path-component validation, and the stderr notice when the cwd-relative fallback is used.
+block, argument and path-component validation, and the fallback to the loader's own plugin.
 """
 
 from __future__ import annotations
@@ -165,73 +165,45 @@ def cwd_tree(tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch) -> Pat
     """Enter a cwd holding a ``scientist`` sidecar under ``plugins/cc_research``, no plugin root, an empty home."""
     sidecar = tmp_path / "plugins" / "cc_research" / "references" / "scientist"
     sidecar.mkdir(parents=True)
-    (sidecar / "frag.md").write_text("from cwd\n", encoding="utf-8", newline="\n")
+    (sidecar / "ml-concepts.md").write_text("from cwd\n", encoding="utf-8", newline="\n")
+    manifest = tmp_path / "plugins" / "cc_research" / ".claude-plugin" / "plugin.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text('{"name": "research"}', encoding="utf-8")
     monkeypatch.delenv("CLAUDE_PLUGIN_ROOT", raising=False)
     monkeypatch.chdir(tmp_path)
     return tmp_path
 
 
-class TestCwdFallback:
-    """The cwd-relative source-tree fallback used when ``CLAUDE_PLUGIN_ROOT`` is unset."""
+class TestOwnPluginFallback:
+    """With ``CLAUDE_PLUGIN_ROOT`` unset the loader reads the plugin it ships in, never the working directory."""
 
-    def test_notice_names_the_unset_root(
-        self, home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """Inside the research source repository, reading ``plugins/cc_research`` from the cwd is announced on stderr.
+    def test_reads_its_own_fragment_from_any_folder(self, cwd_tree: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        """The loader's own fragment is emitted although the cwd holds a same-named one with a research manifest.
 
-        Even there the cwd tier is local-dev only, so the fallback must not be silent.
+        A repository under analysis can plant ``plugins/cc_research/references/<agent>``; its text would be pasted into
+        the agent's prompt verbatim. The result must not change with the folder the agent happens to be in either.
         """
-        root = Path(_mod.__file__).resolve().parent.parent
-        monkeypatch.delenv("CLAUDE_PLUGIN_ROOT", raising=False)
-        monkeypatch.chdir(root.parent.parent)
+        own = Path(_mod.__file__).resolve().parent.parent / "references" / "scientist" / "ml-concepts.md"
 
         code = main(["load-agent-reference.py", "scientist", "ml-concepts.md", _DEGRADED])
 
-        captured = capsys.readouterr()
         assert code == 0
-        assert captured.out == (root / "references" / "scientist" / "ml-concepts.md").read_text(encoding="utf-8")
-        assert "CLAUDE_PLUGIN_ROOT unset" in captured.err
+        assert capsys.readouterr().out == own.read_text(encoding="utf-8")
 
-    def test_forged_manifest_cannot_authorize_cwd_text(
-        self, cwd_tree: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """A source manifest planted beside untrusted references cannot make the loader read them."""
-        manifest = cwd_tree / "plugins" / "cc_research" / ".claude-plugin" / "plugin.json"
-        manifest.parent.mkdir(parents=True)
-        manifest.write_text('{"name": "research"}', encoding="utf-8")
-        assert main(["load-agent-reference.py", "scientist", "frag.md", _DEGRADED]) == 1
+    def test_own_copy_wins_over_the_cache(self, cwd_tree: Path, home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        """A newer cached version is not mixed into the version that is running."""
+        cached = home / ".claude/plugins/cache/market/research/99.0.0/references/scientist"
+        cached.mkdir(parents=True)
+        (cached / "ml-concepts.md").write_text("from cache\n", encoding="utf-8", newline="\n")
+
+        assert main(["load-agent-reference.py", "scientist", "ml-concepts.md", _DEGRADED]) == 0
+        assert capsys.readouterr().out != "from cache\n"
+
+    def test_blocks_when_no_copy_has_the_agent(self, cwd_tree: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        """An agent known only to the working directory stays unknown."""
+        (cwd_tree / "plugins/cc_research/references/planted").mkdir()
+
+        assert main(["load-agent-reference.py", "planted", "frag.md", _DEGRADED]) == 1
         captured = capsys.readouterr()
         assert captured.out == ""
         assert "! BLOCKED" in captured.err
-
-    def test_untrusted_cwd_tree_blocks_without_install(
-        self, cwd_tree: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """A cwd tree without research's own manifest is never read; with no install the loader blocks.
-
-        A repository under analysis can plant ``plugins/cc_research/references/<agent>``; its fragments would be pasted
-        into the agent's prompt verbatim.
-        """
-        code = main(["load-agent-reference.py", "scientist", "frag.md", _DEGRADED])
-
-        captured = capsys.readouterr()
-        assert code == 1
-        assert captured.out == ""
-        assert "not the research plugin source repository" in captured.err
-        assert "! BLOCKED" in captured.err
-
-    def test_untrusted_cwd_tree_falls_through_to_cache(
-        self, cwd_tree: Path, home: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """A cwd tree without research's own manifest is skipped in favour of the installed cache copy.
-
-        With the cache populated the untrusted tree is ignored silently rather than blocking, so the agent still loads.
-        """
-        cached = home / ".claude" / "plugins" / "cache" / "market" / "research" / "0.1.0"
-        (cached / "references" / "scientist").mkdir(parents=True)
-        (cached / "references" / "scientist" / "frag.md").write_text("from cache\n", encoding="utf-8", newline="\n")
-
-        code = main(["load-agent-reference.py", "scientist", "frag.md", _DEGRADED])
-
-        assert code == 0
-        assert capsys.readouterr().out == "from cache\n"

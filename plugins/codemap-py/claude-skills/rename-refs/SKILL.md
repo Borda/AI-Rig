@@ -66,8 +66,8 @@ export CSID="${CLAUDE_CODE_SESSION_ID:-$PPID}"
 _CM_PROJ=$(git rev-parse --show-toplevel 2>/dev/null | xargs basename 2>/dev/null || echo "cm")
 # one shlex parse — awk/grep/sed re-splits fired on flags inside values; refs reach git mv, so validated there
 python -I "$PLUGIN_ROOT/bin/parse_rename_args.py" "$ARGUMENTS" --output-prefix "codemap-${_CM_PROJ}" || exit 1
-# Python-only: zero .py/.pyi → stop before index checks; scan-codebase would only write an empty index. node_modules pruned — ships node-gyp .py
-find "$(git rev-parse --show-toplevel 2>/dev/null || echo .)" \( -name .git -o -name .venv -o -name venv -o -name node_modules \) -prune -o \( -name '*.py' -o -name '*.pyi' \) -print -quit | grep -q . || { echo "! UNSUPPORTED — no .py/.pyi files: /codemap-py:rename-refs is Python-only. Stop: do not rename by hand."; exit 1; }
+# Python-only: zero .py/.pyi → stop before index checks; scan-codebase would only write an empty index. Skips venv and node_modules as the scanner does
+python -I "$PLUGIN_ROOT/bin/resolve_index_env.py" --require-python || exit 1
 # a refused write (link at the sentinel, unsafe TMPDIR) exits non-zero; reading on would accept whatever the link names
 python -I "$PLUGIN_ROOT/bin/resolve_index_env.py" \
     --output-prefix "codemap-${_CM_PROJ}" || { printf "! resolve_index_env.py failed — check Python availability and CLAUDE_PLUGIN_ROOT\n"; exit 1; }  # timeout: 5000
@@ -586,7 +586,7 @@ Classify each residual line: an unedited reference to the renamed symbol (an imp
 Before claiming completion, record these verification results in the saved blast report:
 
 1. Require a successful rescan and the old-definition/importer and residual checks above. Record all residual classifications and exact unresolved locations.
-2. Run the identity comparison block below. For symbols it saves `fn-rdeps` for the new qualified name and compares every (`caller`, `path`) against `caller-ranges`, including equal total `count`; only the renamed provider's own qualified prefix and nested members transform. An equal count alone cannot substitute for the identity comparison. A hard-delete has no new target: require the old definition and all references absent instead.
+2. Run the identity comparison block below. For symbols it saves `fn-rdeps` for the new qualified name and compares every (`caller`, `path`) against `caller-ranges`, including equal total `count`; only the renamed provider's own qualified prefix, its nested members and a method override renamed with it transform. `RENAMED_OVERRIDES` lists each such override, such as `Child.run` calling `super().run()`: confirm in source that its class inherits from the renamed method's class and that this run renamed it on purpose; one that fails either check is an identity mismatch (Step 7). An equal count alone cannot substitute for the identity comparison. A hard-delete has no new target: require the old definition and all references absent instead.
 3. For modules the same block saves `rdeps <NEW_REF>` and compares static importers, dynamic importer locations and config locations with the pre-rename answer. Verify each saved source location names the new module, including relative imports; any absent or still-old consumer fails verification. Review extra identities as newly discovered consumers. Require complete, fresh post-query metadata only when pre-rename `EXHAUSTIVE=true`; otherwise compare known identities and carry the same non-exhaustive caveat into Step 7 without downgrading a fully matched rename.
 4. Run the bounded import-smoke block below using the project's Python environment. It imports the provider and every inventoried Python consumer module in separate processes, with a 20-second limit per module, and prints the `test-impact` pytest command as advisory only. Record each module, command and exit status in the same report. No covering test is advisory and never blocks `✓ Renamed`; no test suite runs automatically.
 
@@ -671,6 +671,17 @@ try:
         print(f"⚠ Index non-exhaustive — comparing known consumers only; post-query coverage: {coverage}")
     actual = ({(row["caller"], row["path"]) for row in after["called_by"]} if mode == "symbol"
               else module_identities(after, new, new))
+    overrides = []
+    if mode == "symbol" and "." in qualified:
+        old_leaf, new_leaf = qualified.rsplit(".", 1)[1], new.rsplit(".", 1)[-1]
+        for caller, path in sorted(expected - actual):
+            holder, _, member = caller.partition("::")
+            owner, dot, leaf = member.rpartition(".")
+            moved = f"{holder}::{owner}.{new_leaf}"
+            if dot and leaf == old_leaf and (moved, path) in actual - expected:
+                expected = expected - {(caller, path)} | {(moved, path)}
+                overrides.append([caller, moved, path])
+        print("RENAMED_OVERRIDES=" + json.dumps(overrides))
     print("MATCHED_IDENTITIES=" + json.dumps(sorted(expected & actual)))
     print("MISSING_IDENTITIES=" + json.dumps(sorted(expected - actual)))
     print("EXTRA_IDENTITIES=" + json.dumps(sorted(actual - expected)))

@@ -285,8 +285,11 @@ if [ "$LOCAL_MODE" = "true" ]; then
     [ -d "plugins/cc_research" ] && RESEARCH_AVAILABLE="plugins/cc_research" || RESEARCH_AVAILABLE=""
     [ -d "plugins/codemap-py" ]  && CODEMAP_AVAILABLE="plugins/codemap-py"   || CODEMAP_AVAILABLE=""
     [ -d "plugins/cc_develop" ]  && DEVELOP_AVAILABLE="plugins/cc_develop"   || DEVELOP_AVAILABLE=""
+    [ -d "plugins/bridge_cc-codex" ] && BRIDGE_AVAILABLE="plugins/bridge_cc-codex" || BRIDGE_AVAILABLE=""
+    [ -d "plugins/colab-session" ] && COLAB_AVAILABLE="plugins/colab-session" || COLAB_AVAILABLE=""
+    [ -d "plugins/jobs-runner" ] && JOBS_AVAILABLE="plugins/jobs-runner"     || JOBS_AVAILABLE=""
 else
-    for PLUGIN in oss research codemap-py develop; do
+    for PLUGIN in oss research codemap-py develop bridge colab-session jobs-runner; do
         AVAILABLE=$(python -I "$PLUGIN_ROOT/bin/resolve_plugin_root.py" --plugin-name "$PLUGIN")  # timeout: 5000
         RESOLVE_STATUS=$?
         case "$RESOLVE_STATUS" in
@@ -300,17 +303,20 @@ else
             research) RESEARCH_AVAILABLE=$AVAILABLE;;
             codemap-py) CODEMAP_AVAILABLE=$AVAILABLE;;
             develop) DEVELOP_AVAILABLE=$AVAILABLE;;
+            bridge) BRIDGE_AVAILABLE=$AVAILABLE;;
+            colab-session) COLAB_AVAILABLE=$AVAILABLE;;
+            jobs-runner) JOBS_AVAILABLE=$AVAILABLE;;
         esac
     done
 fi
 # shell vars die at block end — print so exclusions below read values, not empty vars
-echo "OSS_AVAILABLE=$OSS_AVAILABLE"; echo "RESEARCH_AVAILABLE=$RESEARCH_AVAILABLE"; echo "CODEMAP_AVAILABLE=$CODEMAP_AVAILABLE"; echo "DEVELOP_AVAILABLE=$DEVELOP_AVAILABLE"
+echo "OSS_AVAILABLE=$OSS_AVAILABLE"; echo "RESEARCH_AVAILABLE=$RESEARCH_AVAILABLE"; echo "CODEMAP_AVAILABLE=$CODEMAP_AVAILABLE"; echo "DEVELOP_AVAILABLE=$DEVELOP_AVAILABLE"; echo "BRIDGE_AVAILABLE=$BRIDGE_AVAILABLE"; echo "COLAB_AVAILABLE=$COLAB_AVAILABLE"; echo "JOBS_AVAILABLE=$JOBS_AVAILABLE"
 ```
 
 Exclusions below key on the printed `NAME=value` lines — empty value after `=` means unavailable; the preceding diagnostic distinguishes absence from resolver refusal or failure, with stderr preserved.
 
 - **`agents` pipeline**: exclude all `oss:*` agents (requires `oss` plugin) if `$OSS_AVAILABLE` empty; exclude `research:*` agents (requires `research` plugin) if `$RESEARCH_AVAILABLE` empty. Log: "<plugin> plugin not installed — skipping <agent> calibration" per excluded agent (same wording as `modes/agents.md`)
-- **`skills` pipeline**: exclude `/oss:review` (requires `oss` plugin) always (requires live GitHub PR — not calibratable with synthetic input; see `modes/skills.md`); exclude `/codemap-py:*` skills (requires `codemap-py` plugin) if `$CODEMAP_AVAILABLE` empty; exclude `/research:*` skills (requires `research` plugin) if `$RESEARCH_AVAILABLE` empty; exclude `/develop:*` skills (requires `develop` plugin) if `$DEVELOP_AVAILABLE` empty. Log skip message per excluded skill.
+- **`skills` pipeline**: exclude `/oss:review` (requires `oss` plugin) always (requires live GitHub PR — not calibratable with synthetic input; see `modes/skills.md`); exclude `/codemap-py:*` skills (requires `codemap-py` plugin) if `$CODEMAP_AVAILABLE` empty; exclude `/research:*` skills (requires `research` plugin) if `$RESEARCH_AVAILABLE` empty; exclude `/develop:*` skills (requires `develop` plugin) if `$DEVELOP_AVAILABLE` empty. Exclude `/bridge:*`, `/colab-session:*` and `/jobs-runner:*` skills (each requires the plugin of that name) if `$BRIDGE_AVAILABLE`, `$COLAB_AVAILABLE` or `$JOBS_AVAILABLE` is empty. Log skip message per excluded skill.
 
 Fallback role descriptions for cross-plugin agents (if ever substituted with `general-purpose`): load them, apply matching fallback description (file missing: skip — role descriptions unavailable):
 

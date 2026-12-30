@@ -22,7 +22,7 @@ from codemap_py._process import run_text
 # binding here would not see.
 from . import native
 from .managed_block import _managed_block_body, _managed_block_status, _mutate_content, _render_managed_block
-from .native import _installed_version_lookup, _run_native
+from .native import _installed_content_hash, _installed_version_lookup, _run_native
 from .plan import _marketplace_sync_op, _plugin_sync_op, _source_write_op
 from .types import (
     _EXIT_OK,
@@ -344,7 +344,12 @@ def _unlink_source(path: Path) -> None:
         _refuse_changed_parent(path, parent_stat)
 
 
-def _apply_one(op: dict, root: Path, journal: Journal) -> None:
+def _apply_one(op: dict, root: Path, journal: Journal, written: list[dict]) -> None:
+    """Execute one source write, adding *op* to *written* as soon as its target changed.
+
+    A target that already holds the block is skipped and never added: it has no before-image, so a rollback would
+    delete it. One whose bytes then fail verification is already listed, so the rollback restores it as well.
+    """
     target_path, action = _validate_source_write(op, root)
     journal.record("applying", index=op["index"])
     if action == "noop":
@@ -356,6 +361,7 @@ def _apply_one(op: dict, root: Path, journal: Journal) -> None:
         journal.save_before_image(op["index"], original_bytes)
         original_text = original_bytes.decode("utf-8")
     _atomic_write(target_path, _mutate_content(original_text, op["new_block"], action))
+    written.append(op)
     actual_hash = _sha256_file(target_path)
     if actual_hash != op["expected_post_state"]["hash"]:
         raise IntegrationError("post_state_mismatch", "write completed but the post-write hash does not match the plan")
@@ -383,7 +389,7 @@ def _recovery_commands_source(applied: list[dict], journal: Journal) -> list[str
     commands = []
     for op in applied:
         before = journal.directory / "before" / f"{op['index']}.bak"
-        commands.append(f"cp {before} {op['path']}")
+        commands.append(f"cp {before} {op['path']}" if before.is_file() else f"remove the new file: {op['path']}")
     return commands
 
 
@@ -395,16 +401,19 @@ def _handle_failure(
     *,
     rollback: Callable[[], str],
     recovery_commands: Callable[[], list[str]],
+    not_reverted: Callable[[], list[dict]] = list,
 ) -> NoReturn:
-    """Stop, roll back any already-applied targets, and re-raise a bounded error.
+    """Stop, roll back every target the run changed, and re-raise a bounded error.
 
     Args:
         op: The op that failed.
-        applied: Ops completed before it, in execution order.
+        applied: Ops that changed something, in execution order, the failed one included when it did; a skipped target
+            is not one.
         journal: The run's journal.
         exc: The failure to re-raise.
         rollback: Undoes *applied* and returns ``"rollback-succeeded"`` or ``"rollback-failed"``.
         recovery_commands: Builds the manual recovery steps; called only when the rollback failed.
+        not_reverted: Lists the changes the rollback left in place; called after it ran.
     """
     journal.record("stopped", index=op["index"], detail={"code": exc.code, "message": str(exc)})
     if not applied:
@@ -418,10 +427,12 @@ def _handle_failure(
         "applied": [a["index"] for a in applied],
         "journal": str(journal.directory),
     }
+    if left := not_reverted():
+        detail["not_reverted"] = left
     if state == "rollback-failed":
         detail["recovery_commands"] = recovery_commands()
         raise IntegrationError("recovery_required", "rollback failed; manual recovery required", detail=detail)
-    raise IntegrationError(exc.code, f"{exc}; rolled back {len(applied)} prior target(s)", detail=detail)
+    raise IntegrationError(exc.code, f"{exc}; rolled back {len(applied)} target(s)", detail=detail)
 
 
 def apply_plan(plan: dict, approve: str, plugin_root: Path, journal_dir: Path | None = None) -> dict:
@@ -448,22 +459,21 @@ def apply_plan(plan: dict, approve: str, plugin_root: Path, journal_dir: Path | 
     ops = [op for op in plan["ops"] if op["kind"] == "source_write"]
     journal = Journal(journal_dir or _report_dir(root))
     journal.record("approved", detail={"op_id": plan["op_id"]})
-    applied: list[dict] = []
+    written: list[dict] = []
     for op in ops:
         try:
-            _apply_one(op, root, journal)
-        except IntegrationError as exc:
+            _apply_one(op, root, journal, written)
+        except (IntegrationError, OSError, UnicodeError) as exc:
             _handle_failure(
                 op,
-                applied,
+                written,
                 journal,
-                exc,
-                rollback=lambda: _rollback_source_writes(applied, root, journal),
-                recovery_commands=lambda: _recovery_commands_source(applied, journal),
+                exc if isinstance(exc, IntegrationError) else IntegrationError("filesystem_error", str(exc)),
+                rollback=lambda: _rollback_source_writes(written, root, journal),
+                recovery_commands=lambda: _recovery_commands_source(written, journal),
             )
-        applied.append(op)
     journal.record("complete")
-    return {"state": "complete", "applied": [op["index"] for op in applied], "journal": str(journal.directory)}
+    return {"state": "complete", "applied": [op["index"] for op in ops], "journal": str(journal.directory)}
 
 
 def cmd_apply(ns: argparse.Namespace, plugin_root: Path) -> int:
@@ -493,6 +503,11 @@ def _validate_runtime_sync(op: dict, source: str, root: Path) -> None:
     installed_state = native._native_json_probe([cli, "plugin", "list", "--json"])
     current = _installed_version_lookup(op["runtime"])(op["consumer"], installed_state)
     _refuse_if(current != op["before_hash"], "drift", "installed state changed since the plan was made")
+    _refuse_if(
+        _installed_content_hash(op["runtime"], op["consumer"], installed_state) != op.get("before_content"),
+        "drift",
+        "installed files changed since the plan was made, at the same version; make a new plan",
+    )
     expected = _plugin_sync_op(op["index"], runtime, op["consumer"], installed_state)
     _refuse_if(op["argv"] != expected["argv"], "plan_mismatch", "runtime argv does not match the planner")
 
@@ -504,28 +519,55 @@ def _verify_plugin_installed(op: dict) -> None:
         raise IntegrationError("post_state_mismatch", f"{op['consumer']} is not enabled after sync")
 
 
-def _sync_one(op: dict, journal: Journal, source: str, root: Path) -> None:
+def _sync_one(op: dict, journal: Journal, source: str, root: Path, applied: list[dict]) -> None:
+    """Run one native install or refresh, adding *op* to *applied* once its commands succeeded."""
     _validate_runtime_sync(op, source, root)
     journal.record("applying", index=op["index"])
     for argv in op["argv"]:
         native._run_native_required(argv)
+    applied.append(op)
     if op["role"] == "plugin":
         _verify_plugin_installed(op)
     journal.record("verified", index=op["index"])
 
 
+def _installed_now(op: dict) -> str | None:
+    """Return the version of the op's plugin that is installed and enabled right now."""
+    installed_state = native._native_json_probe([_cli_for(op["runtime"]), "plugin", "list", "--json"])
+    return _installed_version_lookup(op["runtime"])(op["consumer"], installed_state)
+
+
+def _left_after_rollback(applied: list[dict]) -> list[dict]:
+    """List what a sync rollback leaves in place: marketplace refreshes, and plugins installed for the first time."""
+    return [
+        {"index": op["index"], "consumer": op["consumer"], "kind": op["rollback"]["kind"]}
+        for op in applied
+        if op["role"] == "marketplace"
+        or (op["rollback"]["kind"] == "remove_first_install" and _installed_now(op) is not None)
+    ]
+
+
 def _rollback_runtime_sync(applied: list[dict], journal: Journal) -> str:
+    """Reinstall the previous plugins; a first install that is still present means the rollback failed.
+
+    The engine never uninstalls a plugin itself. A marketplace refresh is exempt: the approved plan states that it is
+    not rolled back.
+    """
     del journal  # native rollback has no before-image to restore from; kept for signature symmetry
+    # A reinstall fetches what the marketplace holds now, so exit code 0 does not prove the old version is back.
     ok = True
     for op in reversed(applied):
-        if op["role"] != "plugin" or op["rollback"]["kind"] != "reinstall_previous":
-            continue  # marketplace refreshes and first-installs are not reverted automatically
+        if op["role"] != "plugin":
+            continue
+        if op["rollback"]["kind"] != "reinstall_previous":
+            ok = ok and _installed_now(op) is None
+            continue
         cli = _cli_for(op["runtime"])
         verb = "install" if cli == "claude" else "add"
         argv = [cli, "plugin", verb, f"{op['consumer']}@{MARKETPLACE_NAME}"]
         try:
             completed = _run_native(argv)
-            ok = ok and completed.returncode == 0
+            ok = ok and completed.returncode == 0 and _installed_now(op) == op["before_hash"]
         except IntegrationError:
             ok = False
     return "rollback-succeeded" if ok else "rollback-failed"
@@ -533,7 +575,10 @@ def _rollback_runtime_sync(applied: list[dict], journal: Journal) -> str:
 
 def _recovery_commands_sync(applied: list[dict]) -> list[str]:
     return [
-        f"manually verify/reinstall: {op['consumer'] or 'marketplace'} ({op['rollback']['kind']})" for op in applied
+        f"manually remove, this run installed it: {op['consumer']} ({op['runtime']})"
+        if op["rollback"]["kind"] == "remove_first_install"
+        else f"manually verify/reinstall: {op['consumer'] or 'marketplace'} ({op['rollback']['kind']})"
+        for op in applied
     ]
 
 
@@ -565,7 +610,7 @@ def sync_plan(plan: dict, approve: str, source: str, plugin_root: Path, journal_
     applied: list[dict] = []
     for op in ops:
         try:
-            _sync_one(op, journal, source, root)
+            _sync_one(op, journal, source, root, applied)
         except IntegrationError as exc:
             _handle_failure(
                 op,
@@ -574,8 +619,8 @@ def sync_plan(plan: dict, approve: str, source: str, plugin_root: Path, journal_
                 exc,
                 rollback=lambda: _rollback_runtime_sync(applied, journal),
                 recovery_commands=lambda: _recovery_commands_sync(applied),
+                not_reverted=lambda: _left_after_rollback(applied),
             )
-        applied.append(op)
     journal.record("complete")
     return {"state": "complete", "applied": [op["index"] for op in applied], "journal": str(journal.directory)}
 

@@ -82,13 +82,13 @@ class TestModuleMode:
     ) -> None:
         """A top-level module rename lands beside the source, never at ``.newtop.py`` or ``srcnewtop.py``.
 
-        A tracked source file is renamed through the ``git mv`` block for flat, ``src`` and nested-``src`` layouts; the
+        A tracked source file is renamed through the move block for flat, ``src`` and nested-``src`` layouts; the
         destination must keep the source directory, which the dotted-ref to path conversion previously dropped.
         """
         (git_repo / old_file).parent.mkdir(parents=True, exist_ok=True)
         (git_repo / old_file).write_text("X = 1\n", encoding="utf-8")
         subprocess.run(["git", "add", old_file], cwd=git_repo, check=True, timeout=30)
-        block = _bash_block_containing(_MODES_DIR / "module.md", 'git mv -- "$old_file_path"')
+        block = _bash_block_containing(_MODES_DIR / "module.md", 'rename_move.py" move')
 
         result = run_block(
             block, {"old-file-path": old_file, "rename-NEW_REF": new_module, "rename-OLD_MODULE_PATH": old_module}
@@ -101,8 +101,7 @@ class TestModuleMode:
     def test_package_init_target_stops_with_git_mv_hint(self, tmp_path: Path, git_repo: Path, run_block) -> None:
         """A module that indexes to a package ``__init__.py`` stops with a ``git mv`` hint built from both dotted refs.
 
-        The new path is read from the ``NEW_REF`` sentinel with ``IFS= read -r`` (it used to be a ``$(cat …)`` capture)
-        and both dotted refs become slash paths through parameter expansion.
+        The new dotted ref is read from the ``NEW_REF`` sentinel and both dotted refs are shown as slash paths.
         """
         (git_repo / "src" / "pkg" / "sub").mkdir(parents=True)
         (git_repo / "src" / "pkg" / "sub" / "__init__.py").write_text("", encoding="utf-8")
@@ -110,7 +109,7 @@ class TestModuleMode:
         index.write_text(
             json.dumps({"modules": [{"name": "pkg.sub", "path": "src/pkg/sub/__init__.py"}]}), encoding="utf-8"
         )
-        block = _bash_block_containing(_MODES_DIR / "module.md", "*/__init__.py|__init__.py)")
+        block = _bash_block_containing(_MODES_DIR / "module.md", 'rename_move.py" check')
 
         result = run_block(
             block,
@@ -119,3 +118,51 @@ class TestModuleMode:
 
         assert result.returncode == 1
         assert "use 'git mv pkg/sub pkg/renamed' directly" in result.stderr
+
+    @pytest.mark.parametrize(
+        ("new_module", "existing", "message"),
+        [
+            pytest.param("pkg.taken", "pkg/taken.py", "already exists", id="target-exists"),
+            pytest.param("missing.new", None, "directory missing", id="no-parent"),
+        ],
+    )
+    def test_refused_target_leaves_source_in_place(
+        self, git_repo: Path, run_block, new_module: str, existing: str | None, message: str
+    ) -> None:
+        """A destination that exists or has no package directory stops the move with the source untouched."""
+        (git_repo / "pkg").mkdir()
+        (git_repo / "pkg" / "old.py").write_text("X = 1\n", encoding="utf-8")
+        if existing:
+            (git_repo / existing).write_text("Y = 2\n", encoding="utf-8")
+        subprocess.run(["git", "add", "pkg"], cwd=git_repo, check=True, timeout=30)
+        block = _bash_block_containing(_MODES_DIR / "module.md", 'rename_move.py" move')
+
+        result = run_block(
+            block, {"old-file-path": "pkg/old.py", "rename-NEW_REF": new_module, "rename-OLD_MODULE_PATH": "pkg.old"}
+        )
+
+        assert result.returncode == 1
+        assert message in result.stderr
+        assert (git_repo / "pkg" / "old.py").is_file()
+
+    @pytest.mark.parametrize(
+        ("tracked", "code", "stream", "message"),
+        [
+            pytest.param(True, 0, "stdout", "pkg/old.py", id="tracked-prints-status"),
+            pytest.param(False, 1, "stderr", "Untracked source", id="untracked-stops"),
+        ],
+    )
+    def test_source_check_requires_tracked_file(
+        self, git_repo: Path, run_block, tracked: bool, code: int, stream: str, message: str
+    ) -> None:
+        """The check passes a tracked source and stops before edits on an untracked one."""
+        (git_repo / "pkg").mkdir()
+        (git_repo / "pkg" / "old.py").write_text("X = 1\n", encoding="utf-8")
+        if tracked:
+            subprocess.run(["git", "add", "pkg"], cwd=git_repo, check=True, timeout=30)
+        block = _bash_block_containing(_MODES_DIR / "module.md", 'rename_move.py" check')
+
+        result = run_block(block, {"rename-NEW_REF": "pkg.new", "rename-OLD_MODULE_PATH": "pkg.old"})
+
+        assert result.returncode == code, result.stderr
+        assert message in getattr(result, stream)

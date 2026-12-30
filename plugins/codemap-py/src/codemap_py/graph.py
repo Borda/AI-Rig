@@ -58,6 +58,7 @@ from codemap_py.scanner import (
 from codemap_py.scanner.discovery import fingerprint_file_hashes
 from codemap_py.scanner.test_tooling import _conftest_depth
 from codemap_py.schema import SCAN_VERSION
+from codemap_py.star_scope import StarScope
 from codemap_py.telemetry import CliInvocation
 
 #: Accepted labels for what triggered an index refresh; any other value is recorded as direct_cli.
@@ -707,8 +708,8 @@ def _resolve_import_submodule_edges(modules: list[dict]) -> None:
 def _resolve_import_edges(modules: list[dict], root: Path) -> None:
     """Complete every module's ``direct_imports`` with the edges that plain name matching cannot see, in-place.
 
-    The three passes run in this order because each reads stored raw fields, never another pass's output, so a full and
-    an incremental scan reach the same result.
+    The first three passes read stored raw fields, never another pass's output. The star-import pass runs last because
+    it also needs the sibling names they add. A full and an incremental scan therefore reach the same result.
 
     Args:
         modules: parsed module entries, mutated in place.
@@ -717,6 +718,20 @@ def _resolve_import_edges(modules: list[dict], root: Path) -> None:
     _resolve_import_submodule_edges(modules)
     _resolve_script_dir_edges(modules, root)
     _resolve_root_qualified_edges(modules)
+    _resolve_star_submodule_edges(modules)
+
+
+def _resolve_star_submodule_edges(modules: list[dict]) -> None:
+    """Add an edge to every submodule that a ``from package import *`` binds, in-place.
+
+    ``__all__`` may name a submodule, and a package that runs ``from . import rules`` exposes ``rules`` as well. The
+    importing file then uses that submodule without spelling its dotted name anywhere.
+    """
+    scope = StarScope.build(modules)
+    for module in modules:
+        if module.get("status") == "ok" and module.get("star_imports"):
+            exposed = (scope.exposed_submodules(base) for base in scope.providers(module["name"]))
+            _add_import_edges(module, set().union(*exposed))
 
 
 def _sibling_module_name(directory: str, dotted: str, name_by_path: dict[str, str]) -> str | None:

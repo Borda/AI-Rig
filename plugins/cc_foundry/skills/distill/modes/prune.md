@@ -48,7 +48,7 @@ Spawn one `Agent(subagent_type="general-purpose", model="sonnet", name="prune-an
 
 ```text
 Read MEMORY.md at <absolute-path> as the index (scope: <current|other>), then Glob *.md in its directory excluding MEMORY.md and Read every memory file's frontmatter and full body, including unlinked files. Evaluate file bodies, not index summaries; report missing files, malformed frontmatter, ambiguous links and legacy inline index facts separately for manual review, never as Drop/Trim proposals.
-Scope current only: also read CLAUDE.md and .claude/CLAUDE.md in the current working directory (limit=40 each, whichever exist) to identify overlap — anything already there need not live in memory. Scope other: skip CLAUDE.md; that project's CLAUDE.md is not this one, so never cite duplication.
+Scope current only: also read CLAUDE.md and .claude/CLAUDE.md in the current working directory (whole files, whichever exist) to identify overlap — anything already there need not live in memory. Scope other: skip CLAUDE.md; that project's CLAUDE.md is not this one, so never cite duplication.
 Evaluate every memory file using these criteria:
   Drop: stale/no-longer-accurate, fully duplicated in CLAUDE.md (scope current only), resolved one-time issues
   Trim: accurate but contains rationale/history no longer needed day-to-day; keep operational facts only

@@ -388,9 +388,33 @@ def _load(journal_dir: Path, root: Path) -> Journal:
     return journal
 
 
+def _recorded_root(directory: Path) -> str | None:
+    """Return the project root a journal at *directory* was opened for, or ``None`` when it names none.
+
+    A missing, linked or unreadable journal answers ``None``, so the caller keeps that path and the normal checks refuse
+    it.
+    """
+    try:
+        if not _private_directory(directory, False):
+            return None
+        first = (directory / _JOURNAL_FILE).read_text(encoding="utf-8").split("\n", 1)[0]
+        return str(json.loads(first)["root"])
+    except (OSError, ValueError, KeyError, TypeError, Refused):
+        return None
+
+
 def journal_directory(root: Path, runtime: str) -> Path:
-    """Return the session-scoped journal directory path (it may not exist yet)."""
-    return temp_base() / f"{_JOURNAL_PREFIX}{session_key(root, runtime)}"
+    """Return the session-scoped journal directory path (it may not exist yet).
+
+    The name is the session key alone unless another project with the same folder name already holds it; that project's
+    journal stays untouched and this root gets the name plus a digest of its own path.
+    """
+    shared = temp_base() / f"{_JOURNAL_PREFIX}{session_key(root, runtime)}"
+    digest = hashlib.sha256(str(root).encode("utf-8", "surrogateescape")).hexdigest()[:8]
+    own = shared.with_name(f"{shared.name}-{digest}")
+    if _recorded_root(own) == str(root) or _recorded_root(shared) not in (None, str(root)):
+        return own
+    return shared
 
 
 def open_journal(root: Path, runtime: str, create: bool) -> Journal | None:

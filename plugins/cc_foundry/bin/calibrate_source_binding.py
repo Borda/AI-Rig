@@ -19,8 +19,9 @@ Scope: This helper verifies the file belongs to a plugin of this checkout and bi
 * a binding preamble names the verified paths, for any lookup written in another form.
 
 This covers Foundry's ``load_mode.py``, ``resolve_skill_subdir.py`` and ``load_shared_doc.py``, Develop's
-``dev_shared_resolve.py`` and ``dev_load_shared.py``, and Research's ``resolve_shared.py``. Optional provider lookups
-retain their normal resolution.
+``dev_shared_resolve.py`` and ``dev_load_shared.py``, and Research's ``resolve_shared.py`` and
+``load-agent-reference.py``, and every plugin's ``render_plugin_root.py``. Optional
+provider lookups retain their normal resolution.
 
 A file with neither the token nor a lookup runs the same from any root: it is emitted verbatim, unverified.
 Otherwise every verification below is required (any miss is exit 1 with nothing on stdout):
@@ -58,6 +59,7 @@ if _BIN_DIR not in sys.path:
 
 from render_plugin_root import (  # noqa: E402
     _LOADER_COMMAND,
+    _RENDER_COMMAND,
     _SUBDIR,
     BOOTSTRAP_ROOT,
     BindingError,
@@ -162,6 +164,8 @@ def bind(path: Path, checkout: Path) -> SourceBinding:
             shared[subdir] = _shared_dir(root, subdir)
     root_lookup = name in _ROOT_LOOKUP.findall(text)
     loaders = tuple(dict.fromkeys(match[name] for match in _LOADER_COMMAND.finditer(text) if match.lastgroup == name))
+    if _RENDER_COMMAND.search(text):
+        loaders += ("render_plugin_root",)
     return SourceBinding(name, root, shared, root_lookup, BOOTSTRAP_ROOT in text, loaders)
 
 

@@ -200,6 +200,11 @@ _REDUCERS: dict[str, tuple[str, str]] = {
         "a rejected top-level alias path may hide a caller of this symbol; ",
         "see symbol_alias_limitations for the alias and reason, then verify that path with grep.",
     ),
+    "receiver_unbound": (
+        "a call to a method of this name uses a parameter whose annotated class its file never imports, so it may be a "
+        "caller missing here; ",
+        "search for calls to the method name and check the annotation of each receiver.",
+    ),
 }
 
 #: Remedy for ``symbol_alias_ambiguous`` when the compact block carries only a bounded sample of the alias records.
@@ -703,6 +708,18 @@ def _compact_alias_limitations(records: list[dict[str, str]]) -> dict[str, objec
     return payload
 
 
+def _has_unbound_receiver(index: dict, query_target: str | None) -> bool:
+    """Whether some call could reach *query_target* through a class name its file never binds.
+
+    Examples:
+        >>> idx = {"modules": [{"unbound_receivers": [{"caller": "close_year", "target": "books::Ledger.close"}]}]}
+        >>> _has_unbound_receiver(idx, "books::Ledger.close"), _has_unbound_receiver(idx, "books::Ledger.post")
+        (True, False)
+    """
+    records = (r for m in index.get("modules", []) for r in m.get("unbound_receivers") or [])
+    return query_target is not None and any(record.get("target") == query_target for record in records)
+
+
 def _cmd_coverage(
     index: dict,
     *,
@@ -761,6 +778,8 @@ def _cmd_coverage(
     # The alias veto leads (it names this symbol's own blind spot); the reducers behind it keep their remedies.
     if resolved_command in {"fn-blast", "fn-central", "fn-rdeps"} and alias_limitations:
         reasons = ["symbol_alias_ambiguous", *reasons]
+    if resolved_command in {"fn-blast", "fn-rdeps"} and _has_unbound_receiver(index, query_target):
+        reasons.append("receiver_unbound")
     if unresolved_fixtures:
         reasons.append("unresolved_fixtures")
     complete, reason = _first_veto(reasons)

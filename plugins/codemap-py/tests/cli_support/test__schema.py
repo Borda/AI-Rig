@@ -69,11 +69,11 @@ class TestScanVersion:
     """The persisted schema generation changes only on purpose."""
 
     def test_generation_is_pinned(self) -> None:
-        """Relative persisted coordinates and source fingerprints require a new generation.
+        """Star-import targets and unbound receivers require a new generation.
 
         A deliberate pin: changing the schema version must update this test together with the index-staleness logic.
         """
-        assert SCAN_VERSION == 16
+        assert SCAN_VERSION == 17
 
 
 class TestPerFeatureVersionConstants:

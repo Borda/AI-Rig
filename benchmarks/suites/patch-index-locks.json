@@ -5,42 +5,42 @@
     "PT-01": {
       "baseline_commit": "8e805f9268043c9aa8f0d70800be537b56a93c19",
       "module_count": 646,
-      "raw_sha256_at_canonical_root": "1ce0cffa425c8c365a64524b4c56b6672386c2d1c2c710db94ff910b0c4b4df7",
-      "scan_version": 16,
-      "scanned_at": "2026-11-16T00:00:00+00:00",
-      "semantic_sha256": "8199218158333533a18470478be46b018e34fb1955d63d297aa4ad77ff4c137c"
+      "raw_sha256_at_canonical_root": "d3fdf1839792da1ec300b1ddc61a08d482b2b372288ad69ce74c5064b7cf556b",
+      "scan_version": 17,
+      "scanned_at": "2026-12-30T00:00:00+00:00",
+      "semantic_sha256": "807a568b1b2dc531f8192bffd37aca9c273c0e48eebf5dcb5c3da96c2876c398"
     },
     "PT-02": {
       "baseline_commit": "aa0ee0d18d49c6b26f18d34a3473f177adefc262",
       "module_count": 646,
-      "raw_sha256_at_canonical_root": "c00c292afdb09a38b93391ea3bd51eba635f381ea001b10e7790d1d266045a0e",
-      "scan_version": 16,
-      "scanned_at": "2026-11-16T00:00:00+00:00",
-      "semantic_sha256": "de6df438678dd53f574d40152780c1d562f0415053f9c6f08420bf6eb00a1b1a"
+      "raw_sha256_at_canonical_root": "1f0e55101fdc978dcdb86e8440d1c7981cd96337614a1b116408d3adc00c3d4c",
+      "scan_version": 17,
+      "scanned_at": "2026-12-30T00:00:00+00:00",
+      "semantic_sha256": "3649141beeeed3e015218f06667c042b50ce8c3fb0e47d5ab564a142804959c3"
     },
     "PT-03": {
       "baseline_commit": "9df1910f0833100478886bef0a08b450ff2d0c14",
       "module_count": 646,
-      "raw_sha256_at_canonical_root": "570e4b66b2bce04c2b28fbc405d2aed3ebf7c1239eb263cb4fd6ca6767cb147e",
-      "scan_version": 16,
-      "scanned_at": "2026-11-16T00:00:00+00:00",
-      "semantic_sha256": "a009b36f1565836487f019faad9c809255d3412be57ddddae06317c34b7c2b70"
+      "raw_sha256_at_canonical_root": "ca3fc208c0c6fa632ff08e4d36ce06ae80be3fbfa0fd916606463ae1b0e51c94",
+      "scan_version": 17,
+      "scanned_at": "2026-12-30T00:00:00+00:00",
+      "semantic_sha256": "0769b55f0cae2d7231c250b67f24492752ae6ed340b3fe2dffc57062bb3ab506"
     },
     "PT-04": {
       "baseline_commit": "3876cc525d2678463199407ca48230d3eba09461",
       "module_count": 644,
-      "raw_sha256_at_canonical_root": "fd5ae1a4f0c0f88e1c3075be5ef5fa3e5cc35e5c43db5ac3505b34059be9facd",
-      "scan_version": 16,
-      "scanned_at": "2026-11-16T00:00:00+00:00",
-      "semantic_sha256": "877759128862caf4873cff967b1f8c7b541355cb639ffd2a48e327b58b5e6815"
+      "raw_sha256_at_canonical_root": "741b25e9ea57a811fac95c898b8ebfc0b9c6c9ee1a6ef86668c1ae0c11d09f25",
+      "scan_version": 17,
+      "scanned_at": "2026-12-30T00:00:00+00:00",
+      "semantic_sha256": "6655a511993a56fcbd362e82b616421535e72ba25965ca1d4585d7aaac134fab"
     },
     "PT-05": {
       "baseline_commit": "b15d394f2a9d36ccefba08328ac8dc2bd13e49b2",
       "module_count": 643,
-      "raw_sha256_at_canonical_root": "40de11eeddb28a4bf5cea4c7fd5697a533c9b37d40dc8a4e11cb3f299040b37e",
-      "scan_version": 16,
-      "scanned_at": "2026-11-16T00:00:00+00:00",
-      "semantic_sha256": "b05c60899be7f7822714b697e1fdc57081fe48f1fde37f147d64f830ba729868"
+      "raw_sha256_at_canonical_root": "43478cde4df8d2587cf31e37850d575f5177e8430f2ee69900e86befeac3d7da",
+      "scan_version": 17,
+      "scanned_at": "2026-12-30T00:00:00+00:00",
+      "semantic_sha256": "b4cc52927f96edaa327bb5c63e78ba8529a67b71844499eee883da26c15abec0"
     }
   }
 }

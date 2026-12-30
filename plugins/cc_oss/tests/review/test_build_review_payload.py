@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -362,6 +363,18 @@ def test_unusable_draft_writes_no_payload(tmp_path: Path, draft: str, message: s
     assert result.returncode == 1
     assert message in result.stderr
     assert not out.exists()
+
+
+def test_refusal_stays_utf8_on_legacy_code_page(tmp_path: Path) -> None:
+    """The reason reaches its reader as UTF-8 where a pipe would take a code page, as on Windows."""
+    reply = tmp_path / "reply.md"
+    reply.write_text("## Confidence\n", encoding="utf-8")
+    command = [sys.executable, str(_SCRIPT), "--reply", str(reply), "--head", _HEAD, "--reviewed", _HEAD]
+    command += ["--out", str(tmp_path / "review.json")]
+
+    result = subprocess.run(command, capture_output=True, check=False, env={**os.environ, "PYTHONIOENCODING": "cp1252"})
+
+    assert "BLOCKED — review payload not built" in result.stderr.decode("utf-8")
 
 
 _GH = """#!/usr/bin/env bash

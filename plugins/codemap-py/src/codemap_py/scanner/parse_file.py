@@ -17,6 +17,7 @@ from .imports import (
     extract_dynamic_references,
     extract_imports,
     extract_module_exports,
+    type_checking_imports,
 )
 from .mocks import extract_mock_patches
 from .receivers import extract_receiver_facts
@@ -63,7 +64,13 @@ def _dynamic_fields(
 
 
 def _receiver_fields(
-    tree: ast.Module, filepath: Path, rel_path: Path, name: str, name_map: dict[str, str], module_map: dict[str, str]
+    tree: ast.Module,
+    filepath: Path,
+    rel_path: Path,
+    name: str,
+    name_map: dict[str, str],
+    module_map: dict[str, str],
+    has_star: bool,
 ) -> dict:
     """Return the additive ``typed_calls`` and ``class_bases`` fields, each only when non-empty.
 
@@ -73,7 +80,10 @@ def _receiver_fields(
     if filepath.suffix == ".pyi":
         return {}
     try:
-        facts = extract_receiver_facts(tree, name, name_map, module_map)
+        package = name if filepath.name == "__init__.py" else name.rpartition(".")[0]
+        facts = extract_receiver_facts(
+            tree, name, name_map, module_map, type_names=type_checking_imports(tree, package), has_star=has_star
+        )
     except Exception as exc:
         # Same isolation as the dynamic reference pass: a resolver defect must not degrade the module.
         print(f"[codemap] ⚠ receiver inference pass failed for {rel_path}: {exc}", file=sys.stderr)
@@ -169,7 +179,9 @@ def _parse_file(filepath: Path, root: Path, src_root: Path) -> dict:
             entry["dynamic_imports"] = dynamic_imports
         if dynamic_refs:
             entry["dynamic_refs"] = dynamic_refs
-        entry.update(_receiver_fields(tree, filepath, rel_path, name, nm, mm))
+        if star_imports:
+            entry["star_imports"] = star_imports
+        entry.update(_receiver_fields(tree, filepath, rel_path, name, nm, mm, bool(star_imports)))
         if is_test:
             entry["mock_patches"] = extract_mock_patches(tree, rel_path)
         return entry

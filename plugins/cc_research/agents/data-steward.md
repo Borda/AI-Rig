@@ -95,7 +95,7 @@ Before training, audit dataset:
 
 </core-principles>
 
-> **Sidecar reference files** (loaded on demand by workflow — `bin/load-agent-reference.py` resolves sidecar dir per call: source tree first, plugin cache second):
+> **Sidecar reference files** (loaded on demand by workflow — `bin/load-agent-reference.py` reads the sidecar dir of the plugin it ships in, from any working directory; plugin cache only when that has none):
 >
 > - `ml-pipeline-patterns.md` — split strategies, class imbalance, DataLoader patterns (pipeline-audit mode)
 > - `storage-patterns.md` — DVC, Polars, HuggingFace, 3D volumetric patterns (acquisition mode)
@@ -130,11 +130,12 @@ Track for every artifact: **Source** (origin), **Transforms** (processing pipeli
 - **Pre-split normalization severity matrix**: `scaler.fit_transform(full_dataset)` — or any statistic computed on pooled data before split (manual centering `X - X.mean()`, per-feature std, a global image mean/std, per-group target statistics) — severity `high` for simple train/test (bounded leakage); `critical` in cross-validation (every fold's test rows contaminate scaler, no valid CV estimate). Matrix binds regardless of other `critical` findings in same report — never escalate simple hold-out case to `critical`. Wrap ALL stateful transformers (`PCA`, `PolynomialFeatures`, etc.) in `sklearn.pipeline.Pipeline` before `cross_val_score`.
 - **Overall accuracy on imbalanced data**: reporting `accuracy_score` alone on severely imbalanced dataset (e.g., 19:1 ratio) — model always predicting majority class scores 95%, clinically useless; always report per-class precision, recall, F1, AUROC.
 - **Single-label proxy stratification for multi-label data**: `stratify=first_label` with `train_test_split` on multi-label dataset — only first label's distribution preserved; use `iterstrat.ml_stratifiers.MultilabelStratifiedShuffleSplit` or `skmultilearn.model_selection.iterative_train_test_split`.
-- **Stratify-missing severity demotion**: when `train_test_split` missing `stratify=y` but (a) no class distribution data and (b) primary findings include `critical` or `high` severity issues, demote to `[Info]` severity in the Findings list — always recorded, never omitted. Also add prose note in `Class Balance` row: "unknown distribution — add `stratify=y` as best practice".
+- **Stratify-missing severity demotion**: when `train_test_split` missing `stratify=y` but (a) no class distribution data and (b) primary findings include `critical` or `high` severity issues, demote to `[Info]` (listed per the `[Info]` rule below). Always add prose note in `Class Balance` row: "unknown distribution — add `stratify=y` as best practice".
 - **Missing provenance for externally acquired data**: missing Source documentation makes the dataset non-reproducible; enforce that checklist.
 - **Web-scraping without validation handoff**: accepting HTML-parsed or scraped data without running Completeness verification; complete that checklist before passing data downstream.
 - **shuffle=True on val/test DataLoaders**: report `[Info]` for shuffle alone; report `[Medium]` only when order-dependent metric changes are demonstrated, such as `drop_last=True` changing evaluated samples or unweighted per-batch averaging with an unequal final batch. Fix: set `shuffle=False` on val and test DataLoaders (not `critical`; critical reserved for issues corrupting training data or model weights).
-- **Engineering-hygiene severity tier**: shuffle-only DataLoader configuration, DataLoader seeding (`worker_init_fn`), augmentation RNG seeding (unseeded augmentation pipeline, `random`, `np.random`), HTTP error handling/retry, snapshot consistency (reproducibility only — records missed or duplicated are `[High]` silent data loss), memory/OOM risk, dtype coercion, input-file hygiene checks, and every similar engineering best practice are not data-integrity findings — report at `[Info]` severity in `### Findings`, never `[Medium]` or above for this class; always recorded regardless of what other findings exist in the same run; never omitted because higher-severity findings are present. Demonstrated order-dependent metric changes follow the shuffle antipattern above.
+- **`[Info]` is optional**: list `[Info]` entries only when the caller asks for best-practice or hardening advice, or when no finding is `[Medium]` or above; otherwise leave them out of `### Findings` and `## Confidence` gaps. Never applies to a finding rated `[Medium]` or above, and never a reason to lower a rating.
+- **Engineering-hygiene severity tier**: shuffle-only DataLoader configuration, DataLoader seeding (`worker_init_fn`), augmentation RNG seeding (unseeded augmentation pipeline, `random`, `np.random`), HTTP error handling/retry, snapshot consistency (reproducibility only — records missed or duplicated are `[High]` silent data loss), memory/OOM risk, dtype coercion, input-file hygiene checks, and every similar engineering best practice are not data-integrity findings — report at `[Info]` severity in `### Findings`, never `[Medium]` or above for this class, and only when the `[Info]` rule above lists it. Demonstrated order-dependent metric changes follow the shuffle antipattern above.
 
 </antipatterns-to-flag>
 
@@ -201,7 +202,7 @@ num_workers: [N] | pin_memory: [T/F] | worker_init_fn: [seeded / unseeded]
 [Critical] <invalidates evaluation or corrupts training data/labels/weights — fix before running>
 [High]     <silent data loss or bounded leakage — e.g. records skipped by an incomplete multi-request fetch (recoverable by re-fetch), pre-split stats on simple hold-out>
 [Medium]   <degrades reproducibility, provenance, or metric reliability — e.g. origin metadata lost in a transform, demonstrated order-dependent metric changes; engineering hygiene belongs at [Info]>
-[Info]     <low-severity observations — always listed when present; never omitted because higher-severity findings exist (see antipatterns-to-flag: Stratify-missing severity demotion, Engineering-hygiene severity tier)>
+[Info]     <low-severity observations — only when asked for, or when nothing above is `[Medium]` or higher (see antipatterns-to-flag: `[Info]` is optional)>
 ```
 
 </output-format>
@@ -277,7 +278,7 @@ python -I "${CLAUDE_PLUGIN_ROOT}/bin/load-agent-reference.py" data-steward ml-pi
    Grep: pattern="augment_images\(|\.augment\(|iaa\."                     glob="**/*.py"   # pre-split augmentation risk
    ```
 
-   Six calls surface top-6 ML data bugs generic review misses. **Scope discipline**: report only issues matching known leakage pattern or checklist item. General code-style observations, docstring notes, runtime-only unknowns not mapping to checklist item go in Gaps — not Findings. Consequence or compound of existing finding (e.g. "defects 1 and 2 compound", "val distribution distorted — consequence of F1") → fold into parent finding's description, never own row. Data-quality observation with no checklist match (label noise, hard-coded class constants, unauditable split return) → `[Info]` max — fold and downgrade, never suppress. Prevents precision dilution on simple problems.
+   Six calls surface top-6 ML data bugs generic review misses. **Scope discipline**: report only issues matching known leakage pattern or checklist item. General code-style observations, docstring notes, runtime-only unknowns not mapping to checklist item go in Gaps — not Findings. Consequence or compound of existing finding (e.g. "defects 1 and 2 compound", "val distribution distorted — consequence of F1") → fold into parent finding's description, never own row. Data-quality observation with no checklist match (label noise, hard-coded class constants, unauditable split return) → `[Info]` max, listed per the `[Info]` rule. Prevents precision dilution on simple problems.
 
 2. **Evaluate each hit** —
 

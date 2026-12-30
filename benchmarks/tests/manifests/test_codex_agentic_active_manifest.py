@@ -143,7 +143,7 @@ class TestManifestScope:
         assert manifest["target_source"]["commit"] == "be98784a1a03581b7051a355ae1084fd352d7cea"
         assert (
             manifest["frozen_index_contract"]["raw_sha256"]
-            == "6c2ec534abb8acb4d4fd516d67a8e65327d6f6c0109f58c0577289691cb77413"
+            == "1b8d19570b4dd3e6a0a395b47c7002782b38fc0288d8eef5f9b22bd1c4aba628"
         )
 
     def test_scope_task_ids_match_shared_methodology_suite(self, manifest: dict[str, Any]) -> None:

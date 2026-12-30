@@ -311,6 +311,10 @@
       "src": "skills/audit/templates/checks-install.md:34",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\npython -I \"$PLUGIN_ROOT/bin/check_install_state.py\" --check I3"
     },
+    "10a1364d04267d5f3771ea6d81f4b149debd20f2036f5336b70a006abc6a0038": {
+      "kind": "command",
+      "src": "skills/calibrate/SKILL.md:279"
+    },
     "111923e4831dab89b0a41452ec608a488515fb154b3ca68b496fc426104abc0b": {
       "kind": "command",
       "src": "skills/audit/templates/checks-skills-contract.md:126"
@@ -366,11 +370,6 @@
       "kind": "command",
       "src": "skills/calibrate/templates/routing-pipeline-prompt.md:16"
     },
-    "13d26916ad9a52fc678c8d238995489941ee9729c254e71dc63887ac2390c7ef": {
-      "kind": "block",
-      "src": "skills/calibrate/SKILL.md:279",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r LOCAL_MODE < \"${TMPDIR:-/tmp}/calibrate-state-${CSID}/local-mode\" 2>/dev/null || LOCAL_MODE=\"false\"\nif [ \"$LOCAL_MODE\" = \"true\" ]; then\n    [ -d \"plugins/cc_oss\" ]      && OSS_AVAILABLE=\"plugins/cc_oss\"           || OSS_AVAILABLE=\"\"\n    [ -d \"plugins/cc_research\" ] && RESEARCH_AVAILABLE=\"plugins/cc_research\" || RESEARCH_AVAILABLE=\"\"\n    [ -d \"plugins/codemap-py\" ]  && CODEMAP_AVAILABLE=\"plugins/codemap-py\"   || CODEMAP_AVAILABLE=\"\"\n    [ -d \"plugins/cc_develop\" ]  && DEVELOP_AVAILABLE=\"plugins/cc_develop\"   || DEVELOP_AVAILABLE=\"\"\nelse\n    for PLUGIN in oss research codemap-py develop; do\n        AVAILABLE=$(python -I \"$PLUGIN_ROOT/bin/resolve_plugin_root.py\" --plugin-name \"$PLUGIN\")\n        RESOLVE_STATUS=$?\n        case \"$RESOLVE_STATUS\" in\n            0) ;;\n            1) echo \"! $PLUGIN: absent (exit 1)\"; AVAILABLE=\"\";;\n            2) echo \"! $PLUGIN: security or argument failure (exit 2) \u2014 skipping\"; AVAILABLE=\"\";;\n            *) echo \"! $PLUGIN: resolver failure (exit $RESOLVE_STATUS) \u2014 skipping\"; AVAILABLE=\"\";;\n        esac\n        case \"$PLUGIN\" in\n            oss) OSS_AVAILABLE=$AVAILABLE;;\n            research) RESEARCH_AVAILABLE=$AVAILABLE;;\n            codemap-py) CODEMAP_AVAILABLE=$AVAILABLE;;\n            develop) DEVELOP_AVAILABLE=$AVAILABLE;;\n        esac\n    done\nfi\n\necho \"OSS_AVAILABLE=$OSS_AVAILABLE\"; echo \"RESEARCH_AVAILABLE=$RESEARCH_AVAILABLE\"; echo \"CODEMAP_AVAILABLE=$CODEMAP_AVAILABLE\"; echo \"DEVELOP_AVAILABLE=$DEVELOP_AVAILABLE\""
-    },
     "13d2e2eb24a9e7fac48b403949d6d531c11c2111e448721317d4421948b55871": {
       "kind": "command",
       "src": "skills/profile/SKILL.md:54"
@@ -418,10 +417,6 @@
       "kind": "block",
       "src": "skills/audit/templates/checks-skills-crossplugin.md:104",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r LOCAL_MODE < \"${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode\" 2>/dev/null || LOCAL_MODE=\"false\"\n\nif [ \"$LOCAL_MODE\" != \"true\" ]; then\n    echo \"[Check 28 Step 1] Skipped in non-local mode (no plugin source tree)\"\nelse\n    set -o pipefail\n    python -I \"$PLUGIN_ROOT/bin/plugin_layout.py\" plugins --files | awk -F'\\t' '{ print $1, $2, $3, \"owner=\" $4 }'\nfi"
-    },
-    "14bda8a5d95d9a46ace56cccdfbf834bfcba11273062c646c14f3b4b5c741dde": {
-      "kind": "command",
-      "src": "skills/calibrate/SKILL.md:279"
     },
     "1536c8826584e2eaa621ec2e9511597fd4d8026c4a253ac326695250f83bd370": {
       "kind": "block",
@@ -1277,6 +1272,10 @@
       "src": "skills/session/SKILL.md:497",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nLIMIT=40\npython -I \"$PLUGIN_ROOT/bin/session_status_evidence.py\" --limit \"$LIMIT\""
     },
+    "4376cef9741a3344d3a771bc5aa7f2210578245c6f74652a1d567f7f6dd9d316": {
+      "kind": "command",
+      "src": "skills/calibrate/SKILL.md:279"
+    },
     "43cd48d807a6a5a3259b79b91992fd772099f1dc3faff3c95e7f1c231d758ca7": {
       "kind": "command",
       "src": "skills/_shared/quality-stack.md:11"
@@ -1315,6 +1314,11 @@
     "455ae53fa5385e0656d14ff2849c5e09646ddfdbf66ee281d5b3ea413d3885b1": {
       "kind": "command",
       "src": "skills/setup/SKILL.md:557"
+    },
+    "45d0b6ea9751887995cbd76304077af5b6e7774dc52ae2187317cbb34070ed99": {
+      "kind": "command",
+      "src": "skills/calibrate/templates/pipeline-prompt.md:306",
+      "template": "[ -f \"${CLAUDE_PLUGIN_ROOT}/bin/calibrate_source_binding.py\" ] && PLUGIN_ROOT=\"${CLAUDE_PLUGIN_ROOT}\""
     },
     "4656cd29102468fd6116b1b85626852614d968ab3388d9f1e57a3683ac111fc0": {
       "kind": "command",
@@ -1372,7 +1376,7 @@
     },
     "47f9f1e56bc012016b696b46d0f18f0002a4e732dea72a553b7544bd31072bb3": {
       "kind": "command",
-      "src": "skills/calibrate/SKILL.md:399"
+      "src": "skills/calibrate/SKILL.md:405"
     },
     "484ac3210f1bc9821ee8c44b646d7ef1ae0071598be0b6dc716f762356b5debd": {
       "kind": "command",
@@ -1754,7 +1758,7 @@
     },
     "5c105320fb3d087c9126b516576888cba5ebd832cfe5a1ed854bf86fcd37c78c": {
       "kind": "block",
-      "src": "skills/calibrate/SKILL.md:448",
+      "src": "skills/calibrate/SKILL.md:454",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r LOCAL_MODE < \"${TMPDIR:-/tmp}/calibrate-state-${CSID}/local-mode\" 2>/dev/null || LOCAL_MODE=\"false\"\npython -I \"$PLUGIN_ROOT/bin/load_mode.py\" calibrate modes apply.md $([ \"$LOCAL_MODE\" = \"true\" ] && echo --local)"
     },
     "5c28acf118e974f71626fac1bc5003522ca2d5a159f5781fbd070f49a5fa9abf": {
@@ -1806,6 +1810,10 @@
     "5db201a28319ddf6446ca8d0c9206754ef343d427bd1bebe1b2eeeb789b70cad": {
       "kind": "command",
       "src": "skills/_shared/quality-stack.md:156"
+    },
+    "5dcaabde8a47bfed35b59e101073cbe7adf92987d09a36e3135cb9539e181839": {
+      "kind": "command",
+      "src": "skills/calibrate/SKILL.md:279"
     },
     "5df20218a30b1588316cbcd167a15c275c9ce1b11490769cee3c34ebadf806ab": {
       "kind": "command",
@@ -1945,7 +1953,7 @@
     },
     "647375b754103623524af310a5914299e001fe5e8c5e9b2637b597e9b5966e7b": {
       "kind": "block",
-      "src": "skills/calibrate/SKILL.md:399",
+      "src": "skills/calibrate/SKILL.md:405",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r TIMESTAMP < \"${TMPDIR:-/tmp}/calibrate-state-${CSID}/timestamp\" 2>/dev/null || TIMESTAMP=\"\"\n[ -z \"$TIMESTAMP\" ] && { echo \"! TIMESTAMP state lost \u2014 re-invoke /foundry:calibrate\"; exit 1; }\nmkdir -p .notes/logs\nif [ ! -f .notes/logs/.calibrations-legacy-migrated ]; then\n    if [ -f .claude/logs/calibrations.jsonl ] && [ ! -s .notes/logs/calibrations.jsonl ]; then\n        python -I \"$PLUGIN_ROOT/bin/append_ledger.py\" .notes/logs/calibrations.jsonl --run-root \".reports/calibrate/$TIMESTAMP\" --history-root .notes/logs --source-root .claude/logs --from .claude/logs/calibrations.jsonl && touch .notes/logs/.calibrations-legacy-migrated || exit 1\n    else\n        touch .notes/logs/.calibrations-legacy-migrated\n    fi\nfi\nRESULT_FILES=\".reports/calibrate/$TIMESTAMP/ledger-sources.txt\"\n[ -f \"$RESULT_FILES\" ] || { echo \"! Missing selected calibration results \u2014 reconcile Step 3 before logging\"; exit 1; }\nif [ ! -s \"$RESULT_FILES\" ]; then\n    echo \"! no result.jsonl files found for this calibration run\"\nfi\nRESULT_SOURCES=()\nn=1\nwhile IFS= read -r RESULT || [ -n \"$RESULT\" ]; do\n    [ -f \"$RESULT\" ] || { echo \"! Missing selected calibration result: $RESULT\"; exit 1; }\n    [ -r \"$RESULT\" ] || { echo \"! Unreadable selected calibration result: $RESULT\"; exit 1; }\n    RESULT_SOURCES[n]=$RESULT; n=$((n+1))\ndone < \"$RESULT_FILES\"\nif [ \"${#RESULT_SOURCES[@]}\" -gt 0 ]; then\n    python -I \"$PLUGIN_ROOT/bin/append_ledger.py\" .notes/logs/calibrations.jsonl --run-root \".reports/calibrate/$TIMESTAMP\" --history-root .notes/logs --from \"${RESULT_SOURCES[@]}\" || exit 1\nfi"
     },
     "64ab676cac50f67d4b7f9546d17166d5f26fd41758c27d6ac51c47d148f0bed5": {
@@ -2149,6 +2157,10 @@
       "kind": "command",
       "src": "skills/audit/templates/checks-skills-bash.md:276"
     },
+    "6e103c5aecb93931c10b4122cdd2bbaed50ddd31e198772999583ac1541769f8": {
+      "kind": "command",
+      "src": "skills/calibrate/SKILL.md:279"
+    },
     "6e528a3e913fe6fbc8d284e1bb244a480cc6dcac733416dd063df910e3f0f31d": {
       "kind": "command",
       "src": "skills/setup/SKILL.md:581"
@@ -2209,7 +2221,7 @@
     },
     "709605e39f25a4f4e7d9b00897f16af3dc305513708eb94db9f9d733e550ec17": {
       "kind": "command",
-      "src": "skills/calibrate/SKILL.md:399"
+      "src": "skills/calibrate/SKILL.md:405"
     },
     "70964ca0cf21a810cbd38effa35a26ede39b90b078ab4006d1d08be31d1dc65b": {
       "kind": "block",
@@ -2406,7 +2418,7 @@
     },
     "7a79289cd7a337cb2dc70ec33612cbc16cc8e7090eb4b49f5909c2568559ae1a": {
       "kind": "command",
-      "src": "skills/calibrate/SKILL.md:317"
+      "src": "skills/calibrate/SKILL.md:323"
     },
     "7ad6d0a7ebbcdde010e15d6df463490a490dac8adba53912e076142995c92dd9": {
       "kind": "command",
@@ -2553,7 +2565,7 @@
     },
     "8429d982575081ee55acb60d848b8949529a9a12b912bb7c2c61ec3be61234f2": {
       "kind": "command",
-      "src": "skills/calibrate/SKILL.md:325"
+      "src": "skills/calibrate/SKILL.md:331"
     },
     "847de4ad6cc4f555940322bdfd4b37f153668358c63a1f1ba90e23e201646b59": {
       "kind": "block",
@@ -2806,7 +2818,7 @@
     },
     "8e7d2b3e6d23cdd8bc70858ec65fddecb8459ec7fe66d6317fda0ec1d2322a70": {
       "kind": "block",
-      "src": "skills/calibrate/SKILL.md:325",
+      "src": "skills/calibrate/SKILL.md:331",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r _TIMESTAMP < \"${TMPDIR:-/tmp}/calibrate-state-${CSID}/timestamp\" 2>/dev/null || _TIMESTAMP=\"\"\n_RUN_DIR=\".reports/calibrate/$_TIMESTAMP\"\n_PRESERVE=\"run-dir=$_RUN_DIR, timestamp=$_TIMESTAMP\"\npython -I \"$PLUGIN_ROOT/bin/write_skill_contract.py\" --keep-file \"${TMPDIR:-/tmp}/calibrate-state-${CSID}/keep-items\" \"foundry:calibrate\" \"collect+synthesize (after pipeline fan-out)\" \"$_RUN_DIR\" \"$_PRESERVE\" \"collect pipeline results \u2192 combined report \u2192 log (Step 4) \u2192 follow-up gate (Step 3) \u2192 signals (Step 5)\""
     },
     "8efdb9f48c1f4cfffae8c65ae2da3d86bbb218ec2e7906dfc4812b430a3500fd": {
@@ -3475,7 +3487,7 @@
     },
     "b054f496784c6967fce4dc768521656d5f916b806c06f67bc615621b60a533d2": {
       "kind": "command",
-      "src": "skills/calibrate/SKILL.md:399"
+      "src": "skills/calibrate/SKILL.md:405"
     },
     "b0bd8190affad383fac0903bc7d92110670054645e0ca63997adfd27f2772bac": {
       "kind": "command",
@@ -3646,7 +3658,7 @@
     },
     "bb11f2327f7203dd7039bdc55f4265c79f8119f46013562402489a943f8b7b59": {
       "kind": "command",
-      "src": "skills/calibrate/SKILL.md:399"
+      "src": "skills/calibrate/SKILL.md:405"
     },
     "bb9e82a1437a82da5c2ad0e56784efcd8863148f44afaaacd629c394d6cbee7f": {
       "kind": "command",
@@ -3700,7 +3712,7 @@
     },
     "bcb38b27b41d3b458e45a0005dad2a6dbc2369212570ae81ed589eb0bfa0f643": {
       "kind": "command",
-      "src": "skills/calibrate/SKILL.md:399"
+      "src": "skills/calibrate/SKILL.md:405"
     },
     "bcb87fe7c6d5e5ad8188b5da7b8a5a1d10fa06c60237fe4fc12caec816d09e9f": {
       "kind": "command",
@@ -3866,7 +3878,7 @@
     },
     "c79a47e53f32247c9b3b27883f110b57422e7c9e136b1d2b345fe0ad085e8c00": {
       "kind": "command",
-      "src": "skills/calibrate/SKILL.md:399"
+      "src": "skills/calibrate/SKILL.md:405"
     },
     "c7d602cb6dd10b8795fa305d2f8b2b7ce9db6f656b999027a37665d054d9741f": {
       "kind": "command",
@@ -3927,7 +3939,7 @@
     },
     "ca8c0591db4b5c73f8fd9d9721cca16eefd3459c0f4a8e796eafafb8166e9a09": {
       "kind": "command",
-      "src": "skills/calibrate/SKILL.md:399"
+      "src": "skills/calibrate/SKILL.md:405"
     },
     "cad054646571f9964756ce9b8a90f1d13d1c3d0f47caad532c14cc177b4c31ac": {
       "kind": "command",
@@ -4014,7 +4026,7 @@
     },
     "ce64aec86c484fbc61dc112a3f9e6310f5ce641cb5ddf86319a9b59316ca20f6": {
       "kind": "block",
-      "src": "agents/doc-scribe.md:179",
+      "src": "agents/doc-scribe.md:185",
       "template": "python -I \"${CLAUDE_PLUGIN_ROOT}/bin/codemap_preflight.py\" --profile doc-scribe --module \"$TARGET_MODULE\" --fn \"$TARGET_FN\" --skip \"$SKIP_QUERIES\""
     },
     "ce6b551c7300e59a9219e647eae70dc71ed5f29083b9137aeea3f76eae82a1cf": {
@@ -4463,7 +4475,7 @@
     },
     "e68031b9184e63851d8d240897ba9ac428848c8bbdef180381e9fc365dd16b23": {
       "kind": "block",
-      "src": "skills/calibrate/SKILL.md:317",
+      "src": "skills/calibrate/SKILL.md:323",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\n_FS=$(python -I \"$PLUGIN_ROOT/bin/resolve_shared_path.py\" foundry skills/_shared 2>/dev/null || echo \"plugins/cc_foundry/skills/_shared\")\ncat \"$_FS/agent-resolution.md\""
     },
     "e68705fb5bd4f0811c76215dc3632351dfdf25bba121605ef3188fbd56d21dec": {
@@ -4568,7 +4580,7 @@
     },
     "eb85436f8384fe8483d552ab7c8ba109953d911677f510d2e71cbbcb7a27eeb9": {
       "kind": "command",
-      "src": "skills/calibrate/SKILL.md:399"
+      "src": "skills/calibrate/SKILL.md:405"
     },
     "eb9ed6ed09e65be56ef80dc1e15217144c447febae0c655830b5b7ee2286a4e9": {
       "kind": "command",
@@ -4688,7 +4700,7 @@
     },
     "f223a6366de11430db2828ec59adcc0f3129fa2a6b28b2196f7e3d21aa0252f9": {
       "kind": "command",
-      "src": "skills/calibrate/SKILL.md:399"
+      "src": "skills/calibrate/SKILL.md:405"
     },
     "f239da3a5361242dcea3c22ccb4aafd7df94852a39de2e01a3c674a72c41dbef": {
       "kind": "block",
@@ -4836,11 +4848,6 @@
       "kind": "command",
       "src": "skills/audit/SKILL.md:311"
     },
-    "f9455344bdec78ed0149fe12e45ce790b82d7cc409a5336d1cd912b5d14a9d80": {
-      "kind": "block",
-      "src": "skills/calibrate/templates/pipeline-prompt.md:306",
-      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nSOURCE_FILE='<SOURCE_FILE>'\ncase \"$SOURCE_FILE\" in *'<'*|*'>'*|\"\") echo \"! local mode: SOURCE_FILE unfilled\"; exit 1;; esac\npython -I \"$PLUGIN_ROOT/bin/calibrate_source_binding.py\" \"$SOURCE_FILE\""
-    },
     "f98a03183cb2c20cf652220fed94f013f3427dde3b91558989be55060f45bc07": {
       "kind": "command",
       "src": "skills/audit/templates/checks-setup.md:170"
@@ -4878,6 +4885,11 @@
     "fa973c59add22740cb47aabe189cdefd5652d4085e5518701a0cdad742cf8e0a": {
       "kind": "command",
       "src": "skills/calibrate/modes/routing.md:17"
+    },
+    "fbddd1a9a07cc8a7597ef653dc801dd3707aafe201c842db4e9edf5fe7533c29": {
+      "kind": "block",
+      "src": "skills/calibrate/SKILL.md:279",
+      "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r LOCAL_MODE < \"${TMPDIR:-/tmp}/calibrate-state-${CSID}/local-mode\" 2>/dev/null || LOCAL_MODE=\"false\"\nif [ \"$LOCAL_MODE\" = \"true\" ]; then\n    [ -d \"plugins/cc_oss\" ]      && OSS_AVAILABLE=\"plugins/cc_oss\"           || OSS_AVAILABLE=\"\"\n    [ -d \"plugins/cc_research\" ] && RESEARCH_AVAILABLE=\"plugins/cc_research\" || RESEARCH_AVAILABLE=\"\"\n    [ -d \"plugins/codemap-py\" ]  && CODEMAP_AVAILABLE=\"plugins/codemap-py\"   || CODEMAP_AVAILABLE=\"\"\n    [ -d \"plugins/cc_develop\" ]  && DEVELOP_AVAILABLE=\"plugins/cc_develop\"   || DEVELOP_AVAILABLE=\"\"\n    [ -d \"plugins/bridge_cc-codex\" ] && BRIDGE_AVAILABLE=\"plugins/bridge_cc-codex\" || BRIDGE_AVAILABLE=\"\"\n    [ -d \"plugins/colab-session\" ] && COLAB_AVAILABLE=\"plugins/colab-session\" || COLAB_AVAILABLE=\"\"\n    [ -d \"plugins/jobs-runner\" ] && JOBS_AVAILABLE=\"plugins/jobs-runner\"     || JOBS_AVAILABLE=\"\"\nelse\n    for PLUGIN in oss research codemap-py develop bridge colab-session jobs-runner; do\n        AVAILABLE=$(python -I \"$PLUGIN_ROOT/bin/resolve_plugin_root.py\" --plugin-name \"$PLUGIN\")\n        RESOLVE_STATUS=$?\n        case \"$RESOLVE_STATUS\" in\n            0) ;;\n            1) echo \"! $PLUGIN: absent (exit 1)\"; AVAILABLE=\"\";;\n            2) echo \"! $PLUGIN: security or argument failure (exit 2) \u2014 skipping\"; AVAILABLE=\"\";;\n            *) echo \"! $PLUGIN: resolver failure (exit $RESOLVE_STATUS) \u2014 skipping\"; AVAILABLE=\"\";;\n        esac\n        case \"$PLUGIN\" in\n            oss) OSS_AVAILABLE=$AVAILABLE;;\n            research) RESEARCH_AVAILABLE=$AVAILABLE;;\n            codemap-py) CODEMAP_AVAILABLE=$AVAILABLE;;\n            develop) DEVELOP_AVAILABLE=$AVAILABLE;;\n            bridge) BRIDGE_AVAILABLE=$AVAILABLE;;\n            colab-session) COLAB_AVAILABLE=$AVAILABLE;;\n            jobs-runner) JOBS_AVAILABLE=$AVAILABLE;;\n        esac\n    done\nfi\n\necho \"OSS_AVAILABLE=$OSS_AVAILABLE\"; echo \"RESEARCH_AVAILABLE=$RESEARCH_AVAILABLE\"; echo \"CODEMAP_AVAILABLE=$CODEMAP_AVAILABLE\"; echo \"DEVELOP_AVAILABLE=$DEVELOP_AVAILABLE\"; echo \"BRIDGE_AVAILABLE=$BRIDGE_AVAILABLE\"; echo \"COLAB_AVAILABLE=$COLAB_AVAILABLE\"; echo \"JOBS_AVAILABLE=$JOBS_AVAILABLE\""
     },
     "fbf620bd9232e9113698a9cbb1081579ed03a67dbe9a35b1bffb3aa8cbaee64f": {
       "kind": "command",
@@ -4930,7 +4942,7 @@
     },
     "ffb3fc9b0ea4d5df11acbc5e18c3a9845771e4b8d3f83e048f3720f97fc3d21a": {
       "kind": "command",
-      "src": "skills/calibrate/SKILL.md:325"
+      "src": "skills/calibrate/SKILL.md:331"
     },
     "ffd38bc7d2e90d356d128187ec2e4423aa3bfc068b72341f1510ca87cf034c0e": {
       "kind": "command",
@@ -4950,6 +4962,6 @@
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name foundry) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r LOCAL_MODE < \"${TMPDIR:-/tmp}/audit-state-${CSID}/local-mode\" 2>/dev/null || LOCAL_MODE=\"false\"\npython -I \"$PLUGIN_ROOT/bin/list_audit_files.py\" $( [ \"$LOCAL_MODE\" = \"true\" ] && echo \"--local\" )"
     }
   },
-  "plugin": "cc_foundry@0.94.7",
+  "plugin": "cc_foundry@0.94.8",
   "schema": 2
 }

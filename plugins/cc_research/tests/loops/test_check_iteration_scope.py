@@ -136,6 +136,15 @@ class TestScopeCheck:
         assert code == 3
         assert result["violations"] == [rel]
 
+    def test_inline_code_in_a_command_does_not_crash(self, repo: Path) -> None:
+        """A long ``python -c`` program is not a file name, and the files named after it stay protected.
+
+        Some systems refuse to look up a name that long instead of answering that no such file exists.
+        """
+        command = f"python -c '{'x = 1; ' * 2000}' bench/measure.py"
+
+        assert scope._evaluator_files([command], repo) == {"bench/measure.py"}
+
     def test_text_goal_run_is_unchecked(self, repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
         """A text-goal run (``program_file`` null) reports changes but cannot check scope.
 

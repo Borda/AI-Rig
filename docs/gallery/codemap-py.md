@@ -4,43 +4,30 @@ How well does `codemap-py` answer structural questions about Flask 3.1.0 compare
 
 Back to the [Codemap quick start](../../plugins/codemap-py/README.md#-quick-start) or the [index settings](../../plugins/codemap-py/docs/architecture.md#index-locations-non-git-roots-and-currency).
 
-## Rerun with codemap-py 0.48.5
+## Rerun with codemap-py 0.48.7
 
-<!-- gallery-record: codemap-py 0.48.5 -->
+<!-- gallery-record: codemap-py 0.48.7 -->
 
-On 2026-12-25 UTC, we rebuilt the index from the same Flask commit with a source checkout of this repository and CPython 3.12.16, then repeated all eight queries and twelve `rg` searches with ripgrep 16.0.0.
+On 2026-12-30 UTC, we rebuilt the index from the same Flask commit with a source checkout of this repository and CPython 3.12.16, then repeated all eight queries and twelve `rg` searches with ripgrep 16.0.0.
 
 - All 83 modules indexed without degradation.
-- The answers and completeness flags matched the 0.48.4 rerun, although parts of the indexer and the query code were simplified in between.
+- We ran 0.48.5 and 0.48.7 side by side on that commit. Every answer and completeness flag matched; only the index path differed.
+- Release 0.48.7 follows star imports and classes imported only for type checking. Neither changed an answer to these eight queries.
 - The searches returned the line and file counts shown below.
 - No Flask code ran.
 
-## Rerun with codemap-py 0.48.4
+## Earlier reruns
 
-On 2026-12-24 UTC, we rebuilt the index from the same Flask commit with a source checkout of this repository and CPython 3.12.16, then repeated all eight queries and twelve `rg` searches with ripgrep 16.0.0.
+Each rerun below rebuilt the index from the same Flask commit with a source checkout of this repository and CPython 3.12.16, then repeated all eight queries and twelve `rg` searches with ripgrep 16.0.0. Each one indexed all 83 Python files without degradation, returned the line and file counts shown on this page and ran no Flask code.
 
-- All 83 modules indexed without degradation.
-- The answers and completeness flags matched the 0.48.1 rerun, as expected: the releases in between changed permissions, packaging and documentation, not the indexer or the queries.
-- The searches returned the line and file counts shown below.
-- No Flask code ran.
+| codemap-py | Date (UTC) | Answers and completeness flags                                                                                                                         |
+| ---------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 0.48.5     | 2026-12-25 | Matched 0.48.4, although parts of the indexer and the query code were simplified in between.                                                           |
+| 0.48.4     | 2026-12-24 | Matched 0.48.1, as expected: the releases in between changed permissions, packaging and documentation, not the indexer or the queries.                 |
+| 0.48.1     | 2026-12-18 | Matched 0.48.0. Only `test-impact flask.json.tag` reported `query_complete: false`, with 27 test files and `completeness_reason: unresolved_fixtures`. |
+| 0.48.0     | 2026-12-16 | Matched 0.47.0.                                                                                                                                        |
 
-## Rerun with codemap-py 0.48.1
-
-On 2026-12-18 UTC, we rebuilt the index from the same Flask commit with a source checkout of this repository and CPython 3.12.16, then repeated all eight queries and twelve `rg` searches with ripgrep 16.0.0.
-
-- All 83 modules indexed without degradation.
-- The answers and completeness flags matched the 0.48.0 rerun.
-- Only `test-impact flask.json.tag` reported `query_complete: false`, with 27 test files and `completeness_reason: unresolved_fixtures`.
-- The searches returned the line and file counts shown below.
-- No Flask code ran.
-
-## Rerun with codemap-py 0.48.0
-
-On 2026-12-16 UTC, we rebuilt the index from the same Flask commit with a source checkout of this repository and CPython 3.12.16, then repeated all eight queries and twelve `rg` searches with ripgrep 16.0.0.
-
-- All 83 Python files indexed without degradation.
-- The queries returned the same answers and completeness flags as the 0.47.0 rerun below, and the searches returned the line and file counts shown on this page.
-- No Flask code ran.
+The 0.47.0 rerun below is the one that changed an answer.
 
 ## Rerun with codemap-py 0.47.0
 

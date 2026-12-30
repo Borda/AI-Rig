@@ -4,47 +4,29 @@ Claude Code asked Codex, through the Bridge plugin, to review the portable deadl
 
 Back to the [Bridge quick start](../../plugins/bridge_cc-codex/README.md#-quick-start), the [advice example](bridge-advise.md) or the [observed costs](cost-envelopes.md).
 
-## Offline replay with Bridge 0.20.3
+## Offline replay with Bridge 0.20.4
 
-<!-- gallery-record: bridge_cc-codex 0.20.3 -->
+<!-- gallery-record: bridge_cc-codex 0.20.4 -->
 
-On 2026-12-25 UTC, Bridge 0.20.3 read the stored envelope below. We replayed the `review` request through `run_request` with a simulated Codex child. The child returned the recorded verdict, findings and confidence gaps and left transcript-only details empty.
-
-- With a final `turn.completed` event, Bridge returned `complete` with the same verdict, all eight findings and confidence 0.93.
-- When we removed only that event, Bridge returned `blocked` even though the child exited with code 0.
-
-The replay made no model call. The timing, token counts and model output below still belong to the original live call.
-
-Release 0.20.3 changed how long Bridge waits for the output of a finished child. The simulated child returns its output at once, so this replay does not exercise that wait.
-
-## Offline replay with Bridge 0.20.2
-
-On 2026-12-24 UTC, Bridge 0.20.2 read the stored envelope below. We replayed the `review` request through `run_request` with a simulated Codex child. The child returned the recorded verdict, findings and confidence gaps and left transcript-only details empty.
+On 2026-12-30 UTC, Bridge 0.20.4 read the stored envelope below. We replayed the `review` request through `run_request` with a simulated Codex child. The child returned the recorded verdict, findings and confidence gaps and left transcript-only details empty.
 
 - With a final `turn.completed` event, Bridge returned `complete` with the same verdict, all eight findings and confidence 0.93.
 - When we removed only that event, Bridge returned `blocked` even though the child exited with code 0.
 
 The replay made no model call. The timing, token counts and model output below still belong to the original live call.
 
-Since 0.20.2, a `review` call also tells Codex that reporting no findings is a valid result. The original live call did not carry that sentence, and this replay cannot show whether it would change Codex's answer.
+Release 0.20.4 changed only the instructions of the `/bridge:review` skill. The replay calls `run_request` directly, so it does not exercise that change.
 
-## Offline replay with Bridge 0.20.1
+## Earlier replays
 
-On 2026-12-18 UTC, Bridge 0.20.1 read the stored envelope below. We replayed the `review` request through `run_request` with a simulated Codex child. The child returned the recorded verdict, findings and confidence gaps and left transcript-only details empty.
+Each replay below read the same stored envelope the same way, made no model call and gave the same two results: `complete` with the same verdict, all eight findings and confidence 0.93 with a final `turn.completed` event, and `blocked` without it, although the child exited with code 0.
 
-- With a final `turn.completed` event, Bridge returned `complete` with the same verdict, all eight findings and confidence 0.93.
-- When we removed only that event, Bridge returned `blocked` even though the child exited with code 0.
-
-The replay made no model call. The timing, token counts and model output below still belong to the original live call.
-
-## Offline replay with Bridge 0.20.0
-
-On 2026-12-11 UTC, Bridge 0.20.0 read the stored envelope below. We then replayed the `review` request through `run_request` with a simulated Codex child. We used the recorded verdict, findings and confidence gaps as the child’s answer and left transcript-only details empty.
-
-- With a final `turn.completed` event, Bridge returned `complete` with the same verdict, all eight findings and confidence 0.93.
-- When we removed only that event, Bridge returned `blocked` even though the child exited with code 0.
-
-The replay made no model call. The timing, token counts and model output below belong to the original live call.
+| Bridge | Date (UTC) | Note                                                                                                                                                                                                                   |
+| ------ | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0.20.3 | 2026-12-25 | The release changed how long Bridge waits for the output of a finished child. The simulated child returns its output at once, so the replay does not exercise that wait.                                               |
+| 0.20.2 | 2026-12-24 | Since 0.20.2, a `review` call also tells Codex that reporting no findings is a valid result. The original live call did not carry that sentence, and these replays cannot show whether it would change Codex's answer. |
+| 0.20.1 | 2026-12-18 | No note.                                                                                                                                                                                                               |
+| 0.20.0 | 2026-12-11 | No note.                                                                                                                                                                                                               |
 
 ## Original live call with Bridge 0.19.0
 

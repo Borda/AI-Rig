@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.78.2
+
+- **`/oss:analyse vitality` no longer calls complete samples cut off**: the ten latest releases, 50 commits and 100 CI runs are fixed samples, so a full count does not mean that data is missing.
+- **`oss:gh-scraper` declines requests that are not GitHub data** before it does anything else.
+- **`oss:gh-scraper` judges a saved run by recorded faults**: asked which data to trust, it lists only datasets with a recorded fetch problem, gives the next action for each, and no longer lowers its confidence because the data is incomplete.
+- **`--reply` says why it built no review on native Windows**: the `! BLOCKED` reason was written in the console code page, and a reader that expects UTF-8 got nothing.
+
 ## 0.78.1
 
 - **A release is blocked only by problems it causes**: `/oss:release audit` and `prepare` count a finding against the release when it is shown to be a regression from the last release, new behaviour that fails in its documented use, an added security exposure or a defect in the release state. Every other finding is recorded as pre-existing at its own severity, one of unproven origin included and marked `unverified`. The final reply names the critical and high ones; none of them blocks or raises a question.

@@ -614,6 +614,10 @@ def find_head_discontinuities(files: list[str]) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     """Check host manifest agreement and selected file continuity from committed HEAD."""
+    for stream in (sys.stdout, sys.stderr):
+        # A Windows pipe takes the console code page, which has no check mark: the report would crash.
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors=stream.errors, newline="\n")
     parser = argparse.ArgumentParser(description="Check plugin manifest sync and version continuity")
     parser.add_argument("--scan-dir", default="plugins", help="directory to scan (default: plugins)")
     parser.add_argument("files", nargs="*", help="changed shipped plugin JSON/Python paths to compare with HEAD")

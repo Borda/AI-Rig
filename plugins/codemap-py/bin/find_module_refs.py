@@ -19,6 +19,10 @@ Kinds (``--module`` is the dotted old module path, ``--name`` the bare old symbo
                     (function body, ``try``, ``if TYPE_CHECKING:``)          needs --module, default scope ``.``
     from-import     ``from MODULE import`` / ``from MODULE as`` in ``*.py``, at line start or indented
                                                                               needs --module, default scope ``.``
+    package-import  every other ``from`` form that reaches MODULE in ``*.py``: ``from pkg import old``,
+                    ``from . import old``, ``from .old import x``, also inside parentheses. Read from
+                    parsed code; a file that does not parse is named on stderr
+                                                                              needs --module, default scope ``.``
     attribute       ``MODULE.<name>`` attribute uses in ``*.py`` (``pkg.old.func()`` after ``import pkg``),
                     not preceded by a word character or dot, import lines excluded
                                                                               needs --module, default scope ``.``
@@ -60,12 +64,15 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import ast
 import fnmatch
+import functools
 import json
 import os
 import re
 import stat
 import sys
+import warnings
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -156,6 +163,11 @@ def _from_import(module: str, name: str) -> tuple[re.Pattern[str], ...]:
     return (_compile(rf"^[ \t]*from {mod} import|^[ \t]*from {mod} as "),)
 
 
+def _package_import(module: str, name: str) -> tuple[re.Pattern[str], ...]:
+    # Cheap pre-filter only: ``package_import_lines`` decides from parsed code.
+    return (_compile(rf"(?<!\w){re.escape(_basename(module))}(?!\w)"),)
+
+
 def _attribute(module: str, name: str) -> tuple[re.Pattern[str], ...]:
     # ``pkg.old.func()`` after ``import pkg`` — no import line names ``pkg.old``. Import lines are left to the
     # ``import``/``from-import`` kinds; a word character or dot before MODULE (``other.pkg.old.x``) is a different
@@ -208,6 +220,7 @@ _KINDS: dict[str, _Kind] = {
     "sphinx-symbol": _Kind(_sphinx_symbol, ("*.py", "*.rst"), "name"),
     "import": _Kind(_import, ("*.py",), "module"),
     "from-import": _Kind(_from_import, ("*.py",), "module"),
+    "package-import": _Kind(_package_import, ("*.py",), "module"),
     "attribute": _Kind(_attribute, ("*.py",), "module"),
     "relative": _Kind(_relative, ("__init__.py",), "module"),
     "config": _Kind(_config, (), "module"),
@@ -286,12 +299,11 @@ def iter_files(scope: str, includes: tuple[str, ...]) -> Iterator[str]:
                 yield scope + path[len(scope) :].replace(os.sep, "/")
 
 
-def search_file(path: str, pattern: re.Pattern[str], *, required: bool = False) -> Iterator[tuple[int, str]]:
-    """Yield matching lines, raising read errors for required explicit reference files.
+def _read_source(path: str, *, required: bool = False) -> str | None:
+    """Return the text of one searched file, or ``None`` after a stderr note when it cannot be scanned.
 
-    The file is scanned whole first and only split into lines when it matches: most files hold no hit, and
-    one C-speed scan is several times cheaper than a Python-level pass over every line of a large tree.
-    ``pattern`` must be ``MULTILINE`` (see ``_compile``) so that scan honours ``^``.
+    Raises:
+        OSError: ``required`` is set and the file is unreadable or too large.
     """
     try:
         with open(path, encoding="utf-8", errors="replace", newline="\n") as handle:
@@ -304,13 +316,92 @@ def search_file(path: str, pattern: re.Pattern[str], *, required: bool = False) 
         if required:
             raise
         print(f"! cannot scan file (unreadable or too large): {path}", file=sys.stderr)
-        return
-    if not pattern.search(content):
+        return None
+    return content
+
+
+def search_file(path: str, pattern: re.Pattern[str], *, required: bool = False) -> Iterator[tuple[int, str]]:
+    """Yield matching lines, raising read errors for required explicit reference files.
+
+    The file is scanned whole first and only split into lines when it matches: most files hold no hit, and
+    one C-speed scan is several times cheaper than a Python-level pass over every line of a large tree.
+    ``pattern`` must be ``MULTILINE`` (see ``_compile``) so that scan honours ``^``.
+    """
+    content = _read_source(path, required=required)
+    if content is None or not pattern.search(content):
         return
     for number, line in enumerate(content.split("\n"), 1):
         text = line.rstrip("\r")
         if pattern.search(text):
             yield number, text
+
+
+def _relative_base(path: str, level: int, source: str | None) -> tuple[str, ...]:
+    """Folder parts that ``from <level dots><source>`` names when written in ``path``.
+
+    Examples:
+        >>> _relative_base("/r/pkg/sub/a.py", 1, None)[-2:]
+        ('pkg', 'sub')
+        >>> _relative_base("/r/pkg/sub/a.py", 2, "old")[-2:]
+        ('pkg', 'old')
+    """
+    folder = Path(os.path.abspath(path)).parent
+    for _ in range(level - 1):
+        folder = folder.parent
+    return (*folder.parts, *(source.split(".") if source else ()))
+
+
+def package_import_lines(path: str, module: str, content: str) -> list[int]:
+    """Lines of ``content`` whose ``from`` import reaches ``module`` through its package or a relative path.
+
+    ``from MODULE import x`` is left to the ``from-import`` kind. A relative import is matched on the folder it
+    names, so an equally named module in another package is not a hit.
+
+    Raises:
+        SyntaxError: ``content`` is not valid Python.
+        ValueError: ``content`` holds a null byte.
+
+    Examples:
+        >>> package_import_lines("/r/pkg/a.py", "pkg.old", "from pkg import old as o\\nfrom . import (\\n old)")
+        [1, 3]
+        >>> package_import_lines("/r/other/a.py", "pkg.old", "from . import old\\nfrom pkg.old import x\\n")
+        []
+    """
+    target = tuple(module.split("."))
+    package, base = target[:-1], target[-1]
+    lines: set[int] = set()
+    for node in ast.walk(ast.parse(content)):
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        if node.level:
+            source = _relative_base(path, node.level, node.module)
+            if node.module and source[-len(target) :] == target:
+                lines.add(node.lineno)
+                continue
+            in_package = bool(package) and source[-len(package) :] == package
+        else:
+            in_package = bool(package) and node.module == ".".join(package)
+        if in_package:
+            lines.update(alias.lineno for alias in node.names if alias.name == base)
+    return sorted(lines)
+
+
+def _search_package_imports(
+    path: str, module: str, pattern: re.Pattern[str], *, required: bool = False
+) -> Iterator[tuple[int, str]]:
+    """Yield the ``package-import`` hits of one file; a file that does not parse is named on stderr."""
+    content = _read_source(path, required=required)
+    if content is None or not pattern.search(content):
+        return
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # an invalid escape in searched code is not this search's concern
+            numbers = package_import_lines(path, module, content)
+    except (SyntaxError, ValueError):
+        print(f"! cannot parse {path} — read its imports yourself", file=sys.stderr)
+        return
+    lines = content.split("\n")
+    yield from ((number, lines[number - 1].rstrip("\r")) for number in numbers)
 
 
 def _candidate_files(kind: str, scope: str, includes: tuple[str, ...]) -> list[str]:
@@ -455,11 +546,12 @@ def find_refs(
     )
     stub = _alias_stub(name) if alias_in else None
     alias_path = os.path.normpath(alias_in) if alias_in else None
+    search = functools.partial(_search_package_imports, module=module) if kind == "package-import" else search_file
     for tier, pattern in enumerate(spec.patterns(module, name)):
         hits = [
             f"{path}:{number}:{text}"
             for path in candidates
-            for number, text in search_file(path, pattern, required=files is not None)
+            for number, text in search(path, pattern=pattern, required=files is not None)
             if not (stub and os.path.normpath(path) == alias_path and stub.search(text))
         ]
         if hits:
