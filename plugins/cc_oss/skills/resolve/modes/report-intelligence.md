@@ -88,6 +88,8 @@ esac
 [ -e "$IMPL_DIR/run-record.json" ] || python -I "$PLUGIN_ROOT/bin/run_record.py" init --run-dir "$IMPL_DIR" --skill resolve --head "$_FROZEN" || exit $?  # timeout: 5000
 jq -bcn --arg v "$IMPL_DIR" '$v' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --decision impl-dir --step step-3a --value-stdin || exit $?  # timeout: 5000
 jq -bcn '{run_mode: "report"}' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --section scope --value-stdin || exit $?  # timeout: 5000
+# edits from before this run are never blamed on it (Step 9 base comparison); with a PR, Step 4 records them in the checkout it enters
+[ "${PR_NUMBER:-n/a}" != n/a ] || [ -e "$IMPL_DIR/before-run.done" ] || { git diff --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ --binary HEAD > "$IMPL_DIR/before-run.diff" && git ls-files --others --exclude-standard > "$IMPL_DIR/before-run-untracked.txt" && : > "$IMPL_DIR/before-run.done"; } || { echo "! BLOCKED — uncommitted state before the run not recorded"; exit 1; }  # timeout: 30000
 ```
 
 The block also starts the run record (`$IMPL_DIR/run-record.json`) and records the `impl-dir` decision beside the sentinel. Resume after a compaction, spawn failure or restart: run the resume block of `run-coordination.md` §Run record first and read state from it; check refused → stop with the named reason, offer a fresh start, never guess from report text, branch names or conversation.

@@ -11,6 +11,7 @@ _HOST = {"ARGUMENTS", "BASH_REMATCH", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PLUGIN_R
 # These inputs are explicitly bound in the instructions next to their consumers.
 _PLACEHOLDERS = {
     "modes/adversarial-review.md": {"BASELINE_FILE"},
+    "modes/audit.md": {"BASELINE_FILE"},
     "modes/classify-truth-check.md": {"BASELINE_FILE", "REF", "SYMBOL", "PUBLIC_PATH"},
     "modes/delegation.md": {"BASELINE_FILE", "EXPECTED_GATHER_FILE"},
     "modes/prepare.md": {"BASELINE_FILE", "EXPECTED_GATHER_FILE"},

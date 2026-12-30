@@ -44,6 +44,8 @@ from typing import Any
 CLASSES = {"release": "R", "pre-existing": "P"}
 SEVERITIES = ("critical", "high", "medium", "low")
 STATES = ("open", "resolved", "waived", "deferred")
+#: States that rest on an answer of the user.
+ANSWERED = ("waived", "deferred")
 #: What a public text says instead of the details of an unpatched vulnerability.
 WITHHELD = "details withheld, report privately"
 
@@ -105,6 +107,8 @@ class Finding:
     private: bool = False
     #: Release head it was found resolved at; a tag that holds this commit has released the fix.
     proved: str = ""
+    #: Target version, release head and published baseline a waiver or deferral was given for, separated by spaces.
+    asked: str = ""
 
     def problems(self) -> list[str]:
         """Name every field that would leave a later run unable to judge this finding."""
@@ -120,7 +124,46 @@ class Finding:
         return [f"{self.id or 'new finding'}: {text}" for text, good in checks.items() if not good]
 
 
-_TEXT_FIELDS = {item.name for item in fields(Finding)} - {"private", "kind", "proved"} | {"class"}
+_TEXT_FIELDS = {item.name for item in fields(Finding)} - {"private", "kind", "proved", "asked"} | {"class"}
+
+
+def needs_answer(row: Finding) -> bool:
+    """Tell whether only the user can take a finding out of the way in its state: every waiver, and the deferral of a
+    release finding above ``low``."""
+    return row.state == "waived" or (row.state == "deferred" and row.kind == "release" and row.severity != "low")
+
+
+def _is_worse(before: Finding, after: Finding) -> bool:
+    """Tell whether a finding weighs more than it did: a higher severity, or a cause that the release now owns."""
+    (old_kind, old_rank), (kind, rank) = (
+        (list(CLASSES).index(row.kind), SEVERITIES.index(row.severity)) for row in (before, after)
+    )
+    return kind < old_kind or rank < old_rank
+
+
+def repeats_answer(before: Finding, after: Finding) -> bool:
+    """Tell whether a saved row only repeats the state and the words of an answer the user gave earlier."""
+    same = (before.state, before.answer.strip()) == (after.state, after.answer.strip())
+    return same and needs_answer(before) and needs_answer(after)
+
+
+def _outgrew_answer(before: Finding, after: Finding, change: dict[str, Any]) -> bool:
+    """Tell whether a waived or deferred finding became a bigger problem of the release than the user answered about.
+
+    Repeating the old state is no new answer, and neither is an empty one; other words of the user are one.
+    """
+    if before.state not in ANSWERED or after.kind != "release" or after.severity == "low":
+        return False
+    renewed = change.get("state") in ANSWERED and change.get("answer", "").strip() not in ("", before.answer.strip())
+    return _is_worse(before, after) and change.get("state", before.state) in ANSWERED and not renewed
+
+
+def _same_problem(row: Finding) -> tuple[str, str]:
+    """Return what two rows share when they describe one problem, whatever the spacing and the case of the issue.
+
+    The case of the location counts, because two files can differ in nothing else.
+    """
+    return " ".join(row.issue.casefold().split()), " ".join(row.location.split())
 
 
 def _changes(raw: Any) -> dict[str, Any]:
@@ -163,12 +206,13 @@ class Findings:
         """Return a public list with the line that lets a later run recognise it as unchanged."""
         return [*lines, "", f"<!-- findings record {self.record} {_digest(chr(10).join(lines))} -->"]
 
-    def save(self, incoming: Iterable[Any], head: str = "") -> list[str]:
+    def save(self, incoming: Iterable[Any], head: str = "", asked: str = "") -> list[str]:
         """Add rows without an ID, change the named ones and leave every other row alone.
 
         Args:
             incoming: Decoded JSON objects; a row that names a known ID may hold only the fields to change.
             head: Release head the states were judged at.
+            asked: Version, head and baseline that a waiver or deferral in these rows is given for.
 
         Returns:
             The ID of each row, in the given order.
@@ -180,6 +224,7 @@ class Findings:
         for raw in incoming:
             change = _changes(raw)
             one = change.pop("id", "")
+            is_new = not one
             if one and not FINDING_ID.fullmatch(one):
                 raise FixPlanError(f"{one!r} is not a finding ID")
             if one and one not in self.rows:
@@ -196,12 +241,28 @@ class Findings:
                 before = replace(before, reason="")
             if "state" in change:
                 change["proved"] = head if change["state"] == "resolved" else ""
+                change["asked"] = asked if change["state"] in ANSWERED else ""
             row = replace(before, **change)
+            if before.asked and repeats_answer(before, row):
+                row = replace(row, asked=before.asked)
             problems += row.problems()
+            if before.state == "resolved" and "state" not in change:
+                problems.append(f"{one} is resolved; give state open when it is back, or resolved with its reason")
+            if not problems and _outgrew_answer(before, row, change):
+                row = replace(row, state="open", reason=f"worse than when it was {before.state}", answer="", asked="")
+            if is_new:
+                twin = next((old.id for old in rows.values() if _same_problem(old) == _same_problem(row)), "")
+                if twin:
+                    problems.append(
+                        f"{twin} already names this issue at this location; save the change under that id, "
+                        "with state open when it was resolved and is back"
+                    )
             # The text that kept a finding open is no evidence that it is gone.
-            due = {"resolved": "reason", "waived": "answer"}.get(row.state, "")
+            due = "reason" if row.state == "resolved" else "answer" if needs_answer(row) else ""
             if due and due not in change and (before.state != row.state or change.get("state") == "resolved"):
                 problems.append(f"{one}: give the {due} together with the state {row.state}")
+            elif row.state == "deferred" and needs_answer(row) and not row.answer.strip():
+                problems.append(f"{one}: only the user defers a release finding of {row.severity}; give the answer")
             rows[one] = row
             used[one[0]] = max(used[one[0]], int(one[1:]))
             ids.append(one)
@@ -215,12 +276,13 @@ class Findings:
         """Return findings to open because their fix did not make it."""
         self.save([{"id": one, "state": "open", "reason": reason, "answer": ""} for one in names if one in self.rows])
 
-    def new_run(self) -> None:
-        """Ask again about everything unresolved: an answer given in an earlier run does not hold in this one."""
+    def new_run(self, kept: Iterable[str] = ()) -> None:
+        """Ask again about every answered finding except the named ones, whose answer still fits the code."""
+        still = set(kept)
         for one, row in self.rows.items():
-            if row.state in ("waived", "deferred"):
+            if row.state in ANSWERED and one not in still:
                 earlier = f"{row.state} in an earlier run" + (f": {row.answer}" if row.answer else "")
-                self.rows[one] = replace(row, state="open", reason=earlier, answer="")
+                self.rows[one] = replace(row, state="open", reason=earlier, answer="", asked="")
 
     def store(self) -> None:
         """Write the list."""
@@ -302,7 +364,7 @@ def table(rows: Iterable[Finding], fixes: Mapping[str, str], *, public: bool, gu
 
 
 #: Header keys that say where the run is.
-_OWN_KEYS = ("mode", "phase", "began_at", "pinned_at", "checkout")
+_OWN_KEYS = ("mode", "phase", "began_at", "pinned_at", "checkout", "answered")
 
 
 class RunHeader:

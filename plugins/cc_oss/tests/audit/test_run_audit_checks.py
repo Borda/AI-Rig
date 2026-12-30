@@ -575,10 +575,10 @@ class TestDependencyDiffAttribution:
         template: str,
         classification: str,
     ) -> None:
-        """Trim ignorable content and disclose changed lines that still exceed the scan limit."""
+        """Without a published project file to compare, trim ignorable content and disclose lines over the limit."""
         diff = _real_dependency_diff(repo_dir, local_git, name, template.format("1"), template.format("2"))
         (repo_dir / "pyproject.toml").write_text(_SHIPPED_PYPROJECT, encoding="utf-8")
-        audit.run.side_effect = _cve_dispatch([], diff=diff)
+        audit.run.side_effect = _cve_dispatch([], diff=diff, baseline={})
 
         rac._check_code_signals("git", "v1.0.0..HEAD")
 
@@ -586,6 +586,12 @@ class TestDependencyDiffAttribution:
         assert f"{classification}: 1 [requests]" in out
         assert ("scan-partial:" in out) == (classification == "unclassified")
         assert "resolver options changed" not in out
+
+    def test_changed_lines_of_a_skipped_file_name_nothing(self) -> None:
+        """A file whose declarations are compared directly adds no name, while the lock beside it still does."""
+        diff = '+++ b/pyproject.toml\n@@ -1 +1 @@\n+    "foo>=1", # keep\n'
+        diff += 'diff --git a/uv.lock b/uv.lock\n+++ b/uv.lock\n@@ -1 +1,2 @@\n+name = "bar"\n+version = "2"\n'
+        assert rac._dependency_changes(diff, skip="pyproject.toml") == ({"bar"}, False)
 
     def test_oversized_hunk_content_cannot_look_like_a_file_header(
         self, local_git: Callable[..., bytes], repo_dir: Path

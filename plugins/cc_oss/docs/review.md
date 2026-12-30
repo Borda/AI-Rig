@@ -181,6 +181,7 @@ Default `[blocking]` tag per finding category — judgment still required, not a
 | -- | -- | -- |
 | CI red / failing check | blocking | A failing required check, or any failing check when none is required (the CI gate rule). A flaky failure counts until rerun. |
 | Missing test coverage for new/changed logic | blocking | — |
+| Behaviour regression against the PR base | blocking | An input that worked at the last target commit the PR contains gives a wrong result or an error in the PR, and the PR does not state the change. Input the base did not handle either is a nit at most. |
 | Accidental security bug (careless, not by-design) | blocking | By-design version is Stage 1 `REJECT_CONDUCT`, not this. |
 | Breaking API change, no deprecation/migration path | blocking | Released public API only (in the latest published release; single-`_` names are private unless a documented subclass hook); rated no better than 3 Major revision; implies a SemVer major (minor while 0.x) |
 | Missing docs for new/changed public behavior | blocking | Missing CHANGELOG entry alone is **not** blocking — can land in a follow-up (`/oss:release`). |
@@ -188,6 +189,8 @@ Default `[blocking]` tag per finding category — judgment still required, not a
 | Merge conflicts | **not** blocking | `/oss:resolve`'s job — review doesn't gate on it. |
 | Incomplete implementation (TODOs in changed paths, missing error handling) | blocking | — |
 | Missing CLA/DCO signature | blocking, **only if the project requires one** | Check first — CLA-assistant/DCO-check bot status, or a signing mandate in `CONTRIBUTING.md`. No such requirement → not applicable. |
+
+When the comparison with the PR base could not be made, for example in a shallow clone, the report says so under `Review Confidence`. A later run that only fills other gaps does not repeat that note.
 
 **Typical scenarios:**
 

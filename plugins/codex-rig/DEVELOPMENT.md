@@ -822,6 +822,7 @@ The README [skill notes](README.md#skill-notes) summarise this skill; this secti
 - Passing versioned releases also require a machine receipt for exact Git candidates, published-tree subtraction, claims, identity-bound credits, changelog preservation, and actual artifact destinations.
 - Summaries and migrations have explicit section contracts; a selected changelog must be the complete canonical target excerpt.
 - `shared/release_fix_plan.py` keeps one private record of findings and fixes per release branch and prints the next step of every fix, which pull request counts and what landed. It also keeps how far the run came (`RUN=phase`, set by `begin`, `pin`, `landed` and `close`). The skill text follows its `NEXT=` and `GATE=` lines and decides no step itself.
+  - For repeated audits it keeps earlier answers (`ANSWERED=`), limits the next review to what changed since the head stored by `reviewed` (`REVIEW=`), and names files that already took two landed sets of fixes (`SETTLE=`).
   - It imports `shared/_release_findings.py`, which holds the findings and renders the private and the public list.
   - Both are synced copies: edit them in `plugins/cc_oss/bin/` and run `python plugins/cc_foundry/bin/propagate_shared.py --apply`.
   - Here the script reads GitHub through `shared/github_read.py`, because that file ships beside it. That reader accepts only `github.com`, so pull request routes are refused for any other host.

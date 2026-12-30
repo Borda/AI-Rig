@@ -3895,20 +3895,24 @@ def _validate_release_gate_source(metadata: dict[str, Any], gates: dict[str, Any
 def _validate_release_finding_counts(rows: dict[str, list[str]], totals: dict[str, int]) -> None:
     """Bind both finding rows to their severity counts, so a row cannot contradict the totals or its own status.
 
-    The whole Evidence cell must be the count clauses in order; any other text in it is refused.
+    The whole Evidence cell must be the count clauses in order; any other text in it is refused. The deferred clause of
+    the release scope may be missing, as in reports written before it existed.
     """
     severities = ("critical", "high", "medium", "low")
     pattern = r":\s*" + r",\s*".join(rf"(\d+) {severity}" for severity in severities)
     for name, labels in (
-        ("release-scope findings", ("resolved", "waived", "open")),
+        ("release-scope findings", ("resolved", "waived", "deferred", "open")),
         ("pre-existing findings", ("deferred",)),
     ):
         label = labels[-1]
         grammar = r";\s*".join(rf"{part}{pattern}" for part in labels)
+        if label == "open":
+            clause = rf"deferred{pattern};\s*"
+            grammar = grammar.replace(clause, f"(?:{clause})?")
         match = re.fullmatch(grammar, rows[name][2].strip(), re.IGNORECASE)
         if match is None:
             raise SystemExit(f"release-finding-counts-format:{label}")
-        counts = [int(value) for value in match.groups()][-len(severities) :]
+        counts = [int(value) for value in match.groups()[-len(severities) :]]
         if label == "open" and counts != [totals[severity] for severity in severities]:
             raise SystemExit("release-finding-counts-mismatch")
         expected = (

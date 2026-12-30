@@ -85,6 +85,69 @@ class TestCheckpoints:
         assert "! BLOCKED" in refused.stdout
         assert "downstream setup" not in refused.stdout
 
+    @pytest.mark.parametrize(
+        ("mode", "needle", "place"),
+        [
+            pytest.param("comment-dispatch", '--head "$HEAD_SHA"', "$IMPL_DIR", id="comment"),
+            pytest.param("report-intelligence", '{run_mode: "report"}', "$IMPL_DIR", id="report"),
+        ],
+    )
+    def test_run_keeps_what_the_user_had_changed_before(self, mode: str, needle: str, place: str) -> None:
+        """Edits and new files from before the run are recorded, so the run is not blamed for them."""
+        self.harness.stub("resolve_pr_refs.py", "")
+        tracked = self.repo / "app.py"
+        tracked.write_text("old\n", encoding="utf-8", newline="\n")
+        _git(self.repo, "add", "app.py")
+        _git(self.repo, "-c", "user.name=Test", "-c", "user.email=t@e", "commit", "-qm", "app")
+        tracked.write_text("edited before\n", encoding="utf-8", newline="\n")
+        _git(self.repo, "config", "color.ui", "always")
+        _git(self.repo, "config", "diff.noprefix", "true")
+        (self.repo / "new.py").write_text("new\n", encoding="utf-8", newline="\n")
+        fence = fence_containing(RESOLVE_MODES / f"{mode}.md", needle)
+        # The shell prints them: it made the directory, and Windows Python cannot read a path in the shell's form.
+        kept = f'\ncat "{place}/before-run.diff" "{place}/before-run-untracked.txt"\n'
+        done = self.harness.run(fence + kept, cwd=self.repo)
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert {"diff --git a/app.py b/app.py", "+edited before", "new.py"} <= set(done.stdout.splitlines())
+
+    def test_repeated_checkout_step_keeps_the_first_record(self) -> None:
+        """A resumed run has edits of its own; they never replace what was there before it."""
+        line = next(
+            row
+            for row in fence_containing(RESOLVE_MODES / "checkout.md", "--decision checkout-head").splitlines()
+            if "before-run.diff" in row
+        )
+        (self.repo / "app.py").write_text("old\n", encoding="utf-8", newline="\n")
+        (self.repo / ".gitattributes").write_text("*.py diff=upper\n", encoding="utf-8", newline="\n")
+        _git(self.repo, "config", "diff.upper.textconv", "tr a-z A-Z <")
+        _git(self.repo, "add", "app.py", ".gitattributes")
+        _git(self.repo, "-c", "user.name=Test", "-c", "user.email=t@e", "commit", "-qm", "app")
+        (self.repo / "app.py").write_text("edited before\n", encoding="utf-8", newline="\n")
+        _git(self.repo, "config", "color.ui", "always")
+        _git(self.repo, "config", "diff.noprefix", "true")
+        script = f'_RR_DIR="{self.impl.as_posix()}"\n{line}\n'
+        # An interrupted first attempt leaves a list that is not complete.
+        (self.impl / "before-run-untracked.txt").write_text("part", encoding="utf-8", newline="\n")
+        assert self.harness.run(script, cwd=self.repo).returncode == 0
+        (self.repo / "own.py").write_text("own\n", encoding="utf-8", newline="\n")
+        (self.repo / "app.py").write_text("edited by the run\n", encoding="utf-8", newline="\n")
+        assert self.harness.run(script, cwd=self.repo).returncode == 0
+        assert (self.impl / "before-run-untracked.txt").read_text(encoding="utf-8") == ""
+        kept = (self.impl / "before-run.diff").read_text(encoding="utf-8").splitlines()
+        assert (kept[0], kept[-1]) == ("diff --git a/app.py b/app.py", "+edited before")
+
+    def test_report_on_a_pull_request_leaves_the_record_to_its_checkout(self) -> None:
+        """Before the checkout step the run stands in the caller's tree, which it may never edit."""
+        line = next(
+            row
+            for row in fence_containing(RESOLVE_MODES / "report-intelligence.md", '{run_mode: "report"}').splitlines()
+            if "before-run.diff" in row
+        )
+        for number, recorded in (("12", False), ("n/a", True)):
+            script = f'IMPL_DIR="{self.impl.as_posix()}"\nPR_NUMBER={number}\n{line}\n'
+            assert self.harness.run(script, cwd=self.repo).returncode == 0
+            assert (self.impl / "before-run.diff").exists() is recorded
+
     def test_suite_pass_binds_uncommitted_fix_and_ignores_run_artifacts(self) -> None:
         """A pass binds the checked-out candidate while the run writes its own artifacts."""
         rr.set_decision(self.impl, "step-3d-answers", {"commit_mode": "stage"}, step="item-selection")

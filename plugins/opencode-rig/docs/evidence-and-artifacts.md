@@ -61,9 +61,10 @@ Finalization fails closed.
 
 `rig-release` reports release-scope and pre-existing findings separately.
 
-- An open finding in scope blocks readiness until fixed or explicitly waived by name in this run.
-- A vulnerability in a shipped dependency is deferred without blocking only when the published baseline is a release tag and the release changes no dependency.
-- Unproven origin stays in scope.
+- Release scope needs proof that the release causes the problem, such as a run of both versions. An open critical, high or medium finding in scope blocks readiness until fixed or explicitly waived by name in this run.
+- A vulnerability in a shipped dependency blocks only when the release changed what the package declares and added or moved that dependency.
+- A finding of unproven origin is recorded as pre-existing, marked `unverified`, and never blocks.
+- Wrong or too broad release texts are corrected, not reported as findings.
 - Failed required gates always block, even for baseline failures. You cannot waive or defer them.
 
 ### Findings

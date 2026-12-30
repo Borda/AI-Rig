@@ -286,8 +286,10 @@ def _files(
     return {"lock": lock, "pyproject": _PROJECT.format(version=version, requirements=requirements, extra=extra)}
 
 
+_NEW = "new: 1 [direct] | pre-existing: 0 []"
 _PRE_EXISTING = "new: 0 [] | pre-existing: 1 [direct]"
 _UNCLASSIFIED = "new: 0 [] | pre-existing: 0 [] | unclassified: 1 [direct]"
+_LOCK_ONLY = "new: 0 [] | pre-existing: 0 [] | lock-only: 1 [direct]"
 
 
 _FAST = '[project.optional-dependencies]\nspeed = ["fast>=1"]\n'
@@ -305,16 +307,16 @@ _DYNAMIC_EXTRAS = _files(direct=None, extra='dynamic = ["optional-dependencies"]
         pytest.param(
             _files(direct=None), _files(version="1.1", direct=None), _SAME, False, _PRE_EXISTING, False, id="no-lock"
         ),
-        pytest.param(_files(), _files(direct="1.1"), _SAME, False, _UNCLASSIFIED, False, id="locked-version-changed"),
+        pytest.param(_files(), _files(direct="1.1"), _SAME, False, _LOCK_ONLY, False, id="locked-version-changed"),
         pytest.param(
-            _files(), _files(runtime=', { name = "linter" }'), _SAME, False, _UNCLASSIFIED, False, id="dev-to-runtime"
+            _files(), _files(runtime=', { name = "linter" }'), _SAME, False, _LOCK_ONLY, False, id="dev-to-runtime"
         ),
         pytest.param(
             _files(direct=None),
             _files(requirements='"direct>=2"', direct=None),
             _SAME,
             False,
-            _UNCLASSIFIED,
+            _NEW,
             False,
             id="requirement-changed",
         ),
@@ -327,10 +329,23 @@ _DYNAMIC_EXTRAS = _files(direct=None, extra='dynamic = ["optional-dependencies"]
             False,
             id="extra-moved-into-core",
         ),
-        pytest.param(_files(), _files(), _files(direct="1.1"), False, _UNCLASSIFIED, False, id="head-differs"),
+        pytest.param(_files(), _files(), _files(direct="1.1"), False, _LOCK_ONLY, False, id="head-differs"),
+        pytest.param(
+            _files(),
+            _files(requirements='"direct>=2"', direct="2.0"),
+            _SAME,
+            False,
+            _NEW,
+            False,
+            id="requirement-and-lock-changed",
+        ),
+        pytest.param(
+            _files(), _files(direct="1.1"), _SAME, True, _UNCLASSIFIED, False, id="lock-beside-other-manifest"
+        ),
         pytest.param(_files(), _files(), _SAME, True, _UNCLASSIFIED, False, id="other-manifest-changed"),
         pytest.param(_files(), _files(), None, False, _UNCLASSIFIED, True, id="head-unreadable"),
-        pytest.param(_files(), _files(direct=None), _SAME, False, _UNCLASSIFIED, False, id="lock-removed"),
+        pytest.param(_files(), _files(direct=None), _SAME, False, _LOCK_ONLY, False, id="lock-removed"),
+        pytest.param(_files(direct=None), _files(), _SAME, False, _LOCK_ONLY, False, id="lock-added"),
         pytest.param(None, _files(), _SAME, False, _UNCLASSIFIED, True, id="no-published-baseline"),
         pytest.param(
             {**_files(), "lock": 'package = ["bad"]\n'},
@@ -381,3 +396,73 @@ def test_vulnerability_is_pre_existing_only_when_release_changes_no_dependency(
     out = capsys.readouterr().out
     assert out.strip().endswith(attribution)
     assert ("scan-partial: baseline dependency set unavailable" in out) == diagnosed
+
+
+@pytest.mark.skipif(dependency_set(None, _files(direct=None)["pyproject"]) is None, reason="No TOML reader.")
+@pytest.mark.parametrize(
+    ("before", "after", "elsewhere", "attribution"),
+    [
+        pytest.param({"requirements": '"bar>=1"'}, {"requirements": '"bar>=1", "direct==1"'}, [], _NEW, id="one-line"),
+        pytest.param({"requirements": ""}, {"requirements": "'direct==1'"}, [], _NEW, id="single-quoted"),
+        pytest.param({}, {"requirements": '"direct @ https://example.invalid/d.whl"'}, [], _NEW, id="url"),
+        pytest.param({}, {"requirements": '\n"direct>=1", # keep\n'}, [], _PRE_EXISTING, id="only-a-comment"),
+        pytest.param({}, {"requirements": '"Direct >= 1"'}, [], _PRE_EXISTING, id="other-spelling"),
+        pytest.param(
+            {"requirements": '"direct>=1,<2"'}, {"requirements": '"direct<2, >=1"'}, [], _PRE_EXISTING, id="other-order"
+        ),
+        pytest.param({}, {"requirements": '"direct>=1", # keep\n"bar"'}, [], _UNCLASSIFIED, id="comment-beside-change"),
+        pytest.param(
+            {}, {"extra": '[project.optional-dependencies]\nall = ["direct>=1"]\n'}, [], _UNCLASSIFIED, id="more-groups"
+        ),
+        pytest.param(
+            {"requirements": "", "extra": '[project.optional-dependencies]\ntest = ["direct>=1"]\n'},
+            {},
+            [],
+            _NEW,
+            id="test-tool-becomes-runtime",
+        ),
+        pytest.param({}, {}, ["direct"], _NEW, id="line-in-requirements-file"),
+        pytest.param(
+            {"direct": "1.0"},
+            {"requirements": '"direct>=1", "bar"', "direct": "1.1"},
+            ["direct"],
+            _NEW,
+            id="moved-lock-beside-changed-declaration",
+        ),
+        pytest.param(
+            {"direct": "1.0"},
+            {"requirements": '"direct >=1"', "direct": "1.1"},
+            ["direct"],
+            _LOCK_ONLY,
+            id="moved-lock",
+        ),
+    ],
+)
+def test_declared_requirements_decide_whatever_their_format(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    feed_stdin: Callable[[str], None],
+    capsys: pytest.CaptureFixture[str],
+    before: dict[str, str],
+    after: dict[str, str],
+    elsewhere: list[str],
+    attribution: str,
+) -> None:
+    """A vulnerable package is new when the release declares it anew, not when its line only looks different."""
+    baseline, head = (_files(**{"direct": None, **change}) for change in (before, after))
+    for key, name in (("lock", "uv.lock"), ("pyproject", "pyproject.toml")):
+        if head[key] is not None:
+            (tmp_path / name).write_text(head[key], encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    context = {
+        "baseline": baseline,
+        "release_head": head,
+        "other_manifests_changed": bool(elsewhere) and head["lock"] is None,
+        "introduced": ["direct"],
+        "introduced_elsewhere": elsewhere,
+    }
+    payload = {"dependencies": [{"name": "direct", "version": "1.0", "vulns": [{}]}]}
+    feed_stdin(f"{json.dumps(context)}\n{json.dumps(payload)}")
+
+    assert main(["--report-context"]) == 0
+    assert capsys.readouterr().out.strip().endswith(attribution)

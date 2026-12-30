@@ -27,6 +27,8 @@ IMPL_DIR=$(mktemp -d)  # timeout: 3000
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-impl-dir-${CSID}" -- "$IMPL_DIR" || exit $?
 HEAD_SHA=$(git rev-parse HEAD 2>/dev/null) || HEAD_SHA=""  # timeout: 3000
 python -I "$PLUGIN_ROOT/bin/run_record.py" init --run-dir "$IMPL_DIR" --skill resolve --head "$HEAD_SHA" && jq -bcn '{entry: "comment"}' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$IMPL_DIR" --section scope --value-stdin || { echo "! BLOCKED — comment run record not created (reason above)"; exit 1; }  # timeout: 5000
+# edits from before this run are never blamed on it (Step 9 base comparison)
+git diff --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ --binary HEAD > "$IMPL_DIR/before-run.diff" && git ls-files --others --exclude-standard > "$IMPL_DIR/before-run-untracked.txt" || { echo "! BLOCKED — uncommitted state before the run not recorded"; exit 1; }  # timeout: 30000
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-head-ref-${CSID}" || exit $?;  # no PR branch: Step 9.0 takes its n/a path
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-change-scope-${CSID}" targeted || exit $?;  # no per-item effort classification here
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-is-cross-repo-${CSID}" || exit $?;  # a helper that fails early must not leave an earlier run's false readable

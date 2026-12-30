@@ -81,6 +81,8 @@ No `foundry--blind-solve.md`: omit the section entirely, with no placeholder.
 
 **Intended behavior (always):** open the aggregate summary with `Intended behavior: <verdict> — <basis>` copied from the first line of `foundry--sw-engineer.md`. Verdict `no` or `partly` → its `intent:` findings stay at least HIGH. Line missing (agent skipped or failed) → `undetermined` plus a `Review Confidence` entry naming the gap. Never infer `yes` from PR text.
 
+**Base comparison (always):** a line `Base comparison: not run — <reason>` in `foundry--sw-engineer.md` → a `Review Confidence` entry that names the gap and its reason.
+
 ## Report header
 
 The file MUST begin with the `---`-delimited YAML metadata block from `<REVIEW_SKILL_DIR>/templates/review-report.md`: opening `---` on line 1, all template fields in order (including `Review contract:`, `Rating scale:`, `Readiness:`), closing `---`, then body. Do NOT encode the head as HTML comments (`<!-- ... -->`) or any other form; the orchestrator reads the block verbatim as the reply header. Missing `---` head breaks terminal output.

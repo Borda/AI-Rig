@@ -408,6 +408,7 @@ python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$IMPL_DIR/c1-head-${_BATCH_TAG}.
 printf '%s\n' \
     "Review this action item and implement it if valid." \
     "Do not stage or commit changes; the caller checks actual Git paths before handling them." \
+    "Smallest change that closes the item: every input the current docs and tests cover keeps its result, apart from what the item asks for; for a behaviour change, add a test for the item and one for the nearest input that must stay." \
     "" | python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_BRIEF" - || { echo "! BLOCKED — cannot initialize the C1 brief"; exit 1; }
 cat "$_C1_APPROVAL" >> "$_BRIEF" || { echo "! BLOCKED — recorded user approval unreadable"; exit 1; }
 # helper writes the item line (comment fenced untrusted); child has no network, so it also fetches any linked CodeQL alert here (free read)

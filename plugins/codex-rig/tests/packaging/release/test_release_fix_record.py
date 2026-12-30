@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -61,6 +62,51 @@ def record(monkeypatch: pytest.MonkeyPatch) -> tuple[ModuleType, list[list[str]]
 
     monkeypatch.setattr(module, "_run", run)
     return module, commands, answers
+
+
+def _documented(command: str, values: dict[str, str]) -> list[str]:
+    """Return one command as the release skill documents it, with its placeholders filled in."""
+    text = (SHARED.parent / "skills/release/release-findings.md").read_text(encoding="utf-8")
+    form = next(line for line in text.splitlines() if line.startswith(f"| `{command} ")).split("`")[1].split(" [")[0]
+    for name, value in values.items():
+        form = form.replace(name, value)
+    assert "<" not in form, form
+    return shlex.split(form)
+
+
+def test_documented_commands_let_a_review_finish(
+    repo: Path, record: tuple[ModuleType, list[list[str]], dict[str, Any]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The run commands of the skill record a baseline, so the next run reads only later commits."""
+    module, _, _ = record
+    base = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "--quiet", "-b", "release")
+    values = {
+        "<audit or prepare>": "audit",
+        "<version>": "1.1.0",
+        "<run directory>": "run",
+        "<step after the pin>": "04",
+    }
+
+    def run(*args: str) -> list[str]:
+        """Run one record command on the release branch and return its lines."""
+        assert module.main([*args, "--branch", "release", "--repo-root", str(repo)]) == 0
+        return capsys.readouterr().out.splitlines()
+
+    def pin(text: str) -> tuple[str, str]:
+        """Commit a change, begin and pin a run, and return the head with its ``REVIEW=`` line."""
+        (repo / "io.py").write_text(text, encoding="utf-8", newline="\n")
+        _git(repo, "commit", "--quiet", "-a", "-m", "change")
+        head = _git(repo, "rev-parse", "HEAD")
+        run(*_documented("begin", values))
+        lines = run(*_documented("pin", {**values, "<base>": base, "<head>": head}))
+        return head, next(line for line in lines if line.startswith("REVIEW="))
+
+    first, review = pin("one\n")
+    assert review == f"REVIEW=full\t{base}..{first}"
+    assert run("reviewed") == [f"REVIEWED={base}..{first}"]
+    second, review = pin("two\n")
+    assert review == f"REVIEW=delta\t{first}..{second}"
 
 
 def test_repository_is_read_through_guarded_reader(

@@ -943,6 +943,29 @@ class TestReadinessAndHandoff:
         validate_run(validator, audit_run)
 
     @pytest.mark.parametrize(
+        "deferred",
+        [
+            pytest.param("deferred: 0 critical, 0 high, 0 medium, 2 low; ", id="counted"),
+            pytest.param("", id="older-report"),
+        ],
+    )
+    def test_deferred_release_finding_has_its_own_count(
+        self, validator: ModuleType, audit_run: Run, deferred: str
+    ) -> None:
+        """A minor finding of the release that was only recorded is counted in its own row and does not fail the run."""
+        directory, result = audit_run
+        readiness = directory / "release-readiness.md"
+        none = "0 critical, 0 high, 0 medium, 0 low"
+        text = readiness.read_text(encoding="utf-8")
+        row = f"resolved: {none}; waived: {none}; open: {none}"
+        assert row in text
+        readiness.write_text(
+            text.replace(row, f"resolved: {none}; waived: {none}; {deferred}open: {none}"), encoding="utf-8"
+        )
+        bind_handoff(directory, result, title="release-ready")
+        validate_run(validator, audit_run)
+
+    @pytest.mark.parametrize(
         ("row", "evidence", "status", "error"),
         [
             pytest.param("Release-scope findings", "Reviewed source", "pass", "counts-format:open", id="no-counts"),

@@ -140,6 +140,34 @@ def _locked_entry(package: dict[str, Any]) -> str:
     return json.dumps({field: package.get(field) for field in fields}, sort_keys=True)
 
 
+_REQUIREMENT = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[([^\]]*)\])?\s*(.*)", re.DOTALL)
+
+
+def _requirement_key(requirement: str) -> str:
+    """Return one spelling for requirements that mean the same, whatever their spacing, case, quotes and order.
+
+    Examples:
+        >>> _requirement_key("Foo_X [b, A] >= 1, <2 ; python_version < '3.9'")
+        'foo-x[a,b]<2,>=1;python_version<"3.9"'
+        >>> _requirement_key("foo @ https://example.invalid/foo.whl ; extra == 'x'")
+        'foo@https://example.invalid/foo.whl;extra=="x"'
+    """
+    match = _REQUIREMENT.fullmatch(requirement)
+    if match is None:
+        return " ".join(requirement.split())
+    name, extras, rest = _normalize(match[1]), match[2] or "", match[3]
+    if rest.startswith("@"):
+        # A URL can hold a semicolon, so only one after a space starts the marker.
+        url, _, marker = rest[1:].partition(" ;")
+        wanted = f"@{url.strip()}"
+    else:
+        versions, _, marker = rest.partition(";")
+        wanted = ",".join(sorted("".join(one.split()) for one in versions.strip(" ()").split(",") if one.strip()))
+    marker = re.sub(r"\s*([<>=!~]+|[()])\s*", r"\1", " ".join(marker.replace("'", '"').split()))
+    chosen = ",".join(sorted(_normalize(one.strip()) for one in extras.split(",") if one.strip()))
+    return name + (f"[{chosen}]" if chosen else "") + wanted + (f";{marker}" if marker else "")
+
+
 def dependency_set(
     lock_text: str | None, pyproject_text: str | None
 ) -> tuple[list[tuple[str, str]], list[str] | None] | None:
@@ -153,12 +181,12 @@ def dependency_set(
         pyproject_text: ``pyproject.toml`` content, or ``None`` when there is no project file.
 
     Returns:
-        Sorted ``(group, requirement)`` pairs that ship (core group ``""``), and sorted lock entries or ``None``
-        without a lock.
+        Sorted ``(group, requirement)`` pairs that ship (core group ``""``), each requirement in one normalized
+        spelling, and sorted lock entries or ``None`` without a lock.
 
     Examples:
         >>> dependency_set(None, '[project]\\ndependencies = ["foo >= 1"]\\n')
-        ([('', 'foo >= 1')], None)
+        ([('', 'foo>=1')], None)
         >>> dependency_set(None, None) is None
         True
     """
@@ -172,12 +200,28 @@ def dependency_set(
             for group, reqs in project.get("optional-dependencies", {}).items()
             if _normalize(group) not in DEV_EXTRAS
         ]
-        declared = sorted((group, " ".join(req.split())) for group, reqs in groups for req in reqs)
+        declared = sorted((group, _requirement_key(req)) for group, reqs in groups for req in reqs)
         if lock_text is None:
             return declared, None
         return declared, sorted(_locked_entry(package) for package in _toml_text(lock_text)["package"])
     except (AttributeError, KeyError, TypeError, ValueError):
         return None
+
+
+def _added_names(before: list[tuple[str, str]], head: list[tuple[str, str]]) -> set[str]:
+    """Return the normalized names of the requirements that the head declares and no group of the baseline did.
+
+    Args:
+        before: ``(group, requirement)`` pairs of the published baseline, from :func:`dependency_set`.
+        head: The same of the release head.
+
+    Examples:
+        >>> sorted(_added_names([("", "bar>=1"), ("gpu", "foo>=1")], [("", "bar>=2"), ("all", "foo>=1")]))
+        ['bar']
+    """
+    known = {requirement for _, requirement in before}
+    added = (_REQUIREMENT.fullmatch(requirement) for _, requirement in head if requirement not in known)
+    return {_normalize(match[1]) for match in added if match}
 
 
 def _checkout_text(name: str) -> str | None:
@@ -196,6 +240,7 @@ def summarize_scoped(
     *,
     options_changed: bool = False,
     unchanged: bool = False,
+    lock_only: bool = False,
 ) -> str:
     """Render the summary line plus a new-versus-pre-existing vulnerability split.
 
@@ -208,6 +253,8 @@ def summarize_scoped(
         introduced: Normalized names of dependencies touched inside the release range.
         options_changed: Whether a changed resolver option leaves unmatched packages unclassified.
         unchanged: Whether the release is proven to change no dependency since its published baseline.
+        lock_only: Whether the release is proven to change only ``uv.lock``, which an installation of the published
+            package never reads. Every vulnerable package is reported apart then, none as new.
 
     Returns:
         ``N deps, M vulns | new: K [pkgs] | pre-existing: P [pkgs]``, followed by ``| skipped: K [pkgs]`` when
@@ -224,11 +271,14 @@ def summarize_scoped(
         '2 deps, 3 vulns | new: 1 [Foo_Bar] | pre-existing: 0 [] | unclassified: 2 [baz]'
         >>> summarize_scoped({"dependencies": []}, set())
         '0 deps, 0 vulns | new: 0 [] | pre-existing: 0 []'
+        >>> summarize_scoped(payload, {"foo-bar"}, lock_only=True)
+        '2 deps, 3 vulns | new: 0 [] | pre-existing: 0 [] | lock-only: 3 [Foo_Bar, baz]'
     """
     summary = summarize(payload)
     new: dict[str, int] = {}
     unmatched: dict[str, int] = {}
     unproven: dict[str, int] = {}
+    locked: dict[str, int] = {}
     for dep in payload["dependencies"]:
         if "skip_reason" in dep:
             continue
@@ -237,13 +287,17 @@ def summarize_scoped(
             continue
         name = str(dep.get("name", "?"))
         key = _normalize(name)
-        if key in introduced:
+        if lock_only and not options_changed:
+            locked[name] = count
+        elif key in introduced:
             new[name] = count
         elif unchanged and not options_changed:
             unmatched[name] = count
         else:
             unproven[name] = count
     attribution = f"pre-existing: {sum(unmatched.values())} [{', '.join(unmatched)}]"
+    if locked:
+        attribution += f" | lock-only: {sum(locked.values())} [{', '.join(locked)}]"
     if unproven or options_changed:
         attribution += f" | unclassified: {sum(unproven.values())} [{', '.join(unproven)}]"
     return f"{summary} | new: {sum(new.values())} [{', '.join(new)}] | {attribution}{_skipped_suffix(payload)}"
@@ -451,11 +505,21 @@ def main(argv: list[str] | None = None) -> int:
         pinned = dependency_set(head.get("lock"), head.get("pyproject")) if before and head else None
         compared = before is not None and after is not None and pinned is not None
         # The scan reads the checkout, the release ships the pinned head: both must match the published baseline.
-        unchanged = compared and before == after == pinned and context.get("other_manifests_changed") is False
+        same_files = compared and context.get("other_manifests_changed") is False
+        unchanged = same_files and before == after == pinned
+        # An unreadable lock leaves no set to compare, so a lock that differs here was added, changed or removed.
+        lock_only = same_files and before[0] == after[0] == pinned[0] and not unchanged
         uncompared = False
         if names is not None:
-            introduced = {_normalize(name) for name in names if name.strip()}
-            summary = summarize_scoped(payload, introduced, options_changed=options_changed, unchanged=unchanged)
+            declared: set[str] = set()
+            if before is not None and pinned is not None:
+                # Both declarations are known, so changed lines count only for the files they do not cover.
+                declared = _added_names(before[0], pinned[0])
+                names = context.get("introduced_elsewhere", names)
+            introduced = declared | {_normalize(name) for name in names if name.strip()}
+            summary = summarize_scoped(
+                payload, introduced, options_changed=options_changed, unchanged=unchanged, lock_only=lock_only
+            )
             uncompared = not compared and any(
                 dep.get("vulns") and _normalize(str(dep.get("name", "?"))) not in introduced
                 for dep in payload["dependencies"]

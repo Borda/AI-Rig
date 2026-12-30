@@ -19,6 +19,7 @@ ______________________________________________________________________
 - No invented checks. If no gate is configured, a run needs an explicit exemption and the manual check that replaces it.
 - Prompt rules are not a sandbox. The permission hook is host-enforced; workflow discipline is skill-enforced.
 - A reviewer's report proves review happened, not that no defect exists. Unreviewed areas stay coverage gaps.
+- `code-remediate` compares each public function, class, command or option a fix changed with the merge base and the reviewed version before the gates run, or with its results before the first edit when the file already had uncommitted changes. It does not repeat that after a gate rewrites files, and any finding that asks for a changed result excuses it, also one that is not being fixed.
 - A run certifies the paths it binds.
   - An edit outside the recorded scope is invisible to that run's evidence, so the handoff maps every changed path to an in-scope row instead of completing around the gap.
   - The trivial-path size report is accounting, not a security boundary: it proves what the run measured, not that the working tree contains nothing else.

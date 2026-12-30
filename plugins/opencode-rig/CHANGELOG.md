@@ -2,6 +2,12 @@
 
 All notable changes to this package are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.21.7
+
+- `rig-release` blocks only on problems the release causes, each with its proof. Every other finding is recorded as pre-existing, one of unproven origin included and marked `unverified`. Findings of low severity no longer need a fix or a waiver, and wrong release texts are corrected instead of reported.
+- `code-review` compares each changed public function with the base and reports an input that worked before and no longer does as blocking unless the change states it.
+- `code-remediate` compares the merge base, the reviewed version and its own fix; a fix that is shown to break an input that worked before, without a finding asking for it, leaves its finding open, and other lost inputs are reported.
+
 ## 0.21.6
 
 - `rig-release` lists a pending version bump, missing changelog entries, a missing migration guide section and docs that still say "unreleased" as remaining release steps instead of findings, and no longer suggests separate pull requests for them.

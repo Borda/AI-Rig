@@ -90,6 +90,8 @@ python -I "$PLUGIN_ROOT/bin/run_record.py" check --run-dir "$_RR_DIR" --skill re
 if ! IFS= read -r _PIN_SHA < "$_RR_DIR/pr-head-pin.txt" 2>/dev/null || [ "$_PIN_SHA" != "$PR_HEAD_OID" ]; then
     python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "$_RR_DIR/pr-head-pin.txt" -- "$PR_HEAD_OID" || { echo "! BLOCKED — Step 4 head pin not written"; exit 1; }
 fi
+# edits from before this run are never blamed on it (Step 9 base comparison)
+[ -e "$_RR_DIR/before-run.done" ] || { git diff --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ --binary HEAD > "$_RR_DIR/before-run.diff" && git ls-files --others --exclude-standard > "$_RR_DIR/before-run-untracked.txt" && : > "$_RR_DIR/before-run.done"; } || { echo "! BLOCKED — uncommitted state before the run not recorded"; exit 1; }  # timeout: 30000
 jq -bcn --arg head "$PR_HEAD_OID" '$head' | python -I "$PLUGIN_ROOT/bin/run_record.py" set --run-dir "$_RR_DIR" --decision checkout-head --step step-4 --value-stdin || { echo "! BLOCKED — Step 4 head could not be recorded"; exit 1; }
 # FORK_REMOTE for the Step 10 push; truncate first so a failed derivation leaves no stale value
 python -I "$PLUGIN_ROOT/bin/write_sentinel.py" "${TMPDIR:-/tmp}/resolve-pr-ref-${CSID}" || exit $?

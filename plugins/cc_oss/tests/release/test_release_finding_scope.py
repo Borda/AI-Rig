@@ -38,23 +38,41 @@ def test_findings_table_has_one_row_per_release_relation() -> None:
 @pytest.mark.parametrize(
     ("prefix", "obligations"),
     [
-        pytest.param("- **Release scope**", ("Origin not proven → release scope",), id="unproven-origin"),
         pytest.param(
-            "- **Exception, shipped-dependency CVE**",
-            (
-                "with complete range attribution",
-                "starts at a stable release tag",
-                "changes no dependency",
-                "→ release scope",
-            ),
+            "- **Release scope**",
+            ("worked at the published baseline", "a run at both refs"),
+            id="regression-needs-proof",
+        ),
+        pytest.param(
+            "- **Pre-existing**",
+            ("Still unclear, or no comparison possible → pre-existing", "`unverified:`", "never blocking"),
+            id="unproven-origin-recorded",
+        ),
+        pytest.param(
+            "- **Shipped-dependency CVE**",
+            ("release scope only as `new:`", "`lock-only:`", "`unclassified:`", "with complete range attribution"),
             id="shipped-dependency-cve",
         ),
         pytest.param(
-            "- A release-scope finding of any severity",
-            ("nits included", "resolved or covered by a finding waiver"),
-            id="all-severities-need-resolution",
+            "- **Release text, corrected, never a finding**",
+            ("no ID, severity or `save`", "no effect on the verdict"),
+            id="release-text",
         ),
-        pytest.param("- **Finding waiver**", ("only the user's explicit answer in this run",), id="explicit-waiver"),
+        pytest.param(
+            "- A `critical`, `high` or `medium` release-scope finding",
+            ("resolved, covered by a finding waiver or deferred", "A `low` one, nits included, is saved `deferred`"),
+            id="low-does-not-block",
+        ),
+        pytest.param(
+            "- **Two fix rounds, then a decision**",
+            ("no further patch without the user's `release-settle` answer",),
+            id="patches-on-patches",
+        ),
+        pytest.param(
+            "- **Finding waiver**",
+            ("only the user's explicit answer in this run", "`ANSWERED=<ID>`"),
+            id="explicit-waiver",
+        ),
         pytest.param(
             "- **Required gate failure",
             ("never offered for a finding waiver", "never deferred as pre-existing", "adds no stop"),
@@ -96,9 +114,9 @@ def test_finding_rule_keeps_its_obligations(prefix: str, obligations: tuple[str,
             id="ci-failing-optional-run-on-release-head",
         ),
         pytest.param(
-            "| CI `✗` from failing runs on older commits", "finding", "release scope", id="ci-failing-on-older-commit"
+            "| CI `✗` from failing runs on older commits", "finding", "→ pre-existing", id="ci-failing-on-older-commit"
         ),
-        pytest.param("| Dependency CVEs `unclassified:`", "finding", "release scope", id="cve-with-unproven-origin"),
+        pytest.param("| Dependency CVEs `unclassified:`", "finding", "pre-existing", id="cve-with-unproven-origin"),
         pytest.param("| Dependency CVEs `⚠ P pre-existing`", "finding", "pre-existing", id="cve-predating-release"),
     ],
 )
@@ -173,7 +191,7 @@ def test_leftover_gate_without_version_exits_apart_from_hit_code(tmp_path: Path)
         pytest.param(
             "modes/prepare.md",
             "**Triage gate**",
-            ("before any write", "every open finding of both classes at every severity"),
+            ("before any write", "every open release-scope finding of `medium` or above"),
             id="before-first-write",
         ),
         pytest.param(
@@ -184,8 +202,8 @@ def test_leftover_gate_without_version_exits_apart_from_hit_code(tmp_path: Path)
         ),
         pytest.param(
             "modes/adversarial-review.md",
-            "4. **Open findings after the loop**",
-            ("For the `critical` and `high` ones", "Those the reviewer graded `medium` or `low` are not asked here"),
+            "4. **False claims left after the loop**",
+            ("only a `critical` or `high` one that could not be corrected is asked about",),
             id="draft-review",
         ),
     ],

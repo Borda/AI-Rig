@@ -203,6 +203,9 @@ Reviews assess material improvement claims against revision-bound tests or measu
 #### Handover and questions
 
 - If the bounded independent implementation challenge is denied, unavailable or declined, Code Remediate records the reason as a limitation and the named confidence gap `implementation-challenge-not-run`. An unrun challenge never blocks completion or opens a question. The run completes once the selected fixes and required checks are done.
+- After its fixes, Code Remediate compares the result with the reviewed version and the target. A lost input blocks the commit and publication offers only when the input worked right before an edit of the run and failed right after it, and no finding asked for the change. What the pull request or the target had already lost before the merge is reported and blocks nothing. Limits of this comparison:
+  - A run that only merges the target and fixes nothing makes no comparison.
+  - Any finding that asks for the changed result excuses it, also one that was not selected.
 - A PR handover covers:
   - the Code Review input and revision;
   - its recommendation and checks, separated from remediation results;
@@ -251,6 +254,7 @@ Reviews assess material improvement claims against revision-bound tests or measu
   - Private report output in a detached review can release the shared slot after verification and writer shutdown, including large newly generated directories with proven confinement.
   - Remediation reruns the gate and resumes its selected commit and handoff steps.
   - See [inspected restart](../shared/native-skill-contract.md#restart-after-inspected-integrity-drift).
+- Remediation compares every public function it changed with the reviewed version and the target, even when all tests pass; [Handover and questions](#handover-and-questions) says when a lost input blocks.
 - On the protected contributor route, targeted PR regression tests run with Python bytecode disabled and both the pytest cache and raw coverage data in the remediation run directory.
   - Full gates also keep these outputs with their logs.
   - Protected pytest runs reuse the project’s last-failed selection and keep configured coverage file reports and JUnit XML with the run evidence.

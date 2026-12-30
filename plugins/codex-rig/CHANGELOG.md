@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.62.1
+
+- The release skill blocks only on problems the release causes, each with its proof: a regression from the last release, new behaviour that fails in its documented use, an added security exposure or a defect in the release state. Every other finding is recorded as pre-existing, one of unproven origin included and marked `unverified`. Findings of low severity no longer need a fix or a waiver.
+- The release skill corrects wrong or too broad statements in the changelog, notes and migration guide instead of reporting them as findings, and never changes code to make a sentence true.
+- A release rerun gives reviewers only the commits after the last complete review and keeps earlier waivers while the release and the files they name are unchanged. A known finding keeps its ID and is open again when it returns or grows into a bigger problem of the release. After two rounds of fixes to one source file, you decide before anything is patched again.
+- Code Review compares each changed public function with the base and reports an input that worked before and no longer does as blocking unless the change states it.
+- After its fixes, Code Remediate compares the result with the reviewed version and the target. An input that worked before and that a fix of the run, or its merge of the target, is shown to have broken, without a finding asking for it, keeps the finding unresolved and blocks the commit and publication offers, even when all tests pass; other lost inputs are reported.
+
 ## 0.62.0
 
 - When runtime policy permits, Code Remediate asks once before resolving open GitHub review threads. It resolves verified fixes silently and briefly explains rejected requests before resolving them.

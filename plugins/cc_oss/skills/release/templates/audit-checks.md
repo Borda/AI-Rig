@@ -42,7 +42,7 @@ The helper runs version and code-signal scans from the Git worktree root. It ski
 
 ### Check 4a interpretation (after data is in `$AUDIT_OUT`)
 
-Read `README.md`: install/usage match current API, deprecated APIs have notes. A ref to the last released version as the current one only waits for this release: a preparation item, listed with its `path:line`. A ref to any other outdated version → README row `⚠` and a finding. `docs/` exists → read all changed public API sections. A public function, class, command or option that `$RANGE` adds and neither the README nor `docs/` mentions → README row `⚠` and a finding now, while the Triage can still offer to fix it.
+Read `README.md`: install/usage match current API, deprecated APIs have notes. A ref to the last released version as the current one only waits for this release: a preparation item, listed with its `path:line`. A ref to any other outdated version → README row `⚠` and a preparation item. `docs/` exists → read all changed public API sections. A public function, class, command or option that `$RANGE` adds and neither the README nor `docs/` mentions → README row `⚠` and a preparation item.
 
 Check `CHANGELOG.md`: `[Unreleased]` or `$TARGET` section covers `$RANGE` commits?
 
@@ -56,7 +56,7 @@ Doc weight = `header_score + coverage_score + example_score`:
 - `coverage_score`: `min(non_blank_lines_in_section / 5, 5)` — non-blank lines from feature heading to next same-or-higher heading
 - `example_score`: fenced code blocks in section, capped at 3
 
-Weight ratio = `new_feature_weight / mean(comparable_weights)`. Flag **UNDERTREATED** if ratio < 0.5. Report: `- [UNDERTREATED] <feature>: weight N vs peers M1/M2 (ratio R)`. Add to findings table, `severity: medium`.
+Weight ratio = `new_feature_weight / mean(comparable_weights)`. Flag **UNDERTREATED** if ratio < 0.5. Report: `- [UNDERTREATED] <feature>: weight N vs peers M1/M2 (ratio R)`. A preparation item, not a finding.
 
 ### Check 5 interpretation
 
@@ -83,35 +83,38 @@ All version declarations in `version-consistency` section must match. They disag
 
 The output starts with `scan-target: <what was scanned>`; copy it into the row detail, and mark the row `⚠` when it says `unlocked`. `scan-skipped: <reason>` means there is no completed CVE result: row `⚠ CVE scan skipped — <reason>`, an informational soft gap. The shared dependency deadline covers manifest and exported lock reads, export, the audit command, and result classification. Keep evidence from completed readiness sections when this deadline expires. A `| skipped: K [pkgs]` suffix lists requirements pip-audit could not audit (URL or local paths). Leave them out of `N deps`, mark the row `⚠` and name them.
 
-`bin/run_audit_checks.py` splits the scan by `$RANGE`: a vulnerable package with a recognized added requirement line or changed lock entry in the range's `pyproject.toml`, `uv.lock`, `poetry.lock`, `requirements*.txt`, `requirements/*.txt` or `setup.cfg` diff is **new**. Another vulnerable package is **pre-existing** only when the range start carries a stable release tag and the release changes no dependency: the declared runtime requirements (extras compared per group) and, with a `uv.lock`, every locked package are identical at that tag, at the pinned range end and in the checkout the scan reads, the project's own version ignored, and the range changes no `poetry.lock`, `requirements*.txt` or `setup.cfg`, a `setup.cfg` edit of any kind included. Everything else is **unclassified**. The scan line reads `N deps, M vulns | new: K [pkgs] | pre-existing: P [pkgs]`, plus `| unclassified: U [pkgs]` when any.
+`bin/run_audit_checks.py` splits the scan by `$RANGE`: a vulnerable package is **new** when `pyproject.toml` declares a requirement for it that no shipped group had at the tag, or when the range's `uv.lock`, `poetry.lock`, `requirements*.txt`, `requirements/*.txt` or `setup.cfg` diff adds a recognized requirement line or, while the declared requirements changed too, changes its lock entry. Declarations are compared by meaning: spacing, case, order, a comment or another group make nothing new. When they cannot be compared, added requirement lines of `pyproject.toml` count instead. Another vulnerable package is **pre-existing** only when the range start carries a stable release tag and the release changes no dependency: the declared runtime requirements (extras compared per group) and, with a `uv.lock`, every locked package are identical at that tag, at the pinned range end and in the checkout the scan reads, the project's own version ignored, and the range changes no `poetry.lock`, `requirements*.txt` or `setup.cfg`, a `setup.cfg` edit of any kind included. It is **lock-only** when the same comparison finds the declared requirements identical and only `uv.lock` added, changed or removed. Everything else is **unclassified**. The scan line reads `N deps, M vulns | new: K [pkgs] | pre-existing: P [pkgs]`, plus `| lock-only: L [pkgs]` and `| unclassified: U [pkgs]` when any.
 
 - `new: K` with K > 0 → **red flag**: Dependency CVEs row `✗ K new vulns`, finding `severity: critical` (release verdict `BLOCKED`), detail names the packages found vulnerable in the checkout and the range commits that changed their dependency entries. Fix or pin before release.
-- `new: 0`, `pre-existing: P` with P > 0 (shipped packages only) → **warning**: row `⚠ P pre-existing vulns`, detail names the packages. With complete range attribution (no `scan-partial:` attribution diagnostic), add each as a pre-existing finding, `severity: medium`: this is the explicit shipped-dependency CVE exception in `SKILL.md` §Release finding scope (published baseline, no dependency changed). Never blocks; the user may ship and track the upgrade separately. Any attribution gap → each such vulnerability is a `medium` release-scope finding (origin unproven), never deferred.
+- `new: 0`, `pre-existing: P` with P > 0 (shipped packages only) → **warning**: row `⚠ P pre-existing vulns`, detail names the packages. With complete range attribution (no `scan-partial:` attribution diagnostic), add each as a pre-existing finding, `severity: medium` (`SKILL.md` §Release finding scope). Never blocks; the user may ship and track the upgrade separately. Any attribution gap → the same, evidence `unverified:`.
 - Every bucket zero (`new`, `pre-existing` and `unclassified`) → `✓ Clean` only with a complete locked scan, complete range attribution (`| new:` and `| pre-existing:`), and no skipped packages or partial-scan diagnostic. An empty dependency report supports a clean result only when the helper verified an empty runtime set. Keep the unlocked warning for unlocked scans. `new` and `pre-existing` both non-zero → report the red flag first, then the warning on its own line.
 - `scan-partial: pip-audit returned no record for …` → note the missing locked packages as a coverage gap, and apply the new and pre-existing vulnerability rules to the results that were returned.
-- `| unclassified: U [pkgs]` with U > 0 → row `⚠ U unclassified vulns` unless `✗ new` applies; each is a `medium` release-scope finding (origin unproven), never deferred. `scan-partial: baseline dependency set unavailable` says no comparison was possible: the range does not start at a stable release tag, dependencies or extras are dynamic, or a dependency file could not be read or parsed at the tag, the range end or the checkout. It blocks nothing by itself. Without that line the release or the scanned checkout changed a dependency or a dependency manifest.
-- `scan-partial: resolver options changed in requirements files` or `scan-partial: changed dependency line exceeds …` → a global option such as `--find-links` or `-r` changed, or a changed dependency line exceeded the parser's limit after trimming whitespace and comments. Report the attribution gap as a warning. Each `| unclassified: U [pkgs]` vulnerability has an unproven origin, so it is a release-scope finding (`SKILL.md` §Release finding scope). Apply the critical rule to any `new:` vulnerabilities already attributed.
+- `| lock-only: L [pkgs]` with L > 0 → the release declares the same requirements as the last one and only `uv.lock` moved, which `pip install` of the published package never reads: row `⚠ L lock-only vulns`, one `medium` pre-existing finding per package. Refresh the lock on its own after the release.
+- `| unclassified: U [pkgs]` with U > 0 → row `⚠ U unclassified vulns` unless `✗ new` applies; each is a `medium` pre-existing finding, evidence `unverified:` (origin unproven), never blocking. `scan-partial: baseline dependency set unavailable` says no comparison was possible: the range does not start at a stable release tag, dependencies or extras are dynamic, or a dependency file could not be read or parsed at the tag, the range end or the checkout. Without that line the release or the scanned checkout changed a dependency or a dependency manifest.
+- `scan-partial: resolver options changed in requirements files` or `scan-partial: changed dependency line exceeds …` → a global option such as `--find-links` or `-r` changed, or a changed dependency line exceeded the parser's limit after trimming whitespace and comments. Report the attribution gap as a warning. Each `| unclassified: U [pkgs]` vulnerability has an unproven origin, so it is recorded as pre-existing, `unverified:` (`SKILL.md` §Release finding scope). Apply the critical rule to any `new:` vulnerabilities already attributed.
 - Line has no `| new:` split (the range diff could not be read) → Dependency CVEs row `⚠ Incomplete` and verdict `BLOCKED`, even when the verified runtime set is empty. Retain any reported vulnerabilities as unclassified and name the missing range attribution. In a partial clone this happens when the changed manifest files are not local, because this diff never fetches them: fetch the missing files, for example with one manual `git diff` over the range, then rerun.
 - `pip-audit ran but JSON parsing failed (…)` → nothing was summarised: row `⚠ CVE scan skipped — <reason>`, never `✓ Clean`.
-- Limit: `new:` attribution uses changed lines. It can miss source-only edits in tool settings or lock metadata and edits limited to an option's continuation lines. A missed change never defers a vulnerability through `new:`, because `pre-existing:` rests on comparing the whole dependency set. The release tag is read from the local repository; whether it was pushed is not checked. Tool settings that change resolution without changing a requirement or a lock entry are not compared. Without a lock, an unchanged requirement can resolve to a version published later; the published release resolves it the same way. Any `scan-partial:` attribution diagnostic or missing `| new:` split makes that scan's attribution incomplete, so its `pre-existing:` packages become release-scope findings (origin unproven).
+- Limit: outside `pyproject.toml`, and there too when the declarations cannot be compared, `new:` attribution uses changed lines. It can miss source-only edits in tool settings or lock metadata and edits limited to an option's continuation lines. A missed change never defers a vulnerability through `new:`, because `pre-existing:` rests on comparing the whole dependency set. The release tag is read from the local repository; whether it was pushed is not checked. Tool settings that change resolution without changing a requirement or a lock entry are not compared. Without a lock, an unchanged requirement can resolve to a version published later; the published release resolves it the same way. Any `scan-partial:` attribution diagnostic or missing `| new:` split makes that scan's attribution incomplete, so its `pre-existing:` packages are recorded with evidence `unverified:`.
 
 ### Finding class per readiness row
 
-Default class per row state (`SKILL.md` §Release finding scope). Per-finding evidence may move a finding to pre-existing only when it proves the baseline origin and no effect on what this release ships or claims; the two exceptions there, shipped-dependency CVE and optimisation, need no such proof beyond their own conditions. A finding without a stated severity takes the auditor's grade, counted in the `critical`/`high`/`medium`/`low` buckets (a nit counts as `low`).
+Default class per row state (`SKILL.md` §Release finding scope). Per-finding evidence moves a finding into release scope only when it proves a cause named there; without that proof it is pre-existing. A finding without a stated severity takes the auditor's grade, counted in the `critical`/`high`/`medium`/`low` buckets (a nit counts as `low`).
 
 | Row state | Kind | Default class |
 | -- | -- | -- |
 | Release mode (any); Open PRs `⚠ N open`; `— Not applicable` | informational | none |
 | Any `⚠ Incomplete`, `scan-partial:`, `⚠ CVE scan skipped`, pip-audit skipped, unlocked scan, `⚠ Version unresolved`, `⚠ API unresolved`, target version unknown | coverage gap, not a finding | none — keeps its own `BLOCKED` or warning rule |
 | CI `✗` with a failing required run on the release head (`"gate":"required"` under `## release head`, or no readable `headSha`) | required gate failure | release scope, open until fixed: never offered for a finding waiver, never deferred, even when the failure predates the range; adds no stop |
-| CI `✗` with a failing optional run on the release head (`"gate":"optional"`) | finding | release scope; fixed or waived |
-| CI `✗` from failing runs on older commits only | finding | per finding; unproven origin → release scope |
+| CI `✗` with a failing optional run on the release head (`"gate":"optional"`) | finding | per finding: passed at the last release → release scope, fixed or waived; unproven origin → pre-existing |
+| CI `✗` from failing runs on older commits only | finding | per finding; unproven origin → pre-existing |
 | CI `⚠` no required run, or only unfinished ones, on the release head | informational | none — never blocks |
-| Working tree `⚠`; Blocking issues `✗`; README `⚠`; CHANGELOG entry `✗ N left out`; Changelog scope `✗`; Changelog evidence `⚠`; Unreleased leftovers `✗ N findings`; Version `⚠ Mismatch`; Scheduled removals `✗`; Doc proportionality `⚠`; Dependency CVEs `✗ N new` | finding | release scope |
-| CHANGELOG entry `⚠ For prepare`; Unreleased leftovers `⚠ N to update`; docs that name the last released version as the current one; pending version bump | preparation item, not a finding | none — listed under `### Release preparation` |
-| Dependency CVEs `⚠ P pre-existing` with complete range attribution | finding | pre-existing (shipped-dependency CVE exception) |
-| Dependency CVEs `unclassified:` vulnerabilities (any scan state) | finding | release scope (origin unproven) |
-| Upstream review `✗ Blocking`, `REVIEW_FINDING=` lines and Codex findings; gather Truth check and Phase 1c rows | finding | per finding; unproven origin → release scope |
+| Working tree `⚠`; Changelog scope `✗`; Version `⚠ Mismatch`; Dependency CVEs `✗ N new` | finding | release scope |
+| Scheduled removals `✗` | finding | release scope when the removal became due with this release; the last release was already due and shipped the symbol → pre-existing |
+| Blocking issues `✗` | finding | release scope for an issue about a problem this release causes; any other → pre-existing |
+| README `⚠`; Doc proportionality `⚠`; CHANGELOG entry `⚠ For prepare`; Changelog evidence `⚠`; Unreleased leftovers `⚠ N to update`; docs that name the last released version as the current one; pending version bump | preparation item or release text, not a finding | none — corrected by `prepare` or listed under `### Release preparation` |
+| Dependency CVEs `⚠ P pre-existing` or `⚠ L lock-only` | finding | pre-existing |
+| Dependency CVEs `unclassified:` vulnerabilities (any scan state) | finding | pre-existing, `unverified:` |
+| Upstream review `✗ Blocking`, `REVIEW_FINDING=` lines and Codex findings; gather Truth check and Phase 1c rows | finding | per finding; unproven origin → pre-existing |
 
 ### Output
 
@@ -150,16 +153,16 @@ Date: [date] | Range: [last-tag]..HEAD ([N] commits)
 | Blocking issues  | ✓ None / ✗ N open / — Not applicable | [#N title or No Git remotes] |
 | Open PRs (default branch) | ✓ None / ⚠ N open / ⚠ Incomplete / — Not applicable | [PR titles, read error or No Git remotes] |
 | README aligned   | ✓ / ⚠ Review needed | [reason if flagged] |
-| CHANGELOG entry  | ✓ Present / ⚠ For prepare / ✗ N left out | [section name, the entries `prepare` adds, or those it left out] |
+| CHANGELOG entry  | ✓ Present / ⚠ For prepare | [section name, or the entries `prepare` adds] |
 | Changelog scope  | ✓ Clean / ✗ N flagged | [scope evidence] |
 | Changelog evidence | ✓ All sourced / ⚠ N unsourced | [unsourced bullets] |
-| Unreleased leftovers | ✓ None / ⚠ N to update / ✗ N findings / ⚠ Incomplete | [`path:line: marker` rows, false positives with the reason, and any coverage gap from `scan_unreleased_leftovers.py`] |
+| Unreleased leftovers | ✓ None / ⚠ N to update / ⚠ Incomplete | [`path:line: marker` rows, false positives with the reason, and any coverage gap from `scan_unreleased_leftovers.py`] |
 | Version consistent  | ✓ / ⚠ Mismatch | [files and values, or bump to the target pending] |
-| Dependency CVEs     | ✓ Clean / ⚠ N pre-existing vulns / ⚠ N unclassified vulns / ✗ N new vulns | [package names, new first] |
+| Dependency CVEs     | ✓ Clean / ⚠ N pre-existing vulns / ⚠ N lock-only vulns / ⚠ N unclassified vulns / ✗ N new vulns | [package names, new first] |
 | Scheduled removals  | ✓ All removed / ✗ N still present / ⚠ Version unresolved / ⚠ API unresolved / ⚠ Incomplete | [symbols and `remove_in` versions, pinned locations for unresolved warnings, and any discovery or lookup error] |
 | Doc proportionality | ✓ / ⚠ N features undertreated | [undertreated features] |
 | Upstream review verdict | ✓ None blocking / ✗ Blocking / ⚠ Incomplete | [validated review fields, lookup error or refused report path] |
-| Codex adversarial audit | ✓ Completed / ⚠ not completed (<fault>) / — skipped (codex unavailable) | [groups reviewed; not completed: unreviewed groups and skipped paths, never verdict-blocking] |
+| Codex adversarial audit | ✓ Completed / ✓ Covered by an earlier run / ⚠ not completed (<fault>) / — skipped (codex unavailable) | [groups reviewed; not completed: unreviewed groups and skipped paths, never verdict-blocking] |
 
 ### Findings summary
 [N findings, release scope and pre-existing → <findings table file>; no record: the table itself, `| # | Class | Severity | Issue | Location | Sources | Evidence | State |`; none: `None.`]
@@ -167,16 +170,16 @@ Date: [date] | Range: [last-tag]..HEAD ([N] commits)
 ### Findings
 | Scope | Findings (count by severity) | State | Next action |
 |-------|------------------------------|-------|-------------|
-| Release scope | [N (c critical, h high, m medium, l low)] | [r resolved, w user-waived, o open] | [fix each open one (one under way lands with `prepare`), or waive it when a `release-scope` question asks (`prepare`, `notes`); a required gate failure is fixed only; none when 0 open] |
+| Release scope | [N (c critical, h high, m medium, l low)] | [r resolved, w user-waived, d deferred, o open] | [fix each open one (one under way lands with `prepare`), or waive it when a `release-scope` question asks (`prepare`, `notes`); a required gate failure is fixed only; none when 0 open] |
 | Pre-existing | [N (same split)] | [r resolved, d deferred, o open] | [later session or report; an open one: its fix under way, or the next triage; never blocks] |
 
 ### Release preparation
 [Not findings: one line per preparation item with location and who does it: `prepare` for the changelog, your release commit for the rest, never a separate PR. None: `None.`]
 
 ### Verdict
-**READY** — every mandatory check complete (no `⚠ Incomplete` row) and no open release-scope finding. Run `/release prepare <version>` to write artifacts.
+**READY** — every mandatory check complete (no `⚠ Incomplete` row), no open release-scope finding of `medium` or above and no failed required gate. Run `/release prepare <version>` to write artifacts.
 — or —
-**NEEDS_ATTENTION** / **BLOCKED** — N open release-scope findings before release:
+**NEEDS_ATTENTION** / **BLOCKED** — N open release-scope findings of `medium` or above before release:
 - ✗ [critical item]
 - ⚠ [other open item]
 — or —

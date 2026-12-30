@@ -743,6 +743,242 @@ class TestFindings:
         assert "| open: waived in an earlier run: fine for now |" in run.table()[2]
         assert {line.split("\t")[3] for line in run.lines("FINDING=")} == {"open"}
 
+    def test_answer_holds_while_release_and_cited_file_stay(self, run: ReleaseRun) -> None:
+        """A waiver and a deferral are not asked about again when a later run audits the same code."""
+        run.save(
+            {"id": "R1", "location": "src/io.py:1 (load)", "state": "waived", "answer": "fine"},
+            {"id": "P1", "location": "README.md:1", "state": "deferred"},
+        )
+        commit(run.repo, {"src/other.py": "new\n"})
+        run.begin()
+        held = ["ANSWERED=R1\twaived", "ANSWERED=P1\tdeferred"]
+        assert run.run("pin", "version=v1.3.0", "--end", git(run.repo, "rev-parse", "release"))[1][1:] == held
+        assert [f"ANSWERED={line}" for line in run.lines("ANSWERED=")] == held
+        assert 'user-waived: "fine"' in run.table()[2]
+
+    @pytest.mark.parametrize(
+        ("files", "version", "location"),
+        [
+            pytest.param({"src/io.py": "newer\n"}, "v1.3.0", "src/io.py:1", id="cited-file-changed"),
+            pytest.param({"src/io.py": "newer\n"}, "v1.3.0", "io.py:1", id="cited-by-its-name-alone"),
+            pytest.param({"src/io.py": "newer\n"}, "v1.3.0", "src", id="cited-by-its-directory"),
+            pytest.param({}, "v1.4.0", "src/io.py:1", id="other-version"),
+            pytest.param({}, "v1.3.0", "the reader", id="no-file-named"),
+            pytest.param({}, "v1.3.0", "src/io.py:1, src/missing.py", id="unknown-file-named"),
+            pytest.param({}, "v1.3.0", "src/io.py:1, ./missing.py", id="unknown-file-in-the-current-directory"),
+            pytest.param({"src/late.py": "new\n"}, "v1.3.0", "src/io.py:1, src/late.py", id="named-file-created"),
+        ],
+    )
+    def test_answer_ends_with_the_code_or_version_it_was_given_for(
+        self, run: ReleaseRun, files: dict[str, str], version: str, location: str
+    ) -> None:
+        """A waiver never covers code or a release the user did not answer about."""
+        run.save({"id": "R1", "location": location, "state": "waived", "answer": "fine"})
+        commit(run.repo, {"notes.txt": "more\n", **files})
+        run.begin()
+        code, lines = run.run("pin", f"version={version}", "--end", git(run.repo, "rev-parse", "release"))
+        assert (code, [line for line in lines if line.startswith("ANSWERED=")]) == (0, [])
+        assert "| open: waived in an earlier run: fine |" in run.table()[2]
+
+    @pytest.mark.parametrize(
+        "location",
+        [
+            pytest.param("io.py:1", id="name-alone"),
+            pytest.param("src", id="directory"),
+            pytest.param("src/io.py:1 (Config.txt)", id="symbol-that-looks-like-a-file"),
+            pytest.param("README.md:1, ./src/io.py:2", id="path-from-the-current-directory"),
+        ],
+    )
+    def test_answer_holds_for_a_short_location(self, run: ReleaseRun, location: str) -> None:
+        """A location without a full path still names its file, so unrelated commits ask nothing again."""
+        run.save({"id": "R1", "location": location, "state": "waived", "answer": "fine"})
+        commit(run.repo, {"notes.txt": "more\n"})
+        assert "ANSWERED=R1\twaived" in run.pin()
+
+    @pytest.mark.parametrize(
+        ("path", "location"),
+        [
+            pytest.param("src/old util.py", "src/old util.py:1", id="space-in-the-name"),
+            pytest.param("src/parse(v2).py", "src/io.py:1, src/parse(v2).py:4", id="brackets-in-the-name"),
+            pytest.param("lib/[id].tsx", "src/io.py:1, [id].tsx", id="bracketed-name-alone"),
+            pytest.param("app/[id]/page.tsx", "src/io.py:1, app/[id]/page.tsx:3", id="bracketed-directory"),
+            pytest.param("src/pkg/utils/a.py", "src/io.py:1, pkg/utils", id="inner-directory"),
+            pytest.param("src/pkg/utils/a.py", "src/io.py:1, utils/", id="directory-by-its-last-name"),
+        ],
+    )
+    def test_answer_ends_when_a_loosely_named_file_changes(self, run: ReleaseRun, path: str, location: str) -> None:
+        """A second file of the same short name, or a known file beside it, never hides the changed one."""
+        commit(run.repo, {path: "old\n", "util.py": "other\n"})
+        run.pin()
+        run.save({"id": "R1", "location": location, "state": "waived", "answer": "fine"})
+        commit(run.repo, {path: "new\n"})
+        assert not [line for line in run.pin() if line.startswith("ANSWERED=")]
+
+    def test_answer_survives_rewritten_commits_with_same_content(self, run: ReleaseRun) -> None:
+        """An answer is about code, so an amended message or a rebase asks nothing again."""
+        run.save({"id": "R1", "location": "src/io.py:1", "state": "waived", "answer": "fine"})
+        git(run.repo, "commit", "--quiet", "--amend", "--message", "rewritten")
+        assert "ANSWERED=R1\twaived" in run.pin()
+
+    def test_leading_v_names_no_other_release(self, run: ReleaseRun) -> None:
+        """``1.3.0`` and ``v1.3.0`` are one release, however the user typed it."""
+        run.pin("audit", "version=1.3.0")
+        run.save({"id": "R1", "location": "src/io.py:1", "state": "deferred", "answer": "next release"})
+        assert "ANSWERED=R1\tdeferred" in run.pin("prepare", "version=v1.3.0")
+
+    @pytest.mark.parametrize("version", [pytest.param("v1.3.0", id="named"), pytest.param("next", id="unnamed")])
+    @pytest.mark.parametrize(
+        ("baseline", "held"),
+        [pytest.param("main", True, id="same-release"), pytest.param("release", False, id="later")],
+    )
+    def test_answer_of_an_audit_without_version_holds_for_its_release(
+        self, run: ReleaseRun, baseline: str, held: bool, version: str
+    ) -> None:
+        """``audit`` records ``next``; any later run from the same published baseline is the same release."""
+        head = git(run.repo, "rev-parse", "release")
+        assert run.run("begin", "mode=audit", "version=next", "start=main")[0] == 0
+        assert run.run("pin", f"range=main..{head}", "--end", head)[0] == 0
+        run.save({"id": "R1", "location": "src/io.py:1", "state": "deferred", "answer": "next release"})
+        assert run.run("begin", "mode=prepare", f"version={version}", f"start={baseline}")[0] == 0
+        assert ("ANSWERED=R1\tdeferred" in run.run("pin", "--end", head)[1]) is held
+
+    @pytest.mark.parametrize(
+        ("change", "state"),
+        [
+            pytest.param({"id": "R1", "severity": "critical"}, "open", id="higher-severity"),
+            pytest.param({"id": "R1", "severity": "critical", "state": "deferred"}, "open", id="old-state-repeated"),
+            pytest.param(
+                {"id": "R1", "severity": "critical", "state": "deferred", "answer": ""}, "open", id="empty-answer"
+            ),
+            pytest.param({"id": "P1", "class": "release"}, "open", id="caused-by-the-release"),
+            pytest.param({"id": "P1", "class": "release", "severity": "low"}, "deferred", id="low-never-asks"),
+            pytest.param(
+                {"id": "R1", "severity": "critical", "state": "waived", "answer": "ship it"}, "waived", id="new-answer"
+            ),
+            pytest.param({"id": "R1", "severity": "low"}, "deferred", id="lower-severity"),
+            pytest.param({"id": "P1", "severity": "critical"}, "deferred", id="old-defect-never-asks"),
+        ],
+    )
+    def test_answer_ends_when_the_finding_gets_worse(self, run: ReleaseRun, change: dict[str, str], state: str) -> None:
+        """An answer about a small problem of the release never covers what later turns out to be a bigger one."""
+        run.save(*({"id": one, "severity": "medium", "state": "deferred", "answer": "later"} for one in ("R1", "P1")))
+        run.save(change)
+        row = next(line.split("\t") for line in run.lines("FINDING=") if line.startswith(f"{change['id']}\t"))
+        assert row[3] == state
+
+    def test_prerelease_tag_keeps_the_answer(self, run: ReleaseRun) -> None:
+        """A release candidate publishes nothing, so an audit without a version does not ask again after it."""
+        head = git(run.repo, "rev-parse", "release")
+        for held in ([], ["ANSWERED=R1\tdeferred"]):
+            assert run.run("begin", "mode=audit", "version=next", "start=main")[0] == 0
+            lines = run.run("pin", "--end", head)[1]
+            assert [line for line in lines if line.startswith("ANSWERED=")] == held
+            run.save({"id": "R1", "location": "src/io.py:1", "state": "deferred", "answer": "next release"})
+            git(run.repo, "tag", "--force", "v1.3.0rc1", "release")
+
+    def test_answer_given_in_this_run_is_not_listed_as_an_earlier_one(self, run: ReleaseRun) -> None:
+        """The reply names earlier answers; one that the user gave again in this run is none."""
+        run.save({"id": "R1", "location": "src/io.py:1", "state": "waived", "answer": "fine"})
+        assert "ANSWERED=R1\twaived" in run.pin()
+        run.save({"id": "R1", "severity": "critical", "state": "waived", "answer": "ship it"})
+        assert run.lines("ANSWERED=") == []
+        run.pin_again()
+        assert run.lines("ANSWERED=") == []
+
+    @pytest.mark.parametrize(
+        ("added", "held"),
+        [pytest.param("README.md", True, id="unchanged-file"), pytest.param("src/other.py", False, id="changed-file")],
+    )
+    def test_earlier_answer_ends_when_the_finding_reaches_changed_code(
+        self, run: ReleaseRun, added: str, held: bool
+    ) -> None:
+        """A waiver from an earlier run never covers a file that changed since the user answered."""
+        run.save({"id": "R1", "location": "src/io.py:1", "state": "waived", "answer": "fine"})
+        commit(run.repo, {"src/other.py": "new\n"})
+        assert "ANSWERED=R1\twaived" in run.pin()
+        run.save({"id": "R1", "location": f"src/io.py:1, {added}:1"})
+        assert run.lines("ANSWERED=") == (["R1\twaived"] if held else [])
+
+    def test_repeated_answer_covers_no_new_code(self, run: ReleaseRun) -> None:
+        """Saving the old state with the old words again is no new answer of the user."""
+        old = {"id": "R1", "state": "waived", "answer": "fine"}
+        run.save({**old, "location": "src/io.py:1"})
+        commit(run.repo, {"src/other.py": "new\n"})
+        assert "ANSWERED=R1\twaived" in run.pin()
+        run.save({**old, "location": "src/io.py:1, src/other.py:1"})
+        assert run.lines("ANSWERED=") == []
+        assert next(line for line in run.lines("FINDING=") if line.startswith("R1")).split("\t")[3] == "open"
+
+    def test_only_the_user_defers_a_release_finding(self, run: ReleaseRun) -> None:
+        """A deferral without an answer is accepted for old and low findings, never for a regression that counts."""
+        path = run.repo.parent / "rows.json"
+        path.write_text(
+            '[{"id": "R1", "severity": "medium", "state": "deferred", "reason": "later"}]', encoding="utf-8"
+        )
+        code, lines = run.run("save", "--findings", str(path))
+        assert (code, len(lines)) == (1, 1)
+        run.save({"id": "R1", "severity": "low", "state": "deferred", "reason": "low, not blocking"})
+        run.save({"id": "P1", "severity": "critical", "state": "deferred", "reason": "pre-existing, recorded"})
+
+    def test_answer_that_was_taken_back_defers_nothing(self, run: ReleaseRun) -> None:
+        """Words the user gave for an earlier state do not decide a later one."""
+        run.save({"id": "R1", "severity": "high", "state": "waived", "answer": "fine"})
+        run.save({"id": "R1", "state": "open"})
+        path = run.repo.parent / "rows.json"
+        path.write_text('[{"id": "R1", "state": "deferred", "reason": "recorded"}]', encoding="utf-8")
+        assert run.run("save", "--findings", str(path))[0] == 1
+
+    def test_recorded_deferral_without_an_answer_is_asked_about(self, run: ReleaseRun) -> None:
+        """A record can hold a deferral of a regression that no user gave; the next run opens it."""
+        run.save({"id": "R1", "location": "src/io.py:1", "state": "deferred", "answer": "next release"})
+        path = next(run.repo.rglob("findings.json"))
+        path.write_text(path.read_text(encoding="utf-8").replace('"next release"', '""'), encoding="utf-8")
+        assert not [line for line in run.pin() if line.startswith("ANSWERED=")]
+
+    def test_unnamed_audit_of_a_later_release_asks_again(self, run: ReleaseRun, tmp_path: Path) -> None:
+        """A release published from another branch ends the answers although the range starts at the same commit."""
+        published = tmp_path / "published.txt"
+        head = git(run.repo, "rev-parse", "release")
+        for name, held in (("main", False), ("main", True), ("release", False)):
+            published.write_text(git(run.repo, "rev-parse", name), encoding="utf-8")
+            begun = run.run("begin", "mode=audit", "version=next", "start=main", f"baseline_file={published}")
+            assert begun[0] == 0
+            assert ("ANSWERED=R1\twaived" in run.run("pin", "--end", head)[1]) is held
+            run.save({"id": "R1", "location": "src/io.py:1", "state": "waived", "answer": "fine"})
+
+    def test_full_path_with_brackets_names_one_file(self, run: ReleaseRun) -> None:
+        """Another file of the same bracketed name does not end the answer about this one."""
+        commit(run.repo, {"src/[id].tsx": "one\n", "lib/[id].tsx": "two\n"})
+        run.pin()
+        run.save({"id": "R1", "location": "src/[id].tsx:1", "state": "waived", "answer": "fine"})
+        commit(run.repo, {"lib/[id].tsx": "new\n"})
+        assert "ANSWERED=R1\twaived" in run.pin()
+
+    def test_files_that_differ_only_in_case_are_two_findings(self, run: ReleaseRun) -> None:
+        """One defect in ``Parser.py`` and one in ``parser.py`` keep their own states."""
+        ids = run.save(*({**_row("same words"), "location": f"src/{name}.py:1"} for name in ("Parser", "parser")))
+        assert len(set(ids)) == 2
+
+    @pytest.mark.parametrize("extra", [pytest.param({}, id="no-id"), pytest.param({"id": ""}, id="empty-id")])
+    def test_same_problem_is_not_saved_twice(self, run: ReleaseRun, extra: dict[str, str]) -> None:
+        """A rerun that lists a known problem as new is sent to the ID it already has, and nothing is saved."""
+        path = run.repo.parent / "rows.json"
+        path.write_text(json.dumps([_row("four"), {**_row("  ONE "), **extra}]), encoding="utf-8")
+        code, lines = run.run("save", "--findings", str(path))
+        assert (code, len(lines)) == (1, 1)
+        assert "R1 already names this issue at this location; save the change under that id" in lines[0]
+        assert len(run.lines("FINDING=")) == 4
+
+    def test_resolved_problem_that_returns_is_open(self, run: ReleaseRun) -> None:
+        """A solved finding that is reported again cannot stay solved by leaving out its state."""
+        run.resolve("R1")
+        path = run.repo.parent / "rows.json"
+        path.write_text(json.dumps([{**_row("one"), "id": "R1"}]), encoding="utf-8")
+        code, lines = run.run("save", "--findings", str(path))
+        assert (code, "R1 is resolved; give state open when it is back" in lines[0]) == (1, True)
+        run.save({**_row("one"), "id": "R1", "state": "open"})
+        assert run.lines("FINDING=R1\t")[0].split("\t")[2] == "open"
+
     def test_audited_range_names_commits(self, run: ReleaseRun, tmp_path: Path) -> None:
         """The committed list still says what was audited after the branch it was given has moved."""
         head = git(run.repo, "rev-parse", "release")
@@ -905,6 +1141,268 @@ class TestFindings:
         assert run.run("drop", "--slug", "io", "--reason", "not needed") == (0, [])
         assert [row.split("\t")[3] for row in run.lines("FINDING=R1")] == ["resolved"]
         assert run.gate() == "prove"
+
+
+class TestReviewRange:
+    """Reading every commit once: a rerun reviews what came after the last complete review."""
+
+    def _pin(self, run: ReleaseRun, start: str = "main") -> str:
+        """Begin a run with a published baseline, pin the head and return its ``REVIEW=`` line."""
+        assert run.run("begin", "mode=prepare", "version=v1.3.0", f"start={start}")[0] == 0
+        lines = run.run("pin", "--end", git(run.repo, "rev-parse", "release"))[1]
+        return next(line for line in lines if line.startswith("REVIEW="))
+
+    def test_newer_published_release_needs_a_full_review(self, run: ReleaseRun, tmp_path: Path) -> None:
+        """A release tagged elsewhere moves the comparison although the range still starts at the old tag."""
+        published = tmp_path / "published.txt"
+        for name, expected in (("main", "full"), ("main", "none"), ("release", "full"), ("release", "none")):
+            published.write_text(git(run.repo, "rev-parse", name), encoding="utf-8")
+            begun = run.run("begin", "mode=prepare", "version=v1.3.0", "start=main", f"baseline_file={published}")
+            assert begun[0] == 0
+            assert run.run("pin", "--end", git(run.repo, "rev-parse", "release"))[0] == 0
+            assert run.lines("REVIEW=")[0].startswith(expected)
+            assert run.run("reviewed")[0] == 0
+
+    def test_later_run_reviews_only_new_commits(self, run: ReleaseRun) -> None:
+        """After a complete review only later commits are left, and none when the branch did not move."""
+        base, first = (git(run.repo, "rev-parse", name) for name in ("main", "release"))
+        assert self._pin(run) == f"REVIEW=full\t{base}..{first}"
+        assert run.run("reviewed") == (0, [f"REVIEWED={base}..{first}"])
+        assert run.lines("REVIEW=") == [f"none\t{first}"]
+        second = commit(run.repo, {"src/io.py": "fixed\n"})
+        assert self._pin(run) == f"REVIEW=delta\t{first}..{second}"
+
+    def test_baseline_is_read_from_the_pinned_range(self, run: ReleaseRun) -> None:
+        """A run that names only its range, as the Codex skill does, can finish its review too."""
+        base, head = (git(run.repo, "rev-parse", name) for name in ("main", "release"))
+        assert run.run("begin", "mode=audit", "version=1.3.0", "run_dir=run")[0] == 0
+        assert f"REVIEW=full\t{base}..{head}" in run.run("pin", f"range=main..{head}", "--end", head)[1]
+        assert run.run("reviewed") == (0, [f"REVIEWED={base}..{head}"])
+
+    def test_clean_review_survives_the_end_of_its_record(self, run: ReleaseRun) -> None:
+        """A run without a finding left archives its record, and the next run still knows what was read."""
+        self._pin(run)
+        run.resolve()
+        assert run.run("reviewed")[0] == 0
+        git(run.repo, "tag", "released", "release")
+        assert run.run("close")[1][0].startswith("CLOSED=")
+        assert self._pin(run).startswith("REVIEW=none")
+
+    def test_unfinished_review_is_repeated(self, run: ReleaseRun) -> None:
+        """Commits stay due until a run says that its reviewers finished."""
+        base = git(run.repo, "rev-parse", "main")
+        self._pin(run)
+        second = commit(run.repo, {"src/io.py": "fixed\n"})
+        assert self._pin(run) == f"REVIEW=full\t{base}..{second}"
+
+    @pytest.mark.parametrize("changed", [pytest.param("rebase", id="rebase"), pytest.param("start", id="baseline")])
+    def test_full_review_after_rebase_or_other_baseline(self, run: ReleaseRun, changed: str) -> None:
+        """A head that left the branch, or a review against another release, proves nothing for this one."""
+        self._pin(run)
+        assert run.run("reviewed")[0] == 0
+        if changed == "rebase":
+            git(run.repo, "commit", "--quiet", "--amend", "--message", "rewritten")
+        assert self._pin(run, "main" if changed == "rebase" else "release~0").startswith("REVIEW=full")
+
+    def _fix_round(
+        self,
+        run: ReleaseRun,
+        number: int,
+        version: str,
+        start: str,
+        *,
+        tag: str = "",
+        squash: bool = False,
+        text: str = "",
+        gate: bool = False,
+    ) -> None:
+        """Plan, verify and land one fix of ``src/io.py``; ``tag`` publishes the branch once it landed, before any
+        run."""
+        run.set = run.add()
+        files = ["src/io.py", "src/untouched.py", "tests/test_io.py", "README.md"]
+        slug = f"io-{number}"
+        run.plan(
+            version=version,
+            selected=[f"R{number}"],
+            packages=[{"slug": slug, "findings": [f"R{number}"], "files": files}],
+        )
+        assert run.run("start")[0] == 0
+        entry = json.loads((run.set / "state.json").read_text(encoding="utf-8"))[slug]
+        tip = commit(
+            Path(entry["worktree"]), {"src/io.py": text or f"fix {number}\n", "tests/test_io.py": f"{number}\n"}
+        )
+        assert run.run("verify", "--slug", slug, "--commit", tip)[0] == 0
+        if gate:
+            run.save({"id": f"R{number}", "state": "resolved", "reason": "fixed"})
+            git(run.repo, "merge", "--quiet", "--no-edit", entry["branch"])
+            assert f"LANDED={slug}" in run.run("landed")[1]
+            return
+        run.land(slug)
+        if tag:
+            git(run.repo, "tag", tag, self._squash(run) if squash else "release")
+        run.pin("prepare", f"start={start}")
+
+    def _squash(self, run: ReleaseRun) -> str:
+        """Return one commit on ``main`` that holds everything on the release branch, the way a squash merge does."""
+        return git(run.repo, "commit-tree", "-p", "main", "-m", "squash", "release^{tree}")
+
+    @pytest.mark.parametrize(
+        "first", [pytest.param("v1.3.0", id="same-version"), pytest.param("next", id="audit-first")]
+    )
+    def test_file_fixed_in_two_sets_is_settled_by_the_user(self, run: ReleaseRun, first: str) -> None:
+        """A source file that two landed sets changed is named; tests, documents and files left alone are not."""
+        run.pin("prepare", "start=main")
+        self._fix_round(run, 1, first, "main")
+        assert run.lines("SETTLE=") == []
+        self._fix_round(run, 2, "v1.3.0", "main")
+        assert run.lines("SETTLE=") == ["src/io.py\t2"]
+
+    @pytest.mark.parametrize("version", [pytest.param("next", id="unnamed"), pytest.param("v1.4.0", id="named")])
+    @pytest.mark.parametrize("squashed", [pytest.param(False, id="tagged-branch"), pytest.param(True, id="squashed")])
+    @pytest.mark.parametrize("edited", [pytest.param(False, id="as-fixed"), pytest.param(True, id="edited-later")])
+    def test_published_fixes_are_not_counted(self, run: ReleaseRun, version: str, squashed: bool, edited: bool) -> None:
+        """Once a release holds the fixes, a later one starts at zero, whatever the history of that release looks
+        like."""
+        run.pin("prepare", "start=main")
+        self._fix_round(run, 1, "next", "main")
+        self._fix_round(run, 2, "next", "main")
+        if edited:
+            commit(run.repo, {"src/io.py": "ordinary change\n"})
+        git(run.repo, "tag", "released", self._squash(run) if squashed else "release")
+        head = commit(run.repo, {"src/later.py": "new\n"})
+        assert run.run("begin", "mode=audit", f"version={version}", "start=released")[0] == 0
+        assert run.run("pin", "--end", head)[0] == 0
+        assert run.lines("SETTLE=") == []
+
+    def test_fix_that_restores_the_released_file_counts(self, run: ReleaseRun) -> None:
+        """Equal content proves no publication for a fix that landed after the release."""
+        start = commit(run.repo, {"src/io.py": "released\n"})
+        run.pin("prepare", f"start={start}")
+        self._fix_round(run, 1, "v1.3.0", start)
+        self._fix_round(run, 2, "v1.3.0", start, text="released\n")
+        assert run.lines("SETTLE=") == ["src/io.py\t2"]
+
+    def test_fix_first_seen_after_a_squash_release_is_published(self, run: ReleaseRun) -> None:
+        """A fix that no run saw before its release is recognised by the content the release holds."""
+        run.pin("prepare", "start=main")
+        self._fix_round(run, 1, "v1.3.0", "main")
+        self._fix_round(run, 2, "v1.3.0", "released", tag="released", squash=True)
+        self._fix_round(run, 3, "v1.4.0", "released")
+        assert run.lines("SETTLE=") == []
+
+    def test_fix_landed_at_the_gate_belongs_to_that_release(self, run: ReleaseRun) -> None:
+        """The release gate records the baseline too, so a later edit and a squash hide nothing."""
+        run.pin("prepare", "start=main")
+        self._fix_round(run, 1, "v1.3.0", "main", gate=True)
+        commit(run.repo, {"src/io.py": "ordinary change\n"})
+        git(run.repo, "tag", "released", self._squash(run))
+        run.pin("prepare", "start=released")
+        self._fix_round(run, 2, "v1.4.0", "released")
+        assert run.lines("SETTLE=") == []
+
+    def test_fix_brought_in_by_hand_is_published_by_a_squash(self, run: ReleaseRun) -> None:
+        """What the branch received by hand is compared, not only the version that was verified."""
+        run.pin("prepare", "start=main")
+        run.set = run.add()
+        files = ["src/io.py"]
+        run.plan(version="v1.3.0", selected=["R1"], packages=[{"slug": "io-1", "findings": ["R1"], "files": files}])
+        assert run.run("start")[0] == 0
+        entry = json.loads((run.set / "state.json").read_text(encoding="utf-8"))["io-1"]
+        tip = commit(Path(entry["worktree"]), {"src/io.py": "verified\n"})
+        assert run.run("verify", "--slug", "io-1", "--commit", tip)[0] == 0
+        run.begin()
+        hand = commit(run.repo, {"src/io.py": "by hand\n"})
+        assert run.answer("here", "--commit", hand, slug="io-1")[0] == 0
+        git(run.repo, "tag", "released", self._squash(run))
+        run.pin("prepare", "start=released")
+        self._fix_round(run, 2, "v1.4.0", "released")
+        assert run.lines("SETTLE=") == []
+
+    def test_answer_after_a_refused_gate_survives(self, run: ReleaseRun) -> None:
+        """A commit beside the finding forces another run, which does not ask the same question again."""
+        run.pin("prepare", "start=main")
+        commit(run.repo, {"src/late.py": "late\n"})
+        assert any(line.startswith("RERUN=") for line in run.run("landed")[1])
+        run.save({"id": "R1", "location": "src/io.py:1", "state": "waived", "answer": "fine"})
+        run.pin("prepare", "start=main")
+        assert run.lines("ANSWERED=") == ["R1\twaived"]
+
+    def test_earlier_answer_does_not_cover_what_a_fix_of_this_run_changed(self, run: ReleaseRun) -> None:
+        """After the release gate a new location is compared with the head that holds the landed fixes."""
+        run.pin("prepare", "start=main")
+        run.save({"id": "R2", "location": "README.md:1", "state": "waived", "answer": "fine"})
+        assert "ANSWERED=R2\twaived" in run.pin("prepare", "start=main")
+        self._fix_round(run, 1, "v1.3.0", "main", gate=True)
+        run.save({"id": "R2", "location": "README.md:1, src/io.py:1"})
+        assert run.lines("ANSWERED=") == []
+
+    def test_answer_stays_when_another_finding_is_saved(self, run: ReleaseRun) -> None:
+        """A fix that lands at the release gate ends no answer by itself; only a new location does."""
+        run.pin("prepare", "start=main")
+        run.save({"id": "R2", "location": "src/io.py:1", "state": "waived", "answer": "fine"})
+        run.pin("prepare", "start=main")
+        self._fix_round(run, 1, "v1.3.0", "main", gate=True)
+        run.save({"id": "R3", "location": "README.md:1"})
+        assert run.lines("ANSWERED=") == ["R2\twaived"]
+
+    def test_lost_range_start_does_not_stop_the_run(self, run: ReleaseRun) -> None:
+        """Git may drop a release commit whose tag was replaced; the content of the new one still decides."""
+        run.pin("prepare", "start=main")
+        self._fix_round(run, 1, "v1.3.0", "main")
+        self._fix_round(run, 2, "v1.3.0", "main")
+        for state in run.record.rglob("state.json"):
+            data = json.loads(state.read_text(encoding="utf-8"))
+            lost = {slug: {**entry, "start": "0" * 40} for slug, entry in data.items()}
+            state.write_text(json.dumps(lost), encoding="utf-8")
+        git(run.repo, "tag", "released", self._squash(run))
+        run.pin("prepare", "start=released")
+        assert run.lines("SETTLE=") == []
+
+    def test_release_without_the_fixes_does_not_publish_them(self, run: ReleaseRun) -> None:
+        """A hotfix tagged elsewhere becomes the baseline, but the two fixes are still due for a decision."""
+        run.pin("prepare", "start=main")
+        self._fix_round(run, 1, "v1.4.0", "main")
+        self._fix_round(run, 2, "v1.4.0", "main")
+        git(run.repo, "tag", "hotfix", git(run.repo, "commit-tree", "-p", "main", "-m", "hotfix", "main^{tree}"))
+        run.pin("prepare", "start=hotfix")
+        assert run.lines("SETTLE=") == ["src/io.py\t2"]
+
+    def test_only_fixes_after_the_last_release_count(self, run: ReleaseRun) -> None:
+        """One fix in each of three releases is no repeated fix of the same release."""
+        run.pin("prepare", "start=main")
+        self._fix_round(run, 1, "v1.3.0", "main")
+        for number, version in ((2, "v1.4.0"), (3, "v1.5.0")):
+            git(run.repo, "tag", f"before-{number}", "release")
+            self._fix_round(run, number, version, f"before-{number}")
+        assert run.lines("SETTLE=") == []
+
+    @pytest.mark.parametrize(
+        ("version", "settled"),
+        [pytest.param("v1.3.0", ["src/io.py\t2"], id="same-version"), pytest.param("v1.4.0", [], id="later-version")],
+    )
+    def test_version_decides_when_no_baseline_is_named(self, run: ReleaseRun, version: str, settled: list[str]) -> None:
+        """Without a published baseline only the sets planned for the version of this run count."""
+        run.pin("prepare", "start=main")
+        self._fix_round(run, 1, "v1.3.0", "main")
+        self._fix_round(run, 2, "v1.3.0", "main")
+        assert run.run("begin", "mode=audit", f"version={version}")[0] == 0
+        assert run.run("pin", "--end", git(run.repo, "rev-parse", "release"))[0] == 0
+        assert run.lines("SETTLE=") == settled
+
+    @pytest.mark.parametrize(
+        ("landed_first", "settled"),
+        [pytest.param(True, [], id="in-the-release"), pytest.param(False, ["src/io.py\t2"], id="after-the-release")],
+    )
+    def test_fix_counts_for_the_release_that_holds_it(
+        self, run: ReleaseRun, landed_first: bool, settled: list[str]
+    ) -> None:
+        """A tag that nobody audited in between decides where a fix belongs, not the version its set was planned for."""
+        run.pin("prepare", "start=main")
+        if not landed_first:
+            git(run.repo, "tag", "released", "release")
+        self._fix_round(run, 1, "v1.2.9", "released", tag="released" if landed_first else "")
+        self._fix_round(run, 2, "v1.3.0", "released")
+        assert run.lines("SETTLE=") == settled
 
 
 class TestShow:

@@ -586,7 +586,9 @@ def _lock_changed_package(body: str, prefix: str, block: str, names: set[str]) -
     return block
 
 
-def _dependency_changes(diff_text: str, *, diagnostics: list[str] | None = None) -> tuple[set[str], bool]:
+def _dependency_changes(
+    diff_text: str, *, diagnostics: list[str] | None = None, skip: str = ""
+) -> tuple[set[str], bool]:
     """Return changed dependency names and whether requirements resolver options changed.
 
     Lock files (``uv.lock``, ``poetry.lock``) attribute a changed ``name``/``version`` line to the package block it
@@ -597,6 +599,7 @@ def _dependency_changes(diff_text: str, *, diagnostics: list[str] | None = None)
     Args:
         diff_text: Output of ``git diff -U2`` limited to dependency manifests.
         diagnostics: Optional list receiving the reasons for any gaps.
+        skip: Name of a manifest whose changed lines are left out.
 
     Returns:
         Normalized dependency names and a flag for changes to global resolver options.
@@ -619,6 +622,9 @@ def _dependency_changes(diff_text: str, *, diagnostics: list[str] | None = None)
         if not prefix:
             block = ""
             continuing.clear()
+            continue
+        # Git puts a prefix such as ``b/`` before the path; the manifests read here lie at the root.
+        if skip and path.rpartition("/")[2] == skip:
             continue
         requirements = path.endswith(".txt")
         body = _dependency_line_body(text, requirements=requirements)
@@ -931,12 +937,14 @@ def _check_dependency_cves(git: str, range_arg: str, deadline: float) -> None:
     # Keep package names intact and send large lock inventories through stdin instead of the command line.
     diagnostics: list[str] = []
     introduced = _dependency_changes(diff_text, diagnostics=diagnostics)[0] if diff_text is not None else None
+    elsewhere = _dependency_changes(diff_text, skip="pyproject.toml")[0] if diff_text is not None else set()
     context = json.dumps(
         {
             "baseline": _baseline_manifests(git, range_arg, deadline),
             "release_head": _manifests_at(git, range_arg.rsplit("..", 1)[-1], deadline),
             "other_manifests_changed": diff_text is None or _other_manifests_changed(git, range_arg, deadline),
             "introduced": sorted(introduced) if introduced is not None else None,
+            "introduced_elsewhere": sorted(elsewhere),
             "resolver_options_changed": bool(diagnostics),
             "locked": locked_packages,
             "require_dependencies": bool(audit_proc.args),

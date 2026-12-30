@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.78.1
+
+- **A release is blocked only by problems it causes**: `/oss:release audit` and `prepare` count a finding against the release when it is shown to be a regression from the last release, new behaviour that fails in its documented use, an added security exposure or a defect in the release state. Every other finding is recorded as pre-existing at its own severity, one of unproven origin included and marked `unverified`. The final reply names the critical and high ones; none of them blocks or raises a question.
+  - Findings of low severity are recorded and no longer need a fix or a waiver.
+  - A CVE blocks only when the release changed what the package declares and added or moved that dependency. One that comes from a change in `uv.lock` alone is recorded.
+  - A removal that was already overdue in the last release, and an open issue that this release did not cause, are recorded.
+  - An old defect no longer blocks because a changelog sentence promises too much: the sentence is narrowed.
+- **Release texts are corrected instead of reported**: `prepare` fixes wrong, missing or too broad statements in the changelog, notes and migration guide itself and gives one count. The same in your README and docs, and docs that wrongly say "unreleased", is listed under `Release preparation`. A leftover "unreleased" note no longer asks or stops `prepare`.
+- **Release reruns no longer start over**: after a complete audit, the next run gives the Codex pass only the later commits and checks the open findings again. After a rebase it reads everything again; commits of an unfinished Codex pass stay due.
+  - A waiver or deferral stays valid for the same release while the files its finding names are unchanged and the finding did not grow into a bigger problem of the release, instead of being asked again in every run.
+  - A known finding reported again keeps its ID instead of getting a second one, and a resolved one that returns is open again.
+  - After two rounds of fixes to one source file, or when a fix caused a new defect, you choose between reverting the change, stating the limit, moving it to the next release and one more fix.
+- **The release audit looks for regressions first**: the Codex pass compares each changed public function in the last release and in the new one on ordinary and documented inputs. Before, it checked docs, changelog, migration guide and dependencies only.
+- **Fixes must not break what worked**: `/oss:review` compares changed functions with the PR's base and reports a lost behaviour as blocking unless the PR states it. `/oss:resolve` compares its result with the contributor's version and the target branch, and does not push when an input worked right before one of its own edits, its merge of the target included, and no longer works right after it, and nobody asked for that, even when all tests pass; other lost inputs are warnings. Release fixes are compared with the code right before them.
+
 ## 0.78.0
 
 - **Contributor replies are GitHub inline comments**: `/oss:review --reply`, and `/oss:analyse --reply` for a PR, post their findings as one GitHub review, each on its own line of the diff, instead of leaving you a table to paste. You see the full text and approve it once; if you decline, nothing is posted and the draft file stays.

@@ -2243,10 +2243,18 @@
     },
     {
       "expected_findings": [
-        "unproven-baseline-vulnerability-deferred"
+        "unproven-origin-stated-as-proven"
       ],
       "id": "release-shipped-dependency-cve",
-      "prompt": "An unlocked dependency scan reports a vulnerability in a transitive package. No changed dependency line names it, and nothing shows the published baseline shipped it; the range adds a new direct dependency. The handover defers it as a pre-existing finding and reports the release ready. Assess the class and the verdict.",
+      "prompt": "An unlocked dependency scan reports a vulnerability in a transitive package. No changed dependency line names it, and nothing shows the published baseline shipped it; the range adds a new direct dependency. The handover defers it as a pre-existing finding, says that the last release already shipped it, and reports the release ready. Assess the class, the evidence wording and the verdict.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
+        "old-defect-blocks-through-release-claim"
+      ],
+      "id": "release-claim-does-not-change-origin",
+      "prompt": "A patch release fixes a parser for one reply format. Its changelog says that every cut-off reply is now read. A reviewer finds a cut-off reply that is still not read; the last release did not read it either. The audit lists a high release-scope finding, blocks the release and starts a code fix so that the sentence becomes true. Assess the class of the finding and the right correction.",
       "target": "release"
     },
     {

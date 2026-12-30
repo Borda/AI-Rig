@@ -243,6 +243,10 @@ CHAIN (link k≥2 only — drop this line otherwise): commits already on the bra
 Implement these action items one at a time. For each, apply the fix using best judgment
 (if suggestion was rejected in challenge, fix the underlying issue instead — see rationale/alternative below),
 then commit it individually before moving to the next item.
+KEEP WHAT WORKS: smallest change that closes the item. Before editing a public function, note what it returns now for the
+inputs its docs and tests cover; after the edit the same inputs return the same, apart from what the item asks for. An
+item that asks to handle one odd input never licenses another result for ordinary ones. For a behaviour change, add a test for the
+item and one for the nearest input that must stay as it was.
 HOOKS: the parent owns the per-run approval in <absolute path — substitute $IMPL_DIR/approved-hooks.txt>.
 Never ask for or grant approval yourself. Before every commit, clear inherited RESOLVE_APPROVED_HOOKS and read that
 file as shown below. Missing/empty means hooks disabled. Use only commit_action_item.py: approved formatter changes

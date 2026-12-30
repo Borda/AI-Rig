@@ -185,6 +185,10 @@ The answer changes wave width and sub-group size only — specialist routing and
 
 **Tests run where they pay off.**
 
+- QA compares every public function that this run's fixes or its merge of the target branch affected with the contributor's version and the target branch, also when the merge had no conflict. An input that worked in either and no longer does stops the push, even when all tests pass, but only when QA shows the edit of this run at which it stopped working and no review item asked for the change; that fix is narrowed or reverted, or the merge corrected. Every other lost input is a warning in the report: one that the contributor or the target had already lost before the merge, one that was in your uncommitted edits when the run started, and one whose cause could not be shown. Limits of this comparison:
+  - After a merge, an input that worked right before it in this run is compared too, not only one that worked in the two versions.
+  - On a checkout with uncommitted changes, the run cannot see that it changed a file that was already new, or took back one of your edits.
+  - A private helper that a fix changed is not followed to public functions the run did not touch.
 - Implementation and QA agents run only tests covering their changed files (codemap test-impact when available, name/import heuristics otherwise).
 - The repository's full-suite command runs in the background at the end of the lint/QA gate — once when it passes, again after each fix (within the gate's 3-iteration cap) — so a green full suite is the last test evidence before push.
 - It is skipped when every item was lint/typo class, and when the run edited only user documentation (`.md`/`.rst`, not skills, agents, rules or prompts).

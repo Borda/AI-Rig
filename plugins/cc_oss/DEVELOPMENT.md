@@ -536,6 +536,7 @@ Details for the longer rows:
   - Fixes: `verify` accepts only the checked commit and keeps it under a private ref (`refs/release-fixes/`). Only verified commits get a landing command. Equal content proves a landing, never a commit or a pull request; everything the script cannot prove is `ask`, and `answer here` or `answer later` ends the question for that run.
   - Run position: `begin`, `pin`, `landed` and `close` move `RUN=phase` through `begun`, `pinned`, `proved` and `closed`; the next step of every fix follows from it.
   - `show` prints the one next step of each fix (`NEXT=`) and whether the release gate may pass (`GATE=`). `landed` proves that the release head holds the verified files and names what nobody audited.
+  - Repeated audits: an answered finding keeps its answer (`ANSWERED=`) while the release and the cited files are unchanged and the finding got no worse. `reviewed` stores the head a review finished on, and `REVIEW=` then asks for a full review, only the changes since, or none. `SETTLE=` names a file that already took two landed sets of fixes, so that the user decides instead of a third automatic fix.
   - Needs Git 2.36 or newer. Never commits, merges, pushes or opens a pull request.
   - Codex Rig ships the same two files.
 - **`release_shipped_elsewhere.py`**

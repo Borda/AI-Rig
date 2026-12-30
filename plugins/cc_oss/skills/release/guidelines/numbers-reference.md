@@ -100,6 +100,15 @@ Design choices — adjust when release output feels too sparse or dense.
 | Rationale | Demo narrative; >3 sections fragment attention; \<2 thin for release demo |
 | If wrong | Adjust per release density; >3 allowed for major versions with distinct user-visible features |
 
+### Fix rounds per source file — 2
+
+| Field | Value |
+| -- | -- |
+| Location | `SKILL.md` §Release finding scope, two fix rounds; `_FIX_ROUNDS` in `bin/release_fix_plan.py` |
+| Current value | `2` landed sets of fixes of one release that changed the same source file |
+| Rationale | A third patch on the same code more often adds a defect than closes one; reverting or stating the limit is the user's choice |
+| If insufficient | The user answers `One more fix` in the `release-settle` question |
+
 ### Contributor summary — 3–6 words
 
 | Field | Value |
