@@ -27,17 +27,17 @@
     {
       "mode": "0644",
       "path": ".codex-plugin/plugin.json",
-      "sha256": "5b2a4bea3095f032435474beed291509c1994d21e5bd6ed0f5451acbb57257d2"
+      "sha256": "bbfef7513c3c32a7c7b907967edb68dae98f656a5d3d8d56607bde768f3567c1"
     },
     {
       "mode": "0644",
       "path": "CHANGELOG.md",
-      "sha256": "20015c1ebfe3b3b027f1536ed02059ff736e1af9635b556039612b6a16a691c1"
+      "sha256": "aed94d266a1b60b6200e8e70b5964c5048405e521f7812ef30c25f6661731853"
     },
     {
       "mode": "0644",
       "path": "DEVELOPMENT.md",
-      "sha256": "fc0908d87575aee3bb356bd0e0e3e820e179d14d5d74012ea8cba3b2e178bfa1"
+      "sha256": "27a65d6ceacbf2213053094bb342fbe0f1e2fd877be7e099bb8844a8f208a952"
     },
     {
       "mode": "0644",
@@ -52,7 +52,7 @@
     {
       "mode": "0644",
       "path": "README.md",
-      "sha256": "98cb5fbd17ae82e9fd5705da98637bca0c2916e8929052fddce7c9c3ab0925b0"
+      "sha256": "a20128afef153c409b47f87f452ec230d1415380fdfd6faf1c00e6e6e9cc6a0d"
     },
     {
       "mode": "0644",
@@ -232,12 +232,12 @@
     {
       "mode": "0644",
       "path": "runtime/calibration/behavioral-cases.json",
-      "sha256": "39b9da8c187213388b43111a8293c55d0b203534f3e9d9f0f9885e2a07f4d212"
+      "sha256": "a25c25cb64de22d94429787e24d1e47a698467a421dbe13b18b4356df00dd2a2"
     },
     {
       "mode": "0644",
       "path": "runtime/calibration/behavioral-observations.jsonl",
-      "sha256": "6cb9e26db1c0810e2b79b794add75a90ee69bdf3f4612330455d0b48ed678ec5"
+      "sha256": "d481c3f83bb6645c2e39e037c7ebc8dffcc5c188b28b94a227365714b54ca9e1"
     },
     {
       "mode": "0644",
@@ -412,7 +412,7 @@
     {
       "mode": "0644",
       "path": "shared/_release_findings.py",
-      "sha256": "32fc39539b16993a52432c92712d08c6f380e16f7dd6192f8b82b4341d853a86"
+      "sha256": "83d64f95297e1426fea011154f8719c807a68855e0f619010535f26a7cf09b68"
     },
     {
       "mode": "0644",
@@ -647,7 +647,7 @@
     {
       "mode": "0755",
       "path": "shared/release_fix_plan.py",
-      "sha256": "41c16d099c54732a4cebbb96ad992b52f7d9a6e8dcb75333199c7f3453753e53"
+      "sha256": "fcf6ba964626ddc7a5494db282ad3e0281ededaaadb319953ec65e49ba786c1b"
     },
     {
       "mode": "0755",
@@ -1132,7 +1132,7 @@
     {
       "mode": "0644",
       "path": "skills/release/SKILL.md",
-      "sha256": "0842e37387e6d48692fd31f3b2c2f5747d77488d9f5c3644064197f18da0aa25"
+      "sha256": "9dca271897cf5f5c6081b306c1fcf646e06d7c21ebd0a1137ab9a843b6fdd237"
     },
     {
       "mode": "0644",
@@ -1147,7 +1147,7 @@
     {
       "mode": "0644",
       "path": "skills/release/release-findings.md",
-      "sha256": "1f77b0e75adbcc052b9a7f016c0a8b728e41436b69346e919ba437f600c2b1cc"
+      "sha256": "d942b839407549a88cd4f96bed0c588bf45c6d13bfa61022ad68f4594ca5d165"
     },
     {
       "mode": "0644",
@@ -1292,7 +1292,7 @@
     {
       "mode": "0644",
       "path": "tests/conftest.py",
-      "sha256": "ba00ffbd3fd93a2126b9e3cd5f3dc788b70f8cd292ded113f0642ff098ea28cf"
+      "sha256": "b18ea058868cd72dfcf6c37e92e152040f70b9b01a0d3ab7c6e9a3595ae2948d"
     },
     {
       "mode": "0644",
@@ -1657,12 +1657,12 @@
     {
       "mode": "0644",
       "path": "tests/packaging/package/test_installed_package_diagnostics.py",
-      "sha256": "89d7a23128aaeab9ba3f3fba0b847b467a70e4d2e91e6717a934f074b5c1efb4"
+      "sha256": "efc24762c1b822d755ef5c9776b6ddc790b07a0987dc188651c3790c81a058d0"
     },
     {
       "mode": "0644",
       "path": "tests/packaging/package/test_installed_package_gate.py",
-      "sha256": "33260d6f746d3ac9faeb32bc5a59ca6da343fbc7e2d4637785a1e596a8e9118d"
+      "sha256": "625554d11af402daa4c21ee3aefefaa56089f2457568d461d77bcdd1e493820f"
     },
     {
       "mode": "0644",
@@ -2741,5 +2741,5 @@
       "path": "skills/sync/SKILL.md"
     }
   ],
-  "version": "0.63.0"
+  "version": "0.63.1"
 }

@@ -61,7 +61,7 @@ Finalization fails closed.
 
 `rig-release` reports release-scope and pre-existing findings separately.
 
-- Release scope needs proof that the release causes the problem, such as a run of both versions. An open critical, high or medium finding in scope blocks readiness until fixed or explicitly waived by name in this run.
+- Release scope needs proof that the release causes the problem, such as a run of both versions. An open critical, high or medium finding in scope blocks readiness until fixed or explicitly waived by name in this run. A release gets one round of finding and fixing. The skill keeps no record between runs: say that the round is over, and a medium finding your earlier report does not list is recorded for the next release and blocks nothing.
 - A vulnerability in a shipped dependency blocks only when the release changed what the package declares and added or moved that dependency.
 - A finding of unproven origin is recorded as pre-existing, marked `unverified`, and never blocks.
 - Wrong or too broad release texts are corrected, not reported as findings.

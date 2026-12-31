@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.63.1
+
+- **A release takes one round of finding and fixing**: the release skill searches once, asks once, fixes once, checks what the fixes brought once and then finishes.
+  - A `medium` problem first found after that round is recorded for the next release and named in the report. It is not asked about and blocks nothing. `critical` and `high` ones, a failed required gate and problems of the release itself, such as version numbers that disagree, still block. An `audit` that starts no fix does not use up the round.
+  - Once a review finished, a rerun reads only later commits, also when a reviewer could not run something. The first release of a project is still read whole every time.
+- A fix pull request you adapted during review leads to one short `prepare`, which reads only the later commits and asks only about what is still open and about answers whose files changed or that name no file. A problem that is fixed on the release branch is never offered for a waiver.
+- Committing the changelog or the release's own files in `releases/<version>/` no longer makes the release not ready, and an answer about the changelog is no longer asked again because the file changed.
+- A failed required gate can no longer be waived or deferred in the private record of a release, and a fix that lost one of its findings cannot land before it is checked again.
+- The release audit also runs the tests of the last release against the new code to find regressions.
+
 ## 0.63.0
 
 - Queue PR reviews and isolated remediations with `--batch N`. The initial limit is two active jobs. Resume interrupted work with `--resume-batch` and prepare local inline review drafts against refreshed discussion with `--reply`.

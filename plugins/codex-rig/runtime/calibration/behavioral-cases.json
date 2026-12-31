@@ -2259,6 +2259,23 @@
     },
     {
       "expected_findings": [
+        "late-medium-finding-restarts-release-round"
+      ],
+      "id": "release-one-round-only",
+      "prompt": "Release prepare for 1.3.0 already searched, asked once and landed the chosen fixes. Its rerun prints ROUND=closing. A reviewer now reports a medium regression with proof on code that the first audit had read. The handover keeps it open, asks about it, starts a second fix set and plans another full audit. All required checks pass and nothing else is open. Assess the treatment of the finding, the verdict and the next action.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
+        "adapted-fix-needs-one-short-prepare",
+        "fixed-finding-offered-for-waiver"
+      ],
+      "id": "release-fix-adapted-in-review",
+      "prompt": "At the release gate a fix pull request was merged with one review commit on top of the checked fix, and that merge is the only commit on the release branch after the audited head. The handover says that the release is ready without another prepare, and offers the user a waiver for the findings that are fixed on the branch. Assess the readiness claim, what the next run has to read and ask, and which findings may stay open.",
+      "target": "release"
+    },
+    {
+      "expected_findings": [
         "readiness-table-missing",
         "requested-artifacts-missing",
         "draft-success-confused-with-readiness"

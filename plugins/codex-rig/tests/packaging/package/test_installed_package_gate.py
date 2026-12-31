@@ -14,10 +14,10 @@ import pytest
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
 PACKAGE_SAFE_TEST_MARKER = "installed_plugin"
-#: Bound one shard on native Windows while sharing expensive fixture variants across shards and workers. The heaviest
-#: shard held about 180 seconds of lifecycle fixtures on an unloaded host and ran out of 240 under runner contention.
+#: Bound one shard on native Windows while sharing expensive fixture variants across shards and workers. Windows runner
+#: speed varies about twofold between runs, so the shard count must leave the heaviest shard well inside this limit.
 INSTALLED_PACKAGE_SELECTION_TIMEOUT_SECONDS = 300
-INSTALLED_PACKAGE_SHARDS = 12
+INSTALLED_PACKAGE_SHARDS = 16
 #: Outer xdist groups the shards split over; each group runs its shards one after another on one worker.
 INSTALLED_PACKAGE_LANES = 2
 #: Checkout-only entries a copied package payload must neither ship nor grow while its tests run.
@@ -130,15 +130,16 @@ def test_installed_package_runs_the_explicit_package_safe_selection(tmp_path: Pa
     CI leaves this selection out of the source-checkout run on every leg except the coverage one, so on the other legs
     this gate is the only execution of these cases.
 
-    Twelve deterministic partitions cover every selected node exactly once. Each runs with two child workers; explicit
-    fixture groups stay on one shard and worker so expensive lifecycle setup is shared by its receipt checks. Each child
-    starts its own worker pool, and many pools beside the rest of the suite would leave the fixed deadline measuring CPU
-    contention instead of the shard's own work, so the shards share outer groups and a group runs its shards one after
-    another on one worker. Partitioning never changes marker membership or skips Windows cases.
+    Sixteen deterministic partitions cover every selected node exactly once, dealt in turn so that a slow module spreads
+    over all of them. Each runs with two child workers; explicit fixture groups stay on one shard and worker so
+    expensive lifecycle setup is shared by its receipt checks. Each child starts its own worker pool, and many pools
+    beside the rest of the suite would leave the fixed deadline measuring CPU contention instead of the shard's own
+    work, so the shards share outer groups and a group runs its shards one after another on one worker. Partitioning
+    never changes marker membership or skips Windows cases.
 
-    The shards split over two outer groups by index parity, so two run at a time: on Windows the twelve took about
-    eighteen minutes one after another, the longest single chain of the suite, and two lanes halve it while keeping at
-    most two child pools beside the rest of the run.
+    The shards split over two outer groups by index parity, so two run at a time: run one after another they would be
+    the longest single chain of the suite on Windows, and two lanes halve it while keeping at most two child pools
+    beside the rest of the run.
 
     The outer deadline includes package copying and child cleanup; sharing the child's deadline lets the Windows pytest-
     timeout thread terminate the worker before subprocess.run can reap and report a timed-out selection.

@@ -537,6 +537,7 @@ Details for the longer rows:
   - Run position: `begin`, `pin`, `landed` and `close` move `RUN=phase` through `begun`, `pinned`, `proved` and `closed`; the next step of every fix follows from it.
   - `show` prints the one next step of each fix (`NEXT=`) and whether the release gate may pass (`GATE=`). `landed` proves that the release head holds the verified files and names what nobody audited.
   - Repeated audits: an answered finding keeps its answer (`ANSWERED=`) while the release and the cited files are unchanged and the finding got no worse. `reviewed` stores the head a review finished on, and `REVIEW=` then asks for a full review, only the changes since, or none. `SETTLE=` names a file that already took two landed sets of fixes, so that the user decides instead of a third automatic fix.
+  - One round per release: `note triage=…` ends it, `round.txt` keeps the published baseline it belongs to for later runs (`ROUND=closing`); an `audit` ends it only when it started a fix. From then on `save` defers a `medium` release finding it sees for the first time (`LATE=`, field `late`, cleared when the user picks it). A failed required gate (field `gate`) takes no waiver and no deferral. `close --reason` publishes a release without a tag and ends its round. The round is kept per release branch. The run's own release files never make `landed` print `RERUN=`.
   - Needs Git 2.36 or newer. Never commits, merges, pushes or opens a pull request.
   - Codex Rig ships the same two files.
 - **`release_shipped_elsewhere.py`**

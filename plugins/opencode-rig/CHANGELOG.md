@@ -2,6 +2,11 @@
 
 All notable changes to this package are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.21.9
+
+- **`rig-release` takes one round of finding and fixing**: when you say that a release already had its round, a medium problem seen for the first time is listed for the next release and blocks nothing. Critical and high ones, failed required checks and problems of the release itself still block. The skill keeps no record between runs, so it goes by what you say.
+- `rig-release` also runs the tests of the last release against the new code to find regressions, where the host permits it.
+
 ## 0.21.8
 
 - `remove` no longer deletes a role card or your global `AGENTS.md` that another file replaced, on Windows drives whose file ids are too large for a JavaScript number; the same ids are now read exactly when a standing Git grant is checked. On such a drive, `remove` may leave files installed by an earlier version in place; run `setup` first to renew their role cards.

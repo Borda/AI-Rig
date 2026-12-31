@@ -46,6 +46,8 @@ SEVERITIES = ("critical", "high", "medium", "low")
 STATES = ("open", "resolved", "waived", "deferred")
 #: States that rest on an answer of the user.
 ANSWERED = ("waived", "deferred")
+#: Why a finding of the release waits for the next one although nobody was asked about it.
+LATE = "found after the fix round of this release; recorded for the next one"
 #: What a public text says instead of the details of an unpatched vulnerability.
 WITHHELD = "details withheld, report privately"
 
@@ -109,6 +111,10 @@ class Finding:
     proved: str = ""
     #: Target version, release head and published baseline a waiver or deferral was given for, separated by spaces.
     asked: str = ""
+    #: True when this release first saw it after its one round of finding and fixing, and the user did not pick it.
+    late: bool = False
+    #: True for a required gate that ran and failed: only a passing run closes it.
+    gate: bool = False
 
     def problems(self) -> list[str]:
         """Name every field that would leave a later run unable to judge this finding."""
@@ -120,17 +126,38 @@ class Finding:
             "location is missing": bool(self.location.strip()),
             "a waived finding needs the user's answer": self.state != "waived" or bool(self.answer.strip()),
             "a resolved finding needs its evidence as reason": self.state != "resolved" or bool(self.reason.strip()),
+            "a failed required gate belongs to the release": not self.gate or self.kind == "release",
+            "a failed required gate is never waived or deferred": not self.gate or self.state not in ANSWERED,
         }
         return [f"{self.id or 'new finding'}: {text}" for text, good in checks.items() if not good]
 
 
-_TEXT_FIELDS = {item.name for item in fields(Finding)} - {"private", "kind", "proved", "asked"} | {"class"}
+_FLAGS = {"private", "gate"}
+_TEXT_FIELDS = {item.name for item in fields(Finding)} - _FLAGS - {"kind", "proved", "asked", "late"} | {"class"}
 
 
 def needs_answer(row: Finding) -> bool:
     """Tell whether only the user can take a finding out of the way in its state: every waiver, and the deferral of a
-    release finding above ``low``."""
-    return row.state == "waived" or (row.state == "deferred" and row.kind == "release" and row.severity != "low")
+    release finding above ``low``, or above ``medium`` once the fix round of the release is over."""
+    free = ("medium", "low") if row.late else ("low",)
+    return row.state == "waived" or (row.state == "deferred" and row.kind == "release" and row.severity not in free)
+
+
+def waits_for_next_release(row: Finding) -> bool:
+    """Tell whether a finding was put off by rule because it came after the fix round, not by an answer."""
+    return (
+        row.late and (row.kind, row.severity, row.state) == ("release", "medium", "deferred") and not row.answer.strip()
+    )
+
+
+def _is_picked(before: Finding, change: Mapping[str, Any]) -> bool:
+    """Tell whether a save opens a finding in the words of the user, who then wants it settled in this release."""
+    return bool(before.id) and change.get("state") == "open" and bool(change.get("answer", "").strip())
+
+
+def _comes_too_late(row: Finding) -> bool:
+    """Tell whether an open finding has to wait for the next release; a failed required gate never does."""
+    return row.late and not row.gate and (row.kind, row.severity, row.state) == ("release", "medium", "open")
 
 
 def _is_worse(before: Finding, after: Finding) -> bool:
@@ -171,10 +198,10 @@ def _changes(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, Mapping):
         raise FixPlanError("findings must be a list of objects")
     label = raw.get("id") or raw.get("issue") or "finding"
-    unknown = sorted(set(raw) - _TEXT_FIELDS - {"private"})
+    unknown = sorted(set(raw) - _TEXT_FIELDS - _FLAGS)
     if unknown:
         raise FixPlanError(f"{label}: unknown field {', '.join(unknown)}")
-    wrong = [key for key, value in raw.items() if not isinstance(value, bool if key == "private" else str)]
+    wrong = [key for key, value in raw.items() if not isinstance(value, bool if key in _FLAGS else str)]
     if wrong:
         raise FixPlanError(f"{label}: wrong type for {', '.join(sorted(wrong))}")
     return {"kind" if key == "class" else key: value for key, value in raw.items()}
@@ -206,13 +233,14 @@ class Findings:
         """Return a public list with the line that lets a later run recognise it as unchanged."""
         return [*lines, "", f"<!-- findings record {self.record} {_digest(chr(10).join(lines))} -->"]
 
-    def save(self, incoming: Iterable[Any], head: str = "", asked: str = "") -> list[str]:
+    def save(self, incoming: Iterable[Any], head: str = "", asked: str = "", *, late: bool = False) -> list[str]:
         """Add rows without an ID, change the named ones and leave every other row alone.
 
         Args:
             incoming: Decoded JSON objects; a row that names a known ID may hold only the fields to change.
             head: Release head the states were judged at.
             asked: Version, head and baseline that a waiver or deferral in these rows is given for.
+            late: The release had its fix round: a ``medium`` finding it sees for the first time is deferred.
 
         Returns:
             The ID of each row, in the given order.
@@ -242,14 +270,26 @@ class Findings:
             if "state" in change:
                 change["proved"] = head if change["state"] == "resolved" else ""
                 change["asked"] = asked if change["state"] in ANSWERED else ""
+            if change.get("gate") and not before.gate and before.state in ANSWERED:
+                # An answer or a rule about the problem never covered the gate it now turns out to fail.
+                change = {"state": "open", "answer": "", "asked": "", **change}
+                if change["state"] == "open":
+                    change.setdefault("reason", "a required gate failed")
             row = replace(before, **change)
             if before.asked and repeats_answer(before, row):
                 row = replace(row, asked=before.asked)
             problems += row.problems()
+            if before.gate and not row.gate:
+                problems.append(f"{one} failed a required gate; resolve it with the evidence that it did not")
             if before.state == "resolved" and "state" not in change:
                 problems.append(f"{one} is resolved; give state open when it is back, or resolved with its reason")
             if not problems and _outgrew_answer(before, row, change):
-                row = replace(row, state="open", reason=f"worse than when it was {before.state}", answer="", asked="")
+                reason = change.get("reason") or f"worse than when it was {before.state}"
+                row = replace(row, state="open", reason=reason, answer="", asked="")
+            if is_new or _is_picked(before, change):
+                row = replace(row, late=late and is_new)
+            if _comes_too_late(row):
+                row = replace(row, state="deferred", reason=LATE, answer="", asked=asked)
             if is_new:
                 twin = next((old.id for old in rows.values() if _same_problem(old) == _same_problem(row)), "")
                 if twin:
@@ -276,13 +316,30 @@ class Findings:
         """Return findings to open because their fix did not make it."""
         self.save([{"id": one, "state": "open", "reason": reason, "answer": ""} for one in names if one in self.rows])
 
-    def new_run(self, kept: Iterable[str] = ()) -> None:
-        """Ask again about every answered finding except the named ones, whose answer still fits the code."""
+    def pick(self, names: Iterable[str]) -> None:
+        """Count findings the user chose to fix like any other, whenever they were found."""
+        for one in names:
+            row = self.rows.get(one)
+            if row and waits_for_next_release(row):
+                self.rows[one] = replace(row, late=False, state="open", reason="chosen for a fix", asked="")
+            elif row:
+                self.rows[one] = replace(row, late=False)
+
+    def new_run(self, kept: Iterable[str] = (), *, first: bool = False) -> None:
+        """Ask again about every answered finding except the named ones, whose answer still fits the code.
+
+        Args:
+            kept: IDs whose answer still holds.
+            first: The release has not had its fix round, so nothing recorded earlier came too late for it.
+        """
         still = set(kept)
         for one, row in self.rows.items():
+            if first and row.late:
+                self.rows[one] = row = replace(row, late=False)
             if row.state in ANSWERED and one not in still:
                 earlier = f"{row.state} in an earlier run" + (f": {row.answer}" if row.answer else "")
-                self.rows[one] = replace(row, state="open", reason=earlier, answer="", asked="")
+                row = replace(row, state="open", reason=earlier, answer="", asked="")
+                self.rows[one] = replace(row, state="deferred", reason=LATE) if _comes_too_late(row) else row
 
     def store(self) -> None:
         """Write the list."""
@@ -364,7 +421,7 @@ def table(rows: Iterable[Finding], fixes: Mapping[str, str], *, public: bool, gu
 
 
 #: Header keys that say where the run is.
-_OWN_KEYS = ("mode", "phase", "began_at", "pinned_at", "checkout", "answered")
+_OWN_KEYS = ("mode", "phase", "began_at", "pinned_at", "checkout", "answered", "round")
 
 
 class RunHeader:

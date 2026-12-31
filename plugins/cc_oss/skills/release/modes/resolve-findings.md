@@ -17,12 +17,12 @@ Commands, quoting, `save`, `note` and `show`: `SKILL.md` §Release record. Only 
 | `start` | **Start** from item 5 |
 | `fix` | worker of this session still out → leave it running; no `fix-<slug>` row in its set's watch file → never spawned: Start, items 6 and 7; notified or ⏱ `timed_out` without a result file → **Drop** |
 | `collect` | **Collect**; a worker of this session has to notify first, its file may be half written |
-| `publish` | **Publish** |
-| `run` | **Land** |
+| `publish` | **Publish**, once the **Fix check** of its set is over |
+| `run` | **Land**, once the **Fix check** of its set is over |
 | `here` | `answer --slug '<slug>' --reason 'its merge is on the release branch' --commit '<printed commit>' here`: a PR changed in review is already on the branch, and the audit judges it |
 | `drop` | **Drop** with the printed reason |
 | `ask` | the **Merge question**, at the Join or in **Earlier runs** |
-| `prove` | **Prove** |
+| `prove` | **Prove**; a PR that changed in review and is already on the branch waits there for the next `prepare` |
 | `leave`, `done` | nothing; the reason of `leave` says when it goes on |
 
 | `GATE` | Do |
@@ -40,7 +40,7 @@ Commands, quoting, `save`, `note` and `show`: `SKILL.md` §Release record. Only 
 
 ## Start
 
-**Unpatched vulnerability** (a finding whose `FINDING=` line ends in `private`) — before any slug or title is chosen: no public text describes it. Public are the slug (it becomes the branch name), branch, title, commit message, PR title and body, every test name, docstring and comment in the diff, changelog, draft and every other release document. They carry only ID, class, severity and "details withheld, report privately": slug `r3`, title `Fix for R3`. Keep such a finding in a package of its own where files and route allow, treat every package that holds one as withheld as a whole, and head its brief `Withheld`. A PR also publishes the patch before the release: say so in that package's push question.
+**Unpatched vulnerability** (the last column of its `FINDING=` line says `private`) — before any slug or title is chosen: no public text describes it. Public are the slug (it becomes the branch name), branch, title, commit message, PR title and body, every test name, docstring and comment in the diff, changelog, draft and every other release document. They carry only ID, class, severity and "details withheld, report privately": slug `r3`, title `Fix for R3`. Keep such a finding in a package of its own where files and route allow, treat every package that holds one as withheld as a whole, and head its brief `Withheld`. A PR also publishes the patch before the release: say so in that package's push question.
 
 1. `add` prints `SET=`. Exit 1 → **Start failed**.
 
@@ -106,9 +106,16 @@ At the first step boundary after a worker returned, only the packages `NEXT` sen
 2. Read the result file and the whole diff (`git -C '<WORKTREE>' status --short`, `git -C '<WORKTREE>' diff`, new files in full). Require: each claimed ID's cause is gone, every difference between before and after the fix in the result file is one the finding asked for (a missing comparison → run it yourself once; a difference from the last release that the code before the fix already had is not the fix's), only owned files changed, no version line touched, no unrelated edit; for a withheld package also neutral text throughout. Run its test command once yourself in the worktree; the worker's report is not proof. A small defect → correct it there once. Still wrong → **Drop**. The branch already holds a commit after the base in its `WORKTREE=` line (a lost context) → review `git -C '<WORKTREE>' diff '<base>'` instead, and skip 4 when `status` is clean.
 3. A `no_change` ID → check its evidence at the pinned head. **Drop** it either way; confirmed → then `save` it `resolved` with that evidence, but a `fix only` one stays open.
 4. No ID left in the package → it is finished; skip 4 and 5. Otherwise commit in the worktree: Write `<SET>/message-<slug>.txt` in the project's commit convention, then `git -C '<WORKTREE>' add -- '<owned file that changed>' …` and `git -C '<WORKTREE>' commit -F '<SET>/message-<slug>.txt'`. Never `add -A`, never `--no-verify`. A hook that rewrites files → review, test, stage, commit again.
-5. `git -C '<WORKTREE>' rev-parse HEAD` right after that commit, then `verify --slug '<slug>' --commit '<that commit>'`, one call per package. `VERIFIED=` → accepted; the package already has a PR → push this commit too (**Publish** item 1). `RESIDUE=` names untracked files the run left behind: no obstacle, never part of the fix. Exit 1 → correct what it names or **Drop** the package.
+5. `git -C '<WORKTREE>' rev-parse HEAD` right after that commit, then `verify --slug '<slug>' --commit '<that commit>'`, one call per package. `VERIFIED=` → accepted; the package already has a PR → once the **Fix check** is over, push this commit too (**Publish** item 1). `RESIDUE=` names untracked files the run left behind: no obstacle, never part of the fix. Exit 1 → correct what it names or **Drop** the package.
 
-In place → nothing more now: the fix lands at the Join or with the next `prepare`. PR routes → **Publish** now.
+**Fix check** — one independent look at the verified packages of a set, once no worker of this session is out for it and before anything of it is published or lands. A package whose step is `ask`, or one the user goes on without, never holds up the others. A fix that breaks something costs a new release round, so it is found here:
+
+- a. Run the last release's tests as `modes/audit.md` Phase 1d does, against each worktree instead of `END_SHA`. A failure `<base>` does not have → caused by the fix.
+- b. Write `.temp/release-fix-check-<set number>.md` in the release checkout: per package `<base>..<verified commit>`, its findings and `<BASELINE_SHA>`, then the question: which input that worked at `<BASELINE_SHA>` or at `<base>` fails now, and which finding is not closed? Ask for the input and both results, for nothing else, and say that reading is enough. A withheld package follows its limits. Codex available and not stopped by the provider in this run → one `Skill(skill="bridge:review", args="--task-file <that file> --effort high --timeout-seconds 230")`; otherwise one fresh `Agent(subagent_type="foundry:sw-engineer", name="fix-check")` that writes `.temp/release-fix-check-<set number>-result.md` (batch `fix-check-<set number>`, deadline `1800`).
+- c. Run each reported input at `<BASELINE_SHA>`, `<base>` and the verified commit yourself. Not confirmed, or not caused by the fix → no action. Confirmed → correct it once in that worktree, then 2, 4 and 5 again for the package. Not correctable there → **Drop** the ID first: the script then refuses the old commit. Take the change of that ID out and repeat 2, 4 and 5. No second check.
+- d. Check not possible (reviewer unavailable, timed out) → go on, and the final reply says that nobody but the lead checked the fixes.
+
+Over → Write its outcome and each verified commit it covered, a corrected one included, to `<SET>/fix-check.md`. A verified commit that file does not name still needs the check, also one of an earlier run; a named one gets no other. Then in place → nothing more now: the fix lands at the Join or with the next `prepare`. PR routes → **Publish**.
 
 ## Publish
 
@@ -150,10 +157,11 @@ echo "working range: $START_SHA..$END_SHA (re-pinned)"
 ```
 
 - `LANDED=<slug>` → its findings go to the re-check.
-- `NOT_LANDED=<slug> <reason>` → its findings stay open with that reason; never rerun for it. One the user decided to go on without stays out here, even when its files arrived meanwhile.
+- `NOT_LANDED=<slug> <reason>` → its findings stay open with that reason; never rerun for it. One the user decided to go on without counts as not landed, even when its files arrived meanwhile; whether its findings are fixed, the re-check says.
 - `PARTIAL=<slug> <files> <commits>` → that part of the fix is on the release branch without the rest: say which part ships.
 - `UNAUDITED=<path>` → what nobody audited. `COMMIT=<commit> <subject>` → every commit after the audited end, the fixes included; one without any `UNAUDITED=` changed nothing else, so only list it.
-- `RERUN=` → a coverage gap no waiver clears: finish the artifacts, report the release not ready and tell the user to rerun `prepare`.
+- A `COMMIT=` that changed only release files needs nothing: this run wrote or checks them.
+- `RERUN=` → a coverage gap no waiver clears: finish the artifacts, report the release not ready and tell the user to rerun `prepare`. Only a fix PR that changed in review caused it → say that this run is short: it reads what the PR gained and asks only about what is still open and about answers whose files changed or that name no file.
 - Exit 1 with `resolved at an older head` → judge the named findings at the audited head, `save` them and run the block again.
 - Any other exit 1 → **landing not proved**: the same coverage gap. Leave the Join without the re-check and the artifact refresh; the old working range stays and every package finding stays open; say that fixes may already be on the branch, unaudited.
 
@@ -177,14 +185,14 @@ The release gate, where `prepare` places the **Fix join**:
 
 A free-text answer counts for the packages it names. No answer → `Go on without them`. Never poll or wait on CI.
 
-Nothing to re-check or refresh → skip both parts: `AUDITED_END=` and `HEAD_SHA=` are the same commit and every `NEXT=` step before **Prove** was `done`, or no package existed since the pin.
+Nothing to re-check or refresh → skip both parts, but re-judge the CI row at `HEAD_SHA=` whenever it is not `AUDITED_END=`, also after a later **Prove**: `AUDITED_END=` and `HEAD_SHA=` are the same commit and every `NEXT=` step before **Prove** was `done`, or no package existed since the pin.
 
 **Targeted re-check** — one pass at the new head, never a second full audit or a review loop; `save` every changed state:
 
-1. Each finding of a `LANDED=` package: check its cited behaviour at the new `END_SHA`. Gone → `resolved`, naming the commit. Still there → `open`. A required gate failure stays open, whatever landed, until its own rule closes it (`SKILL.md` §Release finding scope).
+1. Each finding of a `LANDED=` package, and of any other whose PR is on the release branch, a `RERUN=` or not: check its cited behaviour at the new `END_SHA`. Gone → `resolved`, naming the commit: nobody is asked to waive a problem that is fixed; the missing audit is its own line. Still there → `open`. A required gate failure stays open, whatever landed, until its own rule closes it (`SKILL.md` §Release finding scope).
 2. Rerun the `templates/audit-checks.md` data-gathering block once and re-judge only the CI row and the rows whose inputs a commit after `AUDITED_END` changed. Rerun the leftover scan (`prepare.md` Phase 2c) when such a commit touched docs or the changelog. Update those rows of the readiness table.
 3. Every remaining finding whose class or exception rested on something a fix changed (not worsened by the range, no dependency changed) → class it again.
-4. Each public function a `LANDED=` package changed: its result at `AUDITED_END` and at the new `END_SHA`, on the inputs of the finding, the documented ones and those of its tests. Different where the fix did not mean it to be → a new `release` finding, a defect a fix caused (`SKILL.md` §Release finding scope, two fix rounds): never patched again without the user's decision.
+4. Each public function a `LANDED=` package changed: its result at `AUDITED_END` and at the new `END_SHA`, on the inputs of the finding, the documented ones and those of its tests. Different where the fix did not mean it to be → a new `release` finding, a defect a fix caused (`SKILL.md` §Release finding scope): never patched again in this run. `medium` → deferred by `save`; `high` → the closing release-scope gate.
 5. A `critical` finding open again or new → the **Release-scope stop question** (`prepare.md` Phase 1) now, before the demo runs. Anything else → the closing release-scope gate.
 
 **Artifact refresh** — only when a package landed at this Join, and only artifacts the fix commits affect:

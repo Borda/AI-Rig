@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import sys
 import tempfile
@@ -125,6 +124,9 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     if coordinates is None:
         return
     index, count = coordinates
+    # Deal units in collection order: neighbours cost about the same, so a slow module spreads over every shard. A hash
+    # of the test ID ignores cost and once put most of the slowest module on one shard.
+    turns: dict[tuple[str, ...], int] = {}
     selected, deselected = [], []
     for item in items:
         # Preserve xdist fixture groups across shards as well as workers, avoiding repeated expensive setup.
@@ -132,9 +134,9 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             str(mark.args[0] if mark.args else mark.kwargs.get("name", "default"))
             for mark in item.iter_markers("xdist_group")
         }
-        identity = "_".join(sorted(groups)) if groups else item.nodeid
-        destination = int.from_bytes(hashlib.sha256(identity.encode("utf-8")).digest(), "big") % count
-        (selected if destination == index else deselected).append(item)
+        unit = ("group", *sorted(groups)) if groups else ("test", item.nodeid)
+        turn = turns.setdefault(unit, len(turns))
+        (selected if turn % count == index else deselected).append(item)
     items[:] = selected
     config.hook.pytest_deselected(items=deselected)
 

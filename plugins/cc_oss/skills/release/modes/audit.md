@@ -79,8 +79,10 @@ python -I "$PLUGIN_ROOT/bin/release_fix_plan.py" pin "range=$START_SHA..$END_SHA
 ```
 
 - `AUDITED_END=` → this run has its record.
+- `ROUND=closing` → an earlier run had this release's round (`SKILL.md` §Release finding scope, **One round per release**): check, settle what is open, finish.
 - `REVIEW=<full|delta|none>\t<range>` → what the Codex pass reads (`modes/audit-codex.md`); gather, changelog audit and readiness checks keep the whole pinned range, because the release texts describe all of it. No line, or no record → `full` over the pinned range.
 - `ANSWERED=<ID> <state>` → the user's earlier answer still holds, an approved breaking change included: never ask again while `show` repeats it; name it in the reply. Every other earlier answer is open again.
+- `LATE=<ID>` → an earlier run found it after the round: deferred by rule, no answer of the user. Never ask; name it in the reply.
 - `SETTLE=<path> <n>` → that file was already fixed in `<n>` landed sets for this release: **Triage**, question `release-settle`.
 - `LANDED=` (a verified fix), `HANDED=` (content brought in by hand or as a PR changed in review) and `COMMIT=` → what this run brought onto the branch before this pin. This audit covers all of it; the reply names it (`show` repeats it as `BEFORE_AUDIT`).
 - `CHECK=<ID> <commit> <evidence>` → a resolved finding judged at an older head: **Recorded findings** judges it again. `show` repeats the line until it is saved.
@@ -92,11 +94,11 @@ python -I "$PLUGIN_ROOT/bin/release_fix_plan.py" pin "range=$START_SHA..$END_SHA
 Slow work runs side by side. Phase headings below name the work; this list fixes when each starts.
 
 1. **Prerequisites, sequential**: Delegation strategy steps 1–2 (waived-changes ledger, published baseline, gather prompt), then the **Phase 2a** preflight block, then its run-path block and its partition file, both in `modes/audit-codex.md`, which the preflight block prints when the pass can run.
-2. **Fan-out, one response**: the gather spawn (Phase 1), the Codex wave runner spawn (Phase 2a, `modes/audit-codex.md`, only when `CODEX_AVAILABLE=1`), both watch files, and every check that needs no gather output: Phase 1a, Phase 1b, the Phase 2 data-gathering block and the Unreleased leftovers scan.
+2. **Fan-out, one response**: the gather spawn (Phase 1), the Codex wave runner spawn (Phase 2a, `modes/audit-codex.md`, only when `CODEX_AVAILABLE=1`), both watch files, and every check that needs no gather output: Phase 1a, Phase 1b, Phase 1d, the Phase 2 data-gathering block and the Unreleased leftovers scan.
 3. **While agents run**: interpret Checks 4a, 4b, 5 and 6. Ask the Check 6 install-or-skip question only when `PIP_AUDIT_MISSING=1`. Then end the turn.
 4. **Gather returned**: validate its envelope, `note 'gather_file=<GATHER_FILE>'`, reconcile the ledger, apply the breaking-waiver gate and the Phase 1c breaking-change gate, then spawn the Phases 5–6 changelog audit and contributors agents. When `SHIPPED_ELSEWHERE_TAGS` is non-empty, the data block's unreleased-commit and changed-file sections wait for this step and are read against `release-shipped-${CSID}`. Changelog scope and Changelog evidence wait for this run's Agent A envelope, validated by `parse_release_envelopes.py`; never fill them from an earlier run's changelog audit file.
 5. **Join before the verdict**: no Findings summary verdict and no verdict line while gather, the changelog audit, the contributors agent or the Codex wave runner is outstanding. A runner that is `timed_out` counts as returned, with the pass not completed. Then run the **Pinned-head check** below once.
-6. **Report**: consolidate and write it (**Output routing**). Gather `done` and the Codex pass `done`, `REVIEW=none`, or `not-completed` with fault `skipped-paths` (files no reviewer can read by line; the Codex row names them), an empty `unreviewed_groups` and `waves_run` equal to `waves` → run `reviewed` (`SKILL.md` §Release record), so the next run reads only later commits. A pass skipped or not completed for any other reason → never run it: those commits stay due.
+6. **Report**: consolidate and write it (**Output routing**). Gather `done` and the Codex pass `done`, `REVIEW=none`, or `not-completed` with fault `skipped-paths` (files no reviewer can read by line; the Codex row names them), an empty `unreviewed_groups` and `waves_run` equal to `waves` → run `reviewed` (`SKILL.md` §Release record), so the next run reads only later commits. A pass skipped or not completed for any other reason → never run it: those commits stay due, and the final reply names what nobody read.
 7. **Triage**: one question, once the report is on disk.
 
 - Consume an agent's result only after its own completion notification carries its envelope. An `agent_watch.py` `done` row for an agent that has not notified yet is still running: a file may be half written.
@@ -258,6 +260,16 @@ Runs once the gather envelope is validated and the breaking-waiver gate has sett
 
 An audit on its own reports each finding with its options and never asks for this approval; `prepare` asks before it writes anything and before the triage (`modes/prepare.md` Phase 1). An approved breaking change makes the release a major version under the project's SemVer policy.
 
+### Phase 1d: Last release's tests on this head
+
+The regression search no reviewer can do by reading: the tests of `<BASELINE_SHA>` state what worked. Run them against the code of `END_SHA`, once, in the fan-out response:
+
+1. `git worktree add --detach '<scratch directory>' <commit>` for both commits; an archive can leave the tests out. Put the test tree of `<BASELINE_SHA>`, its test configuration included, beside the sources of `END_SHA`. Use the project's own test command and environment, without tests that need a network or credentials. Confirm that the imported package's `__file__` is the scratch copy. Afterwards `git worktree remove --force` both.
+2. A failing test → run it once against the sources of `<BASELINE_SHA>`. Fails there too, or fails only on a private name or a moved test helper → no finding.
+3. Passes there → the proof of a regression at both refs. The range announces the change → Phase 1c sorts it. Otherwise a release-scope finding, the test as evidence.
+
+Range that starts at no release, no tests there, not runnable, or longer than 10 minutes → a coverage line in the report, `Last release's tests: not run (<reason>)`; it never changes the verdict. Otherwise the line gives passed, failed and explained counts.
+
 ### Phase 2: Readiness checks
 
 Execute all checks from `templates/audit-checks.md`, in the order set by **Execution order** above. Checks cover: version consistency across manifests, docs/CHANGELOG alignment, open blocking issues, dependency CVE scan, unreleased commits since last tag, changelog scope (commits landed via a non-PR branch merge inside `$RANGE` — catches an unrelated already-released commit re-appearing in this release's section by accident, see Audit changelog's Scope check in `SKILL.md`), changelog evidence (the "unsourced entry" rows of this run's changelog audit, read once its Agent A envelope validates, never an earlier run's audit file; Agent A failed or timed out → Read the changelog's Unreleased section and count every bullet with no `#N` PR number and no parenthesised 7+ character hex commit sha). The changelog audit is report-only: its "missing entry" rows go to the `CHANGELOG entry` row, classed by `SKILL.md` §Release finding scope, and no changelog file changes during the audit.
@@ -306,7 +318,7 @@ Row: `⚠` with a preparation item, else `✓`. An exit code other than 0 or 1, 
 - Still there and named by a `LEAD=` line → open; `prepare` fixes it in the step that writes its file, without asking again.
 - Still there otherwise, one `resolved` before or after a fix that landed included → save `open`; in the triage again.
 
-**Record them** — `save` every new and every changed row with location, evidence and sources, whatever the triage will answer; new IDs come from its output. `reason` of an open one names what keeps it open beyond a fix: `required gate, fix only`, or `your action: <what>`. A finding the report names and the record does not is lost with the report.
+**Record them** — `save` every new and every changed row with location, evidence and sources, whatever the triage will answer; new IDs come from its output. `reason` of an open one names what keeps it open beyond a fix: `required gate, fix only`, or `your action: <what>`. Every required gate failure also gets `"gate": true`, one that only needs a rerun included. A finding the report names and the record does not is lost with the report.
 
 After the readiness table the report names the rendered findings (**Output routing**): one table, release scope before pre-existing, most severe first, its State column giving open, the running fix, the quoted waiver or the evidence. Pre-existing rows never count for the verdict. Close with the two-row `Findings` table from `SKILL.md` §Release finding scope.
 
@@ -379,9 +391,9 @@ Write full report to `.reports/release/$BRANCH-$DATE.md` (create dir with `mkdir
 
 ### Triage
 
-One question, once, after the report is written and before any write of the release, for both callers. `prepare` first settles its BLOCKED stop and its breaking-change gate (`modes/prepare.md` Phase 1), then runs this, then goes on with Phase 2. After an early stop, or with nothing to list → skip it. `note 'next_step=Triage'` first.
+One question, once, after the report is written and before any write of the release, for both callers. `prepare` first settles its BLOCKED stop and its breaking-change gate (`modes/prepare.md` Phase 1), then runs this, then goes on with Phase 2. After an early stop → skip it. With nothing to list → ask nothing, but still `note 'triage=none'`: only that note ends the round. `note 'next_step=Triage'` first.
 
-**Listed**: every open release-scope finding of `medium` or above that is not under way. None → no question: record the rest and say so in the reply. Pre-existing findings are not listed one by one: the question gives their count by severity, names the `critical` and `high` ones, and points to the findings table; `Resolve all` or an ID the user types picks them. Not listed, because another step settles them: a symbol answered `Proceed as breaking` (counts as `user-waived`), unless a `fix only` source shares its row. Preparation items and release texts are no findings and never appear in the question. Marks, which the question names beside the ID because a fix alone does not close these. A mark describes the finding and permits nothing: only a resolve answer lets any step fix one, and `prepare` fixes only what a `LEAD=` line names:
+**Listed**: every open release-scope finding of `medium` or above that is not under way. None → no question: record the rest, `note 'triage=none'` and say so in the reply. With `ROUND=closing` these are the ones an earlier round left open and new `critical` or `high` ones; name the `LATE=` ones in the reply, never here. Pre-existing findings are not listed one by one: the question gives their count by severity, names the `critical` and `high` ones, and points to the findings table; `Resolve all` or an ID the user types picks them. Not listed, because another step settles them: a symbol answered `Proceed as breaking` (counts as `user-waived`), unless a `fix only` source shares its row. Preparation items and release texts are no findings and never appear in the question. Marks, which the question names beside the ID because a fix alone does not close these. A mark describes the finding and permits nothing: only a resolve answer lets any step fix one, and `prepare` fixes only what a `LEAD=` line names:
 
 | Mark | Finding | Resolve | Waive (`prepare` only) |
 | -- | -- | -- | -- |
@@ -428,7 +440,7 @@ A `fix only` finding is offered neither `Next release` nor `State the limit`. A 
 
 Print the `table` output of the listed findings once as the last text before the main call. Then one `AskUserQuestion` call with up to three questions; a settle answer that resolves something makes questions 2 and 3 due even with nothing left for question 1:
 
-1. Header `release-triage`. Question text, one short line each: open count by severity per class; `→ <findings table path>`; the listed IDs with their marks; a few words on each `critical` one; what no fix closes and who does; what `CHECKOUT=refused` needs cleared; last what to do with them. Options, leaving out a resolve option that would select nothing or the same IDs as the other, and both without a record. Only `Record only` left → no question 1: record and say so in the reply. Findings of the `release-settle` question above are never part of a resolve option. Options:
+1. Header `release-triage`. Question text, one short line each: open count by severity per class; `→ <findings table path>`; the listed IDs with their marks; a few words on each `critical` one; what no fix closes and who does; what `CHECKOUT=refused` needs cleared; last what to do with them. Options, leaving out a resolve option that would select nothing or the same IDs as the other, and both without a record. Only `Record only` left → no question 1: record, `note 'triage=Record only'` and say so in the reply. Findings of the `release-settle` question above are never part of a resolve option. A Codex pass that will stay due (Execution order, step 6) → say which part of the release nobody read: the one round ends with this answer. Options:
 
    | Option | Offered to | Effect |
    | -- | -- | -- |
@@ -458,7 +470,7 @@ Print the `table` output of the listed findings once as the last text before the
 
 Read the answers:
 
-- A free-text answer waives (`prepare` only) or selects only the IDs it names; no answer names none. Every other listed finding stays open and unanswered, except a pre-existing one after an answer that leaves it out: deferred.
+- A free-text answer waives (`prepare` only) or selects only the IDs it names; no answer names none and is noted as `triage=unanswered`. Every other listed finding stays open and unanswered, except a pre-existing one after an answer that leaves it out: deferred.
 - Resolve chosen → a route or, for a PR route, a target that was asked and left unanswered is asked once more; still none → start no fix, the selected findings are unanswered. A question that was not asked is never repeated: its default above holds.
 - A typed route answer may regroup IDs: apply the split to the route it names (none named → the route is unanswered) and write it to `proposal.json`. IDs whose split breaks **Propose groups** keep their shown group; say why in the next reply.
 - A free-text target counts when `git ls-remote --exit-code --heads '<REMOTE>' 'refs/heads/<branch>'` exits 0; otherwise it is unanswered.

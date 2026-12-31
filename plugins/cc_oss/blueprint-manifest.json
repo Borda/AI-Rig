@@ -86,11 +86,11 @@
     },
     "02672f74958616d62110dde7d22ddfb0c496ff8d5e6723f34973fa5e22f76a4c": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:210"
+      "src": "skills/release/modes/audit.md:212"
     },
     "02818b7e69bfba8a7c5edb801ebc063d1223ad1225ceb57242c6b2d7a71695d4": {
       "kind": "block",
-      "src": "skills/release/modes/audit.md:348",
+      "src": "skills/release/modes/audit.md:360",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r SKILL_DIR < \"${TMPDIR:-/tmp}/release-setup-${CSID}/SKILL_DIR\" 2>/dev/null || SKILL_DIR=\"\"\nIFS= read -r CODEX_RUN_DIR < \"${TMPDIR:-/tmp}/release-codex-run-${CSID}\" 2>/dev/null || CODEX_RUN_DIR=\"\"\n[ -n \"$CODEX_RUN_DIR\" ] || { echo \"! BLOCKED \u2014 Codex run directory not recorded; Codex row: \u26a0 not completed (run-dir-lost)\"; exit 1; }\n_WATCH=\"${TMPDIR:-/tmp}/release-setup-${CSID}/agent-watch-codex-audit.tsv\"\n\n_LIMIT=\"\"; _CR=$'\\r'; _RUNNER_RE='^codex-audit-waves(-[1-9][0-9]*)?$'\n[ -f \"$_WATCH\" ] && [ ! -L \"$_WATCH\" ] &&\n    { IFS=$'\\t' read -r _RUNNER ADVERSARIAL_AUDIT_FILE _LIMIT < \"$_WATCH\" || [ -n \"$_LIMIT\" ]; } &&\n    [ \"${_LIMIT%$_CR}\" = 7200 ] &&\n    [[ \"$_RUNNER\" =~ $_RUNNER_RE ]] &&\n    [ \"$ADVERSARIAL_AUDIT_FILE\" = \"$CODEX_RUN_DIR/codex-audit${_RUNNER#codex-audit-waves}.md\" ] ||\n    { echo \"! BLOCKED \u2014 current Codex audit watch missing or inconsistent; Codex row: \u26a0 not completed (watch-lost)\"; exit 1; }\necho \"PARTITION_FILE=$CODEX_RUN_DIR/partition.json\"\necho \"ADVERSARIAL_AUDIT_FILE=$ADVERSARIAL_AUDIT_FILE\"\necho \"ADVERSARIAL_PARTIAL_FILE=$CODEX_RUN_DIR/codex-partial.md\"\necho \"ADVERSARIAL_TIMEOUT_FILE=$CODEX_RUN_DIR/codex-audit-timeout.md\"\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$SKILL_DIR/modes/audit-codex.md\" || exit $?"
     },
     "028dd8b368c1096689e27e4dde5ee40a2e33412cb09ab70a36750fa5e59f7c3d": {
@@ -259,7 +259,7 @@
     },
     "06611bf9f769407cbf445b1a6622f370689fa38a74afa6ab10cc2ece0a593abd": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:456"
+      "src": "skills/release/SKILL.md:462"
     },
     "0695d44b0ce6fd96a0bfecab56365fa96a7adeb0395690f13920401f3bf9a9ed": {
       "kind": "command",
@@ -383,7 +383,7 @@
     },
     "08f4d583142995b742bd1fdbb6f0eb9d48d395ea6c1c928add15c0e760266ab4": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:195"
+      "src": "skills/release/SKILL.md:201"
     },
     "092c98b9ff7a4d82675204fbf9416b81701603d39fb8c04af567d20b7087b57a": {
       "kind": "command",
@@ -412,7 +412,7 @@
     },
     "09f7fd22cda1a15cc6a9f2bf601bc7ecb1e9560e78747122803ecf702304f6b5": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:135"
+      "src": "skills/release/modes/audit.md:137"
     },
     "0a228cbaba99d5f3a9a1e260182f38364723ccc3bae50e55bec21a1a32aeefa6": {
       "kind": "command",
@@ -437,7 +437,7 @@
     },
     "0a70bd133dc50d1bd753e8328616adb1510c922f26f4cfc9a20d11400b1bc1c2": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:348"
+      "src": "skills/release/modes/audit.md:360"
     },
     "0a750d93801f40c75bb96e04d4756f1fa906d0568fc2b48d09f296f93dc4b5c7": {
       "kind": "command",
@@ -512,7 +512,7 @@
     },
     "0c4aa75df4fa51dd239ff59ace4fa4fc16307e3a7a17a1037c86de91566302e9": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:348"
+      "src": "skills/release/modes/audit.md:360"
     },
     "0c625cf0c8393039eb307a143a8b1cb50ea4761f8684b6a35f2b3045be5f8f7d": {
       "kind": "block",
@@ -542,12 +542,12 @@
     },
     "0ccfa581027b2420f988ef950a79e22b30fc2c5c9425c8306d6eee9544c46420": {
       "kind": "block",
-      "src": "skills/release/modes/audit.md:395",
+      "src": "skills/release/modes/audit.md:407",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r REPO_ROOT < \"${TMPDIR:-/tmp}/release-setup-${CSID}/REPO_ROOT\" 2>/dev/null || REPO_ROOT=\"\"\nIFS= read -r BRANCH_REF < \"${TMPDIR:-/tmp}/release-setup-${CSID}/BRANCH_REF\" 2>/dev/null || BRANCH_REF=\"\"\nIFS= read -r RANGE < \"${TMPDIR:-/tmp}/release-range-${CSID}\" 2>/dev/null || RANGE=\"\"\nEND_SHA=\"${RANGE##*..}\"\n[ -n \"$REPO_ROOT\" ] && [ -n \"$BRANCH_REF\" ] && [ -n \"$END_SHA\" ] || { echo \"! BLOCKED \u2014 release state missing; offer no fix\"; exit 1; }\n\npython -I \"$PLUGIN_ROOT/bin/release_fix_plan.py\" checkout --end \"$END_SHA\" --branch \"$BRANCH_REF\" --repo-root \"$REPO_ROOT\" || echo \"CHECKOUT=refused\"\npython -I \"$PLUGIN_ROOT/bin/release_fix_plan.py\" targets --end \"$END_SHA\" --branch \"$BRANCH_REF\" --repo-root \"$REPO_ROOT\" || echo \"TARGETS=none\""
     },
     "0cd3c31b06348435517d0ab46a3749c72073409966163874810e4e1a681af2ee": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:282"
+      "src": "skills/release/SKILL.md:288"
     },
     "0cef8eeb3e75154b5d247fdb6cb4ec97d0e65aeb1963c76ac76d0c9ab8446326": {
       "kind": "command",
@@ -618,7 +618,7 @@
     },
     "0e9a01ad1598d5daf0d8d8467836e609668365a0b3a48c853d342db8aca4cdce": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:432"
+      "src": "skills/release/SKILL.md:438"
     },
     "0eb0d5ce853ca17873306c8f8c64965b4e5a2cb9d87f8ab8dac54962b30188c0": {
       "kind": "command",
@@ -700,7 +700,7 @@
     },
     "1091b1b59143c03cfd9637ac375559e8f90f489dffa266c22bcc32278a02fa6a": {
       "kind": "command",
-      "src": "skills/release/modes/resolve-findings.md:135"
+      "src": "skills/release/modes/resolve-findings.md:142"
     },
     "10d076516b86373c26b4692ee19c58c9b27762a22e62e4433f965d87ef712ffd": {
       "kind": "command",
@@ -803,7 +803,7 @@
     },
     "13cf79facb6260cbff66c506050649d10f418d157c79fd594f1cf36641bd116b": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:241"
+      "src": "skills/release/SKILL.md:247"
     },
     "14433b25877825e0dc461df81bc937101facdd8aa6742b37b36a23de8c6610b0": {
       "kind": "command",
@@ -823,7 +823,7 @@
     },
     "14f06b9fe4948b8c825c8ae4f3a829fa1b89c64eae548f0b1f52fd864b697746": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:170"
+      "src": "skills/release/SKILL.md:176"
     },
     "14f7db76c3d8b1547ad2f6c0dd17f77a28a198491e3e0bb7dcad9e2b97e86b71": {
       "kind": "command",
@@ -1082,7 +1082,7 @@
     },
     "1be89d6d021160bfc108e1c099892299838411512ca87444de0d8a074a1a6b3f": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:135"
+      "src": "skills/release/modes/audit.md:137"
     },
     "1c0e40b07ee9a1b76369126738831df167d6e6b954212193c9f9e6453df9854b": {
       "kind": "command",
@@ -1118,7 +1118,7 @@
     },
     "1cd2117df93df1aa15bdcb669d25da669ef8e9f28c99e099f33c82de14ee8d3a": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:241"
+      "src": "skills/release/SKILL.md:247"
     },
     "1cf6bc1237c76af5e8aad27b081f67f9b9c1798111fda2937daa75df449c01b9": {
       "kind": "command",
@@ -1177,7 +1177,7 @@
     },
     "1e5a9ee48cd2ccc951b42e36d8d9a4a967d35727ddf95340fd7f0589a205a060": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:241"
+      "src": "skills/release/SKILL.md:247"
     },
     "1e5d563ad96960b2a1412395bf8bd20ec9dec3fa58fa969efb685ad84c2cd148": {
       "kind": "command",
@@ -1439,7 +1439,7 @@
     },
     "2762be5067536d06b20d37fa2b43e5c4e692919f4c23fed735885015fa7bf9da": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:195"
+      "src": "skills/release/SKILL.md:201"
     },
     "2769cab677aa910f2a547b302684b8c9b3bd6e46e07aefbc50b519120e8b7962": {
       "kind": "command",
@@ -1593,7 +1593,7 @@
     },
     "2bc0e09d2f967845fcdec2fbb32a3492403536037cd44ad986d5c52d05bbbf31": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:319"
+      "src": "skills/release/modes/audit.md:331"
     },
     "2c0ef5c9fa31eecc7bac3cb5e65a00278042c10e3dad892997958451d2252427": {
       "kind": "command",
@@ -1780,7 +1780,7 @@
     },
     "31775d8eae764824a28fa94e03f115293a9849400736137a3d0958e2c63f9f5c": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:241"
+      "src": "skills/release/SKILL.md:247"
     },
     "31b3a938e6c94960b277164f67948433f883e9dd43d6f305791d160c2ffd6f3d": {
       "kind": "command",
@@ -1998,7 +1998,7 @@
     },
     "37bb6c36a726208b6b056b7adbec64ca72227ced0c588268a44e1f1c1d5e3389": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:241"
+      "src": "skills/release/SKILL.md:247"
     },
     "37be19a94a2e252c97fefb0a66fad4d50c875c30e7da950e24ba51456c12f4bf": {
       "kind": "command",
@@ -2358,7 +2358,7 @@
     },
     "4133fc6fea3fb96095ce88eb61a5ba30ec5400c06d611a983944d517f524e72f": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:241"
+      "src": "skills/release/SKILL.md:247"
     },
     "4141b2d0b1fec32b69c287dcc29f212afb71e5ef7df67c612b087432c33d2fbe": {
       "kind": "command",
@@ -2502,7 +2502,7 @@
     },
     "45d3ba409aa70c08fa4751101ca48b871a4e5ad83c83595dfc370a84b2fe862c": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:417"
+      "src": "skills/release/SKILL.md:423"
     },
     "45d6943a5b9ca242f2b6a4d48e367a7f59568c8dcc386e1763b16c2dab558f64": {
       "kind": "command",
@@ -2514,7 +2514,7 @@
     },
     "45fc10cfe2663f5e46cc0fdab333b65afc0356755861fe697d9735e97940b11f": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:282"
+      "src": "skills/release/SKILL.md:288"
     },
     "45fcc37ab04d340857ce2f0268fdf1ddd2ce6de927f62b505d2fad693d930d1d": {
       "kind": "command",
@@ -2526,7 +2526,7 @@
     },
     "4671542416bc1006b9f8875a68b5678aa469ebbc219d58b664e4c39390b69153": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:348"
+      "src": "skills/release/modes/audit.md:360"
     },
     "46953944efbd9a722cca2129a9698c4062648f8e0654a0cba50f009768188c96": {
       "kind": "command",
@@ -2643,7 +2643,7 @@
     },
     "49ea7320a6549bf3035228370330a5df5999ef0e4245b54ddf31c4c4be1bc793": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:348"
+      "src": "skills/release/modes/audit.md:360"
     },
     "49ff340bdbbe3faf97b4a03646af04b269c0f7f3e0dded7ffd7ea04bd33b091e": {
       "kind": "command",
@@ -2697,7 +2697,7 @@
     },
     "4af9c48babaef646096215729deb8d5d2d81dcd9e8ac256f8146fabb5506d7d3": {
       "kind": "command",
-      "src": "skills/release/modes/resolve-findings.md:135"
+      "src": "skills/release/modes/resolve-findings.md:142"
     },
     "4b1089d3f98cafbe4aff3edbc6417d9744becc4c70641f5ee70617716b54cfb8": {
       "kind": "command",
@@ -2801,7 +2801,7 @@
     },
     "4e256230aa479eec77e1c82ff672254887bd8171b087246a72d636aed0e95089": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:210"
+      "src": "skills/release/modes/audit.md:212"
     },
     "4e3d3527be2eeaa2bce70735326426a2f949edc712c8cc2eec27bb7a95199ccf": {
       "kind": "command",
@@ -2917,7 +2917,7 @@
     },
     "500c5340451a977f2fcd92f5c41eb36f0c2965ea020dd87a4a08fcc0f074c697": {
       "kind": "block",
-      "src": "skills/release/modes/audit.md:319",
+      "src": "skills/release/modes/audit.md:331",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nGH_STATE=0\nif REMOTES=$(git remote 2>/dev/null) && [ -z \"$REMOTES\" ]; then\n    GH_STATE=not-applicable\nelif gh auth status >/dev/null 2>&1; then\n    GH_STATE=1\nfi\nCODEX_STATUS=$(python -I \"$PLUGIN_ROOT/bin/check_bridge.py\" --status 2>/dev/null || echo \"absent\")\n_CR=$'\\r'; CODEX_STATUS=${CODEX_STATUS%$_CR}\nif [ \"$CODEX_STATUS\" = \"available\" ]; then CODEX_AVAILABLE=1; echo \"bridge@borda-ai-rig available\"; else CODEX_AVAILABLE=0; echo \"\u26a0 bridge@borda-ai-rig is ${CODEX_STATUS} \u2014 skipping adversarial audit pass\"; fi\necho \"GH_STATE=$GH_STATE CODEX_AVAILABLE=$CODEX_AVAILABLE\"\nIFS= read -r SKILL_DIR < \"${TMPDIR:-/tmp}/release-setup-${CSID}/SKILL_DIR\" 2>/dev/null || SKILL_DIR=\"\"\n\nif [ \"$CODEX_AVAILABLE\" = 1 ] && [ \"$GH_STATE\" != 0 ]; then python -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$SKILL_DIR/modes/audit-codex.md\"; fi"
     },
     "500f0c2e92a5aa1d1b35b39cadc80d3b6905f62ae4b61ee2916e46fab26c6357": {
@@ -2931,7 +2931,7 @@
     },
     "5024e79782e84521ffa9beca46a99e02b7ebf9b0462a3b78111b7c73178d2625": {
       "kind": "block",
-      "src": "skills/release/modes/resolve-findings.md:135",
+      "src": "skills/release/modes/resolve-findings.md:142",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r REPO_ROOT < \"${TMPDIR:-/tmp}/release-setup-${CSID}/REPO_ROOT\" 2>/dev/null || REPO_ROOT=\"\"\nIFS= read -r BRANCH_REF < \"${TMPDIR:-/tmp}/release-setup-${CSID}/BRANCH_REF\" 2>/dev/null || BRANCH_REF=\"\"\nIFS= read -r RANGE < \"${TMPDIR:-/tmp}/release-range-${CSID}\" 2>/dev/null || RANGE=\"\"\nSTART_SHA=\"${RANGE%%..*}\"\n[ -n \"$REPO_ROOT\" ] && [ -n \"$BRANCH_REF\" ] && [ -n \"$START_SHA\" ] || { echo \"! BLOCKED \u2014 branch, checkout or pinned range missing; range not re-pinned\"; exit 1; }\nLANDING=$(python -I \"$PLUGIN_ROOT/bin/release_fix_plan.py\" landed --branch \"$BRANCH_REF\" --repo-root \"$REPO_ROOT\"); LANDING_RC=$?\nprintf '%s\\n' \"$LANDING\"\n[ \"$LANDING_RC\" -eq 0 ] || { echo \"! range not re-pinned\"; exit 1; }\n\nEND_SHA=$(printf '%s\\n' \"$LANDING\" | sed -n 's/^HEAD_SHA=//p')\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/release-range-${CSID}\" -- \"$START_SHA..$END_SHA\" || exit $?\necho \"working range: $START_SHA..$END_SHA (re-pinned)\""
     },
     "503b87a5da3d1f7727b5524517f8200024d52a58b9dd710dfe98a92368021d33": {
@@ -2986,7 +2986,7 @@
     },
     "5156972386b4cb537349ad0338406468a72e904e3e1a6c5d2ff975f4894f9328": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:282"
+      "src": "skills/release/SKILL.md:288"
     },
     "518670099b87549a5273eadbc9c63f1c7967e0acd9e2a99ad1e2330d488fff97": {
       "kind": "block",
@@ -3024,7 +3024,7 @@
     },
     "52336badb2cb8478e41a5e7c936321a054666bc0e6333bfdd7e5b382e016c0ac": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:195"
+      "src": "skills/release/SKILL.md:201"
     },
     "52441f304fd94a80351228f503b9049c31c0d061ca3dbbc0ecd7398156b8b6df": {
       "kind": "command",
@@ -3347,7 +3347,7 @@
     },
     "5b34aa8c0a75aac934b138fade2b944b70c40e60da05ed7068b5c8cceca7371a": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:174"
+      "src": "skills/release/modes/audit.md:176"
     },
     "5ba17cdf2b28bae83bd9fb0ff5c7f4e2ed3cca074c4255aaac1fa51dd1edd3a7": {
       "kind": "command",
@@ -3397,7 +3397,7 @@
     },
     "5caea4db6bd6c690c44d056c485f21d5f75e9f36dba4722cd367fa35e1ddacbe": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:195"
+      "src": "skills/release/SKILL.md:201"
     },
     "5cdac4ee7f220920e086dfb8a9b6e1488ccc722ad404d4c7fd1ed6462bbd2862": {
       "kind": "command",
@@ -3483,7 +3483,7 @@
     },
     "5f7431c2621d696c16e3ea3fd5628306d27c4cbd7a81e1a15be3ca58527e4896": {
       "kind": "block",
-      "src": "skills/release/modes/audit-codex.md:58",
+      "src": "skills/release/modes/audit-codex.md:60",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/release-codex-stop-${CSID}\" provider-stop || { echo \"! BLOCKED \u2014 provider stop not recorded; make no further bridge: call in this run, the demo Codex fallback included\"; exit 1; }"
     },
     "5f977e774e1268c91f91b4e0d42ffa991ac6612fe29f4f46e184d57852ff1156": {
@@ -3707,7 +3707,7 @@
     },
     "64ffc42240c03df0618244b178a1d7ebac6f47c0294ca2d2f8d1b5c2df11a662": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:348"
+      "src": "skills/release/modes/audit.md:360"
     },
     "650ca63af368c67041839b8767c6ca63e59e88d663f8e33ec56cae4a5011f3ba": {
       "kind": "command",
@@ -3729,7 +3729,7 @@
     },
     "657db7266923da876fc3bed087752c0e5a78e02d87381933ce09c066c01b3c5f": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:210"
+      "src": "skills/release/modes/audit.md:212"
     },
     "65a72ce4c654d61917675cf733a13971cf7cfa749248f1f775d44765f95909d5": {
       "kind": "command",
@@ -3773,7 +3773,7 @@
     },
     "66a3e567eebd18a8f33fea784a7ef7053534af313786fc29d6cc45c729e14301": {
       "kind": "block",
-      "src": "skills/release/modes/audit.md:210",
+      "src": "skills/release/modes/audit.md:212",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r REPO_ROOT < \"${TMPDIR:-/tmp}/release-setup-${CSID}/REPO_ROOT\" 2>/dev/null || REPO_ROOT=\".\"\nIFS= read -r BRANCH_REF < \"${TMPDIR:-/tmp}/release-setup-${CSID}/BRANCH_REF\" 2>/dev/null || BRANCH_REF=\"\"\nPR_NUM=\"\"\nPR_URL=\"\"\n_PR_URL_RE='^https?://[^/[:space:]]+/[^/[:space:]]+/[^/[:space:]]+/pull/([1-9][0-9]*)$'\nif ! REMOTES=$(git -C \"$REPO_ROOT\" remote 2>/dev/null); then\n    echo \"upstream-review: incomplete (Git remote lookup failed)\"\nelif [ -n \"$REMOTES\" ]; then\n    if PR_URL=$(cd -- \"$REPO_ROOT\" && gh pr view --json url --jq .url 2>&1) && [[ \"$PR_URL\" =~ $_PR_URL_RE ]]; then\n        PR_NUM=\"${BASH_REMATCH[1]}\"\n    elif [[ \"$PR_URL\" == \"no pull requests found for branch \"* ]]; then\n        PR_URL=\"\"\n        echo \"upstream-review: no PR for this branch\"\n    else\n        PR_URL=\"\"\n        echo \"upstream-review: incomplete (PR lookup failed or returned no PR identity)\"\n    fi\nfi\nif [ -z \"$PR_NUM\" ] && [ -z \"$BRANCH_REF\" ]; then\n    echo \"upstream-review: incomplete (branch identity missing)\"\nfi\npython -I \"$PLUGIN_ROOT/bin/check_scheduled_removal.py\" --repo-root \"$REPO_ROOT\" --upstream-review --branch=\"$BRANCH_REF\" --pr=\"$PR_NUM\" --pr-url=\"$PR_URL\""
     },
     "66a884d6031649062ceb22bc2f88e5819f95beb2b226de967bb3cb60c1ba82ff": {
@@ -3811,7 +3811,7 @@
     },
     "6895bbaa07161bcda56f2c3d42e71dde4b96e1cec45b9f36811dd4f8c0c36404": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:210"
+      "src": "skills/release/modes/audit.md:212"
     },
     "68a9282af33089a89b9eb553431d134718585421a78cf08ae02e8a5ea841fddc": {
       "kind": "command",
@@ -3835,7 +3835,7 @@
     },
     "6917bc4e636ba006bf0c746da1af7154c70db79654506ef809d8e5c49fd82f66": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:210"
+      "src": "skills/release/modes/audit.md:212"
     },
     "69210b147c6096af212fd79bcea7454441d0883e41d778456fc7f84448fa89db": {
       "kind": "command",
@@ -3875,7 +3875,7 @@
     },
     "6a1248b0d609504b861af621c0b26d67739a4708b6c874cdd4fa3e5086989e27": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:282"
+      "src": "skills/release/SKILL.md:288"
     },
     "6a468d0df04d571f4844a991eed0a4d87c81b39a86b097c18c43dcec58f8dab5": {
       "kind": "command",
@@ -3932,7 +3932,7 @@
     },
     "6b911e1b6332d09703df5467bce9a06d330772d4140d09ce18b06f39586fd00d": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:282"
+      "src": "skills/release/SKILL.md:288"
     },
     "6ba8dce677dc1d8fdfb7ea276e5ca6daaf68300ba5c8ae002bcc001ebc6bcb23": {
       "kind": "block",
@@ -4092,7 +4092,7 @@
     },
     "6f11de1154db7c0d0970c51473cea2c4bfcd1e3e3b076dd1cf64b6fa42a31a28": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:210"
+      "src": "skills/release/modes/audit.md:212"
     },
     "6f161d1209bf2408e3562569eea78467e21ccb5f00b1fbf7df4899587400c19c": {
       "kind": "block",
@@ -4123,7 +4123,7 @@
     },
     "6f92fc2e7f67be3d2a336b5afa32f7e0675d9acd46ea6c3b9a759fd91b946306": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:432"
+      "src": "skills/release/SKILL.md:438"
     },
     "6f9d344cfa394bdb8d2c6b3bc9b9d8e59dc9028fe308a6080277abfa3cb34920": {
       "kind": "command",
@@ -4257,7 +4257,7 @@
     },
     "725b97ba69138ca9dc55dd228861a8438445c1fec756835b2cd7f0e4c2657443": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:282"
+      "src": "skills/release/SKILL.md:288"
     },
     "7264beca05d39bd496d7e610674654c7af12f3a826ce8d127ff94a89a495500e": {
       "kind": "command",
@@ -4303,7 +4303,7 @@
     },
     "72fb190abde8eb39a051226be1c47730a4621ae3c55fe22a4233e663ff58fcf5": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:282"
+      "src": "skills/release/SKILL.md:288"
     },
     "73001e96b0b54b8015f0c5582e56cb4f304b34eb90e41e7d48dd0fa2250cb8ee": {
       "kind": "block",
@@ -4345,7 +4345,7 @@
     },
     "73c59012e1870e531ecb460b6a67283e69415318b0179291022cca9ef82afd86": {
       "kind": "block",
-      "src": "skills/release/modes/audit.md:281",
+      "src": "skills/release/modes/audit.md:293",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r TARGET < \"${TMPDIR:-/tmp}/release-audit-target-${CSID}\" 2>/dev/null || TARGET=\"\"\nIFS= read -r REPO_ROOT < \"${TMPDIR:-/tmp}/release-setup-${CSID}/REPO_ROOT\" 2>/dev/null || REPO_ROOT=\".\"\n_TARGET_ARG=(); [ -z \"$TARGET\" ] || { _TARGET_ARG[1]=--version; _TARGET_ARG[2]=$TARGET; }\npython -I \"$PLUGIN_ROOT/bin/scan_unreleased_leftovers.py\" --repo-root \"$REPO_ROOT\" \"${_TARGET_ARG[@]}\"; echo \"leftovers-rc: $?\""
     },
     "73d014ead8967a1545d6e3e642b7da05fed30ca1c56125703ebd96285a58771b": {
@@ -4384,7 +4384,7 @@
     },
     "7499fbf9f6d463e0e4a9cd4502f7f03810d8f70e727988fdaa62163a209ec408": {
       "kind": "block",
-      "src": "skills/release/SKILL.md:195",
+      "src": "skills/release/SKILL.md:201",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r REPO_ROOT < \"${TMPDIR:-/tmp}/release-setup-${CSID}/REPO_ROOT\" 2>/dev/null || REPO_ROOT=\"\"\nIFS= read -r BRANCH_REF < \"${TMPDIR:-/tmp}/release-setup-${CSID}/BRANCH_REF\" 2>/dev/null || BRANCH_REF=\"\"\nIFS= read -r RANGE < \"${TMPDIR:-/tmp}/release-range-${CSID}\" 2>/dev/null || RANGE=\"\"\nIFS= read -r GATHER_FILE < \"${TMPDIR:-/tmp}/release-gather-file-${CSID}\" 2>/dev/null || GATHER_FILE=\"\"\n[ -n \"$REPO_ROOT\" ] && [ -n \"$BRANCH_REF\" ] || { echo \"RECORD=none (no release run in this session)\"; exit 0; }\nprintf 'SESSION=%s\\nREPO_ROOT=%s\\nBRANCH_REF=%s\\nRANGE=%s\\nGATHER_FILE=%s\\n' \"$CSID\" \"$REPO_ROOT\" \"$BRANCH_REF\" \"$RANGE\" \"$GATHER_FILE\"\n\npython -I \"$PLUGIN_ROOT/bin/release_fix_plan.py\" show --branch \"$BRANCH_REF\""
     },
     "749a54c0b92d623fc737eb19479c7fb8751880ee30387b4a7e5e616e5cda7a98": {
@@ -4422,7 +4422,7 @@
     },
     "753d8c344a6ee0f8ef833ab9d7b7cb49f181e57f009c5bfd4397911b7ef82259": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:135"
+      "src": "skills/release/modes/audit.md:137"
     },
     "75854f325251ab457e0cc1100d98a78f3affe46ce6e032584c406e276e309b5d": {
       "kind": "command",
@@ -4503,7 +4503,7 @@
     },
     "7765fc2ca29d74bf5053015945ae3eafaab3b2bd7c1a52029e0e9b5adbab6b4c": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:348"
+      "src": "skills/release/modes/audit.md:360"
     },
     "7768178c7be39cb74d342a373778e864284007e2a70dc92b1d3aeff19c90bcee": {
       "kind": "command",
@@ -4595,7 +4595,7 @@
     },
     "7a9ac785167f84cbdd5b92face8fdb26014b8cb9756b1fa2584b3f79706bb300": {
       "kind": "block",
-      "src": "skills/release/SKILL.md:407",
+      "src": "skills/release/SKILL.md:413",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\n_OSS_RELEASE=\"$PLUGIN_ROOT/skills/release\"\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$_OSS_RELEASE/modes/notes-draft.md\""
     },
     "7a9acca36801ff9f803484cd4694d3e74dfe92c17dbe236782fea485ca7d5e3a": {
@@ -4751,7 +4751,7 @@
     },
     "7e28882b142fa5b3d314a301e7aeddccf5182318af1b55e11ba04b4e3d80b407": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:319"
+      "src": "skills/release/modes/audit.md:331"
     },
     "7e52e4761170a0e940c168be980a9c85ddc616172783cabb9e00fb50c781a13e": {
       "kind": "command",
@@ -4920,15 +4920,15 @@
     },
     "83a777b4f9685fe764ef76d8bc714ad4a78a7f327c056b65c97b9c825316bd87": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:188"
+      "src": "skills/release/modes/audit.md:190"
     },
     "83ea56cec25365c42b7956cd83f7438a87bfdde54c14c9c3847ddda139f84f1d": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:319"
+      "src": "skills/release/modes/audit.md:331"
     },
     "83ea9f28463276b16fbed7e658540ba0e5d967341ba581ecbddd959c20c37261": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:241"
+      "src": "skills/release/SKILL.md:247"
     },
     "83f91e25018b5a4ada15bd9a8a2d60ae3e494337d600eb64e92096c39c93ee0c": {
       "kind": "command",
@@ -4981,7 +4981,7 @@
     },
     "84cecdcbbd5f115aa090843ca49d5d8a61c3ed9ac9e917f40ad2c1d3a40016aa": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:135"
+      "src": "skills/release/modes/audit.md:137"
     },
     "84d8bb11169b8154e1625c456dddd673377f86757ea6b8671703f261491328b9": {
       "kind": "command",
@@ -5250,7 +5250,7 @@
     },
     "8a89c8121d4b42aa5f792609a6aa4931fbc00f1cb4bf97ced6752113ecbdcf6d": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:241"
+      "src": "skills/release/SKILL.md:247"
     },
     "8a9cd67140d14ea9a93b9a60249d907066a55ee0e19b16af6beb257ccf8b46f0": {
       "kind": "command",
@@ -5279,7 +5279,7 @@
     },
     "8b28ac899e381a4f16a0a8b83dd4176ef601d207cf41eec1cf2839eabd032b0d": {
       "kind": "block",
-      "src": "skills/release/SKILL.md:432",
+      "src": "skills/release/SKILL.md:438",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\nIFS= read -r SKILL_DIR < \"${TMPDIR:-/tmp}/release-setup-${CSID}/SKILL_DIR\" 2>/dev/null || SKILL_DIR=\"\"\n[ -f \"$SKILL_DIR/modes/audit.md\" ] || { echo \"Error: modes/audit.md not found at $SKILL_DIR/modes/audit.md \u2014 verify oss plugin installation\"; exit 1; }\n\nIFS= read -r _REST_LINE < \"${TMPDIR:-/tmp}/release-rest-${CSID}\" 2>/dev/null || _REST_LINE=\"\"; _AUDIT_VERSION=${_REST_LINE%% *}\nif [ -n \"$_AUDIT_VERSION\" ] && { ! REMOTES=$(git remote 2>/dev/null) || [ -n \"$REMOTES\" ]; }; then\n    if gh release view \"$_AUDIT_VERSION\" --json tagName --jq .tagName >/dev/null 2>&1; then\n        echo \"! BLOCKED \u2014 $_AUDIT_VERSION is already a published release on GitHub. /oss:release audit checks FORWARD readiness only.\"\n        echo \"  For retrospective analysis use: /oss:analyse \"\n        exit 1\n    fi\nfi\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$SKILL_DIR/modes/audit.md\""
     },
     "8b43329cc5de364c645ef11b33b364eda1d4a6fd27d99072e7d9b922defd1c44": {
@@ -5304,7 +5304,7 @@
     },
     "8bfa823b59acbda230d553b32a3242160bed1f78c4d17944d31d6e1b35114593": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:432"
+      "src": "skills/release/SKILL.md:438"
     },
     "8c103b134718e107c897d5c561949c82433a5d2a54a86c21880623aa4629270c": {
       "kind": "command",
@@ -5469,7 +5469,7 @@
     },
     "902b71ebe30ecdb328815c1763593f6b0e5baf1b8573ead567801ac98dbce314": {
       "kind": "command",
-      "src": "skills/release/modes/resolve-findings.md:135"
+      "src": "skills/release/modes/resolve-findings.md:142"
     },
     "904f8fe085c61800e65087dd00f84b1a0758445ea094fb671e6cde20db6f7167": {
       "kind": "block",
@@ -5505,7 +5505,7 @@
     },
     "9176f987ace80f7c2d84b01ecbd66519738aab2b59c04f2033a8c97e7eeb5767": {
       "kind": "command",
-      "src": "skills/release/modes/resolve-findings.md:135"
+      "src": "skills/release/modes/resolve-findings.md:142"
     },
     "91839cb3096cdbd6b08b77095ea11b8b6db2a5d056847de9bf4f2359aa6cec1e": {
       "kind": "command",
@@ -5545,7 +5545,7 @@
     },
     "92e238b9629288f44f07664782aaf06849e0ed126236c70546664a0c3aa1b028": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:319"
+      "src": "skills/release/modes/audit.md:331"
     },
     "92e7cdd6d54b215f57b898f9d24737d6af12bf3e0088066bd5403883caa2076a": {
       "kind": "command",
@@ -5663,11 +5663,11 @@
     },
     "96d5a25edae8dd7505bdd148349b14e87a36b3d2386b21cad7e4eac09440dca6": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:135"
+      "src": "skills/release/modes/audit.md:137"
     },
     "96ef8e90cb71af8b320e5c24a428bc09f82d868b4a19cbb731a187827221de16": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:281"
+      "src": "skills/release/modes/audit.md:293"
     },
     "96f1ab6e44e8737e6fa019e1bbed52213b51275d51143f0a74511eb779f51b7f": {
       "kind": "command",
@@ -5834,7 +5834,7 @@
     },
     "9cd3e35a8aa0ce87c48977fce60df0ab7e5f2042913a63a1b19bb4781604068b": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:282"
+      "src": "skills/release/SKILL.md:288"
     },
     "9cfee58782b731c61980f67d63208e9f7789380f4f9f76bbaf52ff087c0f782f": {
       "kind": "command",
@@ -5901,7 +5901,7 @@
     },
     "9e3848213264eaae0f2f35be76cf013b4faa8ad1bc83e985f08d6b392d4d8f88": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:241"
+      "src": "skills/release/SKILL.md:247"
     },
     "9e50ace6b468a47e63a3751daee6f1112ae4ae9fde9570a7b66296857a27fc8e": {
       "kind": "command",
@@ -5922,7 +5922,7 @@
     },
     "9efec008a985371df77d5661cefddfd8888412ecf07bcd53848e4ea4ff524b87": {
       "kind": "block",
-      "src": "skills/release/modes/resolve-findings.md:194",
+      "src": "skills/release/modes/resolve-findings.md:202",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r GATHER_FILE < \"${TMPDIR:-/tmp}/release-gather-file-${CSID}\" 2>/dev/null || GATHER_FILE=\"\"\n[ -n \"$GATHER_FILE\" ] && [ -s \"$GATHER_FILE\" ] || { echo \"! BLOCKED \u2014 gather evidence missing; landed fixes not recorded\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/append_ledger.py\" \"$GATHER_FILE\""
     },
     "9f12a7a6a54e5ea80c7ebaa14619eaceaf549820275e15395a13e4386a3f9c2e": {
@@ -6057,11 +6057,11 @@
     },
     "a2b3d3be03f309a973d1cc85cf694b81ef924fa320deb3225b60631ccad834f7": {
       "kind": "command",
-      "src": "skills/release/modes/resolve-findings.md:135"
+      "src": "skills/release/modes/resolve-findings.md:142"
     },
     "a2bc2d257513d89c13c51ad528ac0971da253007ac9310040cffa5e75fbda088": {
       "kind": "block",
-      "src": "skills/release/SKILL.md:170",
+      "src": "skills/release/SKILL.md:176",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r SKILL_DIR < \"${TMPDIR:-/tmp}/release-setup-${CSID}/SKILL_DIR\" 2>/dev/null || SKILL_DIR=\"\"\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$SKILL_DIR/modes/resolve-findings.md\""
     },
     "a2d7ee5a60a51350ada9a7a9b39aec55e28d4a4fc40585a3b25ea72ceb489cac": {
@@ -6205,7 +6205,7 @@
     },
     "a5cea49c1a004381009e47a8cbe4e34f17423ffa8226f3788686cd9ce7c652a1": {
       "kind": "command",
-      "src": "skills/release/modes/resolve-findings.md:194"
+      "src": "skills/release/modes/resolve-findings.md:202"
     },
     "a5d9f50b92f523a0b22f029a32e57c5281efe6012487a73e8e44ebdc2bc65715": {
       "kind": "command",
@@ -6291,7 +6291,7 @@
     },
     "a7d153fab8375063fa873f7342aa395825805f3736e2fd28715ecf141c8060bb": {
       "kind": "block",
-      "src": "skills/release/modes/audit.md:188",
+      "src": "skills/release/modes/audit.md:190",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r REPO_ROOT < \"${TMPDIR:-/tmp}/release-setup-${CSID}/REPO_ROOT\" 2>/dev/null || REPO_ROOT=\".\"\nIFS= read -r RANGE < \"${TMPDIR:-/tmp}/release-range-${CSID}\" 2>/dev/null || RANGE=\"\"\nIFS= read -r SYMBOL < \"${TMPDIR:-/tmp}/release-audit-symbol-${CSID}\" 2>/dev/null || SYMBOL=\"\"\nEND_SHA=\"${RANGE##*..}\"\npython -I \"$PLUGIN_ROOT/bin/check_scheduled_removal.py\" --repo-root \"$REPO_ROOT\" --commit \"$END_SHA\" --symbol=\"$SYMBOL\""
     },
     "a7f7516cc02e0b9977bd14901f1e602868bd41b29b6268c493dd37dae9f7ec7d": {
@@ -6329,7 +6329,7 @@
     },
     "a8b96f12ce04e74d584bc81065ea28f94541b1358193bbe3194d744a281bb5d8": {
       "kind": "block",
-      "src": "skills/release/SKILL.md:338",
+      "src": "skills/release/SKILL.md:344",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\n_OSS_RELEASE=\"$PLUGIN_ROOT/skills/release\"\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$_OSS_RELEASE/modes/scope-validation.md\""
     },
     "a8c3f77b4e005f605cb750093dfad24b358638b9a58555674f01816e0e0bc7cf": {
@@ -6472,7 +6472,7 @@
     },
     "abd2fc86d3f7ca8e0dcf3fc5d641bd2944aec04d959c6a19c9eb186bd8574096": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:282"
+      "src": "skills/release/SKILL.md:288"
     },
     "abd5d1e57cb6d21325f494f36c18e6184e6c8e656fbc3e356b0d596dc7feeb41": {
       "kind": "command",
@@ -6484,7 +6484,7 @@
     },
     "abf3d944e72416d72ea9fea67fac74fa6c2f728841ac70bbe0ac094e1416fc8d": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:109"
+      "src": "skills/release/modes/audit.md:111"
     },
     "ac011e55a76ddc1dd29f1106308e9ac69b7c320754b4d01dc723603d0f4f8ec7": {
       "kind": "command",
@@ -6564,7 +6564,7 @@
     },
     "adee64e56942572b714ba75ed1b360be005a8bfe9489b94ab4c40304dfdc3795": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:282"
+      "src": "skills/release/SKILL.md:288"
     },
     "adf02fd276118c6772bcc0c5a5815d41e3483dbf08816b0d36c623c91baa0a12": {
       "kind": "command",
@@ -6598,7 +6598,7 @@
     },
     "af392d7abe1962023e6976c9aa75468be23bb2351fe3d20ad0e60baa878a871e": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:395"
+      "src": "skills/release/modes/audit.md:407"
     },
     "af48db99926d91d16f18fbc0b486efe60b4462e0f304c0f684a46ce04b95b566": {
       "kind": "command",
@@ -7041,7 +7041,7 @@
     },
     "bb29881bd29f0168d25d0d4321d7f3705c792b5ac232f1c4cc608b8e2e409fed": {
       "kind": "block",
-      "src": "skills/release/SKILL.md:241",
+      "src": "skills/release/SKILL.md:247",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\npython -I \"$PLUGIN_ROOT/bin/parse-skill-flags.py\" --flags changelog,summary,migration,append --keep-state release --inlined -- \"$ARGUMENTS\" >/dev/null;\nIFS= read -r DO_CHANGELOG < \"${TMPDIR:-/tmp}/release-changelog-${CSID}\" 2>/dev/null || DO_CHANGELOG=false\nIFS= read -r DO_SUMMARY < \"${TMPDIR:-/tmp}/release-summary-${CSID}\" 2>/dev/null || DO_SUMMARY=false\nIFS= read -r DO_MIGRATION < \"${TMPDIR:-/tmp}/release-migration-${CSID}\" 2>/dev/null || DO_MIGRATION=false\nIFS= read -r DO_APPEND < \"${TMPDIR:-/tmp}/release-append-${CSID}\" 2>/dev/null || DO_APPEND=false\nIFS= read -r CLEAN_ARGS < \"${TMPDIR:-/tmp}/release-clean-args-${CSID}\" 2>/dev/null || CLEAN_ARGS=\"\"\nFIRST=$(echo \"$CLEAN_ARGS\" | awk '{print $1}')\n\nREST=\"\"; case \"$CLEAN_ARGS\" in *\" \"*) REST=\"${CLEAN_ARGS#* }\";; esac\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/release-rest-${CSID}\" -- \"${REST:-}\" || exit $?\n\n_PARSE_INPUT=\"$CLEAN_ARGS\"; case \"$FIRST\" in notes|prepare|audit|demo) case \"$CLEAN_ARGS\" in *\" \"*) _PARSE_INPUT=\"${CLEAN_ARGS#* }\";; *) _PARSE_INPUT=\"\";; esac;; esac\nRANGE=$(echo \"$_PARSE_INPUT\" | grep -oE '[^ ]+([[:space:]]*->[[:space:]]*|\\.\\.)[^ ]+' | head -1 | tr -d '[:space:]')\nfor _a in $_PARSE_INPUT; do case \"$_a\" in --*) echo \"\u26a0 unknown flag: $_a\";; *) [ -z \"$RANGE\" ] && RANGE=\"$_a\";; esac; done\nRANGE=\"${RANGE/->/..}\"\n\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/release-do-append-${CSID}\" -- \"${DO_APPEND}\" || exit $?\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/release-do-changelog-${CSID}\" -- \"${DO_CHANGELOG}\" || exit $?\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/release-do-summary-${CSID}\" -- \"${DO_SUMMARY}\" || exit $?\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/release-do-migration-${CSID}\" -- \"${DO_MIGRATION}\" || exit $?\n\ncase \"$RANGE\" in *..*) _RANGE_SENTINEL=$RANGE;; *) _RANGE_SENTINEL=\"\";; esac\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/release-range-${CSID}\" -- \"$_RANGE_SENTINEL\" || exit $?\ncase \"$FIRST\" in prepare|audit|demo) RELEASE_MODE=\"$FIRST\";; *) RELEASE_MODE=\"notes\";; esac\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/release-mode-${CSID}\" -- \"$RELEASE_MODE\" || exit $?\n\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/release-codex-stop-${CSID}\" || exit $?"
     },
     "bb369c68bd1474edeffa143e4e501c35d8de15c1f1b17878d1916cdffaecb727": {
@@ -7099,7 +7099,7 @@
     },
     "bbf9b3756b6751e8fa6b91a12bc1970d7d244a39b2907f057b57054f7e306618": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:195"
+      "src": "skills/release/SKILL.md:201"
     },
     "bc157280237f099ee4a94a1a86757129d9de5c14f073797b94d9f1cfa8f64491": {
       "kind": "command",
@@ -7181,7 +7181,7 @@
     },
     "be26f0cc8d3d2a05a2a5bb9f522d9f5c2e474995350778b0c16f7ae7fb71ce1c": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:241"
+      "src": "skills/release/SKILL.md:247"
     },
     "be33c9e6edbc718e28d9220abe40d8785b421cee6e9e406f7837d5fe73b1f8b3": {
       "kind": "command",
@@ -7598,7 +7598,7 @@
     },
     "c7d1d6ed211b7de31ef239cb55c27ec46ab2da2377dfa4e1c7eb43502afba8b5": {
       "kind": "block",
-      "src": "skills/release/modes/audit.md:135",
+      "src": "skills/release/modes/audit.md:137",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r REPO_ROOT < \"${TMPDIR:-/tmp}/release-setup-${CSID}/REPO_ROOT\" 2>/dev/null || REPO_ROOT=\".\"\nIFS= read -r RANGE < \"${TMPDIR:-/tmp}/release-range-${CSID}\" 2>/dev/null || RANGE=\"\"\nEND_SHA=\"${RANGE##*..}\"\n_OID_RE='^([0-9a-f]{40}|[0-9a-f]{64})$'\nif [ -z \"$END_SHA\" ]; then\n    echo \"scheduled-removal-scan: inconclusive (pinned end commit missing)\"\nelif [[ \"$RANGE\" == \"$END_SHA\" || ! \"$END_SHA\" =~ $_OID_RE ]]; then\n    echo \"scheduled-removal-scan: inconclusive (pinned end commit invalid)\"\nelse\n    python -I \"$PLUGIN_ROOT/bin/check_scheduled_removal.py\" --repo-root \"$REPO_ROOT\" --commit \"$END_SHA\" --discover || echo \"scheduled-removal-scan: inconclusive (pinned reader failed)\"\nfi\n\nif ! CHANGELOG_FILE=$(python -I \"$PLUGIN_ROOT/bin/resolve_changelog_file.py\" --repo-root \"${REPO_ROOT:-.}\" --write-sentinel) || [ -z \"$CHANGELOG_FILE\" ]; then\n    echo \"scheduled-removal-scan: inconclusive (changelog lookup failed)\"\nelif [ -e \"${REPO_ROOT:-.}/$CHANGELOG_FILE\" ]; then\n    if ! (\n        set -o pipefail\n        { grep -n '\ud83d\uddd1\ufe0f\\|Deprecated\\|remove_in\\|scheduled for removal\\|will be removed' \"${REPO_ROOT:-.}/$CHANGELOG_FILE\" 2>/dev/null || [ \"$?\" -eq 1 ]; } | sed -n '1,60p;61s/.*/scheduled-removal-scan: inconclusive (changelog match limit reached)/p'\n    ); then\n        echo \"scheduled-removal-scan: inconclusive (changelog scan failed)\"\n    fi\nfi"
     },
     "c7e4ca0bc7926264f9eaa53d7cab6584655e5c48628b382c07511a1838c6bb2c": {
@@ -7619,7 +7619,7 @@
     },
     "c84bd0ca4bd6e1c1dca8af32eac51b15018c04582b79cce80a977ec290b89fba": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:195"
+      "src": "skills/release/SKILL.md:201"
     },
     "c854c0eb251d6309aba1ae4f5bc3c323d2267537d4b52c5c44b0b70130b0c443": {
       "kind": "command",
@@ -7676,7 +7676,7 @@
     },
     "c9c99d04c31bef1e9e1fc994d635fb23ac50e0021e780ff3a66686dacdd46d10": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:135"
+      "src": "skills/release/modes/audit.md:137"
     },
     "c9e87c9039090440e7c9072ec42652122cd11aba10dfbcea5a2bbfac76ba2f28": {
       "kind": "command",
@@ -7769,7 +7769,7 @@
     },
     "cbafdbd6e71eff5810272b4d0df2bf26b30bbcd057197aa8e221fb65a860d98a": {
       "kind": "block",
-      "src": "skills/release/SKILL.md:417",
+      "src": "skills/release/SKILL.md:423",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\nIFS= read -r SKILL_DIR < \"${TMPDIR:-/tmp}/release-setup-${CSID}/SKILL_DIR\" 2>/dev/null || SKILL_DIR=\"\"\n[ -f \"$SKILL_DIR/modes/prepare.md\" ] || { echo \"Error: modes/prepare.md not found at $SKILL_DIR/modes/prepare.md \u2014 verify oss plugin installation\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$SKILL_DIR/modes/prepare.md\""
     },
     "cbf2b237852bb86101dd40cf27a08ad53af68fca472167b4c2f9060a90c63482": {
@@ -7826,7 +7826,7 @@
     },
     "cdb84a7a0ffd7bf8d2a2c9902815fd4cc07fd9af89ef636e8c2bb35b3ec911e3": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:210"
+      "src": "skills/release/modes/audit.md:212"
     },
     "cdc749a4dc6ef9e2a24e216d95c35a6997a896830a321d8049d8a62cc6eaa5c0": {
       "kind": "command",
@@ -7842,7 +7842,7 @@
     },
     "ce12b999d3a41221b5fb080b4850bab0e6960f4d0930717e89abedac776b4a28": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:432"
+      "src": "skills/release/SKILL.md:438"
     },
     "ce179ea4d89fcb08196d1cf1087e93f9934ad19d4bf701104f3e81aab77f298b": {
       "kind": "command",
@@ -7939,7 +7939,7 @@
     },
     "d129c5c9a129ccc7eab0911be27f9ad6e55234a0700143b42c2588aee262a460": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:183"
+      "src": "skills/release/SKILL.md:189"
     },
     "d12ad900d136d1f186a3a3dca5d06e9ad2631029a68cb53210e8125bf686f0f1": {
       "kind": "command",
@@ -8023,7 +8023,7 @@
     },
     "d39a3167aab31de16246be6266c5499c61de2b5c09a2b5b2ed3fe88ba8979155": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:210"
+      "src": "skills/release/modes/audit.md:212"
     },
     "d3b2f6e901f7ae8097e1a7ae43bc2091029176fe327da992396ad1c2c498a884": {
       "kind": "command",
@@ -8163,7 +8163,7 @@
     },
     "d7fe6d9b489471e3d0fa7132cdd7a6e7c51fdd52e7280e4b95868b900ee00fc5": {
       "kind": "block",
-      "src": "skills/release/modes/audit.md:271",
+      "src": "skills/release/modes/audit.md:283",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\nIFS= read -r SKILL_DIR < \"${TMPDIR:-/tmp}/release-setup-${CSID}/SKILL_DIR\" 2>/dev/null || SKILL_DIR=\"\"\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$SKILL_DIR/templates/audit-checks.md\""
     },
     "d810b831031b2fb0cfb65e09d6b68c6b7e03e1273054d89cf2065e4bb9f14aa1": {
@@ -8430,7 +8430,7 @@
     },
     "dd4e4b9b36a278e08ef1579998d3a9443ac46ef5cf246e1d8da6fec54b5c73b0": {
       "kind": "block",
-      "src": "skills/release/SKILL.md:183",
+      "src": "skills/release/SKILL.md:189",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\n_OSS_RELEASE=\"$PLUGIN_ROOT/skills/release\"\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$_OSS_RELEASE/modes/delegation-strategy.md\""
     },
     "dd8bded4038121f7a65989bd043a866bdf9e7bb12f0af075345b374c0098fcbd": {
@@ -8464,11 +8464,11 @@
     },
     "de9acccd79bf64c8770f196261f2238134cc6134ac802061639dd8eb40a4ebe8": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:282"
+      "src": "skills/release/SKILL.md:288"
     },
     "dea253ef48afe456b6165178e1c0b339fbd6f431f64f38cbdb4e6a62f272a2d0": {
       "kind": "block",
-      "src": "skills/release/SKILL.md:282",
+      "src": "skills/release/SKILL.md:288",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n_OSS_SHARED=$(python -I \"$PLUGIN_ROOT/bin/resolve_shared_path.py\" oss skills/_shared 2>/dev/null)\n\npython -I \"$PLUGIN_ROOT/bin/write_sentinel.py\" \"${TMPDIR:-/tmp}/release-oss-shared-${CSID}\" -- \"${_OSS_SHARED:-}\" || exit $?\n\n[ -d \"$_OSS_SHARED\" ] && cat \"$_OSS_SHARED/agent-resolution.md\"\npython -I \"$PLUGIN_ROOT/bin/release_setup.py\" || exit 1\nIFS= read -r SKILL_DIR < \"${TMPDIR:-/tmp}/release-setup-${CSID}/SKILL_DIR\" 2>/dev/null || SKILL_DIR=\"\"\nIFS= read -r REPO_ROOT < \"${TMPDIR:-/tmp}/release-setup-${CSID}/REPO_ROOT\" 2>/dev/null || REPO_ROOT=\"\"\nIFS= read -r BRANCH < \"${TMPDIR:-/tmp}/release-setup-${CSID}/BRANCH\" 2>/dev/null || BRANCH=\"\"\nIFS= read -r BRANCH_REF < \"${TMPDIR:-/tmp}/release-setup-${CSID}/BRANCH_REF\" 2>/dev/null || BRANCH_REF=\"\"\nIFS= read -r BRANCH_KEY < \"${TMPDIR:-/tmp}/release-setup-${CSID}/BRANCH_KEY\" 2>/dev/null || BRANCH_KEY=\"\"\nIFS= read -r RELEASE_MODE < \"${TMPDIR:-/tmp}/release-mode-${CSID}\" 2>/dev/null || RELEASE_MODE=\"\"\nIFS= read -r DATE < \"${TMPDIR:-/tmp}/release-setup-${CSID}/DATE\" 2>/dev/null || DATE=\"\"\nIFS= read -r LAST_TAG < \"${TMPDIR:-/tmp}/release-setup-${CSID}/LAST_TAG\" 2>/dev/null || LAST_TAG=\"\"\nIFS= read -r CHERRY_PICK_SUBJECTS < \"${TMPDIR:-/tmp}/release-setup-${CSID}/CHERRY_PICK_SUBJECTS\" 2>/dev/null || CHERRY_PICK_SUBJECTS=\"\"\nIFS= read -r SOURCE_TAG_REF < \"${TMPDIR:-/tmp}/release-setup-${CSID}/SOURCE_TAG_REF\" 2>/dev/null || SOURCE_TAG_REF=\"\"\n[ -z \"$REPO_ROOT\" ] && { echo \"Error: release_setup.py failed \u2014 REPO_ROOT empty; verify oss plugin installation\"; exit 1; }\n[ -n \"$BRANCH_REF\" ] && [ -n \"$BRANCH_KEY\" ] && [ -n \"$RELEASE_MODE\" ] || { echo \"Error: release branch identity or mode missing\" >&2; exit 1; }\nif [ \"$RELEASE_MODE\" = notes ]; then\n    IFS= read -r DO_APPEND < \"${TMPDIR:-/tmp}/release-do-append-${CSID}\" 2>/dev/null || DO_APPEND=\"false\"\n    if [ -f \".temp/release-state-v2/$BRANCH_KEY/journal.json\" ]; then\n        python -I \"$PLUGIN_ROOT/bin/release_append_publish.py\" recover --branch \"$BRANCH\" || exit 1\n        echo \"Reconciled interrupted append publication; inspect marker and artifacts, then stop this invocation before gathering again.\"\n        exit 0\n    fi\n    python -I \"$PLUGIN_ROOT/bin/release_append_marker.py\" guard --branch \"$BRANCH_REF\" || exit 1\nfi"
     },
     "dea631fed329f934f2f5e5c54ebb0131cbd6628f6589a8cbcf938e4e4bea5426": {
@@ -8493,7 +8493,7 @@
     },
     "df1c41e6e9d9a21c3b7c636859b778f400039ceb6a94f386d336dc9d5f14c540": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:241"
+      "src": "skills/release/SKILL.md:247"
     },
     "df4cb5e8349737348a3d98f13eb4c01669dcd6c1ccd2fec8cd5609879d54967c": {
       "kind": "command",
@@ -8645,7 +8645,7 @@
     },
     "e2419abfeff763a6657229414a0d5397bac6cf301e025f20e005fb35d7281326": {
       "kind": "block",
-      "src": "skills/release/SKILL.md:326",
+      "src": "skills/release/SKILL.md:332",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\n_OSS_RELEASE=\"$PLUGIN_ROOT/skills/release\"\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$_OSS_RELEASE/modes/gather-changes.md\""
     },
     "e244df334d5d296e67effb2ec68c83b5ad9a81dee8c141d5c4f20bbd1efa69d0": {
@@ -8683,7 +8683,7 @@
     },
     "e31f9ecd322a0f5d473181234c3aad5b38d5051dfc1ecfcbb921779a703cee7c": {
       "kind": "block",
-      "src": "skills/release/modes/audit.md:109",
+      "src": "skills/release/modes/audit.md:111",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r RANGE < \"${TMPDIR:-/tmp}/release-range-${CSID}\" 2>/dev/null || RANGE=\"\"\nIFS= read -r REPO_ROOT < \"${TMPDIR:-/tmp}/release-setup-${CSID}/REPO_ROOT\" 2>/dev/null || REPO_ROOT=\".\"\npython -I \"$PLUGIN_ROOT/bin/release_head_drift.py\" --range=\"$RANGE\" --repo-root=\"${REPO_ROOT:-.}\""
     },
     "e32d9b9b3b6578f3c171f01d978e12e226326c7d97ef2350d4d18c5c07b867c7": {
@@ -8713,11 +8713,11 @@
     },
     "e4662f249dbb9c7377c184abeeda3544ca5f2805719e8eea4ba5666f984111fb": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:174"
+      "src": "skills/release/modes/audit.md:176"
     },
     "e47f8723050a5ad82f800de3fb8b025f9a3234cb7be7fd6cbea9eb353d215876": {
       "kind": "block",
-      "src": "skills/release/modes/audit.md:174",
+      "src": "skills/release/modes/audit.md:176",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\nIFS= read -r TARGET < \"${TMPDIR:-/tmp}/release-audit-target-${CSID}\" 2>/dev/null || TARGET=\"\"\nIFS= read -r REMOVAL_VERSION < \"${TMPDIR:-/tmp}/release-audit-removal-version-${CSID}\" 2>/dev/null || REMOVAL_VERSION=\"\"\npython -I \"$PLUGIN_ROOT/bin/compare_removal_version.py\" -- \"$REMOVAL_VERSION\" \"${TARGET:-0}\""
     },
     "e485dff8d4622512a84903cee13481f36d090a0ce165bf910cfa1d709b26cd5b": {
@@ -8859,7 +8859,7 @@
     },
     "e8ffc6b37a474bb75bcf56f8da9d1c31692df4d5f662e9d3d2f8aea62665453c": {
       "kind": "block",
-      "src": "skills/release/SKILL.md:456",
+      "src": "skills/release/SKILL.md:462",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\nexport CSID=\"${CLAUDE_CODE_SESSION_ID:-$PPID}\"\n\nIFS= read -r SKILL_DIR < \"${TMPDIR:-/tmp}/release-setup-${CSID}/SKILL_DIR\" 2>/dev/null || SKILL_DIR=\"\"\n[ -f \"$SKILL_DIR/modes/demo.md\" ] || { echo \"Error: modes/demo.md not found at $SKILL_DIR/modes/demo.md \u2014 verify oss plugin installation\"; exit 1; }\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$SKILL_DIR/modes/demo.md\""
     },
     "e913beba28534de651e2227c2cb76c3e17cc5f1e69226afb1f6cc07a2df44f89": {
@@ -8915,7 +8915,7 @@
     },
     "eb7d871b9601788ec9244eaf4288e5070ab1bcfab1ce57dc8c3ea4b8c82f0773": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:319"
+      "src": "skills/release/modes/audit.md:331"
     },
     "eb9b5bccace32b93996c00ddf77de1d956346d6f8d25f2f1511c9d9b040c5d4e": {
       "kind": "command",
@@ -8928,7 +8928,7 @@
     },
     "eba0f33aa51d6249ee056f96236eec7234f95c4a8c8a42dc18237094304dffb3": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:241"
+      "src": "skills/release/SKILL.md:247"
     },
     "eba4358892bd06206c706d9cdd9dfd9111d4a05b56d820265e62d4e2ccdd354f": {
       "kind": "block",
@@ -8953,7 +8953,7 @@
     },
     "ebf46223f582c006277f69b925d86ad2cf8ba4ffdc7918f8d64623e2e86c8735": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:282"
+      "src": "skills/release/SKILL.md:288"
     },
     "ec1daf023c3bb76fff27dca67fde4ff6eb0565a7409446e16a276fb274eb538a": {
       "kind": "command",
@@ -9032,7 +9032,7 @@
     },
     "eeb9c5d8dda37d3942bfbccdf428e9c6e7dd10cee66fc5aacff8ddbed1e5b7a7": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:135"
+      "src": "skills/release/modes/audit.md:137"
     },
     "eede137605184f7947b6ed0d3dd0b979ce33e495786ef4d789ee42ae997a5e44": {
       "kind": "command",
@@ -9185,7 +9185,7 @@
     },
     "f35a8405913d818e8217f203a458c1076ee91626a6014e103bd32f972ab701a6": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:210"
+      "src": "skills/release/modes/audit.md:212"
     },
     "f3989e68d8b2a63a1889ccf5aadb28ac89bf0d755bd4f67f7acc73ff7de33364": {
       "kind": "command",
@@ -9277,7 +9277,7 @@
     },
     "f6a821b63f16652f266de13432fcfdb77eaf88fd5395542c167df1ff8a841a00": {
       "kind": "command",
-      "src": "skills/release/modes/audit.md:135"
+      "src": "skills/release/modes/audit.md:137"
     },
     "f6cebc294e46bb5824c245a3c3ba138e42306dd40f7d2335eaeb17280f623e05": {
       "kind": "block",
@@ -9303,7 +9303,7 @@
     },
     "f76ff033e9850e44676dba173f6e832ba7d59a953064925af047053183cf0e4f": {
       "kind": "command",
-      "src": "skills/release/modes/resolve-findings.md:135"
+      "src": "skills/release/modes/resolve-findings.md:142"
     },
     "f7805794e9942f955376d820d4e69f4cfb0ae1f2eb16241676d8991888084adb": {
       "kind": "command",
@@ -9343,7 +9343,7 @@
     },
     "f8cbff61724700a1441415b63ac29a3b62956fb056290fa6320c9163957a84f2": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:282"
+      "src": "skills/release/SKILL.md:288"
     },
     "f8dabd3fcd90eca843b93434feffa0d206dfc6e0728426738424d97289be52e5": {
       "kind": "command",
@@ -9446,7 +9446,7 @@
     },
     "fba1889a8bc1d8ae4c803bce27838329c631c60d1dd02f8b63ae00d8bb384df3": {
       "kind": "command",
-      "src": "skills/release/SKILL.md:241"
+      "src": "skills/release/SKILL.md:247"
     },
     "fbaaaeebeb4a01665f71c93f65929ac58a95cd27b612ffd45d971ae2ac5344d9": {
       "kind": "command",
@@ -9617,10 +9617,10 @@
     },
     "fff91e7dbddd0ac4c0777c9f147c6cf6e94c23dd757a45feb3ec53161d1733e3": {
       "kind": "block",
-      "src": "skills/release/SKILL.md:350",
+      "src": "skills/release/SKILL.md:356",
       "template": "PLUGIN_ROOT=$(python -I \"${CLAUDE_PLUGIN_ROOT}/bin/resolve_plugin_root.py\" --plugin-name oss) || exit $?; export PLUGIN_ROOT\n_OSS_RELEASE=\"$PLUGIN_ROOT/skills/release\"\npython -I \"$PLUGIN_ROOT/bin/render_plugin_root.py\" \"$_OSS_RELEASE/modes/changelog-contributors.md\""
     }
   },
-  "plugin": "cc_oss@0.78.3",
+  "plugin": "cc_oss@0.78.4",
   "schema": 2
 }

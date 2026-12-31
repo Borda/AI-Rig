@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.78.4
+
+- **A release takes one round of finding and fixing**: `/oss:release` searches once, asks once, fixes once, checks the fixes once and then finishes.
+  - A `medium` problem first found after that round is recorded for the next release and named in the final reply. It is not asked about and blocks nothing. `critical` and `high` ones, a failed required CI run and problems of the release itself, such as version numbers that disagree, still block. An `audit` that starts no fix does not use up the round.
+  - Once a review finished, a rerun reads only later commits. Before, one part of the Codex pass that could not run your project kept the whole pass unfinished, and every rerun searched all the code again.
+- **A fix PR you adapted during review leads to one short `prepare`**: it reads only the later commits and asks only about what is still open and about answers whose files changed or that name no file. A problem that is fixed on the release branch is never offered for a waiver.
+- **Committing the changelog or the release's own files in `releases/<version>/` no longer makes the release not ready**, and an answer about the changelog is no longer asked again because the file changed.
+- **Regressions are searched by running, not only by reading**: the audit runs the tests of the last release against the new code. Before a fix is pushed or lands, the same tests and one independent review look for what the fix broke; when no reviewer is available, the report says so.
+- A failed required CI run can no longer be waived or deferred in the private record of a release, and a fix that lost one of its findings cannot land before it is checked again.
+
 ## 0.78.3
 
 - **The release fix question shows what you are deciding about**: `/oss:release audit` and `prepare` name every finding to be fixed by ID, and list what each pull request of `Focused PRs` would hold before you choose a route. The fixes are then split that way, and `Focused PRs` is offered only when there are two groups or more.

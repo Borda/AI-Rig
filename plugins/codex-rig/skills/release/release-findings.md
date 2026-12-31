@@ -2,7 +2,7 @@
 
 Read in `audit` and `prepare` before the head is pinned. The release parent owns every question, fix run, landing and record entry here; a spawned child never does. Fixes run through [Code Remediate](../code-remediate/SKILL.md). This skill edits no product source itself: its only source change is landing verified fixes on the release branch, and only `prepare` does that.
 
-Resolving is one pass: fix the selected findings once, verify, land, report. It is not a request to repeat review and fixes until reviewers are clean.
+Resolving is one pass: fix the selected findings once, verify, land, report. It is not a request to repeat review and fixes until reviewers are clean. **One round per release** in step 04 of the skill says what happens to a finding that comes later.
 
 ## Script
 
@@ -17,7 +17,7 @@ PLUGIN_ROOT/bin/python PLUGIN_ROOT/shared/release_fix_plan.py <command> --branch
 | `begin 'mode=<audit or prepare>' 'version=<version>' 'run_dir=<run directory>' 'baseline_file=<run directory>/published-baseline.txt'` | Begin the run (`RECORD=`), before anything is landed or pinned. The user gave no version → `version=next`. First write the full commit ID of the published release this one is compared with to that file: the release tag of `release-evidence.md`, also when it is off-branch and the range starts at a common ancestor. Earlier reviews and answers count only for that release. A first release has none: leave the value out |
 | `show [--offline]` | Everything recorded, how far the run came (`RUN=phase`), one `NEXT=` step per fix and one `GATE=` line |
 | `pin 'range=<base>..<head>' 'next_step=<step after the pin>' --end <head> [--open-findings '<file>']` | Record the head this run audits (`AUDITED_END=`), and say what the run brought onto the branch until now, which resolved findings have to be judged again and whether the list was written elsewhere. A named list that is missing is refused |
-| `save --findings '<file>'` | Add findings or change the named ones; prints every `ID=`. A new row that repeats a recorded issue and location is refused with the ID to use |
+| `save --findings '<file>'` | Add findings or change the named ones; prints every `ID=`, and `LATE=` for one it deferred because the fix round of the release is over. A new row that repeats a recorded issue and location is refused with the ID to use |
 | `reviewed` | Every planned reviewer finished on the pinned range and the findings are saved; the next run reviews only later commits. Not for a first release, which has no baseline commit |
 | `note '<key>=<value>' ...` | Add to the run header, which `show` repeats as `RUN=` lines |
 | `table [--public] [--out '<file>']` | Render the findings: with sources and evidence for private reports, with `--public` for the repository |
@@ -28,7 +28,7 @@ PLUGIN_ROOT/bin/python PLUGIN_ROOT/shared/release_fix_plan.py <command> --branch
 | `verify --slug <slug> --commit <commit>` | Accept the commit whose checks passed |
 | `answer --slug <slug>[,<slug>] --reason '<text>' [--commit <commit>] here` or `later` | What this run does about fixes that did not land as verified; one call saves one answer for all it names. `here`: its content was brought in, and the audit judges it. `later`: go on without it. Nothing asks about it again in this run |
 | `drop --slug <slug> [<ID> ...] --reason '<text>'` | Take the package, or only those findings, out of the plan and open them again, except one that is `resolved` already |
-| `landed` | At the release gate, prove what the release branch holds. Nothing lands after it. When the branch moved since, a second call only adds what came later and `RERUN=` |
+| `landed` | At the release gate, prove what the release branch holds. Nothing lands after it. When the branch moved since, a second call only adds what came later, with `RERUN=` when that is more than release files (the changelog, the documents and the demo in `releases/<version>/`, the root `DRAFT.md`) |
 | `close [--reason '<text>']` | End the run. Refused when the branch moved after `landed`: run that again. `--reason` holds the user's words that this release gets no tag; only then |
 
 - `<head>` and `<commit>` are full commit IDs. Exit 1 prints one `! BLOCKED — <reason>` line per problem.
@@ -77,9 +77,10 @@ Write `<RECORD>/rows.json` as a JSON list and run `save`:
 ]
 ```
 
-- A row without `id` is new and gets the next free ID; a row with `id` holds only the fields to change. A root cause that the record already holds, also a `resolved` one that came back, is saved under its ID; a resolved row needs its `state` with every change, `open` when it is back. Every value is a string, except the boolean `private`.
+- A row without `id` is new and gets the next free ID; a row with `id` holds only the fields to change. A root cause that the record already holds, also a `resolved` one that came back, is saved under its ID; a resolved row needs its `state` with every change, `open` when it is back. Every value is a string, except the booleans `private` and `gate`.
 - `class` is `release` or `pre-existing`; `severity` is `critical`, `high`, `medium` or `low`; `state` is `open`, `resolved`, `waived` or `deferred`. `issue` and `location` are required: name the workflow, commit or check when no file is at fault. An ID stays when the class changes.
-- `private: true` from the first `save` for an unpatched vulnerability, with its full detail in `issue`, `location` and `evidence`. The public list withholds that detail and, as long as the record holds such a finding, every answer, reason, path of a fix and commit title. This record is where they stay. That ends once a tag holds the fix. `show` ends the `FINDING=` line of such a finding in `private`.
+- `private: true` from the first `save` for an unpatched vulnerability, with its full detail in `issue`, `location` and `evidence`. The public list withholds that detail and, as long as the record holds such a finding, every answer, reason, path of a fix and commit title. This record is where they stay. That ends once a tag holds the fix. The last column of its `FINDING=` line says `private`.
+- `gate: true` marks a failed required gate. It belongs to the release, takes no waiver and no deferral and keeps the mark; a row marked by mistake is `resolved` with the evidence.
 - `reason` and `answer` can become public. `reason` says why the finding is in this state, with owner and next action; for `resolved` it is the closing evidence. `answer` is the choice and the finding IDs the user named, or only the words of a typed answer that concern this finding.
 - `waived` needs the user's answer and exists only in `prepare`. It holds in a later run only while `show` prints `ANSWERED=<ID>`. A waived or deferred release-scope row of `medium` or above that is saved with a higher severity, or that was pre-existing before, is open again unless the row brings a new `answer`: the old one was about something smaller.
 - A `resolved` finding holds for the head it was judged at. At a later head a `CHECK=` line asks for a second look until a tag holds the fix.
@@ -94,11 +95,12 @@ Write `<RECORD>/rows.json` as a JSON list and run `save`:
 | `next_step` | The section or step to go on with |
 | `limits` | `local-only`, `no commit` or another limit of the request |
 | `question`, `asked` | The open question with the IDs or packages it names, on one line, and how often it was asked; `question` is `none` once answered |
-| `triage`, `where`, `critical` | The literal answer to the triage, the location question with the PR target and the question about critical findings, each on one line. What the user decides about a single fix is saved with `answer` |
+| `triage`, `where`, `critical` | The literal answer to the triage (`none` when nothing was asked; it ends the fix round of the release, in an `audit` only when a fix was started), the location question with the PR target and the question about critical findings, each on one line. What the user decides about a single fix is saved with `answer` |
+| `changelog` | The changelog this run updates, relative to the repository root, noted before `landed`: committing it is no unaudited change |
 | `landing` | The package and commits of a landing before it runs, `none` after it |
 | `release_head` | The head after the [join](#join) |
 
-`begin` empties the header; give it `limits` too. `pin` clears `next_step` unless it is given one, and keeps the path of a list written elsewhere as `RUN=other_list` until `note 'other_list='`. Run `pin` once per run, right after the range is pinned. It keeps an earlier waiver or deferral, printed as `ANSWERED=<ID> <state>`, while the release is the same and the files the finding names are unchanged, and takes back every other one: never ask about a kept one again while `show` prints it, and name it in the report. A `save` whose new location reaches a file that changed since the answer opens the finding again. `REVIEW=` names the commits reviewers have to read and `SETTLE=` the source files that two landed sets of fixes already changed; step 04 of the skill says what follows. Only a head that has to be pinned anew before the triage question needs a second `pin`. `mode` and `phase` belong to the script.
+`begin` empties the header; give it `limits` too. `pin` clears `next_step` unless it is given one, and keeps the path of a list written elsewhere as `RUN=other_list` until `note 'other_list='`. Run `pin` once per run, right after the range is pinned. It keeps an earlier waiver or deferral, printed as `ANSWERED=<ID> <state>`, while the release is the same and the files the finding names are unchanged, the changelog apart, and takes back every other one: never ask about a kept one again while `show` prints it, and name it in the report. A `save` whose new location reaches a file that changed since the answer opens the finding again. `REVIEW=` names the commits reviewers have to read and `SETTLE=` the source files that two landed sets of fixes already changed; step 04 of the skill says what follows. `LATE=` names a finding that waits for the next release by rule, without an answer. `ROUND=closing` means that an earlier run had the fix round of this release. Only a head that has to be pinned anew before the triage question needs a second `pin`. `mode` and `phase` belong to the script.
 
 ### Resume
 
@@ -252,7 +254,7 @@ In `prepare`, while children or long commands run, continue only candidate, cont
 When a run ends, write `<SET>/result-<slug>.md` at once: run directory, result status, commit, checks, and per finding fixed, disproved or unfixed. Then:
 
 1. **Disproved finding**: one that the run shows to be wrong or already fixed needs no commit. Before the pin, `drop` its ID and leave it open; step 04 judges it. After it, confirm the evidence yourself at the pinned head, `drop` its ID and save it as `resolved` with that evidence. Not confirmed: `drop` it and leave it open.
-2. **Rest of the package**: when the promoted `result.json` is `pass` and the `final-handoff.json` beside it gives the commit disposition `committed`, run `verify` with the full commit ID that the run's `worktree-delivery.md` names, never with the branch head as you find it. When the package already has a pull request, print the push command for that commit. Otherwise `drop` the package.
+2. **Rest of the package**: when the promoted `result.json` is `pass` and the `final-handoff.json` beside it gives the commit disposition `committed`, run `verify` with the full commit ID that the run's `worktree-delivery.md` names, never with the branch head as you find it. When the package already has a pull request, print the push command for that commit. Otherwise `drop` the package. `verify` refuses a commit that still holds the fix for a dropped finding: `drop` the rest of the package too, because it needs a new run.
 3. **`verify` refuses**: a tracked file that only the run's tools rewrote, such as a lock file, is no part of the fix. Save its diff in the run directory, restore exactly that file in the fix worktree and run `verify` once more. Any other refusal: `drop` with its reason. `RESIDUE=` names untracked files the run left behind and is no obstacle.
 4. Run `show` and do its `NEXT` step.
 
@@ -303,11 +305,11 @@ A no-commit instruction for this run lands nothing; only a printed `git fetch` s
    - `COMMIT=`: every commit after the audited head, the fixes included. Without `RERUN=` the others changed nothing that ships; only list them.
    - Exit 1 with `resolved at an older head`: judge the named findings at the audited head, save them and run `landed` again.
 4. `RERUN=`, or any other exit 1: the release is not ready, no waiver clears that, and the next action is a new `prepare`.
-   - The pinned head stays the release head. Skip the join, leave the finding of every landed fix open, and finish steps 05 to 08 on that head with the draft labeled blocked.
+   - The pinned head stays the release head. Skip the join. Check the finding of every fix that is on the branch at the printed `HEAD_SHA=`, which holds that fix, and save the ones that are gone as `resolved` with that commit as proof: nobody is asked to waive a fixed problem, and the next `pin` has them judged again. Finish steps 05 to 08 on that head with the draft labeled blocked.
    - `Release scope` is `fail` with the `UNAUDITED=` paths and the `COMMIT=` lines. When the landing could not be proved it is `unavailable`; say that fixes may already be on the branch.
 5. Otherwise [join](#join) when HEAD moved.
 
-**Before step 07** run `show` once more, except after `Stop` at the triage, which skipped this gate. `GATE=prove` means that the branch moved after the gate, whatever moved it: run `landed` again. It adds `RERUN=`, because audit, gates and documents describe an older head, and 4 applies with the head they were made for. 4 applies as well when an earlier `landed` could not prove the landing and this one can, because the documents were written without the join. `close` refuses a branch that moved later still; go back to this point then.
+**Before step 07** run `show` once more, except after `Stop` at the triage, which skipped this gate. `GATE=prove` means that the branch moved after the gate, whatever moved it: run `landed` again. When more than release files changed it adds `RERUN=`, because audit, gates and documents describe an older head, and 4 applies with the head they were made for. 4 applies as well when an earlier `landed` could not prove the landing and this one can, because the documents were written without the join. `close` refuses a branch that moved later still; go back to this point then.
 
 ### Join
 
@@ -319,7 +321,7 @@ This is the only planned move of the release head. The audited end stays the one
 4. Judge every remaining finding again whose class or exception rested on something a fix changed, such as "not worsened by the range" or "no dependency changed". One that no longer qualifies is open release scope.
 5. In step 05, the rule for Fixed entries in [Public draft quality](release-writing.md#public-draft-quality) decides which landed fixes the documents announce.
 
-A finding first seen here follows the late-finding rule of the step 04 triage.
+A finding first seen here follows **One round per release** in step 04.
 
 ### Critical findings before drafting
 
@@ -329,6 +331,6 @@ After every resolve answer in `prepare`, also when no fix was started: before st
 
 Every reply after a landing or a started fix, an early stop included, names what landed, what nobody audited, and what is still out, with branches, worktrees, PR links and the next command. Say that the next `prepare` lands an outstanding fix after its merge, and asks about a PR that got more commits after its checks or whose address it does not know.
 
-A chosen fix that failed, was declined, is not merged or cannot land leaves its finding `open` in the record and in every list, a pre-existing one too, unless the user waives it by name afterwards. Only the readiness row `Pre-existing findings` has no such count and includes it under `deferred:`. Everywhere else `deferred` means recorded and not fixed now: by the user's choice, or by rule for a pre-existing and a `low` finding. Never drop a selected finding from the record, the finding rows or the open findings record because its fix failed.
+A chosen fix that failed, was declined, is not merged or cannot land leaves its finding `open` in the record and in every list, a pre-existing one too, unless the user waives it by name afterwards. Only the readiness row `Pre-existing findings` has no such count and includes it under `deferred:`. Everywhere else `deferred` means recorded and not fixed now: by the user's choice, or by rule for a pre-existing finding, a `low` one and a `medium` one found after the fix round. Never drop a selected finding from the record, the finding rows or the open findings record because its fix failed.
 
 **End of the run** — with a record, run `close` in both modes, after the last `save` and after the private list, and in `prepare` the public one, is rendered, just before the final handoff of step 08. Save `next_step=final handoff` before it. Name the path in the report: `KEPT=` says what the record still holds for the next run. With nothing left it says that no tag holds the fixes yet; the first `begin` after the tag archives the record. In `prepare` say too that one commit with only the release documents of this run, the version bump and the items under `## Release preparation` needs no other `prepare`, and that any other commit does.

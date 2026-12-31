@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import shutil
 import subprocess
@@ -163,7 +162,7 @@ class TestPackageShards:
         """Four shards together run every marker-selected case exactly once, and an unsharded run filters nothing.
 
         A probe with 24 selected cases and one unselected failing test is run unsharded, as shards 0..3 of 4, and shard
-        0 again. Shards must be non-empty, disjoint, and cover the unsharded set; the repeat must match shard 0.
+        0 again. Shards must be equal in size, disjoint, and cover the unsharded set; the repeat must match shard 0.
         """
         root, env = diagnostic_child
         _write_probe(root, SHARD_PROBE)
@@ -172,9 +171,8 @@ class TestPackageShards:
 
         complete, *shards, repeat = selections
         assert len(complete) == 24
-        assert all(shards), selections
         assert set.union(*shards) == complete
-        assert sum(map(len, shards)) == len(complete), selections
+        assert [len(shard) for shard in shards] == [6, 6, 6, 6], selections
         assert repeat == shards[0]
 
     @pytest.mark.integration
@@ -245,15 +243,14 @@ class TestPackageShards:
     ) -> None:
         """Empty partitions remain "no tests" errors and selected test failures remain failures.
 
-        The one selected test fails and hashes to a known shard. Selecting an unused marker or the other shard yields
-        exit 5; selecting its own shard and marker yields exit 1 with the failure message.
+        The one selected test fails and is dealt to the first shard. Selecting an unused marker or the other shard
+        yields exit 5; selecting its own shard and marker yields exit 1 with the failure message.
         """
         root, env = diagnostic_child
         _write_probe(
             root,
             "import pytest\n@pytest.mark.installed_plugin\ndef test_probe():\n    assert False, 'selected failure'\n",
         )
-        destination = int.from_bytes(hashlib.sha256(b"test_probe.py::test_probe").digest(), "big") % 2
 
         result = _run_child(
             root,
@@ -262,7 +259,7 @@ class TestPackageShards:
             "-n",
             "2",
             "--installed-package-shard",
-            f"{(destination + shard_offset) % 2}/2",
+            f"{shard_offset}/2",
             "-m",
             marker,
         )

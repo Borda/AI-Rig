@@ -109,6 +109,15 @@ Design choices — adjust when release output feels too sparse or dense.
 | Rationale | A third patch on the same code more often adds a defect than closes one; reverting or stating the limit is the user's choice |
 | If insufficient | The user answers `One more fix` in the `release-settle` question |
 
+### Release round — 1
+
+| Field | Value |
+| -- | -- |
+| Location | `SKILL.md` §Release finding scope, One round per release; `round_over` in `bin/release_fix_plan.py` |
+| Current value | `1` search, triage, fix set and fix check per release; last release's tests get `10` minutes |
+| Rationale | Every further search samples the same code again and finds something else, so without a bound a release never ends |
+| If insufficient | The user names a deferred finding by ID; `critical` and `high` ones are always asked about; a failed required gate can only be fixed |
+
 ### Contributor summary — 3–6 words
 
 | Field | Value |

@@ -59,7 +59,16 @@ step that is due and its reason or Git command:
 ``GATE=`` sums them up as ``work``, ``ask``, ``prove`` or ``go on``. ``STATE=`` gives the state behind a step,
 ``BRINGS=`` a file a merge would bring in besides the fix. ``landed`` prints ``LANDED=``, ``NOT_LANDED=``,
 ``PARTIAL=``, ``UNAUDITED=`` for a file nobody audited, ``COMMIT=`` for every commit after the audited head and
-``RERUN=`` when the release cannot be ready before another ``prepare``; any commit after the first proof leads to it.
+``RERUN=`` when the release cannot be ready before another ``prepare``; any commit after the first proof leads to it
+unless it changes nothing or only release files: a changelog, the documents and the demo in the directory of this
+version under ``releases/``, the root ``DRAFT.md``. ``note changelog=<path>`` names a changelog without an extension.
+
+A release is everything since the last published one, and it gets one round of finding and fixing. The round ends with
+``note triage=<answer>``, in an ``audit`` only once a fix was started. From then on, in that run and in every later one
+on this branch until the next publication, ``save`` defers a ``medium`` release finding it sees for the first time.
+``save``, ``pin`` and ``show`` name it in a ``LATE=`` line; ``open`` together with the user's answer takes it back in.
+``critical`` and ``high`` findings and a failed required gate (``"gate": true``) stay open. ``pin`` and ``show`` print
+``ROUND=closing`` in a later run. A tag publishes, and so does ``close --reason``.
 
 ``pin`` and ``show`` print ``REVIEW=full`` or ``REVIEW=delta`` with the commits reviewers have to read, or
 ``REVIEW=none`` when all of them were read before; ``ANSWERED=`` for an earlier answer that still holds; and
@@ -122,6 +131,7 @@ from _release_findings import (  # noqa: E402
     read_json,
     repeats_answer,
     table,
+    waits_for_next_release,
     write_text,
     written_by,
 )
@@ -157,6 +167,10 @@ _GIT_VERSION = (2, 36)
 _LANDING = "landing.txt"
 #: Published baseline and the head up to which every reviewer finished.
 _REVIEWED = "reviewed.txt"
+#: Published baseline since which the release already had its one round of finding and fixing.
+_ROUND = "round.txt"
+#: What stands there while nothing is published yet.
+_NO_BASELINE = "-"
 _LANDING_BEFORE = "landing-before.txt"
 #: Git files that exist only while an operation waits to be continued; a landing would stop on any of them.
 _PENDING = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer")
@@ -172,6 +186,10 @@ _DOCUMENT = r"\.(md|mdx|markdown|rst|txt|adoc|asciidoc)"
 _CHANGELOG = re.compile(rf"changelog({_DOCUMENT})?|changelog[-_.]?v?\d[\w.-]*{_DOCUMENT}")
 #: What the changelog lookup of a release accepts: the word in capitals, whatever follows it.
 _CHANGELOG_NAME = re.compile(rf"CHANGELOG([^.]*|.*(?i:{_DOCUMENT}))")
+#: A document by its extension.
+_IS_DOCUMENT = re.compile(rf"(?i:{_DOCUMENT})$")
+#: Files a run writes below ``releases/<version>`` that are no documents.
+_DEMOS = ("demo.py", "demo.ipynb")
 #: Repository paths inside the free text of a finding's location.
 _CITED = re.compile(r"[\w.@+-]+(?:/[\w.@+-]+)*/?")
 #: Version of a run that does not know its target yet.
@@ -336,6 +354,21 @@ def is_release_file(path: str) -> bool:
         or parts == ("draft.md",)
         or _CHANGELOG.fullmatch(parts[-1]) is not None
         or _CHANGELOG_NAME.fullmatch(PurePosixPath(path).name) is not None
+    )
+
+
+def _is_changelog(path: str) -> bool:
+    """Tell whether a file is a changelog for certain: a document of that name, never a program called like it.
+
+    Examples:
+        >>> [_is_changelog(p) for p in ("docs/CHANGELOG.md", "CHANGELOG", "changelog-2.x.rst")]
+        [True, True, True]
+        >>> [_is_changelog(p) for p in ("bin/changelog", "src/CHANGELOG-hook", "releases/v1/DRAFT.md", "DRAFT.md")]
+        [False, False, False, False]
+    """
+    name = PurePosixPath(path).name
+    return name == "CHANGELOG" or (
+        name.lower().startswith("changelog") and is_release_file(name) and _IS_DOCUMENT.search(name) is not None
     )
 
 
@@ -671,11 +704,12 @@ class Record:
             if (directory / "plan.json").exists():
                 self.sets.append(FixSet(directory, load_plan(directory), _load_state(directory)))
         problems = [f"set {item.path.name}: {text}" for item in self.sets for text in plan_problems(item.plan)]
-        planned = {one for item in self.sets for one in item.plan.selected}
-        problems += [f"finding {one} is not saved in this record" for one in sorted(planned - set(self.findings.rows))]
+        chosen = {one for item in self.sets for one in item.plan.selected}
+        problems += [f"finding {one} is not saved in this record" for one in sorted(chosen - set(self.findings.rows))]
         problems += self._shared()
         if problems:
             raise FixPlanError(*problems)
+        self.findings.pick(chosen)
         return self
 
     def exists(self) -> bool:
@@ -805,14 +839,34 @@ class Record:
     def _still_answered(self, row: Finding, end: str) -> bool:
         """Tell whether an answer was given for this release and for the code the audited head still holds."""
         version, commit, baseline = (*row.asked.split(" "), "", "", "")[:3]
-        if row.state not in ANSWERED or not self.repo.commit(commit or "-"):
+        same = self._same_release(version, unpublished=bool(baseline) and baseline == self.compared_with)
+        if waits_for_next_release(row):
+            return self.round_over  # no answer about code: whatever changes, it waits for the next release
+        if row.state not in ANSWERED or not same or not self.repo.commit(commit or "-"):
             return False
         if needs_answer(row) and not row.answer.strip():
             return False
-        if not self._same_release(version, unpublished=bool(baseline) and baseline == self.compared_with):
-            return False
         files = self._cited(row.location, commit, end)
-        return bool(files) and files.isdisjoint(self.repo.all_changed(commit, end))
+        # Every run rewrites the changelog, so a change there says nothing about the answer.
+        return bool(files) and all(self.is_changelog(one) for one in files & self.repo.all_changed(commit, end))
+
+    def is_changelog(self, path: str) -> bool:
+        """Tell whether a file is a changelog, also under the unusual name this run noted for its own."""
+        return path == self.header.values.get("changelog", "") or _is_changelog(path)
+
+    def writes(self, path: str) -> bool:
+        """Tell whether this run writes a file itself, so that no audit has to read a change of it.
+
+        That is the changelog, the root ``DRAFT.md`` and the documents and the demo below ``releases/<version>``.
+        Everything else ships unread unless an audit covers it, whatever its name.
+        """
+        if self.is_changelog(path) or path == "DRAFT.md":
+            return True
+        top, _, rest = path.partition("/")
+        directory, _, name = rest.removesuffix(".bak").partition("/")  # a run backs up what it rewrites
+        version = self.header.values.get("version", "").removeprefix("v")
+        ours = top == "releases" and bool(version) and directory.removeprefix("v") == version
+        return ours and (name in _DEMOS or _IS_DOCUMENT.search(name) is not None)
 
     def _cited(self, location: str, *commits: str) -> set[str]:
         """Return every file a location names at one of the commits, or nothing when it cannot be trusted.
@@ -869,6 +923,45 @@ class Record:
         gone = sorted(held.difference(kept))
         if gone:
             self.findings.reopen(gone, "reaches code the earlier answer did not cover")
+
+    @property
+    def round_ended(self) -> bool:
+        """Tell whether this run had the fix round of its release.
+
+        Its triage answer ends the round. An ``audit`` that started no fix is a look at the state of the branch: it
+        leaves the round to the run that fixes or releases. Words that end the record publish the release.
+        """
+        values = self.header.values
+        if not values.get("triage") or values.get("ended"):
+            return False
+        path = self.path / "audited.txt"
+        end = path.read_text(encoding="utf-8").strip() if path.exists() else ""
+        began = (item for one in self.sets if one.plan.end == end for item in one.state.values())
+        return values.get("mode") != "audit" or any(map(_has_tree, began))
+
+    @property
+    def round_over(self) -> bool:
+        """Tell whether the release had its fix round, in this run or an earlier one."""
+        return self.header.values.get("round") == "closing" or self.round_ended
+
+    def keep_round(self) -> None:
+        """Remember beyond this run that its release had its round of finding and fixing."""
+        if self.round_ended:
+            write_text(self.path / _ROUND, self.compared_with or _NO_BASELINE)
+
+    def note_round(self) -> None:
+        """Note what this run is compared with and whether an earlier one already had the round of the release.
+
+        A release is everything since the last published one, so another version number starts no second round, and
+        publishing does.
+        """
+        self.header.set(published=_published(self))
+        path = self.path / _ROUND
+        known = path.read_text(encoding="utf-8").strip() if path.exists() else ""
+        now = self.compared_with or _NO_BASELINE
+        # Before the pin a first release may not have named the start of its range yet; the pin decides then.
+        open_ = now == _NO_BASELINE and self.header.values.get("phase") == "begun"
+        self.header.set(round="closing" if known and (known == now or open_) else "first")
 
     def to_review(self) -> list[str]:
         """Say which commits the reviewers of this run have to read.
@@ -989,6 +1082,8 @@ def begin(record: Record, notes: list[str]) -> list[str]:
         known.get(note.partition("=")[0]) == note.partition("=")[2] for note in notes
     ):
         return [f"RECORD={record.path.as_posix()}"]  # the same run again; what it landed so far stays its own
+    if record.exists():
+        record.keep_round()
     if record.exists() and not (_left(record) or record.untagged):
         # Everything it holds was released since its last run, so this run starts a new one.
         _archive(record)
@@ -1003,9 +1098,10 @@ def begin(record: Record, notes: list[str]) -> list[str]:
         record.path.mkdir(parents=True)
         write_text(record.path / ".gitignore", "*")
         for old in record.closed[-1:]:
-            # A clean run leaves nothing but its review, and that still counts.
-            if (old / _REVIEWED).exists():
-                write_text(record.path / _REVIEWED, (old / _REVIEWED).read_text(encoding="utf-8").strip())
+            # A clean run leaves nothing but its review and its fix round, and those still count.
+            for name in (_REVIEWED, _ROUND):
+                if (old / name).exists():
+                    write_text(record.path / name, (old / name).read_text(encoding="utf-8").strip())
         record.findings.store()
     record.header.values = {}
     record.header.note(note for note in notes if not note.startswith("mode="))
@@ -1015,6 +1111,7 @@ def begin(record: Record, notes: list[str]) -> list[str]:
         owner.save()
     where = Path(os.path.abspath(record.repo.root)).as_posix()
     record.header.set(mode=modes[0], phase="begun", began_at=record.repo.release, checkout=where)
+    record.note_round()
     return [f"RECORD={record.path.as_posix()}"]
 
 
@@ -1069,7 +1166,8 @@ def pin(record: Record, end: str, notes: list[str], earlier: Path | None) -> lis
     # The step noted before the pin is over; the list is named until the run notes that it was read.
     record.header.set(next_step="", other_list=str(earlier) if other else "")
     record.header.note([_fixed_range(repo, note) for note in notes])
-    record.header.set(published=_published(record))
+    # After the notes: a round and an answer hold only for the release this run names.
+    record.note_round()
     for owner in record.sets:
         # After the notes as well: a run may name its baseline only here.
         owner.state = {
@@ -1077,9 +1175,8 @@ def pin(record: Record, end: str, notes: list[str], earlier: Path | None) -> lis
             for slug, item in owner.state.items()
         }
         owner.save()
-    # After the notes: an answer holds only for the version this run names.
     answered = record.still_answered(end)
-    record.findings.new_run(answered)
+    record.findings.new_run(answered, first=not record.round_over)
     record.findings.store()
     if phase == "pinned":
         # A second pin of one run: what the user answered in between is no answer of an earlier run.
@@ -1095,13 +1192,17 @@ def _published(record: Record) -> str:
         text = Path(name).read_text(encoding="utf-8").strip() if name else ""
     except (OSError, ValueError):
         text = ""
-    return record.repo.commit(text) if text else ""
+    # The file can be a temporary one that is gone when the run goes on days later.
+    return (record.repo.commit(text) if text else "") or record.header.values.get("published", "")
 
 
 def _rerun_lines(record: Record) -> list[str]:
-    """Say what an earlier run already settled: commits it read, answers that hold, files the user decides about."""
-    held = [f"ANSWERED={one}\t{record.findings.rows[one].state}" for one in record.held_answers()]
-    return [*record.to_review(), *held, *record.to_settle()]
+    """Say what is settled already: the fix round, commits that were read, findings that wait for the next release,
+    answers that hold, files the user decides about."""
+    closing = ["ROUND=closing"] if record.header.values.get("round") == "closing" else []
+    late = [row.id for row in record.findings.sorted() if waits_for_next_release(row)]
+    held = [f"ANSWERED={one}\t{record.findings.rows[one].state}" for one in record.held_answers() if one not in late]
+    return [*closing, *record.to_review(), *held, *(f"LATE={one}" for one in late), *record.to_settle()]
 
 
 def reviewed(record: Record) -> list[str]:
@@ -1395,6 +1496,8 @@ def verify(record: Record, slug: str, commit: str) -> list[str]:
     problems, left = _work_problems(record.repo, item, item.entry, commit)
     if problems:
         raise FixPlanError(*(f"package {slug}: {problem}" for problem in problems))
+    if record.repo.commit(f"{record.refs}_{slug}") == commit:
+        raise FixPlanError(f"package {slug}: {commit} still holds the fix for a dropped finding; commit it without")
     # A private ref keeps the commit when the user deletes the branch after a merge.
     record.repo.git("update-ref", f"{record.refs}{slug}", commit)
     item.owner.state[slug] = replace(item.entry, tip=commit)
@@ -1413,7 +1516,8 @@ def drop(record: Record, slug: str, names: list[str], reason: str) -> list[str]:
 
     Returns:
         One ``OPEN=`` line per finding that is open again; one that was resolved meanwhile stays resolved. Branch and
-        worktree stay on disk.
+        worktree stay on disk. A package that keeps other findings needs a new commit without that fix, unless it is on
+        the release branch already.
     """
     item = record.item(slug)
     if item.entry and item.entry.landed:
@@ -1429,6 +1533,11 @@ def drop(record: Record, slug: str, names: list[str], reason: str) -> list[str]:
     for package in data["packages"]:
         package["findings"] = [one for one in package["findings"] if one not in gone]
     data["packages"] = [package for package in data["packages"] if package["findings"]]
+    if item.entry and item.entry.tip and gone < set(item.package.findings) and not _holds(record.repo, item.entry):
+        # The checked commit still holds the change for the dropped finding: it never lands and is never accepted again.
+        record.repo.git("update-ref", f"{record.refs}_{slug}", item.entry.tip)
+        item.owner.state[slug] = replace(item.entry, tip="")
+        item.owner.save()
     again = sorted(one for one in gone if record.findings.rows[one].state != "resolved")
     record.findings.reopen(again, reason)
     write_text(path, json.dumps(data, indent=2, ensure_ascii=False))
@@ -1638,7 +1747,7 @@ def _merged_step(repo: Repo, plan: Plan, entry: Started, pull: Position) -> Posi
         if entry.tip in _commits(pull.pull):
             return Position("brought", f"{text}, which is on the release branch", merge=pull.merge)
         text += ", which is on the release branch, but the verified commit was never part of it"
-        return Position("changed", text, merge=pull.merge)
+        return Position("brought", text, merge=pull.merge)
     if not _as_checked(repo, plan, entry, pull):
         added = [str(one.get("path")) for one in pull.pull.get("files") or [] if str(one.get("path")) not in own]
         names = _listed([*repo.differing(entry.tip, pull.merge, own), *added])
@@ -1691,7 +1800,7 @@ _NEXT = {
     "blocked": ("ask", "leave", "leave", "ask", "leave"),
     "ready": ("run", "leave", "leave", "run", "leave"),
     "changed": ("ask", "leave", "leave", "ask", "leave"),
-    "brought": ("here", "here", "leave", "ask", "leave"),
+    "brought": ("here", "here", "leave", "prove", "leave"),
     "present": ("leave", "leave", "leave", "prove", "leave"),
     "refused": ("drop", "drop", "drop", "drop", "leave"),
     "landed": ("done", "done", "done", "done", "done"),
@@ -1724,7 +1833,7 @@ def _next_step(record: Record, item: Item, position: Position, phase: Phase, bri
     if entry and entry.answer == "later" and phase is not Phase.OVER:
         return "leave", f"decided for this run: {entry.words}"
     solved = all(record.findings.rows[one].state == "resolved" for one in item.package.findings)
-    if solved and phase is not Phase.OVER and position.state not in ("present", "landed"):
+    if solved and phase is not Phase.OVER and position.state not in ("present", "landed", "brought"):
         return "drop", "its findings are resolved without it"
     pinned = int(record.header.values.get("pinned_at", "0"))
     if position.state == "in-work" and entry and (step == "ask" or (step == "fix" and entry.since < pinned)):
@@ -1824,7 +1933,7 @@ def show(record: Record, phase: Phase, *, offline: bool) -> list[str]:
     out = {one: item.package.slug for item in record.items() for one in item.package.findings}
     for row in record.findings.sorted():
         cells = (row.id, row.kind, row.severity, row.state, out.get(row.id, "-"), row.issue, row.location)
-        cells += ("private" if row.private else "-",)
+        cells += (",".join(mark for mark in ("private", "gate") if getattr(row, mark)) or "-",)
         lines.append("FINDING=" + "\t".join(map(_shown, cells)))
     steps = []
     for owner in record.sets:
@@ -1897,8 +2006,9 @@ def _before_report(record: Record) -> list[str]:
 def landed(record: Record) -> list[str]:
     """Report at the release gate which fixes the release branch holds and what else reached it since the audited end.
 
-    There is one proof per run. When the branch moves after it, the audit, the gates and the release documents describe
-    an older head, so a repeated call only adds that another ``prepare`` is needed.
+    There is one proof per run. When the branch content moves after it, the audit, the gates and the release documents
+    describe an older head, so a repeated call only adds that another ``prepare`` is needed. Release files are left
+    out: the run that writes them checks them itself.
 
     Args:
         record: Record whose run has pinned its head.
@@ -1943,14 +2053,20 @@ def _after_proof(record: Record) -> list[str]:
         return lines
     kept = [line for line in lines if not line.startswith(("RERUN=", "HEAD_SHA="))]
     grown = repo.ancestor(old, repo.release)
-    new = [f"UNAUDITED={_shown(name)}" for name in repo.changed(old, repo.release)] if repo.commit(old) else []
+    new = [f"UNAUDITED={_shown(name)}" for name in _needs_audit(record, old)] if repo.commit(old) else []
+    rerun = [line for line in lines if line.startswith("RERUN=")]
+    if new or not grown:
+        text = "the release branch moved after its landing was proved"
+        rerun = [f"RERUN={text}{'' if grown else ', and its history was rewritten'}"]
     new += _since(repo, old) if grown else []
-    rerun = "the release branch moved after its landing was proved" + (
-        "" if grown else ", and its history was rewritten"
-    )
-    lines = [*dict.fromkeys([*kept, *new]), f"RERUN={rerun}", f"HEAD_SHA={repo.release}"]
+    lines = [*dict.fromkeys([*kept, *new]), *rerun, f"HEAD_SHA={repo.release}"]
     write_text(path, "\n".join(lines))
     return lines
+
+
+def _needs_audit(record: Record, old: str) -> list[str]:
+    """Return what the release branch changed since a head, without the release files that the run writes itself."""
+    return [path for path in record.repo.changed(old, record.repo.release) if not record.writes(path)]
 
 
 def _landing_report(record: Record) -> list[str]:
@@ -1963,7 +2079,7 @@ def _landing_report(record: Record) -> list[str]:
         report, files = _landing(record, item, end)
         lines += report
         verified |= files
-    paths = [_shown(path) for path in repo.changed(end, repo.release) if path not in verified]
+    paths = [_shown(path) for path in _needs_audit(record, end) if path not in verified]
     lines += [f"UNAUDITED={path}" for path in paths] + _since(repo, end)
     if paths:
         lines.append("RERUN=the release branch holds content that this audit did not cover")
@@ -2074,12 +2190,20 @@ def close(record: Record, words: str) -> list[str]:
         FixPlanError: The branch moved after the landing was proved, so that proof no longer describes it.
     """
     if not record.exists():
+        if words and record.closed:
+            (record.closed[-1] / _ROUND).unlink(missing_ok=True)  # put away before the user said that it is published
         return ["RECORD=none"]
     path = record.path / _LANDING
     rows = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
     if record.header.values.get("phase") == "proved" and _proved_head(record) != record.repo.release:
         raise FixPlanError(f"{record.repo.branch} moved after its landing was proved; run landed again")
     record.header.set(phase="closed", next_step="done", **({"ended": " ".join(words.split())} if words else {}))
+    record.keep_round()
+    if words:
+        # Published without a tag: the next run starts a new release and asks again about what was put off for it.
+        (record.path / _ROUND).unlink(missing_ok=True)
+        record.findings.new_run(first=True)
+        record.findings.store()
     left = _left(record)
     left += [
         f"another prepare has to audit the branch: {row.removeprefix('RERUN=')}"
@@ -2123,13 +2247,14 @@ def _report(args: argparse.Namespace) -> list[str]:
         return [f"RUN={key}\t{value}" for key, value in record.header.values.items()]
     rows = read_json(args.findings, list)
     known = dict(record.findings.rows)
-    ids = record.findings.save(rows, record.judged(), record.asked)
+    ids = record.findings.save(rows, record.judged(), record.asked, late=record.round_over)
     given = [one for one, row in zip(ids, rows) if "state" in row]
     record.forget_answers(
         one for one in given if one not in known or not repeats_answer(known[one], record.findings.rows[one])
     )
     record.end_outgrown_answers(one for one, row in zip(ids, rows) if "location" in row)
-    return [f"ID={one}\t{_shown(record.findings.rows[one].issue)}" for one in ids]
+    later = [f"LATE={one}" for one in ids if waits_for_next_release(record.findings.rows[one])]
+    return [*(f"ID={one}\t{_shown(record.findings.rows[one].issue)}" for one in ids), *later]
 
 
 def _parser() -> argparse.ArgumentParser:
