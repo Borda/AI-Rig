@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.63.0
+
+- Queue PR reviews and isolated remediations with `--batch N`. The initial limit is two active jobs. Resume interrupted work with `--resume-batch` and prepare local inline review drafts against refreshed discussion with `--reply`.
+- Use `--resolve-all` to select eligible findings and `--commit` to choose their grouping. Unattended remediation defaults to verified topic commits. With `--approve-push`, each eligible PR waits for its own approval after local work finishes. A stale offer can wait while other PRs proceed.
+
 ## 0.62.1
 
 - The release skill blocks only on problems the release causes, each with its proof: a regression from the last release, new behaviour that fails in its documented use, an added security exposure or a defect in the release state. Every other finding is recorded as pre-existing, one of unproven origin included and marked `unverified`. Findings of low severity no longer need a fix or a waiver.

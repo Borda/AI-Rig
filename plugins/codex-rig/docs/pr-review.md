@@ -6,6 +6,27 @@ The review-to-remediation flow for a pull request: sequence, handoffs and final 
 
 ## 🗺️ PR review-to-remediation
 
+### Queue several PRs
+
+Give one skill a list of PRs from the same configured repository. Put the numbers or canonical PR URLs first and the flags after them.
+
+```text
+$codex-rig:code-review 31 32 44 --reply --batch 2 --unattended
+$codex-rig:code-remediate 31 32 44 +review --worktree --resolve-all --batch 2 --unattended --approve-push
+$codex-rig:code-remediate 31 +review --worktree --resolve-all --commit by-topic
+$codex-rig:code-remediate --resume-batch <batch-id>
+```
+
+- `--batch N` limits active PRs. The initial pilot runs up to two, with fewer when the host must reserve reviewer capacity or cannot isolate workers. Duplicate targets run once. A freed slot goes to the next independent PR. Shared head branches and stacked PRs can wait for an earlier push.
+- `--unattended` parks jobs that need a choice and continues independent work. The host can still require an immediate approval. Resume with the same skill and the returned batch ID in the original checkout. Leave targets and flags off the resume request.
+- `--prior-review resume|fresh|ask` chooses how to handle a matching standalone review. Unattended runs reuse valid evidence and refresh stale inputs. A joined review stays with its remediation and never drafts a reply.
+- Standalone `--reply` prepares a local review draft. A finding with one verified changed line gets an inline comment. Other findings go in the body. Review the draft yourself before posting. Codex does not send new GitHub reviews.
+- Batched and unattended remediation require `--worktree`. `--resolve-all` selects eligible findings and suggestions in one pass. Without it, scope can still require a decision.
+- `--commit` accepts `all-at-once`, `by-topic`, `per-finding`, `ask` or `leave-unstaged`. Unattended runs group verified fixes by topic within each PR. Separate commits require independent files and changes. Missing authority or incomplete verification keeps finding edits local.
+- `--approve-push` queues a separate approval for each eligible worktree tip once local jobs drain. It conflicts with `ask` and `leave-unstaged`. Each push still needs your approval for the exact commit and destination plus one-time runtime approval. Unattended runs without this flag finish locally.
+
+The [queue protocol](../shared/pr-queue.md) describes the saved checkpoints and recovery steps. The ordinary single-PR defaults below apply outside these options.
+
 ### Code Review
 
 | At a glance |  |

@@ -9,6 +9,8 @@ description: Review local diffs and PRs with specialists and JSON artifacts, or 
 
 # Code Review
 
+For PR lists, `--batch N`, `--resume-batch ID`, `--unattended`, `--prior-review` or `--reply`, first apply the [PR queue](../../shared/pr-queue.md). Use one ordinary review per distinct PR. Only standalone PR review may produce a local COMMENT draft. Never post it. Inside a dispatched job use the normalized options directly without recursively starting a queue.
+
 Report evidenced findings, coverage, checks, source judgment, and verification readiness. Review is read-only except run artifacts and isolated review worktrees; never write to GitHub, edit source, install into the project, or claim an instruction-bounded reviewer has an enforced sandbox. A standalone review ends with its own findings and checks. It never starts remediation, selects fixes or solicits an implementation decision. Only a review requested by a `code-remediate +review` caller returns its validated result to that existing parent. A review alone does not authorize Challenge Resolve or a review-and-fix loop. Enter the separate iterative workflow only when the user explicitly requests it. Do not propose or ask approval for an unsolicited loop. Existing explicit approval for the same scope remains valid; do not ask again. Only an explicitly requested loop applies `../../shared/adversarial-loop.md`. Before asking, read [User Questions](../../shared/codex-user-questions.md).
 
 Apply the shared [Proportional Execution](../../shared/native-skill-contract.md#proportional-execution) policy when choosing direct analysis or a detailed workflow; this review's source, coverage, artifact, and completion gates still govern a selected detailed route.

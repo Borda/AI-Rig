@@ -419,6 +419,13 @@ python -I "$PLUGIN_ROOT/bin/release_fix_plan.py" targets --end "$END_SHA" --bran
 
 A `fix only` finding is offered neither `Next release` nor `State the limit`. A free-text answer counts for the IDs it names.
 
+**Propose groups** — after **Settle first**, before the main call, only when a resolve option or a settle answer selects something. The user picks a route by these groups, and **Start** builds from them.
+
+- Group every finding `Resolve all` would fix, plus those a settle answer selected. Leave out what no package takes: `your action`, `breaking: prepare asks`, a finding fixed only in a file a `prepare` step writes, one whose file an outstanding fix owns.
+- Same root cause, same files or an import between them → same group. No file in two groups; at most 4. One slug per group, none that a `PACKAGE=` or `DROPPED=` line uses. Unpatched vulnerability (a `private` finding): own group where files allow, slug = its ID in lower case (`r3`), shown as ID and severity only.
+- `Resolve release scope` = the same groups without the pre-existing findings; an empty group is gone. Name a class in words: an ID keeps its letter when its class changes.
+- Write `proposal.json` in the printed `RECORD=` directory with the Write tool (`Read` it first when an earlier run left one), so the split survives a compaction while the question waits: `{"groups": [{"slug": "loader-errors", "findings": ["R1", "R4"], "files": ["src/loader.py"]}]}`.
+
 Print the `table` output of the listed findings once as the last text before the main call. Then one `AskUserQuestion` call with up to three questions; a settle answer that resolves something makes questions 2 and 3 due even with nothing left for question 1:
 
 1. Header `release-triage`. Question text, one short line each: open count by severity per class; `→ <findings table path>`; the listed IDs with their marks; a few words on each `critical` one; what no fix closes and who does; what `CHECKOUT=refused` needs cleared; last what to do with them. Options, leaving out a resolve option that would select nothing or the same IDs as the other, and both without a record. Only `Record only` left → no question 1: record and say so in the reply. Findings of the `release-settle` question above are never part of a resolve option. Options:
@@ -431,13 +438,19 @@ Print the `table` output of the listed findings once as the last text before the
    | `Resolve all` | both | the same for both classes |
    | `Stop` | `prepare` | the BLOCKED stop: no fix started, no release file written; fixes landed before this audit stay on the branch, and the reply names them; resolve, then rerun |
 
-   Both resolve descriptions say that this commits on separate fix branches now and lands the checked fixes on the release branch later, by cherry-pick or merge (`modes/resolve-findings.md` **Land**): at the Fix join of this `prepare`, or with the next `prepare` after an audit on its own.
+   Both resolve descriptions name the IDs they fix, and say that this commits on separate fix branches now and lands the checked fixes on the release branch later, by cherry-pick or merge (`modes/resolve-findings.md` **Land**): at the Fix join of this `prepare`, or with the next `prepare` after an audit on its own.
 
-2. Header `release-fix-route`, "Where should fixes land, if you resolve any?" Ask it only beside a resolve option or after a settle answer that resolves something, and with a printed `TARGET`; otherwise the route is in place and the resolve descriptions say so. Ignore its answer unless something is to be resolved. Options:
+2. Header `release-fix-route`. Ask it only beside a resolve option or after a settle answer that resolves something, and with a printed `TARGET`; otherwise the route is in place and the resolve descriptions say so. Ignore its answer unless something is to be resolved. Question text, at most 6 lines, every finding by ID with a few words, never by a nickname alone; over the question cap → keep every ID, cut words:
 
-   - `In place` — `prepare` adds the fix commits to the release branch.
-   - `One PR` — one branch from the release's fork point, without release preparation; you approve the push and the PR, and merge it.
-   - `Focused PRs` — the same, split by scope into at most 4 PRs.
+   - Scope line, in this order, an empty part left out: IDs a settle answer already selected (fixed in any case); IDs `Resolve release scope` fixes; IDs only `Resolve all` adds.
+   - Two or more groups → one line each, `PR <n> <slug>: <ID> <few words>, …`, a pre-existing one marked `(Resolve all only)` unless a settle answer selected it. One group → no group line, the scope line carries the words.
+   - Last line: "Where should these fixes land?"; no settle answer selected anything → "Where should fixes land, if you resolve any?".
+
+   Options:
+
+   - `In place` — `prepare` adds the fix commits, one per listed group, to the release branch; no pull request.
+   - `One PR` — all of them on one branch from the release's fork point, without release preparation; you approve the push and the PR, and merge it.
+   - `Focused PRs` — the same, one PR per listed group; its description gives the number of PRs, and the number without the `Resolve all` additions when that differs. Left out with fewer than two groups.
 
    A single `TARGET` line → both PR options name that branch, and the `MORE=` names a typed answer can choose instead. It is the release branch itself → they also say: merging back can bring other commits that branch gained, which this audit did not cover.
 
@@ -447,6 +460,7 @@ Read the answers:
 
 - A free-text answer waives (`prepare` only) or selects only the IDs it names; no answer names none. Every other listed finding stays open and unanswered, except a pre-existing one after an answer that leaves it out: deferred.
 - Resolve chosen → a route or, for a PR route, a target that was asked and left unanswered is asked once more; still none → start no fix, the selected findings are unanswered. A question that was not asked is never repeated: its default above holds.
+- A typed route answer may regroup IDs: apply the split to the route it names (none named → the route is unanswered) and write it to `proposal.json`. IDs whose split breaks **Propose groups** keep their shown group; say why in the next reply.
 - A free-text target counts when `git ls-remote --exit-code --heads '<REMOTE>' 'refs/heads/<branch>'` exits 0; otherwise it is unanswered.
 - `prepare`: a `critical` release-scope finding left neither waived, selected nor answered `Next release`, other than a required gate failure → the **Release-scope stop question** (`modes/prepare.md` Phase 1) before any write.
 

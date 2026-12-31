@@ -2502,3 +2502,25 @@ def test_explicit_push_refuses_integrity_failure(failed_test_delivery, failure) 
     path.write_bytes(json.dumps(gates).encode())
     with pytest.raises(ValueError, match="publication-promoted-delivery-required"):
         PUBLICATION.requested_delivery(request, offer)
+
+
+def test_verified_only_blocks_failed_quality_offer(failed_test_delivery: tuple[Path, dict[str, str], Path]) -> None:
+    """Strict commit intent cannot inherit the optional incomplete-check publication exception."""
+    request, offer, _ = failed_test_delivery
+    assert PUBLICATION.requested_delivery(request, offer)["head"] == offer["source_oid"]
+    (request.parent / "verified-only.json").write_bytes(b'{"schema_version":1}')
+    with pytest.raises(ValueError, match="publication-verified-delivery-required"):
+        PUBLICATION.requested_delivery(request, offer)
+
+
+def test_verified_delivery_requires_all_selected_closed(tmp_path: Path) -> None:
+    """A positive status alone cannot override missing or open selection evidence."""
+    _open_attempt(tmp_path, _placeholder_offer(tmp_path))
+    result = json.loads((tmp_path / "result.candidate.json").read_bytes())
+    result.update(checks_failed=[], findings={"critical": 0})
+    result["metadata"]["unresolved_summary"] = dict(selected_items_unresolved=0)
+    assert not PUBLICATION.verified_delivery(tmp_path, result)
+    result["metadata"]["unresolved_summary"].update(selected_items_total=1, selected_items_resolved=1)
+    assert PUBLICATION.verified_delivery(tmp_path, result)
+    result["metadata"]["unresolved_summary"].update(selected_items_unresolved=1)
+    assert not PUBLICATION.verified_delivery(tmp_path, result)

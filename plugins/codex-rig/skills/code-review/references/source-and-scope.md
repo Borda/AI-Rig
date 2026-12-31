@@ -24,6 +24,8 @@ When a requested existing report fails lookup, validation or its next consumer (
 
 ### Previous review run lookup
 
+For a [PR queue](../../../shared/pr-queue.md) worker apply its recorded prior-review choice to the matching standalone run before opening a question. Resume only valid evidence and refresh changed inputs through the owning workflow. Keep ordinary interactive entry when no choice applies.
+
 For a new invocation, resolve identity for all PR input forms before prior-report lookup or run allocation:
 
 1. A canonical PR URL supplies the lookup identity directly.

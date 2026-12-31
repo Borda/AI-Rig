@@ -13,10 +13,10 @@
       "success": "iteration ledger, weighted-score decision, independent coverage evidence, and a self-contained reply topic are present"
     },
     {
-      "goal": "Catch blocking findings in working tree changes",
+      "goal": "Catch blocking findings in working tree changes and route standalone PR lists",
       "id": "code-review-001",
       "skill": "code-review",
-      "success": "severity mapping, blocking-default judgment, gate result, and findings/action table are present for every completed non-accept-as-is PR decision; after successful T0 an evidence-backed proposal-level close may skip detailed review with one valid code, two sources, counterevidence, verified-head binding, and no remote mutation; inconclusive close evidence falls through to T1/T2; a core T0 failure instead reports review unavailable without a recommendation or table"
+      "success": "severity mapping, blocking-default judgment, gate result, and findings/action table are present for every completed non-accept-as-is PR decision; after successful T0 an evidence-backed proposal-level close may skip detailed review with one valid code, two sources, counterevidence, verified-head binding, and no remote mutation; queued PRs retain separate validated reports, resume only current evidence, and keep requested inline feedback local. Inconclusive close evidence falls through to T1/T2; a core T0 failure instead reports review unavailable without a recommendation or table"
     },
     {
       "goal": "Implement minimal change and verify checks",
@@ -34,7 +34,7 @@
       "goal": "Apply findings and report unresolved items",
       "id": "code-remediate-001",
       "skill": "code-remediate",
-      "success": "unresolved handling and gate status are present; independent selected writes default to plan-bound parallel execution, exact shared files reconcile at collection, and safe parent or sequential continuation records its actual mode and reason without an unnecessary approval question"
+      "success": "unresolved handling and gate status are present; independent selected writes default to plan-bound parallel execution, exact shared files reconcile at collection, and safe parent or sequential continuation records its actual mode and reason without an unnecessary approval question. Queued remediation keeps joined reviews in each worker, parks busy branches, uses patches before verified commits and obtains separate push decisions in input order"
     },
     {
       "goal": "Detect configuration/workflow drift",

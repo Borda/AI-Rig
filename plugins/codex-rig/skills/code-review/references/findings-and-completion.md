@@ -285,9 +285,11 @@ Update calibration when review routing, severity discipline, decision vocabulary
 
 ## Output Contract
 
+For a [PR queue](../../../shared/pr-queue.md) retain the full validated output through [queue delivery](../../../shared/final-handoff-contract.md#queue-delivery). Only standalone `--reply` jobs create a local inline draft from the assessed findings. A draft grants no posting authority.
+
 Complete step 12 before final output. Follow `../../../shared/final-handoff-contract.md` with branch `assessed`, `unavailable`, or `closed` exactly as review result requires. Terminal `unavailable` and `closed` branches forbid assessed machine tables. All new terminal close handoffs use presentation 17 and show the recommendation in the results table. Unavailable reviews retain the display-only status table. A current schema-3 report keeps the branch matching its review status even when the caller requests a particular delivery format. Historical schema-2 `caller-contract` reports remain readable.
 
-Only after the completion checkpoint succeeds, emit `final.md` verbatim through that command's successful stdout for standalone review. Only a review nested under an explicit Code Remediate `+review` invocation follows [Nested review delivery](../../../shared/final-handoff-contract.md#nested-review-delivery) and returns to its waiting caller instead.
+Only after the completion checkpoint succeeds, emit `final.md` verbatim through that command's successful stdout for standalone review outside a queue. Queue delivery takes precedence for a dispatched job. Only a review nested under an explicit Code Remediate `+review` invocation follows [Nested review delivery](../../../shared/final-handoff-contract.md#nested-review-delivery) and returns to its waiting caller instead.
 
 Use `../../../shared/quality-gates.md`.
 

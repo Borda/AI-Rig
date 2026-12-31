@@ -1,5 +1,7 @@
 ### 11: Write And Validate Result Artifact
 
+In a [queue job](../../../shared/pr-queue.md#join-decisions-and-delivery), check the bound commit intent before steps 11 and 12. Verified-only deliveries exclude every incomplete snapshot and early commit exception below. Retain the queue's separate approval timing even when publication would otherwise be an immediate final step.
+
 For terminal remediation finalization, before rendering the handoff, record `final-handoff.json.commit_disposition` with exactly `status`, `reason`, and `evidence` as defined in `../../../shared/final-handoff-contract.md`. This checkpoint applies to successful, partial, blocked, resumed, and no-change runs reaching terminal remediation finalization; the interim report-discussion checkpoint remains paused before source preparation. A summary must never silently omit the commit decision.
 
 Include the observed local branch and absolute checkout path in the disposition reason, following `../../../shared/final-handoff-code-remediate.md`. The finalizer derives a clickable source-checkout artifact from the active branch receipt; it does not infer current Git status or remote publication. If the invoking checkout differs, name its path, branch and separately inspected staged/unstaged/untracked state so a clean remediation worktree cannot be mistaken for a clean invoking checkout.

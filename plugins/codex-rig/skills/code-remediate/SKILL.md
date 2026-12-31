@@ -11,6 +11,8 @@ description: Collect and resolve selected findings in one pass, then verify; bar
 
 # Code Remediate
 
+For PR lists, `--batch N`, `--resume-batch ID`, `--unattended`, `--resolve-all`, `--commit`, `--prior-review` or `--approve-push`, first apply the [PR queue](../../shared/pr-queue.md). A dispatched job consumes its normalized options without recursively starting a queue. Its verified-only, question and delivery rules take precedence over ordinary snapshot and immediate-offer timing below. Queuing a push never grants consent or selects the explicit incomplete-check path. A bare PR retains online-only intake.
+
 Apply the shared [Proportional Execution](../../shared/native-skill-contract.md#proportional-execution) policy to bounded analysis or implementation delegated within this workflow; specialized source selection, protected-state, lifecycle, and verification gates remain authoritative.
 
 Code Remediate is a single pass: collect findings, resolve the selected work, obtain one bounded independent challenge of any implemented change, verify, and report. No convergence score, loop ledger, or score-based stop applies to ordinary remediation. Single pass limits workflow expansion, not necessary debugging, regression repair, or rerunning a failed configured check within the authorized scope. A challenge that cannot run (route unavailable, bridge or provider call denied by approval review, or user declines) never blocks completion, opens a question, or adds an unresolved row or incomplete status: remediation completes when its selected findings are closed and gates pass, with `implementation challenge not run: <reason>` under limitations and the `implementation-challenge-not-run` confidence gap. Never claim independent coverage that did not happen.

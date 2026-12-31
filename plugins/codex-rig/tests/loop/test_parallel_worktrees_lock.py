@@ -1556,6 +1556,16 @@ class TestGroupedCodeRemediate:
         with pytest.raises(lifecycle.PilotError, match=error):
             _prepare_remediation(lifecycle, tmp_path, plan_path, approval_path)
 
+    def test_verified_only_requires_patch_workers(
+        self, lifecycle: ModuleType, tmp_path: Path, repository_templates: RepositoryTemplates
+    ) -> None:
+        """Prevent finding commits before consolidated verification even for disjoint topics."""
+        plan_path, approval_path, repository = _approved_code_remediate_plan(tmp_path, repository_templates)
+        _use_grouped_plan(plan_path, approval_path, repository)
+        (plan_path.parent / "verified-only.json").write_text("{}", encoding="utf-8")
+        with pytest.raises(lifecycle.PilotError, match="verified-only-requires-patches"):
+            _prepare_remediation(lifecycle, tmp_path, plan_path, approval_path)
+
     def test_grouped_plan_cannot_override_leave_unstaged(
         self, lifecycle: ModuleType, tmp_path: Path, repository_templates: RepositoryTemplates
     ) -> None:

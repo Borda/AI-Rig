@@ -74,6 +74,7 @@ from create_run import PR_URL_PATTERN  # noqa: E402
 SLOT_NAME = "codex-review-slot"
 TARGETS = "codex-review-targets"
 WRITERS = "codex-review-writers"
+DESTINATIONS = "codex-remediation-destinations"
 OWNER_PATTERN = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}")
 
 
@@ -107,9 +108,22 @@ def _target_slot(common: Path, target: str) -> Path:
     return common / TARGETS / hashlib.sha256(target.lower().encode("ascii")).hexdigest() / SLOT_NAME
 
 
+def destination_slot(checkout: Path, repository: str, branch: str) -> Path:
+    """Reserve a remote branch across PRs without keeping an ordinary checkout claim alive."""
+    return _destination_slot(_checkout_slot(checkout).parent, repository, branch)
+
+
+def _destination_slot(common: Path, repository: str, branch: str) -> Path:
+    """Locate a branch reservation using the already verified Git common directory."""
+    if not re.fullmatch(r"[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+", repository) or not branch or not branch.isprintable():
+        raise ValueError("invalid destination")
+    key = repository.lower() + ":refs/heads/" + branch
+    return common / DESTINATIONS / hashlib.sha256(key.encode()).hexdigest() / SLOT_NAME
+
+
 def _common(slot: Path) -> Path:
     """Find the common directory for either a retained scoped or repository-wide locator."""
-    if slot.parent.parent.name in {TARGETS, WRITERS}:
+    if slot.parent.parent.name in {TARGETS, WRITERS, DESTINATIONS}:
         if not re.fullmatch(r"[0-9a-f]{64}", slot.parent.name):
             raise ValueError("invalid scoped slot locator")
         return slot.parents[2]
@@ -294,6 +308,9 @@ def _schedule(
                     state, holder = _observe(peer / SLOT_NAME)
                     if state != "free":
                         return state, holder
+            elif slot.parent.parent.name == DESTINATIONS:
+                # Durable delivery reservations must survive exclusive checkout transitions.
+                slot.parent.mkdir(parents=True, exist_ok=True)
             else:
                 if slot.parent.parent.name == TARGETS:
                     state, holder = _observe(common / SLOT_NAME)
@@ -335,6 +352,7 @@ def main() -> int:
     for command in (acquire, status_parser):
         scope = command.add_mutually_exclusive_group()
         scope.add_argument("--target", help="Canonical URL for an ordinary PR claim.")
+        scope.add_argument("--destination", nargs=2, metavar=("OWNER/REPO", "BRANCH"), help="Reserve a PR head.")
         scope.add_argument("--local", action="store_true", help="Claim ordinary local review of this checkout.")
         scope.add_argument("--writer", action="store_true", help="Serialize in-place writers to this checkout.")
     status = status_parser.add_mutually_exclusive_group(required=True)
@@ -350,9 +368,11 @@ def main() -> int:
             raise ValueError("invalid owner ID")
         if not 0 <= wait <= 60:
             raise ValueError("wait must be between 0 and 60 seconds")
-        if slot is None:
+        if slot is None and getattr(args, "destination", None):
+            slot = destination_slot(args.checkout, *args.destination)
+        elif slot is None:
             slot = _checkout_slot(args.checkout, args.target, writer=args.writer, local=args.local)
-        elif any(getattr(args, flag, None) for flag in ("target", "writer", "local")):
+        elif any(getattr(args, flag, None) for flag in ("target", "writer", "local", "destination")):
             raise ValueError("scope is already bound to the retained locator")
         deadline = time.monotonic() + wait
         previous = None

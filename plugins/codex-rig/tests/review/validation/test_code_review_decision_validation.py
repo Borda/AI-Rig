@@ -477,6 +477,9 @@ class TestReviewerAssessments:
 
         The rejection message lists the expected labels (with substitute disclosure) and the optional main reviewer.
         """
+        # Both outputs must resolve inside this run even if an ancestor contains a same-named report.
+        _write_assessment(tmp_path / "ci.md", 3, "CI coverage is incomplete.")
+        _write_assessment(tmp_path / "qa.md", 3, "Regression coverage is incomplete.")
         passes = {
             "cicd-steward": _pass("cicd-steward", output="ci.md"),
             "qa-specialist": _pass(mode="substituted"),

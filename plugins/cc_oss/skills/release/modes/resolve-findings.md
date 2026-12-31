@@ -44,9 +44,10 @@ Commands, quoting, `save`, `note` and `show`: `SKILL.md` §Release record. Only 
 
 1. `add` prints `SET=`. Exit 1 → **Start failed**.
 
-2. Build packages from the selected IDs:
+2. Build packages from `proposal.json` in the `RECORD=` directory, the groups the user saw (`modes/audit.md` Triage, **Propose groups**, which holds the grouping rule):
 
-   - Same root cause, same files or an import between them → same package. No file in two packages. At most 4; `one-pr` has exactly one. No slug that a `PACKAGE=` or `DROPPED=` line already uses.
+   - Keep its groups and slugs; drop unselected IDs and emptied groups. `one-pr` has exactly one package: merge what is left under a slug naming what they have in common. A selected ID in no group → the group the rule puts it in, or a new one; at most 4. No file → group the selected IDs by the rule. No slug that a `PACKAGE=` or `DROPPED=` line already uses.
+   - A `focused-prs` package that has to differ from the shown group → name the difference and its reason in the next reply; no question.
    - `files` = every path the fix may touch, new test files included; never a version line of a manifest a package owns for another reason (a dependency pin).
    - Two kinds of findings need this run's answer `Revert the change` or `One more fix` to a `release-settle` question that names them (`modes/audit.md` Triage, **Settle first**): one whose fix needs a path a `SETTLE=` line names, whatever file it cites, and one caused by a fix of this release, a `low` one included. An answer about another finding never counts, not even for the same path. Not asked yet → ask now, before `plan.json`; any other answer, or none → the finding stays out of `selected`, and no package touches that path for it.
    - `title`: no `'`, backtick or `$`.

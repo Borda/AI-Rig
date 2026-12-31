@@ -2630,6 +2630,7 @@ def _finalize(arguments: argparse.Namespace, notes_rollback: ExitStack) -> dict[
             arguments.skill == "code-remediate"
             and arguments.promote
             and not arguments.no_publication_offer
+            and not worktree_publication.verified_only(run)
             and payload["metadata"].get("mode") == "pr"
             and worktree_publication._failed_quality_result_candidate(payload)
         ):

@@ -413,10 +413,36 @@ def handoff_destination(original: Path, artifacts: list[dict], *, verify_checkou
     raise ValueError("publication-delivery-mismatch")
 
 
+def verified_delivery(run: Path, result: dict[str, Any]) -> bool:
+    """Require complete selected work and fresh successful gate evidence for verified-only PR options."""
+    metadata = result.get("metadata", {})
+    summary = metadata.get("unresolved_summary") or {}
+    return (
+        result.get("status") == "pass"
+        and result.get("checks_failed") == []
+        and result.get("findings", {}).get("critical") == 0
+        and metadata.get("mode") == "pr"
+        and all(
+            type(summary.get(key)) is int and summary[key] >= 0
+            for key in ("selected_items_total", "selected_items_resolved", "selected_items_unresolved")
+        )
+        and summary.get("selected_items_unresolved") == 0
+        and summary.get("selected_items_total") == summary.get("selected_items_resolved")
+        and _local_checks_pass(run)
+    )
+
+
+def verified_only(run: Path) -> bool:
+    """Recognize the stricter commit contract even when its marker becomes unreadable."""
+    return os.path.lexists(run / "verified-only.json")
+
+
 def publication_result_eligible(run: Path, result: dict[str, Any], *, recheck_passing_gates: bool = False) -> bool:
     """Admit passing remediation or a verified local result whose only selected open work is hosted CI."""
     if not isinstance(result, dict):
         return False
+    if verified_only(run):
+        return verified_delivery(run, result)
     if result.get("status") == "pass":
         return not recheck_passing_gates or _local_checks_pass(run)
     if result.get("status") != "fail" or result.get("checks_failed") != []:
@@ -739,6 +765,8 @@ def _committed_result(
         }:
             raise ValueError("publication-candidate-validation-mismatch")
     result = json.loads(result_bytes)
+    if verified_only(original) and not verified_delivery(original, result):
+        raise ValueError("publication-verified-delivery-required")
     handoff_bytes = _read_record(original, "final-handoff.json", limit=REPORT_LIMIT)
     handoff = json.loads(handoff_bytes)
     try:

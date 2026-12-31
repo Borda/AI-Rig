@@ -1,5 +1,7 @@
 ### 06: Build And Approve The Work Bucket Plan
 
+For [verified-only PR options](../../../shared/pr-queue.md#commit-choices), first require the bound marker in the promoted run. Use schema 2 patches for parallel work, including disjoint by-topic units. The grouped worker-commit route below never applies to these jobs. Keep the requested grouping in the workplan and commit plan for step 12 after consolidated verification.
+
 > Only when evaluating or executing `parallel-specialists`, read [parallel-lifecycle.md](parallel-lifecycle.md) before freezing its plan; parent-owned and sequential routes do not load it. The reference preserves production lifecycle's containment, dispatch-record, verification, reconciliation, rollback, and cleanup obligations.
 
 On return from PR scope selection, [verify the integrated PR target](#verify-the-integrated-pr-target) before freezing a source-dependent plan. Before any selected-scope edit or specialist spawn, write `<run-directory>/resolution-workplan.md` sections:

@@ -820,6 +820,10 @@ def _validate_final_handoff(
             raise SystemExit("remediation-grouped-commit-disposition-mismatch")
         if disposition is not None:
             if disposition["status"] in {"pending", "committed"}:
+                if worktree_publication.verified_only(out_dir) and not worktree_publication.verified_delivery(
+                    out_dir, result
+                ):
+                    raise SystemExit("remediation-verified-delivery-required")
                 if result["status"] != "pass" and not isinstance(metadata.get("unresolved_summary"), dict):
                     raise SystemExit("remediation-commit-result-blocked")
                 # Explicit deferment outside the plan is not required closure; inconsistent counts still block.

@@ -188,13 +188,13 @@ You can also answer in your own words and name the finding IDs you want resolved
 
 Whatever you answer, the findings are kept in one private record per release branch, `.plans/active/release-fixes-<branch>-<hash>/` in the primary checkout of this clone. It holds every finding with its details, your answers and the state of each fix. It is outside Git and no cleanup removes it. The record stays until the release is tagged, even when every finding is resolved, because a fix can still be taken back and a fixed vulnerability is still unreleased. Once no finding is open, waived or deferred, the first run after the tag moves it to `.plans/closed/` and starts a new one. If your project releases without tags, say so in the run; the record is closed then under the same condition.
 
-Beside that question, you choose where the fixes should land if you resolve any:
+Beside that question, you choose where the fixes should land if you resolve any. That question names the findings to fix by ID and, when they fall into two or more groups of related fixes, what each pull request would hold, so you can compare the routes before you choose. You can also type another split. The routes are:
 
 | Route | Where the work happens | What you do |
 | -- | -- | -- |
 | `In place` | On separate local branches cut from the release head. `prepare` adds them to the release branch as commits. | After an `audit`, run `prepare`. Push the release branch when it is done. |
 | `One PR` | On one branch cut from the point where the release left the branch the pull request targets, without changelog or other release preparation. | Approve the push and the pull request, then merge it. |
-| `Focused PRs` | The same, split by scope into at most four pull requests. | Approve and merge each one. |
+| `Focused PRs` | The same, one pull request per listed group, at most four. Offered with two groups or more. | Approve and merge each one. |
 
 After you merge a fix PR, the next `prepare` brings it into the release branch before its audit, in the way that fits where the PR went:
 

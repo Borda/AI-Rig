@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.78.3
+
+- **The release fix question shows what you are deciding about**: `/oss:release audit` and `prepare` name every finding to be fixed by ID, and list what each pull request of `Focused PRs` would hold before you choose a route. The fixes are then split that way, and `Focused PRs` is offered only when there are two groups or more.
+
 ## 0.78.2
 
 - **`/oss:analyse vitality` no longer calls complete samples cut off**: the ten latest releases, 50 commits and 100 CI runs are fixed samples, so a full count does not mean that data is missing.

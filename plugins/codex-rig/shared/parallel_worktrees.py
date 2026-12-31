@@ -1687,6 +1687,8 @@ def prepare_code_remediate_pilot(
     """Prepare bounded remediation worktrees from an approved source baseline."""
     workspace = workspace_root.resolve(strict=True)
     plan, plan_sha256, approval_sha256 = _validate_code_remediate_approval(plan_path, approval_path)
+    if plan.get("schema_version") == 3 and os.path.lexists(plan_path.parent / "verified-only.json"):
+        raise PilotError("verified-only-requires-patches")
     if (
         not _is_code_remediate_state(plan)
         or (plan.get("schema_version") == 3 and plan.get("commit_mode") != "grouped")
