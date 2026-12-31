@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+
+- **A record another call is reading is saved on native Windows**: Windows refuses to replace an open file, so a call writing a job record or result text could fail when a second call read it at the same moment. The write now tries again for about a second before it reports the error.
+
 ## 0.3.2
 
 - **`/jobs-runner:run` says that a further experiment sends no files**: `next` runs with the files from the launch, so a script you edited since then has to go in through the command or a new job.

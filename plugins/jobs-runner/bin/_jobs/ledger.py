@@ -14,6 +14,7 @@ import json
 import math
 import os
 import re
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -63,6 +64,29 @@ def private(folder: Path) -> Path:
     return folder
 
 
+#: Tries for one replace while another call has the file open, and the pause between them.
+_REPLACE_TRIES, _REPLACE_PAUSE_S = 40, 0.025
+
+
+def replace_file(source: Path, target: Path) -> None:
+    """Rename ``source`` over ``target``, trying again while another call is reading ``target``.
+
+    Windows replaces no file that is open; POSIX does. Each reader holds a record for one short read, so a bounded
+    number of tries covers it.
+
+    Raises:
+        OSError: The rename failed; a ``PermissionError`` only after the last try.
+    """
+    for tries in range(_REPLACE_TRIES, 0, -1):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if tries == 1:
+                raise
+            time.sleep(_REPLACE_PAUSE_S)
+
+
 def write_json(path: Path, record: dict[str, Any]) -> None:
     """Replace ``path`` in one step, so a reader never sees half a record."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -72,7 +96,7 @@ def write_json(path: Path, record: dict[str, Any]) -> None:
         raise ValueError(f"nested too deeply: {path}") from error
     temporary = path.with_name(f".{path.name}.{os.getpid()}")
     temporary.write_text(text + "\n", encoding="utf-8")
-    os.replace(temporary, path)
+    replace_file(temporary, path)
 
 
 def read_json(path: Path) -> dict[str, Any]:

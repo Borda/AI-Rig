@@ -5,6 +5,7 @@
 ## Documentation
 
 - [Overview](https://borda.github.io/AI-Rig/): Product selection, complete skill inventory, installation, first workflows, boundaries, update, and removal
+  - [agent setup](https://borda.github.io/AI-Rig/agent-setup/): Instructions for a coding agent that pitches the packages fitting its user, takes one confirmation, then installs and sets them up
   - [what each package solves](https://borda.github.io/AI-Rig/guides/packages/): What each plugin solves
   - [workflow sequences](https://borda.github.io/AI-Rig/guides/workflows/): Practical command sequences across packages
   - [how the packages compose](https://borda.github.io/AI-Rig/guides/architecture/): How the packages compose, optional integrations and add-ons

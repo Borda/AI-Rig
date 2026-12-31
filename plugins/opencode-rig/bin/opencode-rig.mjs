@@ -193,6 +193,34 @@ function claudeInstructionsPath() {
 }
 
 /**
+ * File ids can use all 64 bits (NTFS), more than a Number keeps, so two files could compare equal. An id a Number
+ * holds keeps that form, so stamps written for it earlier still match.
+ */
+function fileId(value) {
+  return value <= Number.MAX_SAFE_INTEGER ? Number(value) : String(value)
+}
+
+/** Stat a path or descriptor with exact file ids, from one call, with the other fields this installer reads. */
+function exactStats(read, target, options) {
+  const stats = read(target, { ...options, bigint: true })
+  if (!stats) return undefined
+  return {
+    dev: fileId(stats.dev),
+    ino: fileId(stats.ino),
+    mode: Number(stats.mode),
+    nlink: Number(stats.nlink),
+    uid: Number(stats.uid),
+    gid: Number(stats.gid),
+    size: Number(stats.size),
+    mtimeNs: stats.mtimeNs,
+    ctimeNs: stats.ctimeNs,
+    isFile: () => stats.isFile(),
+    isDirectory: () => stats.isDirectory(),
+    isSymbolicLink: () => stats.isSymbolicLink(),
+  }
+}
+
+/**
  * Inspect a target within its configured base without following links along the destination path.
  *
  * lstat on the leaf alone is not enough: `mkdir` and `writeFile` follow a symlinked directory,
@@ -211,7 +239,7 @@ function assertSafeTarget(path, root = homeDir(), readOnly = false) {
   let directory
   for (const part of ["", ...(chain === "" ? [] : chain.split(sep))]) {
     current = join(current, part)
-    const stats = lstatSync(current, { throwIfNoEntry: false })
+    const stats = exactStats(lstatSync, current, { throwIfNoEntry: false })
     if (!stats) {
       // The rest of the chain does not exist yet and will be created normally.
       return {}
@@ -220,7 +248,7 @@ function assertSafeTarget(path, root = homeDir(), readOnly = false) {
     if (!stats.isDirectory()) throw new Error(`${current} is not a directory; ${refusal}`)
     directory = stats
   }
-  const stats = lstatSync(path, { throwIfNoEntry: false })
+  const stats = exactStats(lstatSync, path, { throwIfNoEntry: false })
   if (stats?.isSymbolicLink()) throw new Error(`${path} is a symlink; ${refusal}`)
   return { stats, directory }
 }
@@ -254,8 +282,8 @@ function assertFileUnchanged({ path, stats, directory, base }) {
     current.uid !== stats.uid ||
     current.gid !== stats.gid ||
     current.size !== stats.size ||
-    current.mtimeMs !== stats.mtimeMs ||
-    current.ctimeMs !== stats.ctimeMs
+    current.mtimeNs !== stats.mtimeNs ||
+    current.ctimeNs !== stats.ctimeNs
   ) {
     throw new Error(`${path} changed while preparing the update`)
   }
@@ -308,7 +336,7 @@ function writeUserFile(target, text, mode = 0o666) {
   }
   try {
     try {
-      pendingStats = fstatSync(fd)
+      pendingStats = exactStats(fstatSync, fd)
       writeFileSync(fd, typeof text === "function" ? text(pendingStats) : text, "utf8")
       if (stats) {
         if (process.platform !== "win32") {

@@ -986,7 +986,7 @@ class TestTwoCallsAtOnce:
 
     def test_never_both_when_neither_saw_other(self, both: tuple[Run, Run]) -> None:
         """Both records are written before either total is computed again; at least one call then gives way."""
-        save, step, waited, codes = colab_up._save_entry, threading.Barrier(2), set(), {}
+        save, step, waited, done = colab_up._save_entry, threading.Barrier(2), set(), {}
 
         def save_and_wait(ctx: object, entry: Entry) -> None:
             """Write each call's first record once both passed their check, and go on once both are written."""
@@ -997,15 +997,14 @@ class TestTwoCallsAtOnce:
             step.wait(_HANG_S) if first else None
 
         with mock.patch.object(colab_up, "_save_entry", save_and_wait):
-            threads = [
-                threading.Thread(target=lambda run=run: codes.update({run.name: run.call("up").code})) for run in both
-            ]
+            threads = [threading.Thread(target=lambda run=run: done.update({run.name: run.call("up")})) for run in both]
             for thread in threads:
                 thread.start()
             for thread in threads:
                 thread.join(_HANG_S)
 
-        assert {codes["beta"], codes["gamma"]} in ({0, _REFUSED}, {_REFUSED})
+        codes = {done["beta"].code, done["gamma"].code}
+        assert codes in ({0, _REFUSED}, {_REFUSED}), [done["beta"].text, done["gamma"].text]
         assert len(both[0].harness.fake.assignments) <= 1
         assert sum(run.call("up").code == 0 for run in both) == 1
 

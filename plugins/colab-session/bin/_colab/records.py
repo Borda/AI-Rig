@@ -59,6 +59,29 @@ _ENDPOINT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}")
 _UNITS = re.compile(r"-?\d+(?:\.\d+)?")
 
 
+#: Tries for one rename while another call has a file of it open, and the pause between them.
+_REPLACE_TRIES, _REPLACE_PAUSE_S = 40, 0.025
+
+
+def _replace_file(source: Path, target: Path) -> None:
+    """Rename ``source`` over ``target``, trying again while another call is reading one of them.
+
+    Windows renames and replaces no file that is open; POSIX does. Every call of the checkout reads the records without
+    a lock, each in one short read, so a bounded number of tries covers it.
+
+    Raises:
+        OSError: The rename failed; a ``PermissionError`` only after the last try.
+    """
+    for tries in range(_REPLACE_TRIES, 0, -1):
+        try:
+            source.replace(target)
+            return
+        except PermissionError:
+            if tries == 1:
+                raise
+            time.sleep(_REPLACE_PAUSE_S)
+
+
 def _write_text(path: Path, text: str) -> None:
     """Write text atomically with LF line ends."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -66,7 +89,7 @@ def _write_text(path: Path, text: str) -> None:
     try:
         with temporary.open("w", encoding="utf-8", newline="\n") as handle:
             handle.write(text)
-        os.replace(temporary, path)
+        _replace_file(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 

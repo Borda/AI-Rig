@@ -80,6 +80,7 @@ nav:
   - Start here:
       - Overview: index.md
       - Repository README: repository/README.md
+      - Agent setup: agent-setup.md
       - What each package solves: guides/packages.md
       - Workflow sequences: guides/workflows.md
       - How the packages compose: guides/architecture.md

@@ -2,6 +2,10 @@
 
 All notable changes to this package are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.21.8
+
+- `remove` no longer deletes a role card or your global `AGENTS.md` that another file replaced, on Windows drives whose file ids are too large for a JavaScript number; the same ids are now read exactly when a standing Git grant is checked. On such a drive, `remove` may leave files installed by an earlier version in place; run `setup` first to renew their role cards.
+
 ## 0.21.7
 
 - `rig-release` blocks only on problems the release causes, each with its proof. Every other finding is recorded as pre-existing, one of unproven origin included and marked `unverified`. Findings of low severity no longer need a fix or a waiver, and wrong release texts are corrected instead of reported.

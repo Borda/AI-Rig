@@ -28,6 +28,7 @@ from .records import (
     _read_regular_json,
     _record,
     _RecordMissing,
+    _replace_file,
     _write_json,
 )
 from .text import _field_text, visible_name
@@ -76,7 +77,7 @@ def _save_entry(ctx: Ctx, entry: Entry) -> None:
         closed.mkdir(exist_ok=True)
         # Until the rename succeeds, even the updated record keeps release unverified.
         _write_json(path, record)
-        path.replace(closed / path.name)
+        _replace_file(path, closed / path.name)
         if not _provably_absent(path):
             raise OSError(f"{path.name} is still present in the registry after the archive move")
         return

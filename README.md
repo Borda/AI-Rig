@@ -10,6 +10,22 @@ Practical agent workflows for Python developers who use Claude Code, Codex or Op
 
 AI-Rig is a professional agent rig shaped by a decade of open-source contributions to Python and ML frameworks. It turns work that keeps coming back (scoping a change, reproducing a bug, reviewing a pull request, running an experiment, checking release readiness) into explicit workflows with specialist ownership, evidence gates, and reviewable artifacts.
 
+<a id="-let-your-agent-pick"></a>
+
+## 🤝 Let your agent pick
+
+Not sure which plugin you need? Let your agent make the case. Paste this into Claude Code, Codex or OpenCode. It looks at your project and recent sessions, shows every package for your agent in one table with a recommendation, and installs your choice once you say yes.
+
+```text
+Analyse Borda's AI-Rig plugins: read and follow https://raw.githubusercontent.com/Borda/AI-Rig/main/docs/agent-setup.md. Compare them with our setup, my daily tasks and the pitfalls we hit in recent sessions on this project. Then tell me in simple words which ones, if any, would make my work easier, and why the others would not. Once I confirm or adjust your picks, install and set them up yourself.
+```
+
+Your host may still ask you to reload it or sign in. The [page your agent follows](docs/agent-setup.md) lists everything it may change. Prefer to choose yourself? See [Choose a plugin](#choose-a-plugin).
+
+<a id="-what-ai-rig-is"></a>
+
+## 🧭 What AI-Rig is
+
 A few terms you'll meet:
 
 - an **agent** is a specialist with one defined role,
@@ -31,6 +47,8 @@ Four principles guide every workflow:
 <details markdown="1">
 <summary><strong>Contents</strong></summary>
 
+- [Let your agent pick](#-let-your-agent-pick)
+- [What AI-Rig is](#-what-ai-rig-is)
 - [Start here](#-start-here)
 - [What this setup enables](#-what-this-setup-enables)
 - [Complete capability map](#-complete-capability-map)

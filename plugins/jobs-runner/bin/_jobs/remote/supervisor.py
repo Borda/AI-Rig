@@ -571,18 +571,19 @@ def _experiments(job: dict, secrets: list, seconds: float) -> tuple:
     Every experiment prints its result and its exit line under a name of its own, the job's with its number. They share
     the working directory, so what one installed or downloaded is there for the next.
     """
-    until, number, asked = time.monotonic() + seconds, 1, job
+    # Time left is the budget less time passed: a deadline less the clock can round to more than the budget.
+    started, number, asked = time.monotonic(), 1, job
     while True:
         log = Log(sys.stdout.buffer, secrets, f"{job['name']}.{number}")
         before = _stamps(asked["outputs"]) if number > 1 else {}
-        code, timed_out = _run_script(asked["script"], until - time.monotonic(), log)
+        code, timed_out = _run_script(asked["script"], seconds - (time.monotonic() - started), log)
         if timed_out:
             log.say(TIMED_OUT)
         if asked["outputs"]:
             sent = send_results(asked["outputs"], log, job["width"], job["limit"])
             _name_old(before, asked["outputs"], set(sent), log)
         log.say(f"AIRIG_EXIT={code}")
-        left = until - time.monotonic()
+        left = seconds - (time.monotonic() - started)
         if timed_out or left <= 0:
             return code, timed_out
         number += 1

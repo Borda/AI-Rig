@@ -716,11 +716,14 @@ def test_waiting_machine_never_outlives_job_time(
     """A warm limit longer than what is left of the job is cut to that."""
     job = {"name": NAME, "script": "", "outputs": [], "inbox": str(tmp_path / "in"), "warm_s": 3600}
     monkeypatch.setattr(sys, "stdout", _Output())
+    # A clock that has not ticked between two reads, at a reading where (clock + 50) - clock rounds above 50.
+    monkeypatch.setattr(supervisor, "time", SimpleNamespace(monotonic=lambda: 249.89091686441233))
 
     assert supervisor.run_warm({**job, "width": 100, "limit": 100}, [], 50) == (0, False)
     _inbox, number, seconds = next_experiment.call_args.args
     assert number == 2
     assert seconds <= 50
+    assert run_script.call_args.args[1] <= 50
 
 
 def _carried(keep_warm_s: int) -> str:

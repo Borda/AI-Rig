@@ -617,12 +617,12 @@
     {
       "mode": "0644",
       "path": "shared/pr_queue.py",
-      "sha256": "824f042e01879534ea037fce367246b829384de894fb7e4a4b9b57f1a546f560"
+      "sha256": "1d66dd7c0364e836c58cb75f74245ee3dd7e2b8e193b3c8d9074514850088a4b"
     },
     {
       "mode": "0644",
       "path": "shared/pr_review_draft.py",
-      "sha256": "10107eed2f70704140f7adcb877da370aaaf3087e8e033a7e7feda2df292a2ed"
+      "sha256": "b07d2924342c1d5b962b705a1bc9e453d9c21df0be40db913f2b5d8c6935bd5b"
     },
     {
       "mode": "0644",

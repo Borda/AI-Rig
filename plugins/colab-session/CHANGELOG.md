@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.3
+
+- **Two runs at once no longer trip over each other's records on native Windows**: a call could end with an operating system error when another call was reading its record at that moment, and leave the record open. The call now tries again for about a second before it reports the error.
+
 ## 0.6.2
 
 - **`/colab-session:status` describes leftovers correctly**: a runtime this checkout recorded is no longer called unproven, and a record that could not be read is counted once instead of also as an unknown holding.

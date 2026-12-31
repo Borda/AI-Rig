@@ -78,11 +78,13 @@ jobs:
 
       # Native pwsh, not the Git Bash the job default supplies: it is the shell a Windows user
       # actually invokes these entrypoints from, and the one that surfaced the path defects.
+      # pwsh reports only the last command's exit code, so each earlier command checks its own.
       - name: 🪟 Verify native Codex Rig entrypoints
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           uv run --no-project python plugins/codex-rig/scripts/validate_package.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           uv run --no-project python plugins/codex-rig/shared/collect_pr.py --help
 
       # Pre-commit regenerates these manifests; check byte-identical hashes once per OS. `CI pre-commit` already does it

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import threading
@@ -369,6 +370,31 @@ def test_unreadable_end_mark_rents_nothing_until_written_again(
     ledger.mark_ended(tmp_path, name, time_.at - 60)
     again = replace(spec, name=new_name(time_.at, 60))
     assert lifecycle.launch(tmp_path, driver, again, {"session": "s1"}, time_.clock())["state"] == "running"
+
+
+@pytest.mark.parametrize(
+    ("refusals", "stored"),
+    [pytest.param(3, 2, id="reader-lets-go"), pytest.param(10_000, 1, id="reader-never-lets-go")],
+)
+def test_record_read_by_another_call_is_replaced_once_let_go(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refusals: int, stored: int
+) -> None:
+    """Windows replaces no record another call is reading: it is tried again, and a lasting refusal is raised."""
+    path, real, left = tmp_path / "record.json", os.replace, [refusals]
+    ledger.write_json(path, {"number": 1})
+
+    def held(source: Path, target: Path) -> None:
+        """Refuse the replace while the emulated reader holds the record."""
+        if left[0]:
+            left[0] -= 1
+            raise PermissionError("another call is reading the record")
+        real(source, target)
+
+    monkeypatch.setattr(ledger.os, "replace", held)
+    with contextlib.suppress(PermissionError):
+        ledger.write_json(path, {"number": 2})
+
+    assert ledger.read_json(path) == {"number": stored}
 
 
 @mock.patch.object(ledger.os, "replace", autospec=True)

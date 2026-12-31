@@ -258,6 +258,38 @@ it.each(["byte-identical replacement", "missing final newline"])("keeps global i
   expect(project.exists(ROLE)).toBe(false)
 })
 
+/**
+ * NTFS file ids use all 64 bits, so two files can share one `Number`. The preload moves every id out of `Number`
+ * precision on any host: exact ids stay distinct, `Number` ids collapse into one.
+ */
+const HIGH_FILE_IDS = `const fs = require("node:fs")
+for (const name of ["lstatSync", "fstatSync", "statSync"]) {
+  const real = fs[name]
+  fs[name] = (target, options) => {
+    const exact = real(target, { ...options, bigint: true })
+    if (!exact) return exact
+    exact.ino += 1n << 90n
+    if (options?.bigint) return exact
+    const stats = real(target, options)
+    stats.ino = Number(exact.ino)
+    return stats
+  }
+}
+require("node:module").syncBuiltinESMExports()
+`
+
+it.each([AGENTS, ROLE])("keeps replaced %s when file ids exceed Number precision", (file) => {
+  const project = new Project()
+  const preload = project.write("high-file-ids.cjs", HIGH_FILE_IDS)
+  expect(cli(project, ["setup"], preload).status).toBe(0)
+  const installed = project.read(file)
+  renameSync(project.write("replacement", installed), project.path(file))
+
+  expect(cli(project, ["remove"], preload).status).toBe(0)
+  expect(project.exists(file)).toBe(true)
+  expect(project.read(file)).toBe(installed)
+})
+
 /** An editor that saves by rename gives the file a new identity; the user's text must not pin the block. */
 it("removes only the block after the instructions are saved by rename with added text", () => {
   const project = new Project()

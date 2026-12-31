@@ -53,14 +53,22 @@ export function grantPath(commonDir: string): string {
 }
 
 /**
+ * File ids can use all 64 bits (NTFS), more than a number keeps, so two files could compare equal. An id a number
+ * holds keeps that form, so grants written for it earlier still match.
+ */
+function fileId(value: bigint): number | string {
+  return value <= Number.MAX_SAFE_INTEGER ? Number(value) : String(value)
+}
+
+/**
  * Bind a grant to the physical repository directory that received approval.
  * The native resolver expands Windows 8.3 short names and normalizes case, so
  * every spelling of one directory yields the same binding.
  */
 function repositoryBinding(commonDir: string): string {
   const directory = realpathSync.native(commonDir)
-  const stats = statSync(directory)
-  return sha256(JSON.stringify([directory, stats.dev, stats.ino]))
+  const stats = statSync(directory, { bigint: true })
+  return sha256(JSON.stringify([directory, fileId(stats.dev), fileId(stats.ino)]))
 }
 
 /** Check persisted approval provenance and its bounded lifetime. */
@@ -112,15 +120,15 @@ export function readGrant(commonDir: string | undefined): GrantState {
   const path = grantPath(commonDir)
   let descriptor: number | undefined
   try {
-    const stats = lstatSync(path, { throwIfNoEntry: false })
+    const stats = lstatSync(path, { throwIfNoEntry: false, bigint: true })
     if (!stats) return { status: "absent", path }
     if (stats.isSymbolicLink()) return { status: "invalid", path, reason: "grant path is a symlink" }
     if (!stats.isFile()) return { status: "invalid", path, reason: "grant path is not a regular file" }
     // Bind validation and reading to one file. Identity checks also cover hosts
     // without O_NOFOLLOW; nonblocking open prevents a swapped FIFO from hanging.
     descriptor = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
-    const opened = fstatSync(descriptor)
-    const current = lstatSync(path)
+    const opened = fstatSync(descriptor, { bigint: true })
+    const current = lstatSync(path, { bigint: true })
     if (current.isSymbolicLink()) return { status: "invalid", path, reason: "grant path is a symlink" }
     if (!opened.isFile() || !current.isFile())
       return { status: "invalid", path, reason: "grant path is not a regular file" }

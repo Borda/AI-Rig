@@ -1251,6 +1251,33 @@ def test_failed_registry_archive_keeps_live_stop(ready: Harness, monkeypatch: py
 
 
 @pytest.mark.parametrize(
+    ("folder", "refusals", "released"),
+    [
+        pytest.param("registry", 3, (0, "verified"), id="write-reader-lets-go"),
+        pytest.param("closed", 3, (0, "verified"), id="archive-reader-lets-go"),
+        pytest.param("closed", 10_000, (4, "unverified"), id="archive-reader-never-lets-go"),
+    ],
+)
+def test_record_read_by_another_call_is_archived_once_let_go(
+    ready: Harness, monkeypatch: pytest.MonkeyPatch, folder: str, refusals: int, released: tuple[int, str]
+) -> None:
+    """Windows renames no record another call is reading: it is tried again, and a lasting refusal is reported."""
+    replace, left = Path.replace, [refusals]
+
+    def held(path: Path, target: Path) -> Path:
+        """Refuse a rename into one registry folder while the emulated reader holds the record."""
+        if target.parent.name == folder and left[0]:
+            left[0] -= 1
+            raise PermissionError("another call is reading the record")
+        return replace(path, target)
+
+    monkeypatch.setattr(Path, "replace", held)
+    done = ready.call("down")
+
+    assert (done.code, done.value("RELEASE")) == released, done.text
+
+
+@pytest.mark.parametrize(
     "setup",
     [
         pytest.param(lambda h: setattr(h.fake, "unlisted_active", 1), id="usage-counts-more-than-listed"),

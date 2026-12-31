@@ -933,7 +933,7 @@ def _replace_text(path: Path, text: str) -> None:
     try:
         # A provider's text can hold what UTF-8 cannot: it is kept with a mark in its place, never a failure.
         part.write_text(text, encoding="utf-8", errors="replace")
-        os.replace(part, path)
+        ledger.replace_file(part, path)
     finally:
         with contextlib.suppress(OSError):
             part.unlink(missing_ok=True)
